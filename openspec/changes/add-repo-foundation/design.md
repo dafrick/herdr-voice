@@ -220,7 +220,8 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 - Nix: `cachix/install-nix-action`, then `nix-community/cache-nix-action` keyed on the hash of `flake.lock`,
   `flake.nix`, `nix/**` and `rust-toolchain.toml`, restoring the newest store with the same prefix on a miss;
   `check` saves, the other jobs only restore. The dev shell's closure is about 5 GB. No Cachix. The `check` job
-  checks out the full history with tags, which `compat-check` needs to find the last `earful-v*` release.
+  checks out the full history with tags: `compat-check` needs the last `earful-v*` release tag and
+  `secrets-check` scans every commit.
 - `actions-check` = zizmor `--persona pedantic --offline` (offline so it gives the same result with and without a
   token; the online audits are left to CodeQL's actions queries) plus `scripts/check/actions.ts`: each `run:` is
   `nix develop -c just <recipe> [args]`; the `required` job may also run `exit 1`, which is all it needs to fail,
