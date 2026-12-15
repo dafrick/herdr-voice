@@ -26,12 +26,9 @@ const scans: { name: string; args: string[] }[] = [
 export function checkSecrets(root: string): ToolProblem[] {
   const problems = new Map<string, Problem>();
   for (const scan of scans) {
-    const r = run(
-      "gitleaks",
-      ["git", ...scan.args, "--config", join(root, ".gitleaks.toml"), "--redact", "--no-banner", "--log-level", "error",
-        "--report-format", "json", "--report-path", "-", root],
-      { cwd: root },
-    );
+    const args = ["git", ...scan.args, "--config", join(root, ".gitleaks.toml"), "--redact", "--no-banner"];
+    args.push("--log-level", "error", "--report-format", "json", "--report-path", "-", root);
+    const r = run("gitleaks", args, { cwd: root });
     if (r.status === 0) continue;
     let findings: Finding[];
     try {

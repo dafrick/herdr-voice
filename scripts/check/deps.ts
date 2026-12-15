@@ -19,13 +19,10 @@ export interface DepsResult {
 
 function checkCargo(root: string, opts: DepsOptions): ToolProblem[] {
   return cargoWorkspaces(root).flatMap((manifest) => {
-    const r = run(
-      "cargo",
-      ["deny", "--manifest-path", join(root, manifest), "--workspace", "--config", join(root, "deny.toml"), "--locked",
-        ...(opts.offline ? ["--offline"] : []), "check", "--deny", "warnings"],
-      // From the module's folder, so cargo reads that module's .cargo/config.toml.
-      { cwd: join(root, dirname(manifest)) },
-    );
+    const args = ["deny", "--manifest-path", join(root, manifest), "--workspace", "--config", join(root, "deny.toml")];
+    args.push("--locked", ...(opts.offline ? ["--offline"] : []), "check", "--deny", "warnings");
+    // From the module's folder, so cargo reads that module's .cargo/config.toml.
+    const r = run("cargo", args, { cwd: join(root, dirname(manifest)) });
     if (r.status === 0) return [];
     return [{ file: manifest, rule: "deps.cargo-deny", message: "breaks the dependency policy in deny.toml (above)", output: r.output }];
   });
