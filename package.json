@@ -1,0 +1,14 @@
+{
+  "name": "herdr-voice-repo",
+  "private": true,
+  "description": "Development tools for the repo scripts in scripts/ (type checking only; the scripts have no npm dependencies)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
+  }
+}

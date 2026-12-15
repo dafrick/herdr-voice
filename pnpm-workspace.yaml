@@ -1,0 +1,5 @@
+# One pnpm workspace and lock file for the repo's TypeScript: the root (tools for scripts/) and Earful's client.
+packages:
+  - modules/earful/clients/ts
+# No package may run install scripts (ADR 0005).
+ignoreScripts: true

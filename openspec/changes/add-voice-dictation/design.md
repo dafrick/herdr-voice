@@ -30,7 +30,7 @@ Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}
 
 ### 2. Protocol types first
 `earful-proto` defines every request, reply, event and outcome code as Rust types with `serde` and `schemars`.
-`just schema` writes `modules/earful/schema/earful.openrpc.json`; CI fails on drift. The CLI's `--json` output is the
+`just schema-gen` writes `modules/earful/schema/earful.openrpc.json`; CI fails on drift. The CLI's `--json` output is the
 same JSON as the protocol replies.
 
 ### 3. Session engine as a state machine
@@ -131,6 +131,45 @@ with real models on recorded speech (`just model-test`, tooling from `add-repo-f
 - The smallest model that shows each behaviour (`tiny`, `base`), checksummed and cached.
 - Too slow for every pull request: CI runs it nightly, on pull requests touching the paths in
   `tests/models/PATHS`, and on demand; it is not part of `just check`.
+
+### 17. Protocol 1.0.0 readings
+Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`) reads it as follows:
+
+- **Only what this change needs.** Session states are `starting`, `recording`, `transcribing` and `delivering`
+  (the dictation-session spec); `paused`, `cleaning`, `Session.send`, `dictation.finish {send}`, outcomes `sent`
+  and `kept_paused_timeout`, note `cleanup_skipped`, copy variant `original` and reasons `queue_full` and
+  `timeout` arrive with their changes as minor versions, as their proposals say. `features` is empty in 1.0.0.
+- **`result.clear`** is a method (the "Clear" scenario and task 5.3), although the architecture's table omits it.
+- **`hello`** returns `{service_version, protocol, features, sinks, backend}`: `sinks` from the earful-service
+  spec, `backend` (`cpu` or `vulkan`) from decision 5.
+- **Errors** are JSON-RPC errors with a fixed number per code (1001–1011) and `data: ErrorData`, whose `code` names
+  it: `protocol_too_old`, `protocol_too_new`, `busy` (with `owner` and `target_label`), `session_not_found`,
+  `target_not_found`, `sink_unavailable`, `error_model` (start without a model), `no_result`,
+  `clipboard_unavailable` (`result.copy`), `model_not_found`, `invalid_config`. Malformed messages use the standard
+  JSON-RPC codes.
+- **Outcomes** are `{id, code, reason?, detail?, notes, at}`; `reason` is one of `target_gone`, `insert_failed`,
+  `too_large`, `clipboard_unavailable`; `detail` is human-readable (the device for `error_mic`) and never
+  transcript text. Notes are `{code, reason?}`. `Delivery` (from `result.deliver`) is `{code, reason?, notes}`.
+  `Result` is called `DictationResult` in the schema: `{id, text, raw, sink, target?, outcome}`.
+- **Unknown values.** Every enum the service sends (session state, outcome code, reason, note code, need, model
+  progress state, sink, backend, error code) decodes a value it does not know as `Unknown` in Rust, and the
+  TypeScript client passes such values through; code that switches on them needs a default branch. This is what
+  lets later changes add values as minor versions. `Unknown` is not part of the wire format or the schema. Enums
+  only clients send (`Topic`, `CopyVariant`) stay strict, so the service refuses what it does not know. For the
+  same reason `compat-check` counts a new enum value as minor, but any other new `anyOf`/`oneOf` variant in a
+  reply or event as major.
+- **Shapes.** Optional fields are left out, never sent as null, and the schema does not allow null for them;
+  `State.last_outcome` is always sent, null before the first dictation; `Session.target_label` is always a string (a terminal, `clipboard` or the client).
+  Times are RFC 3339 strings. `event.level` carries exactly 8 levels.
+- **Config** is `{model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients: {allowed_origins}}`;
+  `config.set` takes `{patch}` with any of these. A patch has its own types, optional at every depth
+  (`ClientsPatch`), so later settings are additions and a nested key can be changed alone.
+- **Own type per method.** Each method's params and result is its own type (`DictationFinishParams`, not a shared
+  `{id}`), so adding a field to one does not rename the others in generated clients.
+- **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
+  reconnect: the port and token change at every start, so the caller fetches them again.
+- **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
+  `event.models`.
 
 ## Risks / Trade-offs
 
