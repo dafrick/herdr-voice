@@ -1,0 +1,48 @@
+// The dev container for Linux hosts with the GPU and the sound server passed in, for real dictation (ADR 0019,
+// design 2i). Same environment as ../devcontainer.json; only the devices differ. macOS and Windows use the plain one.
+{
+  "name": "herdr-voice (Linux hardware)",
+  "image": "mcr.microsoft.com/devcontainers/base:3.0.14-ubuntu24.04@sha256:88171bb581e19bbb45db77a16a3a5475e2f9ddce025b044c2e5a69a6a1e24fa1",
+  // Feature pinned by digest (nix feature 1.4.1) and the Nix release pinned (ADR 0005).
+  "features": {
+    "ghcr.io/devcontainers/features/nix@sha256:525789b2fead31ab36aa2f6fc8d2b62c5cdb5105714233c55afe77588d054dca": {
+      "version": "2.34.9",
+      "multiUser": true,
+      "extraNixConfig": "experimental-features = nix-command flakes"
+    }
+  },
+  "runArgs": [
+    // The GPU, for Vulkan. If /dev/dri/renderD* belongs to a group the container lacks (often "render"), add
+    // "--group-add=<its numeric gid>" here locally: stat -c %g /dev/dri/renderD128
+    "--device=/dev/dri",
+    "--group-add=video"
+  ],
+  "mounts": [
+    "source=herdr-voice-nix,target=/nix,type=volume",
+    // The host's PipeWire socket, for the microphone. If XDG_RUNTIME_DIR is unset on the host, this falls back to
+    // /run/user/1000; with another UID, set XDG_RUNTIME_DIR before opening the container.
+    "source=${localEnv:XDG_RUNTIME_DIR:/run/user/1000}/pipewire-0,target=/run/host-pipewire/pipewire-0,type=bind"
+  ],
+  "containerEnv": {
+    "DO_NOT_TRACK": "1",
+    "HERDR_TELEMETRY": "0",
+    "PIPEWIRE_RUNTIME_DIR": "/run/host-pipewire",
+    // The Ubuntu base has no Vulkan driver: the dev shell then points the loader at Nix Mesa's hardware drivers.
+    // Untested on real GPUs (task 3.1b); NVIDIA's proprietary driver is not covered.
+    "EARFUL_VK_USE_NIX_MESA": "1"
+  },
+  "remoteUser": "vscode",
+  // Same UID as the host user, so the PipeWire socket and the bind-mounted tree are usable.
+  "updateRemoteUserUID": true,
+  "postCreateCommand": "nix develop --command true",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.profiles.linux": {
+          "nix develop": { "path": "nix", "args": ["develop"] }
+        },
+        "terminal.integrated.defaultProfile.linux": "nix develop"
+      }
+    }
+  }
+}

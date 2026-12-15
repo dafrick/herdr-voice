@@ -12,6 +12,7 @@
 ## 2. Tooling
 
 - [ ] 2.1 `flake.nix` with the pinned toolchain, dev shell and `packages.earful`; verify `nix develop -c just check` in a fresh clone
+  - Done in PR 1b: `flake.nix`, `flake.lock`, `rust-toolchain.toml`, the dev shell (`nix/shell.nix`), pinned herdr-app and herdr-core packages, `.envrc`. Remaining: `packages.earful` (PR 1e, TODO in `flake.nix`). `nix develop -c just check` passes with the root justfile of PR 1a.
 - [ ] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported, `fmt-check` and `lint-check` (clippy `-D warnings`); verify a deliberate failure in each check is reported by name
 - [ ] 2.2a `just-check`: every recipe has a doc comment and a noun-verb name; verify with an undocumented recipe
 - [ ] 2.3 Schema generation (`schemars` → OpenRPC) and TS client generation; `schema-check` and `client-check`; verify drift is caught
@@ -33,6 +34,7 @@
 - [ ] 3.1 Pull-request workflow running `nix develop -c just check` with Nix store caching; a final job named `required` that needs every other job, because the `main` ruleset requires exactly that check (adding jobs then needs no ruleset change)
 - [ ] 3.1a `actions-check` rule: every `run:` step is `nix develop -c just <recipe>`; verify a direct `cargo test` step fails (ADR 0019)
 - [ ] 3.1b Dev container and its Linux hardware variant per design 2i; verify `just check` and a sample journey run inside it, and the microphone and Vulkan inside the Linux variant
+  - Config files added in PR 1b (not yet run in a container); the verification remains.
 - [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
 - [ ] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
 - [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md

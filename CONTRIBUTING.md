@@ -22,26 +22,50 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 ## Status
 
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
-crates, the module documents, the `justfile`, the ADR tool, `docs-check` and `module-check` are in. The Nix dev
-shell, CI and the other checks described below follow. Until the dev shell lands, set up the tools by hand
-(below).
+crates, the module documents, the `justfile`, the ADR tool, `docs-check`, `module-check` and the Nix dev shell
+are in. CI and the other checks described below follow.
 
 ## Development environment
 
-Everything runs in one Nix environment, the same one CI uses (ADR 0019). Pick one of two ways in:
+Everything runs in one Nix environment, the same one CI uses (ADR 0019). `flake.nix` defines it and `flake.lock`
+pins it. Pick one of two ways in:
 
-- **Dev container** (leaves your machine untouched): open the repo in its dev container (VS Code, Codespaces or
-  `devcontainer up`). It installs Nix and enters the environment. On a Linux host, use the `linux-hardware`
-  variant to pass in the GPU and the microphone for real dictation.
-- **On the host**: install Nix with flakes, then `nix develop` (or `direnv allow`). Tools live in the Nix store,
-  not your system. Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree;
-  `just dev-clean` removes them.
+- **Dev container** (leaves your machine untouched): open the repo in its dev container (VS Code "Reopen in
+  Container", Codespaces, or `devcontainer up --workspace-folder .`). It installs Nix, builds the environment once
+  (`nix develop --command true`) and opens every terminal in `nix develop`. The Nix store is kept in the
+  `herdr-voice-nix` volume. On a Linux host, use the `linux-hardware` variant
+  (`.devcontainer/linux-hardware/devcontainer.json`), which passes in `/dev/dri` and your PipeWire socket for real
+  dictation, and points Vulkan at Nix Mesa's hardware drivers. This variant is not yet verified on real hardware
+  (task 3.1b): Vulkan there is untested (NVIDIA's proprietary driver is not covered), and the microphone still needs
+  ALSA routed to PipeWire. If your render node belongs to a group the container lacks, add `--group-add=<gid>` as
+  its comment says; if `XDG_RUNTIME_DIR` is unset on your host, the PipeWire mount assumes `/run/user/1000`.
+- **On the host**: install Nix with flakes enabled, then run `nix develop` in the repo, or `direnv allow` once to
+  enter it on `cd` (`.envrc` holds `use flake`). Tools live in the Nix store, not your system. Recipes that start
+  Earful or herdr-app keep their files under `.dev/` in the working tree (`$HERDR_VOICE_DEV_DIR`); `just dev-clean`
+  removes them.
 
+The shell provides, on every system:
+
+- Rust (from `rust-toolchain.toml`, with rustfmt and clippy), libclang for bindgen (`LIBCLANG_PATH`), cmake and
+  pkg-config; the Vulkan headers and loader, and shaderc (`glslc`) for the Vulkan build.
+- Node 24 and pnpm; JavaScript tools such as Playwright Test come from the pnpm lock file, never Playwright's
+  browsers.
+- just, cargo-deny, cargo-vet, gitleaks, zizmor, lefthook and openspec.
+- ffmpeg, and uv with the shell's Python (it never downloads one).
+- `DO_NOT_TRACK=1` and `HERDR_TELEMETRY=0`, so nothing run from it sends telemetry.
+
+On Linux it also provides ALSA and, for journeys, herdr-app and herdr-core (also as `hc`) at the pinned releases,
+Weston, Xwayland, ImageMagick and Mesa's lavapipe, a CPU Vulkan driver whose ICD file is in
+`$EARFUL_JOURNEY_VK_ICD`. Journey recipes set `VK_ICD_FILENAMES` to it; outside the linux-hardware container the
+shell itself leaves your GPU driver alone. It sets no `LD_LIBRARY_PATH`: what cargo builds finds ALSA and Vulkan
+through its RUNPATH.
+
+On macOS (Apple Silicon) the shell has the build and check tools but not ALSA, herdr-app or the journey tools.
 User journeys (ADR 0018) need Linux; on macOS and Windows, run them in the dev container.
 
 **Without Nix** (manual setup, not checked in CI): install
 
-- Rust stable with `rustfmt` and `clippy` (rustup);
+- Rust with `rustfmt` and `clippy` through rustup, which reads the version from `rust-toolchain.toml`;
 - Node 24 or later (the repo scripts are TypeScript that Node runs directly);
 - `just`, and OpenSpec (`npm install -g @fission-ai/openspec`);
 - for Earful's audio and models, once they land: clang, cmake, pkg-config and the ALSA development headers

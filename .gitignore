@@ -1,3 +1,11 @@
 target/
 node_modules/
+# Runtime files of recipes that start Earful or herdr-app (design 2i)
 .dev/
+# Nix and direnv
+/result
+/result-*
+/.direnv/
+# Written by `herdr-app check` into the checked mod folder (design 1)
+/modules/herdr-voice/mod/gpui-kit.d.ts
+/modules/herdr-voice/mod/jsconfig.json
