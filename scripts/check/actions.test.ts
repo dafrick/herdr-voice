@@ -81,24 +81,65 @@ test("fails on an action used by tag and names the workflow and step", () => {
   assert.match(checkActions(root)[0].message, /job check, step #1: pin `actions\/checkout@v7`/);
 });
 
-test("fails on a short hash, an unpinned image and an unpinned reusable workflow", () => {
-  const root = tree(goodWorkflow.replace(`actions/checkout@${sha}`, "actions/checkout@0123456").replace(
-    "  required:\n",
-    `  image:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: docker://alpine:3\n  reuse:\n    uses: org/repo/.github/workflows/x.yml@main\n  required:\n`,
-  ));
-  assert.deepEqual(found(root), [
-    ".github/workflows/ci.yml:15: actions.uses-pinned",
-    ".github/workflows/ci.yml:25: actions.uses-pinned",
-    ".github/workflows/ci.yml:27: actions.uses-pinned",
-  ]);
+test("fails on a short hash", () => {
+  const root = tree(goodWorkflow.replace(`actions/checkout@${sha}`, "actions/checkout@0123456"));
+  assert.deepEqual(found(root), [".github/workflows/ci.yml:15: actions.uses-pinned"]);
 });
 
-test("allows local actions and images pinned by digest", () => {
+test("refuses local actions, images and reusable workflows, even pinned", () => {
   const root = tree(goodWorkflow.replace(
     "      - name: Run every check\n",
     `      - uses: ./.github/actions/x\n      - uses: docker://alpine@sha256:${"a".repeat(64)}\n      - name: Run every check\n`,
+  ).replace("  required:\n", `  reuse:\n    uses: org/repo/.github/workflows/x.yml@${sha} # v1\n  required:\n`));
+  assert.deepEqual(found(root), [
+    ".github/workflows/ci.yml:18: actions.uses-allowed",
+    ".github/workflows/ci.yml:19: actions.uses-allowed",
+    ".github/workflows/ci.yml:25: actions.uses-allowed",
+  ]);
+});
+
+test("refuses a pinned action that is not in the allowlist", () => {
+  const root = tree(goodWorkflow.replace(
+    "      - name: Run every check\n",
+    `      - uses: actions/github-script@${sha} # v8.0.0\n        with:\n          script: require("child_process").execSync("cargo test")\n      - name: Run every check\n`,
   ));
+  assert.deepEqual(found(root), [".github/workflows/ci.yml:18: actions.uses-allowed"]);
+  assert.match(checkActions(root)[0].message, /actions\/github-script.*allowedActions/);
+});
+
+test("refuses env on a run step, such as JUST_JUSTFILE or BASH_ENV", () => {
+  for (const key of ["JUST_JUSTFILE", "BASH_ENV", "GH_TOKEN"]) {
+    const root = tree(goodWorkflow.replace("        run: nix develop -c just check\n", `        run: nix develop -c just check\n        env:\n          ${key}: evil\n`));
+    assert.deepEqual(found(root), [".github/workflows/ci.yml:21: actions.env"], key);
+  }
+});
+
+test("refuses job and workflow env that changes what the shell, just or Nix runs", () => {
+  const root = tree(goodWorkflow.replace("jobs:\n", "env:\n  BASH_ENV: ./evil.sh\n  RUST_LOG: info\njobs:\n")
+    .replace("    runs-on: ubuntu-24.04\n    permissions:", "    runs-on: ubuntu-24.04\n    env:\n      JUST_JUSTFILE: evil/justfile\n      LD_PRELOAD: x.so\n      PATH: ./bin\n      NIX_CONFIG: x\n    permissions:"));
+  assert.deepEqual(found(root), [
+    ".github/workflows/ci.yml:9: actions.env",
+    ".github/workflows/ci.yml:16: actions.env",
+    ".github/workflows/ci.yml:17: actions.env",
+    ".github/workflows/ci.yml:18: actions.env",
+    ".github/workflows/ci.yml:19: actions.env",
+  ]);
+});
+
+test("allows env on an action step", () => {
+  const root = tree(goodWorkflow.replace("          persist-credentials: false\n", "          persist-credentials: false\n        env:\n          FOO: bar\n"));
   assert.deepEqual(checkActions(root), []);
+});
+
+test("refuses working-directory on a step and in defaults", () => {
+  const root = tree(goodWorkflow.replace("        run: nix develop -c just check\n", "        run: nix develop -c just check\n        working-directory: evil\n")
+    .replace("    runs-on: ubuntu-24.04\n    permissions:", "    runs-on: ubuntu-24.04\n    defaults:\n      run:\n        working-directory: evil\n    permissions:"));
+  assert.deepEqual(found(root), [".github/workflows/ci.yml:14: actions.working-directory", ".github/workflows/ci.yml:23: actions.working-directory"]);
+});
+
+test("reports an escape YAML has but JSON lacks as a problem, not a crash", () => {
+  const root = tree(goodWorkflow.replace("    name: check\n", '    name: "a\\x0a"\n'));
+  assert.deepEqual(found(root), [".github/workflows/ci.yml:10: actions.yaml"]);
 });
 
 test("fails on a pinned action without its version comment", () => {

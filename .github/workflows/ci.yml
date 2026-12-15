@@ -39,6 +39,8 @@ jobs:
               - 'nix/**'
               - 'rust-toolchain.toml'
               - 'modules/earful/**'
+              - 'justfile'
+              - '.github/workflows/ci.yml'
 
   check:
     name: check
@@ -80,9 +82,9 @@ jobs:
       - name: Build the flake's packages and checks
         run: nix develop -c just flake-check
 
-  # The one check the `main` ruleset requires. It fails when any job it needs failed or was cancelled; a job
-  # skipped by its path filter counts as passed. Its only step is `exit 1`, the one exception `actions-check`
-  # allows, so it needs no checkout and no Nix.
+  # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and `flake`
+  # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
+  # `actions-check` allows, so it needs no checkout and no Nix.
   required:
     name: required
     if: always()
@@ -90,6 +92,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Fail if a needed job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - name: Fail unless every needed job passed
+        if: >-
+          needs.changes.result != 'success' ||
+          needs.check.result != 'success' ||
+          (needs.flake.result != 'success' &&
+          !(needs.flake.result == 'skipped' && needs.changes.outputs.nix != 'true'))
         run: exit 1

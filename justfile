@@ -146,9 +146,3 @@ actions-check:
 [group('check')]
 flake-check:
     nix flake check --print-build-logs
-
-# List flake inputs with newer revisions (flake.lock unchanged); fails if any; --issue opens or updates an issue
-[group('check')]
-[positional-arguments]
-flake-update-check *args:
-    node scripts/flake-update.ts "$@"

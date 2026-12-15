@@ -44,7 +44,7 @@
 - [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
 - [x] 3.3 Nix build job for changes under `modules/earful/` or `flake.nix`
 - [x] 3.4 Harden workflows: actions pinned to commit hashes, read-only default token, `actions-check` (zizmor); verify an unpinned action fails
-- [x] 3.5 Dependabot (one-week cooldown, security updates immediate) and a weekly flake-update issue, since Dependabot cannot update `flake.lock`; CodeQL as a workflow, OpenSSF Scorecard (branch ruleset and private vulnerability reporting are done, design 3a)
+- [x] 3.5 Dependabot for actions, cargo, `flake.lock` (`nix`) and dev container features (one-week cooldown; security updates immediate once the owner enables them in the repo settings); CodeQL as a workflow, OpenSSF Scorecard (branch ruleset and private vulnerability reporting are done, design 3a)
 - [x] 3.6 Require code owner review in the `main` ruleset (design 3a); verify a change under `.github/` waits for an owner
 
 ## 4. Releases

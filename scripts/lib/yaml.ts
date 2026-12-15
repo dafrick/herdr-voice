@@ -72,7 +72,11 @@ function splitComment(text: string): { value: string; comment?: string } {
 function unquote(raw: string, line: number): string {
   if (raw.startsWith('"')) {
     if (!raw.endsWith('"') || raw.length < 2) throw new YamlError(line, "unterminated double-quoted string");
-    return JSON.parse(raw.replace(/\\\//g, "/"));
+    try {
+      return JSON.parse(raw.replace(/\\\//g, "/"));
+    } catch {
+      throw new YamlError(line, `unsupported escape in ${raw}; use only JSON escapes (\\n, \\", \\\\, \\uXXXX)`);
+    }
   }
   if (raw.startsWith("'")) {
     if (!raw.endsWith("'") || raw.length < 2) throw new YamlError(line, "unterminated single-quoted string");

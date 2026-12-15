@@ -168,8 +168,8 @@ running.
   (`owner/action@<40 hex> # v1.2.3`), and top-level `permissions:` are read-only. Write workflows in plain
   block-style YAML (no anchors or flow-style steps).
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
-- Not in `just check`: `flake-check` (`nix flake check`, which CI runs when Nix or Earful files change) and
-  `flake-update-check`, which lists flake inputs with newer revisions without touching `flake.lock`.
+- Not in `just check`: `flake-check` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
+  `ci.yml` change.
 
 **Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
 ([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
@@ -187,15 +187,16 @@ The workflows are in `.github/workflows/`. Every job checks out the repo, instal
 store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `actions-check`).
 
 - **CI** (`ci.yml`, every pull request and push to `main`): `check` runs `just check`; `flake` runs `just
-  flake-check` when `flake.nix`, `flake.lock`, `nix/`, `rust-toolchain.toml` or `modules/earful/` changed;
-  `required` fails if any of them failed or was cancelled. The `main` ruleset requires only `required`, so a new
+  flake-check` when `flake.nix`, `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, the `justfile`
+  or `ci.yml` changed; `required` fails unless `changes` and `check` succeeded and `flake` succeeded or was
+  skipped by its filter. The `main` ruleset requires only `required`, so a new
   job just goes into its `needs:` list.
 - **CodeQL** (`codeql.yml`) and **Scorecard** (`scorecard.yml`) report to the Security tab; they do not block a
   merge.
-- **Dependabot** (`.github/dependabot.yml`) proposes weekly updates of actions, crates and dev container
-  features, each release at least 7 days old; security updates come at once. For `flake.lock`, the weekly
-  **Flake update** workflow (`flake-update.yml`) opens or updates an issue labelled `dependencies`; to act on it,
-  run `nix flake update`, then `just check`, and open a pull request.
+- **Dependabot** (`.github/dependabot.yml`) proposes weekly updates of actions, crates, `flake.lock` inputs and
+  dev container features, each release at least 7 days old. Security updates, which would skip the wait, are
+  not on yet: they need Dependabot alerts and security updates turned on in the repo settings, which the owner
+  does.
 
 **Reproducing a CI failure.** The failed step's name says which recipe ran (`Run every check` is `just check`;
 its log names the failing step, as in `check failed: docs-check`). Run the same recipe at the same commit in the
