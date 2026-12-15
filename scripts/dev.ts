@@ -1,0 +1,127 @@
+// Keeps what recipes start off the person's real folders (ADR 0019, design 2i).
+//
+//   node scripts/dev.ts env -- <command> [args...]   run a command with the XDG folders under $HERDR_VOICE_DEV_DIR
+//   node scripts/dev.ts clean                         stop leftover journey sandboxes and remove those folders
+//
+// Recipes that start Earful or herdr-app run through `env`. XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and
+// XDG_CACHE_HOME go to .dev/ in the working tree. XDG_RUNTIME_DIR holds sockets, whose paths may be at most 107
+// bytes, too short for .dev/ in a deep checkout, so it is a short private folder in the temporary folder instead,
+// named after the working tree so `clean` finds it.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join, resolve } from "node:path";
+import { repoRoot } from "./lib/repo.ts";
+
+/** Sandboxes started by the journey runner are named with this prefix (scripts/journeys/lib/herdr.ts). */
+export const sandboxPrefix = "hvj-";
+/** The herdr-app sandbox script keeps each sandbox here (scripts/journeys/sandbox/sandbox). */
+export const sandboxBase = "/var/tmp";
+
+/** The folder for runtime files: $HERDR_VOICE_DEV_DIR, else .dev/ in the working tree. */
+export function devDir(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  return resolve(env.HERDR_VOICE_DEV_DIR || join(root, ".dev"));
+}
+
+/** The short runtime folder that belongs to a dev folder. */
+export function runtimeDir(dev: string, tmp = tmpdir()): string {
+  return join(tmp, `hv-${createHash("sha256").update(dev).digest("hex").slice(0, 12)}`);
+}
+
+/** The XDG variables for a dev folder. */
+export function xdgEnv(dev: string, tmp = tmpdir()): Record<string, string> {
+  return {
+    HERDR_VOICE_DEV_DIR: dev,
+    XDG_CONFIG_HOME: join(dev, "config"),
+    XDG_DATA_HOME: join(dev, "share"),
+    XDG_STATE_HOME: join(dev, "state"),
+    XDG_CACHE_HOME: join(dev, "cache"),
+    XDG_RUNTIME_DIR: runtimeDir(dev, tmp),
+  };
+}
+
+/**
+ * Creates the folders. The runtime folder is in a shared temporary folder, so it must be ours, private and not a
+ * link; otherwise someone else could read the sockets in it.
+ */
+export function prepare(env: Record<string, string>): void {
+  for (const k of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) mkdirSync(env[k], { recursive: true });
+  const run = env.XDG_RUNTIME_DIR;
+  if (!existsSync(run)) mkdirSync(run, { mode: 0o700 });
+  const st = lstatSync(run);
+  const uid = userInfo().uid;
+  if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid || (st.mode & 0o077) !== 0) {
+    throw new Error(`${run} is not a private folder of this user; remove it and run again`);
+  }
+}
+
+/** Leftover journey sandboxes: /var/tmp/herdr-app-hvj-* folders owned by this user. */
+export function leftoverSandboxes(base = sandboxBase): string[] {
+  if (!existsSync(base)) return [];
+  const uid = userInfo().uid;
+  return readdirSync(base)
+    .filter((n) => n.startsWith(`herdr-app-${sandboxPrefix}`))
+    .filter((n) => {
+      try {
+        return statSync(join(base, n)).uid === uid;
+      } catch {
+        return false;
+      }
+    })
+    .map((n) => n.slice("herdr-app-".length))
+    .sort();
+}
+
+/** True when `pid` is the Weston of sandbox `name`, so stopping it cannot hit an unrelated process. */
+export function isSandboxDisplay(pid: string, name: string): boolean {
+  if (!/^\d+$/.test(pid)) return false;
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes(`--socket=herdr-app-${name}`);
+  } catch {
+    return false;
+  }
+}
+
+function clean(root: string): void {
+  const dev = devDir(root);
+  const env = { ...process.env, ...xdgEnv(dev) };
+  const script = join(root, "scripts/journeys/sandbox/sandbox");
+  for (const name of leftoverSandboxes()) {
+    const dir = join(sandboxBase, `herdr-app-${name}`);
+    // The script's `down` kills the pid in xpid; a stale file could name a process that is no longer Weston.
+    const xpid = join(dir, "xpid");
+    if (existsSync(xpid) && !isSandboxDisplay(readFileSync(xpid, "utf8").trim(), name)) rmSync(xpid);
+    const r = spawnSync(script, ["down"], { env: { ...env, HERDR_APP_SANDBOX: name }, encoding: "utf8" });
+    if (r.status !== 0) rmSync(dir, { recursive: true, force: true });
+    console.log(`stopped leftover sandbox ${name}`);
+  }
+  for (const dir of [dev, env.XDG_RUNTIME_DIR!]) {
+    if (existsSync(dir)) {
+      rmSync(dir, { recursive: true, force: true });
+      console.log(`removed ${dir}`);
+    }
+  }
+}
+
+function main(argv: string[]): number {
+  const root = repoRoot;
+  if (argv[0] === "clean" && argv.length === 1) {
+    clean(root);
+    return 0;
+  }
+  if (argv[0] === "env" && argv[1] === "--" && argv.length > 2) {
+    const env = xdgEnv(devDir(root));
+    prepare(env);
+    const r = spawnSync(argv[2], argv.slice(3), { stdio: "inherit", env: { ...process.env, ...env } });
+    if (r.error) {
+      console.error(`${argv[2]}: ${r.error.message}`);
+      return 127;
+    }
+    return r.status ?? 1;
+  }
+  console.error("usage: node scripts/dev.ts env -- <command> [args...] | clean");
+  return 2;
+}
+
+if (import.meta.main) process.exit(main(process.argv.slice(2)));
