@@ -28,13 +28,13 @@ codeowners-gen:
 # Start a new ADR from docs/adrs/template.md with the next number
 [group('adr')]
 adr-new title:
-    node scripts/adr.ts new {{quote(title)}}
+    @node scripts/adr.ts new {{quote(title)}}
 
 # List ADRs (number, status, title); give a path to list only those that cover it; --verbose, --json
 [group('adr')]
 [no-cd]
 adr-list *args:
-    node {{quote(justfile_directory() / "scripts/adr.ts")}} list {{args}}
+    @node {{quote(justfile_directory() / "scripts/adr.ts")}} list {{args}}
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -59,7 +59,7 @@ spec-check:
 [group('adr')]
 [group('check')]
 adr-check:
-    node scripts/adr.ts check
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/adr.ts check
 
 # Check the root and module documents, their links and .github/CODEOWNERS
 [group('check')]
