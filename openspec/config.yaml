@@ -1,0 +1,48 @@
+schema: spec-driven
+
+context: |
+  Whole-repo context only (ADR 0001); what one module needs is in that module's CONTRIBUTING.md and AGENTS.md.
+  The repo is a modular monolith (ADR 0003): every folder in modules/ is a separately released module. Earful
+  (modules/earful/) is a UI-agnostic local dictation service in Rust; herdr-voice (modules/herdr-voice/) is a
+  herdr-app mod and Earful's first client; clerical (modules/clerical/) is a general CLI checker. Modules use one
+  another only through published interfaces. docs/architecture.md holds
+  the principles, decisions and interfaces; a change that departs from it updates it. ADRs are in docs/adrs/.
+  Specs are grouped by module: openspec/specs/<module>/<capability>/, and openspec/specs/repo/ for the whole repo.
+  Behaviour that crosses modules is split into one capability per module.
+  Earful knows no UI: every client uses the documented protocol. Only the herdr-terminal sink and the mod know
+  about herdr.
+  Linux first (X11 and Wayland, PipeWire/PulseAudio/ALSA); macOS next; Windows later. Herdr TUI is out of scope.
+  Dictated text is submitted only when the person asks for it (ADR 0012).
+  Theyisuskill/herdr-voice (MIT) is a reference for ideas only; do not copy its code.
+  Keep transcripts and audio out of logs; tests use synthetic audio and text only.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

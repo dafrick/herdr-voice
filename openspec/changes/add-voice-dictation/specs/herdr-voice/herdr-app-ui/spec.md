@@ -1,0 +1,281 @@
+# Spec Delta
+
+## Purpose
+
+Defines the herdr-voice mod: what the person sees and uses inside herdr-app to dictate. The mod is a client of
+the Earful service and uses only its public protocol and CLI. It covers the inline mic, the key and palette
+commands, notifications, the popup, first-run setup and how the mic gets into the layout.
+
+Control sizes used below:
+
+| Size | States |
+|---|---|
+| minimal | idle, inserted (check), no microphone, needs setup |
+| small | starting, transcribing, cleaning up (change 3), paused (change 2), discarded, busy |
+| expanded | recording, recording in its last 30 seconds |
+
+## ADDED Requirements
+
+### Requirement: Inline mic control in three sizes
+The system SHALL show one mic control floating at the bottom edge of the terminal area, near where agents draw
+their input box, in one of three sizes: minimal (an icon only), small (an icon and a short word or two) and
+expanded (× cancel, the live level meter and ■ finish), and a notification form for messages. Moving between sizes SHALL animate the width and
+content smoothly with herdr-app's native transitions, never with a timer.
+
+#### Scenario: Idle
+- **GIVEN** no dictation is active
+- **THEN** the control is minimal and shows only the mic icon, and clicking it starts a dictation in the focused terminal
+
+#### Scenario: Recording
+- **GIVEN** a dictation is recording
+- **THEN** the control is expanded with × on the left, the level meter in the middle and ■ on the right
+- **AND** clicking × cancels and clicking ■ finishes the dictation
+
+#### Scenario: Last 30 seconds
+- **GIVEN** a dictation has 30 seconds or less before its recording limit
+- **THEN** the expanded control also shows the remaining seconds in the warning colour
+
+#### Scenario: Transcribing
+- **WHEN** recording has stopped and the text is being transcribed or delivered
+- **THEN** the control shrinks to small with a native spinner and "Transcribing", and × appears on hover to cancel
+
+#### Scenario: Inserted
+- **WHEN** text has been inserted
+- **THEN** the control shrinks to minimal with a check mark for about 2 seconds and then shows the mic again
+
+#### Scenario: Smooth size change
+- **WHEN** the control moves from expanded to small to minimal
+- **THEN** each change animates the width over about 200 ms and the content cross-fades
+
+### Requirement: Starting state
+The system SHALL show a distinct small "Starting" state from the start request until Earful reports that audio
+is flowing, so the person knows not to speak yet, and SHALL expand to recording only then.
+
+#### Scenario: Cold start
+- **GIVEN** Earful is not running
+- **WHEN** the person presses the key
+- **THEN** the control shows "Starting" with a pulsing mic until audio flows, then expands to recording
+
+#### Scenario: Start fails
+- **WHEN** Earful cannot open a microphone
+- **THEN** the control leaves "Starting" for the no-microphone state and never shows the meter
+
+### Requirement: Discarded and no-microphone states
+The system SHALL show "Discarded" in the small size for about 1.5 seconds after a cancel or a dictation without
+speech, and SHALL show a crossed-out mic in the minimal size while the last start found no usable microphone,
+until the next attempt.
+
+#### Scenario: Cancel
+- **WHEN** the person clicks × during a dictation
+- **THEN** the control shows "Discarded" briefly and returns to the mic, with no notification
+
+#### Scenario: No microphone
+- **GIVEN** the last start failed because no input device exists
+- **THEN** the control shows the crossed-out mic, and clicking it shows the microphone notice with "Choose microphone"
+
+### Requirement: Notifications in the control
+The system SHALL show outcome messages as a notification form of the control itself: it widens to one line of
+text and at most one action, stays about 6 seconds (longer while hovered), and then returns to minimal. It SHALL
+fall back to a herdr-app notification only when the control is not on screen. A successful insert and a cancel
+SHALL NOT notify.
+
+#### Scenario: Target gone
+- **WHEN** a dictation finishes after its terminal exited
+- **THEN** the control widens to the warning "Copied to clipboard" with an "Insert" action that inserts into the focused
+  terminal
+
+#### Scenario: Fallback without a clipboard
+- **WHEN** a dictation ends with outcome `kept`
+- **THEN** the control widens to "Couldn't copy · text kept" with a "Show" action that opens the popup
+
+#### Scenario: No speech
+- **WHEN** a dictation ends with outcome `no_speech`
+- **THEN** the control shows "Didn't hear anything" and then returns to the mic
+
+#### Scenario: Control not shown
+- **GIVEN** the person skipped adding the mic to the layout
+- **WHEN** a dictation ends without inserting
+- **THEN** the message appears as a herdr-app notification instead
+
+### Requirement: Busy states
+The system SHALL show a small "Busy" state naming where the active dictation is, with × to cancel it, when the
+person tries to start while a dictation is recording elsewhere, and SHALL NOT finish or move that dictation.
+
+#### Scenario: Key pressed in another pane
+- **GIVEN** the mod started a dictation in pane A and it is recording
+- **WHEN** the person presses the toggle key while pane B is focused
+- **THEN** the control shows "Busy · recording in A" with ×, the dictation keeps recording for pane A
+- **AND** clicking × cancels it, and pressing the key while pane A is focused finishes it
+
+#### Scenario: Another app is dictating
+- **GIVEN** another app is dictating through Earful
+- **WHEN** the person presses the toggle key
+- **THEN** the control shows "Busy · <app name>" with × and starts nothing
+
+### Requirement: Input level meter
+The system SHALL show the microphone input level while recording, as a row of bars that follow the most
+recent level samples, so the person can see the microphone is picking them up. The meter SHALL be driven by
+level samples Earful publishes, at no more than 12 updates per second, and SHALL stop updating when
+recording stops or the window is hidden.
+
+#### Scenario: Speaking
+- **GIVEN** a dictation is recording
+- **WHEN** the person speaks
+- **THEN** the bars rise with their voice within about 150 ms
+
+#### Scenario: Muted microphone
+- **GIVEN** a dictation is recording and the input is silent
+- **THEN** the bars stay flat at their minimum height
+
+#### Scenario: Window hidden
+- **GIVEN** a dictation is recording and the herdr-app window is hidden
+- **THEN** the mod stops redrawing the meter until the window is visible again
+
+### Requirement: Choosing a microphone
+The system SHALL use the system's default input device unless the person picks one, re-reading the default at
+every start so a change of default is followed. The popup SHALL list the input devices with a live level to test
+each, and right-clicking the mic SHALL offer the same list.
+
+#### Scenario: Default changes
+- **GIVEN** the setting is "System default" and the person plugs in a headset that becomes the default
+- **WHEN** they start the next dictation
+- **THEN** the headset is used
+
+#### Scenario: Picked device missing
+- **GIVEN** the person picked a USB mic that is unplugged
+- **WHEN** they start a dictation
+- **THEN** the system default is used and the control notes "Using <default name>"
+
+### Requirement: Mod places the mic on request
+The system SHALL offer a one-click action that adds the mic at the bottom right of the current layout's terminal
+area: in place on a layout the person owns, or, on a built-in layout, in a copy it makes and switches to after
+saying why. It SHALL change no layout without that click, SHALL offer to remove the mic, and the key and palette
+SHALL work without it.
+
+#### Scenario: Own layout
+- **GIVEN** the current layout is one the person made
+- **WHEN** they click "Add the mic"
+- **THEN** the mic appears at the bottom right of the terminal area and no other part of the layout changes
+
+#### Scenario: Built-in layout
+- **GIVEN** the current layout is herdr-app's built-in "Herdr" layout
+- **WHEN** they click "Make my copy with the mic"
+- **THEN** a copy named "Herdr + mic" is created with the mic and becomes the current layout
+
+#### Scenario: Skipped
+- **WHEN** the person chooses "Skip, use the key"
+- **THEN** no layout changes and the toggle key still starts dictation
+
+### Requirement: Keyboard toggle
+The system SHALL provide a toggle command bound by default to Ctrl+Space, which the person can change in the popup
+or in `keys.json`. It SHALL NOT replace a binding the person already has for that key.
+
+#### Scenario: Toggle by key
+- **GIVEN** a terminal is focused
+- **WHEN** the person presses it twice with speech in between
+- **THEN** a dictation starts on the first press and stops on the second
+
+#### Scenario: Key already taken
+- **GIVEN** the person's `keys.json` already binds Ctrl+Space
+- **WHEN** the mod is installed
+- **THEN** their binding is kept and setup asks them to pick another key
+
+#### Scenario: Change the key
+- **WHEN** the person records a new key in the popup
+- **THEN** the toggle moves to that key and Ctrl+Space goes back to the terminal
+
+### Requirement: Palette entries
+The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup.
+
+#### Scenario: From the palette
+- **WHEN** the person opens the palette and types "dictate"
+- **THEN** the toggle entry is offered and running it toggles dictation
+
+### Requirement: Result and settings popup
+The system SHALL provide a popup with the last result (copy, copy without replacements, insert again, clear),
+microphone, model and language selection, the toggle key, the vocabulary list, replacement rules and the recording limit. Settings SHALL be
+saved on request and apply to the next dictation.
+
+#### Scenario: Edit vocabulary
+- **WHEN** the person adds a term in the popup and saves
+- **THEN** the next dictation uses the updated list
+
+#### Scenario: Settings locked while active
+- **GIVEN** a dictation is active
+- **THEN** the save button is disabled and says settings apply once the dictation ends
+
+### Requirement: Earful setup
+The system SHALL detect a missing, unrunnable or too old Earful service, or a missing model, and SHALL show a
+setup badge on the mic and a setup step in the popup instead of failing silently.
+
+#### Scenario: Earful not installed
+- **GIVEN** no `earful` is on PATH or in the mod's install folder
+- **THEN** the mic shows a setup badge, and clicking it opens setup at "Install the dictation service"
+
+#### Scenario: Earful too old
+- **GIVEN** the installed Earful reports an older protocol than the mod needs
+- **THEN** setup offers "Update Earful" and names the required version
+
+### Requirement: One-click Earful install
+The system SHALL install the Earful release named in the mod's lock file with one click: download the release for
+this platform, verify its SHA-256, and place it in Earful's own data folder without root and without changing
+PATH. It SHALL use an `earful` already on PATH instead when that one's protocol meets the mod's need.
+
+#### Scenario: Install
+- **WHEN** the person clicks "Install" in setup
+- **THEN** the pinned release is downloaded, verified and installed, and setup moves to the model step
+
+#### Scenario: Checksum mismatch
+- **GIVEN** the downloaded file does not match the lock file's checksum
+- **THEN** nothing is installed and setup says the download failed verification
+
+#### Scenario: Already on PATH
+- **GIVEN** an `earful` installed with Nix is on PATH and its protocol is new enough
+- **THEN** setup skips the install step and uses it
+
+### Requirement: Mod uses only Earful's public interface
+The mod SHALL talk to Earful only through the documented protocol over the local WebSocket and the CLI, starting dictations with sink
+`herdr-terminal` and the focused terminal as target. When no terminal is focused it SHALL say "Focus a terminal
+to dictate" and start nothing.
+
+#### Scenario: No terminal focused
+- **GIVEN** the focused pane holds no terminal
+- **WHEN** the person presses the toggle key
+- **THEN** no dictation starts and the mod says "Focus a terminal to dictate"
+
+#### Scenario: Service stops during a dictation
+- **GIVEN** the mod is connected and a dictation it started is recording
+- **WHEN** the connection closes because the service died
+- **THEN** the control shows that the dictation was lost, and the next press connects again
+
+#### Scenario: Service exits when idle
+- **GIVEN** the mod is connected and the service exits after its idle time
+- **THEN** the control shows idle and the mod opens no connection until the person uses it
+
+### Requirement: No idle polling
+The system SHALL update the control from state events and SHALL NOT start a process on a fixed timer
+while idle.
+
+#### Scenario: Idle for an hour
+- **GIVEN** no dictation is started for an hour
+- **THEN** the mod has started no process during that hour
+
+### Requirement: Guided first dictation
+The system SHALL end first-run setup with a practice dictation: it asks the person to press the key and read a
+short sentence, coaches each state of the control as it happens, and shows the transcript in setup instead of
+inserting it anywhere. When the level stays flat it SHALL offer to choose another microphone, and when the text
+is poor it SHALL offer a larger model.
+
+#### Scenario: Practice works
+- **GIVEN** setup has installed Earful and a model
+- **WHEN** the person presses Ctrl+Space, reads the sentence and presses it again
+- **THEN** setup shows the transcript and "That's it", and nothing was typed into a terminal
+
+#### Scenario: Can't hear the person
+- **GIVEN** the practice dictation is recording
+- **WHEN** the level stays at its floor for 4 seconds
+- **THEN** setup says "We can't hear you" and lists the microphones with live levels
+
+#### Scenario: Skip the practice
+- **WHEN** the person clicks "Skip"
+- **THEN** setup ends and dictation works as normal

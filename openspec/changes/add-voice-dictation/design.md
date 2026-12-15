@@ -1,0 +1,157 @@
+# Design
+
+## Context
+
+`docs/architecture.md` sets the shape: Earful is a UI-agnostic service reached through a local WebSocket and a
+CLI (ADR 0009); herdr-voice is a mod that uses both. This design covers the decisions specific to this first
+change. Constraints from herdr-app: mods run JavaScript with no DOM, Node or `setTimeout`; they can run programs
+(`exec`, 30 s default), open TCP connections and WebSockets (not Unix sockets), show toasts, receive key and palette commands, and edit personal layouts.
+Key bindings fire on press only. herdr-core has no non-submitting paste method; `hc send` and `terminal.send`
+press Enter.
+
+## Goals / Non-Goals
+
+**Goals:** first dictation in under a minute after installing the mod; second and later dictations deliver
+in about 2 s for 30 s of speech with `base` on a laptop CPU [TO MEASURE]; nothing ever submitted; zero cost while
+idle; a protocol a second UI can use without changes.
+
+**Non-Goals:** other platforms, other UIs, streaming, pause, cleanup, history, analytics (later changes).
+
+## Decisions
+
+### 1. One binary, CLI and service
+`earful` is the CLI; `earful serve` is the service. CLI commands read `connection.json` and connect to the WebSocket;
+if no service answers and the command needs one, they spawn `earful serve --detach` and retry for up to 2 s. The
+service takes `flock` on `earful.lock` in the runtime folder before it listens; a second instance exits at once.
+Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}`, 0600) atomically. Idle exit after
+10 minutes with no session, closing any connections (ADR 0007). WebSocket server: `tokio-tungstenite`, which checks
+`Host` and `Origin` in its handshake callback (ADR 0009). Messages are capped at 1 MiB (`max_message_size`), and
+`hello` compares the token in constant time.
+
+### 2. Protocol types first
+`earful-proto` defines every request, reply, event and outcome code as Rust types with `serde` and `schemars`.
+`just schema` writes `modules/earful/schema/earful.openrpc.json`; CI fails on drift. The CLI's `--json` output is the
+same JSON as the protocol replies.
+
+### 3. Session engine as a state machine
+States `idle → recording → transcribing → delivering → idle`, plus `error`. Cancel is allowed in every active
+state; a cancel during transcription drops the result when inference returns. The model loads on a blocking
+thread as soon as recording starts, so a cold load overlaps with speech, and stays loaded until the service exits.
+
+### 4. Audio capture with cpal, kept in memory
+`cpal` (ALSA backend) records the default input as mono f32, resampled to 16 kHz with `rubato` when needed, into a
+`Vec<f32>` (5 minutes ≈ 19 MB). Never written to disk. The capture callback also computes RMS per 100 ms window
+for `event.level`.
+
+### 5. Whisper through whisper-rs
+whisper.cpp statically linked; vocabulary becomes the initial prompt; features `vulkan` and `cuda` for GPU builds.
+The `vulkan` feature links `libvulkan.so.1` (whisper-rs 0.16), so a release tarball carries two binaries: `earful`
+(CPU, the entry point) and `libexec/earful-vulkan`. Before loading a model, `earful serve` probes the loader with
+`dlopen` and a device check in a child process; if both work it execs `earful-vulkan serve`, else it stays on CPU
+and reports the backend in `hello`. This keeps ADR 0017's one download and optional loader.
+Silence: an energy gate before inference, then whisper's no-speech probability. Each kind of model runs on its own
+worker thread, fed by the pipeline (13).
+
+### 6. Models: fixed, checksummed catalogue
+Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs and SHA-256. Download over HTTPS
+(`ureq` + `rustls`) to `.partial`, verify, rename into `$XDG_DATA_HOME/earful/models/`. Progress in `models.json`
+and `event.models`.
+
+### 7. herdr-terminal sink through `hc connect` and a framed attach
+Spawn `hc connect`, `hello {framed: true}`, `terminal.get` for the size, `terminal.attach` at that size with no
+history, read the first paint for the latest `CSI ?2004h/l`, send the sanitised text as one DATA frame (wrapped in
+`ESC[200~ … ESC[201~` when enabled), confirm with a following RPC round trip, CLOSE. Never FOCUS, RESIZE or CR.
+Behind cargo feature `sink-herdr`, on in release builds. We ask upstream for `terminal.paste`; if it lands it
+replaces this path.
+
+### 8. Configuration and last result
+Earful is the only writer of `config.toml`; clients use `config.set`, which validates and writes atomically and is
+refused while a dictation is active. The last result (raw, final, target, outcome) lives in
+`$XDG_RUNTIME_DIR/earful/last.json` (0600), so it survives idle exit and disappears at logout.
+
+### 9. Mod ↔ Earful
+The mod runs `earful service connect --json` with `exec` to get `{url, token}`, opens the WebSocket with
+`WebSocket.connect(url)`, sends `hello` with the token and subscribes to `state` and `level` events. It reads them
+in a loop of `socket.read()`, which waits without a timer. When the service exits it closes the connection; the mod
+shows idle and connects again on the next press. Other actions use the same connection; setup and install use short
+CLI commands. Before the first command it resolves the binary:
+PATH first if `earful version --json` reports a protocol with the same major and at least the minor the mod needs, else
+`$XDG_DATA_HOME/earful/bin/current/earful`, else setup.
+
+### 10. One-click install from the mod
+`modules/herdr-voice/mod/earful.lock.json` lists `{version, protocol, assets: {linux-x86_64: {url,
+sha256}, linux-aarch64: …}}`. Setup downloads with `exec curl -fL` to a temp file, checks it with `sha256sum`,
+unpacks it into `$XDG_DATA_HOME/earful/bin/<version>/`, runs `earful version --json` there to confirm, and only then
+points the `bin/current` link at that folder (`docs/architecture.md`). Updates (`add-earful-updates`) install the
+next version beside it and move the link. No root, no PATH change.
+
+### 11. The inline mic and its placement
+A floating block over the layout's tab node, `"edge": "bottom", "align": "end"`. Idle: a 28 px mic. Active:
+`× [meter] ■`. Width and bar heights animate with `.transition`; the spinner uses `svg(ring).spin(900)`. The meter
+re-renders only on `event.level` (10 Hz while recording) and stops while `window()?.visible` is false.
+mod.json uses `"place": "none"`. "Add the mic" reads `layout()`, adds the floating entry to the single tab node and
+calls `layout.set`. herdr-app's built-in layouts reject structural edits and are restored at start, so on those the
+mod runs `layout.clone {name, as: "<name>-mic"}` first, then `layout.set` on the copy. "Remove the mic" reverses it.
+
+- *Rejected: editing `layouts/main.json` directly*: herdr-app restores built-in layouts and moves edits to
+  `<name>-edited`.
+- *Rejected: a bottom pane header*: a pane has one header, and the default layout uses it for `sheet-pane`.
+- *Rejected: a docked bar*: rejected in review in favour of the inline mic.
+
+### 12. Control sizes, states and notifications
+Three sizes (minimal, small, expanded) and a notification form, one floating block whose width and content
+animate through herdr-app's `.transition`. Messages show in the control, where the person is looking; `notify()` is
+only the fallback when the control is not on screen. The control shows "Starting" until Earful reports `recording`,
+which it does only once audio frames arrive; the model may still be loading then, and audio is kept meanwhile.
+
+### 13. Pipeline-ready engine
+The engine is built as stages (capture → segment → transcribe → replace → deliver) over bounded channels, passing
+`{session_id, seq, payload}` messages, with sessions as a list in the protocol. This change runs one segment per
+recording and one session at a time; later changes add pause marks, a processing queue and, possibly, chunked
+transcription without touching the protocol (ADR 0015).
+
+### 14. Microphone choice
+Config `device = "system"` resolves the default at every start, so following the desktop's default needs nothing.
+A named device falls back to the default when missing (note `device_fallback`). `devices.list` feeds the popup's
+picker, which shows a live level per device during a test.
+
+### 15. Practice dictation in setup
+The last setup step runs a real dictation with sink `return`, so nothing is typed anywhere, and coaches each state
+of the control as it appears. A flat level for 4 s opens the microphone picker.
+
+### 16. Testing with test mode and real models
+Unit tests and journeys use Earful's `test-mode` (ADR 0018): scripted transcription, no model. That cannot show a
+model, audio or inference failure, so a separate suite in `modules/earful/tests/models/` runs the real backend
+with real models on recorded speech (`just model-test`, tooling from `add-repo-foundation` design 2h):
+
+- English and German fixtures, each with a word error rate limit per model; vocabulary hints; silence; a
+  recording longer than one chunk.
+- Failure modes: a missing, corrupt and wrong-checksum model; a download cut off and resumed; the microphone lost
+  mid-recording (fake device); cancel during transcription; the service killed during transcription.
+- The smallest model that shows each behaviour (`tiny`, `base`), checksummed and cached.
+- Too slow for every pull request: CI runs it nightly, on pull requests touching the paths in
+  `tests/models/PATHS`, and on demand; it is not part of `just check`.
+
+## Risks / Trade-offs
+
+- [The attach path is meant for viewers] → Attach at the current size, never FOCUS or RESIZE, integration test per
+  herdr-core release, push upstream for `terminal.paste`.
+- [A background service holds a model in RAM (≈ 200 MB for `base`)] → Idle exit after 10 minutes, configurable.
+- [Layout copy stops following herdr-app's built-in layout updates] → Explained before the click; "Remove the mic"
+  switches back; upstream ask for a mod slot.
+- [The floating mic can cover agent text at its default spot] → Draggable; check common agents with screenshots.
+- [Wayland without data-control (GNOME) breaks the clipboard sink] → Outcome `kept` with reason `clipboard_unavailable`, text in the popup; the clipboard fallback (ADR 0012) cannot help there either.
+- [ALSA default differs from the desktop's microphone] → Use the PipeWire/Pulse ALSA default; the device setting
+  and the practice dictation catch it
+
+## Migration Plan
+
+New project. Rollback: remove the mod folder, the layout copy if made, `$XDG_DATA_HOME/earful/`,
+`$XDG_CONFIG_HOME/earful/`.
+
+## Open Questions
+
+- Whether whisper.cpp's Silero VAD beats the energy gate enough to justify its download.
+- Default key Ctrl+Space: free in herdr-app's defaults, but fcitx uses it to switch input methods and shells and
+  Emacs use it as set-mark (the terminal receives NUL). Setup detects a taken key in `keys.json` and asks for
+  another; fcitx conflicts are only documented, since the mod cannot see them.

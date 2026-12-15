@@ -1,0 +1,74 @@
+# Tasks
+
+Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, release pipeline).
+
+## 1. Protocol
+
+- [ ] 1.1 Define protocol 1.0.0 types in `earful-proto` (hello, dictation.*, events.*, result.*, config.*, models.*, service.stop, State, outcome codes); generate the schema; verify `just schema` is clean
+- [ ] 1.2 Generate the TS client from the schema and add a round-trip test against a fake server
+
+## 2. Service shell
+
+- [ ] 2.1 `earful serve`: single instance (flock), WebSocket on `127.0.0.1:0`, `connection.json` 0600 in a 0700 runtime folder, JSON-RPC one message per frame, `hello` with token, features and sinks, `Host` and `Origin` checks; test handshake, `protocol_too_old`, `protocol_too_new`, no token, wrong token, foreign origin and host, a second instance exiting
+- [ ] 2.2 CLI as a WebSocket client that starts the service only for commands that need it (spawn detached, retry 2 s), `earful service connect --json`, `earful service stop [--now]`, output and errors per ADR 0004 (text, TOON, `--json`), passing `cli-check`; `version --json` without starting; test the first-request scenario and two concurrent starts
+- [ ] 2.3 Event subscriptions (`state`, `level`, `result`, `models`); test 250 ms publication and that no state files are written
+- [ ] 2.4 Idle exit with connected clients (connections closed), replacing a connection file left by a crash; test both
+
+## 3. Config and models
+
+- [ ] 3.1 `config.toml` (model, language, vocabulary, rules, limit) with validation, atomic writes, `busy` while active; test invalid values and the busy case
+- [ ] 3.2 Model catalogue with checksums; `models.install` with `.partial` + verify + progress; test a corrupted download
+- [ ] 3.3 Missing-model reporting in `State.needs`; test
+
+## 4. Recording and transcription
+
+- [ ] 4.1 cpal capture to memory, 16 kHz resample, RMS levels at 10 Hz as `event.level`; test with a fake input stream
+- [ ] 4.2 whisper-rs transcription with vocabulary prompt and language; model warm across sessions; test with a short WAV fixture
+- [ ] 4.3 Silence detection (energy gate + no-speech probability) → `no_speech`; test with silence and speech fixtures
+- [ ] 4.4 Replacement rules (single pass, whole words, raw kept); test the cascading case
+
+## 5. Sessions
+
+- [ ] 5.1 Session state machine with start/finish/cancel, `busy` naming the owner, finish/cancel from any client; test transitions
+- [ ] 5.2 Recording limit with 30 s warning state; test with a short limit
+- [ ] 5.3 Last result in `last.json` (0600), `result.last`, `result.copy`, `result.deliver`, clear; test permissions and `no_result`
+- [ ] 5.4 Failure handling: microphone errors → `error_mic`, inference errors → `error_model`; test that the mic is released
+
+## 6. Sinks
+
+- [ ] 6.1 Sink trait with `check` at start and `deliver`; `return` and `clipboard` sinks; test `target_not_found` and `clipboard_unavailable`; clipboard fallback for `target_gone`, `insert_failed` and `too_large`, never pressing Enter
+- [ ] 6.2 `herdr-terminal` sink behind `sink-herdr`: hc connect, framed attach at current size, bracketed-paste detection, sanitising, 64 KiB, plain typing with line breaks joined when bracketed paste is off; unit-test framing and sanitising
+- [ ] 6.3 Integration test against a real herdr-core: paste into a shell and into a fake agent; assert no CR and no resize; remote address case if available
+
+## 7. herdr-voice mod
+
+- [ ] 7.1 Mod skeleton (`place: none`, palette entries, keys.json suggestion); binary resolution (PATH ≥ protocol, else data folder, else setup); connection through `earful service connect --json` and `WebSocket.connect`, reconnecting on the next press after the service exits; `herdr-app check` passes
+- [ ] 7.2 Inline mic: idle, recording (× meter ■), last-30-seconds countdown, transcribing spinner, check mark, badges (setup, kept, error), dimmed when no terminal; transitions; screenshots of each state
+- [ ] 7.3 Level meter from `event.level`, paused while the window is hidden; verify rate and idle silence
+- [ ] 7.4 Toggle via key, click and palette; start with sink `herdr-terminal` and `focused().terminal`; "Focus a terminal to dictate"; `busy` notification naming the other app
+- [ ] 7.5 Outcome notifications (none on success or cancel); popup with last result actions and settings (save disabled while active)
+- [ ] 7.6 Setup: one-click Earful install from `earful.lock.json` (curl, sha256sum, unpack, version check), update when too old, model pick and download progress
+- [ ] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
+
+## 8. Release
+
+- [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
+- [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
+- [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
+
+## 9. Test mode and real-model tests
+
+- [ ] 9.0 Earful `test-mode` build feature (ADR 0018): audio from a WAV file or silence, scripted transcription (text, no speech, error) with delays, script format in Earful's `CONTRIBUTING.md`; off in release builds (`cargo tree` check); test that scripted and real input reach the same outcomes for no speech, error and success
+- [ ] 9.0a Real-model tests in `modules/earful/tests/models/` per design 16: English and German fixtures with word error rate limits for `tiny` and `base`, vocabulary hints, silence, a recording longer than one chunk, missing/corrupt/wrong-checksum model, a cut and resumed download, microphone lost mid-recording (fake device), cancel during transcription, service killed during transcription; fill `PATHS`
+
+## 10. Journeys (ADR 0018)
+
+- [ ] 10.1 Journey J1.1 "Dictate into an agent" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
+- [ ] 10.2 Journey J1.2 "Install, first run and practice"; paths: PATH Earful reused, download and checksum failure, model pick, practice heard and not heard
+- [ ] 10.3 Journey J1.3 "When it can't paste as is"; paths: pasted, no speech, pane closed with "Copied to clipboard", no clipboard with "Couldn't copy · text kept", line breaks joined
+- [ ] 10.4 Journey J1.4 "Microphone, model and service problems"
+- [ ] 10.5 Journey J1.5 "Time limit, key in another pane, settings"
+
+## 11. End-to-end check
+
+- [ ] 11.1 On a clean Linux account: install the mod from its folder, run setup, dictate into Claude Code, cancel one, dictate into a pane that closes, and confirm each outcome matches the specs
