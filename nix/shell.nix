@@ -23,6 +23,7 @@
   lefthook,
   openspec,
   git,
+  gh,
   ffmpeg,
   weston,
   xwayland,
@@ -65,6 +66,8 @@ mkShell {
     lefthook
     openspec
     git
+    # `just flake-update-check --issue` opens its issue through gh.
+    gh
     ffmpeg
     uv
     python3

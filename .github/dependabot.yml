@@ -1,0 +1,38 @@
+# Dependency updates (ADR 0005, design 2b). Each ecosystem waits 7 days before proposing a new release (cooldown);
+# security updates skip the wait. Minor and patch updates are grouped per ecosystem. flake.lock is not covered:
+# the `Flake update` workflow reports newer inputs in an issue instead.
+# npm (pnpm lock files) is not listed yet: no package.json exists. Add an `npm` entry with each folder that gets
+# one (modules/earful/clients/ts, the mod, the journey runner); Dependabot reports an error for a missing folder.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories:
+      - /modules/earful
+      - /modules/clerical
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  - package-ecosystem: devcontainers
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      devcontainers:
+        update-types: [minor, patch]
