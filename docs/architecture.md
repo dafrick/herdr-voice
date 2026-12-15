@@ -97,6 +97,7 @@ Methods (protocol 1.0.0; later changes add minor versions):
 | `result.last` | `{}` → `Result \| null` | Text included; only to the client that asks |
 | `result.deliver` | `{id?, sink, target?}` → `Delivery` | "Insert again" / "Insert from history" |
 | `result.copy` | `{id?, variant: "final"\|"original"\|"raw"}` → `{}` | Through the service's clipboard |
+| `result.clear` | `{}` → `{}` | Delete the kept result; later `result.*` calls fail with `no_result` |
 | `service.stop` | `{now?}` → `{}` | Stop once active and queued sessions finish; `now` cancels them first |
 | `config.get` / `config.set` | `{}` → `Config` / `{patch}` → `Config` | `set` refused with `busy` while a dictation is active |
 | `models.list` / `models.install` / `models.remove` | catalogue entries, progress via `event.models` | Whisper and cleanup models |

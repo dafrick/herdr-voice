@@ -91,17 +91,16 @@ The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeSc
 through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use
 only erasable syntax (no `enum`, no parameter properties) and import with `.ts` extensions. Tests use
 `node --test` (`just script-test`, part of `just test`); each check's test builds a small repo tree in a temporary
-folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. A type check
-(`tsc --noEmit`) can be added to `lint-check` with the dev shell.
+folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. The type check
+(`tsc --noEmit`) is `script-type-check` (design 4).
 
 As built (PR 1b): lefthook comes from the dev shell and `just hook-install` installs the hook once per clone; the
 hook runs the seven recipes above and a failing one stops the commit. `lint-check` and `suppress-check` pass
 clippy `-D clippy::allow_attributes -D clippy::allow_attributes_without_reason` on the command line, so they apply
 to every module without a setting in each `Cargo.toml`. The marker script skips Markdown, which only describes
-markers, and requires a reason after each marker (after `--` for eslint). The type check is not in yet: `tsc` on
-the scripts needs Node's type definitions (`@types/node`), which neither the dev shell nor nixpkgs provides;
-the options are a root `package.json` with `typescript` and `@types/node` as development dependencies in the pnpm
-lock file (installed with scripts off), or the flake fetching them. That choice is open.
+markers, and requires a reason after each marker (after `--` for eslint). The type check came with PR 4: a root
+`package.json` with `typescript` and `@types/node` as development dependencies in the pnpm lock file, installed
+with scripts off (design 4).
 
 ### 2a. `adr-list` output
 `just adr-list [path] [--verbose]` reads only the top of each file (title and the fact lines, then the summary
@@ -258,10 +257,24 @@ after an agent review is posted as a comment. Secret scanning with push protecti
 reporting and Dependabot alerts are on; workflow tokens are read-only and cannot approve pull requests. Merged
 branches are deleted.
 
-### 4. Schema compatibility check
-`earful-proto` exports the schema as JSON. `compat-check` downloads the schema asset of the latest `earful-v*`
-release and fails when anything there is missing or changed in type in the new one. Before the first release it is
-skipped.
+### 4. Schema pipeline and compatibility check
+- `earful-proto` holds the types (serde + schemars 1) and a method and event table. Its `earful-schema` binary
+  writes `modules/earful/schema/earful.openrpc.json` (OpenRPC 1.3.2, definitions at `#/components/schemas`,
+  events under `x-events`, protocol version in `info.version`). `clients/ts/scripts/generate.ts` turns the schema
+  into `clients/ts/src/generated/` with json-schema-to-typescript (types) and a small generator of its own (method
+  and event maps, error numbers). `just schema-gen` runs both; `schema-check` and `client-check` regenerate in
+  memory and fail on any difference, naming `just schema-gen`.
+- `compat-check` reads the schema at the latest `earful-vX.Y.Z` tag (the same file the release attaches; pre-release
+  tags are ignored) and fails when the version bump is smaller than the change needs. It walks every method, event
+  and error from both schemas, following references: a removed method, field, enum value or error, a changed type
+  or constraint, a field that is no longer always sent, or a new required request field needs a major bump; an
+  addition a minor one; a description a patch. Variants other than enum values are matched by position, so the
+  check errs on the side of a bigger bump. Before the first release, or in a clone without tags, it is skipped with
+  a message saying so. In a shallow clone it fails, since it cannot tell a missing release from tags that were not
+  fetched; CI checks out with full history.
+- `script-type-check` runs `tsc --noEmit` over `scripts/`. TypeScript and `@types/node` are development
+  dependencies of a root `package.json`, in one pnpm workspace (and one `pnpm-lock.yaml`) with
+  `modules/earful/clients/ts`; installs run with `--frozen-lockfile` and without install scripts.
 
 ### 5. Release workflows
 - `earful-v*` tags: matrix `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (native ARM runner), each
@@ -275,8 +288,8 @@ skipped.
   `flake.nix`.
 
 ### 6. Placeholders
-`earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has only
-`Hello`; the mod's `main.js` renders nothing. This proves every pipeline end to end before features land.
+`earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has the
+protocol 1.0.0 types (`add-voice-dictation` tasks 1.1–1.2 landed with the schema pipeline); the mod's `main.js` renders nothing. This proves every pipeline end to end before features land.
 
 ## Risks / Trade-offs
 
