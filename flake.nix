@@ -50,8 +50,21 @@
         #   // { earful = pkgs.callPackage ./nix/earful.nix { rustToolchain = rustToolchainFor pkgs; }; }
       );
 
-      # `nix flake check` builds the pinned binaries, so a broken pin fails there.
-      checks = forAllSystems (pkgs: self.packages.${pkgs.stdenv.hostPlatform.system});
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.callPackage ./nix/shell.nix {
+          rustToolchain = rustToolchainFor pkgs;
+          herdr = self.packages.${pkgs.stdenv.hostPlatform.system};
+        };
+      });
+
+      # `nix flake check` builds the pinned binaries and the shell, so a broken pin fails there.
+      checks = forAllSystems (
+        pkgs:
+        self.packages.${pkgs.stdenv.hostPlatform.system}
+        // {
+          devShell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
+        }
+      );
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
