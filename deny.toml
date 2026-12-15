@@ -14,8 +14,8 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# Licences compatible with distributing herdr-voice under Apache-2.0. Copyleft licences (GPL, LGPL, AGPL) and
-# file-level copyleft (MPL) are not on the list; adding one needs a reason in review.
+# Licences compatible with distributing herdr-voice under Apache-2.0. Copyleft licences (GPL, LGPL, AGPL) are not
+# on the list; adding one needs a reason in review.
 allow = [
   "0BSD",
   "Apache-2.0",
@@ -28,7 +28,12 @@ allow = [
   "ISC",
   "MIT",
   "MIT-0",
+  # File-level copyleft: an MPL-2.0 crate can ship inside an Apache-2.0 binary; only changes to its own files must
+  # stay MPL-2.0 and be shared. We use such crates unchanged (option-ext, through dirs).
+  "MPL-2.0",
   "Unicode-3.0",
+  # A public-domain dedication (whisper-rs, whisper-rs-sys).
+  "Unlicense",
   "Zlib",
 ]
 confidence-threshold = 0.93

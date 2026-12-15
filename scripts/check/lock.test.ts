@@ -2,7 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkLock } from "./lock.ts";
-import { writeTree } from "../lib/fixture.ts";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { makeTree, writeTree } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
 const rules = (problems: { file: string; rule: string }[]) => problems.map((p) => `${p.file}: ${p.rule}`);
@@ -49,7 +51,7 @@ test("lock-check fails when package.json changed without pnpm-lock.yaml", () => 
 test("lock-check fails when package.json has no pnpm-lock.yaml", () => {
   const root = goodTree();
   writeTree(root, { "package.json": '{ "name": "x", "private": true }\n' });
-  assert.deepEqual(rules(checkLock(root).problems), ["pnpm-lock.yaml: lock.pnpm"]);
+  assert.deepEqual(rules(checkLock(root).problems), ["package.json: lock.pnpm"]);
 });
 
 test("lock-check fails when flake.nix has no flake.lock", () => {
@@ -68,4 +70,53 @@ test("lock-check fails when flake.nix gained an input that flake.lock lacks", ()
   const problems = checkLock(root).problems;
   assert.deepEqual(rules(problems), ["flake.lock: lock.flake"]);
   assert.match(problems[0].output ?? "", /lock file changes/);
+});
+
+test("lock-check fails on a nested package.json with no lock file in its folder or above", () => {
+  const root = goodTree();
+  writeTree(root, { "modules/demo/clients/ts/package.json": '{ "name": "client", "private": true }\n' });
+  assert.deepEqual(rules(checkLock(root).problems), ["modules/demo/clients/ts/package.json: lock.pnpm"]);
+});
+
+test("a lock file in a parent folder covers a nested package.json", () => {
+  const root = goodTree();
+  writeTree(root, {
+    "modules/demo/package.json": '{ "name": "x", "private": true }\n',
+    "modules/demo/pnpm-lock.yaml": emptyPnpmLock,
+    "modules/demo/clients/ts/package.json": '{ "name": "client", "private": true }\n',
+    "modules/demo/clients/ts/x-pnpm-lock.yaml": "not a lock file\n",
+  });
+  assert.deepEqual(rules(checkLock(root).problems), []);
+});
+
+test("lock-check fails on a lock file git does not track", () => {
+  const root = goodTree();
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+      cwd: root,
+      stdio: "ignore",
+    });
+  git("init", "-q", "-b", "main");
+  git("add", "modules/demo/Cargo.toml", "modules/demo/src");
+  assert.deepEqual(rules(checkLock(root).problems), ["modules/demo/Cargo.lock: lock.untracked"]);
+  git("add", "modules/demo/Cargo.lock");
+  assert.deepEqual(rules(checkLock(root).problems), []);
+});
+
+test("without nix, flake.lock is a note locally and a failure in CI", () => {
+  const root = makeTree({ "flake.nix": "{ outputs = _: { }; }\n", "flake.lock": "{}\n" });
+  const saved = { path: process.env.PATH, ci: process.env.CI };
+  process.env.PATH = join(root, "no-tools-here");
+  try {
+    delete process.env.CI;
+    const local = checkLock(root);
+    assert.deepEqual(rules(local.problems), []);
+    assert.match(local.notes.join("\n"), /flake\.lock: lock\.flake: skipped locally: nix not found/);
+    process.env.CI = "true";
+    assert.deepEqual(rules(checkLock(root).problems), ["flake.lock: lock.flake"]);
+  } finally {
+    process.env.PATH = saved.path;
+    if (saved.ci === undefined) delete process.env.CI;
+    else process.env.CI = saved.ci;
+  }
 });

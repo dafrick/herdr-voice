@@ -1,9 +1,9 @@
 // Helpers for the checks that wrap an existing tool (cargo, cargo-deny, cargo-vet, gitleaks, pnpm): find what to
 // run it on, run it, and report its failures by name (ADR 0002: the strongest tool first, scripts only around it).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { formatProblem, listModules } from "./repo.ts";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { formatProblem, listModules, walkFiles } from "./repo.ts";
 import type { Problem } from "./repo.ts";
 
 /** A problem found by a tool, with the tool's own output, which names the files and lines. */
@@ -38,14 +38,40 @@ export function run(cmd: string, args: string[], opts: { cwd: string; env?: Reco
 }
 
 /**
- * The Cargo workspaces to check: each module whose `Cargo.toml` is a workspace root (`[workspace]`), as the
- * path of that manifest relative to `root`. Modules are found by listing, so a new module is checked with no
- * other change (ADR 0003).
+ * The Cargo roots to check: each module's `Cargo.toml`, as a path relative to `root`. There is no Cargo.toml at the
+ * repo root, so cargo treats each one as its own workspace, whether or not it says `[workspace]`. Modules are found
+ * by listing, so a new module is checked with no other change (ADR 0003).
  */
 export function cargoWorkspaces(root: string): string[] {
   return listModules(root)
     .map((m) => `modules/${m}/Cargo.toml`)
-    .filter((f) => existsSync(join(root, f)) && /^\[workspace\]/m.test(readFileSync(join(root, f), "utf8")));
+    .filter((f) => existsSync(join(root, f)));
+}
+
+/** pnpm projects: every lock file, and every package.json with no `pnpm-lock.yaml` in its folder or above. */
+export interface PnpmProjects {
+  locks: string[];
+  withoutLock: string[];
+}
+
+/** The pnpm lock files under `root` and the package.json files none of them covers (outside node_modules). */
+export function pnpmProjects(root: string): PnpmProjects {
+  const files = walkFiles(root);
+  const base = (f: string) => f.split("/").pop();
+  const locks = files.filter((f) => base(f) === "pnpm-lock.yaml");
+  const lockDirs = new Set(locks.map((f) => dirname(f)));
+  const covered = (dir: string): boolean => lockDirs.has(dir) || (dir !== "." && covered(dirname(dir)));
+  const withoutLock = files.filter((f) => base(f) === "package.json" && !covered(dirname(f)));
+  return { locks, withoutLock };
+}
+
+/**
+ * A step that cannot run here, such as a tool the manual setup lacks. Locally it is a note; in CI (`CI` is set)
+ * it is a problem, so nothing passes there without running (ADR 0002).
+ */
+export function skipped(problems: ToolProblem[], notes: string[], problem: ToolProblem): void {
+  if (process.env.CI) problems.push(problem);
+  else notes.push(`${problem.file}: ${problem.rule}: skipped locally: ${problem.message}`);
 }
 
 /** Prints each problem's tool output, then the problem lines, and sets the exit code; true when none. */

@@ -67,8 +67,10 @@ As built (PR 1b): `check` runs the recipes listed in the `check_steps` variable,
 name is noun-verb when its last word is one of a short list of verbs in `scripts/check/just.ts` (`check`, `test`,
 `new`, `list`, `gen`, `build`, `run`, `clean`, `dry-run`, `install`); a new verb is added there in review. Every
 recipe also needs a group. The Rust checks (`fmt-check`, `lint-check`, `lock-check`, `deps-check`, `vet-check`,
-the Rust part of `suppress-check`) run on each module whose `Cargo.toml` is a workspace, found by listing
-`modules/`, from that module's folder. Tool-based checks are thin scripts in `scripts/check/` that run the tool and
+the Rust part of `suppress-check`) run on each module with a `Cargo.toml` (there is no root workspace, so each is
+its own), found by listing `modules/`, from that module's folder. A step that cannot run here (a tool missing on
+the manual path) is a note locally and a failure when `CI` is set. `lock-check` also requires every lock file to
+be tracked by git and every `package.json` to have a `pnpm-lock.yaml` in its folder or above. Tool-based checks are thin scripts in `scripts/check/` that run the tool and
 print its report, then `file: rule: message` lines; their tests run the tool on a broken fixture, offline (a
 vendored fake crates.io crate, a local RustSec database, a fake npm registry on loopback).
 
@@ -214,7 +216,7 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   `lock-check` also fails when a lock file is out of date.
 - `deps-check`: `cargo deny check` (advisories, licences, bans, sources: crates.io only) and `pnpm audit`. As built
   (PR 1b): one `deny.toml` at the root for every module, with warnings as errors; unmaintained, unsound and yanked
-  crates fail too; the licence allow-list is permissive licences only (no GPL, LGPL, AGPL or MPL). `pnpm audit`
+  crates fail too; the licence allow-list is permissive licences plus MPL-2.0 (no GPL, LGPL or AGPL). `pnpm audit`
   covers development dependencies too, since they run on contributors' machines and in CI; it is skipped with a
   message while there is no `pnpm-lock.yaml`.
 - `vet-check`: `cargo vet` with imported audits (Mozilla, Google, Bytecode Alliance); critical crates need an
@@ -222,7 +224,11 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   As built (PR 1b): each module's workspace has its own `supply-chain/` (so a module can move to its own repo),
   importing Mozilla, Google, Bytecode Alliance, Embark Studios and ISRG; `cargo vet --locked` uses the committed
   `imports.lock`. cargo-vet asks for every third-party crate, not only critical ones; non-critical crates get an
-  exemption whose `notes` say why, and `vet-check` fails on an exemption without notes.
+  exemption whose `notes` say why, and `vet-check` fails on an exemption without notes or with empty ones.
+  `suppress-check` also requires a reason on `deny.toml`'s exception entries (`reason = "…"`, or a `#` comment
+  for licence `exceptions`, which have no reason field) and on `#[rustfmt::skip]` (a `//` comment). The licence
+  list includes MPL-2.0 (file-level copyleft, fine inside an Apache-2.0 binary when its files are unchanged) and
+  Unlicense (whisper-rs).
 - `secrets-check`: gitleaks over the tree and, in CI, the pull request's commits; it also runs in the
   pre-commit hook (2c).
   As built (PR 1b): gitleaks' default rules (`.gitleaks.toml`), over every commit in the checkout, the staged

@@ -9,8 +9,19 @@ import { cargoWorkspaces } from "../lib/tools.ts";
 
 const rules = (problems: { file: string; rule: string }[]) => problems.map((p) => `${p.file}: ${p.rule}`);
 
-test("finds the Cargo workspace of each module", () => {
-  assert.deepEqual(cargoWorkspaces(goodTree()), ["modules/demo/Cargo.toml"]);
+test("finds the Cargo root of each module, with or without [workspace]", () => {
+  const root = goodTree();
+  writeTree(root, { "modules/lone/Cargo.toml": '[package]\nname = "lone"\nversion = "0.1.0"\nedition = "2024"\npublish = false\n' });
+  assert.deepEqual(cargoWorkspaces(root), ["modules/demo/Cargo.toml", "modules/lone/Cargo.toml"]);
+});
+
+test("a module package without [workspace] is checked too", () => {
+  const root = goodTree();
+  writeTree(root, {
+    "modules/lone/Cargo.toml": '[package]\nname = "lone"\nversion = "0.1.0"\nedition = "2024"\npublish = false\n',
+    "modules/lone/src/lib.rs": "pub fn x(){}\n",
+  });
+  assert.deepEqual(rules(checkFmt(root)), ["modules/lone/Cargo.toml: fmt.rustfmt"]);
 });
 
 test("passes on a formatted, lint-free, locked workspace", () => {

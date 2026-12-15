@@ -50,3 +50,10 @@ test("fails on a workspace without a supply-chain folder", () => {
   const root = goodTree();
   assert.deepEqual(rules(checkVet(root, { offline: true })), ["modules/demo/supply-chain/config.toml: vet.missing"]);
 });
+
+test("fails on an exemption with empty notes", () => {
+  for (const empty of ['notes = ""', "notes = '  '", 'notes = """\n"""']) {
+    const problems = checkVet(treeWithThirdParty(config + exemption.replace(/notes = .*\n/, `${empty}\n`)), { offline: true });
+    assert.ok(rules(problems).includes("modules/demo/supply-chain/config.toml:7: vet.exemption-reason"), empty);
+  }
+});

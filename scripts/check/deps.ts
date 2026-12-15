@@ -1,8 +1,8 @@
 // `just deps-check`: the dependency policy (ADR 0005, design 2b). cargo-deny with deny.toml over each module's
 // Cargo workspace (advisories, licences, bans, sources), and pnpm audit over each pnpm lock file.
 import { dirname, join } from "node:path";
-import { repoRoot, walkFiles } from "../lib/repo.ts";
-import { cargoWorkspaces, reportTool, run } from "../lib/tools.ts";
+import { repoRoot } from "../lib/repo.ts";
+import { cargoWorkspaces, pnpmProjects, reportTool, run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 
 export interface DepsOptions {
@@ -34,12 +34,19 @@ interface Audit {
 }
 
 function checkPnpm(root: string, opts: DepsOptions, notes: string[]): ToolProblem[] {
-  const locks = walkFiles(root).filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml"));
-  if (locks.length === 0) {
-    notes.push("deps-check: no pnpm-lock.yaml yet, pnpm audit skipped");
+  const { locks, withoutLock } = pnpmProjects(root);
+  // A package.json without a lock file cannot be audited, so it fails here as in lock-check.
+  const unaudited: ToolProblem[] = withoutLock.map((f) => ({
+    file: f,
+    rule: "deps.pnpm-audit",
+    message: "has no pnpm-lock.yaml in its folder or above, so pnpm audit cannot check it",
+  }));
+  if (locks.length === 0 && withoutLock.length === 0) {
+    // Nothing to audit: no package.json anywhere. Not a skipped step, so CI passes it too.
+    notes.push("deps-check: no package.json yet, nothing for pnpm audit to check");
     return [];
   }
-  return locks.flatMap((lock) => {
+  return [...unaudited, ...locks.flatMap((lock): ToolProblem[] => {
     const dir = join(root, lock, "..");
     const r = run("pnpm", ["audit", "--json", ...(opts.registry ? ["--registry", opts.registry] : [])], { cwd: dir });
     if (r.status === 0) return [];
@@ -58,7 +65,7 @@ function checkPnpm(root: string, opts: DepsOptions, notes: string[]): ToolProble
       rule: "deps.pnpm-audit",
       message: `${a.module_name} ${[...new Set(a.findings.map((f) => f.version))].join(", ")}: ${a.title} (${a.severity}, ${a.url})`,
     }));
-  });
+  })];
 }
 
 /** Every dependency-policy problem under `root`, and notes on what was skipped. */

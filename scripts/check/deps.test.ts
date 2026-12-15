@@ -74,11 +74,11 @@ const vendoredVuln = {
 
 const rules = (problems: { file: string; rule: string }[]) => problems.map((p) => `${p.file}: ${p.rule}`);
 
-test("passes on a workspace whose dependencies meet the policy, and says pnpm audit was skipped", () => {
+test("passes on a workspace whose dependencies meet the policy, and says pnpm audit had nothing to check", () => {
   const root = policyTree("");
   const result = checkDeps(root, { offline: true });
   assert.deepEqual(rules(result.problems), []);
-  assert.deepEqual(result.notes, ["deps-check: no pnpm-lock.yaml yet, pnpm audit skipped"]);
+  assert.deepEqual(result.notes, ["deps-check: no package.json yet, nothing for pnpm audit to check"]);
 });
 
 test("fails on a GPL-3.0 dependency and names it", () => {
@@ -157,4 +157,9 @@ test("fails on an npm package with a known advisory and names the package and ad
   } finally {
     await registry.stop();
   }
+});
+
+test("fails on a package.json that has no lock file to audit", () => {
+  const root = policyTree("", { "modules/demo/clients/ts/package.json": '{ "name": "client", "private": true }\n' });
+  assert.deepEqual(rules(checkDeps(root, { offline: true }).problems), ["modules/demo/clients/ts/package.json: deps.pnpm-audit"]);
 });

@@ -23,7 +23,14 @@ export function exemptionsWithoutNotes(file: string, text: string): Problem[] {
     let j = i + 1;
     let hasNotes = false;
     while (j < lines.length && !lines[j].startsWith("[")) {
-      if (/^notes\s*=\s*\S/.test(lines[j])) hasNotes = true;
+      const notes = lines[j].match(/^notes\s*=\s*(.*)$/);
+      if (notes) {
+        // The value, with the following lines of a multi-line string; it must hold more than quotes and spaces.
+        let value = notes[1];
+        const triple = /^("""|''')/.exec(value)?.[1];
+        for (let k = j + 1; triple && !value.slice(3).includes(triple) && k < lines.length; k++) value += lines[k];
+        if (/[^"'\s]/.test(value)) hasNotes = true;
+      }
       j++;
     }
     if (!hasNotes) {

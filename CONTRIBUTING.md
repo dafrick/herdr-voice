@@ -118,13 +118,15 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's `cargo test` and `script-test`, the tests of the repo scripts), `lock-check`, `spec-check`,
 `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check` and
 `suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints the
-tool's own report first. The Rust checks run on every module whose `Cargo.toml` is a workspace, found by listing
-`modules/`.
+tool's own report first. The Rust checks run on every module that has a `Cargo.toml` (each is its own Cargo
+workspace), found by listing `modules/`. A step that cannot run (a tool the manual setup lacks) is a note
+locally and a failure in CI (`CI` set), so nothing passes in CI without running.
 
 - `fmt-check`: rustfmt finds nothing to change; `just fmt` formats in place.
 - `lint-check`: clippy over every target and feature with `-D warnings`, so every warning fails.
-- `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is committed and matches its manifest
-  (builds use them unchanged, ADR 0005). Without Nix (manual setup) it skips `flake.lock` and says so.
+- `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
+  (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
+  Without Nix (manual setup) it notes that `flake.lock` was not checked.
 - `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
   CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
   links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
@@ -134,25 +136,31 @@ tool's own report first. The Rust checks run on every module whose `Cargo.toml` 
   root `justfile` imports every module's `justfile` (just cannot import by glob, so a new module adds its line
   there).
 - `just-check`: every recipe has a doc comment and a group; its name is noun then verb, the verb one of those in
-  `scripts/check/just.ts` (add a new verb there); every `*-check` recipe is in the `check` group and in
+  `verbs` in `scripts/check/just.ts` (a recipe that needs another verb, such as `update` or `serve`, adds it
+  there in the same pull request); every `*-check` recipe is in the `check` group and in
   `check_steps`.
 - `deps-check`: cargo-deny with [`deny.toml`](deny.toml): no known vulnerability, unmaintained, unsound or yanked
   crate, only licences on the allow-list, crates.io as the only source. Then `pnpm audit` over each
-  `pnpm-lock.yaml` (skipped, with a message, while there is none).
+  `pnpm-lock.yaml`; a `package.json` with no lock file fails. While there is no `package.json` it says there is
+  nothing to audit.
 - `vet-check`: `cargo vet --locked`: every third-party crate has an audit, ours or imported (Mozilla, Google,
-  Bytecode Alliance, Embark Studios, ISRG), or an exemption whose `notes` say why. The records are in each
+  Bytecode Alliance, Embark Studios, ISRG), or an exemption whose `notes` say why (empty notes fail). The records are in each
   module's `supply-chain/`. After adding a crate, run `cargo vet` in the module: it fetches imported audits and
   lists what is missing; then `cargo vet certify` it, or add an exemption with notes.
 - `secrets-check`: gitleaks with [`.gitleaks.toml`](.gitleaks.toml) over every commit and the staged and unstaged
   changes; it names file, line and rule, never the secret. A secret that was committed must be revoked.
 - `suppress-check`: every exception gives a reason. Rust uses `#[expect(lint, reason = "…")]`, never `#[allow]`
   (clippy's `allow_attributes` lints); other markers (eslint's disable comments, TypeScript's expect-error and
-  ignore comments, gitleaks' allow comment) are followed by a reason (for eslint after `--`).
+  ignore comments, gitleaks' allow comment) are followed by a reason (for eslint after `--`); `#[rustfmt::skip]`
+  has a `//` comment with the reason on its line or the line above; entries in `deny.toml`'s `ignore`, `skip`,
+  `skip-tree` and `deny` lists have `reason = "…"`, and licence `exceptions` a `#` comment.
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
 
 **Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
 ([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
-`adr-check`, `docs-check`, `module-check`, `just-check` and `spec-check`. CI runs every check.
+`adr-check`, `docs-check`, `module-check`, `just-check` and `spec-check`. CI runs every check. The hook checks the
+working tree, not only what is staged: an unformatted or secret-holding file you have not staged also stops the
+commit, and a partly staged file is checked as it is on disk.
 
 A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe
 added to `check_steps`. A check that wraps a tool has a test that runs the tool on a deliberately broken
