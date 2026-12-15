@@ -53,7 +53,7 @@ root; module recipes use `source_directory()` so they also work from the module'
 | Group | Recipes |
 |---|---|
 | `help` | `help` |
-| `dev` | `fmt`, `test`, `schema-gen` (schema and TS client), `journey-run`, `model-test` |
+| `dev` | `fmt`, `test`, `hook-install` (the pre-commit hook, 2c), `schema-gen` (schema and TS client), `journey-run`, `model-test` |
 | `adr` | `adr-new`, `adr-list`, `adr-check` |
 | `check` | `check` (all below, in this order), `fmt-check`, `lint-check` (clippy `-D warnings`), `test`, `schema-check`, `client-check`, `compat-check`, `cli-check` (our CLI checker, 2d), `mod-check` (`herdr-app check modules/herdr-voice/mod`), `lock-check`, `spec-check` (`openspec validate --all --strict`), `adr-check`, `docs-check`, `module-check`, `journey-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`, `actions-check`, `suppress-check` |
 | `release` | `release-dry-run` |
@@ -61,6 +61,16 @@ root; module recipes use `source_directory()` so they also work from the module'
 `adr-check` is in both `adr` and `check`; just allows several groups per recipe. Each step
 prints its name; the first failure stops the run with that name. `just-check` fails on a recipe without a doc
 comment or a name that is not noun-verb (except `help`, `check`, `test`, `fmt`).
+
+As built (PR 1b): `check` runs the recipes listed in the `check_steps` variable, so `just-check` can also fail on a
+`*-check` recipe outside the `check` group or missing from `check_steps`, and on a step that is not a recipe. A
+name is noun-verb when its last word is one of a short list of verbs in `scripts/check/just.ts` (`check`, `test`,
+`new`, `list`, `gen`, `build`, `run`, `clean`, `dry-run`, `install`); a new verb is added there in review. Every
+recipe also needs a group. The Rust checks (`fmt-check`, `lint-check`, `lock-check`, `deps-check`, `vet-check`,
+the Rust part of `suppress-check`) run on each module whose `Cargo.toml` is a workspace, found by listing
+`modules/`, from that module's folder. Tool-based checks are thin scripts in `scripts/check/` that run the tool and
+print its report, then `file: rule: message` lines; their tests run the tool on a broken fixture, offline (a
+vendored fake crates.io crate, a local RustSec database, a fake npm registry on loopback).
 
 ### 2c. Pre-commit hooks and suppressions (ADR 0002)
 `lefthook` (in the dev shell) installs a pre-commit hook that runs the fast checks through the same `just` recipes
@@ -81,6 +91,15 @@ only erasable syntax (no `enum`, no parameter properties) and import with `.ts` 
 `node --test` (`just script-test`, part of `just test`); each check's test builds a small repo tree in a temporary
 folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. A type check
 (`tsc --noEmit`) can be added to `lint-check` with the dev shell.
+
+As built (PR 1b): lefthook comes from the dev shell and `just hook-install` installs the hook once per clone; the
+hook runs the seven recipes above and a failing one stops the commit. `lint-check` and `suppress-check` pass
+clippy `-D clippy::allow_attributes -D clippy::allow_attributes_without_reason` on the command line, so they apply
+to every module without a setting in each `Cargo.toml`. The marker script skips Markdown, which only describes
+markers, and requires a reason after each marker (after `--` for eslint). The type check is not in yet: `tsc` on
+the scripts needs Node's type definitions (`@types/node`), which neither the dev shell nor nixpkgs provides;
+the options are a root `package.json` with `typescript` and `@types/node` as development dependencies in the pnpm
+lock file (installed with scripts off), or the flake fetching them. That choice is open.
 
 ### 2a. `adr-list` output
 `just adr-list [path] [--verbose]` reads only the top of each file (title and the fact lines, then the summary
@@ -193,11 +212,22 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 ### 2b. Security tooling (ADR 0005)
 - Builds use lock files unchanged: `cargo --locked`, `pnpm install --frozen-lockfile`, `flake.lock`.
   `lock-check` also fails when a lock file is out of date.
-- `deps-check`: `cargo deny check` (advisories, licences, bans, sources: crates.io only) and `pnpm audit --prod`.
+- `deps-check`: `cargo deny check` (advisories, licences, bans, sources: crates.io only) and `pnpm audit`. As built
+  (PR 1b): one `deny.toml` at the root for every module, with warnings as errors; unmaintained, unsound and yanked
+  crates fail too; the licence allow-list is permissive licences only (no GPL, LGPL, AGPL or MPL). `pnpm audit`
+  covers development dependencies too, since they run on contributors' machines and in CI; it is skipped with a
+  message while there is no `pnpm-lock.yaml`.
 - `vet-check`: `cargo vet` with imported audits (Mozilla, Google, Bytecode Alliance); critical crates need an
   audit or exemption recorded in `supply-chain/`.
+  As built (PR 1b): each module's workspace has its own `supply-chain/` (so a module can move to its own repo),
+  importing Mozilla, Google, Bytecode Alliance, Embark Studios and ISRG; `cargo vet --locked` uses the committed
+  `imports.lock`. cargo-vet asks for every third-party crate, not only critical ones; non-critical crates get an
+  exemption whose `notes` say why, and `vet-check` fails on an exemption without notes.
 - `secrets-check`: gitleaks over the tree and, in CI, the pull request's commits; it also runs in the
   pre-commit hook (2c).
+  As built (PR 1b): gitleaks' default rules (`.gitleaks.toml`), over every commit in the checkout, the staged
+  changes and the unstaged changes to tracked files; findings are redacted. CI must check out the pull request's
+  full history (not depth 1) for the commit scan to cover it (task 3.1).
 - `actions-check`: zizmor over `.github/workflows/`; every `uses:` pinned to a commit hash; `permissions:
   contents: read` by default.
 - Renovate with `minimumReleaseAge: 7 days` (security updates immediate); CodeQL; OpenSSF Scorecard workflow;
