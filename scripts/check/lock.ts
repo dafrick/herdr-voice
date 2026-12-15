@@ -18,7 +18,7 @@ function checkCargo(root: string): ToolProblem[] {
       return [{ file: lockFile, rule: "lock.cargo", message: "missing; run `cargo generate-lockfile` and commit it" }];
     }
     const r = run("cargo", ["metadata", "--locked", "--format-version", "1", "--manifest-path", join(root, manifest)], {
-      cwd: root,
+      cwd: join(root, dirname(manifest)),
     });
     if (r.status === 0) return [];
     return [{

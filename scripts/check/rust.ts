@@ -1,6 +1,6 @@
 // `just fmt-check` and `just lint-check`, and the Rust part of `just suppress-check`: rustfmt and clippy over
 // each module's Cargo workspace (ADR 0002: a tool's setting before a script). Every warning is an error.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
 import { cargoWorkspaces, reportTool, run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
@@ -14,7 +14,8 @@ export const suppressionLints = ["-D", "clippy::allow_attributes", "-D", "clippy
 /** Runs `cargo <args>` for each workspace and returns one problem per workspace that fails. */
 function eachWorkspace(root: string, rule: string, message: string, args: (manifest: string) => string[]): ToolProblem[] {
   return cargoWorkspaces(root).flatMap((manifest) => {
-    const r = run("cargo", args(join(root, manifest)), { cwd: root });
+    // From the module's folder, so cargo reads that module's .cargo/config.toml.
+    const r = run("cargo", args(join(root, manifest)), { cwd: join(root, dirname(manifest)) });
     return r.status === 0 ? [] : [{ file: manifest, rule, message, output: r.output }];
   });
 }

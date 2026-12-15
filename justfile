@@ -48,7 +48,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check secrets-check suppress-check"
+check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check deps-check secrets-check suppress-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -114,3 +114,8 @@ suppress-check:
 [group('check')]
 secrets-check:
     node scripts/check/secrets.ts
+
+# Check dependencies for known advisories, licences, bans and sources (cargo-deny, deny.toml) and pnpm audit
+[group('check')]
+deps-check:
+    node scripts/check/deps.ts
