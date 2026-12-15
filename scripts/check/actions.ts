@@ -1,0 +1,222 @@
+// `just actions-check`, the part zizmor cannot express (ADR 0005, ADR 0019, design 2b, 2i and 2j). For every
+// workflow in .github/workflows/:
+// - every `run:` step is exactly `nix develop -c just <recipe>` (arguments allowed), so CI installs no tools and
+//   holds no test logic of its own. The one exception is the `required` job, which only collects the other jobs'
+//   results: its steps may run `exit 1` and nothing else, so it needs no checkout and no Nix.
+// - a `run:` step sets no `env:` (none is needed yet; add a key to `allowedRunEnv` with a reason when one is) and
+//   no `working-directory:`, either of which could point just or the shell somewhere else;
+// - no `env:` of the workflow or a job sets a variable that changes what the shell, just or the loader runs
+//   (`BASH_ENV`, `ENV`, `PATH`, `JUST_*`, `LD_*`, `NIX_CONFIG`, ...);
+// - no step and no `defaults.run` sets `shell:` or `working-directory:`;
+// - every `uses:` names an action in `allowedActions`, pinned to a full commit hash with the version as a comment
+//   (`@<40 hex> # v1.2.3`). Local `./` actions, reusable workflows and `docker://` images are refused, because this
+//   check cannot see the commands inside them; allow one here only with a reason.
+// - the workflow sets `permissions:` at the top, and only to `read` or `none`; a job that needs more asks for it.
+// zizmor (run by the same recipe with the pedantic persona) covers everything else.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { report, repoRoot } from "../lib/repo.ts";
+import type { Problem } from "../lib/repo.ts";
+import { get, parseYaml, unsupported, YamlError } from "../lib/yaml.ts";
+import type { Node, Scalar } from "../lib/yaml.ts";
+
+export const workflowDir = ".github/workflows";
+
+/** The job whose steps may run `exit 1`: the aggregator the `main` ruleset requires (design 3a). */
+export const requiredJob = "required";
+
+/** The actions a workflow may use (owner/repo[/path]); each has no `run:` input of ours to hide commands in. */
+export const allowedActions = new Set([
+  "actions/checkout",
+  "cachix/install-nix-action",
+  "nix-community/cache-nix-action",
+  "dorny/paths-filter",
+  "github/codeql-action/init",
+  "github/codeql-action/analyze",
+  "github/codeql-action/upload-sarif",
+  "ossf/scorecard-action",
+]);
+
+/** Environment variables a `run:` step may set. None is needed yet. */
+export const allowedRunEnv = new Set<string>([]);
+
+/** Variables that change what the shell, just, Nix or the dynamic loader run, refused in any `env:`. */
+const dangerousEnv = /^(BASH_ENV|ENV|PATH|SHELLOPTS|BASHOPTS|PS4|IFS|PROMPT_COMMAND|NIX_CONFIG|NIX_PATH|NIX_USER_CONF_FILES|JUST_.*|LD_.*|DYLD_.*|NODE_OPTIONS|GIT_.*)$/;
+
+const allowedRun = /^nix develop -c just [a-z][a-z0-9-]*(?: [A-Za-z0-9._\/=:@+-]+)*$/;
+const pinnedUses = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+)@([0-9a-f]{40})$/;
+const versionComment = /^v?\d+(\.\d+)*\S*$/;
+
+/** A step's label for messages: its `name`, its `id`, or its position. */
+function stepLabel(step: Node, index: number): string {
+  const name = get(step, "name");
+  if (name?.kind === "scalar" && name.value) return `"${name.value}"`;
+  const id = get(step, "id");
+  if (id?.kind === "scalar" && id.value) return `"${id.value}"`;
+  return `#${index + 1}`;
+}
+
+function checkUses(file: string, where: string, uses: Node): Problem[] {
+  const problem = (rule: string, message: string): Problem[] => [{ file, line: uses.line, rule, message: `${where}: ${message}` }];
+  if (uses.kind !== "scalar") return problem("actions.uses-pinned", "`uses:` must be a string");
+  const ref = uses.value.trim();
+  if (ref.startsWith("./") || ref.startsWith("docker://") || ref.includes("/.github/workflows/")) {
+    return problem("actions.uses-allowed", `\`${ref}\` is a local action, an image or a reusable workflow, whose commands this check cannot see`);
+  }
+  const m = ref.match(pinnedUses);
+  if (!m) return problem("actions.uses-pinned", `pin \`${ref}\` to a full commit hash, e.g. \`owner/action@<40 hex> # v1.2.3\``);
+  if (!allowedActions.has(m[1])) {
+    return problem("actions.uses-allowed", `\`${m[1]}\` is not in the allowed actions; add it to \`allowedActions\` in scripts/check/actions.ts with a reason`);
+  }
+  if (!uses.comment || !versionComment.test(uses.comment)) {
+    return problem("actions.uses-version", `add the version the hash belongs to as a comment, e.g. \`${ref} # v1.2.3\``);
+  }
+  return [];
+}
+
+function checkRun(file: string, where: string, job: string, run: Node): Problem[] {
+  const command = run.kind === "scalar" ? run.value.trim() : "";
+  if (run.kind === "scalar" && allowedRun.test(command)) return [];
+  if (job === requiredJob && command === "exit 1") return [];
+  const shown = command.split("\n")[0] + (command.includes("\n") ? " ..." : "");
+  const exception = job === requiredJob ? " or `exit 1`" : "";
+  return [{
+    file,
+    line: run.line,
+    rule: "actions.run-step",
+    message: `${where} runs \`${shown}\`; a step may only run \`nix develop -c just <recipe>\`${exception} (ADR 0019): put the commands in a just recipe`,
+  }];
+}
+
+/** `shell:` and `working-directory:` in a step or a `defaults.run`. */
+function checkShell(file: string, where: string, node: Node | undefined): Problem[] {
+  const out: Problem[] = [];
+  const shell = get(node, "shell");
+  if (shell) out.push({ file, line: shell.line, rule: "actions.shell", message: `${where} sets \`shell:\`; use the default shell` });
+  const dir = get(node, "working-directory");
+  if (dir) {
+    out.push({ file, line: dir.line, rule: "actions.working-directory", message: `${where} sets \`working-directory:\`; recipes run from the repo root` });
+  }
+  return out;
+}
+
+/** An `env:` mapping: `allowed` (if given) lists the only keys it may have; otherwise dangerous keys are refused. */
+function checkEnv(file: string, where: string, env: Node | undefined, allowed?: Set<string>): Problem[] {
+  if (!env) return [];
+  if (env.kind !== "map") {
+    return [{ file, line: env.line, rule: "actions.env", message: `${where}: write \`env:\` as a block mapping` }];
+  }
+  return env.entries.flatMap((e) => {
+    if (allowed && !allowed.has(e.key)) {
+      return [{ file, line: e.line, rule: "actions.env", message: `${where} sets \`${e.key}\`; a run step may set no environment (allowed: ${[...allowed].join(", ") || "none"})` }];
+    }
+    if (!allowed && dangerousEnv.test(e.key)) {
+      return [{ file, line: e.line, rule: "actions.env", message: `${where} sets \`${e.key}\`, which changes what the shell, just or Nix runs` }];
+    }
+    return [];
+  });
+}
+
+function checkPermissions(file: string, root: Node): Problem[] {
+  const perms = get(root, "permissions");
+  if (!perms) {
+    return [{
+      file,
+      line: 1,
+      rule: "actions.permissions",
+      message: "set `permissions:` at the top, e.g. `contents: read`; give a job more only where it needs it",
+    }];
+  }
+  if (perms.kind === "scalar") {
+    if (perms.value === "{}") return [];
+    return [{ file, line: perms.line, rule: "actions.permissions", message: `top-level \`permissions: ${perms.value}\`; list each scope as \`read\` or \`none\`, or use \`{}\`` }];
+  }
+  if (perms.kind !== "map") return [{ file, line: perms.line, rule: "actions.permissions", message: "`permissions:` must be a mapping" }];
+  return perms.entries.flatMap((e) => {
+    const v = e.value.kind === "scalar" ? e.value.value : "";
+    return v === "read" || v === "none"
+      ? []
+      : [{ file, line: e.line, rule: "actions.permissions", message: `top-level \`${e.key}: ${v}\`; grant write access in the job that needs it` }];
+  });
+}
+
+/** Every problem in one workflow file (`file` relative to `root`). */
+export function checkWorkflow(root: string, file: string): Problem[] {
+  const source = readFileSync(join(root, file), "utf8");
+  const unsupportedHere = unsupported(source).map((u) => ({
+    file,
+    line: u.line,
+    rule: "actions.yaml",
+    message: `uses ${u.what}; write workflows in plain block-style YAML so the check can read them`,
+  }));
+  if (unsupportedHere.length) return unsupportedHere;
+  let doc: Node;
+  try {
+    doc = parseYaml(source);
+  } catch (e) {
+    if (!(e instanceof YamlError)) throw e;
+    return [{ file, line: e.line, rule: "actions.yaml", message: `cannot read: ${e.message}` }];
+  }
+  if (doc.kind !== "map") return [{ file, line: 1, rule: "actions.yaml", message: "a workflow must be a mapping" }];
+
+  const problems: Problem[] = [
+    ...checkPermissions(file, doc),
+    ...checkShell(file, "`defaults.run`", get(get(doc, "defaults"), "run")),
+    ...checkEnv(file, "the workflow `env:`", get(doc, "env")),
+  ];
+  const jobs = get(doc, "jobs");
+  if (jobs?.kind !== "map") return [...problems, { file, line: 1, rule: "actions.yaml", message: "has no `jobs:` mapping" }];
+
+  for (const { key: job, value, line } of jobs.entries) {
+    if (value.kind !== "map") {
+      problems.push({ file, line, rule: "actions.yaml", message: `job ${job}: write the job as a block mapping` });
+      continue;
+    }
+    problems.push(...checkShell(file, `job ${job}: \`defaults.run\``, get(get(value, "defaults"), "run")));
+    problems.push(...checkEnv(file, `job ${job}: \`env:\``, get(value, "env")));
+    const jobUses = get(value, "uses");
+    if (jobUses) problems.push(...checkUses(file, `job ${job}`, jobUses));
+    const steps = get(value, "steps");
+    if (!steps) continue;
+    if (steps.kind !== "seq") {
+      problems.push({ file, line: steps.line, rule: "actions.yaml", message: `job ${job}: write \`steps:\` as a block sequence` });
+      continue;
+    }
+    steps.items.forEach((step, i) => {
+      const where = `job ${job}, step ${stepLabel(step, i)}`;
+      if (step.kind !== "map") {
+        const flow = (step as Scalar).flow;
+        problems.push({ file, line: step.line, rule: "actions.yaml", message: `${where}: ${flow ? "write the step in block style" : "a step must be a mapping"}` });
+        return;
+      }
+      const uses = get(step, "uses");
+      const run = get(step, "run");
+      if (uses) problems.push(...checkUses(file, where, uses));
+      if (run) {
+        problems.push(...checkRun(file, where, job, run));
+        problems.push(...checkEnv(file, where, get(step, "env"), allowedRunEnv));
+      } else {
+        problems.push(...checkEnv(file, where, get(step, "env")));
+      }
+      problems.push(...checkShell(file, where, step));
+    });
+  }
+  return problems;
+}
+
+/** Every workflow file, relative to `root`. */
+export function workflowFiles(root: string): string[] {
+  const dir = join(root, workflowDir);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .sort()
+    .map((f) => `${workflowDir}/${f}`);
+}
+
+/** Every problem in the workflows under `root`. */
+export function checkActions(root: string): Problem[] {
+  return workflowFiles(root).flatMap((f) => checkWorkflow(root, f));
+}
+
+if (import.meta.main) report("actions-check", checkActions(repoRoot));

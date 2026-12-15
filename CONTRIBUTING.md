@@ -18,13 +18,14 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. They need no npm packages to run; `tsc` (from the root `package.json`) only checks their types. |
 | `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` and Earful's TS client, one lock file. |
 | `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
-| `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates. |
+| `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates, the workflows in `workflows/` and `dependabot.yml`. |
 
 ## Status
 
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
 crates, the module documents, the `justfile`, the ADR tool, the Nix dev shell, the pre-commit hook and the
-checks listed under [Commands](#commands) are in. CI and the other checks described there follow.
+checks listed under [Commands](#commands) are in, and so is CI (see [CI](#ci)). The
+other checks described there follow.
 
 ## Development environment
 
@@ -119,8 +120,8 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
-`spec-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`
-and `suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`,
+`suppress-check` and `actions-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
 tool the manual setup lacks) is a note locally and a failure in CI (`CI` set), so nothing passes in CI without
@@ -161,7 +162,17 @@ running.
   ignore comments, gitleaks' allow comment) are followed by a reason (for eslint after `--`); `#[rustfmt::skip]`
   has a `//` comment with the reason on its line or the line above; entries in `deny.toml`'s `ignore`, `skip`,
   `skip-tree` and `deny` lists have `reason = "…"`, and licence `exceptions` a `#` comment.
+- `actions-check`: zizmor with its pedantic persona over `.github/workflows/` and `dependabot.yml`, and
+  `scripts/check/actions.ts`: every `run:` step is `nix develop -c just <recipe>` (the `required` job may also run
+  `exit 1`) and sets no `env:` or `working-directory:`; no step or default sets `shell:`; no workflow or job
+  `env:` sets a variable that changes what the shell, just or Nix runs (`BASH_ENV`, `PATH`, `JUST_*`, `LD_*`, ...);
+  every `uses:` is an action on the allowlist in `scripts/check/actions.ts`, pinned to a full commit hash with the
+  version as a comment (`owner/action@<40 hex> # v1.2.3`), and local actions, images and reusable workflows are
+  refused; top-level `permissions:` are read-only. Write workflows in plain block-style YAML (no anchors or
+  flow-style steps).
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
+- Not in `just check`: `flake-build` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
+  `ci.yml` change.
 
 **Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
 ([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
@@ -172,6 +183,35 @@ commit, and a partly staged file is checked as it is on disk.
 A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe
 added to `check_steps`. A check that wraps a tool has a test that runs the tool on a deliberately broken
 fixture (`scripts/lib/tools.ts` has the helpers).
+
+## CI
+
+The workflows are in `.github/workflows/`. Every job checks out the repo, installs Nix, restores the cached Nix
+store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `actions-check`).
+
+- **CI** (`ci.yml`, every pull request and push to `main`): `check` runs `just check`; `flake` runs `just
+  flake-build` when `flake.nix`, `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, the `justfile`
+  or `ci.yml` changed; `required` fails unless `changes` and `check` succeeded and `flake` succeeded or was
+  skipped by its filter. The `main` ruleset requires only `required`, so a new
+  job just goes into its `needs:` list.
+- **CodeQL** (`codeql.yml`) and **Scorecard** (`scorecard.yml`) report to the Security tab; they do not block a
+  merge.
+- **Dependabot** (`.github/dependabot.yml`) proposes weekly updates of actions, crates, npm packages (the pnpm
+  workspace), `flake.lock` inputs and dev container features, each release at least 7 days old. Security updates, which would skip the wait, are
+  not on yet: they need Dependabot alerts and security updates turned on in the repo settings, which the owner
+  does.
+
+**Reproducing a CI failure.** The failed step's name says which recipe ran (`Run every check` is `just check`;
+its log names the failing step, as in `check failed: docs-check`). Run the same recipe at the same commit in the
+dev shell: `nix develop -c just check`, or just that step (`nix develop -c just docs-check`). The dev container or
+any Linux machine with Nix gives the same tools, because `flake.lock` pins them. If it passes locally, check that
+your tree is clean (`git status`) and that you are at the pull request's commit, since CI tests the merge with
+`main`: rebase on `origin/main` and run it again.
+
+**Changing a workflow.** Put new commands in a `just` recipe, never in the workflow. Pin each action to the
+commit of a release (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, and for an annotated tag the commit it
+points to) with the version as a comment, grant a job only the permissions it needs with a comment saying why,
+and run `just actions-check`.
 
 ## Architecture decision records
 

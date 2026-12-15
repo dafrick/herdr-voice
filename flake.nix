@@ -2,7 +2,7 @@
   description = "herdr-voice: Earful, the herdr-voice mod and clerical, built and checked in one environment (ADR 0019)";
 
   inputs = {
-    # Stable channel; Renovate's lockFileMaintenance moves the lock forward (design 1).
+    # Stable channel; Dependabot's `nix` ecosystem proposes newer inputs weekly (design 1, 2b).
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";

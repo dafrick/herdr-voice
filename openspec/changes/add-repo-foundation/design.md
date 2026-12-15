@@ -11,7 +11,7 @@ outside it (2i). direnv users get `use flake`. The manual path is written in `CO
 packages) and checked occasionally, not in CI.
 
 Pins and choices (PR 1b, 2026-12-16):
-- nixpkgs `nixos-26.11` (stable; Renovate's lockFileMaintenance moves it). Tool versions are nixpkgs': just 1.59.0,
+- nixpkgs `nixos-26.11` (stable; Dependabot's `nix` ecosystem moves it, 2b). Tool versions are nixpkgs': just 1.59.0,
   cargo-deny 0.21.0, cargo-vet 0.10.4, gitleaks 8.30.1, zizmor 1.33.1, lefthook 2.2.3, openspec 2.0.0, Node
   24.22.3, pnpm 12.9.0, Weston 16.0.0, Mesa 26.3.2. They trail the newest releases slightly (cargo-deny 0.22,
   lefthook 2.3); we take nixpkgs' rather than overriding, so the binary cache covers them. openspec is in nixpkgs, so
@@ -211,6 +211,36 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to folders under `.dev/` in the
   working tree (git-ignored), so nothing lands in the person's real folders; `just dev-clean` removes them.
 
+### 2j. CI workflows (PR 1c, 2026-12-16)
+- `ci.yml` on pull requests and pushes to `main`: `check` runs `nix develop -c just check`; `flake` runs `just
+  flake-build` (`nix flake check`) only when `dorny/paths-filter` (job `changes`) sees changes to `flake.nix`,
+  `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, `justfile` or `ci.yml`; `required` has `if:
+  always()`, needs every other job and fails unless `changes` and `check` succeeded and `flake` succeeded or was
+  skipped because the filter matched nothing. Only
+  `required` is in the ruleset (3a), so new jobs only join its `needs:`.
+- Nix: `cachix/install-nix-action`, then `nix-community/cache-nix-action` keyed on the hash of `flake.lock`,
+  `flake.nix`, `nix/**` and `rust-toolchain.toml`, restoring the newest store with the same prefix on a miss;
+  `check` saves, the other jobs only restore. The dev shell's closure is about 5 GB. No Cachix. The `check` job
+  checks out the full history with tags: `compat-check` needs the last `earful-v*` release tag and
+  `secrets-check` scans every commit.
+- `actions-check` = zizmor `--persona pedantic --offline` (offline so it gives the same result with and without a
+  token; the online audits are left to CodeQL's actions queries) plus `scripts/check/actions.ts`: each `run:` is
+  `nix develop -c just <recipe> [args]`; the `required` job may also run `exit 1`, which is all it needs to fail,
+  so it skips checkout and Nix; no `shell:` or `working-directory:` on a step or in `defaults.run`; no `env:` on a
+  `run:` step (the allowlist is empty) and no workflow or job `env:` that sets `BASH_ENV`, `ENV`, `PATH`, `JUST_*`,
+  `LD_*`, `NIX_CONFIG` and similar, since each could make the allowed command run something else; each `uses:` is
+  an action from the script's allowlist (checkout, install-nix-action, cache-nix-action, paths-filter,
+  codeql-action init/analyze/upload-sarif, scorecard-action) as `owner/repo@<40 hex> # vX`, and local `./`
+  actions, reusable workflows and `docker://` images are refused, because their commands are out of the check's
+  sight; top-level `permissions:` only `read` or `none`. The script reads block-style YAML with its own small reader
+  (`scripts/lib/yaml.ts`) and refuses anchors, aliases, tags and flow-style steps rather than misread them.
+- Every workflow: top-level `permissions: contents: read`, job-level grants with a comment, `persist-credentials:
+  false`, a concurrency group (pull requests cancel superseded runs; `main` and scheduled runs do not), timeouts.
+- Pins: checkout v7.0.1, install-nix-action v32.1.1, cache-nix-action v7.0.2, paths-filter v4.0.3, codeql-action
+  v4.39.5 (the newest older than a week), scorecard-action v2.6.0.
+- Not yet: the dev container check (3.1b), `model-test.yml` (3.1c), host isolation (3.1d), herdr-app in CI (3.2),
+  aarch64 and macOS runners.
+
 ### 2b. Security tooling (ADR 0005)
 - Builds use lock files unchanged: `cargo --locked`, `pnpm install --frozen-lockfile`, `flake.lock`.
   `lock-check` also fails when a lock file is out of date.
@@ -236,7 +266,18 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   full history (not depth 1) for the commit scan to cover it (task 3.1).
 - `actions-check`: zizmor over `.github/workflows/`; every `uses:` pinned to a commit hash; `permissions:
   contents: read` by default.
-- Renovate with `minimumReleaseAge: 7 days` (security updates immediate); CodeQL; OpenSSF Scorecard workflow;
+- Dependabot (`.github/dependabot.yml`) for GitHub Actions (keeps the hash pins current), cargo (both workspaces)
+  `flake.lock` (the `nix` ecosystem) and dev container features: weekly, `cooldown: default-days: 7`, minor and
+  patch grouped per ecosystem, all flake inputs in one group; npm for the pnpm workspace at the root. The
+  `nix` ecosystem is documented for github.com without a preview label: "Dependabot monitors your `flake.lock`
+  file and opens pull requests when newer commits are available upstream for your flake inputs"; it has version
+  updates but no security updates, and cooldown is supported
+  (https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories,
+  https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference).
+  Security updates (which skip the cooldown) need Dependabot alerts and security updates turned on in the repo
+  settings; the file alone enables only version updates. CodeQL
+  workflow (rust, javascript-typescript, actions; build-mode none); OpenSSF Scorecard workflow (weekly and on
+  push to `main`, results published);
   branch protection with required review and checks; GitHub private vulnerability reporting.
 - Every change gets a security review; the pull request template has an item for it. How the review is done is
   not prescribed.
