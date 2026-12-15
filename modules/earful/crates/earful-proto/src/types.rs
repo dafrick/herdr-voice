@@ -244,15 +244,22 @@ pub enum Need {
 
 /// The service's state, from `dictation.status` and `event.state`. Holds no text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = require_last_outcome)]
 pub struct State {
     /// Active sessions; empty when idle.
     pub sessions: Vec<Session>,
-    /// How the last dictation ended, or null before the first.
-    #[schemars(required)]
+    /// How the last dictation ended, or null before the first. Always sent.
     pub last_outcome: Option<Outcome>,
     /// What is missing before a dictation can start; left out when nothing is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
+}
+
+/// `last_outcome` is always sent, as null before the first dictation; schemars would mark it optional.
+fn require_last_outcome(schema: &mut schemars::Schema) {
+    if let Some(serde_json::Value::Array(required)) = schema.get_mut("required") {
+        required.push("last_outcome".into());
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

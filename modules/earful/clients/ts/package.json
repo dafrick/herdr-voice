@@ -1,0 +1,30 @@
+{
+  "name": "@earful/client",
+  "version": "1.0.0",
+  "description": "TypeScript client for the Earful protocol, generated from its schema",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.ts",
+    "check": "node scripts/generate.ts --check",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "tsc --noEmit -p . && node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/ws": "8.18.2",
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "7.0.2",
+    "ws": "8.23.2"
+  }
+}

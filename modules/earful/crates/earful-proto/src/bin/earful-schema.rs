@@ -23,9 +23,10 @@ fn main() -> ExitCode {
         },
         ["check", file] => {
             let text = std::fs::read_to_string(file).ok();
-            match openrpc::check(text.as_deref(), file) {
+            let shown = shown(file);
+            match openrpc::check(text.as_deref(), &shown) {
                 Ok(()) => {
-                    println!("schema-check: {file} is up to date");
+                    println!("schema-check: {shown} is up to date");
                     ExitCode::SUCCESS
                 }
                 Err(problem) => {
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
                 }
                 Err(problems) => {
                     for p in problems {
-                        eprintln!("{file}:1: compat.{p}");
+                        eprintln!("{}:1: compat.{p}", shown(file));
                     }
                     ExitCode::FAILURE
                 }
@@ -67,4 +68,13 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `file` relative to the current folder when it is inside it, so problems read `path:line: rule: message`.
+fn shown(file: &str) -> String {
+    let path = std::path::Path::new(file);
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| path.strip_prefix(cwd).ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| file.to_owned())
 }

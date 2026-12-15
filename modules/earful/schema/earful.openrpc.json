@@ -1198,54 +1198,15 @@
         "description": "The service's state, from `dictation.status` and `event.state`. Holds no text.",
         "properties": {
           "last_outcome": {
-            "description": "How the last dictation ended, or null before the first.",
-            "properties": {
-              "at": {
-                "description": "When it ended (RFC 3339).",
-                "format": "date-time",
-                "type": "string"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
               },
-              "code": {
-                "$ref": "#/components/schemas/OutcomeCode",
-                "description": "How it ended."
-              },
-              "detail": {
-                "description": "Human-readable detail, such as the device that failed to open. Never transcript text.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "id": {
-                "description": "The session id.",
-                "type": "string"
-              },
-              "notes": {
-                "description": "Notes, possibly none.",
-                "items": {
-                  "$ref": "#/components/schemas/Note"
-                },
-                "type": "array"
-              },
-              "reason": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Reason"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Why, for `fallback_copied` and `kept` (always set) and other codes when known."
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "id",
-              "code",
-              "notes",
-              "at"
             ],
-            "type": "object"
+            "description": "How the last dictation ended, or null before the first. Always sent."
           },
           "needs": {
             "description": "What is missing before a dictation can start; left out when nothing is.",

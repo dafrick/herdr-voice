@@ -1,0 +1,79 @@
+// Generated from schema/earful.openrpc.json by clients/ts/scripts/generate.ts. Do not edit; run `just schema-gen`.
+
+import type * as T from "./types.ts";
+
+/** The protocol version this client was generated for. */
+export const PROTOCOL_VERSION = "1.0.0";
+
+/** Every method: its params and its result. */
+export interface Methods {
+  /** The first call on every connection: check the token and agree on the protocol. */
+  "hello": { params: T.HelloParams; result: T.HelloResult };
+  /** Start recording a dictation that goes to `sink`. */
+  "dictation.start": { params: T.DictationStartParams; result: T.SessionRef };
+  /** Stop recording, transcribe and deliver. */
+  "dictation.finish": { params: T.SessionRef; result: T.Empty };
+  /** Discard a dictation; nothing is delivered and no result is kept. */
+  "dictation.cancel": { params: T.SessionRef; result: T.Empty };
+  /** List the input devices. */
+  "devices.list": { params: T.Empty; result: T.DevicesListResult };
+  /** The current state, the same shape as `event.state`. */
+  "dictation.status": { params: T.Empty; result: T.State };
+  /** Receive the events of the given topics on this connection. */
+  "events.subscribe": { params: T.EventsSubscribeParams; result: T.Empty };
+  /** The last result with its text, or null. */
+  "result.last": { params: T.Empty; result: T.ResultLastResult };
+  /** Deliver a kept result again, to its first target or another. */
+  "result.deliver": { params: T.ResultDeliverParams; result: T.Delivery };
+  /** Copy a kept result to the clipboard through the service. */
+  "result.copy": { params: T.ResultCopyParams; result: T.Empty };
+  /** Delete the kept result. */
+  "result.clear": { params: T.Empty; result: T.Empty };
+  /** Stop the service once active sessions finish, or at once with `now`. */
+  "service.stop": { params: T.ServiceStopParams; result: T.Empty };
+  /** The current settings. */
+  "config.get": { params: T.Empty; result: T.Config };
+  /** Change settings; refused while a dictation is active. */
+  "config.set": { params: T.ConfigSetParams; result: T.Config };
+  /** The model catalogue, with what is installed and selected. */
+  "models.list": { params: T.Empty; result: T.ModelsListResult };
+  /** Download, verify and select a model; progress comes as `event.models`. */
+  "models.install": { params: T.ModelRef; result: T.Empty };
+  /** Delete an installed model. */
+  "models.remove": { params: T.ModelRef; result: T.Empty };
+}
+
+/** Every event: the payload of its notification. */
+export interface Events {
+  /** The state, within 250 ms of every change. */
+  "event.state": T.State;
+  /** Input levels at 10 Hz while recording. */
+  "event.level": T.Level;
+  /** A finished dictation with its text, only to the client that started it. */
+  "event.result": T.DictationResult;
+  /** Model download progress. */
+  "event.models": T.ModelProgress;
+}
+
+/** The topic to subscribe to for each event. */
+export const EVENT_TOPICS = {
+  "event.state": "state",
+  "event.level": "level",
+  "event.result": "result",
+  "event.models": "models",
+} as const satisfies Record<keyof Events, T.Topic>;
+
+/** The JSON-RPC error number of each protocol error. */
+export const ERROR_NUMBERS = {
+  protocol_too_old: 1001,
+  protocol_too_new: 1002,
+  busy: 1003,
+  session_not_found: 1004,
+  target_not_found: 1005,
+  sink_unavailable: 1006,
+  error_model: 1007,
+  no_result: 1008,
+  clipboard_unavailable: 1009,
+  model_not_found: 1010,
+  invalid_config: 1011,
+} as const satisfies Record<T.ErrorCode, number>;
