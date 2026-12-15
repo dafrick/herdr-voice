@@ -196,8 +196,8 @@ store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `acti
   job just goes into its `needs:` list.
 - **CodeQL** (`codeql.yml`) and **Scorecard** (`scorecard.yml`) report to the Security tab; they do not block a
   merge.
-- **Dependabot** (`.github/dependabot.yml`) proposes weekly updates of actions, crates, `flake.lock` inputs and
-  dev container features, each release at least 7 days old. Security updates, which would skip the wait, are
+- **Dependabot** (`.github/dependabot.yml`) proposes weekly updates of actions, crates, npm packages (the pnpm
+  workspace), `flake.lock` inputs and dev container features, each release at least 7 days old. Security updates, which would skip the wait, are
   not on yet: they need Dependabot alerts and security updates turned on in the repo settings, which the owner
   does.
 

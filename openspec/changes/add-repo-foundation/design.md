@@ -268,7 +268,7 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   contents: read` by default.
 - Dependabot (`.github/dependabot.yml`) for GitHub Actions (keeps the hash pins current), cargo (both workspaces)
   `flake.lock` (the `nix` ecosystem) and dev container features: weekly, `cooldown: default-days: 7`, minor and
-  patch grouped per ecosystem, all flake inputs in one group; npm joins when the first `package.json` lands. The
+  patch grouped per ecosystem, all flake inputs in one group; npm for the pnpm workspace at the root. The
   `nix` ecosystem is documented for github.com without a preview label: "Dependabot monitors your `flake.lock`
   file and opens pull requests when newer commits are available upstream for your flake inputs"; it has version
   updates but no security updates, and cooldown is supported
