@@ -1,0 +1,7 @@
+# Code owners for clerical. Paths are relative to this folder; `just codeowners-gen` merges them into
+# .github/CODEOWNERS (ADR 0003).
+* @dafrick
+
+# The manifest and lock file (ADR 0005).
+/Cargo.toml @dafrick
+/Cargo.lock @dafrick
