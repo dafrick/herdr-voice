@@ -1,0 +1,34 @@
+// The dev container (ADR 0019, design 2i): it installs Nix and enters the flake; every tool comes from flake.nix.
+// Works on Linux, macOS, Windows and Codespaces. On a Linux host, use linux-hardware/ for the GPU and microphone.
+{
+  "name": "herdr-voice",
+  "image": "mcr.microsoft.com/devcontainers/base:3.0.14-ubuntu24.04@sha256:88171bb581e19bbb45db77a16a3a5475e2f9ddce025b044c2e5a69a6a1e24fa1",
+  // Feature pinned by digest (nix feature 1.4.1) and the Nix release pinned (ADR 0005).
+  "features": {
+    "ghcr.io/devcontainers/features/nix@sha256:525789b2fead31ab36aa2f6fc8d2b62c5cdb5105714233c55afe77588d054dca": {
+      "version": "2.34.9",
+      "multiUser": true,
+      "extraNixConfig": "experimental-features = nix-command flakes"
+    }
+  },
+  // The Nix store lives in a named volume, so rebuilding the container keeps it.
+  "mounts": ["source=herdr-voice-nix,target=/nix,type=volume"],
+  "containerEnv": {
+    "DO_NOT_TRACK": "1",
+    "HERDR_TELEMETRY": "0"
+  },
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": true,
+  // Build the dev shell once, so the first terminal opens quickly.
+  "postCreateCommand": "nix develop --command true",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.profiles.linux": {
+          "nix develop": { "path": "nix", "args": ["develop"] }
+        },
+        "terminal.integrated.defaultProfile.linux": "nix develop"
+      }
+    }
+  }
+}

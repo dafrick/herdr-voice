@@ -1,0 +1,5 @@
+# The one Rust toolchain: rustup reads this on the manual path, the flake reads it through rust-overlay.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-src"]
+profile = "minimal"
