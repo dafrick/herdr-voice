@@ -35,16 +35,16 @@
 
 ## 3. CI
 
-- [ ] 3.1 Pull-request workflow running `nix develop -c just check` with Nix store caching; a final job named `required` that needs every other job, because the `main` ruleset requires exactly that check (adding jobs then needs no ruleset change)
-- [ ] 3.1a `actions-check` rule: every `run:` step is `nix develop -c just <recipe>`; verify a direct `cargo test` step fails (ADR 0019)
+- [x] 3.1 Pull-request workflow running `nix develop -c just check` with Nix store caching; a final job named `required` that needs every other job, because the `main` ruleset requires exactly that check (adding jobs then needs no ruleset change)
+- [x] 3.1a `actions-check` rule: every `run:` step is `nix develop -c just <recipe>`; verify a direct `cargo test` step fails (ADR 0019)
 - [ ] 3.1b Dev container and its Linux hardware variant per design 2i; verify `just check` and a sample journey run inside it, and the microphone and Vulkan inside the Linux variant
   - Config files added in PR 1b (not yet run in a container); the verification remains.
 - [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
 - [ ] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
 - [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
-- [ ] 3.3 Nix build job for changes under `modules/earful/` or `flake.nix`
-- [ ] 3.4 Harden workflows: actions pinned to commit hashes, read-only default token, `actions-check` (zizmor); verify an unpinned action fails
-- [ ] 3.5 Renovate (one-week wait, security updates immediate; the owner installs the Renovate app), CodeQL as a workflow, OpenSSF Scorecard (branch ruleset and private vulnerability reporting are done, design 3a)
+- [x] 3.3 Nix build job for changes under `modules/earful/` or `flake.nix`
+- [x] 3.4 Harden workflows: actions pinned to commit hashes, read-only default token, `actions-check` (zizmor); verify an unpinned action fails
+- [x] 3.5 Dependabot (one-week cooldown, security updates immediate) and a weekly flake-update issue, since Dependabot cannot update `flake.lock`; CodeQL as a workflow, OpenSSF Scorecard (branch ruleset and private vulnerability reporting are done, design 3a)
 - [x] 3.6 Require code owner review in the `main` ruleset (design 3a); verify a change under `.github/` waits for an owner
 
 ## 4. Releases
