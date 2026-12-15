@@ -54,7 +54,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
+check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -84,6 +84,11 @@ lint-check:
 [group('check')]
 lock-check:
     node scripts/check/lock.ts
+
+# Run clerical, our CLI checker, against our CLIs (ADR 0004); for now clerical itself, which must pass its own rules
+[group('check')]
+cli-check: clerical-build
+    modules/clerical/target/debug/clerical check --config modules/clerical/clerical.toml -- modules/clerical/target/debug/clerical
 
 # Validate every OpenSpec spec and change
 [group('check')]

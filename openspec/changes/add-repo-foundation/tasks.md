@@ -23,7 +23,7 @@
 - [x] 2.6 `secrets-check` (gitleaks config and pre-commit hook); verify with a fake token
 - [x] 2.7 `vet-check` with imported audits and `supply-chain/`; verify a new unaudited crate fails
   - `vet-check` also fails on an exemption without `notes`. Earful trusts dtolnay and BurntSushi (as the imported Mozilla, ISRG and Bytecode Alliance sets do) and exempts schemars and schemars_derive 1.2.3 with notes until they are audited (PR 4).
-- [ ] 2.8 `clerical` per design 2d with a passing and a failing fixture per rule; `cli-check` runs it against the placeholder binary; verify a command that prompts fails
+- [x] 2.8 `clerical` per design 2d with a passing and a failing fixture per rule; `cli-check` runs it against the placeholder binary; verify a command that prompts fails (until the Earful placeholder of task 4.3 lands, `cli-check` runs clerical against itself; that task adds the Earful target)
 - [x] 2.9 `suppress-check` and the lefthook pre-commit hook per design 2c; verify a suppression without a reason fails and a staged format error is caught on commit
   - Verified on commit in a scratch clone with the hook installed: a staged unformatted file stopped the commit with `fmt-check`.
 
