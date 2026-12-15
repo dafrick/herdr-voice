@@ -151,11 +151,23 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `too_large`, `clipboard_unavailable`; `detail` is human-readable (the device for `error_mic`) and never
   transcript text. Notes are `{code, reason?}`. `Delivery` (from `result.deliver`) is `{code, reason?, notes}`.
   `Result` is called `DictationResult` in the schema: `{id, text, raw, sink, target?, outcome}`.
-- **Shapes.** Optional fields are left out rather than sent as null; `State.last_outcome` is always sent, null
-  before the first dictation; `Session.target_label` is always a string (a terminal, `clipboard` or the client).
+- **Unknown values.** Every enum the service sends (session state, outcome code, reason, note code, need, model
+  progress state, sink, backend, error code) decodes a value it does not know as `Unknown` in Rust, and the
+  TypeScript client passes such values through; code that switches on them needs a default branch. This is what
+  lets later changes add values as minor versions. `Unknown` is not part of the wire format or the schema. Enums
+  only clients send (`Topic`, `CopyVariant`) stay strict, so the service refuses what it does not know. For the
+  same reason `compat-check` counts a new enum value as minor, but any other new `anyOf`/`oneOf` variant in a
+  reply or event as major.
+- **Shapes.** Optional fields are left out, never sent as null, and the schema does not allow null for them;
+  `State.last_outcome` is always sent, null before the first dictation; `Session.target_label` is always a string (a terminal, `clipboard` or the client).
   Times are RFC 3339 strings. `event.level` carries exactly 8 levels.
 - **Config** is `{model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients: {allowed_origins}}`;
-  `config.set` takes `{patch}` with any of these.
+  `config.set` takes `{patch}` with any of these. A patch has its own types, optional at every depth
+  (`ClientsPatch`), so later settings are additions and a nested key can be changed alone.
+- **Own type per method.** Each method's params and result is its own type (`DictationFinishParams`, not a shared
+  `{id}`), so adding a field to one does not rename the others in generated clients.
+- **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
+  reconnect: the port and token change at every start, so the caller fetches them again.
 - **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
   `event.models`.
 

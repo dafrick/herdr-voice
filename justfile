@@ -30,6 +30,12 @@ fmt:
 hook-install:
     lefthook install
 
+# Type-check the repo scripts in scripts/ with tsc (tools from pnpm-lock.yaml, installed without scripts)
+[group('check')]
+script-type-check:
+    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm exec tsc --noEmit -p scripts
+
 # Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
 [group('dev')]
 codeowners-gen:
@@ -48,7 +54,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test schema-check client-check compat-check lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
+check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]

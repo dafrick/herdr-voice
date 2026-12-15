@@ -11,10 +11,10 @@ earful-test: earful-client-install
     cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml
     pnpm --dir {{source_directory()}}/clients/ts test
 
-# Install the TypeScript client's development tools from its lock file
+# Install the TypeScript client's development tools from the repo's pnpm lock file, without install scripts
 [group('dev')]
 earful-client-install:
-    pnpm --dir {{source_directory()}}/clients/ts install --frozen-lockfile --silent
+    pnpm --dir {{source_directory()}}/clients/ts install --frozen-lockfile --ignore-scripts --silent
 
 # Write the protocol schema from earful-proto, then the TypeScript client from the schema
 [group('dev')]
@@ -37,9 +37,14 @@ client-check: earful-client-install
 compat-check:
     #!/usr/bin/env bash
     set -euo pipefail
+    # A shallow clone may lack the release tags, so it cannot tell "no release yet" from "tags not fetched".
+    if [ "$(git -C {{quote(source_directory())}} rev-parse --is-shallow-repository)" = true ]; then
+        echo "modules/earful/schema/earful.openrpc.json:1: compat.no-history: a shallow clone cannot see the release tags; run \`git fetch --unshallow --tags\` (in CI, check out with fetch-depth 0)" >&2
+        exit 1
+    fi
     tag=$(git -C {{quote(source_directory())}} tag --list 'earful-v*' --sort=-v:refname | grep -E '^earful-v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
     if [ -z "$tag" ]; then
-        echo "compat-check: skipped: no earful-vX.Y.Z release tag yet (a shallow clone needs \`git fetch --tags\`)"
+        echo "compat-check: skipped: no earful-vX.Y.Z release tag yet"
         exit 0
     fi
     released=$(mktemp)

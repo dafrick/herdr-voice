@@ -343,7 +343,7 @@ export function checkAdrs(root: string, recipes: string[]): Problem[] {
       message: `link to ${l.target} ${l.reason}`,
     })),
   );
-  const lineEndings = crlf.map((adr) => ({
+  const lineEndings = crlf.map((adr): Problem => ({
     file: `${adrDir}/${adr.file}`,
     rule: "adr.line-endings",
     message: "uses CRLF line endings; save it with LF (see .gitattributes)",

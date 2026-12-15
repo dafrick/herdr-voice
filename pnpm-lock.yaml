@@ -11,6 +11,15 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
+  modules/earful/clients/ts:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2

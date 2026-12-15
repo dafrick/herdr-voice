@@ -15,7 +15,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `docs/adrs/` | Architecture decision records, one file each. |
 | `docs/research/` | Notes from research that informed decisions. |
 | `openspec/` | Specs (how the software behaves) and changes (what we plan to change). |
-| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. |
+| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. They need no npm packages to run; `tsc` (from the root `package.json`) only checks their types. |
+| `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` and Earful's TS client, one lock file. |
 | `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
 | `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates. |
 
@@ -115,7 +116,8 @@ verb (`adr-new`, `schema-check`); `just check` runs every check and names the on
 repo root: inside a module folder it finds only that module's `justfile`.
 
 `just check` runs the steps in `check_steps` (top of the `justfile`), in this order: `fmt-check`, `lint-check`,
-`test` (each module's tests and `script-test`, the tests of the repo scripts), `schema-check`, `client-check`,
+`test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit` over
+`scripts/`), `schema-check`, `client-check`,
 `compat-check` (Earful's protocol schema and TypeScript client; see
 [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `lock-check`, `spec-check`,
 `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check` and

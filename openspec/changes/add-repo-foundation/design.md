@@ -271,7 +271,11 @@ branches are deleted.
   or constraint, a field that is no longer always sent, or a new required request field needs a major bump; an
   addition a minor one; a description a patch. Variants other than enum values are matched by position, so the
   check errs on the side of a bigger bump. Before the first release, or in a clone without tags, it is skipped with
-  a message saying so.
+  a message saying so. In a shallow clone it fails, since it cannot tell a missing release from tags that were not
+  fetched; CI checks out with full history.
+- `script-type-check` runs `tsc --noEmit` over `scripts/`. TypeScript and `@types/node` are development
+  dependencies of a root `package.json`, in one pnpm workspace (and one `pnpm-lock.yaml`) with
+  `modules/earful/clients/ts`; installs run with `--frozen-lockfile` and without install scripts.
 
 ### 5. Release workflows
 - `earful-v*` tags: matrix `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (native ARM runner), each

@@ -42,13 +42,20 @@ The protocol is defined in `crates/earful-proto` and nowhere else (ADR 0010).
 3. Run `just schema-gen`. It writes `schema/earful.openrpc.json` and then `clients/ts/src/generated/`; commit
    both with the change.
 
+Clients must decode enum values they do not know, so a new value is a minor change: every enum the service
+sends has a `#[serde(other)] Unknown` variant, left out of the schema with `#[schemars(skip)]`. Add one to any new
+enum the service sends. Enums only clients send stay strict. A new shape in a reply or event (another
+`anyOf`/`oneOf` variant) is still major. Optional fields are left out, never sent as null. `config.set` patches
+use their own types, optional at every depth. Each method has its own params and result type.
+
 `schema-check` and `client-check` fail when the checked-in files differ from what the code generates.
 `compat-check` compares the schema with the one at the last `earful-vX.Y.Z` tag and fails when the version bump
-is smaller than the change needs; before the first release it is skipped. `just earful-test` runs the Rust tests
+is smaller than the change needs; before the first release it is skipped, and in a shallow clone it fails. `just earful-test` runs the Rust tests
 and the TypeScript client's tests (a round trip against a fake service).
 
-The TypeScript client's tools come from `clients/ts/pnpm-lock.yaml` (`just earful-client-install`); it has no
-runtime dependencies and needs only a `WebSocket`.
+The TypeScript client's tools come from the repo's `pnpm-lock.yaml` (one pnpm workspace with the root;
+`just earful-client-install`). The client has no runtime dependencies and needs only a `WebSocket`. It does not
+reconnect: after `closed`, fetch the port and token again (`earful service connect --json`).
 
 ## Rules
 
