@@ -8,7 +8,6 @@
   stdenv,
   fetchurl,
   autoPatchelfHook,
-  makeWrapper,
   vulkan-loader,
   libGL,
   wayland,
@@ -43,6 +42,7 @@ let
   };
 
   # Loaded with dlopen at run time, so autoPatchelfHook cannot see them: Vulkan, EGL, Wayland, X11, fonts.
+  # runtimeDependencies adds them to the binary's RUNPATH.
   runtimeLibs = [
     vulkan-loader
     libGL
@@ -73,22 +73,20 @@ in
       sha256 = app.sha256.${arch};
     };
     sourceRoot = "herdr-app";
-    nativeBuildInputs = [
-      autoPatchelfHook
-      makeWrapper
-    ];
+    nativeBuildInputs = [ autoPatchelfHook ];
     buildInputs = [
       stdenv.cc.cc.lib
       libxkbcommon
       libxcb
     ];
-    runtimeDependencies = runtimeLibs;
+    # getLib: the library output, not e.g. fontconfig's default `bin` output, so RUNPATH points at real lib folders.
+    runtimeDependencies = map lib.getLib runtimeLibs;
     installPhase = ''
       runHook preInstall
       mkdir -p $out/libexec/herdr-app $out/bin
       cp -r . $out/libexec/herdr-app/
-      makeWrapper $out/libexec/herdr-app/herdr-app $out/bin/herdr-app \
-        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
+      # A symlink, not a wrapper: no LD_LIBRARY_PATH leaks into the terminals and agents herdr-app starts.
+      ln -s ../libexec/herdr-app/herdr-app $out/bin/herdr-app
       runHook postInstall
     '';
     meta = meta // {
