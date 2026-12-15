@@ -1,0 +1,183 @@
+# Design
+
+## Decisions
+
+### 1. Nix flake as the source of tools
+`flake.nix` pins nixpkgs and a Rust toolchain (via `rust-overlay` or fenix) and provides `devShells.default`
+(rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Node 22,
+pnpm, just, cargo-deny, gitleaks, openspec, Playwright Test, ffmpeg, Weston, the pinned herdr-app) and
+`packages.earful`. CI runs nothing outside it (2i). direnv users get `use flake`. The manual path is
+written in `CONTRIBUTING.md` (rustup + distro packages) and checked occasionally, not in CI.
+
+### 2. `just` as the single entry point (ADR 0004)
+The root `justfile` imports each module's `justfile` (`modules/*/justfile`). The default recipe and `help` run
+`just --list --unsorted`. Every recipe has a doc comment and a `[group(...)]`:
+
+| Group | Recipes |
+|---|---|
+| `help` | `help` |
+| `dev` | `fmt`, `test`, `schema-gen` (schema and TS client), `journey-run`, `model-test` |
+| `adr` | `adr-new`, `adr-list`, `adr-check` |
+| `check` | `check` (all below, in this order), `fmt-check`, `lint-check` (clippy `-D warnings`), `test`, `schema-check`, `client-check`, `compat-check`, `cli-check` (our CLI checker, 2d), `mod-check` (`herdr-app check modules/herdr-voice/mod`), `lock-check`, `spec-check` (`openspec validate --all --strict`), `adr-check`, `docs-check`, `module-check`, `journey-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`, `actions-check`, `suppress-check` |
+| `release` | `release-dry-run` |
+
+`adr-check` is in both `adr` and `check`; just allows several groups per recipe. Each step
+prints its name; the first failure stops the run with that name. `just-check` fails on a recipe without a doc
+comment or a name that is not noun-verb (except `help`, `check`, `test`, `fmt`).
+
+### 2c. Pre-commit hooks and suppressions (ADR 0002)
+`lefthook` (in the dev shell) installs a pre-commit hook that runs the fast checks through the same `just` recipes
+CI uses: `fmt-check`, `secrets-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `spec-check`. CI runs every
+check. No check only warns: clippy runs with `-D warnings`, and every tool is set to fail, not warn.
+
+`suppress-check` makes sure every exception has a reason: clippy's `allow_attributes` and
+`allow_attributes_without_reason` lints (so Rust uses `#[expect(…, reason = "…")]`), and a small script for the
+other tools' inline markers (`gitleaks:allow`, `eslint-disable`, `// @ts-expect-error`), which must be followed by
+a reason.
+
+Custom checks, used only where no tool can express a rule (ADR 0002), are small scripts in `scripts/check/`. Each
+has a test with a failing example.
+
+### 2a. `adr-list` output
+`just adr-list [path] [--verbose]` reads only the top of each file (title and the fact lines, then the summary
+when verbose).
+
+- Default: one line per record, `NNNN  Status  Title`, aligned, oldest first. Superseded records show their
+  successor (`Superseded by 0021`).
+- `--verbose`: a block per record with number, title and every fact line (status, date, authors, scope, change,
+  supersedes, overrides, enforced by), then the summary sentence.
+- `[path]`: only records whose scope glob covers the path.
+- `--json`: the same fields as `--verbose`, for scripts and agents.
+
+### 2d. CLI checker: clerical (ADR 0004)
+A standalone crate in `modules/clerical/`, outside the Earful workspace, with its own
+`Cargo.toml`, README and licence, and no dependency on Earful or other repo code, so it can move to its own repo.
+
+- Usage: `clerical check --config <file> -- <command…>`. The config lists the subcommands it may run (only
+  read-only ones, or ones safe with `--dry-run`) and turns rules off, each with a `reason`.
+- The config MAY name a `teardown` command that runs after the checks (for Earful: `earful service stop --now`).
+  A rule fails when a read-only command leaves a process running after teardown.
+- Each rule has an ID (`out.stdout-data`, `exit.unknown-flag`, …), a level and a source link (clig.dev section,
+  AXI principle, or ADR 0004). Rules left on block; there are no warnings.
+- It runs the command without a terminal and, through a pseudo-terminal, with one. First rules: no prompt (stdin
+  closed, times out instead of hanging), exit 2 on an unknown flag, `--json` is valid JSON, TOON output parses,
+  data on stdout and nothing but messages on stderr, a structured error on failure, no ANSI codes without a
+  terminal or with `NO_COLOR`, `--help` on every listed subcommand with an example, a home view on a bare run,
+  "0 results" for an empty list (given a fixture command in the config). Lists show a few fields by default with
+  `--fields` for more, truncate long text with its size and a `--full` option, and include totals.
+- Output follows ADR 0004 itself; `clerical` is checked by `clerical` in its own tests.
+- Each rule has a passing and a failing fixture CLI in its tests.
+
+### 2e. Module context (ADR 0001, ADR 0003)
+`openspec/config.yaml` holds only whole-repo context. Context that moved out of it goes into the module documents
+created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.md`:
+
+- `modules/earful/`: the protocol has its own semantic version (ADR 0010). Transcription runs locally with Whisper; audio
+  never leaves the machine and is never stored. Text leaves only through a remote cleanup provider the person
+  explicitly turned on. Text reaches herdr terminals only through herdr-core's documented API, never `hc send` or
+  `terminal.send`.
+- `modules/herdr-voice/`: the mod is JavaScript on gpui-kit: no DOM, HTML/CSS, Node APIs or `setTimeout`. The installed
+  `herdr.d.ts` and `gpui-kit.d.ts` are the API truth; every mod change passes `herdr-app check`.
+
+### 2f. Modules and code owners (ADR 0003)
+- A module is a folder directly in `modules/`; scripts find them with a glob, never a list.
+- `module-check` fails when a module's source, manifest (`Cargo.toml` path dependencies, `package.json`) or build
+  file points into another module's folder. Using Earful's schema or generated TypeScript client is allowed only
+  through their published paths (`modules/earful/schema/`, `modules/earful/clients/ts/`), listed in Earful's
+  `CONTRIBUTING.md` as its interface.
+- `just codeowners-gen` rewrites the generated section of `.github/CODEOWNERS` between two marker lines, prefixing
+  each module's `CODEOWNERS` paths with `/modules/<name>/`. The hand-written part above the markers covers shared
+  paths. `docs-check` runs the generator in memory and fails on any difference.
+
+### 2g. Journey runner (ADR 0018)
+- `scripts/journeys/` (shared, not a module): the Playwright config, the `journey` step helper, the `herdr` fixture
+  and the reporter. Modules keep their journeys in `modules/<module>/tests/journeys/`.
+- `journey` helper: `journey.you|service|check|outcome|note(id, title, {sub?, branch?}, fn)` wraps `test.step`,
+  records the step id, kind and branch as annotations, and attaches a screenshot after `fn`.
+- `herdr` fixture: starts the sandbox from the pinned herdr-app release (`HERDR_APP_BIN`, the sandbox script from
+  the same tag), installs the mod under test, starts Earful built with `test-mode` and the journey's script, and
+  exposes `do`, `click`, `type`, `key`, `status`, `shot` and `expect(herdr).toShowNote(…)`. One sandbox per worker.
+- Reporter: merges each journey's tests by step id into a graph (a step reached by different branches is one node
+  with several incoming edges), lays it out left to right, and writes `docs/journeys/<journey>.html` (inline
+  screenshots, click a branch to follow it, play a path), `<journey>-<path>.gif` (ffmpeg, about 1 s a step) and
+  `index.html`. Output is deterministic: fixed sandbox size, fonts from the dev shell, no timestamps.
+- `journey-check`: runs the journeys and compares the graph and assertions exactly, and screenshots within a small
+  per-pixel tolerance, with the checked-in output.
+
+### 2h. Model tests (`add-voice-dictation` design 16)
+- `just model-test` builds Earful with the real backend and runs `modules/earful/tests/models/`. Models come from
+  the catalogue with their checksums into `$XDG_CACHE_HOME/earful-test-models`, which CI caches.
+- Workflow `model-test.yml`: nightly on `main`, on pull requests touching the paths listed in
+  `modules/earful/tests/models/PATHS`, and `workflow_dispatch`. A nightly failure opens or updates one issue
+  labelled `model-test`.
+
+### 2i. One environment (ADR 0019)
+- Every workflow job: checkout, install Nix (pinned action), restore the Nix store and model caches, then one
+  `nix develop -c just <recipe>`. `actions-check` adds a rule (a small script next to zizmor) that fails on any
+  other `run:` step.
+- `.devcontainer/devcontainer.json`: a Nix base image, `postCreateCommand: nix develop -c true`, and the shell
+  entering `nix develop`; no tools of its own. A second config, `.devcontainer/linux-hardware/`, adds `/dev/dri`
+  and the host's PipeWire socket for real dictation on Linux hosts; macOS and Windows use the plain one.
+- Host use: recipes that start Earful or herdr-app (`earful-run`, journeys, model tests) set `XDG_CONFIG_HOME`,
+  `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to folders under `.dev/` in the
+  working tree (git-ignored), so nothing lands in the person's real folders; `just dev-clean` removes them.
+
+### 2b. Security tooling (ADR 0005)
+- Builds use lock files unchanged: `cargo --locked`, `pnpm install --frozen-lockfile`, `flake.lock`.
+  `lock-check` also fails when a lock file is out of date.
+- `deps-check`: `cargo deny check` (advisories, licences, bans, sources: crates.io only) and `pnpm audit --prod`.
+- `vet-check`: `cargo vet` with imported audits (Mozilla, Google, Bytecode Alliance); critical crates need an
+  audit or exemption recorded in `supply-chain/`.
+- `secrets-check`: gitleaks over the tree and, in CI, the pull request's commits; it also runs in the
+  pre-commit hook (2c).
+- `actions-check`: zizmor over `.github/workflows/`; every `uses:` pinned to a commit hash; `permissions:
+  contents: read` by default.
+- Renovate with `minimumReleaseAge: 7 days` (security updates immediate); CodeQL; OpenSSF Scorecard workflow;
+  branch protection with required review and checks; GitHub private vulnerability reporting.
+- Every change gets a security review; the pull request template has an item for it. How the review is done is
+  not prescribed.
+
+### 3. herdr-app in CI
+`herdr-app check` and the journeys need the herdr-app binary. The dev shell provides the pinned herdr-app release
+(version in `modules/herdr-voice/HERDR_APP_VERSION`) and its sandbox script from the same tag; the check runs
+headless. If headless checking turns out to be
+impossible, fall back to type-checking `main.js` against the pinned `herdr.d.ts` / `gpui-kit.d.ts` with `tsc
+--checkJs` and run `herdr-app check` locally before release. [TO VERIFY in task 3.2]
+
+### 3a. Repository settings (applied 2026-12-15)
+The `main` ruleset requires a pull request with one approving code owner review, linear history, squash or rebase
+merges, no force pushes or deletion, and one status check named `required` from GitHub Actions. Repository admins
+may bypass it for pull requests only; while the code owner is the only person, the coordinator merges this way
+after an agent review is posted as a comment. Secret scanning with push protection, private vulnerability
+reporting and Dependabot alerts are on; workflow tokens are read-only and cannot approve pull requests. Merged
+branches are deleted.
+
+### 4. Schema compatibility check
+`earful-proto` exports the schema as JSON. `compat-check` downloads the schema asset of the latest `earful-v*`
+release and fails when anything there is missing or changed in type in the new one. Before the first release it is
+skipped.
+
+### 5. Release workflows
+- `earful-v*` tags: matrix `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (native ARM runner), each
+  built twice, without and with `--features vulkan`, and packed into one tarball per architecture (ADR 0017). The
+  Vulkan build links `libvulkan.so.1`, so the CPU binary is the entry point and hands over to the Vulkan one only
+  when the loader loads and a device starts (`add-voice-dictation` design 5). Built on an older glibc base (Ubuntu 22.04 runners) so the only runtime
+  dependency is `libasound.so.2`. One job collects all artifacts, writes `SHA256SUMS`, attaches the schema, and
+  creates the release only if every matrix job passed.
+- `herdr-voice-v*` tags: `lock-check`, then a zip of the mod folder plus `RECIPE.md` and `preview.png`.
+- Nix: `packages.earful` builds from the same source; CI builds it on pull requests that touch `modules/earful/` or
+  `flake.nix`.
+
+### 6. Placeholders
+`earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has only
+`Hello`; the mod's `main.js` renders nothing. This proves every pipeline end to end before features land.
+
+## Risks / Trade-offs
+
+- [ARM runners cost or availability] → Cross-compile with `cross` as a fallback.
+- [whisper.cpp build time in CI] → Cache with `Swatinem/rust-cache` and sccache.
+- [herdr-app check may need a display] → Fallback in decision 3.
+- [The herdr-app sandbox script is a development tool, not a published interface] → Pin it with the release, keep
+  all use behind the `herdr` fixture, and ask upstream to support it.
+- [Screenshots differ between machines] → Fixed fonts and size from the dev shell, software rendering, tolerance in
+  `journey-check`.

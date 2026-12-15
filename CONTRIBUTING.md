@@ -1,0 +1,106 @@
+# Contributing
+
+This guide is for anyone who changes this repo, person or agent. How to use herdr-voice and Earful is in
+[README.md](README.md).
+
+## Where things are
+
+| Path | What it holds |
+|---|---|
+| `modules/` | The modules; every folder here is one (ADR 0003). Each has its own README, CONTRIBUTING, AGENTS.md and CODEOWNERS, which come with the code. |
+| `modules/earful/` | Earful, the dictation service (Rust). |
+| `modules/herdr-voice/` | The herdr-app mod, Earful's first UI. |
+| `modules/clerical/` | clerical, our general CLI checker (ADR 0004). |
+| `docs/architecture.md` | How the pieces fit: principles, interfaces, repo layout, order of changes. |
+| `docs/adrs/` | Architecture decision records, one file each. |
+| `docs/research/` | Notes from research that informed decisions. |
+| `openspec/` | Specs (how the software behaves) and changes (what we plan to change). |
+
+## Status
+
+The repo is in planning: there is no code yet. The first change, `add-repo-foundation`, adds the layout, the dev
+shell, the `justfile`, CI and the checks described below. Until then the only check is `openspec validate --all`.
+
+## Development environment
+
+Everything runs in one Nix environment, the same one CI uses (ADR 0019). Pick one of two ways in:
+
+- **Dev container** (leaves your machine untouched): open the repo in its dev container (VS Code, Codespaces or
+  `devcontainer up`). It installs Nix and enters the environment. On a Linux host, use the `linux-hardware`
+  variant to pass in the GPU and the microphone for real dictation.
+- **On the host**: install Nix with flakes, then `nix develop` (or `direnv allow`). Tools live in the Nix store,
+  not your system. Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree;
+  `just dev-clean` removes them.
+
+User journeys (ADR 0018) need Linux; on macOS and Windows, run them in the dev container.
+
+## Contributor journeys
+
+What a contributor does, start to finish. These are not automated; keep this section current when a step changes.
+
+**First build.** Clone the repo, enter the environment (above), run `just help` to see every task, then `just
+check`. It runs every check CI runs and stops at the first failure, naming it; fix that and run it again. When it
+is green, open a pull request.
+
+**Pull request checks.** CI runs `just check` in the same environment. A pull request cannot merge while it fails,
+while it adds a Proposed ADR, or without a code owner's approval. Typical fixes: generated files out of date
+(`just schema-gen`, `just journey-run`), a spec that does not validate, a recipe without a description.
+
+**Releasing.** Earful and the mod are released separately, Earful first (`earful-vX.Y.Z`). The release is built
+for every platform and published only if every build passed, with checksums. Then the mod's `earful.lock.json`
+is pointed at that release, and CI refuses it if the release or a checksum does not match. Then the mod is tagged
+(`herdr-voice-vX.Y.Z`). `just release-dry-run` shows what would be published without publishing.
+
+## How a change is made
+
+1. **Propose.** Every change to behaviour, an interface or the repo's rules starts as an OpenSpec change in
+   `openspec/changes/<name>/`: `proposal.md`, `design.md`, spec changes and `tasks.md` (ADR 0001). Fixes that
+   change no behaviour need none.
+2. **Decide.** A decision that reaches beyond the change gets an ADR (ADR 0000); decisions inside the change go in
+   its `design.md`.
+3. **Review.** The change is reviewed before work starts. Every review, of a change or a pull request, checks it
+   against the Accepted ADRs that apply to the changed files (`just adr-list <path>`), and every finding cites the
+   rule it relies on (ADR 0002).
+4. **Build.** One pull request carries the code and ticks the tasks. `just check` must pass, the change gets a
+   security review (ADR 0005), and a code owner approves.
+5. **Archive.** When the change ships, its spec changes are folded into `openspec/specs/`.
+
+Specs are grouped by module, one folder per module (`openspec/specs/earful/…`, `openspec/specs/herdr-voice/…`,
+`openspec/specs/clerical/…`), and `openspec/specs/repo/…` for the whole repo (ADR 0001). OpenSpec is the only planning package; do not add others.
+
+## Commands
+
+Every task is a `just` recipe (ADR 0004). Run `just help` to list them with what they do. Names are noun then
+verb (`adr-new`, `schema-check`); `just check` runs every check and names the one that failed.
+
+## Architecture decision records
+
+- `just adr-new "Title"` starts a record from `docs/adrs/template.md`.
+- `just adr-list [path]` lists records (number, status, title), optionally only those that apply to a path;
+  `--verbose` adds the other facts and the summary.
+- Authors are the GitHub handles of the people who made the decision, never an agent.
+- Rules in a record use MUST, SHOULD and MAY; its **Enforced by** line says which checks or review cover it.
+- A record holds the decision only. Test cases, values, names, wording and procedures go in the OpenSpec change
+  (ADR 0000, "What stays out of an ADR").
+- A narrower record overrides a broader one only by listing it under **Overrides** (ADR 0000).
+- A record must be Accepted or Rejected before its pull request can merge; `just adr-check` enforces the format.
+
+## Conventions
+
+- **Writing:** plain words, short sentences, no jargon and no filler. This holds for docs, specs, ADRs, UI text
+  and error messages.
+- **Rules are checks:** a mechanical rule gets a blocking check in the same change, using the strongest tool that
+  works (types, then linters, then scripts); judgment calls go to review. Exceptions are inline, with a reason
+  (ADR 0002).
+- **Security:** no secrets in the repo, logs or test data; standard libraries only for anything security-related;
+  add dependencies sparingly, and critical ones only after due diligence (ADR 0005). Report vulnerabilities
+  privately, as `SECURITY.md` explains.
+- **Modules:** a module uses another only through its published interface (for Earful, the protocol schema and
+  generated clients), never its source files; `module-check` enforces it (ADR 0003).
+- **Privacy:** tests and fixtures use synthetic audio and text only.
+- **References:** Theyisuskill/herdr-voice is a source of ideas only; do not copy its code.
+
+## Releases
+
+Each module is released on its own from this repo, with tags `<module>-vX.Y.Z` (`earful-v0.1.0`, `herdr-voice-v0.1.0`)
+(ADR 0003). The release workflows arrive with `add-repo-foundation`.
