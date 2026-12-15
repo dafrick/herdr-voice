@@ -18,3 +18,13 @@ url = "https://raw.githubusercontent.com/divviup/libprio-rs/main/supply-chain/au
 
 [imports.mozilla]
 url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
+
+[[exemptions.schemars]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "Build-time only in effect: earful-proto uses it to describe protocol types for schema generation; it reads no input and does no I/O. Widely used (de facto Rust JSON Schema crate); no imported audit set covers 1.x yet. Audit it, or import an audit set that covers it, before the first earful release."
+
+[[exemptions.schemars_derive]]
+version = "1.2.3"
+criteria = "safe-to-deploy"
+notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release."

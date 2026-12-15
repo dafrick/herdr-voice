@@ -91,17 +91,16 @@ The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeSc
 through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use
 only erasable syntax (no `enum`, no parameter properties) and import with `.ts` extensions. Tests use
 `node --test` (`just script-test`, part of `just test`); each check's test builds a small repo tree in a temporary
-folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. A type check
-(`tsc --noEmit`) can be added to `lint-check` with the dev shell.
+folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. The type check
+(`tsc --noEmit`) is `script-type-check` (design 4).
 
 As built (PR 1b): lefthook comes from the dev shell and `just hook-install` installs the hook once per clone; the
 hook runs the seven recipes above and a failing one stops the commit. `lint-check` and `suppress-check` pass
 clippy `-D clippy::allow_attributes -D clippy::allow_attributes_without_reason` on the command line, so they apply
 to every module without a setting in each `Cargo.toml`. The marker script skips Markdown, which only describes
-markers, and requires a reason after each marker (after `--` for eslint). The type check is not in yet: `tsc` on
-the scripts needs Node's type definitions (`@types/node`), which neither the dev shell nor nixpkgs provides;
-the options are a root `package.json` with `typescript` and `@types/node` as development dependencies in the pnpm
-lock file (installed with scripts off), or the flake fetching them. That choice is open.
+markers, and requires a reason after each marker (after `--` for eslint). The type check came with PR 4: a root
+`package.json` with `typescript` and `@types/node` as development dependencies in the pnpm lock file, installed
+with scripts off (design 4).
 
 ### 2a. `adr-list` output
 `just adr-list [path] [--verbose]` reads only the top of each file (title and the fact lines, then the summary

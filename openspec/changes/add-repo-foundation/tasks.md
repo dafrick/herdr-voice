@@ -14,7 +14,7 @@
 - [ ] 2.1 `flake.nix` with the pinned toolchain, dev shell and `packages.earful`; verify `nix develop -c just check` in a fresh clone
   - Done in PR 1b: `flake.nix`, `flake.lock`, `rust-toolchain.toml`, the dev shell (`nix/shell.nix`), pinned herdr-app and herdr-core packages, `.envrc`. Remaining: `packages.earful` (PR 1e, TODO in `flake.nix`). `nix develop -c just check` passes with the root justfile of PR 1a.
 - [x] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported, `fmt-check` and `lint-check` (clippy `-D warnings`); verify a deliberate failure in each check is reported by name
-  - Done in PR 1b: `fmt`, `fmt-check`, `lint-check`, `lock-check` (Cargo, pnpm, flake), `check_steps`; a deliberate format error and a clippy warning in `earful` each stopped `just check` with the step's name. The type check for `scripts/` (`tsc --noEmit`) waits for `@types/node` (design 2c).
+  - Done in PR 1b: `fmt`, `fmt-check`, `lint-check`, `lock-check` (Cargo, pnpm, flake), `check_steps`; a deliberate format error and a clippy warning in `earful` each stopped `just check` with the step's name. The type check for `scripts/` is `script-type-check` (PR 4).
 - [x] 2.2a `just-check`: every recipe has a doc comment and a noun-verb name; verify with an undocumented recipe
 - [x] 2.3 Schema generation (`schemars` → OpenRPC) and TS client generation; `schema-check` and `client-check`; verify drift is caught
 - [x] 2.4 `compat-check` against the last release's schema (skipped before the first); verify with a fixture schema
@@ -22,7 +22,7 @@
   - Tests run offline: a fake GPL crate, a vendored fake crate with an advisory in a local RustSec database, a fake npm registry for `pnpm audit`.
 - [x] 2.6 `secrets-check` (gitleaks config and pre-commit hook); verify with a fake token
 - [x] 2.7 `vet-check` with imported audits and `supply-chain/`; verify a new unaudited crate fails
-  - No third-party crates yet, so no exemptions; `vet-check` also fails on an exemption without `notes`.
+  - `vet-check` also fails on an exemption without `notes`. Earful trusts dtolnay and BurntSushi (as the imported Mozilla, ISRG and Bytecode Alliance sets do) and exempts schemars and schemars_derive 1.2.3 with notes until they are audited (PR 4).
 - [ ] 2.8 `clerical` per design 2d with a passing and a failing fixture per rule; `cli-check` runs it against the placeholder binary; verify a command that prompts fails
 - [x] 2.9 `suppress-check` and the lefthook pre-commit hook per design 2c; verify a suppression without a reason fails and a staged format error is caught on commit
   - Verified on commit in a scratch clone with the hook installed: a staged unformatted file stopped the commit with `fmt-check`.
