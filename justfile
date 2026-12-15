@@ -37,12 +37,15 @@ adr-new title:
 adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
+# The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
+check_steps := "test spec-check adr-check docs-check module-check just-check"
+
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
 check:
     #!/usr/bin/env bash
     set -uo pipefail
-    for step in test spec-check adr-check docs-check module-check; do
+    for step in {{check_steps}}; do
         echo "==> $step"
         if ! {{quote(just_executable())}} --justfile {{quote(justfile())}} "$step"; then
             echo "check failed: $step" >&2
@@ -71,3 +74,8 @@ docs-check:
 [group('check')]
 module-check:
     node scripts/check/module.ts
+
+# Check that every recipe has a doc comment and a group, is named noun-verb, and that check runs every check
+[group('check')]
+just-check:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/just.ts
