@@ -33,8 +33,10 @@
 }:
 let
   isLinux = stdenv.hostPlatform.isLinux;
+  # Mesa's Vulkan driver manifests: lavapipe and the hardware drivers (radeon, intel, nouveau, ...).
+  mesaIcdDir = "${mesa}/share/vulkan/icd.d";
   # Lavapipe, Mesa's CPU Vulkan driver, for journeys and CI where there is no GPU.
-  lvpIcd = "${mesa}/share/vulkan/icd.d/lvp_icd.${stdenv.hostPlatform.uname.processor}.json";
+  lvpIcd = "${mesaIcdDir}/lvp_icd.${stdenv.hostPlatform.uname.processor}.json";
 in
 mkShell {
   name = "herdr-voice";
@@ -91,11 +93,10 @@ mkShell {
   // lib.optionalAttrs isLinux {
     # Recipes that run journeys set VK_ICD_FILENAMES to this; the shell itself leaves the real GPU driver alone.
     EARFUL_JOURNEY_VK_ICD = lvpIcd;
-    # cargo does not set an rpath, so binaries built here (Earful) find ALSA and the Vulkan loader through this.
-    LD_LIBRARY_PATH = lib.makeLibraryPath [
-      alsa-lib
-      vulkan-loader
-    ];
+    # The linux-hardware dev container sets EARFUL_VK_USE_NIX_MESA=1, because its Ubuntu base has no Vulkan driver;
+    # the shell then points the loader at Mesa's hardware drivers from here (not lavapipe). Untested on real GPUs
+    # (task 3.1b); NVIDIA's proprietary driver is not covered.
+    EARFUL_NIX_MESA_VK_ICD_DIR = mesaIcdDir;
   };
 
   shellHook = ''
@@ -104,5 +105,11 @@ mkShell {
     HERDR_VOICE_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
     export HERDR_VOICE_ROOT
     export HERDR_VOICE_DEV_DIR="$HERDR_VOICE_ROOT/.dev"
+  ''
+  + lib.optionalString isLinux ''
+    if [ "''${EARFUL_VK_USE_NIX_MESA:-}" = 1 ]; then
+      VK_ICD_FILENAMES="$(find "$EARFUL_NIX_MESA_VK_ICD_DIR" -name '*.json' ! -name 'lvp_*' | sort | paste -sd:)"
+      export VK_ICD_FILENAMES
+    fi
   '';
 }
