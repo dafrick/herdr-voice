@@ -144,11 +144,12 @@ A standalone crate in `modules/clerical/`, outside the Earful workspace, with it
 - Each rule has an ID (`out.stdout-data`, `exit.unknown-flag`, …), a level and a source link (clig.dev section,
   AXI principle, or ADR 0004). Rules left on block; there are no warnings.
 - It runs the command without a terminal and, through a pseudo-terminal, with one. First rules: no prompt (stdin
-  closed, times out instead of hanging), exit 2 on an unknown flag, `--json` is valid JSON, TOON output parses,
-  data on stdout and nothing but messages on stderr, a structured error on failure, no ANSI codes without a
-  terminal or with `NO_COLOR`, `--help` on every listed subcommand with an example, a home view on a bare run,
-  "0 results" for an empty list (given a fixture command in the config). Lists show a few fields by default with
-  `--fields` for more, truncate long text with its size and a `--full` option, and include totals.
+  is an open, empty pipe or the pseudo-terminal; any run that does not end before the timeout fails), exit 2 on
+  an unknown flag, `--json` is valid JSON, TOON output parses, data on stdout and nothing but messages on
+  stderr, a structured error on failure, no ANSI codes without a terminal or with `NO_COLOR`, `--help` on every
+  listed subcommand with an example, a home view on a bare run, "0 results" for an empty list (given a fixture
+  command in the config). Lists show a few fields by default with `--fields` for more, truncate long text with
+  its size and a `--full` option, and include totals.
 - Output follows ADR 0004 itself; `clerical` is checked by `clerical` in its own tests.
 - Each rule has a passing and a failing fixture CLI in its tests.
 

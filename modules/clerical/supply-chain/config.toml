@@ -18,3 +18,28 @@ url = "https://raw.githubusercontent.com/divviup/libprio-rs/main/supply-chain/au
 
 [imports.mozilla]
 url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
+
+[[exemptions.bitflags]]
+version = "2.13.2"
+criteria = "safe-to-deploy"
+notes = "Pulled in by rustix. Published by KodrAus, the bitflags maintainer; imported audits cover 2.11.1, the diff to 2.13.2 is not audited yet. Audit the diff with the next bitflags update."
+
+[[exemptions.equivalent]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+notes = "Pulled in by indexmap; a single small trait from the indexmap maintainers, with no imported audit for 1.0.3. Audit it with the next indexmap update."
+
+[[exemptions.hashbrown]]
+version = "0.17.2"
+criteria = "safe-to-deploy"
+notes = "Pulled in by indexmap. Published by the rust-lang/hashbrown team (std's HashMap); the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
+
+[[exemptions.libc]]
+version = "0.2.191"
+criteria = "safe-to-deploy"
+notes = "Pulled in by rustix and errno for targets without linux_raw. Published by the rust-lang/libc team; the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
+
+[[exemptions.toon-format]]
+version = "0.7.0"
+criteria = "safe-to-deploy"
+notes = "TOON output for clerical (ADR 0004), the official Rust implementation, pinned =0.7.0 with default features off (no CLI or TUI crates). No imported audit exists; we audit it ourselves before clerical's first release."

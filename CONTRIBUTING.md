@@ -116,18 +116,21 @@ verb (`adr-new`, `schema-check`); `just check` runs every check and names the on
 repo root: inside a module folder it finds only that module's `justfile`.
 
 `just check` runs the steps in `check_steps` (top of the `justfile`), in this order: `fmt-check`, `lint-check`,
-`test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit` over
-`scripts/`), `schema-check`, `client-check`,
-`compat-check` (Earful's protocol schema and TypeScript client; see
-[Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `lock-check`, `spec-check`,
-`adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check` and
-`suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints the
-tool's own report first. The Rust checks run on every module that has a `Cargo.toml` (each is its own Cargo
-workspace), found by listing `modules/`. A step that cannot run (a tool the manual setup lacks) is a note
-locally and a failure in CI (`CI` set), so nothing passes in CI without running.
+`test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
+over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
+see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`
+and `suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
+the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
+that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
+tool the manual setup lacks) is a note locally and a failure in CI (`CI` set), so nothing passes in CI without
+running.
 
 - `fmt-check`: rustfmt finds nothing to change; `just fmt` formats in place.
 - `lint-check`: clippy over every target and feature with `-D warnings`, so every warning fails.
+- `cli-check`: runs clerical, our CLI checker (ADR 0004), against our CLIs with each one's config. For now that is
+  clerical itself (`modules/clerical/clerical.toml`); Earful is added with its placeholder binary. Its rules and
+  config are in the [clerical README](modules/clerical/README.md#rules).
 - `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
   (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
   Without Nix (manual setup) it notes that `flake.lock` was not checked.
