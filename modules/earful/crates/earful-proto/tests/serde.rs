@@ -3,6 +3,7 @@
 
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::types::*;
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -88,9 +89,60 @@ fn every_outcome_note_and_reason_name() {
 }
 
 #[test]
-fn unknown_names_are_refused_by_rust_types() {
-    // Later minor versions add values; a 1.0 service refuses them, and clients ignore what they do not know.
-    assert!(serde_json::from_value::<SessionState>(json!("paused")).is_err());
+fn values_from_later_minor_versions_decode_as_unknown() {
+    // A 1.0 client (the CLI, earful-client) must keep working with a 1.1 service (ADR 0010).
+    assert_eq!(
+        serde_json::from_value::<SessionState>(json!("paused")).expect("tolerated"),
+        SessionState::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<OutcomeCode>(json!("sent")).expect("tolerated"),
+        OutcomeCode::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<Reason>(json!("queue_full")).expect("tolerated"),
+        Reason::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<NoteCode>(json!("cleanup_skipped")).expect("tolerated"),
+        NoteCode::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<Need>(json!("gpu")).expect("tolerated"),
+        Need::Unknown
+    );
+    let progress =
+        serde_json::from_value::<ModelProgressState>(json!("paused")).expect("tolerated");
+    assert_eq!(progress, ModelProgressState::Unknown);
+    assert_eq!(
+        serde_json::from_value::<Backend>(json!("metal")).expect("tolerated"),
+        Backend::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<Sink>(json!("file")).expect("tolerated"),
+        Sink::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<ErrorCode>(json!("queue_full")).expect("tolerated"),
+        ErrorCode::Unknown
+    );
+    let state: State = serde_json::from_value(json!({
+        "sessions": [{
+            "id": "s1", "state": "paused", "owner": "cli", "started_at": "2026-12-16T10:00:00Z",
+            "recorded_ms": 1, "limit_ms": 2, "target_label": "t7", "device": "default", "paused_total_ms": 5
+        }],
+        "last_outcome": null, "needs": ["model", "gpu"]
+    }))
+    .expect("a 1.1 state decodes");
+    assert_eq!(state.sessions[0].state, SessionState::Unknown);
+    assert_eq!(state.needs, [Need::Model, Need::Unknown]);
+}
+
+#[test]
+fn request_only_enums_stay_strict() {
+    // The service refuses what it does not know in requests.
+    assert!(serde_json::from_value::<Topic>(json!("history")).is_err());
+    assert!(serde_json::from_value::<CopyVariant>(json!("original")).is_err());
 }
 
 #[test]
@@ -118,6 +170,9 @@ fn config_and_patch() {
     }));
     let set = round_trip::<ConfigSetParams>(json!({"patch": {"model": "small.en"}}));
     assert_eq!(set.patch.language, None);
+    // Nested settings are patched key by key.
+    let set = round_trip::<ConfigSetParams>(json!({"patch": {"clients": {}}}));
+    assert_eq!(set.patch.clients.and_then(|c| c.allowed_origins), None);
     let stop: ServiceStopParams = serde_json::from_value(json!({})).expect("defaults");
     assert!(!stop.now);
 }
@@ -156,11 +211,18 @@ fn errors() {
             json!(code.name())
         );
     }
-    let mut numbers: Vec<i64> = ErrorCode::ALL.iter().map(|c| c.number()).collect();
+    let mut numbers: Vec<i64> = ErrorCode::ALL.iter().filter_map(|c| c.number()).collect();
+    numbers.sort_unstable();
     numbers.dedup();
     assert_eq!(
         numbers.len(),
         ErrorCode::ALL.len(),
-        "error numbers are unique"
+        "every code has a number and numbers are unique"
     );
+    let mut names: Vec<&str> = ErrorCode::ALL.iter().map(|c| c.name()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), ErrorCode::ALL.len(), "names are unique");
+    assert!(!ErrorCode::ALL.contains(&ErrorCode::Unknown));
+    assert_eq!(ErrorCode::Unknown.number(), None);
 }

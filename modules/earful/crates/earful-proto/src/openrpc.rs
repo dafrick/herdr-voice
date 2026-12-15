@@ -70,6 +70,9 @@ pub fn document() -> Value {
     generator.subschema_for::<ErrorData>();
     let mut schemas = generator.take_definitions(true);
     schemas.append(&mut named);
+    for schema in schemas.values_mut() {
+        absent_not_null(schema);
+    }
     for (name, schema) in schemas.iter_mut() {
         if let Value::Object(map) = schema {
             map.insert("title".into(), Value::String(name.clone()));
@@ -106,6 +109,66 @@ pub fn document() -> Value {
         "x-events": events,
         "components": { "schemas": schemas, "errors": errors },
     })
+}
+
+/// Optional fields are left out, never sent as null (`skip_serializing_if`), but schemars describes an `Option`
+/// as nullable. Drops the null alternative from every property that is not required; required ones
+/// (`State.last_outcome`) keep it.
+fn absent_not_null(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            let required: Vec<String> = map
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|r| {
+                    r.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(Value::Object(properties)) = map.get_mut("properties") {
+                for (name, property) in properties.iter_mut() {
+                    if !required.contains(name) {
+                        drop_null(property);
+                    }
+                }
+            }
+            map.values_mut().for_each(absent_not_null);
+        }
+        Value::Array(list) => list.iter_mut().for_each(absent_not_null),
+        _ => {}
+    }
+}
+
+fn drop_null(property: &mut Value) {
+    let Some(map) = property.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Array(types)) = map.get_mut("type") {
+        types.retain(|t| t != "null");
+        if types.len() == 1 {
+            let only = types.remove(0);
+            map.insert("type".into(), only);
+        }
+    }
+    if let Some(Value::Array(variants)) = map.get("anyOf") {
+        let rest: Vec<Value> = variants
+            .iter()
+            .filter(|v| v.get("type") != Some(&json!("null")))
+            .cloned()
+            .collect();
+        if rest.len() == 1 {
+            map.remove("anyOf");
+            if let Value::Object(only) = &rest[0] {
+                for (k, v) in only {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+        } else {
+            map.insert("anyOf".into(), Value::Array(rest));
+        }
+    }
 }
 
 fn component_ref(name: &str) -> Value {

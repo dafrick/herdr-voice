@@ -125,3 +125,58 @@ fn params_are_listed_by_name() {
         .expect("target");
     assert_eq!(target["required"], false);
 }
+
+#[test]
+fn optional_fields_are_absent_not_null() {
+    // Fields the service leaves out are optional, not nullable; only `State.last_outcome` is sent as null.
+    fn walk(at: &str, v: &Value, nullable: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                let required: Vec<&str> = map
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .map(|r| r.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if let Some(Value::Object(props)) = map.get("properties") {
+                    for (name, schema) in props {
+                        let text = schema.to_string();
+                        if !required.contains(&name.as_str()) && text.contains("\"null\"") {
+                            nullable.push(format!("{at}.{name}"));
+                        }
+                    }
+                }
+                for (k, x) in map {
+                    walk(&format!("{at}/{k}"), x, nullable);
+                }
+            }
+            Value::Array(list) => list.iter().for_each(|x| walk(at, x, nullable)),
+            _ => {}
+        }
+    }
+    let doc = openrpc::document();
+    let mut nullable = Vec::new();
+    walk("", &doc["components"], &mut nullable);
+    assert!(nullable.is_empty(), "optional and nullable: {nullable:?}");
+    let last = &doc["components"]["schemas"]["State"]["properties"]["last_outcome"];
+    assert!(
+        last.to_string().contains("\"null\""),
+        "last_outcome stays nullable"
+    );
+}
+
+#[test]
+fn unknown_catch_all_is_not_in_the_schema() {
+    assert!(!openrpc::render().contains("\"unknown\""));
+}
+
+#[test]
+fn config_patch_has_no_required_field_at_any_depth() {
+    let doc = openrpc::document();
+    let schemas = &doc["components"]["schemas"];
+    for name in ["ConfigPatch", "ClientsPatch"] {
+        assert!(
+            schemas[name]["required"].is_null(),
+            "{name} has required fields"
+        );
+    }
+}

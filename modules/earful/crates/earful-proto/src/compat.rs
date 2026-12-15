@@ -3,8 +3,10 @@
 //! anything added that old clients can ignore; patch for description changes only.
 //!
 //! The comparison walks from every method, event and error, resolving references, so renaming a component
-//! without changing the wire format is no change. It is conservative: variants of `anyOf`/`oneOf` are matched by
-//! position, and any keyword it does not know that changed counts as major.
+//! without changing the wire format is no change. A new enum value is minor in both directions, because clients
+//! must decode values they do not know as unknown (the `Unknown` variants in [`crate::types`]); any other new
+//! `anyOf`/`oneOf` variant is minor in a request and major in a reply or event. It is conservative: such variants
+//! are matched by position, and any keyword it does not know that changed counts as major.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -280,7 +282,13 @@ impl Walker<'_> {
         if b.len() < a.len() {
             self.push(Bump::Major, at, format!("`{key}` variant removed"));
         } else if b.len() > a.len() {
-            self.push(Bump::Minor, at, format!("`{key}` variant added"));
+            // Clients must ignore enum values they do not know, but not a new kind of value in a reply or event.
+            let bump = if dir == Direction::Output {
+                Bump::Major
+            } else {
+                Bump::Minor
+            };
+            self.push(bump, at, format!("`{key}` variant added"));
         }
     }
 

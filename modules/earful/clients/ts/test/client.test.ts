@@ -46,14 +46,20 @@ function fakeEarful(socket: WebSocket): void {
     switch (request.method) {
       case "hello":
         greeted = true;
-        if (String(request.params.protocol).split(".")[0] !== "1") {
-          return reply(request.id, {
-            error: {
-              code: ERROR_NUMBERS.protocol_too_new,
-              message: "too new",
-              data: { code: "protocol_too_new", service_protocol: "1.0.0", client_protocol: request.params.protocol },
-            },
-          });
+        {
+          // This fake speaks 1.0.0: a client that needs 2.x needs a newer service (protocol_too_old); a client for
+          // 0.x is for an older major than the service speaks (protocol_too_new).
+          const major = Number(String(request.params.protocol).split(".")[0]);
+          const code = major > 1 ? "protocol_too_old" : major < 1 ? "protocol_too_new" : null;
+          if (code) {
+            return reply(request.id, {
+              error: {
+                code: ERROR_NUMBERS[code],
+                message: code,
+                data: { code, service_protocol: "1.0.0", client_protocol: request.params.protocol },
+              },
+            });
+          }
         }
         return reply(request.id, {
           result: { service_version: "0.1.0", protocol: "1.0.0", features: [], sinks: ["return", "clipboard"], backend: "cpu", later: true },
@@ -67,6 +73,13 @@ function fakeEarful(socket: WebSocket): void {
         return notify("event.state", recording);
       case "dictation.status":
         return reply(request.id, { result: recording });
+      case "dictation.cancel":
+        // A 1.1 service: a state and an outcome this client does not know.
+        reply(request.id, { result: {} });
+        return notify("event.state", {
+          sessions: [{ ...recording.sessions[0], state: "paused", paused_total_ms: 10 }],
+          last_outcome: { id: "s0", code: "kept_paused_timeout", notes: [{ code: "cleanup_skipped", reason: "timeout" }], at: "2026-12-16T10:00:00Z" },
+        });
       case "config.set":
         return reply(request.id, {
           error: { code: ERROR_NUMBERS.busy, message: "busy", data: { code: "busy", owner: "T3 Code", target_label: "t7" } },
@@ -127,11 +140,55 @@ test("protocol errors carry their code and data", async () => {
   client.close();
 });
 
-test("a client for another major version is refused at hello", async () => {
+test("a client that needs a newer protocol gets protocol_too_old", async () => {
   const error = await EarfulClient.connect(url, { ...options, protocol: "2.0" }).catch((e: unknown) => e);
   assert.ok(error instanceof EarfulError);
-  assert.ok(error.is("protocol_too_new"));
+  assert.ok(error.is("protocol_too_old"));
   assert.equal(error.data?.service_protocol, "1.0.0");
+  assert.equal(error.data?.client_protocol, "2.0");
+});
+
+test("a client for an older major version gets protocol_too_new", async () => {
+  const error = await EarfulClient.connect(url, { ...options, protocol: "0.9" }).catch((e: unknown) => e);
+  assert.ok(error instanceof EarfulError);
+  assert.ok(error.is("protocol_too_new"));
+});
+
+test("values from a later minor version pass through without failing", async () => {
+  const client = await EarfulClient.connect(url, options);
+  const state = new Promise<State>((resolve) => client.on("event.state", resolve));
+  await client.call("dictation.cancel", { id: "s1" });
+  const s = await state;
+  assert.equal(s.sessions[0]?.state, "paused");
+  assert.equal(s.last_outcome?.code, "kept_paused_timeout");
+  client.close();
+});
+
+test("a handler that throws does not stop the others and is reported", async () => {
+  const client = await EarfulClient.connect(url, options);
+  const reported: unknown[] = [];
+  client.onError((error) => reported.push(error));
+  client.on("event.state", () => {
+    throw new Error("handler bug");
+  });
+  const state = new Promise<State>((resolve) => client.on("event.state", resolve));
+  await client.call("dictation.start", { sink: "clipboard" });
+  assert.equal((await state).sessions.length, 1);
+  assert.equal(reported.length, 1);
+  assert.match(String(reported[0]), /handler bug/);
+  client.close();
+});
+
+test("the client signals when the connection is lost", async () => {
+  const client = await EarfulClient.connect(url, options);
+  let calls = 0;
+  client.onClose(() => calls++);
+  await client.call("service.stop", {}).catch(() => {});
+  await client.closed;
+  assert.equal(calls, 1);
+  let late = 0;
+  client.onClose(() => late++);
+  assert.equal(late, 1, "a handler added after the close runs at once");
 });
 
 test("a wrong token gets the connection closed", async () => {

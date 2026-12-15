@@ -10,11 +10,11 @@ export interface Methods {
   /** The first call on every connection: check the token and agree on the protocol. */
   "hello": { params: T.HelloParams; result: T.HelloResult };
   /** Start recording a dictation that goes to `sink`. */
-  "dictation.start": { params: T.DictationStartParams; result: T.SessionRef };
+  "dictation.start": { params: T.DictationStartParams; result: T.DictationStartResult };
   /** Stop recording, transcribe and deliver. */
-  "dictation.finish": { params: T.SessionRef; result: T.Empty };
+  "dictation.finish": { params: T.DictationFinishParams; result: T.Empty };
   /** Discard a dictation; nothing is delivered and no result is kept. */
-  "dictation.cancel": { params: T.SessionRef; result: T.Empty };
+  "dictation.cancel": { params: T.DictationCancelParams; result: T.Empty };
   /** List the input devices. */
   "devices.list": { params: T.Empty; result: T.DevicesListResult };
   /** The current state, the same shape as `event.state`. */
@@ -38,9 +38,9 @@ export interface Methods {
   /** The model catalogue, with what is installed and selected. */
   "models.list": { params: T.Empty; result: T.ModelsListResult };
   /** Download, verify and select a model; progress comes as `event.models`. */
-  "models.install": { params: T.ModelRef; result: T.Empty };
+  "models.install": { params: T.ModelsInstallParams; result: T.Empty };
   /** Delete an installed model. */
-  "models.remove": { params: T.ModelRef; result: T.Empty };
+  "models.remove": { params: T.ModelsRemoveParams; result: T.Empty };
 }
 
 /** Every event: the payload of its notification. */

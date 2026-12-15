@@ -41,6 +41,10 @@ pub enum Backend {
     Cpu,
     /// Inference on the GPU through Vulkan.
     Vulkan,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// What the service offers.
@@ -72,6 +76,10 @@ pub enum Sink {
     Clipboard,
     /// A herdr terminal, pasted without pressing Enter. Needs a `target`.
     HerdrTerminal,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The terminal a `herdr-terminal` delivery goes to, fixed when the dictation starts.
@@ -97,19 +105,26 @@ pub struct DictationStartParams {
     pub limit_s: Option<u32>,
 }
 
-/// The id of a dictation.
+/// The dictation that started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionRef {
+pub struct DictationStartResult {
     /// The session id.
     pub id: String,
 }
 
-/// The reply to `dictation.start`.
-pub type DictationStartResult = SessionRef;
 /// Stop recording, transcribe and deliver.
-pub type DictationFinishParams = SessionRef;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DictationFinishParams {
+    /// The session id.
+    pub id: String,
+}
+
 /// Discard a dictation; nothing is delivered or kept.
-pub type DictationCancelParams = SessionRef;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DictationCancelParams {
+    /// The session id.
+    pub id: String,
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // State
@@ -126,6 +141,10 @@ pub enum SessionState {
     Transcribing,
     /// The text is being delivered to the sink.
     Delivering,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// One dictation. Holds no text.
@@ -176,6 +195,10 @@ pub enum OutcomeCode {
     ErrorModel,
     /// Anything else, including a service that died during the dictation.
     ErrorInternal,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// More detail on an outcome, note or error.
@@ -190,6 +213,10 @@ pub enum Reason {
     TooLarge,
     /// The desktop gives Earful no clipboard access.
     ClipboardUnavailable,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Something worth knowing about a dictation that did not change its outcome.
@@ -202,6 +229,10 @@ pub enum NoteCode {
     MicLost,
     /// The configured device was missing, so the default was used.
     DeviceFallback,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// A note on a dictation.
@@ -240,6 +271,10 @@ pub struct Outcome {
 pub enum Need {
     /// No usable Whisper model is installed.
     Model,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The service's state, from `dictation.status` and `event.state`. Holds no text.
@@ -449,7 +484,15 @@ pub struct ConfigPatch {
     pub idle_exit_s: Option<u32>,
     /// See `Config.clients`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clients: Option<ClientsConfig>,
+    pub clients: Option<ClientsPatch>,
+}
+
+/// The client settings to change; fields left out keep their value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClientsPatch {
+    /// See `ClientsConfig.allowed_origins`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_origins: Option<Vec<String>>,
 }
 
 /// Change settings. Refused with `busy` while a dictation is active.
@@ -480,17 +523,19 @@ pub struct ModelEntry {
 /// The model catalogue.
 pub type ModelsListResult = Vec<ModelEntry>;
 
-/// A model to install or remove.
+/// Download, verify and select a model. Returns at once; progress comes as `event.models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ModelRef {
+pub struct ModelsInstallParams {
     /// The model id.
     pub id: String,
 }
 
-/// Download, verify and select a model. Returns at once; progress comes as `event.models`.
-pub type ModelsInstallParams = ModelRef;
 /// Delete an installed model.
-pub type ModelsRemoveParams = ModelRef;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelsRemoveParams {
+    /// The model id.
+    pub id: String,
+}
 
 /// Where a model download is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -504,6 +549,10 @@ pub enum ModelProgressState {
     Installed,
     /// The download or check failed; the file was deleted.
     Failed,
+    /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Progress of a model download, as `event.models`.

@@ -132,6 +132,20 @@
         "title": "ClientsConfig",
         "type": "object"
       },
+      "ClientsPatch": {
+        "description": "The client settings to change; fields left out keep their value.",
+        "properties": {
+          "allowed_origins": {
+            "description": "See `ClientsConfig.allowed_origins`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "title": "ClientsPatch",
+        "type": "object"
+      },
       "Config": {
         "description": "The service's settings, stored in `config.toml`.",
         "properties": {
@@ -195,74 +209,46 @@
         "description": "The settings to change; fields left out keep their value.",
         "properties": {
           "clients": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ClientsConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/ClientsPatch",
             "description": "See `Config.clients`."
           },
           "device": {
             "description": "See `Config.device`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "idle_exit_s": {
             "description": "See `Config.idle_exit_s`.",
             "format": "uint32",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "language": {
             "description": "See `Config.language`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "limit_s": {
             "description": "See `Config.limit_s`.",
             "format": "uint32",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "model": {
             "description": "See `Config.model`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "rules": {
             "description": "See `Config.rules`.",
             "items": {
               "$ref": "#/components/schemas/Rule"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "vocabulary": {
             "description": "See `Config.vocabulary`.",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           }
         },
         "title": "ConfigPatch",
@@ -313,14 +299,7 @@
             "type": "array"
           },
           "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Reason"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Reason",
             "description": "Why, for `fallback_copied` and `kept`."
           }
         },
@@ -357,6 +336,34 @@
         "title": "DevicesListResult",
         "type": "array"
       },
+      "DictationCancelParams": {
+        "description": "Discard a dictation; nothing is delivered or kept.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DictationCancelParams",
+        "type": "object"
+      },
+      "DictationFinishParams": {
+        "description": "Stop recording, transcribe and deliver.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DictationFinishParams",
+        "type": "object"
+      },
       "DictationResult": {
         "description": "The text of a finished dictation. Sent only to the client that started it or asks for it.",
         "properties": {
@@ -377,14 +384,7 @@
             "description": "The sink it was meant for."
           },
           "target": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Target",
             "description": "The terminal, for sink `herdr-terminal`."
           },
           "text": {
@@ -409,24 +409,14 @@
             "description": "Recording limit in seconds for this dictation; the config's limit when left out.",
             "format": "uint32",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "sink": {
             "$ref": "#/components/schemas/Sink",
             "description": "Where the text goes."
           },
           "target": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Target",
             "description": "The terminal, for sink `herdr-terminal`."
           }
         },
@@ -434,6 +424,20 @@
           "sink"
         ],
         "title": "DictationStartParams",
+        "type": "object"
+      },
+      "DictationStartResult": {
+        "description": "The dictation that started.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DictationStartResult",
         "type": "object"
       },
       "Empty": {
@@ -507,10 +511,7 @@
         "properties": {
           "client_protocol": {
             "description": "For `protocol_too_old` and `protocol_too_new`: the protocol the client asked for.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "code": {
             "$ref": "#/components/schemas/ErrorCode",
@@ -518,42 +519,23 @@
           },
           "detail": {
             "description": "Human-readable detail, such as the invalid setting.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "owner": {
             "description": "For `busy`: the client that owns the active dictation.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Reason"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Reason",
             "description": "More detail, when there is any."
           },
           "service_protocol": {
             "description": "For `protocol_too_old` and `protocol_too_new`: the protocol the service speaks.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "target_label": {
             "description": "For `busy`: where the active dictation's text goes.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
@@ -709,10 +691,7 @@
         "properties": {
           "detail": {
             "description": "Why it failed, for state `failed`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "id": {
             "description": "The model id.",
@@ -770,8 +749,8 @@
         ],
         "title": "ModelProgressState"
       },
-      "ModelRef": {
-        "description": "A model to install or remove.",
+      "ModelsInstallParams": {
+        "description": "Download, verify and select a model. Returns at once; progress comes as `event.models`.",
         "properties": {
           "id": {
             "description": "The model id.",
@@ -781,7 +760,7 @@
         "required": [
           "id"
         ],
-        "title": "ModelRef",
+        "title": "ModelsInstallParams",
         "type": "object"
       },
       "ModelsListResult": {
@@ -790,6 +769,20 @@
         },
         "title": "ModelsListResult",
         "type": "array"
+      },
+      "ModelsRemoveParams": {
+        "description": "Delete an installed model.",
+        "properties": {
+          "id": {
+            "description": "The model id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ModelsRemoveParams",
+        "type": "object"
       },
       "Need": {
         "description": "Something the service needs before it can dictate.",
@@ -810,14 +803,7 @@
             "description": "What happened."
           },
           "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Reason"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Reason",
             "description": "More detail, when there is any."
           }
         },
@@ -862,10 +848,7 @@
           },
           "detail": {
             "description": "Human-readable detail, such as the device that failed to open. Never transcript text.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "id": {
             "description": "The session id.",
@@ -879,14 +862,7 @@
             "type": "array"
           },
           "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Reason"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Reason",
             "description": "Why, for `fallback_copied` and `kept` (always set) and other codes when known."
           }
         },
@@ -991,10 +967,7 @@
         "properties": {
           "id": {
             "description": "The result's session id; the last result when left out.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "variant": {
             "$ref": "#/components/schemas/CopyVariant",
@@ -1010,24 +983,14 @@
         "properties": {
           "id": {
             "description": "The result's session id; the last result when left out.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "sink": {
             "$ref": "#/components/schemas/Sink",
             "description": "Where it goes."
           },
           "target": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Target",
             "description": "The terminal, for sink `herdr-terminal`."
           }
         },
@@ -1133,20 +1096,6 @@
         "title": "Session",
         "type": "object"
       },
-      "SessionRef": {
-        "description": "The id of a dictation.",
-        "properties": {
-          "id": {
-            "description": "The session id.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "SessionRef",
-        "type": "object"
-      },
       "SessionState": {
         "description": "Where a session is in its life.",
         "oneOf": [
@@ -1235,10 +1184,7 @@
         "properties": {
           "machine": {
             "description": "The machine the terminal runs on, when it is not the local one.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "terminal": {
             "description": "The herdr terminal id (for example `t7`).",
@@ -1361,10 +1307,7 @@
           "schema": {
             "format": "uint32",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         {
@@ -1380,21 +1323,14 @@
           "name": "target",
           "required": false,
           "schema": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/Target"
           }
         }
       ],
       "result": {
-        "name": "SessionRef",
+        "name": "DictationStartResult",
         "schema": {
-          "$ref": "#/components/schemas/SessionRef"
+          "$ref": "#/components/schemas/DictationStartResult"
         }
       },
       "summary": "Start recording a dictation that goes to `sink`.",
@@ -1428,7 +1364,7 @@
       },
       "summary": "Stop recording, transcribe and deliver.",
       "x-params": {
-        "$ref": "#/components/schemas/SessionRef"
+        "$ref": "#/components/schemas/DictationFinishParams"
       }
     },
     {
@@ -1457,7 +1393,7 @@
       },
       "summary": "Discard a dictation; nothing is delivered and no result is kept.",
       "x-params": {
-        "$ref": "#/components/schemas/SessionRef"
+        "$ref": "#/components/schemas/DictationCancelParams"
       }
     },
     {
@@ -1552,10 +1488,7 @@
           "name": "id",
           "required": false,
           "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         {
@@ -1571,14 +1504,7 @@
           "name": "target",
           "required": false,
           "schema": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/Target"
           }
         }
       ],
@@ -1610,10 +1536,7 @@
           "name": "id",
           "required": false,
           "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         {
@@ -1765,7 +1688,7 @@
       },
       "summary": "Download, verify and select a model; progress comes as `event.models`.",
       "x-params": {
-        "$ref": "#/components/schemas/ModelRef"
+        "$ref": "#/components/schemas/ModelsInstallParams"
       }
     },
     {
@@ -1797,7 +1720,7 @@
       },
       "summary": "Delete an installed model.",
       "x-params": {
-        "$ref": "#/components/schemas/ModelRef"
+        "$ref": "#/components/schemas/ModelsRemoveParams"
       }
     }
   ],

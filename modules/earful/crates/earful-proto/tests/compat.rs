@@ -179,3 +179,33 @@ fn older_version_fails() {
         .is_err()
     );
 }
+
+#[test]
+fn new_shape_in_a_reply_needs_a_major_bump() {
+    let released = current();
+    let mut new = with_version(current(), "1.1.0");
+    schemas(&mut new)["ResultLastResult"]["anyOf"]
+        .as_array_mut()
+        .expect("variants")
+        .push(json!({"type": "string"}));
+    assert!(
+        compat::check(&released, &new).is_err(),
+        "old clients cannot ignore a new kind of reply"
+    );
+}
+
+#[test]
+fn new_shape_in_a_request_needs_a_minor_bump() {
+    let mut released = current();
+    schemas(&mut released)["DictationStartParams"]["properties"]["target"] =
+        json!({"anyOf": [{"$ref": "#/components/schemas/Target"}]});
+    let mut new = current();
+    schemas(&mut new)["DictationStartParams"]["properties"]["target"] =
+        json!({"anyOf": [{"$ref": "#/components/schemas/Target"}, {"type": "string"}]});
+    let changes = compat::changes(&released, &new);
+    assert_eq!(
+        changes.iter().map(|c| c.bump).max(),
+        Some(Bump::Minor),
+        "{changes:?}"
+    );
+}

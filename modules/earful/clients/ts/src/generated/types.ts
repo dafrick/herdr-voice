@@ -30,6 +30,16 @@ export interface ClientsConfig {
 }
 
 /**
+ * The client settings to change; fields left out keep their value.
+ */
+export interface ClientsPatch {
+  /**
+   * See `ClientsConfig.allowed_origins`.
+   */
+  allowed_origins?: string[];
+}
+
+/**
  * The service's settings, stored in `config.toml`.
  */
 export interface Config {
@@ -74,35 +84,35 @@ export interface ConfigPatch {
   /**
    * See `Config.clients`.
    */
-  clients?: ClientsConfig | null;
+  clients?: ClientsPatch;
   /**
    * See `Config.device`.
    */
-  device?: string | null;
+  device?: string;
   /**
    * See `Config.idle_exit_s`.
    */
-  idle_exit_s?: number | null;
+  idle_exit_s?: number;
   /**
    * See `Config.language`.
    */
-  language?: string | null;
+  language?: string;
   /**
    * See `Config.limit_s`.
    */
-  limit_s?: number | null;
+  limit_s?: number;
   /**
    * See `Config.model`.
    */
-  model?: string | null;
+  model?: string;
   /**
    * See `Config.rules`.
    */
-  rules?: Rule[] | null;
+  rules?: Rule[];
   /**
    * See `Config.vocabulary`.
    */
-  vocabulary?: string[] | null;
+  vocabulary?: string[];
 }
 
 /**
@@ -135,7 +145,7 @@ export interface Delivery {
   /**
    * Why, for `fallback_copied` and `kept`.
    */
-  reason?: Reason | null;
+  reason?: Reason;
 }
 
 /**
@@ -153,6 +163,26 @@ export interface Device {
 }
 
 export type DevicesListResult = Device[];
+
+/**
+ * Discard a dictation; nothing is delivered or kept.
+ */
+export interface DictationCancelParams {
+  /**
+   * The session id.
+   */
+  id: string;
+}
+
+/**
+ * Stop recording, transcribe and deliver.
+ */
+export interface DictationFinishParams {
+  /**
+   * The session id.
+   */
+  id: string;
+}
 
 /**
  * The text of a finished dictation. Sent only to the client that started it or asks for it.
@@ -177,7 +207,7 @@ export interface DictationResult {
   /**
    * The terminal, for sink `herdr-terminal`.
    */
-  target?: Target | null;
+  target?: Target;
   /**
    * The final text, as delivered.
    */
@@ -191,7 +221,7 @@ export interface DictationStartParams {
   /**
    * Recording limit in seconds for this dictation; the config's limit when left out.
    */
-  limit_s?: number | null;
+  limit_s?: number;
   /**
    * Where the text goes.
    */
@@ -199,7 +229,17 @@ export interface DictationStartParams {
   /**
    * The terminal, for sink `herdr-terminal`.
    */
-  target?: Target | null;
+  target?: Target;
+}
+
+/**
+ * The dictation that started.
+ */
+export interface DictationStartResult {
+  /**
+   * The session id.
+   */
+  id: string;
 }
 
 /**
@@ -230,7 +270,7 @@ export interface ErrorData {
   /**
    * For `protocol_too_old` and `protocol_too_new`: the protocol the client asked for.
    */
-  client_protocol?: string | null;
+  client_protocol?: string;
   /**
    * The error code as a string.
    */
@@ -238,23 +278,23 @@ export interface ErrorData {
   /**
    * Human-readable detail, such as the invalid setting.
    */
-  detail?: string | null;
+  detail?: string;
   /**
    * For `busy`: the client that owns the active dictation.
    */
-  owner?: string | null;
+  owner?: string;
   /**
    * More detail, when there is any.
    */
-  reason?: Reason | null;
+  reason?: Reason;
   /**
    * For `protocol_too_old` and `protocol_too_new`: the protocol the service speaks.
    */
-  service_protocol?: string | null;
+  service_protocol?: string;
   /**
    * For `busy`: where the active dictation's text goes.
    */
-  target_label?: string | null;
+  target_label?: string;
 }
 
 /**
@@ -362,7 +402,7 @@ export interface ModelProgress {
   /**
    * Why it failed, for state `failed`.
    */
-  detail?: string | null;
+  detail?: string;
   /**
    * The model id.
    */
@@ -387,9 +427,9 @@ export interface ModelProgress {
 export type ModelProgressState = "downloading" | "verifying" | "installed" | "failed";
 
 /**
- * A model to install or remove.
+ * Download, verify and select a model. Returns at once; progress comes as `event.models`.
  */
-export interface ModelRef {
+export interface ModelsInstallParams {
   /**
    * The model id.
    */
@@ -397,6 +437,16 @@ export interface ModelRef {
 }
 
 export type ModelsListResult = ModelEntry[];
+
+/**
+ * Delete an installed model.
+ */
+export interface ModelsRemoveParams {
+  /**
+   * The model id.
+   */
+  id: string;
+}
 
 /**
  * Something the service needs before it can dictate.
@@ -414,7 +464,7 @@ export interface Note {
   /**
    * More detail, when there is any.
    */
-  reason?: Reason | null;
+  reason?: Reason;
 }
 
 /**
@@ -437,7 +487,7 @@ export interface Outcome {
   /**
    * Human-readable detail, such as the device that failed to open. Never transcript text.
    */
-  detail?: string | null;
+  detail?: string;
   /**
    * The session id.
    */
@@ -449,7 +499,7 @@ export interface Outcome {
   /**
    * Why, for `fallback_copied` and `kept` (always set) and other codes when known.
    */
-  reason?: Reason | null;
+  reason?: Reason;
 }
 
 /**
@@ -480,7 +530,7 @@ export interface ResultCopyParams {
   /**
    * The result's session id; the last result when left out.
    */
-  id?: string | null;
+  id?: string;
   /**
    * Which text; `final` when left out.
    */
@@ -494,7 +544,7 @@ export interface ResultDeliverParams {
   /**
    * The result's session id; the last result when left out.
    */
-  id?: string | null;
+  id?: string;
   /**
    * Where it goes.
    */
@@ -502,7 +552,7 @@ export interface ResultDeliverParams {
   /**
    * The terminal, for sink `herdr-terminal`.
    */
-  target?: Target | null;
+  target?: Target;
 }
 
 export type ResultLastResult = DictationResult | null;
@@ -570,16 +620,6 @@ export interface Session {
 }
 
 /**
- * The id of a dictation.
- */
-export interface SessionRef {
-  /**
-   * The session id.
-   */
-  id: string;
-}
-
-/**
  * Where a session is in its life.
  */
 export type SessionState = "starting" | "recording" | "transcribing" | "delivering";
@@ -614,7 +654,7 @@ export interface Target {
   /**
    * The machine the terminal runs on, when it is not the local one.
    */
-  machine?: string | null;
+  machine?: string;
   /**
    * The herdr terminal id (for example `t7`).
    */

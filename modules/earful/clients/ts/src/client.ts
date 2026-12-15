@@ -1,6 +1,11 @@
 // A small typed client for the Earful protocol: JSON-RPC 2.0, one message per WebSocket text frame (ADR 0009).
 // The types and method map come from the schema (src/generated/); this file holds only the connection logic.
 // It needs nothing but a WebSocket: the standard global one (browsers, Node 24 and later), or any transport.
+//
+// Values from later minor versions (an unknown session state, outcome or event) pass through unchanged; code
+// that switches on them must have a default branch (ADR 0010). The client does not reconnect: the service picks
+// a new port and token at every start, so after `closed` the caller fetches them again
+// (`earful service connect --json`) and connects anew. A session that was active is then lost (ADR 0007).
 import { ERROR_NUMBERS, PROTOCOL_VERSION } from "./generated/protocol.ts";
 import type { Events, Methods } from "./generated/protocol.ts";
 import type { ClientInfo, ErrorData, HelloResult } from "./generated/types.ts";
@@ -95,8 +100,15 @@ export class EarfulClient {
   readonly #transport: Transport;
   readonly #pending = new Map<number, Pending>();
   readonly #handlers = new Map<string, Set<(payload: never) => void>>();
+  readonly #closeHandlers = new Set<() => void>();
+  readonly #errorHandlers = new Set<(error: unknown) => void>();
   #nextId = 1;
   #closed = false;
+  #resolveClosed: () => void = () => {};
+  /** Resolves once the connection has closed, whoever closed it. */
+  readonly closed: Promise<void> = new Promise((resolve) => {
+    this.#resolveClosed = resolve;
+  });
   /** The service's reply to `hello`, set once connected. */
   hello: HelloResult | undefined;
 
@@ -146,6 +158,44 @@ export class EarfulClient {
     return () => set.delete(handler);
   }
 
+  /** Calls `handler` once when the connection closes; at once if it already has. Returns a function that stops
+   * it. */
+  onClose(handler: () => void): () => void {
+    if (this.#closed) {
+      handler();
+      return () => {};
+    }
+    this.#closeHandlers.add(handler);
+    return () => this.#closeHandlers.delete(handler);
+  }
+
+  /** Calls `handler` with every exception an event or close handler threw. Without one, such exceptions are
+   * rethrown on their own, after the other handlers ran. */
+  onError(handler: (error: unknown) => void): () => void {
+    this.#errorHandlers.add(handler);
+    return () => this.#errorHandlers.delete(handler);
+  }
+
+  /** Runs one handler; its exception neither escapes nor stops the others. */
+  #run(handler: () => void): void {
+    try {
+      handler();
+    } catch (error) {
+      if (this.#errorHandlers.size === 0) {
+        queueMicrotask(() => {
+          throw error;
+        });
+      }
+      for (const report of this.#errorHandlers) {
+        try {
+          report(error);
+        } catch {
+          // An error handler that throws has nowhere left to report to.
+        }
+      }
+    }
+  }
+
   /** Closes the connection; pending calls fail. */
   close(): void {
     if (this.#closed) return;
@@ -153,11 +203,16 @@ export class EarfulClient {
     this.#close();
   }
 
+
   #close(): void {
+    if (this.#closed) return;
     this.#closed = true;
     const error = new EarfulError(CONNECTION_CLOSED, "the connection closed");
     for (const pending of this.#pending.values()) pending.reject(error);
     this.#pending.clear();
+    for (const handler of this.#closeHandlers) this.#run(handler);
+    this.#closeHandlers.clear();
+    this.#resolveClosed();
   }
 
   #receive(text: string): void {
@@ -169,7 +224,9 @@ export class EarfulClient {
     }
     if (typeof message.method === "string") {
       // A notification. Events this client does not know are ignored (ADR 0010).
-      for (const handler of this.#handlers.get(message.method) ?? []) handler(message.params as never);
+      for (const handler of [...(this.#handlers.get(message.method) ?? [])]) {
+        this.#run(() => handler(message.params as never));
+      }
       return;
     }
     if (typeof message.id !== "number") return;
