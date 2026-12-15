@@ -1,0 +1,58 @@
+# cargo-deny policy for every module's Cargo workspace (ADR 0005, design 2b); `just deps-check` runs it.
+# Every finding fails the check: settings are deny or off, never warn (ADR 0002). A change here is reviewed by the
+# code owners (.github/CODEOWNERS); an exception for one crate or advisory is an entry with a `reason`.
+
+[graph]
+all-features = true
+
+[advisories]
+# The RustSec advisory database. Known vulnerabilities always fail. Unmaintained and unsound crates fail too, and
+# so do yanked versions. An advisory we accept goes in `ignore` as { id = "RUSTSEC-…", reason = "…" }.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licences compatible with distributing herdr-voice under Apache-2.0. Copyleft licences (GPL, LGPL, AGPL) are not
+# on the list; adding one needs a reason in review.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  # File-level copyleft: an MPL-2.0 crate can ship inside an Apache-2.0 binary; only changes to its own files must
+  # stay MPL-2.0 and be shared. We use such crates unchanged (option-ext, through dirs).
+  "MPL-2.0",
+  "Unicode-3.0",
+  # A public-domain dedication (whisper-rs, whisper-rs-sys).
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.93
+# The list is an allow-list for crates we may add, so an entry no crate uses yet is fine.
+unused-allowed-license = "allow"
+# Our own crates (publish = false) are checked too.
+private = { ignore = false }
+
+[bans]
+# Several versions of one crate are common in a large tree and not a policy problem.
+multiple-versions = "allow"
+# A dependency must name a version; our own path dependencies inside a module need not.
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+
+[sources]
+# crates.io only (design 2b): no other registry and no git dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

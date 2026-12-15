@@ -20,6 +20,16 @@ test: earful-test clerical-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
+# Format the Rust code of every module in place (rustfmt)
+[group('dev')]
+fmt:
+    node scripts/check/rust.ts fmt
+
+# Install the pre-commit hook (lefthook.yml) in this clone; it runs the fast checks before each commit
+[group('dev')]
+hook-install:
+    lefthook install
+
 # Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
 [group('dev')]
 codeowners-gen:
@@ -37,12 +47,15 @@ adr-new title:
 adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
+# The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
+check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
+
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
 check:
     #!/usr/bin/env bash
     set -uo pipefail
-    for step in test spec-check adr-check docs-check module-check; do
+    for step in {{check_steps}}; do
         echo "==> $step"
         if ! {{quote(just_executable())}} --justfile {{quote(justfile())}} "$step"; then
             echo "check failed: $step" >&2
@@ -50,6 +63,21 @@ check:
         fi
     done
     echo "check: all passed"
+
+# Check that the Rust code of every module is formatted (rustfmt); `just fmt` fixes it
+[group('check')]
+fmt-check:
+    node scripts/check/rust.ts fmt-check
+
+# Lint every module's Rust code with clippy; every warning is an error
+[group('check')]
+lint-check:
+    node scripts/check/rust.ts lint-check
+
+# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date
+[group('check')]
+lock-check:
+    node scripts/check/lock.ts
 
 # Validate every OpenSpec spec and change
 [group('check')]
@@ -71,3 +99,28 @@ docs-check:
 [group('check')]
 module-check:
     node scripts/check/module.ts
+
+# Check that every recipe has a doc comment and a group, is named noun-verb, and that check runs every check
+[group('check')]
+just-check:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/just.ts
+
+# Check that every lint suppression gives a reason (#[expect(…, reason = "…")] in Rust, a reason after other markers)
+[group('check')]
+suppress-check:
+    node scripts/check/suppress.ts
+
+# Scan the commits, the staged and the unstaged changes for secrets (gitleaks, .gitleaks.toml)
+[group('check')]
+secrets-check:
+    node scripts/check/secrets.ts
+
+# Check dependencies for known advisories, licences, bans and sources (cargo-deny, deny.toml) and pnpm audit
+[group('check')]
+deps-check:
+    node scripts/check/deps.ts
+
+# Check that every third-party crate has a cargo-vet audit or an exemption with notes (supply-chain/ in each module)
+[group('check')]
+vet-check:
+    node scripts/check/vet.ts

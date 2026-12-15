@@ -22,8 +22,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 ## Status
 
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
-crates, the module documents, the `justfile`, the ADR tool, `docs-check`, `module-check` and the Nix dev shell
-are in. CI and the other checks described below follow.
+crates, the module documents, the `justfile`, the ADR tool, the Nix dev shell, the pre-commit hook and the
+checks listed under [Commands](#commands) are in. CI and the other checks described there follow.
 
 ## Development environment
 
@@ -68,6 +68,7 @@ User journeys (ADR 0018) need Linux; on macOS and Windows, run them in the dev c
 - Rust with `rustfmt` and `clippy` through rustup, which reads the version from `rust-toolchain.toml`;
 - Node 24 or later (the repo scripts are TypeScript that Node runs directly);
 - `just`, and OpenSpec (`npm install -g @fission-ai/openspec`);
+- for the checks: pnpm, cargo-deny, cargo-vet, gitleaks and lefthook (each project's install guide);
 - for Earful's audio and models, once they land: clang, cmake, pkg-config and the ALSA development headers
   (`libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora).
 
@@ -113,10 +114,19 @@ Every task is a `just` recipe (ADR 0004). Run `just help` to list them with what
 verb (`adr-new`, `schema-check`); `just check` runs every check and names the one that failed. Run `just` from the
 repo root: inside a module folder it finds only that module's `justfile`.
 
-So far `just check` runs, in this order: `test` (each module's `cargo test` and `script-test`, the tests of the
-repo scripts), `spec-check`, `adr-check`, `docs-check` and `module-check`. A check prints each problem as
-`file:line: rule: message`.
+`just check` runs the steps in `check_steps` (top of the `justfile`), in this order: `fmt-check`, `lint-check`,
+`test` (each module's `cargo test` and `script-test`, the tests of the repo scripts), `lock-check`, `spec-check`,
+`adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check` and
+`suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints the
+tool's own report first. The Rust checks run on every module that has a `Cargo.toml` (each is its own Cargo
+workspace), found by listing `modules/`. A step that cannot run (a tool the manual setup lacks) is a note
+locally and a failure in CI (`CI` set), so nothing passes in CI without running.
 
+- `fmt-check`: rustfmt finds nothing to change; `just fmt` formats in place.
+- `lint-check`: clippy over every target and feature with `-D warnings`, so every warning fails.
+- `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
+  (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
+  Without Nix (manual setup) it notes that `flake.lock` was not checked.
 - `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
   CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
   links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
@@ -125,10 +135,36 @@ repo scripts), `spec-check`, `adr-check`, `docs-check` and `module-check`. A che
   module's folder, except the paths that module lists under "Published interface" in its CONTRIBUTING.md; the
   root `justfile` imports every module's `justfile` (just cannot import by glob, so a new module adds its line
   there).
+- `just-check`: every recipe has a doc comment and a group; its name is noun then verb, the verb one of those in
+  `verbs` in `scripts/check/just.ts` (a recipe that needs another verb, such as `update` or `serve`, adds it
+  there in the same pull request); every `*-check` recipe is in the `check` group and in
+  `check_steps`.
+- `deps-check`: cargo-deny with [`deny.toml`](deny.toml): no known vulnerability, unmaintained, unsound or yanked
+  crate, only licences on the allow-list, crates.io as the only source. Then `pnpm audit` over each
+  `pnpm-lock.yaml`; a `package.json` with no lock file fails. While there is no `package.json` it says there is
+  nothing to audit.
+- `vet-check`: `cargo vet --locked`: every third-party crate has an audit, ours or imported (Mozilla, Google,
+  Bytecode Alliance, Embark Studios, ISRG), or an exemption whose `notes` say why (empty notes fail). The records are in each
+  module's `supply-chain/`. After adding a crate, run `cargo vet` in the module: it fetches imported audits and
+  lists what is missing; then `cargo vet certify` it, or add an exemption with notes.
+- `secrets-check`: gitleaks with [`.gitleaks.toml`](.gitleaks.toml) over every commit and the staged and unstaged
+  changes; it names file, line and rule, never the secret. A secret that was committed must be revoked.
+- `suppress-check`: every exception gives a reason. Rust uses `#[expect(lint, reason = "…")]`, never `#[allow]`
+  (clippy's `allow_attributes` lints); other markers (eslint's disable comments, TypeScript's expect-error and
+  ignore comments, gitleaks' allow comment) are followed by a reason (for eslint after `--`); `#[rustfmt::skip]`
+  has a `//` comment with the reason on its line or the line above; entries in `deny.toml`'s `ignore`, `skip`,
+  `skip-tree` and `deny` lists have `reason = "…"`, and licence `exceptions` a `#` comment.
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
 
+**Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
+([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
+`adr-check`, `docs-check`, `module-check`, `just-check` and `spec-check`. CI runs every check. The hook checks the
+working tree, not only what is staged: an unformatted or secret-holding file you have not staged also stops the
+commit, and a partly staged file is checked as it is on disk.
+
 A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe
-added to the list in `check`.
+added to `check_steps`. A check that wraps a tool has a test that runs the tool on a deliberately broken
+fixture (`scripts/lib/tools.ts` has the helpers).
 
 ## Architecture decision records
 
