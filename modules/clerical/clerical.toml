@@ -12,4 +12,6 @@ needs_args = true
 [[list]]
 args = ["rules"]
 empty_args = ["rules", "no-such-rule"]
+items = "/rules"
+total = "/total"
 fields = ["id", "source"]

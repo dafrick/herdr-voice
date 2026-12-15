@@ -10,8 +10,17 @@
 #   fixture-cli stop            teardown: stops the background service
 #
 # Flags: --json, --help, --full, --fields <a,b>. Synthetic data only.
+# FIXTURE_HANG=<arg> waits for input whenever <arg> is one of the arguments (`bare`: when there are none), to
+# test that a timeout in any run fails.
 set -u
 fault="${FIXTURE_FAULT:-}"
+
+hang="${FIXTURE_HANG:-}"
+if [ -n "$hang" ]; then
+    if { [ "$hang" = bare ] && [ $# = 0 ]; } || printf "%s\n" "$@" | grep -qxF -- "$hang"; then
+        read -r _answer
+    fi
+fi
 
 json=0 help=0 full=0 fields="" words=()
 while [ $# -gt 0 ]; do
@@ -64,7 +73,9 @@ usage() {
         *) echo "Usage: fixture-cli $cmd [--json]" ;;
     esac
     echo
-    if [ "$fault" != no-example ]; then
+    if [ "$fault" = example-word ]; then
+        echo "See the docs for examples."
+    elif [ "$fault" != no-example ]; then
         echo "Examples:"
         echo "  fixture-cli ${cmd:-status} --json"
     fi
@@ -76,6 +87,8 @@ start_service() {
     [ -n "${FIXTURE_STATE:-}" ] || return 0
     sleep 300 </dev/null >/dev/null 2>&1 &
     echo $! >>"$FIXTURE_STATE/pids"
+    # Leaves the session and the environment behind: only session tracking finds it.
+    if [ "$fault" = leftover-noenv ]; then env -i sleep 301 </dev/null >/dev/null 2>&1 & fi
 }
 
 ask() {
@@ -83,11 +96,17 @@ ask() {
         printf 'Continue? [y/N] '
         read -r _answer
     fi
+    # Asks on the controlling terminal, as password prompts do.
+    if [ "$fault" = devtty-prompt ] && [ -t 1 ]; then
+        printf "Continue? [y/N] " >/dev/tty
+        read -r _answer </dev/tty
+    fi
 }
 
 case "$cmd" in
     "")
         if [ "$fault" = help-home ]; then usage; exit 0; fi
+        if [ "$fault" = usage-home ] && [ $json = 0 ]; then echo "Usage: fixture-cli [status|items|get|stop]"; exit 0; fi
         if [ $json = 1 ]; then echo '{"name":"fixture-cli","status":"ok"}'
         elif [ $tty = 1 ]; then printf 'fixture-cli: ok\nNext: fixture-cli items\n'
         else printf 'name: fixture-cli\nstatus: ok\nnext[1]: fixture-cli items\n'
@@ -106,10 +125,11 @@ case "$cmd" in
         fi ;;
     items)
         long="A synthetic item title that goes on for quite a while so that the list has to cut it short and say how long it was"
-        if [ $full = 1 ] || [ "$fault" = no-truncate ]; then t2="$long"; else t2="A synthetic item title that goes on f… (119 chars, --full)"; fi
+        if [ $full = 1 ] || [ "$fault" = no-truncate ]; then t2="$long"; elif [ "$fault" = no-size ]; then t2="A synthetic item title that goes on f… (--full)"; else t2="A synthetic item title that goes on f… (114 chars, --full)"; fi
         if [ "${words[1]:-}" = none ]; then
             if [ $json = 1 ]; then echo '{"items":[],"total":0}'
             elif [ "$fault" = no-empty-state ]; then printf 'items[0]:\ntotal: 0\n'
+            elif [ "$fault" = ten-results ]; then printf 'items[0]:\ntotal: 0\nmessage: 10 results\n'
             elif [ $tty = 1 ]; then echo "0 results"
             else printf 'items[0]:\ntotal: 0\nmessage: 0 results\n'
             fi
@@ -124,7 +144,9 @@ case "$cmd" in
         fi
         body=''
         case ",$fields," in *,body,*) body=',"body":"Body text."' ;; esac
-        if [ $json = 1 ]; then
+        if [ $json = 1 ] && [ "$fault" = empty-default ]; then
+            echo '{"items":[],"total":0}'
+        elif [ $json = 1 ]; then
             printf '{"items":[{"id":1,"title":"First"%s%s},{"id":2,"title":"%s"%s%s}]%s}\n' \
                 "$body" "$extra" "$t2" "$body" "$extra" "$total"
         elif [ $tty = 1 ]; then

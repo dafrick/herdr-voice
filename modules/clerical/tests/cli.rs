@@ -141,3 +141,32 @@ fn failures_are_a_structured_error_with_a_list() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr).lines().count(), 1);
 }
+
+#[test]
+fn an_absurd_timeout_is_a_config_error() {
+    let config = scratch_file("timeout.toml", "timeout = 100000\n");
+    let out = clerical(&["check", "--json", "--config", &config, "--", CLERICAL]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        json(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("timeout")
+    );
+}
+
+#[test]
+fn a_usage_error_keeps_all_of_clap_s_message() {
+    let out = clerical(&["check", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let error = &json(&out)["error"];
+    assert!(
+        error["message"].as_str().unwrap().contains("required"),
+        "{error:#}"
+    );
+    assert!(
+        error["detail"].as_str().unwrap().contains("Usage:"),
+        "{error:#}"
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr).lines().count(), 1);
+}

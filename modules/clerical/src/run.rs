@@ -1,10 +1,14 @@
-//! Running the checked command: without a terminal (stdin an open, empty pipe) or in a pseudo-terminal,
-//! with a timeout, and finding processes it left behind.
+//! Running the checked command: without a terminal (stdin an open, empty pipe) or in a pseudo-terminal that is
+//! its controlling terminal, with a timeout, and finding processes it left behind.
+//!
+//! Each run starts as clerical itself in helper mode (`CLERICAL_EXEC`), which starts a new session, takes the
+//! pseudo-terminal as its controlling terminal when there is one, and then becomes the command (exec). So the
+//! command's process ID is also its session and process group ID, without any unsafe code.
 
 use std::io::Read;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,6 +17,10 @@ use rustix::process::{Pid, Signal};
 
 /// Every run gets this variable, so processes it leaves behind can be found.
 const MARKER_VAR: &str = "CLERICAL_RUN";
+/// Set to `tty` or `pipe`, it makes clerical the helper that starts a run (see the module docs).
+const EXEC_VAR: &str = "CLERICAL_EXEC";
+/// The helper's stderr line when the command cannot start, so the runner can report it as an error.
+const EXEC_FAILED: &str = "clerical-exec-failed: ";
 /// Variables that force or forbid color; removed so each run starts from the same place.
 const COLOR_VARS: [&str; 3] = ["NO_COLOR", "CLICOLOR_FORCE", "FORCE_COLOR"];
 /// How long output may keep arriving after the process exits (for example from a child it left behind).
@@ -22,7 +30,7 @@ const DRAIN: Duration = Duration::from_millis(300);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Spec {
     pub args: Vec<String>,
-    /// Run in a pseudo-terminal (stdin and stdout); stderr is always a pipe.
+    /// Run in a pseudo-terminal (stdin and stdout, and the controlling terminal); stderr is always a pipe.
     pub tty: bool,
     /// Set `NO_COLOR=1`.
     pub no_color: bool,
@@ -37,10 +45,38 @@ pub struct Outcome {
     pub timed_out: bool,
 }
 
+/// When clerical runs as the helper: start a session, take the terminal, become the command. `None` otherwise.
+pub fn exec_helper() -> Option<ExitCode> {
+    let mode = std::env::var(EXEC_VAR).ok()?;
+    let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    let fail = |what: String| {
+        eprintln!("{EXEC_FAILED}{what}");
+        Some(ExitCode::from(127))
+    };
+    if argv.is_empty() {
+        return fail("no command given".to_owned());
+    }
+    if let Err(e) = rustix::process::setsid() {
+        return fail(format!("cannot start a session: {e}"));
+    }
+    if mode == "tty"
+        && let Err(e) = rustix::process::ioctl_tiocsctty(std::io::stdin().as_fd())
+    {
+        return fail(format!("cannot take the terminal: {e}"));
+    }
+    let e = Command::new(&argv[0])
+        .args(&argv[1..])
+        .env_remove(EXEC_VAR)
+        .exec();
+    fail(format!("cannot run {}: {e}", argv[0].to_string_lossy()))
+}
+
 pub struct Runner {
     base: Vec<String>,
     timeout: Duration,
     marker: String,
+    /// The session ID of every run (its process ID).
+    sessions: Mutex<Vec<i32>>,
 }
 
 impl Runner {
@@ -53,6 +89,7 @@ impl Runner {
             base,
             timeout,
             marker: format!("{}-{nanos}", std::process::id()),
+            sessions: Mutex::new(Vec::new()),
         }
     }
 
@@ -81,8 +118,11 @@ impl Runner {
     }
 
     fn run_argv(&self, argv: &[String], tty: bool, no_color: bool) -> Result<Outcome, String> {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..])
+        let helper =
+            std::env::current_exe().map_err(|e| format!("cannot find the clerical binary: {e}"))?;
+        let mut cmd = Command::new(helper);
+        cmd.args(argv)
+            .env(EXEC_VAR, if tty { "tty" } else { "pipe" })
             .env(MARKER_VAR, &self.marker)
             .env("TERM", "xterm-256color");
         for var in COLOR_VARS {
@@ -91,8 +131,7 @@ impl Runner {
         if no_color {
             cmd.env("NO_COLOR", "1");
         }
-        // Its own process group: a timeout stops it and its children, and it cannot read our terminal.
-        cmd.process_group(0).stderr(Stdio::piped());
+        cmd.stderr(Stdio::piped());
 
         let stdout_reader: Box<dyn Read + Send>;
         let mut keep_stdin = None;
@@ -111,7 +150,11 @@ impl Runner {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", argv[0]))?;
+            .map_err(|e| format!("cannot start a run of {}: {e}", argv[0]))?;
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(child.id() as i32);
         // Close our copies of the terminal's far end, so reading stops when the process exits.
         drop(cmd);
         let stdout_reader: Box<dyn Read + Send> = match child.stdout.take() {
@@ -131,10 +174,16 @@ impl Runner {
         if tty {
             stdout = stdout.replace("\r\n", "\n");
         }
+        let stderr = finish(stderr);
+        if code == Some(127)
+            && let Some(what) = stderr.lines().find_map(|l| l.strip_prefix(EXEC_FAILED))
+        {
+            return Err(what.to_owned());
+        }
         Ok(Outcome {
             code,
             stdout,
-            stderr: finish(stderr),
+            stderr,
             timed_out,
         })
     }
@@ -158,39 +207,53 @@ impl Runner {
         }
     }
 
-    /// Processes still running from any run, after the teardown: `(pid, command line)`.
-    pub fn leftovers(&self) -> Vec<(i32, String)> {
+    /// Processes still running from any run, after the teardown: `(pid, command line)`. `Err` where clerical
+    /// cannot look (it reads /proc, so Linux only).
+    pub fn leftovers(&self) -> Result<Vec<(i32, String)>, String> {
         // Give processes the teardown just stopped a moment to go.
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
-            let found = self.find_marked();
+            let found = self.find()?;
             if found.is_empty() || Instant::now() >= deadline {
-                return found;
+                return Ok(found);
             }
             thread::sleep(Duration::from_millis(20));
         }
     }
 
-    /// Find and stop every process the runs left behind.
+    /// Stop every process the runs left behind: by process ID where clerical can find them, and by the
+    /// process group of every run.
     pub fn stop_leftovers(&self) {
-        let pids: Vec<i32> = self.leftovers().into_iter().map(|(pid, _)| pid).collect();
-        self.kill(&pids);
+        if let Ok(found) = self.find() {
+            self.kill(&found.into_iter().map(|(pid, _)| pid).collect::<Vec<_>>());
+        }
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for pid in sessions.into_iter().filter_map(Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, Signal::KILL);
+        }
     }
 
-    /// Stop leftover processes so a failed check does not leave them behind as well.
     pub fn kill(&self, pids: &[i32]) {
         for pid in pids.iter().filter_map(|&p| Pid::from_raw(p)) {
             let _ = rustix::process::kill_process(pid, Signal::KILL);
         }
     }
 
+    /// Live processes in a run's session or process group, or with the run's marker variable.
     #[cfg(target_os = "linux")]
-    fn find_marked(&self) -> Vec<(i32, String)> {
+    fn find(&self) -> Result<Vec<(i32, String)>, String> {
         let needle = format!("{MARKER_VAR}={}", self.marker);
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let own = std::process::id() as i32;
-        let Ok(entries) = std::fs::read_dir("/proc") else {
-            return Vec::new();
-        };
+        let entries = std::fs::read_dir("/proc").map_err(|e| format!("cannot read /proc: {e}"))?;
         let mut found = Vec::new();
         for entry in entries.flatten() {
             let Some(pid) = entry
@@ -203,13 +266,22 @@ impl Runner {
             if pid == own {
                 continue;
             }
-            let Ok(environ) = std::fs::read(entry.path().join("environ")) else {
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
                 continue;
             };
-            if environ
-                .split(|&b| b == 0)
-                .any(|var| var == needle.as_bytes())
-            {
+            // After the command name in parentheses: state, ppid, pgrp, session.
+            let rest: Vec<&str> = stat
+                .rsplit_once(')')
+                .map(|(_, r)| r.split_whitespace().collect())
+                .unwrap_or_default();
+            if rest.first() == Some(&"Z") || rest.len() < 4 {
+                continue;
+            }
+            let ids = [rest[2], rest[3]].map(|s| s.parse::<i32>().unwrap_or(0));
+            let ours = ids.iter().any(|id| sessions.contains(id))
+                || std::fs::read(entry.path().join("environ"))
+                    .is_ok_and(|env| env.split(|&b| b == 0).any(|var| var == needle.as_bytes()));
+            if ours {
                 let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
                 let cmdline = String::from_utf8_lossy(&cmdline)
                     .replace('\0', " ")
@@ -219,13 +291,12 @@ impl Runner {
             }
         }
         found.sort();
-        found
+        Ok(found)
     }
 
-    /// Without /proc, clerical cannot see the marker; it finds nothing rather than guessing.
     #[cfg(not(target_os = "linux"))]
-    fn find_marked(&self) -> Vec<(i32, String)> {
-        Vec::new()
+    fn find(&self) -> Result<Vec<(i32, String)>, String> {
+        Err("unsupported platform: finding leftover processes needs Linux (/proc)".to_owned())
     }
 }
 

@@ -43,6 +43,8 @@ needs_args = true
 [[list]]
 args = ["items"]
 empty_args = ["items", "none"]
+items = "/items"
+total = "/total"
 fields = ["id", "title", "body"]
 {extra}"#,
         fixture = fixture().display()
@@ -224,4 +226,110 @@ fn a_rule_turned_off_with_a_reason_is_reported_and_not_run() {
         got.json["off"][0]["reason"],
         "the fixture has no examples yet"
     );
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_prompt_on_the_controlling_terminal() {
+    fails_only("devtty-prompt", "input.no-prompt");
+}
+
+/// Run with FIXTURE_HANG: the fixture waits for input whenever `arg` is among its arguments.
+fn hangs_on(arg: &str) {
+    let dir = scratch("hang");
+    let config = dir.join("clerical.toml");
+    std::fs::write(&config, fixture_config("")).unwrap();
+    let out = Command::new(CLERICAL)
+        .args(["check", "--json", "--config"])
+        .arg(&config)
+        .arg("--")
+        .arg(fixture())
+        .env("FIXTURE_STATE", &dir)
+        .env("FIXTURE_HANG", arg)
+        .env_remove("FIXTURE_FAULT")
+        .output()
+        .unwrap();
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed: BTreeSet<String> = json["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        failed,
+        BTreeSet::from(["input.no-prompt".to_owned()]),
+        "hang on {arg}: {json:#}"
+    );
+    let shown = json["failures"].to_string();
+    assert!(
+        shown.contains(arg) || arg == "bare",
+        "hang on {arg}: the failure names the run: {json:#}"
+    );
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_bare_run() {
+    hangs_on("bare");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_unknown_flag_run() {
+    hangs_on("--clerical-no-such-flag");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_help_run() {
+    hangs_on("--help");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_json_run() {
+    hangs_on("--json");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_empty_list_run() {
+    hangs_on("none");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_fields_run() {
+    hangs_on("--fields");
+}
+
+#[test]
+fn input_no_prompt_fails_on_a_timeout_in_the_full_run() {
+    hangs_on("--full");
+}
+
+#[test]
+fn home_bare_run_fails_on_a_bare_usage_line() {
+    fails_only("usage-home", "home.bare-run");
+}
+
+#[test]
+fn help_example_fails_on_the_word_without_an_examples_section() {
+    fails_only("example-word", "help.example");
+}
+
+#[test]
+fn list_empty_state_fails_on_ten_results() {
+    fails_only("ten-results", "list.empty-state");
+}
+
+#[test]
+fn list_fields_fails_when_the_default_list_is_empty() {
+    // With no items there is nothing to cut either.
+    fails_with("empty-default", &["list.fields", "list.truncate"]);
+}
+
+#[test]
+fn list_truncate_fails_without_the_size() {
+    fails_only("no-size", "list.truncate");
+}
+
+#[test]
+fn proc_no_leftover_finds_a_process_that_cleared_its_environment() {
+    fails_only("leftover-noenv", "proc.no-leftover");
 }

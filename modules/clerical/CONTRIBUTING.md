@@ -9,9 +9,10 @@ clerical needs.
 | Path | What it holds |
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | A standalone crate, not part of the Earful workspace. |
+| `LICENSE` | Apache-2.0, the same as the repo, so the crate can move to its own repo. |
 | `src/main.rs` | The CLI: argument parsing, the home view, `check` and `rules` output, exit codes. |
 | `src/rules.rs` | Every rule: the `Rule` registry (`RULES`) and one check function each. |
-| `src/run.rs` | Running the checked command: pipe or pseudo-terminal, timeout, leftover processes. |
+| `src/run.rs` | Running the checked command: pipe or pseudo-terminal (through clerical itself in helper mode, which starts a session and takes the terminal), timeout, leftover processes. |
 | `src/check.rs` | `check`: runs the rules that are on, then the teardown. |
 | `src/config.rs` | The config file. |
 | `src/output.rs` | Text, TOON and JSON output, structured errors, list fields and truncation. |

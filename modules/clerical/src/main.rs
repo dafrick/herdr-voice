@@ -93,6 +93,10 @@ enum Failure {
 }
 
 fn main() -> ExitCode {
+    // A run of the checked command starts as clerical in helper mode (see run.rs).
+    if let Some(code) = run::exec_helper() {
+        return code;
+    }
     let args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
@@ -109,9 +113,9 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Err(e) => {
+            // All of clap's message: the first line, then its tip and usage as the detail.
             let text = e.to_string();
-            let first = text.lines().next().unwrap_or("usage error");
-            let message = first.strip_prefix("error: ").unwrap_or(first).to_owned();
+            let message = text.strip_prefix("error: ").unwrap_or(&text).to_owned();
             Err(Failure::Usage(
                 message,
                 "run `clerical --help` to see usage".to_owned(),

@@ -46,15 +46,9 @@ pub struct Problem {
     pub message: String,
 }
 
-/// The rules in the order they run. `proc.no-leftover` runs last, after the teardown.
+/// The rules in the order they run. `input.no-prompt` runs late, so it sees every run the others made;
+/// `proc.no-leftover` runs last, after the teardown.
 pub static RULES: &[Rule] = &[
-    Rule {
-        id: "input.no-prompt",
-        level: Level::Must,
-        source: "https://clig.dev/#interactivity",
-        summary: "Never waits for input: with stdin an open, empty pipe and in a terminal, each run ends before the timeout.",
-        check: no_prompt,
-    },
     Rule {
         id: "exit.unknown-flag",
         level: Level::Must,
@@ -108,21 +102,21 @@ pub static RULES: &[Rule] = &[
         id: "help.example",
         level: Level::Must,
         source: "https://clig.dev/#help",
-        summary: "--help on the command and on every listed subcommand exits 0 and shows at least one example.",
+        summary: "--help on the command and on every listed subcommand exits 0 and has an examples section.",
         check: help_example,
     },
     Rule {
         id: "home.bare-run",
         level: Level::Must,
         source: "https://axi.md (principle 8)",
-        summary: "The bare command exits 0 and shows a home view (status, next commands), not its help.",
+        summary: "The bare command exits 0 and shows a home view (status, next commands), not its help or a usage line.",
         check: home_view,
     },
     Rule {
         id: "list.empty-state",
         level: Level::Must,
         source: "https://axi.md (principle 5)",
-        summary: "An empty list says so (\"0 results\"), with and without a terminal.",
+        summary: "An empty list says so (\"0 results\" as a whole phrase), with and without a terminal.",
         check: list_empty_state,
     },
     Rule {
@@ -136,21 +130,28 @@ pub static RULES: &[Rule] = &[
         id: "list.truncate",
         level: Level::Must,
         source: "https://axi.md (principle 3)",
-        summary: "Lists cut long text by default and say so, and --full shows all of it.",
+        summary: "Lists cut long text by default, state its full size and mention --full, which shows all of it.",
         check: list_truncate,
     },
     Rule {
         id: "list.totals",
         level: Level::Must,
         source: "https://axi.md (principle 4)",
-        summary: "List output includes a total.",
+        summary: "List output includes a total, at the pointer the config names.",
         check: list_totals,
+    },
+    Rule {
+        id: "input.no-prompt",
+        level: Level::Must,
+        source: "https://clig.dev/#interactivity",
+        summary: "Never waits for input: every run ends before the timeout, with stdin an open, empty pipe or a terminal.",
+        check: no_prompt,
     },
     Rule {
         id: "proc.no-leftover",
         level: Level::Must,
         source: ADR_0004,
-        summary: "After the teardown, no process started by a run is still running.",
+        summary: "After the teardown, no process from a run (its session, process group or marker) is still running.",
         check: no_leftover,
     },
 ];
@@ -171,6 +172,8 @@ pub struct Context<'a> {
     pub runner: &'a Runner,
     pub config: &'a Config,
     cache: HashMap<Spec, Outcome>,
+    /// Every run so far, in order.
+    order: Vec<Spec>,
 }
 
 impl<'a> Context<'a> {
@@ -179,6 +182,7 @@ impl<'a> Context<'a> {
             runner,
             config,
             cache: HashMap::new(),
+            order: Vec::new(),
         }
     }
 
@@ -195,7 +199,8 @@ impl<'a> Context<'a> {
             return Ok(outcome.clone());
         }
         let outcome = self.runner.run(&spec)?;
-        self.cache.insert(spec, outcome.clone());
+        self.cache.insert(spec.clone(), outcome.clone());
+        self.order.push(spec);
         Ok(outcome)
     }
 
@@ -239,27 +244,35 @@ fn exited(o: &Outcome) -> String {
     }
 }
 
+/// Lines with text in them.
+fn lines(text: &str) -> usize {
+    text.lines().filter(|l| !l.trim().is_empty()).count()
+}
+
+/// Every run that timed out fails, whichever rule made it. The rule's own runs cover each target without a
+/// terminal and in one, with and without `--json`, so a prompt is caught even when other rules are off.
 fn no_prompt(cx: &mut Context) -> Result<Vec<Problem>, String> {
+    for t in cx.targets() {
+        if t.needs_args {
+            cx.run(&t.args, &["--help"], false)?;
+        } else {
+            for extra in [&[][..], &["--json"][..]] {
+                cx.run(&t.args, extra, false)?;
+                cx.run(&t.args, extra, true)?;
+            }
+        }
+    }
     let secs = cx.config.timeout;
     let mut problems = Vec::new();
-    for t in cx.targets() {
-        let runs: &[(&[&str], bool, &str)] = if t.needs_args {
-            &[(&["--help"], false, "without a terminal")]
-        } else {
-            &[
-                (&[], false, "without a terminal"),
-                (&["--json"], false, "with --json without a terminal"),
-                (&[], true, "in a terminal"),
-                (&["--json"], true, "with --json in a terminal"),
-            ]
-        };
-        for (extra, tty, place) in runs {
-            if cx.run(&t.args, extra, *tty)?.timed_out {
-                let msg =
-                    format!("still running after {secs}s {place}; it must not wait for input");
-                problems.push(cx.problem("input.no-prompt", &t.args, msg));
-                break;
-            }
+    for spec in &cx.order {
+        if cx.cache[spec].timed_out {
+            let place = if spec.tty {
+                "in a terminal"
+            } else {
+                "without a terminal"
+            };
+            let msg = format!("still running after {secs}s {place}; it must not wait for input");
+            problems.push(cx.problem("input.no-prompt", &spec.args, msg));
         }
     }
     Ok(problems)
@@ -286,11 +299,7 @@ fn success(cx: &mut Context) -> Result<Vec<Problem>, String> {
         for extra in [&[][..], &["--json"][..]] {
             let o = cx.run(&args, extra, false)?;
             if !o.timed_out && o.code != Some(0) {
-                let with = if extra.is_empty() {
-                    String::new()
-                } else {
-                    " with --json".to_owned()
-                };
+                let with = if extra.is_empty() { "" } else { " with --json" };
                 let msg = format!("{}{with}; a listed subcommand must succeed", exited(&o));
                 problems.push(cx.problem("exit.success", &args, msg));
                 break;
@@ -318,7 +327,7 @@ fn json_valid(cx: &mut Context) -> Result<Vec<Problem>, String> {
     Ok(problems)
 }
 
-/// Parse TOON; `Some` only for an object or a list (data), not a lone string.
+/// Parse TOON; `Ok` only for an object or a list (data), not a lone string.
 fn toon_data(text: &str) -> Result<Value, String> {
     let value: Value = toon_format::decode_strict(text.trim_end()).map_err(|e| e.to_string())?;
     match value {
@@ -352,9 +361,9 @@ fn stdout_data(cx: &mut Context) -> Result<Vec<Problem>, String> {
             }
             let with = if extra.is_empty() { "" } else { " with --json" };
             let msg = if o.stdout.trim().is_empty() {
-                let lines = o.stderr.lines().filter(|l| !l.trim().is_empty()).count();
+                let n = lines(&o.stderr);
                 Some(format!(
-                    "printed nothing on stdout{with} ({lines} lines on stderr); data must go to stdout"
+                    "printed nothing on stdout{with} ({n} lines on stderr); data must go to stdout"
                 ))
             } else if matches!(
                 serde_json::from_str::<Value>(o.stderr.trim()),
@@ -398,7 +407,7 @@ fn structured_error(cx: &mut Context) -> Result<Vec<Problem>, String> {
             } else {
                 toon_data(&o.stdout).ok()
             };
-            let stderr_lines = o.stderr.lines().filter(|l| !l.trim().is_empty()).count();
+            let stderr_lines = lines(&o.stderr);
             let msg = if !parsed.as_ref().is_some_and(has_error_field) {
                 Some(format!(
                     "on failure ({UNKNOWN_FLAG}), stdout holds no {format} object with an `error` field"
@@ -441,6 +450,23 @@ fn no_ansi(cx: &mut Context) -> Result<Vec<Problem>, String> {
     Ok(problems)
 }
 
+/// An examples section: a line that starts with "Example" (any case), such as `Examples:` or `EXAMPLE`, with
+/// an example after its colon or on the next line with text.
+fn has_examples(help: &str) -> bool {
+    let all: Vec<&str> = help.lines().collect();
+    all.iter().enumerate().any(|(i, line)| {
+        let line = line.trim();
+        if !line.to_lowercase().starts_with("example") {
+            return false;
+        }
+        let after_colon = line
+            .split_once(':')
+            .map(|(_, rest)| rest.trim())
+            .unwrap_or("");
+        !after_colon.is_empty() || all[i + 1..].iter().any(|l| !l.trim().is_empty())
+    })
+}
+
 fn help_example(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = Vec::new();
     for t in cx.targets() {
@@ -450,8 +476,11 @@ fn help_example(cx: &mut Context) -> Result<Vec<Problem>, String> {
         }
         let msg = if o.code != Some(0) {
             Some(format!("--help {}; it must exit 0", exited(&o)))
-        } else if !o.stdout.to_lowercase().contains("example") {
-            Some("--help shows no example on stdout".to_owned())
+        } else if !has_examples(&o.stdout) {
+            Some(
+                "--help on stdout has no examples section (a line starting with \"Examples\")"
+                    .to_owned(),
+            )
         } else {
             None
         };
@@ -462,29 +491,44 @@ fn help_example(cx: &mut Context) -> Result<Vec<Problem>, String> {
     Ok(problems)
 }
 
+/// A home view exits 0, is not the help, and has a line that is not a usage line.
 fn home_view(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let bare = cx.run(&[], &[], false)?;
     let help = cx.run(&[], &["--help"], false)?;
     if bare.timed_out {
         return Ok(Vec::new());
     }
+    let content = bare
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.to_lowercase().starts_with("usage"))
+        .count();
     let msg = if bare.code != Some(0) {
         format!("{} when run bare; it must show a home view", exited(&bare))
-    } else if bare.stdout.trim().is_empty() {
-        "printed nothing when run bare; it must show a home view".to_owned()
-    } else if bare.stdout.trim() == help.stdout.trim() {
+    } else if bare.stdout.trim() == help.stdout.trim() && !help.stdout.trim().is_empty() {
         "printed its help when run bare; it must show a home view (status, next commands)"
             .to_owned()
+    } else if content == 0 {
+        "printed nothing but a usage line when run bare; it must show a home view (status, next commands)".to_owned()
     } else {
         return Ok(Vec::new());
     };
     Ok(vec![cx.problem("home.bare-run", &[], msg)])
 }
 
+/// `phrase` appears in `text`, ignoring case, not as part of a longer word or number ("10 results").
+fn has_phrase(text: &str, phrase: &str) -> bool {
+    let (text, phrase) = (text.to_lowercase(), phrase.to_lowercase());
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(&phrase).any(|(at, _)| {
+        !word(text[..at].chars().next_back()) && !word(text[at + phrase.len()..].chars().next())
+    })
+}
+
 fn list_empty_state(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = Vec::new();
     for list in cx.lists() {
-        let want = list.empty_text.to_lowercase();
         for (tty, place) in [(false, "without a terminal"), (true, "in a terminal")] {
             let o = cx.run(&list.empty_args, &[], tty)?;
             if o.timed_out {
@@ -492,7 +536,7 @@ fn list_empty_state(cx: &mut Context) -> Result<Vec<Problem>, String> {
             }
             let msg = if o.code != Some(0) {
                 Some(format!("{} for an empty list {place}", exited(&o)))
-            } else if !o.stdout.to_lowercase().contains(&want) {
+            } else if !has_phrase(&o.stdout, &list.empty_text) {
                 Some(format!(
                     "an empty list does not say \"{}\" {place}",
                     list.empty_text
@@ -509,126 +553,172 @@ fn list_empty_state(cx: &mut Context) -> Result<Vec<Problem>, String> {
     Ok(problems)
 }
 
-/// The list in `--json` output: the root array, or the first top-level field that is an array of objects.
-fn items(value: &Value) -> Option<Vec<&Map<String, Value>>> {
-    let array = match value {
-        Value::Array(a) => a,
-        Value::Object(o) => o.values().find_map(|v| match v {
-            Value::Array(a) if a.iter().all(Value::is_object) => Some(a),
-            _ => None,
-        })?,
-        _ => return None,
-    };
-    array.iter().map(Value::as_object).collect()
+/// The result of a list command run with `--json`.
+enum ListRun {
+    /// The whole output and its items (at the config's `items` pointer).
+    Data(Value, Vec<Map<String, Value>>),
+    /// What is wrong with the output.
+    Problem(String),
+    /// The run timed out; `input.no-prompt` reports it.
+    TimedOut,
 }
 
-/// Run a list command with `--json` and return its items, or the problem why there are none.
 fn list_json(
     cx: &mut Context,
+    list: &ListEntry,
     args: &[String],
     extra: &[&str],
-) -> Result<Result<Value, String>, String> {
+) -> Result<ListRun, String> {
     let mut all = vec!["--json"];
     all.extend_from_slice(extra);
     let o = cx.run(args, &all, false)?;
     let shown = all.join(" ");
     if o.timed_out {
-        return Ok(Err(format!("{shown} did not finish")));
+        return Ok(ListRun::TimedOut);
     }
     if o.code != Some(0) {
-        return Ok(Err(format!("{shown} {}", exited(&o))));
+        return Ok(ListRun::Problem(format!("{shown} {}", exited(&o))));
     }
-    match serde_json::from_str::<Value>(o.stdout.trim()) {
-        Ok(v) if items(&v).is_some() => Ok(Ok(v)),
-        Ok(_) => Ok(Err(format!("{shown} shows no list (an array of objects)"))),
-        Err(e) => Ok(Err(format!("{shown} printed invalid JSON: {e}"))),
-    }
+    let value = match serde_json::from_str::<Value>(o.stdout.trim()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Ok(ListRun::Problem(format!(
+                "{shown} printed invalid JSON: {e}"
+            )));
+        }
+    };
+    let items = match value.pointer(&list.items) {
+        Some(Value::Array(a)) if a.iter().all(Value::is_object) => {
+            a.iter().filter_map(|i| i.as_object().cloned()).collect()
+        }
+        _ => {
+            let at = if list.items.is_empty() {
+                "the root"
+            } else {
+                &list.items
+            };
+            return Ok(ListRun::Problem(format!(
+                "{shown} has no list of objects at {at}"
+            )));
+        }
+    };
+    Ok(ListRun::Data(value, items))
+}
+
+/// Run `list_json` and hand its items to `then`, which returns a problem or `None`.
+fn with_items(
+    cx: &mut Context,
+    list: &ListEntry,
+    args: &[String],
+    extra: &[&str],
+    then: impl FnOnce(&Value, Vec<Map<String, Value>>) -> Option<String>,
+) -> Result<Option<Option<String>>, String> {
+    Ok(match list_json(cx, list, args, extra)? {
+        ListRun::Data(value, items) => Some(then(&value, items)),
+        ListRun::Problem(p) => Some(Some(p)),
+        ListRun::TimedOut => None,
+    })
 }
 
 fn list_fields(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = Vec::new();
     for list in cx.lists() {
-        let check = |cx: &mut Context| -> Result<Option<String>, String> {
-            let value = match list_json(cx, &list.args, &[])? {
-                Ok(v) => v,
-                Err(e) => return Ok(Some(e)),
-            };
-            if let Some(most) = items(&value)
-                .unwrap_or_default()
-                .iter()
-                .map(|i| i.len())
-                .max()
-                && most > list.max_fields
-            {
-                return Ok(Some(format!(
-                    "items show {most} fields by default; at most {}",
+        let default = with_items(cx, list, &list.args, &[], |_, items| {
+            let most = items.iter().map(Map::len).max();
+            match most {
+                None => Some("the list is empty; args must give a list with items".to_owned()),
+                Some(n) if n > list.max_fields => Some(format!(
+                    "items show {n} fields by default; at most {}",
                     list.max_fields
-                )));
+                )),
+                _ => None,
             }
-            let fields = list.fields.join(",");
-            let value = match list_json(cx, &list.args, &["--fields", &fields])? {
-                Ok(v) => v,
-                Err(e) => return Ok(Some(e)),
-            };
-            for item in items(&value).unwrap_or_default() {
-                if let Some(missing) = list.fields.iter().find(|f| !item.contains_key(*f)) {
-                    return Ok(Some(format!(
-                        "--fields {fields}: an item has no field {missing}"
-                    )));
-                }
-            }
-            Ok(None)
+        })?;
+        let fields = list.fields.join(",");
+        let msg = match default {
+            Some(Some(p)) => Some(p),
+            None => None,
+            Some(None) => with_items(cx, list, &list.args, &["--fields", &fields], |_, items| {
+                items.iter().find_map(|item| {
+                    let missing = list.fields.iter().find(|f| !item.contains_key(*f))?;
+                    Some(format!("--fields {fields}: an item has no field {missing}"))
+                })
+            })?
+            .flatten(),
         };
-        if let Some(msg) = check(cx)? {
+        if let Some(msg) = msg {
             problems.push(cx.problem("list.fields", &list.args, msg));
         }
     }
     Ok(problems)
 }
 
-/// The length in characters of the longest string anywhere in `value`.
-fn longest(value: &Value) -> usize {
+fn chars(value: &Value) -> usize {
     match value {
         Value::String(s) => s.chars().count(),
-        Value::Array(a) => a.iter().map(longest).max().unwrap_or(0),
-        Value::Object(o) => o.values().map(longest).max().unwrap_or(0),
         _ => 0,
     }
 }
 
+/// Text was cut where an item's field is a longer string with `--full`. Each cut must stay within `max_text`
+/// and say the full size; at least one field must be cut, or the check proves nothing.
 fn list_truncate(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = Vec::new();
     for list in cx.lists() {
         let args = list.long_args.clone().unwrap_or_else(|| list.args.clone());
-        let check = |cx: &mut Context| -> Result<Option<String>, String> {
-            let short = match list_json(cx, &args, &[])? {
-                Ok(v) => longest(&v),
-                Err(e) => return Ok(Some(e)),
-            };
-            if short > list.max_text {
-                return Ok(Some(format!(
-                    "an item shows {short} characters of text by default; at most {}",
+        let short = match list_json(cx, list, &args, &[])? {
+            ListRun::Data(_, items) => items,
+            ListRun::Problem(p) => {
+                problems.push(cx.problem("list.truncate", &args, p));
+                continue;
+            }
+            ListRun::TimedOut => continue,
+        };
+        let msg = with_items(cx, list, &args, &["--full"], |_, full| {
+            let too_long = short
+                .iter()
+                .flat_map(|i| i.values())
+                .map(chars)
+                .max()
+                .unwrap_or(0);
+            if too_long > list.max_text {
+                return Some(format!(
+                    "an item shows {too_long} characters of text by default; at most {}",
                     list.max_text
-                )));
-            }
-            let full = match list_json(cx, &args, &["--full"])? {
-                Ok(v) => longest(&v),
-                Err(e) => return Ok(Some(e)),
-            };
-            if full <= short {
-                return Ok(Some(format!(
-                    "--full shows no longer text than the default ({full} characters); give long_args with long text"
-                )));
-            }
-            let plain = cx.run(&args, &[], false)?;
-            if !plain.timed_out && !plain.stdout.contains("--full") {
-                return Ok(Some(
-                    "cuts text without a terminal but does not mention --full".to_owned(),
                 ));
             }
-            Ok(None)
+            let mut cut = 0;
+            for (s, f) in short.iter().zip(&full) {
+                for (key, value) in s {
+                    let Some(whole) = f.get(key).filter(|w| chars(w) > chars(value)) else {
+                        continue;
+                    };
+                    cut += 1;
+                    let text = value.as_str().unwrap_or("");
+                    let size = chars(whole);
+                    let bytes = whole.as_str().map_or(0, str::len);
+                    if !text.contains(&size.to_string()) && !text.contains(&bytes.to_string()) {
+                        return Some(format!(
+                            "cut text in {key} does not say its full size ({size} characters)"
+                        ));
+                    }
+                }
+            }
+            (cut == 0).then(|| {
+                "--full shows no longer text than the default; give long_args with long text"
+                    .to_owned()
+            })
+        })?
+        .flatten();
+        let msg = match msg {
+            Some(m) => Some(m),
+            None => {
+                let plain = cx.run(&args, &[], false)?;
+                (!plain.timed_out && !plain.stdout.contains("--full"))
+                    .then(|| "cuts text without a terminal but does not mention --full".to_owned())
+            }
         };
-        if let Some(msg) = check(cx)? {
+        if let Some(msg) = msg {
             problems.push(cx.problem("list.truncate", &args, msg));
         }
     }
@@ -638,18 +728,11 @@ fn list_truncate(cx: &mut Context) -> Result<Vec<Problem>, String> {
 fn list_totals(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = Vec::new();
     for list in cx.lists() {
-        let msg = match list_json(cx, &list.args, &[])? {
-            Err(e) => Some(e),
-            Ok(Value::Object(o)) => {
-                let has_total = o.iter().any(|(k, v)| {
-                    let k = k.to_lowercase();
-                    v.is_number() && (k.contains("total") || k.contains("count"))
-                });
-                (!has_total)
-                    .then(|| "--json has no total (a number field named total or count)".to_owned())
-            }
-            Ok(_) => Some("--json is a bare list; it needs an object with a total".to_owned()),
-        };
+        let msg = with_items(cx, list, &list.args, &[], |value, _| {
+            (!value.pointer(&list.total).is_some_and(Value::is_number))
+                .then(|| format!("--json has no total: no number at {}", list.total))
+        })?
+        .flatten();
         if let Some(msg) = msg {
             problems.push(cx.problem("list.totals", &list.args, msg));
         }
@@ -660,13 +743,19 @@ fn list_totals(cx: &mut Context) -> Result<Vec<Problem>, String> {
 /// Runs the teardown, then looks for processes any run left behind and stops them.
 fn no_leftover(cx: &mut Context) -> Result<Vec<Problem>, String> {
     let mut problems = teardown(cx)?;
-    let left = cx.runner.leftovers();
-    cx.runner
-        .kill(&left.iter().map(|(pid, _)| *pid).collect::<Vec<_>>());
-    for (pid, cmdline) in left {
-        let msg = format!("process {pid} ({cmdline}) was still running after the teardown");
-        problems.push(cx.problem("proc.no-leftover", &[], msg));
+    match cx.runner.leftovers() {
+        Ok(left) => {
+            for (pid, cmdline) in left {
+                let msg = format!("process {pid} ({cmdline}) was still running after the teardown");
+                problems.push(cx.problem("proc.no-leftover", &[], msg));
+            }
+        }
+        Err(e) => {
+            let msg = format!("{e}; turn proc.no-leftover off in the config with a reason");
+            problems.push(cx.problem("proc.no-leftover", &[], msg));
+        }
     }
+    cx.runner.stop_leftovers();
     Ok(problems)
 }
 

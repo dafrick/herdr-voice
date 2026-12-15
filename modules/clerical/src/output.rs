@@ -56,16 +56,25 @@ fn toon(data: &Value) -> String {
     toon_format::encode_default(data).expect("JSON values encode as TOON")
 }
 
-/// A failure: what failed and what to do, on stdout in the selected format, and one line on stderr.
+/// A failure: what failed and what to do, on stdout in the selected format, and one line on stderr. A message
+/// of several lines keeps its first line as the message and the rest as `detail`.
 pub fn error(format: Format, message: &str, hint: &str) {
-    let data = json!({ "error": { "message": message, "hint": hint } });
+    let (message, detail) = match message.split_once('\n') {
+        Some((first, rest)) => (first.trim(), rest.trim()),
+        None => (message.trim(), ""),
+    };
+    let mut data = json!({ "error": { "message": message, "hint": hint } });
+    if !detail.is_empty() {
+        data["error"]["detail"] = json!(detail);
+    }
     match format {
         Format::Json => println!(
             "{}",
             serde_json::to_string_pretty(&data).expect("JSON values serialize")
         ),
         Format::Toon => println!("{}", toon(&data)),
-        Format::Text => println!("Error: {message}\n{hint}"),
+        Format::Text if detail.is_empty() => println!("Error: {message}\n{hint}"),
+        Format::Text => println!("Error: {message}\n{detail}\n{hint}"),
     }
     eprintln!("clerical: {message}");
 }

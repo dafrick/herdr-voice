@@ -43,6 +43,10 @@ pub struct ListEntry {
     pub args: Vec<String>,
     /// Arguments that give an empty list.
     pub empty_args: Vec<String>,
+    /// Where the list is in the `--json` output, as a JSON pointer (`/items`; `""` for a root array).
+    pub items: String,
+    /// Where the total is in the `--json` output, as a JSON pointer (`/total`).
+    pub total: String,
     /// Field names to ask for with `--fields`; each must appear on every item.
     pub fields: Vec<String>,
     /// Arguments that give a list with long text (default: `args`).
@@ -58,6 +62,9 @@ pub struct ListEntry {
     #[serde(default = "default_empty_text")]
     pub empty_text: String,
 }
+
+/// Longer than any check should take; a bigger value is a mistake in the config.
+const MAX_TIMEOUT: f64 = 300.0;
 
 fn default_timeout() -> f64 {
     5.0
@@ -87,8 +94,10 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !(self.timeout > 0.0 && self.timeout.is_finite()) {
-            return Err("timeout must be a positive number of seconds".to_owned());
+        if !(self.timeout > 0.0 && self.timeout <= MAX_TIMEOUT) {
+            return Err(format!(
+                "timeout must be more than 0 and at most {MAX_TIMEOUT} seconds"
+            ));
         }
         for (id, reason) in &self.off {
             if rules::find(id).is_none() {
@@ -103,8 +112,20 @@ impl Config {
                 "command: args must not be empty (the bare command is always checked)".to_owned(),
             );
         }
-        if self.list.iter().any(|l| l.fields.is_empty()) {
-            return Err("list: fields must name at least one field".to_owned());
+        for l in &self.list {
+            if l.fields.is_empty() {
+                return Err("list: fields must name at least one field".to_owned());
+            }
+            for pointer in [&l.items, &l.total] {
+                if !(pointer.is_empty() || pointer.starts_with('/')) {
+                    return Err(format!(
+                        "list: {pointer:?} is not a JSON pointer (it starts with /)"
+                    ));
+                }
+            }
+            if l.total.is_empty() {
+                return Err("list: total must point to a field, such as \"/total\"".to_owned());
+            }
         }
         Ok(())
     }
