@@ -1,0 +1,15 @@
+# clerical checks itself with this config (ADR 0004: its own CLI passes its own checks).
+# `just cli-check` and the self_check test run it. Every option is described in README.md.
+
+[[command]]
+args = ["rules"]
+
+[[command]]
+args = ["check"]
+# `check` needs a config and a command; only its --help and unknown-flag runs are checked.
+needs_args = true
+
+[[list]]
+args = ["rules"]
+empty_args = ["rules", "no-such-rule"]
+fields = ["id", "source"]

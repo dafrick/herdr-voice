@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# A small CLI that follows every clerical rule. Setting FIXTURE_FAULT to a fault name breaks exactly one
+# behaviour, so the same script is the passing fixture (no fault) and each rule's failing fixture.
+# FIXTURE_STATE, when set, is a folder where `status` starts a pretend background service and `stop` ends it.
+#
+#   fixture-cli                 home view
+#   fixture-cli status          a read-only command
+#   fixture-cli items [none]    a list; `items none` is empty
+#   fixture-cli get <id>        needs an argument
+#   fixture-cli stop            teardown: stops the background service
+#
+# Flags: --json, --help, --full, --fields <a,b>. Synthetic data only.
+set -u
+fault="${FIXTURE_FAULT:-}"
+
+json=0 help=0 full=0 fields="" words=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --json) json=1 ;;
+        --help) help=1 ;;
+        --full) full=1 ;;
+        --fields)
+            if [ "$fault" = no-fields-flag ]; then bad_flag="--fields"; else fields="${2:-}"; shift; fi ;;
+        --*) bad_flag="$1" ;;
+        *) words+=("$1") ;;
+    esac
+    shift
+done
+cmd="${words[0]:-}"
+
+tty=0
+[ -t 1 ] && tty=1
+color=0
+if [ "$fault" = ansi ]; then color=1; fi
+if [ "$fault" = ansi-no-color ] && [ $tty = 1 ]; then color=1; fi
+
+# fail <message> <hint> <exit code>: a structured error on stdout and one line on stderr.
+fail() {
+    if [ "$fault" = unstructured-error ]; then
+        echo "fixture-cli: $1" >&2
+        echo "Something went wrong." >&2
+        exit "$3"
+    fi
+    if [ $json = 1 ]; then
+        printf '{"error":{"message":"%s","hint":"%s"}}\n' "$1" "$2"
+    elif [ $tty = 1 ]; then
+        printf 'Error: %s\n%s\n' "$1" "$2"
+    else
+        printf 'error:\n  message: "%s"\n  hint: "%s"\n' "$1" "$2"
+    fi
+    echo "fixture-cli: $1" >&2
+    exit "$3"
+}
+
+if [ -n "${bad_flag:-}" ]; then
+    code=2
+    [ "$fault" = unknown-flag-exit ] && code=1
+    fail "unknown flag $bad_flag" "run fixture-cli --help" "$code"
+fi
+
+usage() {
+    case "$cmd" in
+        "") echo "Usage: fixture-cli [status|items|get|stop] [--json]" ;;
+        *) echo "Usage: fixture-cli $cmd [--json]" ;;
+    esac
+    echo
+    if [ "$fault" != no-example ]; then
+        echo "Examples:"
+        echo "  fixture-cli ${cmd:-status} --json"
+    fi
+}
+
+if [ $help = 1 ]; then usage; exit 0; fi
+
+start_service() {
+    [ -n "${FIXTURE_STATE:-}" ] || return 0
+    sleep 300 </dev/null >/dev/null 2>&1 &
+    echo $! >>"$FIXTURE_STATE/pids"
+}
+
+ask() {
+    if [ "$fault" = prompt ] || { [ "$fault" = tty-prompt ] && [ -t 0 ]; }; then
+        printf 'Continue? [y/N] '
+        read -r _answer
+    fi
+}
+
+case "$cmd" in
+    "")
+        if [ "$fault" = help-home ]; then usage; exit 0; fi
+        if [ $json = 1 ]; then echo '{"name":"fixture-cli","status":"ok"}'
+        elif [ $tty = 1 ]; then printf 'fixture-cli: ok\nNext: fixture-cli items\n'
+        else printf 'name: fixture-cli\nstatus: ok\nnext[1]: fixture-cli items\n'
+        fi ;;
+    status)
+        ask
+        start_service
+        if [ "$fault" = fail-status ]; then fail "status is broken" "try again" 1; fi
+        if [ "$fault" = stderr-data ] && [ $json = 0 ]; then printf 'status: ok\nitems: 2\n' >&2; exit 0; fi
+        if [ $json = 1 ]; then
+            if [ "$fault" = bad-json ]; then echo '{"status": ok'; else echo '{"status":"ok","items":2}'; fi
+        elif [ $color = 1 ]; then printf 'status: \033[32mok\033[0m\nitems: 2\n'
+        elif [ $tty = 1 ]; then echo "Status: ok (2 items)"
+        elif [ "$fault" = bad-toon ]; then printf 'tags[3]: a,b\n'
+        else printf 'status: ok\nitems: 2\n'
+        fi ;;
+    items)
+        long="A synthetic item title that goes on for quite a while so that the list has to cut it short and say how long it was"
+        if [ $full = 1 ] || [ "$fault" = no-truncate ]; then t2="$long"; else t2="A synthetic item title that goes on f… (119 chars, --full)"; fi
+        if [ "${words[1]:-}" = none ]; then
+            if [ $json = 1 ]; then echo '{"items":[],"total":0}'
+            elif [ "$fault" = no-empty-state ]; then printf 'items[0]:\ntotal: 0\n'
+            elif [ $tty = 1 ]; then echo "0 results"
+            else printf 'items[0]:\ntotal: 0\nmessage: 0 results\n'
+            fi
+            exit 0
+        fi
+        total=',"total":2'
+        [ "$fault" = no-totals ] && total=''
+        if [ "$fault" = many-fields ]; then
+            extra=',"a":1,"b":2,"c":3,"d":4'
+        else
+            extra=''
+        fi
+        body=''
+        case ",$fields," in *,body,*) body=',"body":"Body text."' ;; esac
+        if [ $json = 1 ]; then
+            printf '{"items":[{"id":1,"title":"First"%s%s},{"id":2,"title":"%s"%s%s}]%s}\n' \
+                "$body" "$extra" "$t2" "$body" "$extra" "$total"
+        elif [ $tty = 1 ]; then
+            printf '1  First\n2  %s\n2 items\n' "$t2"
+        else
+            printf 'items[2]{id,title}:\n  1,First\n  2,"%s"\n' "$t2"
+            [ "$fault" = no-totals ] || echo "total: 2"
+            [ $full = 1 ] || [ "$fault" = no-truncate ] || echo 'next[1]: fixture-cli items --full'
+        fi ;;
+    get)
+        [ -n "${words[1]:-}" ] || fail "get needs an id" "run fixture-cli get 1" 2
+        if [ $json = 1 ]; then echo '{"id":1,"title":"First"}'; else printf 'id: 1\ntitle: First\n'; fi ;;
+    stop)
+        if [ -n "${FIXTURE_STATE:-}" ] && [ "$fault" != leftover ] && [ -f "$FIXTURE_STATE/pids" ]; then
+            while read -r pid; do kill "$pid" 2>/dev/null; done <"$FIXTURE_STATE/pids"
+            rm -f "$FIXTURE_STATE/pids"
+        fi ;;
+    *)
+        fail "unknown command $cmd" "run fixture-cli --help" 2 ;;
+esac
