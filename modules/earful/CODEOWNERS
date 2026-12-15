@@ -1,0 +1,9 @@
+# Code owners for Earful. Paths are relative to this folder; `just codeowners-gen` merges them into
+# .github/CODEOWNERS (ADR 0003).
+* @dafrick
+
+# The published interface (ADR 0010) and the dependency manifests and lock file (ADR 0005).
+/schema/ @dafrick
+/clients/ts/ @dafrick
+/Cargo.toml @dafrick
+/Cargo.lock @dafrick

@@ -1,0 +1,9 @@
+[package]
+name = "clerical"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# clerical is standalone (design 2d): not part of the Earful workspace.
+[workspace]

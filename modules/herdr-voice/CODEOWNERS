@@ -1,0 +1,6 @@
+# Code owners for the herdr-voice mod. Paths are relative to this folder; `just codeowners-gen` merges them into
+# .github/CODEOWNERS (ADR 0003).
+* @dafrick
+
+# The pinned Earful release the mod installs (ADR 0016).
+/mod/earful.lock.json @dafrick

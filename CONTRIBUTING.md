@@ -15,11 +15,16 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `docs/adrs/` | Architecture decision records, one file each. |
 | `docs/research/` | Notes from research that informed decisions. |
 | `openspec/` | Specs (how the software behaves) and changes (what we plan to change). |
+| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. |
+| `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
+| `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates. |
 
 ## Status
 
-The repo is in planning: there is no code yet. The first change, `add-repo-foundation`, adds the layout, the dev
-shell, the `justfile`, CI and the checks described below. Until then the only check is `openspec validate --all`.
+The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
+crates, the module documents, the `justfile`, the ADR tool, `docs-check` and `module-check` are in. The Nix dev
+shell, CI and the other checks described below follow. Until the dev shell lands, set up the tools by hand
+(below).
 
 ## Development environment
 
@@ -33,6 +38,16 @@ Everything runs in one Nix environment, the same one CI uses (ADR 0019). Pick on
   `just dev-clean` removes them.
 
 User journeys (ADR 0018) need Linux; on macOS and Windows, run them in the dev container.
+
+**Without Nix** (manual setup, not checked in CI): install
+
+- Rust stable with `rustfmt` and `clippy` (rustup);
+- Node 24 or later (the repo scripts are TypeScript that Node runs directly);
+- `just`, and OpenSpec (`npm install -g @fission-ai/openspec`);
+- for Earful's audio and models, once they land: clang, cmake, pkg-config and the ALSA development headers
+  (`libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora).
+
+Then run `just check` as usual.
 
 ## Contributor journeys
 
@@ -71,19 +86,40 @@ Specs are grouped by module, one folder per module (`openspec/specs/earful/…`,
 ## Commands
 
 Every task is a `just` recipe (ADR 0004). Run `just help` to list them with what they do. Names are noun then
-verb (`adr-new`, `schema-check`); `just check` runs every check and names the one that failed.
+verb (`adr-new`, `schema-check`); `just check` runs every check and names the one that failed. Run `just` from the
+repo root: inside a module folder it finds only that module's `justfile`.
+
+So far `just check` runs, in this order: `test` (each module's `cargo test` and `script-test`, the tests of the
+repo scripts), `spec-check`, `adr-check`, `docs-check` and `module-check`. A check prints each problem as
+`file:line: rule: message`.
+
+- `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
+  CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
+  links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
+  `just codeowners-gen` writes.
+- `module-check`: no file or symbolic link in a module (other than its Markdown documents) points into another
+  module's folder, except the paths that module lists under "Published interface" in its CONTRIBUTING.md; the
+  root `justfile` imports every module's `justfile` (just cannot import by glob, so a new module adds its line
+  there).
+- After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
+
+A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe
+added to the list in `check`.
 
 ## Architecture decision records
 
 - `just adr-new "Title"` starts a record from `docs/adrs/template.md`.
 - `just adr-list [path]` lists records (number, status, title), optionally only those that apply to a path;
-  `--verbose` adds the other facts and the summary.
+  `--verbose` adds the other facts and the summary, `--json` gives the same for scripts.
 - Authors are the GitHub handles of the people who made the decision, never an agent.
 - Rules in a record use MUST, SHOULD and MAY; its **Enforced by** line says which checks or review cover it.
 - A record holds the decision only. Test cases, values, names, wording and procedures go in the OpenSpec change
   (ADR 0000, "What stays out of an ADR").
 - A narrower record overrides a broader one only by listing it under **Overrides** (ADR 0000).
-- A record must be Accepted or Rejected before its pull request can merge; `just adr-check` enforces the format.
+- A record must be Accepted or Rejected before its pull request can merge; `just adr-check` enforces the format,
+  and fails on any Proposed record. Its **Enforced by** line names `review`, `test` or
+  `*-check` names, each a `just` recipe or named in backticks in an open task of an OpenSpec change.
+- Files use LF line endings (`.gitattributes`); the checks report CRLF files as such.
 
 ## Conventions
 

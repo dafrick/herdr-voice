@@ -1,0 +1,10 @@
+[package]
+name = "earful"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "earful"
+path = "src/main.rs"
