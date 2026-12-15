@@ -25,6 +25,11 @@ script-test:
 fmt:
     node scripts/check/rust.ts fmt
 
+# Install the pre-commit hook (lefthook.yml) in this clone; it runs the fast checks before each commit
+[group('dev')]
+hook-install:
+    lefthook install
+
 # Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
 [group('dev')]
 codeowners-gen:
@@ -43,7 +48,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check"
+check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check secrets-check suppress-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -99,3 +104,13 @@ module-check:
 [group('check')]
 just-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/just.ts
+
+# Check that every lint suppression gives a reason (#[expect(…, reason = "…")] in Rust, a reason after other markers)
+[group('check')]
+suppress-check:
+    node scripts/check/suppress.ts
+
+# Scan the commits, the staged and the unstaged changes for secrets (gitleaks, .gitleaks.toml)
+[group('check')]
+secrets-check:
+    node scripts/check/secrets.ts

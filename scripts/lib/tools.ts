@@ -15,6 +15,7 @@ export interface ToolProblem extends Problem {
 export interface RunResult {
   status: number;
   output: string;
+  stdout: string;
 }
 
 /**
@@ -30,9 +31,10 @@ export function run(cmd: string, args: string[], opts: { cwd: string; env?: Reco
   });
   if (r.error) {
     const missing = (r.error as NodeJS.ErrnoException).code === "ENOENT";
-    return { status: 127, output: missing ? `${cmd} not found; enter the dev shell (nix develop)` : String(r.error) };
+    const output = missing ? `${cmd} not found; enter the dev shell (nix develop)` : String(r.error);
+    return { status: 127, output, stdout: "" };
   }
-  return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
+  return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}`, stdout: r.stdout };
 }
 
 /**

@@ -1,0 +1,6 @@
+# gitleaks settings for secrets-check (ADR 0005, design 2b): gitleaks' default rules, nothing allowed beyond them.
+# A false positive is marked inline on its line with the gitleaks allow marker and a reason (suppress-check).
+title = "herdr-voice"
+
+[extend]
+useDefault = true
