@@ -20,6 +20,11 @@ test: earful-test clerical-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
+# Format the Rust code of every module in place (rustfmt)
+[group('dev')]
+fmt:
+    node scripts/check/rust.ts fmt
+
 # Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
 [group('dev')]
 codeowners-gen:
@@ -38,7 +43,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "test spec-check adr-check docs-check module-check just-check"
+check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -53,6 +58,21 @@ check:
         fi
     done
     echo "check: all passed"
+
+# Check that the Rust code of every module is formatted (rustfmt); `just fmt` fixes it
+[group('check')]
+fmt-check:
+    node scripts/check/rust.ts fmt-check
+
+# Lint every module's Rust code with clippy; every warning is an error
+[group('check')]
+lint-check:
+    node scripts/check/rust.ts lint-check
+
+# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date
+[group('check')]
+lock-check:
+    node scripts/check/lock.ts
 
 # Validate every OpenSpec spec and change
 [group('check')]
