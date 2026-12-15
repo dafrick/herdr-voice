@@ -213,7 +213,7 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 
 ### 2j. CI workflows (PR 1c, 2026-12-16)
 - `ci.yml` on pull requests and pushes to `main`: `check` runs `nix develop -c just check`; `flake` runs `just
-  flake-check` (`nix flake check`) only when `dorny/paths-filter` (job `changes`) sees changes to `flake.nix`,
+  flake-build` (`nix flake check`) only when `dorny/paths-filter` (job `changes`) sees changes to `flake.nix`,
   `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, `justfile` or `ci.yml`; `required` has `if:
   always()`, needs every other job and fails unless `changes` and `check` succeeded and `flake` succeeded or was
   skipped because the filter matched nothing. Only

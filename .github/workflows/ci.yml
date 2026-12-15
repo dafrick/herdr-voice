@@ -80,7 +80,7 @@ jobs:
           # The check job saves the store; this one only restores it.
           save: false
       - name: Build the flake's packages and checks
-        run: nix develop -c just flake-check
+        run: nix develop -c just flake-build
 
   # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and `flake`
   # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception

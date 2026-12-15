@@ -143,6 +143,6 @@ actions-check:
     node scripts/check/actions.ts
 
 # Build every package and check of the flake (`nix flake check`); CI runs it when Nix or Earful files change
-[group('check')]
-flake-check:
+[group('dev')]
+flake-build:
     nix flake check --print-build-logs

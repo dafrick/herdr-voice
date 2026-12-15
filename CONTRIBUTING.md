@@ -164,11 +164,14 @@ running.
   `skip-tree` and `deny` lists have `reason = "…"`, and licence `exceptions` a `#` comment.
 - `actions-check`: zizmor with its pedantic persona over `.github/workflows/` and `dependabot.yml`, and
   `scripts/check/actions.ts`: every `run:` step is `nix develop -c just <recipe>` (the `required` job may also run
-  `exit 1`), no step sets `shell:`, every `uses:` is pinned to a full commit hash with the version as a comment
-  (`owner/action@<40 hex> # v1.2.3`), and top-level `permissions:` are read-only. Write workflows in plain
-  block-style YAML (no anchors or flow-style steps).
+  `exit 1`) and sets no `env:` or `working-directory:`; no step or default sets `shell:`; no workflow or job
+  `env:` sets a variable that changes what the shell, just or Nix runs (`BASH_ENV`, `PATH`, `JUST_*`, `LD_*`, ...);
+  every `uses:` is an action on the allowlist in `scripts/check/actions.ts`, pinned to a full commit hash with the
+  version as a comment (`owner/action@<40 hex> # v1.2.3`), and local actions, images and reusable workflows are
+  refused; top-level `permissions:` are read-only. Write workflows in plain block-style YAML (no anchors or
+  flow-style steps).
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
-- Not in `just check`: `flake-check` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
+- Not in `just check`: `flake-build` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
   `ci.yml` change.
 
 **Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
@@ -187,7 +190,7 @@ The workflows are in `.github/workflows/`. Every job checks out the repo, instal
 store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `actions-check`).
 
 - **CI** (`ci.yml`, every pull request and push to `main`): `check` runs `just check`; `flake` runs `just
-  flake-check` when `flake.nix`, `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, the `justfile`
+  flake-build` when `flake.nix`, `flake.lock`, `nix/`, `rust-toolchain.toml`, `modules/earful/`, the `justfile`
   or `ci.yml` changed; `required` fails unless `changes` and `check` succeeded and `flake` succeeded or was
   skipped by its filter. The `main` ruleset requires only `required`, so a new
   job just goes into its `needs:` list.
