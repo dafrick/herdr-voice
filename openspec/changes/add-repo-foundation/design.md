@@ -60,15 +60,23 @@ when verbose).
 
 `adr-check` reads the same top of each file and the rest of it for sections and links. Choices it makes:
 
-- A check named on an **Enforced by** line is valid when it is a `just` recipe (`just --summary`) or is planned:
-  it appears as a whole word in an unchecked task (`- [ ]`) of an open change's `tasks.md` in `openspec/changes/`
-  (not `archive/`). `review` is always allowed. A name that is neither fails, and so does a planned check whose
-  task is ticked before its recipe exists.
+- An **Enforced by** line names `review`, `test` or checks whose names end in `-check` (ADR 0004), each in
+  backticks except `review`. A check is valid when it is a `just` recipe (`just --summary`) or is planned: it
+  appears in backticks in an unchecked task (`- [ ]`) of an open change's `tasks.md` in `openspec/changes/` (not
+  `archive/`). Any other name fails, and so does a planned check whose task is ticked before its recipe exists.
+- The summary must be one sentence; an empty one fails. Dates must be real calendar dates.
+- A record saved with CRLF line endings gets one `adr.line-endings` problem and no others; `.gitattributes` keeps
+  LF in the repo.
 - Authors are `@handle` with GitHub's handle syntax; `[bot]` accounts and a short list of known agent names
   (`@claude`, `@copilot`, …) fail.
 - Overrides: the overridden record's scope must cover every glob of the overriding one and not the other way round,
   judged by path prefix (`**` covers everything, `modules/**` covers `modules/earful/**`).
 - A scope glob must match at least one file in the working tree (`.git`, `target`, `node_modules`, `.dev` skipped).
+
+Links, in `adr-check` and `docs-check` alike: inline links and reference definitions (`[ref]: target`) are
+checked; URLs are not. A local target must exist; a `#heading` anchor on a Markdown target (or on the same file)
+must match one of its headings by GitHub's rules (lower case, punctuation dropped, spaces to hyphens, `-1`, `-2`
+for repeats). A malformed `%`-escape is a broken link.
 
 ### 2d. CLI checker: clerical (ADR 0004)
 A standalone crate in `modules/clerical/`, outside the Earful workspace, with its own
@@ -111,7 +119,8 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   paths: the default owner above them, and the paths that need extra care below them, because GitHub uses the
   last matching line. `docs-check` runs the generator in memory and fails on any difference.
 - `module-check` reads a module's published paths from the backticked items under "Published interface" in its
-  `CONTRIBUTING.md`. It scans every file in a module except Markdown documents and `CODEOWNERS`.
+  `CONTRIBUTING.md`. It scans every file in a module except Markdown documents and `CODEOWNERS`, and fails on a
+  symbolic link in a module that points into another module outside its published paths.
 
 ### 2g. Journey runner (ADR 0018)
 - `scripts/journeys/` (shared, not a module): the Playwright config, the `journey` step helper, the `herdr` fixture

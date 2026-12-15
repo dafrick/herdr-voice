@@ -94,11 +94,13 @@ repo scripts), `spec-check`, `adr-check`, `docs-check` and `module-check`. A che
 `file:line: rule: message`.
 
 - `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
-  CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README and CONTRIBUTING; links in these files resolve;
-  `.github/CODEOWNERS` matches what `just codeowners-gen` writes.
-- `module-check`: no file in a module (other than its Markdown documents) points into another module's folder,
-  except the paths that module lists under "Published interface" in its CONTRIBUTING.md; the root `justfile`
-  imports every module's `justfile` (just cannot import by glob, so a new module adds its line there).
+  CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
+  links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
+  `just codeowners-gen` writes.
+- `module-check`: no file or symbolic link in a module (other than its Markdown documents) points into another
+  module's folder, except the paths that module lists under "Published interface" in its CONTRIBUTING.md; the
+  root `justfile` imports every module's `justfile` (just cannot import by glob, so a new module adds its line
+  there).
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
 
 A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe
@@ -115,8 +117,9 @@ added to the list in `check`.
   (ADR 0000, "What stays out of an ADR").
 - A narrower record overrides a broader one only by listing it under **Overrides** (ADR 0000).
 - A record must be Accepted or Rejected before its pull request can merge; `just adr-check` enforces the format,
-  and fails on any Proposed record. Its **Enforced by** line may name only checks that are
-  `just` recipes or are named in an open task of an OpenSpec change.
+  and fails on any Proposed record. Its **Enforced by** line names `review`, `test` or
+  `*-check` names, each a `just` recipe or named in backticks in an open task of an OpenSpec change.
+- Files use LF line endings (`.gitattributes`); the checks report CRLF files as such.
 
 ## Conventions
 
