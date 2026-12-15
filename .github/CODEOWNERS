@@ -36,3 +36,7 @@
 /flake.nix @dafrick
 /flake.lock @dafrick
 /SECURITY.md @dafrick
+/deny.toml @dafrick
+/.gitleaks.toml @dafrick
+/lefthook.yml @dafrick
+**/supply-chain/ @dafrick

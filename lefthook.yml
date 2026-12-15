@@ -1,0 +1,19 @@
+# The pre-commit hook (ADR 0002, design 2c): the fast checks, through the same `just` recipes CI runs.
+# Install it once per clone with `just hook-install`. CI and `just check` run every check.
+pre-commit:
+  parallel: true
+  commands:
+    fmt-check:
+      run: just fmt-check
+    secrets-check:
+      run: just secrets-check
+    adr-check:
+      run: just adr-check
+    docs-check:
+      run: just docs-check
+    module-check:
+      run: just module-check
+    just-check:
+      run: just just-check
+    spec-check:
+      run: just spec-check
