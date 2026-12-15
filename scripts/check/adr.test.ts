@@ -253,3 +253,46 @@ test("a planned name must match as a whole word", () => {
   writeTree(root, { "openspec/changes/add-x/tasks.md": "- [ ] 1.2 Add `lint-check-all`\n" });
   assert.deepEqual(checkAdrs(root, recipes).map((p) => p.rule), ["adr.enforced-by"]);
 });
+
+test("an empty summary fails", () => {
+  const problems = checkAdrs(tree({ "0000-do-a-thing.md": adr({ summary: "" }) }), recipes);
+  assert.deepEqual(problems.map((p) => p.rule), ["adr.summary-sentence"]);
+  assert.match(problems[0].message, /empty/);
+});
+
+test("Enforced by names must be review, test or end in -check", () => {
+  const root = tree({ "0000-do-a-thing.md": adr({ enforced: "`layout`, review" }) });
+  writeTree(root, { "openspec/changes/add-x/tasks.md": "- [ ] 7.7 Call `layout` and layout.set\n" });
+  assert.deepEqual(checkAdrs(root, [...recipes, "layout"]).map((p) => p.rule), ["adr.enforced-by"]);
+  assert.deepEqual(rulesFor(adr({ enforced: "`test`, review" })), []);
+});
+
+test("a planned check must appear backticked in an unchecked task", () => {
+  const root = tree({ "0000-do-a-thing.md": adr({ enforced: "`lint-check`, review" }) });
+  writeTree(root, { "openspec/changes/add-x/tasks.md": "- [ ] 1.2 Add lint-check (clippy)\n" });
+  assert.deepEqual(checkAdrs(root, recipes).map((p) => p.rule), ["adr.enforced-by"]);
+});
+
+test("an impossible date fails", () => {
+  assert.deepEqual(rulesFor(adr({ date: "2026-02-31" })), ["4: adr.date"]);
+});
+
+test("a malformed percent-escape in a link is reported with its line, not a crash", () => {
+  assert.deepEqual(rulesFor(adr({ body: "\n- [y](foo%zz.md)\n" })), ["36: adr.broken-link"]);
+});
+
+test("a link to a missing heading fails; a link to an existing heading passes", () => {
+  const root = tree({
+    "0000-a.md": adr({ number: "0000", title: "A", body: "\n- [b](0001-b.md#no-such-heading)\n- [ok](0001-b.md#options-considered)\n- [self](#decision)\n" }),
+    "0001-b.md": adr({ number: "0001", title: "B" }),
+  });
+  assert.deepEqual(checkAdrs(root, recipes).map((p) => `${p.file}:${p.line}: ${p.rule}`), [
+    "docs/adrs/0000-a.md:36: adr.broken-link",
+  ]);
+});
+
+test("a CRLF file gets one clear line-ending error", () => {
+  const problems = checkAdrs(tree({ "0000-do-a-thing.md": adr().replace(/\n/g, "\r\n") }), recipes);
+  assert.deepEqual(problems.map((p) => p.rule), ["adr.line-endings"]);
+  assert.match(problems[0].message, /CRLF/);
+});

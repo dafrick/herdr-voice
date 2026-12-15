@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { globMatches, listModules, markdownLinks, brokenLinks, walkFiles } from "./repo.ts";
+import { globMatches, headingSlug, listModules, markdownLinks, brokenLinks, walkFiles } from "./repo.ts";
 import { makeTree } from "./fixture.ts";
 
 test("globMatches handles **, * and literal paths", () => {
@@ -35,6 +35,23 @@ test("markdownLinks finds inline links with line numbers, outside code", () => {
 });
 
 test("brokenLinks reports relative links to missing files only", () => {
-  const root = makeTree({ "docs/a.md": "[ok](b.md) [web](https://x.y) [anchor](#top) [bad](missing.md)\n", "docs/b.md": "" });
-  assert.deepEqual(brokenLinks(root, "docs/a.md"), [{ target: "missing.md", line: 1 }]);
+  const root = makeTree({ "docs/a.md": "[ok](b.md) [web](https://x.y) [anchor](#top) [bad](missing.md)\n\n# Top\n", "docs/b.md": "" });
+  assert.deepEqual(brokenLinks(root, "docs/a.md"), [{ target: "missing.md", line: 1, reason: "does not resolve" }]);
+});
+
+test("markdownLinks also finds reference definitions", () => {
+  assert.deepEqual(markdownLinks("See [x][ref].\n\n[ref]: nope.md\n"), [{ target: "nope.md", line: 3 }]);
+});
+
+test("brokenLinks accepts ./ links and checks heading anchors with GitHub slugs", () => {
+  const root = makeTree({
+    "a.md": "[r](./b.md) [h](b.md#the-ok-heading-2) [c](b.md#code-and-text) [bad](b.md#nope) [self](#top-part)\n\n# Top part\n",
+    "b.md": "# The OK heading!\n\n## The OK heading\n\n## `code` and text\n\n```\n# not a heading\n```\n\n## The OK heading\n",
+  });
+  assert.deepEqual(brokenLinks(root, "a.md").map((l) => l.target), ["b.md#nope"]);
+});
+
+test("slugify headings like GitHub", () => {
+  assert.equal(headingSlug("Options considered"), "options-considered");
+  assert.equal(headingSlug("`just` & the 1a PR: done!"), "just--the-1a-pr-done");
 });

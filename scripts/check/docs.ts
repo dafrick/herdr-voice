@@ -3,7 +3,7 @@
 // `just codeowners-gen` writes (ADR 0003, repo-foundation spec "Repo and module documents").
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { brokenLinks, listModules, markdownLinks, report, repoRoot } from "../lib/repo.ts";
+import { brokenLinks, isLocalLink, listModules, markdownLinks, report, repoRelative, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
 import { codeownersPath, generateCodeowners } from "../codeowners.ts";
 
@@ -25,13 +25,21 @@ function checkFolder(root: string, dir: string, docs: string[]): Problem[] {
   }
   const agents = at("AGENTS.md");
   if (existsSync(join(root, agents))) {
-    const targets = markdownLinks(readFileSync(join(root, agents), "utf8")).map((l) => l.target.split("#")[0]);
-    const missing = ["README.md", "CONTRIBUTING.md"].filter((t) => !targets.includes(t));
+    // Link targets as repo paths, so `./README.md` and `README.md` are the same.
+    const targets = markdownLinks(readFileSync(join(root, agents), "utf8"))
+      .filter((l) => isLocalLink(l.target))
+      .map((l) => repoRelative(root, join(root, dir), l.target.split("#")[0]))
+      .filter((p): p is string => p !== null)
+      .map((p) => p.replace(/\/$/, ""));
+    const required = [at("README.md"), at("CONTRIBUTING.md"), "docs/adrs", "openspec"];
+    const missing = required.filter((r) => !targets.some((p) => p === r || p.startsWith(`${r}/`)));
     if (missing.length > 0) {
       problems.push({
         file: agents,
         rule: "docs.agents-pointers",
-        message: `AGENTS.md must link to ${missing.join(" and ")} in the same folder`,
+        message: `AGENTS.md must link to README.md, CONTRIBUTING.md, docs/adrs/ and openspec/; missing: ${missing
+          .map((m) => (m.startsWith("docs/adrs") || m === "openspec" ? `${m}/` : m.split("/").pop()))
+          .join(", ")}`,
       });
     }
   }
@@ -39,7 +47,7 @@ function checkFolder(root: string, dir: string, docs: string[]): Problem[] {
     const file = at(name);
     if (!existsSync(join(root, file))) continue;
     for (const link of brokenLinks(root, file)) {
-      problems.push({ file, line: link.line, rule: "docs.broken-link", message: `link to ${link.target} does not resolve` });
+      problems.push({ file, line: link.line, rule: "docs.broken-link", message: `link to ${link.target} ${link.reason}` });
     }
   }
   return problems;
@@ -51,6 +59,9 @@ function checkCodeowners(root: string): Problem[] {
     return [{ file: codeownersPath, rule: "docs.missing-file", message: `${codeownersPath} is missing` }];
   }
   const current = readFileSync(file, "utf8");
+  if (current.includes("\r")) {
+    return [{ file: codeownersPath, rule: "docs.line-endings", message: "uses CRLF line endings; save it with LF" }];
+  }
   let expected: string;
   try {
     expected = generateCodeowners(root, current);

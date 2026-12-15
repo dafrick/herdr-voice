@@ -3,9 +3,19 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-/** Writes `files` (path relative to the root → content) into a new temp folder and returns its path. */
+const roots: string[] = [];
+// Remove every fixture folder when the test process ends, whether the tests passed or not.
+process.on("exit", () => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+/**
+ * Writes `files` (path relative to the root → content) into a new temp folder and returns its path. The folder
+ * is removed when the test process exits.
+ */
 export function makeTree(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "herdr-voice-fixture-"));
+  roots.push(root);
   writeTree(root, files);
   return root;
 }

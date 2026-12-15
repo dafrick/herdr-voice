@@ -38,6 +38,7 @@ function generatedSection(root: string): string[] {
 
 /** Returns `current` with the text between the markers replaced by the generated section. */
 export function generateCodeowners(root: string, current: string): string {
+  if (current.includes("\r")) throw new Error(`${codeownersPath} uses CRLF line endings; save it with LF`);
   const lines = current.split("\n");
   const begin = lines.indexOf(beginMarker);
   const end = lines.indexOf(endMarker);

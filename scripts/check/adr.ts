@@ -141,11 +141,21 @@ export function plannedTaskLines(root: string): string[] {
     .filter((l) => /^\s*- \[ \]/.test(l));
 }
 
-/** True when `name` appears as a whole word in one of `lines`. */
+/** True when `name` appears in backticks in one of `lines`. */
 function isPlanned(name: string, lines: string[]): boolean {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const word = new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`);
-  return lines.some((l) => word.test(l));
+  return lines.some((l) => l.includes(`\`${name}\``));
+}
+
+/** A check name: `test`, or noun-verb ending in `-check` (ADR 0004). */
+function isCheckName(name: string): boolean {
+  return name === "test" || /^[a-z0-9]+(?:-[a-z0-9]+)*-check$/.test(name);
+}
+
+/** True when `value` is a real calendar date written YYYY-MM-DD. */
+function isDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value);
 }
 
 function checkOne(adr: Adr, ctx: { files: string[]; recipes: Set<string>; planned: string[] }): Problem[] {
@@ -172,6 +182,9 @@ function checkOne(adr: Adr, ctx: { files: string[]; recipes: Set<string>; planne
     );
   }
 
+  if (names.includes("Summary") && adr.summary === "") {
+    add("adr.summary-sentence", "the summary is empty; it must be one sentence", adr.sections.find((s) => s.name === "Summary")?.line);
+  }
   if (adr.summary) {
     const sentences = sentenceCount(adr.summary);
     if (sentences !== 1) add("adr.summary-sentence", `the summary must be one sentence, not ${sentences}`, adr.summaryLine);
@@ -194,8 +207,8 @@ function checkOne(adr: Adr, ctx: { files: string[]; recipes: Set<string>; planne
   }
 
   const date = fact("Date");
-  if (date && !(/^\d{4}-\d{2}-\d{2}$/.test(date.value) && !Number.isNaN(Date.parse(date.value)))) {
-    add("adr.date", `date "${date.value}" must be YYYY-MM-DD`, date.line);
+  if (date && !isDate(date.value)) {
+    add("adr.date", `date "${date.value}" must be a real date, YYYY-MM-DD`, date.line);
   }
 
   const authors = fact("Authors");
@@ -236,10 +249,12 @@ function checkOne(adr: Adr, ctx: { files: string[]; recipes: Set<string>; planne
       if (item === "review") continue;
       const recipe = item.match(/^`([^`]+)`$/)?.[1];
       if (!recipe) add("adr.enforced-by", `"${item}" must be a backticked check name or review`, enforced.line);
-      else if (!ctx.recipes.has(recipe) && !isPlanned(recipe, ctx.planned)) {
+      else if (!isCheckName(recipe)) {
+        add("adr.enforced-by", `\`${recipe}\` is not a check: use review, test or a name ending in -check`, enforced.line);
+      } else if (!ctx.recipes.has(recipe) && !isPlanned(recipe, ctx.planned)) {
         add(
           "adr.enforced-by",
-          `check \`${recipe}\` is neither a just recipe nor named in an open task of an OpenSpec change`,
+          `check \`${recipe}\` is neither a just recipe nor named in backticks in an open task of an OpenSpec change`,
           enforced.line,
         );
       }
@@ -316,17 +331,24 @@ function checkRelations(adrs: Adr[]): Problem[] {
  * recipes), or a check that an unchecked task of an open OpenSpec change names, so it is planned.
  */
 export function checkAdrs(root: string, recipes: string[]): Problem[] {
-  const adrs = loadAdrs(root);
+  const all = loadAdrs(root);
+  const crlf = all.filter((a) => a.text.includes("\r"));
+  const adrs = all.filter((a) => !a.text.includes("\r"));
   const ctx = { files: walkFiles(root), recipes: new Set(recipes), planned: plannedTaskLines(root) };
   const links = adrs.flatMap((adr) =>
     brokenLinks(root, `${adrDir}/${adr.file}`).map((l) => ({
       file: `${adrDir}/${adr.file}`,
       line: l.line,
       rule: "adr.broken-link",
-      message: `link to ${l.target} does not resolve`,
+      message: `link to ${l.target} ${l.reason}`,
     })),
   );
-  return [...adrs.flatMap((adr) => checkOne(adr, ctx)), ...checkRelations(adrs), ...links].sort(
+  const lineEndings = crlf.map((adr) => ({
+    file: `${adrDir}/${adr.file}`,
+    rule: "adr.line-endings",
+    message: "uses CRLF line endings; save it with LF (see .gitattributes)",
+  }));
+  return [...lineEndings, ...adrs.flatMap((adr) => checkOne(adr, ctx)), ...checkRelations(adrs), ...links].sort(
     (a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0),
   );
 }

@@ -33,8 +33,9 @@ adr-new title:
 # List ADRs (number, status, title); give a path to list only those that cover it; --verbose, --json
 [group('adr')]
 [no-cd]
+[positional-arguments]
 adr-list *args:
-    @node {{quote(justfile_directory() / "scripts/adr.ts")}} list {{args}}
+    @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkModules, publishedPaths } from "./module.ts";
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { makeTree, writeTree } from "../lib/fixture.ts";
 
 const earfulContributing = "# Contributing\n\n## Published interface\n\n- `schema/`\n- `clients/ts/`\n\n## Other\n\n- `src/`\n";
@@ -62,4 +64,16 @@ test("fails when a module's justfile is not imported by the root justfile", () =
   const root = goodTree();
   writeTree(root, { justfile: "import 'modules/earful/justfile'\n" });
   assert.deepEqual(found(root), ["justfile:: module.justfile-import"]);
+});
+
+test("fails on a symlink that points into another module", () => {
+  const root = goodTree();
+  symlinkSync("../earful/crates", join(root, "modules/mod/link"));
+  assert.deepEqual(found(root), ["modules/mod/link:: module.reach-in"]);
+});
+
+test("a symlink to a published path passes", () => {
+  const root = goodTree();
+  symlinkSync("../earful/schema", join(root, "modules/mod/schema"));
+  assert.deepEqual(checkModules(root), []);
 });

@@ -2,9 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkDocs } from "./docs.ts";
 import { generateCodeowners, beginMarker, endMarker } from "../codeowners.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { makeTree, writeTree } from "../lib/fixture.ts";
 
-const agents = "- [README.md](README.md)\n- [CONTRIBUTING.md](CONTRIBUTING.md)\n";
+const pointers = "- [README.md](README.md)\n- [CONTRIBUTING.md](CONTRIBUTING.md)\n";
+const agents = `${pointers}- [ADRs](docs/adrs/)\n- [OpenSpec](openspec/)\n`;
+const moduleAgents = `${pointers}- [ADRs](../../docs/adrs/)\n- [OpenSpec](../../openspec/)\n`;
 
 /** A tree that passes: root and one module with all their documents and an up-to-date CODEOWNERS. */
 function goodTree(): string {
@@ -15,7 +19,9 @@ function goodTree(): string {
     "CLAUDE.md": "@AGENTS.md\n",
     "modules/example/README.md": "# Example\n\nBack to [the root](../../README.md).\n",
     "modules/example/CONTRIBUTING.md": "# Contributing\n",
-    "modules/example/AGENTS.md": agents,
+    "modules/example/AGENTS.md": moduleAgents,
+    "docs/adrs/0000-x.md": "",
+    "openspec/config.yaml": "",
     "modules/example/CLAUDE.md": "@AGENTS.md\n",
     "modules/example/CODEOWNERS": "* @owner\n",
   });
@@ -61,6 +67,28 @@ test("fails when AGENTS.md does not point to README and CONTRIBUTING", () => {
   const root = goodTree();
   writeTree(root, { "AGENTS.md": "- [README.md](README.md)\n" });
   assert.deepEqual(rules(root), ["AGENTS.md: docs.agents-pointers"]);
+});
+
+test("fails when a module AGENTS.md does not point to the ADRs and OpenSpec", () => {
+  const root = goodTree();
+  writeTree(root, { "modules/example/AGENTS.md": pointers });
+  const problems = checkDocs(root);
+  assert.deepEqual(problems.map((p) => `${p.file}: ${p.rule}`), ["modules/example/AGENTS.md: docs.agents-pointers"]);
+  assert.match(problems[0].message, /docs\/adrs\/ and openspec\//);
+});
+
+test("AGENTS.md pointers may be written as ./ links", () => {
+  const root = goodTree();
+  writeTree(root, { "AGENTS.md": "- [r](./README.md)\n- [c](./CONTRIBUTING.md)\n- [a](./docs/adrs)\n- [o](openspec/config.yaml)\n" });
+  assert.deepEqual(checkDocs(root), []);
+});
+
+test("a CRLF .github/CODEOWNERS gets one clear line-ending error", () => {
+  const root = goodTree();
+  const text = readFileSync(join(root, ".github/CODEOWNERS"), "utf8");
+  writeTree(root, { ".github/CODEOWNERS": text.replace(/\n/g, "\r\n") });
+  const problems = checkDocs(root);
+  assert.deepEqual(problems.map((p) => p.rule), ["docs.line-endings"]);
 });
 
 test("fails on a stale .github/CODEOWNERS and says to run the generator", () => {

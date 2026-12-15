@@ -29,3 +29,8 @@ test("fails without the marker lines", () => {
   const root = makeTree({ "modules/a/CODEOWNERS": "* @owner\n" });
   assert.throws(() => generateCodeowners(root, "* @owner\n"), /marker/);
 });
+
+test("names CRLF line endings instead of missing markers", () => {
+  const root = makeTree({ "modules/a/CODEOWNERS": "* @owner\n" });
+  assert.throws(() => generateCodeowners(root, current.replace(/\n/g, "\r\n")), /CRLF/);
+});
