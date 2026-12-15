@@ -1,0 +1,1878 @@
+{
+  "components": {
+    "errors": {
+      "busy": {
+        "code": 1003,
+        "data": {
+          "code": "busy"
+        },
+        "message": "Another dictation is active"
+      },
+      "clipboard_unavailable": {
+        "code": 1009,
+        "data": {
+          "code": "clipboard_unavailable"
+        },
+        "message": "The clipboard is not available"
+      },
+      "error_model": {
+        "code": 1007,
+        "data": {
+          "code": "error_model"
+        },
+        "message": "A model is needed"
+      },
+      "invalid_config": {
+        "code": 1011,
+        "data": {
+          "code": "invalid_config"
+        },
+        "message": "A setting is not valid"
+      },
+      "model_not_found": {
+        "code": 1010,
+        "data": {
+          "code": "model_not_found"
+        },
+        "message": "No model has this id"
+      },
+      "no_result": {
+        "code": 1008,
+        "data": {
+          "code": "no_result"
+        },
+        "message": "There is no kept result"
+      },
+      "protocol_too_new": {
+        "code": 1002,
+        "data": {
+          "code": "protocol_too_new"
+        },
+        "message": "The client is for an older protocol than this service speaks"
+      },
+      "protocol_too_old": {
+        "code": 1001,
+        "data": {
+          "code": "protocol_too_old"
+        },
+        "message": "The client needs a newer protocol than this service speaks"
+      },
+      "session_not_found": {
+        "code": 1004,
+        "data": {
+          "code": "session_not_found"
+        },
+        "message": "No active session has this id"
+      },
+      "sink_unavailable": {
+        "code": 1006,
+        "data": {
+          "code": "sink_unavailable"
+        },
+        "message": "This sink is not available"
+      },
+      "target_not_found": {
+        "code": 1005,
+        "data": {
+          "code": "target_not_found"
+        },
+        "message": "The target terminal does not exist"
+      }
+    },
+    "schemas": {
+      "Backend": {
+        "description": "The Whisper backend the service runs on.",
+        "oneOf": [
+          {
+            "const": "cpu",
+            "description": "Inference on the CPU.",
+            "type": "string"
+          },
+          {
+            "const": "vulkan",
+            "description": "Inference on the GPU through Vulkan.",
+            "type": "string"
+          }
+        ],
+        "title": "Backend"
+      },
+      "ClientInfo": {
+        "description": "The client that connects.",
+        "properties": {
+          "name": {
+            "description": "The client's name, shown to people as a session's owner (for example `herdr-voice`).",
+            "type": "string"
+          },
+          "version": {
+            "description": "The client's own version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "ClientInfo",
+        "type": "object"
+      },
+      "ClientsConfig": {
+        "description": "Which clients may connect.",
+        "properties": {
+          "allowed_origins": {
+            "description": "Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed_origins"
+        ],
+        "title": "ClientsConfig",
+        "type": "object"
+      },
+      "Config": {
+        "description": "The service's settings, stored in `config.toml`.",
+        "properties": {
+          "clients": {
+            "$ref": "#/components/schemas/ClientsConfig",
+            "description": "Which clients may connect."
+          },
+          "device": {
+            "description": "The input device name, or `system` for the system default.",
+            "type": "string"
+          },
+          "idle_exit_s": {
+            "description": "Seconds without an active session before the service exits.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "language": {
+            "description": "The spoken language as an ISO 639-1 code, or `auto` to detect it.",
+            "type": "string"
+          },
+          "limit_s": {
+            "description": "The recording limit in seconds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "The id of the Whisper model to use (from `models.list`).",
+            "type": "string"
+          },
+          "rules": {
+            "description": "Replacement rules.",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": "array"
+          },
+          "vocabulary": {
+            "description": "Terms to bias recognition toward; at most 100, 80 characters each.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "language",
+          "vocabulary",
+          "rules",
+          "limit_s",
+          "device",
+          "idle_exit_s",
+          "clients"
+        ],
+        "title": "Config",
+        "type": "object"
+      },
+      "ConfigPatch": {
+        "description": "The settings to change; fields left out keep their value.",
+        "properties": {
+          "clients": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientsConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "See `Config.clients`."
+          },
+          "device": {
+            "description": "See `Config.device`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idle_exit_s": {
+            "description": "See `Config.idle_exit_s`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "language": {
+            "description": "See `Config.language`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit_s": {
+            "description": "See `Config.limit_s`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "See `Config.model`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rules": {
+            "description": "See `Config.rules`.",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "vocabulary": {
+            "description": "See `Config.vocabulary`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "title": "ConfigPatch",
+        "type": "object"
+      },
+      "ConfigSetParams": {
+        "description": "Change settings. Refused with `busy` while a dictation is active.",
+        "properties": {
+          "patch": {
+            "$ref": "#/components/schemas/ConfigPatch",
+            "description": "The settings to change."
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "title": "ConfigSetParams",
+        "type": "object"
+      },
+      "CopyVariant": {
+        "description": "Which text of a result to copy.",
+        "oneOf": [
+          {
+            "const": "final",
+            "description": "The final text.",
+            "type": "string"
+          },
+          {
+            "const": "raw",
+            "description": "The transcript before replacement rules.",
+            "type": "string"
+          }
+        ],
+        "title": "CopyVariant"
+      },
+      "Delivery": {
+        "description": "How a delivery ended.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/OutcomeCode",
+            "description": "How it ended."
+          },
+          "notes": {
+            "description": "Notes, possibly none.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, for `fallback_copied` and `kept`."
+          }
+        },
+        "required": [
+          "code",
+          "notes"
+        ],
+        "title": "Delivery",
+        "type": "object"
+      },
+      "Device": {
+        "description": "An input device.",
+        "properties": {
+          "default": {
+            "description": "Whether it is the system's current default input.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The device name, as the config's `device` takes it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "default"
+        ],
+        "title": "Device",
+        "type": "object"
+      },
+      "DevicesListResult": {
+        "items": {
+          "$ref": "#/components/schemas/Device"
+        },
+        "title": "DevicesListResult",
+        "type": "array"
+      },
+      "DictationResult": {
+        "description": "The text of a finished dictation. Sent only to the client that started it or asks for it.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome",
+            "description": "How it ended."
+          },
+          "raw": {
+            "description": "The transcript before replacement rules.",
+            "type": "string"
+          },
+          "sink": {
+            "$ref": "#/components/schemas/Sink",
+            "description": "The sink it was meant for."
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The terminal, for sink `herdr-terminal`."
+          },
+          "text": {
+            "description": "The final text, as delivered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "raw",
+          "sink",
+          "outcome"
+        ],
+        "title": "DictationResult",
+        "type": "object"
+      },
+      "DictationStartParams": {
+        "description": "Start a dictation.",
+        "properties": {
+          "limit_s": {
+            "description": "Recording limit in seconds for this dictation; the config's limit when left out.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sink": {
+            "$ref": "#/components/schemas/Sink",
+            "description": "Where the text goes."
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The terminal, for sink `herdr-terminal`."
+          }
+        },
+        "required": [
+          "sink"
+        ],
+        "title": "DictationStartParams",
+        "type": "object"
+      },
+      "Empty": {
+        "description": "An empty object: the params or result of a call that needs none.",
+        "title": "Empty",
+        "type": "object"
+      },
+      "ErrorCode": {
+        "description": "Why a call failed.",
+        "oneOf": [
+          {
+            "const": "protocol_too_old",
+            "description": "The client needs a newer protocol than the service speaks.",
+            "type": "string"
+          },
+          {
+            "const": "protocol_too_new",
+            "description": "The client is for an older major version than the service speaks.",
+            "type": "string"
+          },
+          {
+            "const": "busy",
+            "description": "A dictation is active; names its owner and target.",
+            "type": "string"
+          },
+          {
+            "const": "session_not_found",
+            "description": "No active session has that id.",
+            "type": "string"
+          },
+          {
+            "const": "target_not_found",
+            "description": "The target terminal does not exist.",
+            "type": "string"
+          },
+          {
+            "const": "sink_unavailable",
+            "description": "This build or machine cannot deliver to that sink.",
+            "type": "string"
+          },
+          {
+            "const": "error_model",
+            "description": "No usable model is installed.",
+            "type": "string"
+          },
+          {
+            "const": "no_result",
+            "description": "There is no kept result (or none with that id).",
+            "type": "string"
+          },
+          {
+            "const": "clipboard_unavailable",
+            "description": "The desktop gives Earful no clipboard access.",
+            "type": "string"
+          },
+          {
+            "const": "model_not_found",
+            "description": "The catalogue has no model with that id.",
+            "type": "string"
+          },
+          {
+            "const": "invalid_config",
+            "description": "A config value is not valid; `detail` names it.",
+            "type": "string"
+          }
+        ],
+        "title": "ErrorCode"
+      },
+      "ErrorData": {
+        "description": "The `data` of every protocol error.",
+        "properties": {
+          "client_protocol": {
+            "description": "For `protocol_too_old` and `protocol_too_new`: the protocol the client asked for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "The error code as a string."
+          },
+          "detail": {
+            "description": "Human-readable detail, such as the invalid setting.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "description": "For `busy`: the client that owns the active dictation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "More detail, when there is any."
+          },
+          "service_protocol": {
+            "description": "For `protocol_too_old` and `protocol_too_new`: the protocol the service speaks.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_label": {
+            "description": "For `busy`: where the active dictation's text goes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ErrorData",
+        "type": "object"
+      },
+      "EventsSubscribeParams": {
+        "description": "Subscribe this connection to events.",
+        "properties": {
+          "topics": {
+            "description": "The topics to receive.",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "topics"
+        ],
+        "title": "EventsSubscribeParams",
+        "type": "object"
+      },
+      "HelloParams": {
+        "description": "The first call on every connection.",
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientInfo",
+            "description": "Who is connecting."
+          },
+          "protocol": {
+            "description": "The protocol version the client needs, `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`.",
+            "type": "string"
+          },
+          "token": {
+            "description": "The token from `connection.json` or `earful service connect --json`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "client",
+          "protocol"
+        ],
+        "title": "HelloParams",
+        "type": "object"
+      },
+      "HelloResult": {
+        "description": "What the service offers.",
+        "properties": {
+          "backend": {
+            "$ref": "#/components/schemas/Backend",
+            "description": "The Whisper backend in use."
+          },
+          "features": {
+            "description": "Optional features this service has (later minor versions add `pause`, `cleanup`, `history`, `stats`,\n`queue`). Empty in protocol 1.0.0.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "protocol": {
+            "description": "The protocol version the service speaks, `MAJOR.MINOR.PATCH`.",
+            "type": "string"
+          },
+          "service_version": {
+            "description": "Earful's own version.",
+            "type": "string"
+          },
+          "sinks": {
+            "description": "The sinks this build can deliver to.",
+            "items": {
+              "$ref": "#/components/schemas/Sink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service_version",
+          "protocol",
+          "features",
+          "sinks",
+          "backend"
+        ],
+        "title": "HelloResult",
+        "type": "object"
+      },
+      "Level": {
+        "description": "Input levels while recording, as `event.level` at 10 Hz.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          },
+          "levels": {
+            "description": "Eight levels between 0 and 1, oldest first.",
+            "items": {
+              "format": "float",
+              "type": "number"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "levels"
+        ],
+        "title": "Level",
+        "type": "object"
+      },
+      "ModelEntry": {
+        "description": "A Whisper model in the catalogue.",
+        "properties": {
+          "english_only": {
+            "description": "Whether the model only knows English.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The model id (for example `base` or `base.en`).",
+            "type": "string"
+          },
+          "installed": {
+            "description": "Whether it is installed and verified.",
+            "type": "boolean"
+          },
+          "selected": {
+            "description": "Whether the config selects it.",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "description": "The download size in bytes.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "size_bytes",
+          "english_only",
+          "installed",
+          "selected"
+        ],
+        "title": "ModelEntry",
+        "type": "object"
+      },
+      "ModelProgress": {
+        "description": "Progress of a model download, as `event.models`.",
+        "properties": {
+          "detail": {
+            "description": "Why it failed, for state `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The model id.",
+            "type": "string"
+          },
+          "received_bytes": {
+            "description": "Bytes received so far.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ModelProgressState",
+            "description": "Where the download is."
+          },
+          "total_bytes": {
+            "description": "The download size in bytes.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "received_bytes",
+          "total_bytes"
+        ],
+        "title": "ModelProgress",
+        "type": "object"
+      },
+      "ModelProgressState": {
+        "description": "Where a model download is.",
+        "oneOf": [
+          {
+            "const": "downloading",
+            "description": "Downloading.",
+            "type": "string"
+          },
+          {
+            "const": "verifying",
+            "description": "Checking the checksum.",
+            "type": "string"
+          },
+          {
+            "const": "installed",
+            "description": "Installed and selected.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "The download or check failed; the file was deleted.",
+            "type": "string"
+          }
+        ],
+        "title": "ModelProgressState"
+      },
+      "ModelRef": {
+        "description": "A model to install or remove.",
+        "properties": {
+          "id": {
+            "description": "The model id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ModelRef",
+        "type": "object"
+      },
+      "ModelsListResult": {
+        "items": {
+          "$ref": "#/components/schemas/ModelEntry"
+        },
+        "title": "ModelsListResult",
+        "type": "array"
+      },
+      "Need": {
+        "description": "Something the service needs before it can dictate.",
+        "oneOf": [
+          {
+            "const": "model",
+            "description": "No usable Whisper model is installed.",
+            "type": "string"
+          }
+        ],
+        "title": "Need"
+      },
+      "Note": {
+        "description": "A note on a dictation.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/NoteCode",
+            "description": "What happened."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "More detail, when there is any."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "Note",
+        "type": "object"
+      },
+      "NoteCode": {
+        "description": "Something worth knowing about a dictation that did not change its outcome.",
+        "oneOf": [
+          {
+            "const": "joined_lines",
+            "description": "Line breaks were replaced by spaces because the terminal had no bracketed paste.",
+            "type": "string"
+          },
+          {
+            "const": "mic_lost",
+            "description": "The microphone went away during recording; what was captured was delivered.",
+            "type": "string"
+          },
+          {
+            "const": "device_fallback",
+            "description": "The configured device was missing, so the default was used.",
+            "type": "string"
+          }
+        ],
+        "title": "NoteCode"
+      },
+      "Outcome": {
+        "description": "How the last dictation ended. Holds no text.",
+        "properties": {
+          "at": {
+            "description": "When it ended (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/OutcomeCode",
+            "description": "How it ended."
+          },
+          "detail": {
+            "description": "Human-readable detail, such as the device that failed to open. Never transcript text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Notes, possibly none.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, for `fallback_copied` and `kept` (always set) and other codes when known."
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "notes",
+          "at"
+        ],
+        "title": "Outcome",
+        "type": "object"
+      },
+      "OutcomeCode": {
+        "description": "How a dictation or delivery ended.",
+        "oneOf": [
+          {
+            "const": "inserted",
+            "description": "Inserted into the target terminal.",
+            "type": "string"
+          },
+          {
+            "const": "returned",
+            "description": "Handed to the client (sink `return`).",
+            "type": "string"
+          },
+          {
+            "const": "copied",
+            "description": "Put on the clipboard (sink `clipboard`).",
+            "type": "string"
+          },
+          {
+            "const": "fallback_copied",
+            "description": "Could not reach the target, so put on the clipboard; carries a `reason`.",
+            "type": "string"
+          },
+          {
+            "const": "kept",
+            "description": "Neither delivered nor copied, kept as the last result; carries a `reason`.",
+            "type": "string"
+          },
+          {
+            "const": "no_speech",
+            "description": "The recording held no speech; nothing delivered.",
+            "type": "string"
+          },
+          {
+            "const": "cancelled",
+            "description": "Cancelled; nothing delivered or kept.",
+            "type": "string"
+          },
+          {
+            "const": "error_no_mic",
+            "description": "No input device.",
+            "type": "string"
+          },
+          {
+            "const": "error_mic",
+            "description": "The input device failed to open or broke.",
+            "type": "string"
+          },
+          {
+            "const": "error_model",
+            "description": "No usable model, or inference failed.",
+            "type": "string"
+          },
+          {
+            "const": "error_internal",
+            "description": "Anything else, including a service that died during the dictation.",
+            "type": "string"
+          }
+        ],
+        "title": "OutcomeCode"
+      },
+      "Reason": {
+        "description": "More detail on an outcome, note or error.",
+        "oneOf": [
+          {
+            "const": "target_gone",
+            "description": "The target terminal went away.",
+            "type": "string"
+          },
+          {
+            "const": "insert_failed",
+            "description": "herdr-core refused the paste.",
+            "type": "string"
+          },
+          {
+            "const": "too_large",
+            "description": "The text was larger than 64 KiB.",
+            "type": "string"
+          },
+          {
+            "const": "clipboard_unavailable",
+            "description": "The desktop gives Earful no clipboard access.",
+            "type": "string"
+          }
+        ],
+        "title": "Reason"
+      },
+      "ResultCopyParams": {
+        "description": "Copy a kept result to the clipboard through the service.",
+        "properties": {
+          "id": {
+            "description": "The result's session id; the last result when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variant": {
+            "$ref": "#/components/schemas/CopyVariant",
+            "default": "final",
+            "description": "Which text; `final` when left out."
+          }
+        },
+        "title": "ResultCopyParams",
+        "type": "object"
+      },
+      "ResultDeliverParams": {
+        "description": "Deliver a kept result again.",
+        "properties": {
+          "id": {
+            "description": "The result's session id; the last result when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sink": {
+            "$ref": "#/components/schemas/Sink",
+            "description": "Where it goes."
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The terminal, for sink `herdr-terminal`."
+          }
+        },
+        "required": [
+          "sink"
+        ],
+        "title": "ResultDeliverParams",
+        "type": "object"
+      },
+      "ResultLastResult": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/DictationResult"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "ResultLastResult"
+      },
+      "Rule": {
+        "description": "A replacement rule, applied once after recognition to whole words, ignoring case.",
+        "properties": {
+          "from": {
+            "description": "The words to find.",
+            "type": "string"
+          },
+          "to": {
+            "description": "What to put instead.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "ServiceStopParams": {
+        "description": "Stop the service.",
+        "properties": {
+          "now": {
+            "default": false,
+            "description": "Cancel active sessions and stop at once; otherwise stop once they finish.",
+            "type": "boolean"
+          }
+        },
+        "title": "ServiceStopParams",
+        "type": "object"
+      },
+      "Session": {
+        "description": "One dictation. Holds no text.",
+        "properties": {
+          "device": {
+            "description": "The input device in use.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          },
+          "limit_ms": {
+            "description": "The recording limit in milliseconds; clients warn in the last 30 seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "owner": {
+            "description": "The client name from `hello` that started it, or `cli`.",
+            "type": "string"
+          },
+          "recorded_ms": {
+            "description": "Milliseconds recorded so far.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "description": "When it started (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SessionState",
+            "description": "Where the session is."
+          },
+          "target_label": {
+            "description": "A short label for where the text goes (a terminal, `clipboard`, or the client).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "owner",
+          "started_at",
+          "recorded_ms",
+          "limit_ms",
+          "target_label",
+          "device"
+        ],
+        "title": "Session",
+        "type": "object"
+      },
+      "SessionRef": {
+        "description": "The id of a dictation.",
+        "properties": {
+          "id": {
+            "description": "The session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SessionRef",
+        "type": "object"
+      },
+      "SessionState": {
+        "description": "Where a session is in its life.",
+        "oneOf": [
+          {
+            "const": "starting",
+            "description": "Waiting for the first audio frames. Clients tell people to speak only after this.",
+            "type": "string"
+          },
+          {
+            "const": "recording",
+            "description": "Audio is being recorded.",
+            "type": "string"
+          },
+          {
+            "const": "transcribing",
+            "description": "The recording is being transcribed.",
+            "type": "string"
+          },
+          {
+            "const": "delivering",
+            "description": "The text is being delivered to the sink.",
+            "type": "string"
+          }
+        ],
+        "title": "SessionState"
+      },
+      "Sink": {
+        "description": "Where the text of a dictation goes.",
+        "oneOf": [
+          {
+            "const": "return",
+            "description": "The client gets the text in `event.result` and `result.last` and inserts it itself.",
+            "type": "string"
+          },
+          {
+            "const": "clipboard",
+            "description": "The system clipboard.",
+            "type": "string"
+          },
+          {
+            "const": "herdr-terminal",
+            "description": "A herdr terminal, pasted without pressing Enter. Needs a `target`.",
+            "type": "string"
+          }
+        ],
+        "title": "Sink"
+      },
+      "State": {
+        "description": "The service's state, from `dictation.status` and `event.state`. Holds no text.",
+        "properties": {
+          "last_outcome": {
+            "description": "How the last dictation ended, or null before the first.",
+            "properties": {
+              "at": {
+                "description": "When it ended (RFC 3339).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "code": {
+                "$ref": "#/components/schemas/OutcomeCode",
+                "description": "How it ended."
+              },
+              "detail": {
+                "description": "Human-readable detail, such as the device that failed to open. Never transcript text.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "description": "The session id.",
+                "type": "string"
+              },
+              "notes": {
+                "description": "Notes, possibly none.",
+                "items": {
+                  "$ref": "#/components/schemas/Note"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Reason"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Why, for `fallback_copied` and `kept` (always set) and other codes when known."
+              }
+            },
+            "required": [
+              "id",
+              "code",
+              "notes",
+              "at"
+            ],
+            "type": "object"
+          },
+          "needs": {
+            "description": "What is missing before a dictation can start; left out when nothing is.",
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            },
+            "type": "array"
+          },
+          "sessions": {
+            "description": "Active sessions; empty when idle.",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "last_outcome"
+        ],
+        "title": "State",
+        "type": "object"
+      },
+      "Target": {
+        "description": "The terminal a `herdr-terminal` delivery goes to, fixed when the dictation starts.",
+        "properties": {
+          "machine": {
+            "description": "The machine the terminal runs on, when it is not the local one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal": {
+            "description": "The herdr terminal id (for example `t7`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
+      "Topic": {
+        "description": "A kind of event.",
+        "oneOf": [
+          {
+            "const": "state",
+            "description": "`event.state`.",
+            "type": "string"
+          },
+          {
+            "const": "level",
+            "description": "`event.level`.",
+            "type": "string"
+          },
+          {
+            "const": "result",
+            "description": "`event.result`.",
+            "type": "string"
+          },
+          {
+            "const": "models",
+            "description": "`event.models`.",
+            "type": "string"
+          }
+        ],
+        "title": "Topic"
+      }
+    }
+  },
+  "info": {
+    "description": "JSON-RPC 2.0 over a WebSocket on 127.0.0.1, one message per text frame, at most 1 MiB. The first call must be `hello` with the token. Protocol errors carry an `ErrorData` as `data`. Events (`x-events`) are notifications sent to connections that subscribed with `events.subscribe`. Clients must ignore fields, enum values and events they do not know. Generated from earful-proto; do not edit.",
+    "license": {
+      "name": "Apache-2.0"
+    },
+    "title": "Earful protocol",
+    "version": "1.0.0"
+  },
+  "methods": [
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/protocol_too_old"
+        },
+        {
+          "$ref": "#/components/errors/protocol_too_new"
+        }
+      ],
+      "name": "hello",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Who is connecting.",
+          "name": "client",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ClientInfo"
+          }
+        },
+        {
+          "description": "The protocol version the client needs, `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`.",
+          "name": "protocol",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "The token from `connection.json` or `earful service connect --json`.",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "HelloResult",
+        "schema": {
+          "$ref": "#/components/schemas/HelloResult"
+        }
+      },
+      "summary": "The first call on every connection: check the token and agree on the protocol.",
+      "x-params": {
+        "$ref": "#/components/schemas/HelloParams"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/busy"
+        },
+        {
+          "$ref": "#/components/errors/target_not_found"
+        },
+        {
+          "$ref": "#/components/errors/sink_unavailable"
+        },
+        {
+          "$ref": "#/components/errors/error_model"
+        }
+      ],
+      "name": "dictation.start",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Recording limit in seconds for this dictation; the config's limit when left out.",
+          "name": "limit_s",
+          "required": false,
+          "schema": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Where the text goes.",
+          "name": "sink",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Sink"
+          }
+        },
+        {
+          "description": "The terminal, for sink `herdr-terminal`.",
+          "name": "target",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "SessionRef",
+        "schema": {
+          "$ref": "#/components/schemas/SessionRef"
+        }
+      },
+      "summary": "Start recording a dictation that goes to `sink`.",
+      "x-params": {
+        "$ref": "#/components/schemas/DictationStartParams"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/session_not_found"
+        }
+      ],
+      "name": "dictation.finish",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The session id.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Stop recording, transcribe and deliver.",
+      "x-params": {
+        "$ref": "#/components/schemas/SessionRef"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/session_not_found"
+        }
+      ],
+      "name": "dictation.cancel",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The session id.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Discard a dictation; nothing is delivered and no result is kept.",
+      "x-params": {
+        "$ref": "#/components/schemas/SessionRef"
+      }
+    },
+    {
+      "name": "devices.list",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "DevicesListResult",
+        "schema": {
+          "$ref": "#/components/schemas/DevicesListResult"
+        }
+      },
+      "summary": "List the input devices.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "name": "dictation.status",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "State",
+        "schema": {
+          "$ref": "#/components/schemas/State"
+        }
+      },
+      "summary": "The current state, the same shape as `event.state`.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "name": "events.subscribe",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The topics to receive.",
+          "name": "topics",
+          "required": true,
+          "schema": {
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Receive the events of the given topics on this connection.",
+      "x-params": {
+        "$ref": "#/components/schemas/EventsSubscribeParams"
+      }
+    },
+    {
+      "name": "result.last",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "ResultLastResult",
+        "schema": {
+          "$ref": "#/components/schemas/ResultLastResult"
+        }
+      },
+      "summary": "The last result with its text, or null.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/no_result"
+        },
+        {
+          "$ref": "#/components/errors/target_not_found"
+        },
+        {
+          "$ref": "#/components/errors/sink_unavailable"
+        }
+      ],
+      "name": "result.deliver",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The result's session id; the last result when left out.",
+          "name": "id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Where it goes.",
+          "name": "sink",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Sink"
+          }
+        },
+        {
+          "description": "The terminal, for sink `herdr-terminal`.",
+          "name": "target",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "name": "Delivery",
+        "schema": {
+          "$ref": "#/components/schemas/Delivery"
+        }
+      },
+      "summary": "Deliver a kept result again, to its first target or another.",
+      "x-params": {
+        "$ref": "#/components/schemas/ResultDeliverParams"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/no_result"
+        },
+        {
+          "$ref": "#/components/errors/clipboard_unavailable"
+        }
+      ],
+      "name": "result.copy",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The result's session id; the last result when left out.",
+          "name": "id",
+          "required": false,
+          "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Which text; `final` when left out.",
+          "name": "variant",
+          "required": false,
+          "schema": {
+            "$ref": "#/components/schemas/CopyVariant",
+            "default": "final"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Copy a kept result to the clipboard through the service.",
+      "x-params": {
+        "$ref": "#/components/schemas/ResultCopyParams"
+      }
+    },
+    {
+      "name": "result.clear",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Delete the kept result.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "name": "service.stop",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "Cancel active sessions and stop at once; otherwise stop once they finish.",
+          "name": "now",
+          "required": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Stop the service once active sessions finish, or at once with `now`.",
+      "x-params": {
+        "$ref": "#/components/schemas/ServiceStopParams"
+      }
+    },
+    {
+      "name": "config.get",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "Config",
+        "schema": {
+          "$ref": "#/components/schemas/Config"
+        }
+      },
+      "summary": "The current settings.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/busy"
+        },
+        {
+          "$ref": "#/components/errors/invalid_config"
+        }
+      ],
+      "name": "config.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The settings to change.",
+          "name": "patch",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ConfigPatch"
+          }
+        }
+      ],
+      "result": {
+        "name": "Config",
+        "schema": {
+          "$ref": "#/components/schemas/Config"
+        }
+      },
+      "summary": "Change settings; refused while a dictation is active.",
+      "x-params": {
+        "$ref": "#/components/schemas/ConfigSetParams"
+      }
+    },
+    {
+      "name": "models.list",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "ModelsListResult",
+        "schema": {
+          "$ref": "#/components/schemas/ModelsListResult"
+        }
+      },
+      "summary": "The model catalogue, with what is installed and selected.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/model_not_found"
+        }
+      ],
+      "name": "models.install",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The model id.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Download, verify and select a model; progress comes as `event.models`.",
+      "x-params": {
+        "$ref": "#/components/schemas/ModelRef"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/model_not_found"
+        },
+        {
+          "$ref": "#/components/errors/busy"
+        }
+      ],
+      "name": "models.remove",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The model id.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Delete an installed model.",
+      "x-params": {
+        "$ref": "#/components/schemas/ModelRef"
+      }
+    }
+  ],
+  "openrpc": "1.3.2",
+  "x-events": [
+    {
+      "name": "event.state",
+      "summary": "The state, within 250 ms of every change.",
+      "x-payload": {
+        "$ref": "#/components/schemas/State"
+      },
+      "x-topic": "state"
+    },
+    {
+      "name": "event.level",
+      "summary": "Input levels at 10 Hz while recording.",
+      "x-payload": {
+        "$ref": "#/components/schemas/Level"
+      },
+      "x-topic": "level"
+    },
+    {
+      "name": "event.result",
+      "summary": "A finished dictation with its text, only to the client that started it.",
+      "x-payload": {
+        "$ref": "#/components/schemas/DictationResult"
+      },
+      "x-topic": "result"
+    },
+    {
+      "name": "event.models",
+      "summary": "Model download progress.",
+      "x-payload": {
+        "$ref": "#/components/schemas/ModelProgress"
+      },
+      "x-topic": "models"
+    }
+  ]
+}

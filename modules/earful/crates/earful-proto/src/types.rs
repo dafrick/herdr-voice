@@ -1,0 +1,528 @@
+//! Every request, reply and event payload of protocol 1.0.0 (`docs/architecture.md` §4).
+//!
+//! Doc comments become the descriptions in the schema, so they are written for client authors. Field names are
+//! the wire names. Clients must ignore fields and enum values they do not know (ADR 0010).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// An empty object: the params or result of a call that needs none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Empty {}
+
+// ---------------------------------------------------------------------------------------------------------------
+// hello
+
+/// The client that connects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClientInfo {
+    /// The client's name, shown to people as a session's owner (for example `herdr-voice`).
+    pub name: String,
+    /// The client's own version.
+    pub version: String,
+}
+
+/// The first call on every connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HelloParams {
+    /// The token from `connection.json` or `earful service connect --json`.
+    pub token: String,
+    /// Who is connecting.
+    pub client: ClientInfo,
+    /// The protocol version the client needs, `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`.
+    pub protocol: String,
+}
+
+/// The Whisper backend the service runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    /// Inference on the CPU.
+    Cpu,
+    /// Inference on the GPU through Vulkan.
+    Vulkan,
+}
+
+/// What the service offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HelloResult {
+    /// Earful's own version.
+    pub service_version: String,
+    /// The protocol version the service speaks, `MAJOR.MINOR.PATCH`.
+    pub protocol: String,
+    /// Optional features this service has (later minor versions add `pause`, `cleanup`, `history`, `stats`,
+    /// `queue`). Empty in protocol 1.0.0.
+    pub features: Vec<String>,
+    /// The sinks this build can deliver to.
+    pub sinks: Vec<Sink>,
+    /// The Whisper backend in use.
+    pub backend: Backend,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// dictation.*
+
+/// Where the text of a dictation goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sink {
+    /// The client gets the text in `event.result` and `result.last` and inserts it itself.
+    Return,
+    /// The system clipboard.
+    Clipboard,
+    /// A herdr terminal, pasted without pressing Enter. Needs a `target`.
+    HerdrTerminal,
+}
+
+/// The terminal a `herdr-terminal` delivery goes to, fixed when the dictation starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Target {
+    /// The herdr terminal id (for example `t7`).
+    pub terminal: String,
+    /// The machine the terminal runs on, when it is not the local one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+/// Start a dictation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DictationStartParams {
+    /// Where the text goes.
+    pub sink: Sink,
+    /// The terminal, for sink `herdr-terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// Recording limit in seconds for this dictation; the config's limit when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_s: Option<u32>,
+}
+
+/// The id of a dictation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionRef {
+    /// The session id.
+    pub id: String,
+}
+
+/// The reply to `dictation.start`.
+pub type DictationStartResult = SessionRef;
+/// Stop recording, transcribe and deliver.
+pub type DictationFinishParams = SessionRef;
+/// Discard a dictation; nothing is delivered or kept.
+pub type DictationCancelParams = SessionRef;
+
+// ---------------------------------------------------------------------------------------------------------------
+// State
+
+/// Where a session is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    /// Waiting for the first audio frames. Clients tell people to speak only after this.
+    Starting,
+    /// Audio is being recorded.
+    Recording,
+    /// The recording is being transcribed.
+    Transcribing,
+    /// The text is being delivered to the sink.
+    Delivering,
+}
+
+/// One dictation. Holds no text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Session {
+    /// The session id.
+    pub id: String,
+    /// Where the session is.
+    pub state: SessionState,
+    /// The client name from `hello` that started it, or `cli`.
+    pub owner: String,
+    /// When it started (RFC 3339).
+    #[schemars(extend("format" = "date-time"))]
+    pub started_at: String,
+    /// Milliseconds recorded so far.
+    pub recorded_ms: u64,
+    /// The recording limit in milliseconds; clients warn in the last 30 seconds.
+    pub limit_ms: u64,
+    /// A short label for where the text goes (a terminal, `clipboard`, or the client).
+    pub target_label: String,
+    /// The input device in use.
+    pub device: String,
+}
+
+/// How a dictation or delivery ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeCode {
+    /// Inserted into the target terminal.
+    Inserted,
+    /// Handed to the client (sink `return`).
+    Returned,
+    /// Put on the clipboard (sink `clipboard`).
+    Copied,
+    /// Could not reach the target, so put on the clipboard; carries a `reason`.
+    FallbackCopied,
+    /// Neither delivered nor copied, kept as the last result; carries a `reason`.
+    Kept,
+    /// The recording held no speech; nothing delivered.
+    NoSpeech,
+    /// Cancelled; nothing delivered or kept.
+    Cancelled,
+    /// No input device.
+    ErrorNoMic,
+    /// The input device failed to open or broke.
+    ErrorMic,
+    /// No usable model, or inference failed.
+    ErrorModel,
+    /// Anything else, including a service that died during the dictation.
+    ErrorInternal,
+}
+
+/// More detail on an outcome, note or error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// The target terminal went away.
+    TargetGone,
+    /// herdr-core refused the paste.
+    InsertFailed,
+    /// The text was larger than 64 KiB.
+    TooLarge,
+    /// The desktop gives Earful no clipboard access.
+    ClipboardUnavailable,
+}
+
+/// Something worth knowing about a dictation that did not change its outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteCode {
+    /// Line breaks were replaced by spaces because the terminal had no bracketed paste.
+    JoinedLines,
+    /// The microphone went away during recording; what was captured was delivered.
+    MicLost,
+    /// The configured device was missing, so the default was used.
+    DeviceFallback,
+}
+
+/// A note on a dictation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Note {
+    /// What happened.
+    pub code: NoteCode,
+    /// More detail, when there is any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+}
+
+/// How the last dictation ended. Holds no text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Outcome {
+    /// The session id.
+    pub id: String,
+    /// How it ended.
+    pub code: OutcomeCode,
+    /// Why, for `fallback_copied` and `kept` (always set) and other codes when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    /// Human-readable detail, such as the device that failed to open. Never transcript text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Notes, possibly none.
+    pub notes: Vec<Note>,
+    /// When it ended (RFC 3339).
+    #[schemars(extend("format" = "date-time"))]
+    pub at: String,
+}
+
+/// Something the service needs before it can dictate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Need {
+    /// No usable Whisper model is installed.
+    Model,
+}
+
+/// The service's state, from `dictation.status` and `event.state`. Holds no text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct State {
+    /// Active sessions; empty when idle.
+    pub sessions: Vec<Session>,
+    /// How the last dictation ended, or null before the first.
+    #[schemars(required)]
+    pub last_outcome: Option<Outcome>,
+    /// What is missing before a dictation can start; left out when nothing is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// devices.list
+
+/// An input device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Device {
+    /// The device name, as the config's `device` takes it.
+    pub name: String,
+    /// Whether it is the system's current default input.
+    pub default: bool,
+}
+
+/// The input devices.
+pub type DevicesListResult = Vec<Device>;
+
+// ---------------------------------------------------------------------------------------------------------------
+// events.subscribe
+
+/// A kind of event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    /// `event.state`.
+    State,
+    /// `event.level`.
+    Level,
+    /// `event.result`.
+    Result,
+    /// `event.models`.
+    Models,
+}
+
+/// Subscribe this connection to events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EventsSubscribeParams {
+    /// The topics to receive.
+    pub topics: Vec<Topic>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// result.*
+
+/// The text of a finished dictation. Sent only to the client that started it or asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DictationResult {
+    /// The session id.
+    pub id: String,
+    /// The final text, as delivered.
+    pub text: String,
+    /// The transcript before replacement rules.
+    pub raw: String,
+    /// The sink it was meant for.
+    pub sink: Sink,
+    /// The terminal, for sink `herdr-terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// How it ended.
+    pub outcome: Outcome,
+}
+
+/// The last result, or null when there is none.
+pub type ResultLastResult = Option<DictationResult>;
+
+/// Deliver a kept result again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResultDeliverParams {
+    /// The result's session id; the last result when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Where it goes.
+    pub sink: Sink,
+    /// The terminal, for sink `herdr-terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+}
+
+/// How a delivery ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Delivery {
+    /// How it ended.
+    pub code: OutcomeCode,
+    /// Why, for `fallback_copied` and `kept`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    /// Notes, possibly none.
+    pub notes: Vec<Note>,
+}
+
+/// Which text of a result to copy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyVariant {
+    /// The final text.
+    #[default]
+    Final,
+    /// The transcript before replacement rules.
+    Raw,
+}
+
+/// Copy a kept result to the clipboard through the service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResultCopyParams {
+    /// The result's session id; the last result when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Which text; `final` when left out.
+    #[serde(default)]
+    pub variant: CopyVariant,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// service.stop
+
+/// Stop the service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ServiceStopParams {
+    /// Cancel active sessions and stop at once; otherwise stop once they finish.
+    #[serde(default)]
+    pub now: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// config.*
+
+/// A replacement rule, applied once after recognition to whole words, ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Rule {
+    /// The words to find.
+    pub from: String,
+    /// What to put instead.
+    pub to: String,
+}
+
+/// Which clients may connect.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClientsConfig {
+    /// Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default.
+    pub allowed_origins: Vec<String>,
+}
+
+/// The service's settings, stored in `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Config {
+    /// The id of the Whisper model to use (from `models.list`).
+    pub model: String,
+    /// The spoken language as an ISO 639-1 code, or `auto` to detect it.
+    pub language: String,
+    /// Terms to bias recognition toward; at most 100, 80 characters each.
+    pub vocabulary: Vec<String>,
+    /// Replacement rules.
+    pub rules: Vec<Rule>,
+    /// The recording limit in seconds.
+    pub limit_s: u32,
+    /// The input device name, or `system` for the system default.
+    pub device: String,
+    /// Seconds without an active session before the service exits.
+    pub idle_exit_s: u32,
+    /// Which clients may connect.
+    pub clients: ClientsConfig,
+}
+
+/// The settings to change; fields left out keep their value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigPatch {
+    /// See `Config.model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// See `Config.language`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// See `Config.vocabulary`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocabulary: Option<Vec<String>>,
+    /// See `Config.rules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<Rule>>,
+    /// See `Config.limit_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_s: Option<u32>,
+    /// See `Config.device`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// See `Config.idle_exit_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_exit_s: Option<u32>,
+    /// See `Config.clients`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clients: Option<ClientsConfig>,
+}
+
+/// Change settings. Refused with `busy` while a dictation is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigSetParams {
+    /// The settings to change.
+    pub patch: ConfigPatch,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// models.*
+
+/// A Whisper model in the catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelEntry {
+    /// The model id (for example `base` or `base.en`).
+    pub id: String,
+    /// The download size in bytes.
+    pub size_bytes: u64,
+    /// Whether the model only knows English.
+    pub english_only: bool,
+    /// Whether it is installed and verified.
+    pub installed: bool,
+    /// Whether the config selects it.
+    pub selected: bool,
+}
+
+/// The model catalogue.
+pub type ModelsListResult = Vec<ModelEntry>;
+
+/// A model to install or remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelRef {
+    /// The model id.
+    pub id: String,
+}
+
+/// Download, verify and select a model. Returns at once; progress comes as `event.models`.
+pub type ModelsInstallParams = ModelRef;
+/// Delete an installed model.
+pub type ModelsRemoveParams = ModelRef;
+
+/// Where a model download is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProgressState {
+    /// Downloading.
+    Downloading,
+    /// Checking the checksum.
+    Verifying,
+    /// Installed and selected.
+    Installed,
+    /// The download or check failed; the file was deleted.
+    Failed,
+}
+
+/// Progress of a model download, as `event.models`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelProgress {
+    /// The model id.
+    pub id: String,
+    /// Where the download is.
+    pub state: ModelProgressState,
+    /// Bytes received so far.
+    pub received_bytes: u64,
+    /// The download size in bytes.
+    pub total_bytes: u64,
+    /// Why it failed, for state `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// events
+
+/// Input levels while recording, as `event.level` at 10 Hz.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Level {
+    /// The session id.
+    pub id: String,
+    /// Eight levels between 0 and 1, oldest first.
+    pub levels: [f32; 8],
+}
