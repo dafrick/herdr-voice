@@ -48,7 +48,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check deps-check secrets-check suppress-check"
+check_steps := "fmt-check lint-check test lock-check spec-check adr-check docs-check module-check just-check deps-check vet-check secrets-check suppress-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -119,3 +119,8 @@ secrets-check:
 [group('check')]
 deps-check:
     node scripts/check/deps.ts
+
+# Check that every third-party crate has a cargo-vet audit or an exemption with notes (supply-chain/ in each module)
+[group('check')]
+vet-check:
+    node scripts/check/vet.ts
