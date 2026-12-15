@@ -4,8 +4,8 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 1. Protocol
 
-- [ ] 1.1 Define protocol 1.0.0 types in `earful-proto` (hello, dictation.*, events.*, result.*, config.*, models.*, service.stop, State, outcome codes); generate the schema; verify `just schema` is clean
-- [ ] 1.2 Generate the TS client from the schema and add a round-trip test against a fake server
+- [x] 1.1 Define protocol 1.0.0 types in `earful-proto` (hello, dictation.*, events.*, result.*, config.*, models.*, service.stop, State, outcome codes); generate the schema; verify `just schema-check` is clean
+- [x] 1.2 Generate the TS client from the schema and add a round-trip test against a fake server
 
 ## 2. Service shell
 

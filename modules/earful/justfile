@@ -37,17 +37,16 @@ client-check: earful-client-install
 compat-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd {{quote(source_directory())}}
-    tag=$(git tag --list 'earful-v*' --sort=-v:refname | grep -E '^earful-v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+    tag=$(git -C {{quote(source_directory())}} tag --list 'earful-v*' --sort=-v:refname | grep -E '^earful-v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
     if [ -z "$tag" ]; then
         echo "compat-check: skipped: no earful-vX.Y.Z release tag yet (a shallow clone needs \`git fetch --tags\`)"
         exit 0
     fi
     released=$(mktemp)
     trap 'rm -f "$released"' EXIT
-    if ! git show "$tag:modules/earful/schema/earful.openrpc.json" > "$released" 2>/dev/null; then
+    if ! git -C {{quote(source_directory())}} show "$tag:modules/earful/schema/earful.openrpc.json" > "$released" 2>/dev/null; then
         echo "compat-check: skipped: release $tag has no schema"
         exit 0
     fi
     echo "compat-check: comparing with $tag"
-    cargo run --locked --quiet -p earful-proto --bin earful-schema -- compat "$released" schema/earful.openrpc.json
+    cargo run --locked --quiet --manifest-path {{quote(source_directory() / "Cargo.toml")}} -p earful-proto --bin earful-schema -- compat "$released" {{quote(source_directory() / "schema/earful.openrpc.json")}}

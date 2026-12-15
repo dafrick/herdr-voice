@@ -258,10 +258,20 @@ after an agent review is posted as a comment. Secret scanning with push protecti
 reporting and Dependabot alerts are on; workflow tokens are read-only and cannot approve pull requests. Merged
 branches are deleted.
 
-### 4. Schema compatibility check
-`earful-proto` exports the schema as JSON. `compat-check` downloads the schema asset of the latest `earful-v*`
-release and fails when anything there is missing or changed in type in the new one. Before the first release it is
-skipped.
+### 4. Schema pipeline and compatibility check
+- `earful-proto` holds the types (serde + schemars 1) and a method and event table. Its `earful-schema` binary
+  writes `modules/earful/schema/earful.openrpc.json` (OpenRPC 1.3.2, definitions at `#/components/schemas`,
+  events under `x-events`, protocol version in `info.version`). `clients/ts/scripts/generate.ts` turns the schema
+  into `clients/ts/src/generated/` with json-schema-to-typescript (types) and a small generator of its own (method
+  and event maps, error numbers). `just schema-gen` runs both; `schema-check` and `client-check` regenerate in
+  memory and fail on any difference, naming `just schema-gen`.
+- `compat-check` reads the schema at the latest `earful-vX.Y.Z` tag (the same file the release attaches; pre-release
+  tags are ignored) and fails when the version bump is smaller than the change needs. It walks every method, event
+  and error from both schemas, following references: a removed method, field, enum value or error, a changed type
+  or constraint, a field that is no longer always sent, or a new required request field needs a major bump; an
+  addition a minor one; a description a patch. Variants other than enum values are matched by position, so the
+  check errs on the side of a bigger bump. Before the first release, or in a clone without tags, it is skipped with
+  a message saying so.
 
 ### 5. Release workflows
 - `earful-v*` tags: matrix `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (native ARM runner), each
@@ -275,8 +285,8 @@ skipped.
   `flake.nix`.
 
 ### 6. Placeholders
-`earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has only
-`Hello`; the mod's `main.js` renders nothing. This proves every pipeline end to end before features land.
+`earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has the
+protocol 1.0.0 types (`add-voice-dictation` tasks 1.1–1.2 landed with the schema pipeline); the mod's `main.js` renders nothing. This proves every pipeline end to end before features land.
 
 ## Risks / Trade-offs
 

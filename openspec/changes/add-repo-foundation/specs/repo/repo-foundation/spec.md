@@ -105,7 +105,7 @@ mismatch SHALL fail the checks and the regeneration command SHALL fix it.
 #### Scenario: Changed type, stale schema
 - **GIVEN** a contributor added a field to a protocol type without regenerating
 - **WHEN** checks run
-- **THEN** the schema drift step fails and tells them to run `just schema`
+- **THEN** the schema drift step fails and tells them to run `just schema-gen`
 
 ### Requirement: Protocol version matches the change
 The checks SHALL fail when the protocol version bump is smaller than the change to the last released schema needs:

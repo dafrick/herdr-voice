@@ -115,7 +115,9 @@ verb (`adr-new`, `schema-check`); `just check` runs every check and names the on
 repo root: inside a module folder it finds only that module's `justfile`.
 
 `just check` runs the steps in `check_steps` (top of the `justfile`), in this order: `fmt-check`, `lint-check`,
-`test` (each module's `cargo test` and `script-test`, the tests of the repo scripts), `lock-check`, `spec-check`,
+`test` (each module's tests and `script-test`, the tests of the repo scripts), `schema-check`, `client-check`,
+`compat-check` (Earful's protocol schema and TypeScript client; see
+[Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `lock-check`, `spec-check`,
 `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check` and
 `suppress-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints the
 tool's own report first. The Rust checks run on every module that has a `Cargo.toml` (each is its own Cargo

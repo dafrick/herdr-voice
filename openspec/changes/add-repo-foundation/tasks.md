@@ -16,8 +16,8 @@
 - [x] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported, `fmt-check` and `lint-check` (clippy `-D warnings`); verify a deliberate failure in each check is reported by name
   - Done in PR 1b: `fmt`, `fmt-check`, `lint-check`, `lock-check` (Cargo, pnpm, flake), `check_steps`; a deliberate format error and a clippy warning in `earful` each stopped `just check` with the step's name. The type check for `scripts/` (`tsc --noEmit`) waits for `@types/node` (design 2c).
 - [x] 2.2a `just-check`: every recipe has a doc comment and a noun-verb name; verify with an undocumented recipe
-- [ ] 2.3 Schema generation (`schemars` → OpenRPC) and TS client generation; `schema-check` and `client-check`; verify drift is caught
-- [ ] 2.4 `compat-check` against the last release's schema (skipped before the first); verify with a fixture schema
+- [x] 2.3 Schema generation (`schemars` → OpenRPC) and TS client generation; `schema-check` and `client-check`; verify drift is caught
+- [x] 2.4 `compat-check` against the last release's schema (skipped before the first); verify with a fixture schema
 - [x] 2.5 `deny.toml` (advisories, licence allow-list, sources) and `pnpm audit` in `deps-check`; verify with a fake GPL crate and a crate with a known advisory
   - Tests run offline: a fake GPL crate, a vendored fake crate with an advisory in a local RustSec database, a fake npm registry for `pnpm audit`.
 - [x] 2.6 `secrets-check` (gitleaks config and pre-commit hook); verify with a fake token
