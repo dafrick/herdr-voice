@@ -19,24 +19,30 @@ Pins and choices (PR 1b, 2026-12-16):
 - Rust 1.100.1 in `rust-toolchain.toml` (rustfmt, clippy, rust-src; profile minimal), read by rust-overlay's
   `fromRustupToolchainFile`, so rustup on the manual path uses the same file.
 - herdr-app 0.1.21 and herdr-core 0.1.23 in `nix/herdr.nix`, from releases.herdr.dev for x86_64-linux and
-  aarch64-linux, hashes from each release's `manifest.json` (unsigned). herdr-app is patched with autoPatchelfHook
-  and wrapped with `LD_LIBRARY_PATH` for what it dlopens (Vulkan, EGL, Wayland, X11, fonts); herdr-core is static.
+  aarch64-linux, hashes from each release's `manifest.json` (unsigned). herdr-app is patched with autoPatchelfHook,
+  with what it dlopens (Vulkan, EGL, Wayland, X11, fonts; each library's `lib` output) in its RUNPATH, and linked
+  into `bin/` without a wrapper, so no `LD_LIBRARY_PATH` reaches the programs it starts; herdr-core is static.
   We add the `hc` symlink the core tarball lacks. `nix flake check` builds both and the shell.
 - Systems: x86_64-linux and aarch64-linux are complete; aarch64-darwin evaluates a shell without ALSA, herdr and the
   journey tools.
-- The shell never sets `VK_ICD_FILENAMES`: it exports lavapipe's ICD as `EARFUL_JOURNEY_VK_ICD` for journey recipes,
-  so a real GPU stays in use otherwise. It sets `LD_LIBRARY_PATH` to alsa-lib and vulkan-loader, because binaries
-  cargo builds have no rpath to them; `UV_PYTHON_DOWNLOADS=never` with the shell's Python, because downloaded
-  Pythons do not run on NixOS; `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; and
-  `HERDR_VOICE_DEV_DIR` (`<root>/.dev`) for the XDG redirection of 2i.
+- The shell leaves `VK_ICD_FILENAMES` alone (except in the linux-hardware container, below): it exports lavapipe's
+  ICD as `EARFUL_JOURNEY_VK_ICD` for journey recipes, so a real GPU stays in use otherwise. It sets no
+  `LD_LIBRARY_PATH`: the linker wrapper writes a RUNPATH to alsa-lib and vulkan-loader into binaries cargo builds
+  here. It sets `UV_PYTHON_DOWNLOADS=never` with the shell's Python, because downloaded Pythons do not run on NixOS;
+  `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; and `HERDR_VOICE_DEV_DIR`
+  (`<root>/.dev`) for the XDG redirection of 2i.
 - `herdr-app check` writes to `$XDG_DATA_HOME/gpui-shell` and writes `gpui-kit.d.ts` and `jsconfig.json` into the
   checked folder. So `mod-check` runs it with the XDG folders of 2i under `$HERDR_VOICE_DEV_DIR` (e.g.
   `XDG_DATA_HOME=$HERDR_VOICE_DEV_DIR/share`) and with `DISPLAY` and `WAYLAND_DISPLAY` unset, and the root
   `.gitignore` ignores those two files in `modules/herdr-voice/mod/`.
-- Dev container base `mcr.microsoft.com/devcontainers/base:3.0.14-ubuntu24.04`, pinned by digest, with the
-  `ghcr.io/devcontainers/features/nix:1` feature.
-- Open for 3.1b: Earful records through ALSA, so inside the linux-hardware container ALSA needs PipeWire's ALSA plugin
-  and config to reach the passed-in socket (from the shell, set only by the recipe), or `--device=/dev/snd`.
+- Dev container base `mcr.microsoft.com/devcontainers/base:3.0.14-ubuntu24.04` and the
+  `ghcr.io/devcontainers/features/nix` feature (1.4.1), both pinned by digest, installing Nix 2.34.9 (ADR 0005).
+  The linux-hardware variant sets `EARFUL_VK_USE_NIX_MESA=1`, and the shell then sets `VK_ICD_FILENAMES` to Nix
+  Mesa's hardware drivers (not lavapipe), because the Ubuntu base has none; NVIDIA's proprietary driver is not
+  covered. Its PipeWire mount falls back to `/run/user/1000` when the host has no `XDG_RUNTIME_DIR`.
+- Open for 3.1b: Vulkan and the microphone in the linux-hardware container are untested. Earful records through
+  ALSA, so there ALSA needs PipeWire's ALSA plugin and config to reach the passed-in socket (from the shell, set
+  only by the recipe), or `--device=/dev/snd`.
 
 ### 2. `just` as the single entry point (ADR 0004)
 The root `justfile` imports each module's `justfile` (`modules/*/justfile`). just cannot import by glob, so the
