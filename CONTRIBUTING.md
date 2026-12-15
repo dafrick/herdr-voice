@@ -22,8 +22,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 ## Status
 
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
-crates, the module documents, the `justfile`, the ADR tool, `docs-check`, `module-check` and the Nix dev shell
-are in. CI and the other checks described below follow.
+crates, the module documents, the `justfile`, the ADR tool, the Nix dev shell, the pre-commit hook and the
+checks listed under [Commands](#commands) are in. CI and the other checks described there follow.
 
 ## Development environment
 
