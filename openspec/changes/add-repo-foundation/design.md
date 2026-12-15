@@ -3,11 +3,40 @@
 ## Decisions
 
 ### 1. Nix flake as the source of tools
-`flake.nix` pins nixpkgs and a Rust toolchain (via `rust-overlay` or fenix) and provides `devShells.default`
-(rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Node 24 (for the repo scripts, 2c),
-pnpm, just, cargo-deny, gitleaks, openspec, Playwright Test, ffmpeg, Weston, the pinned herdr-app) and
-`packages.earful`. CI runs nothing outside it (2i). direnv users get `use flake`. The manual path is
-written in `CONTRIBUTING.md` (rustup + distro packages) and checked occasionally, not in CI.
+`flake.nix` pins nixpkgs and a Rust toolchain (via `rust-overlay`) and provides `devShells.default`
+(rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Vulkan
+headers/loader/shaderc, Node 24 (also for the repo scripts, 2c), pnpm, just, cargo-deny, cargo-vet, gitleaks, zizmor, lefthook, openspec, ffmpeg,
+Weston, Xwayland, ImageMagick, uv, Mesa, the pinned herdr-app and herdr-core) and `packages.earful`. CI runs nothing
+outside it (2i). direnv users get `use flake`. The manual path is written in `CONTRIBUTING.md` (rustup + distro
+packages) and checked occasionally, not in CI.
+
+Pins and choices (PR 1b, 2026-12-16):
+- nixpkgs `nixos-26.11` (stable; Renovate's lockFileMaintenance moves it). Tool versions are nixpkgs': just 1.59.0,
+  cargo-deny 0.21.0, cargo-vet 0.10.4, gitleaks 8.30.1, zizmor 1.33.1, lefthook 2.2.3, openspec 2.0.0, Node
+  24.22.3, pnpm 12.9.0, Weston 16.0.0, Mesa 26.3.2. They trail the newest releases slightly (cargo-deny 0.22,
+  lefthook 2.3); we take nixpkgs' rather than overriding, so the binary cache covers them. openspec is in nixpkgs, so
+  no pnpm pin is needed. Playwright Test comes from the pnpm lock file, not the shell.
+- Rust 1.100.1 in `rust-toolchain.toml` (rustfmt, clippy, rust-src; profile minimal), read by rust-overlay's
+  `fromRustupToolchainFile`, so rustup on the manual path uses the same file.
+- herdr-app 0.1.21 and herdr-core 0.1.23 in `nix/herdr.nix`, from releases.herdr.dev for x86_64-linux and
+  aarch64-linux, hashes from each release's `manifest.json` (unsigned). herdr-app is patched with autoPatchelfHook
+  and wrapped with `LD_LIBRARY_PATH` for what it dlopens (Vulkan, EGL, Wayland, X11, fonts); herdr-core is static.
+  We add the `hc` symlink the core tarball lacks. `nix flake check` builds both and the shell.
+- Systems: x86_64-linux and aarch64-linux are complete; aarch64-darwin evaluates a shell without ALSA, herdr and the
+  journey tools.
+- The shell never sets `VK_ICD_FILENAMES`: it exports lavapipe's ICD as `EARFUL_JOURNEY_VK_ICD` for journey recipes,
+  so a real GPU stays in use otherwise. It sets `LD_LIBRARY_PATH` to alsa-lib and vulkan-loader, because binaries
+  cargo builds have no rpath to them; `UV_PYTHON_DOWNLOADS=never` with the shell's Python, because downloaded
+  Pythons do not run on NixOS; `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; and
+  `HERDR_VOICE_DEV_DIR` (`<root>/.dev`) for the XDG redirection of 2i.
+- `herdr-app check` writes to `$XDG_DATA_HOME/gpui-shell` and writes `gpui-kit.d.ts` and `jsconfig.json` into the
+  checked folder. So `mod-check` runs it with the XDG folders of 2i under `$HERDR_VOICE_DEV_DIR` (e.g.
+  `XDG_DATA_HOME=$HERDR_VOICE_DEV_DIR/share`) and with `DISPLAY` and `WAYLAND_DISPLAY` unset, and the root
+  `.gitignore` ignores those two files in `modules/herdr-voice/mod/`.
+- Dev container base `mcr.microsoft.com/devcontainers/base:3.0.14-ubuntu24.04`, pinned by digest, with the
+  `ghcr.io/devcontainers/features/nix:1` feature.
+- Open for 3.1b: Earful records through ALSA, so inside the linux-hardware container ALSA needs PipeWire's ALSA plugin
+  and config to reach the passed-in socket (from the shell, set only by the recipe), or `--device=/dev/snd`.
 
 ### 2. `just` as the single entry point (ADR 0004)
 The root `justfile` imports each module's `justfile` (`modules/*/justfile`). just cannot import by glob, so the
@@ -175,7 +204,9 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 (version in `modules/herdr-voice/HERDR_APP_VERSION`) and its sandbox script from the same tag; the check runs
 headless. If headless checking turns out to be
 impossible, fall back to type-checking `main.js` against the pinned `herdr.d.ts` / `gpui-kit.d.ts` with `tsc
---checkJs` and run `herdr-app check` locally before release. [TO VERIFY in task 3.2]
+--checkJs` and run `herdr-app check` locally before release. [TO VERIFY in task 3.2] Locally verified 2026-12-16: the
+flake's herdr-app 0.1.21 passes `env -u DISPLAY -u WAYLAND_DISPLAY herdr-app check <mod>` on a minimal mod and fails a
+broken one (exit 1); still to confirm on the CI runner.
 
 ### 3a. Repository settings (applied 2026-12-15)
 The `main` ruleset requires a pull request with one approving code owner review, linear history, squash or rebase

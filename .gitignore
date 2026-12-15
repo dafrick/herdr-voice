@@ -6,3 +6,6 @@ node_modules/
 /result
 /result-*
 /.direnv/
+# Written by `herdr-app check` into the checked mod folder (design 1)
+/modules/herdr-voice/mod/gpui-kit.d.ts
+/modules/herdr-voice/mod/jsconfig.json
