@@ -2,17 +2,17 @@
 
 ## 1. Layout and project files
 
-- [ ] 1.1 Create the layout from `docs/architecture.md` (`modules/earful/` workspace with three crates, clients/ts, schema; `modules/herdr-voice/mod/`; `modules/clerical/`; docs); verify `cargo build` succeeds
-- [ ] 1.2 Keep the Apache-2.0 LICENSE; add SECURITY.md, issue templates and a PR template with a security review item
-- [ ] 1.3 Add a `CODEOWNERS` in each module and `.github/CODEOWNERS` with the shared paths (`docs/adrs/`, `openspec/`, `.github/`, justfiles, lock files, security settings) and a generated module section; add `just codeowners-gen` (design 2f, ADR 0003)
-- [ ] 1.4 Add README.md, CONTRIBUTING.md (including the manual non-Nix setup), AGENTS.md and CLAUDE.md (`@AGENTS.md`) at the root, and in each module (ADR 0003), with the module context from design 2e
-- [ ] 1.5 Add `scripts/check/docs`: every module has its five files, CLAUDE.md is only the pointer, `.github/CODEOWNERS` matches the generator, links resolve; run it in `just check`; verify with a missing file and a stale CODEOWNERS
-- [ ] 1.6 Add `scripts/check/module`: no module reaches into another's folder except Earful's published schema and client paths (design 2f); verify with a deliberate import
+- [x] 1.1 Create the layout from `docs/architecture.md` (`modules/earful/` workspace with three crates, clients/ts, schema; `modules/herdr-voice/mod/`; `modules/clerical/`; docs); verify `cargo build` succeeds
+- [x] 1.2 Keep the Apache-2.0 LICENSE; add SECURITY.md, issue templates and a PR template with a security review item
+- [x] 1.3 Add a `CODEOWNERS` in each module and `.github/CODEOWNERS` with the shared paths (`docs/adrs/`, `openspec/`, `.github/`, justfiles, lock files, security settings) and a generated module section; add `just codeowners-gen` (design 2f, ADR 0003)
+- [x] 1.4 Add README.md, CONTRIBUTING.md (including the manual non-Nix setup), AGENTS.md and CLAUDE.md (`@AGENTS.md`) at the root, and in each module (ADR 0003), with the module context from design 2e
+- [x] 1.5 Add `scripts/check/docs`: every module has its five files, CLAUDE.md is only the pointer, `.github/CODEOWNERS` matches the generator, links resolve; run it in `just check`; verify with a missing file and a stale CODEOWNERS
+- [x] 1.6 Add `scripts/check/module`: no module reaches into another's folder except Earful's published schema and client paths (design 2f); verify with a deliberate import
 
 ## 2. Tooling
 
 - [ ] 2.1 `flake.nix` with the pinned toolchain, dev shell and `packages.earful`; verify `nix develop -c just check` in a fresh clone
-- [ ] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported; verify a deliberate failure in each check is reported by name
+- [ ] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported, `fmt-check` and `lint-check` (clippy `-D warnings`); verify a deliberate failure in each check is reported by name
 - [ ] 2.2a `just-check`: every recipe has a doc comment and a noun-verb name; verify with an undocumented recipe
 - [ ] 2.3 Schema generation (`schemars` → OpenRPC) and TS client generation; `schema-check` and `client-check`; verify drift is caught
 - [ ] 2.4 `compat-check` against the last release's schema (skipped before the first); verify with a fixture schema
@@ -50,8 +50,8 @@
 
 ## 5. Architecture decision records
 
-- [ ] 5.1 Add `docs/adrs/template.md` and ADRs 0000–0019 (already in the repo)
-- [ ] 5.2 `just adr-new "Title"`: copy the template to the next number, fill title, date and status Proposed, print the path
-- [ ] 5.3 `just adr-list [path] [--verbose] [--json]` per design 2a: number, status and title by default; verbose adds the other fact lines and the summary; with a path, only records whose scope covers it; verify on fixtures
-- [ ] 5.4 `just adr-check` in `just check` per ADR 0000 and the "ADR check cases" requirement: sections and fact lines in order, file name matches number, summary one sentence of at most 100 words, valid status and no Proposed, Supersedes and Superseded by match, Overrides point to broader records, Authors are GitHub handles, Enforced by names existing checks, scopes valid and matching, links resolve; verify each with a failing fixture
+- [x] 5.1 Add `docs/adrs/template.md` and ADRs 0000–0019 (already in the repo)
+- [x] 5.2 `just adr-new "Title"`: copy the template to the next number, fill title, date and status Proposed, print the path
+- [x] 5.3 `just adr-list [path] [--verbose] [--json]` per design 2a: number, status and title by default; verbose adds the other fact lines and the summary; with a path, only records whose scope covers it; verify on fixtures
+- [x] 5.4 `just adr-check` in `just check` per ADR 0000 and the "ADR check cases" requirement: sections and fact lines in order, file name matches number, summary one sentence of at most 100 words, valid status and no Proposed, Supersedes and Superseded by match, Overrides point to broader records, Authors are GitHub handles, Enforced by names existing checks, scopes valid and matching, links resolve; verify each with a failing fixture
 - [x] 5.5 Accept or reject ADRs 0000–0019 once review agrees

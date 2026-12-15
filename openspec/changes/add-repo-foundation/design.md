@@ -4,14 +4,16 @@
 
 ### 1. Nix flake as the source of tools
 `flake.nix` pins nixpkgs and a Rust toolchain (via `rust-overlay` or fenix) and provides `devShells.default`
-(rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Node 22,
+(rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Node 24 (for the repo scripts, 2c),
 pnpm, just, cargo-deny, gitleaks, openspec, Playwright Test, ffmpeg, Weston, the pinned herdr-app) and
 `packages.earful`. CI runs nothing outside it (2i). direnv users get `use flake`. The manual path is
 written in `CONTRIBUTING.md` (rustup + distro packages) and checked occasionally, not in CI.
 
 ### 2. `just` as the single entry point (ADR 0004)
-The root `justfile` imports each module's `justfile` (`modules/*/justfile`). The default recipe and `help` run
-`just --list --unsorted`. Every recipe has a doc comment and a `[group(...)]`:
+The root `justfile` imports each module's `justfile` (`modules/*/justfile`). just cannot import by glob, so the
+root lists one `import` line per module and `module-check` fails when a module's `justfile` is not imported.
+`help` is the first recipe, so `just` alone runs it; it runs `just --list --unsorted`. Recipes run from the repo
+root; module recipes use `source_directory()` so they also work from the module's folder. Every recipe has a doc comment and a `[group(...)]`:
 
 | Group | Recipes |
 |---|---|
@@ -38,6 +40,13 @@ a reason.
 Custom checks, used only where no tool can express a rule (ADR 0002), are small scripts in `scripts/check/`. Each
 has a test with a failing example.
 
+The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeScript that Node 24 runs directly
+through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use
+only erasable syntax (no `enum`, no parameter properties) and import with `.ts` extensions. Tests use
+`node --test` (`just script-test`, part of `just test`); each check's test builds a small repo tree in a temporary
+folder and breaks one rule at a time. Each problem is printed as `file:line: rule: message`. A type check
+(`tsc --noEmit`) can be added to `lint-check` with the dev shell.
+
 ### 2a. `adr-list` output
 `just adr-list [path] [--verbose]` reads only the top of each file (title and the fact lines, then the summary
 when verbose).
@@ -48,6 +57,18 @@ when verbose).
   supersedes, overrides, enforced by), then the summary sentence.
 - `[path]`: only records whose scope glob covers the path.
 - `--json`: the same fields as `--verbose`, for scripts and agents.
+
+`adr-check` reads the same top of each file and the rest of it for sections and links. Choices it makes:
+
+- A check named on an **Enforced by** line is valid when it is a `just` recipe (`just --summary`) or is planned:
+  it appears as a whole word in an unchecked task (`- [ ]`) of an open change's `tasks.md` in `openspec/changes/`
+  (not `archive/`). `review` is always allowed. A name that is neither fails, and so does a planned check whose
+  task is ticked before its recipe exists.
+- Authors are `@handle` with GitHub's handle syntax; `[bot]` accounts and a short list of known agent names
+  (`@claude`, `@copilot`, …) fail.
+- Overrides: the overridden record's scope must cover every glob of the overriding one and not the other way round,
+  judged by path prefix (`**` covers everything, `modules/**` covers `modules/earful/**`).
+- A scope glob must match at least one file in the working tree (`.git`, `target`, `node_modules`, `.dev` skipped).
 
 ### 2d. CLI checker: clerical (ADR 0004)
 A standalone crate in `modules/clerical/`, outside the Earful workspace, with its own
@@ -86,8 +107,11 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   through their published paths (`modules/earful/schema/`, `modules/earful/clients/ts/`), listed in Earful's
   `CONTRIBUTING.md` as its interface.
 - `just codeowners-gen` rewrites the generated section of `.github/CODEOWNERS` between two marker lines, prefixing
-  each module's `CODEOWNERS` paths with `/modules/<name>/`. The hand-written part above the markers covers shared
-  paths. `docs-check` runs the generator in memory and fails on any difference.
+  each module's `CODEOWNERS` paths with `/modules/<name>/`. The hand-written part outside the markers covers shared
+  paths: the default owner above them, and the paths that need extra care below them, because GitHub uses the
+  last matching line. `docs-check` runs the generator in memory and fails on any difference.
+- `module-check` reads a module's published paths from the backticked items under "Published interface" in its
+  `CONTRIBUTING.md`. It scans every file in a module except Markdown documents and `CODEOWNERS`.
 
 ### 2g. Journey runner (ADR 0018)
 - `scripts/journeys/` (shared, not a module): the Playwright config, the `journey` step helper, the `herdr` fixture
