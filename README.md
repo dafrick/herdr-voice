@@ -4,8 +4,8 @@ Local voice dictation for [Herdr App](https://github.com/herdrdev/herdr-app): cl
 and the text lands in the agent's input box in the pane you started in. It is only submitted if you ask. Speech is
 transcribed on your machine with OpenAI's open Whisper models.
 
-Status: planning. Specs and changes live in [`openspec/`](openspec/); the architecture is in
-[`docs/architecture.md`](docs/architecture.md).
+Status: in development; the first release is pending, so there is no release to install yet. Specs and changes live
+in [`openspec/`](openspec/); the architecture is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Modules
 
@@ -19,3 +19,18 @@ Status: planning. Specs and changes live in [`openspec/`](openspec/); the archit
 
 The mod is shared through herdr.dev/mods (a public repo with the mod folder, `RECIPE.md`, `preview.png` and the
 `herdr-mod` topic). Earful also installs on its own (release tarball or Nix).
+
+## Install
+
+- **Earful on its own:** from the release tarball, or `nix profile install github:dafrick/herdr-voice#earful`. The
+  tarball does not exist until the first release; the Nix command builds `main` today. Steps, models and the CLI are
+  in [Earful's README](modules/earful/README.md#install).
+- **The mod:** copy `modules/herdr-voice/mod/` to `mods/herdr-voice/` in your Herdr home, or, after the first
+  release, ask your agent to add it from herdr.dev/mods. Then run "Dictation: set up, last result and settings" from
+  the palette: setup finds or installs Earful, picks a model, binds the key and adds the mic. Until the first Earful
+  release, put `earful` on PATH first. Details are in [the mod's README](modules/herdr-voice/README.md).
+
+## Privacy
+
+Audio is transcribed on your machine and never stored or sent. The only network use is downloading Earful and a
+Whisper model once, when you ask (Earful honours proxy settings; see its README).

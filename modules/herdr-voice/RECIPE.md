@@ -1,0 +1,117 @@
+# herdr-voice
+
+A small mic button floats at the bottom right of Herdr's terminal area. You click it, or press Ctrl+Space in a
+terminal, and speak. The button grows into × / a level meter / ■ while it records; when you finish, your words are
+typed into the input box of the terminal you started in, and not sent. Speech is turned into text on your machine by
+Earful, a separate local service (https://github.com/dafrick/herdr-voice).
+
+![herdr-voice](preview.png)
+
+## What you see
+
+A single control, 32 px high, a rounded card in Herdr's raised surface color, at the bottom right of the terminal
+area (see the preview). It floats over the terminals and never moves them. Its width animates (200 ms, ease-out) to fit what it shows:
+
+- **Mic (idle):** 40 px wide, a 18 px mic icon in the foreground color. Dimmed to 45% opacity when no terminal is
+  focused. A 7 px dot at the icon's top right can show: accent (Earful needs setup), working color (a result was
+  kept), blocked color (the last attempt failed).
+- **Recording:** 200 px wide: a 26 px square × button (muted), a meter of 8 bars (4 px wide, 4 px gap, 3 to 16 px
+  high, foreground color, rounded 2 px), and a 26 px ■ button in the blocked (red) color. In the last 30 seconds
+  before the limit, a countdown ("29s", 12 px medium, working color) sits between the meter and ■ and the control
+  grows 32 px.
+- **Starting / Transcribing:** 110 to 170 px: a pulsing mic (while starting) or a spinning ring in the accent color
+  (while transcribing, 900 ms a turn) and the word "Starting" or "Transcribing" in the muted color, 12 px. Hovering
+  shows a × to cancel.
+- **Done:** an 18 px check mark in the done color for about 2 s, or "Discarded" (muted, with a × icon) for about
+  1.5 s.
+- **Notes:** one line of 12 px text with a colored dot (error blocked, warning working with a warning icon, info
+  accent) and at most one small action button ("Insert", "Show", "Change", "Set up", "Choose microphone"). Notes
+  last about 6 s and are as wide as their text.
+- **Popup:** an overlay with the last result (Copy, Copy without replacements, Insert again, Clear) and settings
+  (microphone, model, language, vocabulary, replacement rules `from = to`, recording limit, Save).
+
+Use only the theme's tokens (foreground, muted, accent, working, blocked, done, raised, hover) so it follows light
+and dark.
+
+## How it behaves
+
+- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Dictate: start or finish". It starts with
+  the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
+  nothing. If another dictation is running (here or from another app) it says "Busy · in <pane>" or
+  "Busy · <app>".
+- **Finish:** click ■, or press Ctrl+Space again (in the same pane; from another pane it says "Busy · in <pane>"
+  and keeps recording). The text goes to the pane the dictation started in. Never send Enter.
+- **Cancel:** click ×, or the palette entry "Dictate: cancel". Nothing is typed or kept.
+- **Result:** success and cancel never raise a Herdr notification. Failures show a note on the control, and as a
+  Herdr notification only when the control is not on screen. If the pane closed or the paste failed, the text is put
+  on the clipboard ("Copied to clipboard", with Insert to paste it into the focused terminal); if that fails too it
+  is kept in the popup ("Couldn't copy · text kept", Show). Line breaks are joined into one line ("Joined into one
+  line") so nothing is submitted by accident.
+- **Right click** on the mic opens the popup at the microphone setting. The palette also has "Dictation: set up,
+  last result and settings", which opens setup until it has ended (done or skipped), then the last result.
+- **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
+  again on the next press after the service exits.
+- **Setup:** with no usable Earful or no speech model, the mic shows the accent dot and a press opens setup, a
+  460 x 560 dialog of five steps, only the first unfinished one active, Enter runs its main button: (1) dictation
+  service: use the `earful` on PATH if its protocol fits, else "Install" (download the release named in the mod's
+  `earful.lock.json`, check SHA-256 with `sha256sum`, unpack into `~/.local/share/earful/`, no root, PATH untouched;
+  a failed download or check installs nothing); (2) speech model: suggest `base`, download with progress; (3) toggle
+  key: add `"ctrl-space": "herdr-voice.toggle"` to the person's `keys.json` `global` section as one new line, never
+  replacing a binding, offering `ctrl-alt-space`, `alt-shift-space` or `f8` if taken; (4) the mic: "Add the mic"
+  places a floating block `herdr-voice-mic` bottom right over the terminal area (on Herdr's own layout, in a copy
+  named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
+  answers the key); "Remove the mic" in the popup undoes it; (5) practice: read a sentence aloud, the setup shows
+  what it heard ("That's it") and types nothing; after 4 s of silence it says it can't hear you and lists the
+  microphones.
+
+## Built from
+
+- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, three palette entries, an
+  overlay dialog), `main.js` (a `View` that is the mic, or the popup when `props.view == "popup"` or opened as an
+  overlay), `popup.js`, `setup.js` (the five setup steps), `lib/*.js` (plain
+  JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
+  client, `install.js` the Earful installer, `keys.js`, `placement.js`, `practice.js`, `leader.js` which copy of the
+  mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
+  warning), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
+- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `mod.open` for the popup (palette words: dictate, voice, speech,
+  mic).
+- Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
+  `WebSocket` from `websocket`, and gpui-kit's `div`, `svg`, `h_flex`, `View`.
+- **It runs programs, reads and writes a few files, and uses the network.** It runs `earful version --json` and
+  `earful service connect --json` through `exec`, and setup runs `curl`, `sha256sum` and `tar` to install Earful
+  (download from the project's GitHub release only), edits the person's `keys.json` and layouts, and opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs and
+  nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
+- **Earful** (https://github.com/dafrick/herdr-voice, release tarball `earful-<version>-linux-<arch>.tar.gz`) does
+  the recording and speech to text with OpenAI's Whisper models. Dictation does not work without it. The mod uses an
+  `earful` on PATH when its protocol is compatible (protocol 1), else one in `~/.local/share/earful/bin/current/`.
+- Protocol: JSON-RPC 2.0 over that WebSocket: `hello` with the token first, then `events.subscribe` (state, level,
+  result), `dictation.start` with sink `herdr-terminal` and the focused terminal as target, `dictation.finish`,
+  `dictation.cancel`, `dictation.status`, `result.last`, `result.deliver`, `result.copy`, `result.clear`, `config.get`, `config.set`,
+  `devices.list`, `models.list`.
+
+## Watch out
+
+- The mod needs Earful and a Whisper model, or pressing the key opens setup. The Earful install needs a release
+  pinned in `earful.lock.json`; none is published yet, so until the first release the install step says to put
+  `earful` on PATH. A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA.
+- `mod.json` has `"place": "none"`: the mic is in no layout until setup places it with `layout.set`. Never edit a
+  built-in layout in place; make a copy first.
+- Mods have no `setTimeout`; use `cx.sleep` for timers. Herdr's `WebSocket` has `read()`, not events, so the mod
+  reads from it; keep the level meter to at most 12 redraws a second and pause it while the window is hidden.
+- Never submit the text; never type into a terminal other than the one the dictation started in.
+- The recording limit is 300 s by default (Earful's `limit_s`). If Earful stops during a recording the mic says
+  "Dictation lost · Earful stopped".
+- No recording is stored; do not add audio storage or any remote call.
+
+## Done when
+
+- `herdr-app check` passes on the mod folder.
+- With a terminal focused, Ctrl+Space turns the mic into × / meter / ■; the meter's bars move with your voice and
+  rest at 3 px in silence.
+- Pressing Ctrl+Space again types your words into that terminal's input box, shows a check mark for about 2 s, and
+  sends nothing.
+- × discards: "Discarded", nothing typed.
+- With no terminal focused the mic is dimmed and a press says "Focus a terminal to dictate".
+- Closing the pane before finishing leaves the text on the clipboard with an Insert button.
+- With no Earful the mic shows the accent dot and a press opens setup.
+- Setup's practice step types nothing into any terminal and shows what you said.
