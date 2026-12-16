@@ -38,6 +38,8 @@ pub(super) struct Spec {
     pub limit_ms: u64,
     pub choice: DeviceChoice,
     pub model: PathBuf,
+    /// The voice activity model, from the models folder.
+    pub vad_model: Option<PathBuf>,
     pub language: Language,
     pub vocabulary: Vec<String>,
     pub rules: Vec<earful_proto::types::Rule>,
@@ -324,6 +326,7 @@ pub(super) async fn run(
         audio: recording.to_f32(),
         language: spec.language.clone(),
         vocabulary: spec.vocabulary.clone(),
+        vad_model: spec.vad_model.clone(),
         cancel: cancel.clone(),
     };
     drop(recording);

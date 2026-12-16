@@ -115,7 +115,7 @@ fn engine_with(
     results: Vec<ScriptedResult>,
     config: ConfigSource,
 ) -> (Engine, watch::Sender<Stop>) {
-    let model: ModelResolver = Arc::new(|_| Some(PathBuf::from("model")));
+    let model: ModelResolver = Arc::new(|_| Some(ModelFiles::whisper("model")));
     engine_full(
         audio,
         results,
@@ -434,7 +434,7 @@ impl crate::sink::Sink for PanicSink {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
     let (_counts, mic) = counting(Duration::ZERO);
-    let model: ModelResolver = Arc::new(|_| Some(PathBuf::from("model")));
+    let model: ModelResolver = Arc::new(|_| Some(ModelFiles::whisper("model")));
     let (engine, _stop) = engine_full(
         mic,
         vec![ScriptedResult::Text {
@@ -479,7 +479,7 @@ async fn the_model_is_resolved_once_outside_the_state_lock() {
     let counted = Arc::clone(&calls);
     let model: ModelResolver = Arc::new(move |_| {
         counted.fetch_add(1, Ordering::SeqCst);
-        Some(PathBuf::from("model"))
+        Some(ModelFiles::whisper("model"))
     });
     // The model setting changes between that look and the start.
     let reads = Arc::new(AtomicUsize::new(0));
@@ -561,7 +561,13 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     std::fs::write(dir.join("ggml-v.bin"), b"xxx").unwrap();
     assert_eq!(resolve(&config), None, "a corrupt voice activity model");
     std::fs::write(dir.join("ggml-v.bin"), b"vvv").unwrap();
-    assert_eq!(resolve(&config), Some(dir.join("ggml-w.bin")));
+    assert_eq!(
+        resolve(&config),
+        Some(ModelFiles {
+            whisper: dir.join("ggml-w.bin"),
+            vad: Some(dir.join("ggml-v.bin")),
+        })
+    );
     std::fs::write(dir.join("ggml-w.bin"), b"ww").unwrap();
     assert_eq!(resolve(&config), None, "a Whisper file of the wrong size");
 
@@ -570,6 +576,63 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     let dir = tmp.path();
     std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
     let resolve = installed_model(Some(models), store.clone());
-    assert_eq!(resolve(&store.get()), Some(dir.join("ggml-w.bin")));
+    assert_eq!(
+        resolve(&store.get()),
+        Some(ModelFiles::whisper(dir.join("ggml-w.bin")))
+    );
     assert_eq!(installed_model(None, store.clone())(&store.get()), None);
+}
+
+/// Records what each request asked for, and finds no speech.
+#[derive(Default)]
+struct Recording(std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>>);
+
+impl Transcriber for Recording {
+    fn preload(&self, _: &std::path::Path) {}
+
+    fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((request.model, request.vad_model));
+        Ok(Transcript::NoSpeech)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_models_vad_file_reaches_the_transcriber() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let recording = Arc::new(Recording::default());
+    let deps = Deps {
+        audio: mic,
+        transcriber: Arc::clone(&recording) as Arc<dyn Transcriber>,
+        clipboard: Arc::new(NoClipboard),
+        sinks: Arc::new(Sinks::from_list(vec![Box::new(ReturnSink)])),
+        model: None,
+        runtime_dir: None,
+    };
+    let (_stop, stopping) = watch::channel(Stop::None);
+    let model: ModelResolver = Arc::new(|_| {
+        Some(ModelFiles {
+            whisper: PathBuf::from("/models/ggml-base.bin"),
+            vad: Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+        })
+    });
+    let engine = Engine::new(
+        Hub::default(),
+        deps,
+        model,
+        Arc::new(crate::config::defaults),
+        stopping,
+    );
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    engine.finish(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::NoSpeech);
+    assert_eq!(
+        *recording.0.lock().unwrap(),
+        vec![(
+            PathBuf::from("/models/ggml-base.bin"),
+            Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin"))
+        )]
+    );
 }
