@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use earful::models::catalogue;
 use earful::transcribe::{
-    CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, Vad, WhisperTranscriber,
-    silence, vad,
+    CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, Vad,
+    WhisperTranscriber, silence, vad,
 };
 
 /// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.

@@ -402,8 +402,9 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   companion; `WhisperTranscriber::with_vad_model` takes `Models::vad_path()` instead). Its file, URL, SHA-256 and
   size come from the catalogue; `tests/models/models.json` repeats them for `just model-test`, and a unit test
   keeps the two the same. A usable model is Whisper and VAD, so a missing VAD file fails the request as a model
-  load error (`error_model`) naming it, never a silent fall back to the gate alone; that path exists only in unit
-  tests. Its size is checked on load: a truncated or other file fails the same way, saying to install a model
+  load error (`error_model`) naming it, never a silent fall back to the gate alone. The gate alone decides only when
+  a request asks for no VAD model (`Vad::Off`), which the session does only for a catalogue without a VAD entry
+  (`ModelFiles.vad` is `None`; only test catalogues are built so). Its size is checked on load: a truncated or other file fails the same way, saying to install a model
   again, and the next request tries afresh, so the reinstall (which `Models` triggers for a missing or corrupt
   companion, checking its SHA-256) repairs it. The service reports the companion's state through `Models`
   (`models.list` `installed`, `State.needs`); `WhisperTranscriber::vad_status` gives the same from the
@@ -428,8 +429,11 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   (tested: the callback stops a 5-minute recording at its first step; the time is only logged). Larger models on
   the CPU take longer per pass. whisper-rs 0.16's `set_abort_callback_safe` reads its stored box back as the
   closure's own type, so it is sound only with a `Box<dyn FnMut() -> bool>` closure, which is what Earful passes;
-  it also leaks that box, a few dozen bytes per request, until whisper-rs fixes it. The VAD model comes with the
-  request (`vad_model`, `Models::vad_path()` from the session), else from the transcriber. Greedy decoding with
+  it also never frees it. Each inference that reaches Whisper leaks three allocations (two boxes and the closure)
+  and one count each of two `Arc`s, so the transcriber's shared state is never freed: about 60–80 bytes per
+  dictation, one per inference, nothing for recordings the gate or VAD ends. The VAD model comes with the request
+  (`Vad::File` with `Models::vad_path()` from the session, `Vad::Off` for a catalogue without one), else from the
+  transcriber (`Vad::Own`). Greedy decoding with
   `best_of` 5 for temperature fallback, up to 8 threads, no context carried between windows, non-speech tokens
   suppressed. English-only models always get `en`. whisper.cpp's logging is routed away, since it can print
   transcript fragments. Tuning (beam search, audio context) waits for the model tests.

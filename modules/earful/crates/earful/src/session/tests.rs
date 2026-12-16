@@ -591,10 +591,7 @@ impl Transcriber for Recording {
     fn preload(&self, _: &std::path::Path) {}
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
-        self.0
-            .lock()
-            .unwrap()
-            .push((request.model, request.vad));
+        self.0.lock().unwrap().push((request.model, request.vad));
         Ok(Transcript::NoSpeech)
     }
 }

@@ -51,12 +51,14 @@ pub type ModelResolver = Arc<dyn Fn(&Config) -> Option<ModelFiles> + Send + Sync
 pub struct ModelFiles {
     /// The selected Whisper model.
     pub whisper: PathBuf,
-    /// The voice activity model (`Models::vad_path()`); `None` lets the transcriber use its own.
+    /// The voice activity model (`Models::vad_path()`). `None` only when the catalogue has no VAD entry (test
+    /// catalogues): the request then asks for none ([`Vad::Off`](crate::transcribe::Vad::Off)), and the energy
+    /// gate alone decides.
     pub vad: Option<PathBuf>,
 }
 
 impl ModelFiles {
-    /// A Whisper model with the transcriber's own VAD model.
+    /// A Whisper model and no VAD model (as from a catalogue without one).
     pub fn whisper(path: impl Into<PathBuf>) -> ModelFiles {
         ModelFiles {
             whisper: path.into(),
