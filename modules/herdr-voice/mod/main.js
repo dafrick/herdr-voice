@@ -27,7 +27,7 @@ import {
 import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
 import { ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
-import { Leader, copyId, practicing } from "./lib/leader.js";
+import { HEARTBEAT_MS, Leader, copyId, practicing } from "./lib/leader.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
@@ -68,9 +68,19 @@ class Mic {
     // variable only the journey fixture sets, so neither alone changes how the mic behaves.
     this.journey = false;
     this.recorded = "";
-    // Every shown copy gets each command; only the leader acts on it (design 11, lib/leader.js).
-    this.leader = new Leader({ id: copyId(), get: shared, set: setShared });
+    // Every shown copy gets each command; one acts on it (design 11, lib/leader.js): the copy whose dictation is
+    // under way, else the copy in the focused window, else the leader.
+    this.leader = new Leader({
+      id: copyId(),
+      get: shared,
+      set: setShared,
+      active: () => appWindow()?.active === true,
+      busy: () => this.control.active(),
+    });
     if (checking()) return;
+    // The heartbeat keeps this copy's leases while it runs, and records whether its window has the focus.
+    this.leader.beat();
+    cx.timer.every(HEARTBEAT_MS, () => this.leader.beat());
     if (props()?.journey === true) {
       cx.spawn(async (cx) => {
         this.journey = await journeySandbox(exec);
@@ -114,14 +124,16 @@ class Mic {
   }
 
   async command(command, cx) {
-    if (command === "toggle" || command === "cancel" || command === "popup") {
+    if (command === "toggle" || command === "cancel") {
       // Setup's practice takes the toggle key; and one copy acts for all.
       if (command === "toggle" && practicing(shared)) return;
       if (!this.leader.claim()) return;
-    }
+    } else if (command === "popup" && !this.leader.claimIdle()) return;
     switch (command) {
       case "toggle":
-        return this.toggle(cx, "key");
+        await this.toggle(cx, "key");
+        if (!this.control.active()) this.leader.disown();
+        return;
       case "cancel":
         return this.cancel(cx);
       case "popup":
@@ -260,6 +272,8 @@ class Mic {
 
   applyState(state, cx) {
     const form = this.control.applyState(state);
+    // A dictation that ended gives up its ownership at once, not only at the next heartbeat.
+    if (!this.control.active()) this.leader.disown();
     if (form) this.show(form, cx);
   }
 
@@ -297,6 +311,8 @@ class Mic {
       return;
     }
     c.attempt(terminal);
+    // From here this copy owns the dictation: toggle and cancel come here until it ends (lib/leader.js).
+    this.leader.own();
     cx.notify();
     let client;
     try {

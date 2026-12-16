@@ -57,8 +57,8 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [x] 7.6 Setup: one-click Earful install from `earful.lock.json` (curl, sha256sum, unpack, version check), update when too old, model pick and download progress
 - [x] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
   - 7.6 and 7.7: readings in design 21. Setup is in the popup (`setup.js`), opened from the palette with `mod.open`
-    before anything is placed. Verified on a personal layout (journey J1.2); the built-in path (clone, then set)
-    is unit-tested only, since journeys run on their own personal layout. Not done: live levels per microphone in
+    before anything is placed. Verified on a personal layout and on herdr-app's own "Herdr" (main) layout in
+    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Not done: live levels per microphone in
     the "We can't hear you" list need a protocol addition (a device test), so the list has no levels yet; the
     key step changes keys.json only to add a free key, changing it later is by editing keys.json.
 

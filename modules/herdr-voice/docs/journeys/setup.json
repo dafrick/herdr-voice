@@ -11,18 +11,32 @@
       "row": 0,
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
+        "download-and-model-pick",
+        "download-fails"
       ]
     },
     {
       "id": "start-path",
       "kind": "note",
-      "title": "herdr-voice is installed but not placed; Earful is on PATH",
+      "title": "An agent runs; herdr-voice is installed but not placed; Earful is on PATH",
       "checks": [],
       "column": 0,
       "row": 1,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "start-main",
+      "kind": "note",
+      "title": "herdr-app shows its own layout, “Herdr”; the mic is not placed",
+      "checks": [
+        "shows layout \"main\""
+      ],
+      "column": 0,
+      "row": 2,
+      "paths": [
+        "herdr-s-own-layout"
       ]
     },
     {
@@ -33,9 +47,20 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 2,
+      "row": 3,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "start-agent-key",
+      "kind": "note",
+      "title": "An agent runs; Earful, a model and the key are there; the mic is not placed",
+      "checks": [],
+      "column": 0,
+      "row": 4,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -48,7 +73,30 @@
       "paths": [
         "checksum-failure",
         "download-and-model-pick",
-        "earful-on-path-reused-practice-heard"
+        "download-fails"
+      ]
+    },
+    {
+      "id": "open-palette-agent",
+      "kind": "you",
+      "title": "You open the palette and type “Dictation”",
+      "checks": [],
+      "column": 1,
+      "row": 1,
+      "paths": [
+        "earful-on-path-reused-practice-heard",
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "id": "open-palette-main",
+      "kind": "you",
+      "title": "You open the palette and type “Dictation”",
+      "checks": [],
+      "column": 1,
+      "row": 2,
+      "paths": [
+        "herdr-s-own-layout"
       ]
     },
     {
@@ -57,7 +105,7 @@
       "title": "You open the palette and type “Dictation”",
       "checks": [],
       "column": 1,
-      "row": 1,
+      "row": 3,
       "paths": [
         "practice-not-heard"
       ]
@@ -73,7 +121,8 @@
       "row": 0,
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
+        "download-and-model-pick",
+        "download-fails"
       ]
     },
     {
@@ -90,7 +139,7 @@
       ]
     },
     {
-      "id": "choose-setup-practice",
+      "id": "choose-setup-main",
       "kind": "you",
       "title": "You choose “Dictation: set up, last result and settings”",
       "checks": [
@@ -99,7 +148,33 @@
       "column": 2,
       "row": 2,
       "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
+      "id": "choose-setup-practice",
+      "kind": "you",
+      "title": "You choose “Dictation: set up, last result and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 3,
+      "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "choose-setup-skip",
+      "kind": "you",
+      "title": "You choose “Dictation: set up, last result and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 4,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -114,7 +189,8 @@
       "row": 0,
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
+        "download-and-model-pick",
+        "download-fails"
       ]
     },
     {
@@ -134,6 +210,19 @@
       ]
     },
     {
+      "id": "copy-offered",
+      "kind": "check",
+      "title": "Setup explains it makes a copy of Herdr's layout",
+      "checks": [
+        "herdr-voice/popup shows \"Make my copy with the mic\""
+      ],
+      "column": 3,
+      "row": 2,
+      "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
       "id": "practice-offered",
       "kind": "check",
       "title": "Setup asks you to try it",
@@ -141,9 +230,23 @@
         "herdr-voice/popup shows \"step:practice\""
       ],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "mic-offered",
+      "kind": "check",
+      "title": "Setup offers to add the mic, or to skip it",
+      "checks": [
+        "herdr-voice/popup shows \"Add the mic\"",
+        "herdr-voice/popup shows \"Skip, use the key\""
+      ],
+      "column": 3,
+      "row": 4,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -169,14 +272,36 @@
       ]
     },
     {
+      "id": "install-unreachable",
+      "kind": "you",
+      "title": "You press Enter: “Install”",
+      "checks": [],
+      "column": 4,
+      "row": 2,
+      "paths": [
+        "download-fails"
+      ]
+    },
+    {
       "id": "use-key",
       "kind": "you",
       "title": "You press Enter: “Use Ctrl+Space”",
       "checks": [],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "make-copy",
+      "kind": "you",
+      "title": "You press Enter: “Make my copy with the mic”",
+      "checks": [],
+      "column": 4,
+      "row": 4,
+      "paths": [
+        "herdr-s-own-layout"
       ]
     },
     {
@@ -185,9 +310,20 @@
       "title": "You press Ctrl+Space and say nothing",
       "checks": [],
       "column": 4,
-      "row": 3,
+      "row": 5,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "skip-mic",
+      "kind": "you",
+      "title": "You press S: “Skip, use the key”",
+      "checks": [],
+      "column": 4,
+      "row": 6,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -219,6 +355,20 @@
       ]
     },
     {
+      "id": "download-failed",
+      "kind": "outcome",
+      "title": "The download fails; nothing is installed and Install is offered again",
+      "checks": [
+        "herdr-voice/popup shows \"The download failed\"",
+        "herdr-voice/popup shows \"Install\""
+      ],
+      "column": 5,
+      "row": 2,
+      "paths": [
+        "download-fails"
+      ]
+    },
+    {
       "id": "key-set",
       "kind": "check",
       "title": "Ctrl+Space toggles dictation; setup offers to add the mic",
@@ -228,9 +378,24 @@
         "herdr-voice/popup shows \"Skip, use the key\""
       ],
       "column": 5,
-      "row": 2,
+      "row": 3,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "copy-made",
+      "kind": "outcome",
+      "title": "herdr shows the copy, “Herdr + mic”, with the mic; “Herdr” is unchanged",
+      "checks": [
+        "shows layout \"main-mic\"",
+        "shows floating block \"herdr-voice-mic\"",
+        "herdr-voice/popup shows \"The mic is at the bottom right\""
+      ],
+      "column": 5,
+      "row": 4,
+      "paths": [
+        "herdr-s-own-layout"
       ]
     },
     {
@@ -242,9 +407,23 @@
         "herdr-voice/popup shows \"practice:flat\""
       ],
       "column": 5,
-      "row": 3,
+      "row": 5,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "key-only",
+      "kind": "outcome",
+      "title": "No mic shows; a hidden copy answers the key",
+      "checks": [
+        "herdr-voice/popup shows \"No mic: the key dictates\"",
+        "shows floating block \"herdr-voice-mic\""
+      ],
+      "column": 5,
+      "row": 6,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -270,6 +449,19 @@
       ]
     },
     {
+      "id": "close-setup",
+      "kind": "you",
+      "title": "You close setup with Esc and press Ctrl+Space in the agent's pane",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 6,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
       "id": "model-installed",
       "kind": "outcome",
       "title": "The model and its voice activity model are installed; setup moves on",
@@ -288,6 +480,7 @@
       "kind": "outcome",
       "title": "The mic is at the bottom right; setup asks you to try it",
       "checks": [
+        "shows floating block \"herdr-voice-mic\"",
         "herdr-voice/popup shows \"The mic is at the bottom right\"",
         "herdr-voice/popup shows \"step:practice\""
       ],
@@ -295,6 +488,17 @@
       "row": 1,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "finish-key-only",
+      "kind": "you",
+      "title": "You read the sentence and press Ctrl+Space again",
+      "checks": [],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -306,6 +510,20 @@
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "key-only-inserted",
+      "kind": "outcome",
+      "title": "The text is in the agent's input, not sent",
+      "checks": [
+        "the terminal shows \"> Open the settings file and add a test for the parser.\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 8,
+      "row": 1,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -339,6 +557,7 @@
       "checks": [
         "herdr-voice/popup shows \"That's it\"",
         "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\"",
+        "the terminal does not show \"Open the settings\"",
         "no notification"
       ],
       "column": 11,
@@ -378,7 +597,8 @@
       "to": "open-palette",
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
+        "download-and-model-pick",
+        "download-fails"
       ],
       "branch": "no Earful"
     },
@@ -387,14 +607,8 @@
       "to": "choose-setup-install",
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
-      ]
-    },
-    {
-      "from": "open-palette",
-      "to": "choose-setup-path",
-      "paths": [
-        "earful-on-path-reused-practice-heard"
+        "download-and-model-pick",
+        "download-fails"
       ]
     },
     {
@@ -402,7 +616,8 @@
       "to": "install-offered",
       "paths": [
         "checksum-failure",
-        "download-and-model-pick"
+        "download-and-model-pick",
+        "download-fails"
       ]
     },
     {
@@ -420,6 +635,14 @@
         "download-and-model-pick"
       ],
       "branch": "checksum matches"
+    },
+    {
+      "from": "install-offered",
+      "to": "install-unreachable",
+      "paths": [
+        "download-fails"
+      ],
+      "branch": "download fails"
     },
     {
       "from": "install-bad",
@@ -450,12 +673,33 @@
       ]
     },
     {
+      "from": "install-unreachable",
+      "to": "download-failed",
+      "paths": [
+        "download-fails"
+      ]
+    },
+    {
       "from": "start-path",
-      "to": "open-palette",
+      "to": "open-palette-agent",
       "paths": [
         "earful-on-path-reused-practice-heard"
       ],
       "branch": "Earful on PATH"
+    },
+    {
+      "from": "open-palette-agent",
+      "to": "choose-setup-path",
+      "paths": [
+        "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "from": "open-palette-agent",
+      "to": "choose-setup-skip",
+      "paths": [
+        "skip-use-the-key"
+      ]
     },
     {
       "from": "choose-setup-path",
@@ -535,6 +779,43 @@
       ]
     },
     {
+      "from": "start-main",
+      "to": "open-palette-main",
+      "paths": [
+        "herdr-s-own-layout"
+      ],
+      "branch": "built-in layout"
+    },
+    {
+      "from": "open-palette-main",
+      "to": "choose-setup-main",
+      "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
+      "from": "choose-setup-main",
+      "to": "copy-offered",
+      "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
+      "from": "copy-offered",
+      "to": "make-copy",
+      "paths": [
+        "herdr-s-own-layout"
+      ],
+      "branch": "built-in"
+    },
+    {
+      "from": "make-copy",
+      "to": "copy-made",
+      "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
       "from": "start-placed",
       "to": "open-palette-placed",
       "paths": [
@@ -569,6 +850,57 @@
       "paths": [
         "practice-not-heard"
       ]
+    },
+    {
+      "from": "start-agent-key",
+      "to": "open-palette-agent",
+      "paths": [
+        "skip-use-the-key"
+      ],
+      "branch": "no mic"
+    },
+    {
+      "from": "choose-setup-skip",
+      "to": "mic-offered",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "mic-offered",
+      "to": "skip-mic",
+      "paths": [
+        "skip-use-the-key"
+      ],
+      "branch": "skip"
+    },
+    {
+      "from": "skip-mic",
+      "to": "key-only",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "key-only",
+      "to": "close-setup",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "close-setup",
+      "to": "finish-key-only",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "finish-key-only",
+      "to": "key-only-inserted",
+      "paths": [
+        "skip-use-the-key"
+      ]
     }
   ],
   "paths": [
@@ -599,11 +931,23 @@
       ]
     },
     {
+      "name": "Download fails",
+      "slug": "download-fails",
+      "steps": [
+        "start-installable",
+        "open-palette",
+        "choose-setup-install",
+        "install-offered",
+        "install-unreachable",
+        "download-failed"
+      ]
+    },
+    {
       "name": "Earful on PATH reused, practice heard",
       "slug": "earful-on-path-reused-practice-heard",
       "steps": [
         "start-path",
-        "open-palette",
+        "open-palette-agent",
         "choose-setup-path",
         "found",
         "use-key",
@@ -619,6 +963,18 @@
       ]
     },
     {
+      "name": "Herdr's own layout",
+      "slug": "herdr-s-own-layout",
+      "steps": [
+        "start-main",
+        "open-palette-main",
+        "choose-setup-main",
+        "copy-offered",
+        "make-copy",
+        "copy-made"
+      ]
+    },
+    {
       "name": "Practice not heard",
       "slug": "practice-not-heard",
       "steps": [
@@ -628,6 +984,21 @@
         "practice-offered",
         "practice-silent",
         "cant-hear"
+      ]
+    },
+    {
+      "name": "Skip, use the key",
+      "slug": "skip-use-the-key",
+      "steps": [
+        "start-agent-key",
+        "open-palette-agent",
+        "choose-setup-skip",
+        "mic-offered",
+        "skip-mic",
+        "key-only",
+        "close-setup",
+        "finish-key-only",
+        "key-only-inserted"
       ]
     }
   ]

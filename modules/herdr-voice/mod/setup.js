@@ -10,8 +10,8 @@ import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/ea
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
 import { keyLabel, keyStatus, withBinding } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
-import { PRACTICE_KEY } from "./lib/leader.js";
-import { BUILT_IN, copyName, copyTitle, micIn, withMic } from "./lib/placement.js";
+import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
+import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { FlatWatch, SENTENCE, coach } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -205,20 +205,7 @@ export class SetupFlow {
   async place(cx, { hidden = false } = {}) {
     this.error = null;
     try {
-      const name = shared("layout");
-      if (BUILT_IN.includes(name)) {
-        const copy = copyName(name);
-        try {
-          run("layout.clone", { name, as: copy });
-        } catch {
-          // A copy from an earlier setup: use it.
-          run("layout.switch", { name: copy });
-        }
-        for (let i = 0; i < 40 && shared("layout") !== copy; i++) await cx.sleep(50);
-        run("layout.set", { layout: { ...withMic(layout(), { hidden }), title: copyTitle(name) } });
-      } else {
-        run("layout.set", { layout: withMic(layout(), { hidden }) });
-      }
+      await placeMic({ run, layout, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }
@@ -235,7 +222,12 @@ export class SetupFlow {
   holdKey(on) {
     if (this.holding === on) return;
     this.holding = on;
-    setShared(PRACTICE_KEY, on ? { until: Date.now() + 10 * 60_000 } : null);
+    setShared(PRACTICE_KEY, on ? { until: Date.now() + PRACTICE_MS } : null);
+  }
+
+  /** The popup's heartbeat: keeps the hold while practice runs, so a popup that is gone frees the key soon. */
+  renewHold() {
+    if (this.holding) setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS });
   }
 
   async togglePractice(cx) {

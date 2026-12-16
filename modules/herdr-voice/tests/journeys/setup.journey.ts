@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Release } from "../../../../scripts/journeys/journey.ts";
-import { mod, openSetup, options, popup, writeLock } from "./helpers.ts";
+import { mod, openAgent, openSetup, options, popup, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 
@@ -29,10 +29,15 @@ test.describe("J1.2 Install, first run and practice", () => {
 
     test("Earful on PATH reused, practice heard", async ({ herdr, journey, earful }) => {
       const release = await prepare(earful);
-      await journey.note("start-path", "herdr-voice is installed but not placed; Earful is on PATH", () => {});
-      await openSetup(herdr, journey, "choose-setup-path", "Earful on PATH");
+      let terminal = "";
+      await journey.note("start-path", "An agent runs; herdr-voice is installed but not placed; Earful is on PATH", async () => {
+        terminal = await openAgent(herdr);
+      });
+      await openSetup(herdr, journey, "choose-setup-path", "Earful on PATH", "open-palette-agent");
       await journey.check("found", "Setup uses the Earful on PATH and the installed model, and asks for the key", async () => {
         await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+        // Nothing was installed: the Earful on PATH is used as it is.
+        expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
         await expect(herdr).toShowInMod(popup, "Speech model: base");
         await expect(herdr).toShowInMod(popup, "step:key");
         await expect(herdr).toShowInMod(popup, "Use Ctrl+Space");
@@ -45,6 +50,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("add-mic", "You press Enter: “Add the mic”", () => herdr.key("Return"));
       await journey.outcome("mic-added", "The mic is at the bottom right; setup asks you to try it", async () => {
+        await expect(herdr).toShowFloat("herdr-voice-mic");
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
         await expect(herdr).toShowInMod(popup, "step:practice");
       });
@@ -56,6 +62,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.outcome("practice-heard", "Setup shows what you said and “That's it”; nothing is typed anywhere", async () => {
         await expect(herdr).toShowInMod(popup, "That's it");
         await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
+        await expect(herdr).not.toShowInTerminal(terminal, "Open the settings");
         await expect(herdr).toShowNoNotes();
       });
       await journey.you("done", "You press Enter: “Done”", () => herdr.key("Return"));
@@ -104,6 +111,84 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
+      });
+    });
+  });
+
+  test.describe("installing Earful, failures", () => {
+    test.use({ journeyOptions: { earful: "installable" } });
+
+    test("Download fails", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful, { installed: false });
+      // A release the server does not have: the download itself fails.
+      const missing = { url: `${release.base}/missing.tar.gz`, sha256: release.lock.assets["linux-x86_64"].sha256 };
+      writeLock(herdr, { ...release.lock, assets: { "linux-x86_64": missing, "linux-aarch64": missing } });
+      await journey.note("start-installable", "herdr-voice is installed but not placed; there is no Earful", () => {});
+      await openSetup(herdr, journey, "choose-setup-install", "no Earful");
+      await journey.check("install-offered", "Setup offers to install the dictation service", async () => {
+        await expect(herdr).toShowInMod(popup, "Install the dictation service");
+        await expect(herdr).toShowInMod(popup, "Install");
+      });
+      await journey.you("install-unreachable", "You press Enter: “Install”", { branch: "download fails" }, () => herdr.key("Return"));
+      await journey.outcome("download-failed", "The download fails; nothing is installed and Install is offered again", async () => {
+        await expect(herdr).toShowInMod(popup, "The download failed", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Install");
+        expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
+      });
+    });
+  });
+
+  test.describe("skipping the mic", () => {
+    test.use({ journeyOptions: { earful: true } });
+
+    test("Skip, use the key", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      let terminal = "";
+      await journey.note("start-agent-key", "An agent runs; Earful, a model and the key are there; the mic is not placed", async () => {
+        terminal = await openAgent(herdr);
+      });
+      await openSetup(herdr, journey, "choose-setup-skip", "no mic", "open-palette-agent");
+      await journey.check("mic-offered", "Setup offers to add the mic, or to skip it", async () => {
+        await expect(herdr).toShowInMod(popup, "Add the mic");
+        await expect(herdr).toShowInMod(popup, "Skip, use the key");
+      });
+      await journey.you("skip-mic", "You press S: “Skip, use the key”", { branch: "skip" }, () => herdr.key("s"));
+      await journey.outcome("key-only", "No mic shows; a hidden copy answers the key", async () => {
+        await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
+        await expect(herdr).toShowFloat("herdr-voice-mic");
+      });
+      await journey.you("close-setup", "You close setup with Esc and press Ctrl+Space in the agent's pane", async () => {
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+        await herdr.do("pane.focus", { terminal });
+        await herdr.key("space", "Control_L");
+      });
+      await journey.you("finish-key-only", "You read the sentence and press Ctrl+Space again", async () => {
+        // Recording takes a moment to start; the scripted text does not depend on how long it records.
+        await new Promise((r) => setTimeout(r, 1500));
+        await herdr.key("space", "Control_L");
+      });
+      await journey.outcome("key-only-inserted", "The text is in the agent's input, not sent", async () => {
+        await expect(herdr).toShowInTerminal(terminal, `> ${sentence}`);
+        await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+      });
+    });
+
+    test("Herdr's own layout", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await journey.note("start-main", "herdr-app shows its own layout, “Herdr”; the mic is not placed", async () => {
+        await herdr.do("layout.switch", { name: "main" });
+        await expect(herdr).toShowLayout("main");
+      });
+      await openSetup(herdr, journey, "choose-setup-main", "built-in layout", "open-palette-main");
+      await journey.check("copy-offered", "Setup explains it makes a copy of Herdr's layout", async () => {
+        await expect(herdr).toShowInMod(popup, "Make my copy with the mic");
+      });
+      await journey.you("make-copy", "You press Enter: “Make my copy with the mic”", { branch: "built-in" }, () => herdr.key("Return"));
+      await journey.outcome("copy-made", "herdr shows the copy, “Herdr + mic”, with the mic; “Herdr” is unchanged", async () => {
+        await expect(herdr).toShowLayout("main-mic");
+        await expect(herdr).toShowFloat("herdr-voice-mic");
+        await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
       });
     });
   });

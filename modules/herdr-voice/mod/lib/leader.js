@@ -1,46 +1,121 @@
-// One copy acts on commands (design 11, task 7.7). herdr delivers `herdr-voice.<command>` to every shown copy of
-// the mod: the mic, a hidden copy for "Skip, use the key", a copy in another window. Copies agree on a leader
-// through the mod's shared state: a lease `{id, until}` that the leader renews each time it acts. A copy acts when
-// the lease is its own or has run out, and takes it then; the others ignore the command. Copies run on herdr's
-// one script thread, so the first copy to handle a command takes the lease before the next one looks.
+// Which copy acts on a command (design 11, task 7.7). herdr delivers `herdr-voice.<command>` to every shown copy of
+// the mod: the mic, a hidden copy for "Skip, use the key", a copy in another window. They agree through the mod's
+// shared state, in this order:
 //
-// No herdr imports: `get`, `set` and `now` come in, so Node tests it (tests/unit/leader.test.ts).
+// 1. A dictation is under way: the copy that started it acts on toggle and cancel (it alone knows the session and
+//    its target), as long as its owner lease (`herdr-voice.owner`) is fresh.
+// 2. Otherwise the copy in the window that has the focus acts (herdr's `window().active`), so the key works in the
+//    window the person is in.
+// 3. Otherwise (no copy's window is active, e.g. a command from `herdr-app do`) the leader acts: a lease in
+//    `herdr-voice.leader` that the copy holding it renews on a heartbeat while it runs.
+//
+// Every copy beats every HEARTBEAT_MS while it runs: it records whether its window is active (`herdr-voice.copies`)
+// and renews the leases it holds. A copy that is gone stops beating, so its leases and entry run out after LEASE_MS
+// and another copy takes over. Copies run on herdr's one script thread, so the first copy to handle a command has
+// taken or renewed its lease before the next one looks.
+//
+// No herdr imports: `get`, `set`, `now`, `active` and `busy` come in, so Node tests it (tests/unit/leader.test.ts).
 
 export const LEADER_KEY = "herdr-voice.leader";
-/** How long a lease lasts without being renewed. A copy that went away loses the lead after this. */
+export const OWNER_KEY = "herdr-voice.owner";
+export const COPIES_KEY = "herdr-voice.copies";
+/** How long a lease or a copy's entry lasts without a heartbeat. */
 export const LEASE_MS = 15_000;
+/** How often a running copy beats: well inside the lease, so a live copy never loses it. */
+export const HEARTBEAT_MS = 5_000;
 
-/** While setup's practice dictation runs, the popup takes the toggle key (shared `{until}`). */
+/** While setup's practice dictation runs, the popup takes the toggle key (shared `{until}`, renewed by the popup). */
 export const PRACTICE_KEY = "herdr-voice.practice";
+/** How long the practice hold lasts without renewal; the popup renews it on its heartbeat. */
+export const PRACTICE_MS = 15_000;
+
+const fresh = (lease, t) => Boolean(lease && typeof lease.until === "number" && lease.until > t);
 
 export class Leader {
-  /** `get(key)` and `set(key, value)` are herdr's `shared` and `setShared`; `now()` the time in ms. */
-  constructor({ id, get, set, now = () => Date.now() }) {
+  /**
+   * `get(key)` and `set(key, value)` are herdr's `shared` and `setShared`; `now()` the time in ms; `active()`
+   * whether this copy's window has the focus (`window()?.active`); `busy()` whether this copy has a dictation under
+   * way (asked to start, or listed by Earful).
+   */
+  constructor({ id, get, set, now = () => Date.now(), active = () => false, busy = () => false }) {
     this.id = id;
     this.get = get;
     this.set = set;
     this.now = now;
+    this.active = active;
+    this.busy = busy;
   }
 
-  /** Whether this copy acts on the command now; takes or renews the lease when it does. */
+  /** Whether this copy acts on a toggle or cancel now; takes or renews what it needs when it does. */
   claim() {
-    const lease = this.get(LEADER_KEY);
     const t = this.now();
-    if (lease && lease.id !== this.id && typeof lease.until === "number" && lease.until > t) return false;
+    const owner = this.get(OWNER_KEY);
+    if (fresh(owner, t)) {
+      if (owner.id !== this.id) return false;
+      this.set(OWNER_KEY, { id: this.id, until: t + LEASE_MS });
+      return true;
+    }
+    return this.claimIdle();
+  }
+
+  /** With no dictation under way (or a command not about one): the copy of the focused window, else the leader. */
+  claimIdle() {
+    const t = this.now();
+    if (!this.active()) {
+      const copies = this.get(COPIES_KEY) ?? {};
+      // Another copy's window has the focus: it acts.
+      if (Object.entries(copies).some(([id, c]) => id !== this.id && c?.active && fresh(c, t))) return false;
+      const lease = this.get(LEADER_KEY);
+      if (fresh(lease, t) && lease.id !== this.id) return false;
+    }
     this.set(LEADER_KEY, { id: this.id, until: t + LEASE_MS });
     return true;
   }
 
-  /** Gives the lead up (the copy closes), so another copy acts on the next command at once. */
+  /** This copy started a dictation: it owns the session until it ends. */
+  own() {
+    this.set(OWNER_KEY, { id: this.id, until: this.now() + LEASE_MS });
+  }
+
+  /** The dictation this copy started has ended. */
+  disown() {
+    if (this.get(OWNER_KEY)?.id === this.id) this.set(OWNER_KEY, null);
+  }
+
+  /**
+   * The heartbeat, every HEARTBEAT_MS while the copy runs: renews its entry (only when it changed or would run out
+   * before the next beats, so shared state is not rewritten needlessly) and the leases it holds.
+   */
+  beat() {
+    const t = this.now();
+    const active = Boolean(this.active());
+    const copies = this.get(COPIES_KEY) ?? {};
+    const mine = copies[this.id];
+    const live = Object.fromEntries(Object.entries(copies).filter(([, c]) => fresh(c, t)));
+    const stale = Object.keys(live).length !== Object.keys(copies).length;
+    if (!mine || mine.active !== active || mine.until - t < 2 * HEARTBEAT_MS || stale) {
+      this.set(COPIES_KEY, { ...live, [this.id]: { active, until: t + LEASE_MS } });
+    }
+    if (this.get(LEADER_KEY)?.id === this.id) this.set(LEADER_KEY, { id: this.id, until: t + LEASE_MS });
+    if (this.busy()) this.own();
+    else this.disown();
+  }
+
+  /** The copy closes: give up its leases and entry, so another copy acts at once. */
   release() {
     if (this.get(LEADER_KEY)?.id === this.id) this.set(LEADER_KEY, null);
+    this.disown();
+    const copies = { ...(this.get(COPIES_KEY) ?? {}) };
+    if (this.id in copies) {
+      delete copies[this.id];
+      this.set(COPIES_KEY, copies);
+    }
   }
 }
 
 /** Whether setup's practice dictation has the toggle key now. */
 export function practicing(get, now = Date.now()) {
-  const p = get(PRACTICE_KEY);
-  return Boolean(p && typeof p.until === "number" && p.until > now);
+  return fresh(get(PRACTICE_KEY), now);
 }
 
 /** A copy's id: random enough to tell copies apart. */

@@ -19,11 +19,48 @@ export function keyStatus(bindings) {
   return taken ? { free, taken } : { free };
 }
 
-/** keys.json's text with `key` bound to the toggle in the `global` section; nothing else changes. */
+/**
+ * keys.json's text with `key` bound to the toggle in the `global` section, changed as little as possible: one line
+ * is added and the person's formatting is kept. Throws when the file already binds `key` to something else (in
+ * `global`), even if herdr did not load it; returns the text unchanged when it already binds the toggle.
+ */
 export function withBinding(text, key) {
-  const keys = text && text.trim() ? JSON.parse(text) : {};
-  keys.global = { ...(keys.global ?? {}), [key]: ACTION };
-  return `${JSON.stringify(keys, null, 2)}\n`;
+  const entry = `${JSON.stringify(key)}: ${JSON.stringify(ACTION)}`;
+  if (!text || !text.trim()) return `{\n  "global": { ${entry} }\n}\n`;
+  const keys = JSON.parse(text);
+  const now = keys?.global?.[key];
+  if (now === ACTION) return text;
+  if (now !== undefined) throw new Error(`keys.json already binds ${key} to ${JSON.stringify(now)}`);
+  let out;
+  const global = /"global"\s*:\s*\{/.exec(text);
+  if (global) {
+    // Into the global section, after its brace, indented like the line that follows.
+    const at = global.index + global[0].length;
+    const rest = text.slice(at);
+    const empty = /^\s*\}/.test(rest);
+    const indent = /^\s*\n([ \t]*)\S/.exec(rest)?.[1];
+    out = empty ? `${text.slice(0, at)} ${entry} ${rest.replace(/^\s*/, "")}` : `${text.slice(0, at)}${indent !== undefined ? `\n${indent}` : " "}${entry},${rest}`;
+  } else {
+    // A new global section after the file's opening brace.
+    const at = text.indexOf("{") + 1;
+    const rest = text.slice(at);
+    const empty = /^\s*\}/.test(rest);
+    const indent = /^\s*\n([ \t]*)\S/.exec(rest)?.[1] ?? "  ";
+    out = `${text.slice(0, at)}\n${indent}"global": { ${entry} }${empty ? "" : ","}${empty ? `\n${rest.replace(/^\s*/, "")}` : rest}`;
+  }
+  // The edit must give exactly the old file plus the binding.
+  const want = { ...keys, global: { ...(keys.global ?? {}), [key]: ACTION } };
+  if (canonical(JSON.parse(out)) !== canonical(want)) throw new Error("keys.json could not be changed safely");
+  return out;
+}
+
+/** JSON with object keys sorted, to compare two values regardless of key order. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 /** How a key reads for people: `ctrl-space` → `Ctrl+Space`. */

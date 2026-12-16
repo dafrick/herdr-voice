@@ -231,6 +231,29 @@ export const expect = baseExpect.extend({
     };
   },
 
+  /** A floating block with this id is in the shown layout (herdr-app status), e.g. a mic a mod placed. */
+  async toShowFloat(herdr: Herdr, id: string, options: { timeout?: number } = {}) {
+    const floats = async () => Object.keys(((await herdr.status()).floats as Record<string, unknown> | undefined) ?? {});
+    const ids = await poll(floats, (f) => f.includes(id) !== this.isNot, options.timeout ?? 10_000);
+    const pass = ids.includes(id);
+    if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} floating block "${id}"`);
+    return {
+      pass,
+      name: "toShowFloat",
+      expected: id,
+      actual: ids,
+      message: () => `expected ${this.isNot ? "no" : "a"} floating block "${id}"; floats: ${ids.join(", ") || "none"}`,
+    };
+  },
+
+  /** herdr-app shows this layout (herdr-app status). */
+  async toShowLayout(herdr: Herdr, name: string, options: { timeout?: number } = {}) {
+    const status = await poll(() => herdr.status(), (s) => (s.layout === name) !== this.isNot, options.timeout ?? 10_000);
+    const pass = status.layout === name;
+    if (pass !== this.isNot) recordCheck(`${this.isNot ? "does not show" : "shows"} layout "${name}"`);
+    return { pass, name: "toShowLayout", expected: name, actual: status.layout, message: () => `expected layout ${name}; it shows ${status.layout}` };
+  },
+
   /** A terminal's visible text contains `text` (waits for it, up to `timeout` ms; `hc read`). */
   async toShowInTerminal(herdr: Herdr, terminal: string, text: string, options: { timeout?: number } = {}) {
     const read = () => herdr.terminalText(terminal).catch((e: Error) => `(cannot read ${terminal}: ${e.message})`);

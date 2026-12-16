@@ -12,8 +12,9 @@ import { WebSocket } from "websocket";
 import { checking, closeOverlay, exec, keys, layout, nextCommand, props, run, setShared, shared, theme } from "herdr";
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
-import { micIn, withoutMic } from "./lib/placement.js";
+import { isCopy, micIn, withoutMic } from "./lib/placement.js";
 import { SETUP_DONE_KEY, SetupFlow } from "./setup.js";
+import { HEARTBEAT_MS } from "./lib/leader.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -84,6 +85,8 @@ export class Popup {
       this.journey = await journeySandbox(exec);
       cx.notify();
     });
+    // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
+    cx.timer.every(HEARTBEAT_MS, () => this.setupFlow?.renewHold());
     // While setup's practice runs, the toggle key comes here (the mic leaves it to the popup, lib/leader.js).
     cx.spawn(async (cx) => {
       for (;;) {
@@ -121,7 +124,7 @@ export class Popup {
       const l = layout();
       run("layout.set", { layout: withoutMic(l) });
       const name = shared("layout");
-      if (typeof name === "string" && name.endsWith("-mic") && l?.cloned_from?.name) run("layout.switch", { name: l.cloned_from.name });
+      if (isCopy(name) && l?.cloned_from?.name) run("layout.switch", { name: l.cloned_from.name });
     } catch (e) {
       this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
     }

@@ -10,12 +10,48 @@ export const MIC_ID = "herdr-voice-mic";
 /** herdr-app's own layouts, replaced on every start: edits go into a copy. */
 export const BUILT_IN = ["main", "terminals", "win98"];
 
-/** The name of our copy of a built-in layout, and the title Settings shows for it. */
-export function copyName(name) {
-  return `${name}-mic`;
+/**
+ * The name of our copy of a built-in layout, and the title Settings shows for it: "-mic" / "+ mic" with the mic,
+ * "-key" / "+ key" for "Skip, use the key", whose copy shows no mic. herdr-app takes no structural edit on its own
+ * layouts (a float is one), so even the hidden copy needs a copy of the layout.
+ */
+export function copyName(name, { hidden = false } = {}) {
+  return `${name}-${hidden ? "key" : "mic"}`;
 }
-export function copyTitle(name) {
-  return `${{ main: "Herdr", terminals: "Terminals", win98: "Herdr 98" }[name] ?? name} + mic`;
+export function copyTitle(name, { hidden = false } = {}) {
+  return `${{ main: "Herdr", terminals: "Terminals", win98: "Herdr 98" }[name] ?? name} + ${hidden ? "key" : "mic"}`;
+}
+
+/** Whether `name` is one of our copies of a built-in layout. */
+export function isCopy(name) {
+  return typeof name === "string" && /-(mic|key)$/.test(name) && BUILT_IN.includes(name.replace(/-(mic|key)$/, ""));
+}
+
+/**
+ * Puts the mic (or, with `hidden`, the key-only copy) into the shown layout. On a built-in layout it first makes
+ * our copy (or switches to the one an earlier setup made) and edits only once herdr shows the copy: if the switch
+ * does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, shared,
+ * sleep}`. Rejects with the reason.
+ */
+export async function placeMic(herdr, { hidden = false, waitMs = 2000 } = {}) {
+  const name = herdr.shared("layout");
+  if (!BUILT_IN.includes(name)) {
+    herdr.run("layout.set", { layout: withMic(herdr.layout(), { hidden }) });
+    return name;
+  }
+  const copy = copyName(name, { hidden });
+  try {
+    herdr.run("layout.clone", { name, as: copy });
+  } catch {
+    // A copy from an earlier setup: use it.
+    herdr.run("layout.switch", { name: copy });
+  }
+  for (let waited = 0; herdr.shared("layout") !== copy; waited += 50) {
+    if (waited >= waitMs) throw new Error(`herdr did not switch to the copy “${copyTitle(name, { hidden })}”; nothing was changed`);
+    await herdr.sleep(50);
+  }
+  herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden }), title: copyTitle(name, { hidden }) } });
+  return copy;
 }
 
 function nodes(node, out = []) {

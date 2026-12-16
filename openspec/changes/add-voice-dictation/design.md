@@ -278,8 +278,10 @@ mod runs `layout.clone {name, as: "<name>-mic"}` first, then `layout.set` on the
 Copies and commands (decided for task 7.7): herdr delivers `<mod>.<command>` only to shown copies, and to every
 one of them. So exactly one placed copy always exists: the visible mic, or, for "Skip, use the key", a hidden
 zero-size copy (rendering nothing, notifying through `notify()`). Of the copies that run (two windows, a mic and
-a popup), a single leader acts on commands: copies elect it through the mod's shared state with a lease the leader
-renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice.
+a popup), a single copy acts on each command: copies elect it through the mod's shared state with a lease the leader
+renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice. Leadership
+follows the work: while a dictation is under way, the copy that started it acts on its toggle and cancel; while
+idle, the copy in the window that has the focus acts (herdr's `window().active`), else the leader.
 
 - *Rejected: editing `layouts/main.json` directly*: herdr-app restores built-in layouts and moves edits to
   `<name>-edited`.
@@ -616,26 +618,40 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   mic" or "Set up…". Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
 - **Install.** The lock file is read from the mod's folder; its URLs must be Earful's GitHub releases (journeys
   also allow `http://127.0.0.1:<port>/`, and only with `HERDR_JOURNEY_SANDBOX=1`). `uname -m` picks the asset;
-  `curl -fsSL --proto =https` downloads it to `bin/.download-<version>.tar.gz`, `sha256sum` checks it ("The
-  download failed verification; nothing was installed"), `tar --strip-components=1` unpacks it into
-  `bin/.unpack-<version>/`, whose `earful version --json` must report the lock's version and a fitting protocol;
-  then it moves to `bin/<version>/` and `bin/current` is pointed at it with a rename. Temporary files go either
-  way. An update installs beside the old version and asks the old copy's service to stop once idle.
+  each install works in a new folder of its own (`mktemp -d bin/.install-XXXXXX`), so a crashed run's leftovers are
+  never reused and two installs at once never meet. `curl -fsSL --proto =https --proto-redir =https` downloads
+  into it ("The download failed"), `sha256sum` checks it ("The download failed verification; nothing was
+  installed"), `tar -tvzf` lists it and anything but plain files and folders with relative paths inside the
+  archive (a link, `/…`, `..`) is refused, `tar --strip-components=1` unpacks it, and its `earful version --json`
+  must report the lock's version and a fitting protocol. It then moves to `bin/<version>/` (if another install
+  put the same release there first, that one is used; a broken folder there is moved aside), and `bin/current`
+  is switched with one rename of a new link. Only then is anything deleted: the work folder, with a broken
+  folder moved aside. An update installs beside the old version, which stays, and asks the old copy's service
+  to stop once idle.
 - **Model.** The catalogue comes from `models.list`; the suggested model is `base`. "Download <id>" calls
   `models.install`, which brings the voice activity model with it; `event.models` shows "Downloading <id> ·
   N%". The step is done when `State.needs` no longer has `model`; until then the mic shows the setup badge.
 - **Key.** Done when a key runs `herdr-voice.toggle`. Else "Use Ctrl+Space" (when free), or, when Ctrl+Space is
-  taken, three free alternatives; the choice is added to the `global` section of keys.json with `writeTextFile`
-  (only if the file did not change meanwhile); nothing else in the file changes.
+  taken, three free alternatives; the choice is added to the `global` section of keys.json as one new line
+  (or a new `global` section), keeping the person's formatting, with `writeTextFile` (only if the file did not
+  change meanwhile). An entry the file already has for that key, even one herdr did not load, is never replaced:
+  setup says so instead.
 - **Mic.** The mic floats over the layout's tab node (`content.tab`) at the bottom right (`herdr-voice-mic`). On
   a personal layout "Add the mic" edits it with `layout.set`; on a built-in one (main, terminals, win98) setup
   says why and "Make my copy with the mic" runs `layout.clone {name, as: "<name>-mic"}` (titled "Herdr + mic"),
-  then `layout.set` on the copy. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
-  notifies through herdr-app. "Remove the mic" takes it out and switches a `-mic` copy back to its original.
-- **Leader.** Every placed copy gets each command; a lease in shared `herdr-voice.leader` (`{id, until}`, 15 s,
-  renewed when the leader acts, released when it closes) decides which one acts; the others ignore `toggle`,
-  `cancel` and `popup`. While setup's practice runs, the popup holds shared `herdr-voice.practice` and takes the
-  toggle key itself; the mic ignores it.
+  then `layout.set` on the copy, but only once herdr shows the copy: if the switch does not come within 2 s, setup
+  stops and changes nothing. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
+  notifies through herdr-app. A float is a structural edit, which herdr-app refuses on its own layouts, so on a
+  built-in layout even the hidden copy needs a copy of the layout: it is named `<name>-key`, titled "Herdr + key",
+  since it shows no mic. "Remove the mic" takes it out and switches such a copy back to its original.
+- **Leader** (design 11). Every placed copy gets each command and one acts (`lib/leader.js`): a dictation's own
+  copy while it is under way (shared `herdr-voice.owner`), else the copy whose window has the focus
+  (`window().active`, recorded in shared `herdr-voice.copies`), else the leader (shared `herdr-voice.leader`). The
+  leases last 15 s, and each copy renews its own on a 5 s heartbeat while it runs, so a long dictation keeps its
+  copy and a copy that is gone loses its leases within 15 s; a copy that closes gives them up at once. The start
+  target is always the acting copy's `focused().terminal`. While setup's practice runs, the popup holds shared
+  `herdr-voice.practice` (15 s, renewed on its own heartbeat, dropped when practice ends or the popup closes) and
+  takes the toggle key itself; the mic ignores it.
 - **Practice.** A dictation with sink `return` on the popup's own connection; the step coaches each state
   ("Starting… wait for the bars before you speak", "Speak now…", "Transcribing…"), shows "You said: “…”" and
   "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it says "We can't hear you. Pick the
