@@ -10,12 +10,14 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `config.rs`, `jsonrpc.rs`; the CLI: `cli.rs`, `client.rs`, `output.rs`. |
+| `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
+| `clerical.toml` | The config `just cli-check` checks the `earful` CLI with. |
 | `crates/earful-client/` | Rust client for the protocol. |
 | `clients/ts/` | `@earful/client`, the TypeScript client: `src/generated/` comes from the schema, `src/client.ts` is written by hand. |
 | `schema/` | `earful.openrpc.json`, the protocol schema, generated and checked in. |
 
-`earful` and `earful-client` are placeholders for now.
+`earful-client` is a placeholder for now.
 
 ## Published interface
 
@@ -30,6 +32,18 @@ list.
 Earful's recipes live in `justfile` here and are imported by the root `justfile`. Run `just` from the repo
 root: in this folder `just` finds only this file. `just earful-build` builds the workspace and `just earful-test`
 runs its tests; both also work from this folder, as every module must build and test on its own (ADR 0003).
+`just cli-check` (root) runs clerical against the `earful` binary with [`clerical.toml`](clerical.toml); a new
+subcommand that only reads, or has `--dry-run`, goes in that file.
+
+**Running it by hand.** Every path comes from `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME` and `HOME`, so point them at a
+scratch folder to keep your real Earful out of it, for example
+`XDG_RUNTIME_DIR=$PWD/.dev/run XDG_CONFIG_HOME=$PWD/.dev/config earful service connect`. Tests must do the same
+(`tests/common/mod.rs` does); they never touch the real `$HOME`.
+
+**Adding a method.** The dispatch table is `Connection::dispatch` in `server.rs`: match the method's `NAME` and
+decode its params with `call::<M>`. Methods not matched there answer "not implemented in this Earful build yet".
+Engines publish state, levels, model progress and results through `events::Hub`; they never write state files.
+Engines that must cancel on `service stop --now` watch `server::Handle::stopping`.
 
 ## Changing the protocol
 

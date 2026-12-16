@@ -1,4 +1,6 @@
-//! The `earful` binary: engine, sinks, server and CLI. Placeholder until `add-repo-foundation` task 4.3.
+//! The `earful` binary: the CLI, and the service with `earful serve`.
 #![forbid(unsafe_code)]
 
-fn main() {}
+fn main() -> std::process::ExitCode {
+    earful::cli::main()
+}

@@ -189,7 +189,7 @@ fn name_schema(named: &mut Map<String, Value>, name: &str, schema: Schema) -> St
     name.to_owned()
 }
 
-/// One OpenRPC content descriptor per property of a params object.
+/// One OpenRPC content descriptor per property of a params object, in name order (see [`render`]).
 fn content_descriptors(params: &Value) -> Vec<Value> {
     let required: Vec<&str> = params
         .get("required")
@@ -199,8 +199,10 @@ fn content_descriptors(params: &Value) -> Vec<Value> {
     let Some(properties) = params.get("properties").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let mut properties: Vec<_> = properties.iter().collect();
+    properties.sort_by(|a, b| a.0.cmp(b.0));
     properties
-        .iter()
+        .into_iter()
         .map(|(name, schema)| {
             let mut schema = schema.clone();
             let description = schema.as_object_mut().and_then(|m| m.remove("description"));
@@ -217,10 +219,13 @@ fn content_descriptors(params: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The document as it is written to disk: pretty JSON with a final newline.
+/// The document as it is written to disk: pretty JSON with sorted keys and a final newline. Keys are sorted
+/// explicitly because a crate elsewhere in the workspace may turn on serde_json's `preserve_order` (toon-format
+/// does), which would otherwise change the order depending on what is built together.
 pub fn render() -> String {
-    let mut text =
-        serde_json::to_string_pretty(&document()).expect("a JSON value always serializes");
+    let mut document = document();
+    document.sort_all_objects();
+    let mut text = serde_json::to_string_pretty(&document).expect("a JSON value always serializes");
     text.push('\n');
     text
 }
