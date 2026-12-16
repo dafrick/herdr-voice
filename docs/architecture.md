@@ -166,7 +166,7 @@ trait Sink {
 | What | Where | Mode |
 |---|---|---|
 | Config | `$XDG_CONFIG_HOME/earful/config.toml` | 0600 |
-| Models | `$XDG_DATA_HOME/earful/models/` | 0644 |
+| Models | `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`; `<file>.partial` while downloading) | 0644 |
 | Last result | `$XDG_RUNTIME_DIR/earful/last.json` (gone at logout) | 0600 |
 | History (opt-out) | `$XDG_DATA_HOME/earful/history/YYYY-MM-DD.jsonl` | 0600, folder 0700, encrypted (ADR 0005) |
 | Stats (opt-out) | `$XDG_DATA_HOME/earful/stats.jsonl` | 0600, encrypted (ADR 0005) |

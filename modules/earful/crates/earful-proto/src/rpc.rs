@@ -154,7 +154,9 @@ methods! {
     ModelsInstall = "models.install" (ModelsInstallParams => Empty) [ModelNotFound]
         "Download, verify and select a model; progress comes as `event.models`.";
     ModelsRemove = "models.remove" (ModelsRemoveParams => Empty) [ModelNotFound, Busy]
-        "Delete an installed model.";
+        "Delete an installed model; refused while it downloads or is in use by a dictation.";
+    ModelsCancel = "models.cancel" (ModelsCancelParams => ModelsCancelResult) [ModelNotFound]
+        "Cancel a model download.";
 }
 
 events! {

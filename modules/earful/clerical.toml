@@ -1,7 +1,8 @@
 # clerical checks the earful CLI with this config (ADR 0004). `just cli-check` runs it with private XDG folders
 # under .dev/cli-check/, so it never touches the person's real Earful. The options are in clerical's README.
 #
-# Only commands that read are listed, plus `service connect`, which starts the service; the teardown stops it.
+# Only commands that read or take --dry-run are listed, plus `service connect`, which starts the service; the
+# teardown stops it. `config get` and `models list` start the service too.
 
 timeout = 10
 teardown = ["earful", "service", "stop", "--now"]
@@ -17,3 +18,30 @@ args = ["service", "connect"]
 
 [[command]]
 args = ["service", "stop"]
+
+[[command]]
+args = ["config", "get"]
+
+[[command]]
+args = ["config", "set", "limit_s=120", "--dry-run"]
+
+[[command]]
+args = ["models", "list"]
+
+[[command]]
+args = ["models", "install", "tiny", "--dry-run"]
+
+[[command]]
+args = ["models", "remove"]
+needs_args = true
+
+[[command]]
+args = ["models", "remove", "tiny", "--dry-run"]
+
+[[command]]
+args = ["models", "cancel"]
+needs_args = true
+
+[[command]]
+args = ["models", "install"]
+needs_args = true

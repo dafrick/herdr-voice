@@ -181,7 +181,7 @@ fn config_and_patch() {
 fn devices_models_and_events() {
     round_trip::<DevicesListResult>(json!([{"name": "USB mic", "default": false}]));
     round_trip::<ModelsListResult>(json!([
-        {"id": "base", "size_bytes": 147951465, "english_only": false, "installed": true, "selected": true}
+        {"id": "base", "size_bytes": 147951465, "english_only": false, "installed": true, "selected": true, "companion": false}
     ]));
     round_trip::<ModelProgress>(json!({
         "id": "base", "state": "failed", "received_bytes": 10, "total_bytes": 20, "detail": "checksum mismatch"

@@ -16,9 +16,9 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 3. Config and models
 
-- [ ] 3.1 `config.toml` (model, language, vocabulary, rules, limit) with validation, atomic writes, `busy` while active; test invalid values and the busy case
-- [ ] 3.2 Model catalogue with checksums; `models.install` with `.partial` + verify + progress; test a corrupted download
-- [ ] 3.3 Missing-model reporting in `State.needs`; test
+- [x] 3.1 `config.toml` (model, language, vocabulary, rules, limit) with validation, atomic writes, `busy` while active; test invalid values and the busy case
+- [x] 3.2 Model catalogue with checksums; `models.install` with `.partial` + verify + progress; test a corrupted download
+- [x] 3.3 Missing-model reporting in `State.needs`; test
 
 ## 4. Recording and transcription
 
@@ -55,7 +55,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
 - [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
-- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format and the engine's cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, rubato (with its DSP crates), ringbuf and hound (cargo vet) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
+- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format and the engine's cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, rubato (with its DSP crates), ringbuf and hound, and for model downloads ureq, ureq-proto, utf8-zero, rustls-webpki, aws-lc-rs, aws-lc-sys (record the due diligence), sha2, tempfile, fastrand, once_cell, zeroize, cc and find-msvc-tools (cargo vet; the aws-lc due diligence is in design 6; `trusted.ring` and the getrandom 0.2 exemption exist only for targets where rustls-webpki uses ring, not for our builds) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
 
 - [ ] 8.5 CPU variants on x86_64 (design 18, "CPU level"): build a baseline variant with `GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF` beside the x86-64-v3 one in the same tarball; the entry point picks one from the CPU's features before loading a model, together with the Vulkan choice of design 5; test that it picks the baseline on a CPU without AVX2 and v3 on one with it
 

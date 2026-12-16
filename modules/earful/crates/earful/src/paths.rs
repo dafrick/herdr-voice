@@ -11,6 +11,8 @@ pub struct Paths {
     pub runtime_dir: PathBuf,
     /// `$XDG_CONFIG_HOME/earful/config.toml`.
     pub config_file: PathBuf,
+    /// `$XDG_DATA_HOME/earful/models/`: the Whisper models.
+    pub models_dir: PathBuf,
 }
 
 /// Why the paths could not be worked out.
@@ -20,6 +22,8 @@ pub enum PathsError {
     NoRuntimeDir,
     /// Neither `XDG_CONFIG_HOME` nor `HOME` is set to an absolute path.
     NoConfigDir,
+    /// Neither `XDG_DATA_HOME` nor `HOME` is set to an absolute path.
+    NoDataDir,
 }
 
 impl std::fmt::Display for PathsError {
@@ -29,6 +33,10 @@ impl std::fmt::Display for PathsError {
             PathsError::NoConfigDir => write!(
                 f,
                 "neither XDG_CONFIG_HOME nor HOME is set to an absolute path"
+            ),
+            PathsError::NoDataDir => write!(
+                f,
+                "neither XDG_DATA_HOME nor HOME is set to an absolute path"
             ),
         }
     }
@@ -48,9 +56,13 @@ impl Paths {
         let config = absolute_var("XDG_CONFIG_HOME")
             .or_else(|| absolute_var("HOME").map(|home| home.join(".config")))
             .ok_or(PathsError::NoConfigDir)?;
+        let data = absolute_var("XDG_DATA_HOME")
+            .or_else(|| absolute_var("HOME").map(|home| home.join(".local").join("share")))
+            .ok_or(PathsError::NoDataDir)?;
         Ok(Paths {
             runtime_dir: runtime.join("earful"),
             config_file: config.join("earful").join("config.toml"),
+            models_dir: data.join("earful").join("models"),
         })
     }
 

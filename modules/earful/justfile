@@ -5,10 +5,11 @@
 earful-build:
     cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml
 
-# Run Earful's tests: the Rust workspace and the TypeScript client in clients/ts
+# Run Earful's tests: the Rust workspace, config and models against a test-mode build, and the TypeScript client
 [group('dev')]
 earful-test: earful-client-install
     cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml
+    cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test config_models
     pnpm --dir {{source_directory()}}/clients/ts test
 
 # Install the TypeScript client's development tools from the repo's pnpm lock file, without install scripts

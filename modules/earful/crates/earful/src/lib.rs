@@ -8,6 +8,7 @@ pub mod client;
 pub mod config;
 pub mod events;
 pub mod jsonrpc;
+pub mod models;
 pub mod output;
 pub mod paths;
 pub mod runtime;

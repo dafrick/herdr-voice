@@ -39,8 +39,10 @@ export interface Methods {
   "models.list": { params: T.Empty; result: T.ModelsListResult };
   /** Download, verify and select a model; progress comes as `event.models`. */
   "models.install": { params: T.ModelsInstallParams; result: T.Empty };
-  /** Delete an installed model. */
+  /** Delete an installed model; refused while it downloads or is in use by a dictation. */
   "models.remove": { params: T.ModelsRemoveParams; result: T.Empty };
+  /** Cancel a model download. */
+  "models.cancel": { params: T.ModelsCancelParams; result: T.ModelsCancelResult };
 }
 
 /** Every event: the payload of its notification. */

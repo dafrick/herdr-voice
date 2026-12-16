@@ -102,8 +102,58 @@ worker thread, fed by the pipeline (13).
 
 ### 6. Models: fixed, checksummed catalogue
 Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs and SHA-256. Download over HTTPS
-(`ureq` + `rustls`) to `.partial`, verify, rename into `$XDG_DATA_HOME/earful/models/`. Progress in `models.json`
-and `event.models`.
+(`ureq` + `rustls`) to `.partial`, verify, rename into `$XDG_DATA_HOME/earful/models/`. Progress only as
+`event.models` (no state files).
+
+- **Source.** The official whisper.cpp GGML files, `huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-<id>.bin`,
+  pinned to one commit so a URL always names the same bytes. Sizes and SHA-256 are the Git LFS ids Hugging Face's
+  API reports for that commit; `tiny`, `tiny.en`, `base` and `base.en` were also downloaded and hashed. A new
+  commit or model is a code change.
+- **TLS.** rustls with the aws-lc-rs provider cut to its TLS 1.3 suites, so nothing older is negotiated, and
+  X25519MLKEM768 first (ADR 0005); Mozilla's roots from `webpki-roots`. ureq over reqwest for its small tree.
+- **Hosts.** Redirects are followed by hand (at most 5), and every URL, the first and each redirect, must be
+  `https://` on the default port to `huggingface.co`, `*.hf.co` or `cdn-lfs*.huggingface.co`, with no user name.
+  As of 2026-12 the pinned URLs answer 302 to `us.aws.cdn.hf.co` (signed, short-lived), so each attempt starts
+  again at `huggingface.co`. Plain HTTP to `127.0.0.1` exists only in `test-mode` builds, for the fixture server.
+- **Why aws-lc-rs.** ring has no X25519MLKEM768, which ADR 0005 asks for, and the Rust-only providers are young.
+  aws-lc-rs and aws-lc-sys are maintained by AWS's cryptography team (`aws/aws-lc-rs`), are rustls's default
+  provider, and are under ISC/Apache-2.0 with the OpenSSL-derived and MIT/BSD parts `deny.toml` allows. AWS-LC
+  is a BoringSSL fork that is fuzzed continuously (OSS-Fuzz), has parts formally verified (s2n-bignum, SAW proofs
+  of its AES-GCM, SHA-2 and other primitives), and has FIPS 140-3 validated releases. cargo-deny reports no open
+  advisory. On x86_64 and aarch64 Linux it builds through `cc` from pregenerated sources, with no CMake and no
+  bindgen (checked in the build output; the `cmake` crate is only its fallback builder, for FIPS and unusual
+  targets). The cost is about 2 million lines of C and assembly, and extra compile time on clean and CI builds.
+- **Install.** `models.install` returns at once; a thread per model downloads, hashing at the end. A cut transfer
+  is tried four times in all (1, 2, 4 s apart). It resumes with `Range: bytes=N-` and `If-Range` set to the first
+  response's ETag (or Last-Modified), so a changed file comes back whole (200) and starts again. A 206 must start at
+  N and its `Content-Range` total, like a 200's `Content-Length`, must be the catalogue's size. A wrong start
+  starts again; a wrong total fails. More bytes than the catalogue's size stop it (`failed`). A partial file left by
+  an earlier run, whose source is unknown, is started again. A complete file whose SHA-256 differs is deleted. Any
+  failure ends with `failed`, a `detail`, and no partial file.
+- **Commit.** Once verified, the install waits until no dictation is active. Then, holding the lock of the
+  installs in progress and the hub's state lock, it renames the file into place (0644) and selects the model.
+  Installing an installed model only selects it; installing one that is downloading does nothing more.
+- **Voice activity model.** The catalogue also holds a companion: Silero VAD v6.2.0 (`ggml-org/whisper-vad` at
+  `9ffd54a`, MIT, 885 kB, design 18), whose URL, SHA-256 and size are public constants in `models::catalogue`
+  for the transcriber. Every Whisper install first fetches it the same way (`.partial`, SHA-256, rename) when it
+  is missing or corrupt; it sends no progress of its own, and its failure fails the install. Being small, the
+  file is hashed whenever its size or modification time changes, so a corrupt one counts as missing.
+  `models.list` shows it last with `companion: true`; it cannot be selected. `models.install` of its id installs
+  it alone; `models.remove` deletes it (not during a dictation). `Models::vad_path()` is what the transcriber
+  loads. A usable model, for `State.needs` and the start check (`error_model`), is the selected Whisper model
+  plus this file.
+- **Progress.** `downloading` with `received_bytes`, at most every 250 ms, then `verifying` with every byte in,
+  then `installed`, `cancelled` or `failed`.
+- **Cancel.** `models.cancel` stops an install up to its commit: `{cancelled: true}`, then state `cancelled` and
+  the partial file deleted, nothing selected. After the commit it answers `{cancelled: false}` and the install ends
+  `installed`, so the answer and the outcome always agree. `models.remove` only deletes. It is refused (`busy`)
+  while the model downloads, and for the selected model while a dictation is active. Stopping the service cancels
+  every install that has not committed. An install counts as activity, so the idle exit waits.
+- **Installed** means the file is under its final name with the catalogue's size; only verified files get that
+  name, so listing does not hash.
+- **Needs.** `State.needs` holds `model` while the selected model, or the voice activity model, is missing or
+  (for the latter) corrupt. It is recomputed at start,
+  after `config.set`, install and remove, and at each `dictation.status`, so a file deleted by hand is noticed.
 
 ### 7. herdr-terminal sink through `hc connect` and a framed attach
 Spawn `hc connect`, `hello {framed: true}`, `terminal.get` for the size, `terminal.attach` at that size with no
@@ -114,7 +164,29 @@ replaces this path.
 
 ### 8. Configuration and last result
 Earful is the only writer of `config.toml`; clients use `config.set`, which validates and writes atomically and is
-refused while a dictation is active. The last result (raw, final, target, outcome) lives in
+refused while a dictation is active.
+
+- **Validation**, with the error naming the setting as `field: message` (`invalid_config`'s `detail`, and the CLI
+  message): `model` in the catalogue; `language` `auto` or an ISO 639-1 code Whisper knows; `vocabulary` at most
+  100 terms of 1–80 characters; `rules` at most 100, `from` 1–80 and `to` 0–200 characters; `limit_s` 1–1800;
+  `idle_exit_s` 1–86400; `device` 1–200 characters; `clients.allowed_origins` at most 32 `http(s)://host[:port]`
+  origins (`http` or `https`, a DNS name of non-empty labels, an IPv4 address or a bracketed IPv6 address, and an
+  optional port from 1 to 65535, nothing after it). Text holds no control characters. A key the file may not hold
+  (`limit = 60`, `[client]`, `rules[0].too`) is an error naming it, so a typo is not lost. `config.set` patches stay
+  lenient, as the protocol says clients may send fields a service does not know. A file that fails validation
+  stops `earful serve` with that message.
+- **Writing.** A temporary file in the same folder (0600, folder 0700), synced, renamed over `config.toml`, the
+  folder synced.
+- **Busy.** A dictation is active while `State.sessions` lists it; the session engine drives that, so the config
+  and model code need no other hook. `busy` names the first session's owner and target label. `config.set`, the
+  install's commit and removing the selected model check and act under the hub's state lock (`Hub::while_idle`), so
+  no session can be added between the check and the write. The remaining gap is on the session side: the session
+  engine must add its session and read the config it starts with in one `Hub::update_state`. Until it does (#13),
+  a dictation starting during a `config.set` may start with the old or the new settings, never a mix.
+- **Live.** The server, the installer and the session engine read the config from one store, so a change applies to
+  the next dictation, the next handshake (`allowed_origins`) and the idle timer without a restart.
+- **CLI.** `earful config set KEY=VALUE...`: a value is TOML when it parses as one, otherwise text.
+  `--dry-run` reads the file, applies and validates the change, and writes nothing; it does not start the service. The last result (raw, final, target, outcome) lives in
 `$XDG_RUNTIME_DIR/earful/last.json` (0600), so it survives idle exit and disappears at logout.
 
 ### 9. Mod ↔ Earful
@@ -216,8 +288,10 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `{id}`), so adding a field to one does not rename the others in generated clients.
 - **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
   reconnect: the port and token change at every start, so the caller fetches them again.
-- **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
-  `event.models`.
+- **Models.** `models.install` returns at once; progress and the end (`installed`, `cancelled`, or `failed` with
+  `detail`) come as `event.models`. `models.cancel {id}` → `{cancelled}` stops a download; `models.remove` only
+  deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. `ModelEntry.companion` marks
+  the voice activity model. All three were settled before 1.0.0 was released, so they are part of 1.0.0.
 
 ### 18. Engine readings (tasks 4.1–4.4, 9.0)
 Where decisions 4, 5 and 16 leave room, the engine reads them as follows:

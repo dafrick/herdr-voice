@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use earful_proto::types::{DictationResult, Level, ModelProgress, State};
+use earful_proto::types::{DictationResult, Level, ModelProgress, Session, State};
 use tokio::sync::{broadcast, watch};
 
 /// The shortest gap between two `event.state` notifications on one connection. A change is sent at once when
@@ -88,6 +88,22 @@ impl Hub {
             change(state);
             *state != before
         });
+    }
+
+    /// Runs `f` only while no session is listed, holding the state's lock so no session can start meanwhile;
+    /// otherwise returns the first active session. `f` must not touch the hub. This is how `config.set`, model
+    /// selection and `models.remove` refuse with `busy` without a gap; the session engine closes its side by
+    /// adding a session (and reading the config it starts with) inside one [`Hub::update_state`].
+    pub fn while_idle<T>(&self, f: impl FnOnce() -> T) -> Result<T, Box<Session>> {
+        let mut out = None;
+        self.inner.state.send_if_modified(|state| {
+            out = Some(match state.sessions.first() {
+                Some(session) => Err(Box::new(session.clone())),
+                None => Ok(f()),
+            });
+            false
+        });
+        out.expect("send_if_modified runs its closure")
     }
 
     /// Watches the state.
