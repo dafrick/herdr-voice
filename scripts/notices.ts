@@ -97,7 +97,8 @@ ${titles.map((t, n) => `  ${n + 1}. ${t}`).join("\n")}
     section(5, titles[4], `The Rust standard library is licensed under the Apache License 2.0 or the MIT licence, at your option; it is\nused here under the MIT licence. Its full notices, also for the crates it is built from, are in\nshare/doc/rust/COPYRIGHT-library.html of the Rust ${i.rustVersion} toolchain.\n\nCopyright (c) The Rust Project Developers\n\n${mitPermission}`),
     section(6, titles[5], i.crates),
   ];
-  return `${[head, ...sections].join("\n")}`.replace(/[ \t]+$/gm, "").replace(/\n+$/, "\n");
+  // LF only (.gitattributes): some crates' licence files have CRLF endings.
+  return [head, ...sections].join("\n").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n+$/, "\n");
 }
 
 /** zig's lib folder from `zig env` (ZON since zig 0.14, JSON before). */

@@ -38,6 +38,7 @@ test("the notices hold every component, the crates last, and nothing from this m
   assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"));
   assert.doesNotMatch(text, /\/nix\/store|\/home\//);
   assert.equal(renderNotices(inputs), text);
+  assert.doesNotMatch(renderNotices({ ...inputs, crates: "a\r\nb  \r\n" }), /\r| $/m, "LF only, no trailing blanks");
 });
 
 test("reads zig's lib folder from `zig env` in either output format", () => {
