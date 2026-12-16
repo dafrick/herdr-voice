@@ -4,6 +4,9 @@
 [cargo-vet]
 version = "0.10"
 
+[imports.ariel-os]
+url = "https://raw.githubusercontent.com/ariel-os/ariel-os/main/supply-chain/audits.toml"
+
 [imports.bytecode-alliance]
 url = "https://raw.githubusercontent.com/bytecodealliance/wasmtime/main/supply-chain/audits.toml"
 
@@ -19,110 +22,42 @@ url = "https://raw.githubusercontent.com/divviup/libprio-rs/main/supply-chain/au
 [imports.mozilla]
 url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 
-[[exemptions.aho-corasick]]
-version = "1.1.5"
-criteria = "safe-to-deploy"
-notes = "Build-time only: string search inside regex, which bindgen uses while generating whisper.cpp bindings; never linked into earful. Audit before the first earful release (add-voice-dictation task 8.4)."
+[imports.zcash]
+url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
+
+[policy.earful]
+dependency-criteria = { hound = "safe-to-run" }
+notes = "hound (a WAV reader) is a dev-dependency and the optional dependency of the test-mode feature only (ADR 0018); test-mode is never in a release build (release-features-check fails if test-mode or hound appears there), so safe-to-run is enough for it."
 
 [[exemptions.alsa]]
 version = "0.11.0"
 criteria = "safe-to-deploy"
-notes = "Safe ALSA bindings used by cpal's Linux host; the only system library Earful may need (ADR 0017). Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
+notes = "Safe ALSA bindings under cpal's Linux host (ADR 0017). Exempt: due diligence, not a full audit (13.2k lines, 763 unsafe lines, nearly all one-line FFI calls checked with acheck!). No build.rs; no file, network or process code. Reviewed the PCM path cpal uses: IO::readi converts buf.len() to frames with snd_pcm_bytes_to_frames, so ALSA cannot write past the slice; PCM is (*mut snd_pcm_t, Cell<bool>) and only Send. Not reviewed: seq, mixer, ctl, hctl, rawmidi and direct/ (mmap ioctls). Sole long-time maintainer diwic; Mozilla audited 0.4.3 to 0.9.1. No RustSec advisories. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.alsa-sys]]
 version = "0.4.0"
 criteria = "safe-to-deploy"
-notes = "Raw ALSA FFI declarations for the alsa crate, linking libasound.so.2 (ADR 0017). Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
+notes = "Raw ALSA FFI declarations linking libasound.so.2 (ADR 0017). Exempt: due diligence, not a full audit. build.rs only probes alsa with pkg-config (dynamic link); bindgen runs only with the use-bindgen feature (off), so the checked-in pregenerated bindings (about 14.8k lines of extern declarations, the source of the 2.5k unsafe hits) are used. No code with behaviour. Not reviewed: each declaration against alsa-lib's headers. Google audited 0.2.1 for safe-to-run. No RustSec advisories. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.android_system_properties]]
 version = "0.1.7"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.arboard]]
-version = "3.7.0"
-criteria = "safe-to-deploy"
-notes = "1Password's clipboard crate, used only to set text (clipboard sink and the ADR 0012 fallback). Default features off (no image support), wayland-data-control on; on Linux it is pure Rust and links no system library (checked with ldd). Audit before the first Earful release (task 8.4)."
-
-[[exemptions.audio-codec-algorithms]]
-version = "0.8.1"
-criteria = "safe-to-deploy"
-notes = "Small sample-format helpers used by cpal; no I/O. Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.audioadapter]]
-version = "5.0.0"
-criteria = "safe-to-deploy"
-notes = "Buffer adapter traits used by rubato's API; no I/O, tiny. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.audioadapter-buffers]]
-version = "5.2.0"
-criteria = "safe-to-deploy"
-notes = "Buffer adapters used by rubato's API; no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.audioadapter-sample]]
-version = "5.2.0"
-criteria = "safe-to-deploy"
-notes = "Sample conversion helpers used by rubato's API; no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.autocfg]]
-version = "1.5.2"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
 [[exemptions.aws-lc-rs]]
 version = "1.20.0"
 criteria = "safe-to-deploy"
-notes = "The crypto provider under rustls for model downloads (TLS 1.3, X25519MLKEM768 first; ADR 0005). Due diligence (design 6, 'Why aws-lc-rs'): maintained by AWS's cryptography team (aws/aws-lc-rs), rustls's default provider, ISC AND (Apache-2.0 OR ISC); chosen over ring, which has no X25519MLKEM768. No open RustSec advisory (cargo-deny). A line-by-line cargo vet audit is still due with task 8.4 of add-voice-dictation."
+notes = "The crypto provider under rustls for model downloads (TLS 1.3, X25519MLKEM768 first). Exempt: due diligence (design 6), not a full audit. build.rs only checks features and test cfgs and selects aws-lc-sys. 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Maintained by AWS's cryptography team; rustls's default provider. No RustSec advisories. Not reviewed: the unsafe FFI wrappers line by line. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.aws-lc-sys]]
 version = "0.48.0"
 criteria = "safe-to-deploy"
-notes = "AWS-LC (a BoringSSL fork) for aws-lc-rs. Due diligence (design 6): maintained by AWS's cryptography team; fuzzed continuously in OSS-Fuzz; parts formally verified (s2n-bignum, SAW proofs); FIPS 140-3 validated releases; licences ISC, Apache-2.0, MIT, BSD-3-Clause and the OpenSSL-derived terms deny.toml allows. On our Linux targets it builds through cc from pregenerated sources, with no CMake, no bindgen and no network (checked in the build output); cmake is only its fallback builder. About 2M lines of C/asm: we rely on AWS's review, fuzzing and proofs rather than our own reading; record the cargo vet entry with task 8.4 of add-voice-dictation."
-
-[[exemptions.bindgen]]
-version = "0.72.1"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.bitflags]]
-version = "2.13.2"
-criteria = "safe-to-deploy"
-notes = "Pulled in by rustix (setsid and getuid for the service). Published by KodrAus, the bitflags maintainer; imported audits cover 2.11.1, the diff to 2.13.2 is not audited yet. Same exemption as clerical; audit the diff with the next bitflags update."
-
-[[exemptions.block-buffer]]
-version = "0.12.2"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Buffer helper under digest; imported audits cover 0.10.3."
-
-[[exemptions.cc]]
-version = "1.14.0"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.cfg-if]]
-version = "1.0.5"
-criteria = "safe-to-deploy"
-notes = "Ubiquitous one-macro crate for cfg selection; no runtime code of its own. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.clang-sys]]
-version = "1.9.1"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
+notes = "AWS-LC (a BoringSSL fork) for aws-lc-rs. Exempt: due diligence (design 6), not an audit; about 1.5M lines of C, headers and asm. Reviewed the 9k-line builder: bindings are pregenerated per target in src/; the only binary objects are builder/prebuilt-nasm/*.obj (Windows with the prebuilt-nasm feature only); the cc builder compiles and runs small compiler probes and calls rustc -vV, cmake is the fallback and FIPS builder; AWS_LC_SYS_* variables can redirect to a system AWS-LC. No network code. RUSTSEC-2026-0044 to 0048 are fixed since 0.39.0. Not reviewed: the AWS-LC C/asm (we rely on its fuzzing, s2n-bignum/SAW proofs and FIPS validation). Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.clipboard-win]]
 version = "5.5.0"
 criteria = "safe-to-deploy"
 notes = "arboard's Windows clipboard backend; compiled only on Windows, not on the Linux release (ADR 0017). Audit before a Windows release."
-
-[[exemptions.cmake]]
-version = "0.1.58"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.const-oid]]
-version = "0.10.3"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). OID constants under digest; no imported audit."
 
 [[exemptions.coreaudio-rs]]
 version = "0.14.2"
@@ -132,55 +67,15 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.cpal]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
-notes = "Earful's microphone input (design 4, add-voice-dictation 4.1). The de facto Rust audio I/O crate (RustAudio); on Linux only its ALSA host is compiled. Unsafe code is the ALSA FFI. Critical dependency: audit (or import an audit that covers it) before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.cpufeatures]]
-version = "0.3.2"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). CPU feature detection under sha1; imported audits cover 0.3.1."
-
-[[exemptions.crossbeam-utils]]
-version = "0.8.23"
-criteria = "safe-to-deploy"
-notes = "Concurrency primitives used by ringbuf/cpal; widely used and reviewed in the ecosystem. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.crypto-common]]
-version = "0.2.2"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Shared traits under digest; imported audits cover 0.1.6."
-
-[[exemptions.dasp_sample]]
-version = "0.11.0"
-criteria = "safe-to-deploy"
-notes = "Sample format conversion traits used by cpal (and our downmix); no unsafe-heavy code, no I/O. Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
+notes = "Earful's microphone input (design 4). Exempt: due diligence, not a full audit (28k lines). Reviewed: build.rs only reads CPAL_ASIO_DIR to set a cfg; on Linux with default features only the core (Data::from_parts slice casts) and host/alsa (about 1.9k lines, 10 unsafe) compile; the wake pipe (libc pipe/read/write/close), unsafe impl Sync for StreamInner, and the capture buffer (period_size*frame_size, passed to readi, bounded by the buffer length). The realtime feature casts into alsa::PCM's private layout; it is off. Not reviewed: the other hosts (pipewire, pulse, jack, wasapi, coreaudio, aaudio, webaudio; about 20k lines). No RustSec advisories. Publisher rustaudio-publish-bot (RustAudio org). Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.data-encoding]]
 version = "2.11.1"
 criteria = "safe-to-deploy"
 notes = "Pulled in by tungstenite to base64-encode the handshake's Sec-WebSocket-Accept; no unsafe in the encode path we use, no I/O. No imported audit; audit with tungstenite."
 
-[[exemptions.digest]]
-version = "0.11.3"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Trait crate under sha1; no imported audit for 0.11."
-
 [[exemptions.dispatch2]]
 version = "0.3.1"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.downcast-rs]]
-version = "1.2.1"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Small trait-object downcasting helper used by wayland-backend; no I/O, no unsafe beyond Any. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.either]]
-version = "1.19.0"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.equivalent]]
-version = "1.0.3"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
@@ -189,85 +84,20 @@ version = "3.4.0"
 criteria = "safe-to-deploy"
 notes = "Error type of clipboard-win (arboard on Windows); compiled only on Windows, not on the Linux release (ADR 0017). Audit before a Windows release."
 
-[[exemptions.fastrand]]
-version = "2.5.0"
-criteria = "safe-to-deploy"
-notes = "Non-cryptographic random names for tempfile's temporary files (config.toml is written through one); smol-rs, published by taiki-e; imported audits cover 2.3.0. Not used for anything secret. Audit the diff with task 8.4 of add-voice-dictation."
-
-[[exemptions.find-msvc-tools]]
-version = "0.1.18"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
 [[exemptions.fixedbitset]]
 version = "0.5.9"
 criteria = "safe-to-deploy"
-notes = "Bit set used by petgraph (clipboard stack of arboard); no I/O. Imported audits cover 0.4.2. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.fs_extra]]
-version = "1.3.0"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.futures-task]]
-version = "0.3.34"
-criteria = "safe-to-deploy"
-notes = "Part of futures-util, same team and release; no imported audit for this version. Audit with futures-util."
+notes = "Bit set under petgraph (clipboard stack). Exempt: partial review of the 0.4.2 -> 0.5.9 diff (Google and the Bytecode Alliance audited 0.4.2). 0.5 stores blocks in a raw NonNull<MaybeUninit<SimdBlock>> buffer. Reviewed: the Vec into_parts/from_raw_parts round trips in grow_inner, Drop, into_ones and clone_from; bit < length checks before unchecked access; Masks::new range asserts; SIMD block intrinsics behind cfg(target_feature). All patterns looked sound, but not every one of the 78 unsafe lines was traced. No I/O, no build.rs. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.futures-util]]
 version = "0.3.34"
 criteria = "safe-to-deploy"
-notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
-
-[[exemptions.gethostname]]
-version = "1.1.0"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Tiny wrapper over gethostname(2), used by x11rb for X authority lookup. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.getrandom]]
-version = "0.2.17"
-criteria = "safe-to-deploy"
-notes = "Pulled in by ring, which cargo vet sees for targets where rustls-webpki uses it; our Linux build uses aws-lc-rs, not ring. Same rust-random crate as the 0.4 exemption. Audit with task 8.4 of add-voice-dictation."
-
-[[exemptions.getrandom]]
-version = "0.4.4"
-criteria = "safe-to-deploy"
-notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
-
-[[exemptions.glob]]
-version = "0.3.4"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.hashbrown]]
-version = "0.15.5"
-criteria = "safe-to-deploy"
-notes = "rust-lang's hash table (the one in std), older version pulled in by petgraph (clipboard stack of arboard). Imported audits cover other versions. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.hashbrown]]
-version = "0.17.2"
-criteria = "safe-to-deploy"
-notes = "Pulled in by indexmap. Published by the rust-lang/hashbrown team (std's HashMap); the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
-
-[[exemptions.hound]]
-version = "3.5.1"
-criteria = "safe-to-deploy"
-notes = "WAV reader for tests and the test-mode feature only (ADR 0018); never in release builds. Pure Rust, reads files the test or test script names. Audit before test mode ships in any distributed build (add-voice-dictation task 8.4)."
-
-[[exemptions.hybrid-array]]
-version = "0.4.16"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Array type under block-buffer and crypto-common; no imported audit."
-
-[[exemptions.indexmap]]
-version = "2.15.0"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+notes = "Stream and Sink helpers for the WebSocket (only sink and std). Exempt: due diligence, not a full audit (26k lines, 139 unsafe, concentrated in FuturesUnordered, lock::Mutex/BiLock and pin projections). No build.rs; no file, network or process code. Imported safe-to-deploy deltas from Mozilla, Zcash, the Bytecode Alliance and Ariel OS cover 0.3.21 -> 0.3.34, but no full safe-to-deploy audit roots the chain (Google audited 0.3.28 for safe-to-run only). rust-lang/futures-rs team, published by taiki-e. RUSTSEC-2020-0059 and 2020-0062 fixed long ago. Our audit of futures-task 0.3.31 roots its sibling. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.itertools]]
 version = "0.13.0"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
+notes = "Build-time only (bindgen). Exempt: partial review. No build.rs, no proc macro, no file, network, process or environment code. All 5 unsafe uses (either_or_both.rs insert_left/insert_right: ptr::read then ptr::write with nothing that can panic in between, then unreachable_unchecked after an always-matching match) are sound. Not reviewed line by line: the remaining ~13.7k lines of safe iterator code. Imported safe-to-deploy deltas cover 0.10.5 to 0.14.0 but have no full-audit root; ISRG's 0.14.0 -> 0.13.0 is safe-to-run only. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.jni]]
 version = "0.22.5"
@@ -299,35 +129,10 @@ version = "0.3.107"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.libc]]
-version = "0.2.191"
-criteria = "safe-to-deploy"
-notes = "Pulled in by tokio, mio, socket2 and getrandom. Published by the rust-lang/libc team; the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
-
-[[exemptions.libloading]]
-version = "0.8.9"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: clang-sys loads libclang with it while bindgen runs in whisper-rs-sys's build script; never linked into earful. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.lock_api]]
-version = "0.4.14"
-criteria = "safe-to-deploy"
-notes = "Lock traits under parking_lot (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.log]]
-version = "0.4.35"
-criteria = "safe-to-deploy"
-notes = "Build-time only for this crate set: logging facade used by bindgen and cc; whisper-rs's log backend is off, so it is not in earful's Linux runtime tree. Audit before the first earful release (add-voice-dictation task 8.4)."
-
 [[exemptions.mach2]]
 version = "0.6.0"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.minimal-lexical]]
-version = "0.2.1"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.ndk]]
 version = "0.9.0"
@@ -342,17 +147,7 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.nom]]
 version = "8.0.0"
 criteria = "safe-to-deploy"
-notes = "Parser combinators used by tree_magic_mini (clipboard stack of arboard) to read MIME rules; no I/O. Imported audits cover 7.1.3. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.num-complex]]
-version = "0.4.6"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.num-integer]]
-version = "0.1.47"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
+notes = "Parser combinators under tree_magic_mini (clipboard stack). Exempt: partial review. Mozilla audited up to 7.1.3; the 7.1.3 -> 8.0.0 diff (about 11.7k changed lines, the OutputMode/Parser redesign) was not reviewed in full. All 4 unsafe reviewed: str get_unchecked at indices from str::find or len (char boundaries). No build.rs, no I/O. Earful never calls MIME autodetection. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.num_enum]]
 version = "0.7.6"
@@ -389,30 +184,10 @@ version = "0.3.2"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.once_cell]]
-version = "1.21.4"
-criteria = "safe-to-deploy"
-notes = "Lazy statics in rustls and tempfile; widely used, by matklad (its design is in std as OnceLock). Imported audits cover older versions. Audit the diff with task 8.4 of add-voice-dictation."
-
-[[exemptions.os_pipe]]
-version = "1.2.4"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Creates pipes for wl-clipboard-rs to pass data; small, by oconnor663. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.parking_lot]]
-version = "0.12.5"
-criteria = "safe-to-deploy"
-notes = "Amanieu's locks (trusted by Mozilla, ISRG and Bytecode Alliance), used by arboard to guard its clipboard state. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.parking_lot_core]]
-version = "0.9.12"
-criteria = "safe-to-deploy"
-notes = "Core of parking_lot (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
-
 [[exemptions.petgraph]]
 version = "0.8.3"
 criteria = "safe-to-deploy"
-notes = "Graph library used by tree_magic_mini (clipboard stack of arboard) for its MIME type tree; no I/O. Audit before the first Earful release (task 8.4)."
+notes = "Graph library under tree_magic_mini's MIME tree (clipboard stack). Exempt: partial review. No build.rs, no I/O. All 18 unsafe blocks reviewed and sound (unionfind unchecked indexing behind bounds checks and the unsafe IndexType trait, index_twice disjoint &mut, matrix_graph swap_nonoverlapping, stable_graph and graph index_twice_mut asserts). The remaining 27k lines of safe graph algorithms were not reviewed. Earful never calls MIME autodetection (arboard passes MimeType::Text). Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.pin-project-lite]]
 version = "0.2.19"
@@ -424,16 +199,6 @@ version = "1.15.0"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.prettyplease]]
-version = "0.2.37"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.primal-check]]
-version = "0.3.4"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
 [[exemptions.proc-macro-crate]]
 version = "3.5.0"
 criteria = "safe-to-deploy"
@@ -442,97 +207,27 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.quick-xml]]
 version = "0.41.0"
 criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). XML parser used by wayland-scanner at build time only, on the protocol files shipped in wayland-protocols. Audit before the first Earful release (task 8.4)."
+notes = "Compile time only: XML parser inside the wayland-scanner proc macro, reading vendored protocol XML. Exempt: Mozilla's imported audits cover exactly 0.41.0 (Google 0.30.0, Mozilla 0.30.0 -> 0.37.5 -> 0.41.0) but only at safe-to-run, and cargo vet asks safe-to-deploy of build dependencies. #![forbid(unsafe_code)], no build.rs; File::open only in from_file helpers. Not reviewed for safe-to-deploy (35k lines). Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.r-efi]]
 version = "7.2.0"
 criteria = "safe-to-deploy"
 notes = "UEFI bindings, a dependency of getrandom only on UEFI targets; never built for Linux or macOS. Exempt until an imported audit covers it."
 
-[[exemptions.rand]]
-version = "0.10.5"
-criteria = "safe-to-deploy"
-notes = "Pulled in by tungstenite for client frame masking keys (masking is not a security boundary on loopback). rust-random team; imported audits cover 0.10.3, the diff to 0.10.5 is not audited yet. Audit the diff with the next update."
-
-[[exemptions.realfft]]
-version = "3.5.1"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
 [[exemptions.redox_syscall]]
 version = "0.5.18"
 criteria = "safe-to-deploy"
-notes = "Redox OS system calls under parking_lot_core; compiled only on Redox, never on our targets. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.regex]]
-version = "1.13.2"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.regex-automata]]
-version = "0.4.19"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.regex-syntax]]
-version = "0.8.12"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.ringbuf]]
-version = "0.6.0"
-criteria = "safe-to-deploy"
-notes = "Lock-free SPSC ring buffer from the audio callback to the capture worker (design 4). Small crate with unsafe atomics; widely used. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.rubato]]
-version = "5.1.1"
-criteria = "safe-to-deploy"
-notes = "Resamples microphone audio to 16 kHz on the capture worker (design 4). Pure Rust DSP (FFT resampler), no I/O; widely used in Rust audio. Audit before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.rustc-hash]]
-version = "2.1.5"
-criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
+notes = "Redox OS system calls under parking_lot_core; compiled only on target_os = redox, never on earful's Linux targets (ADR 0017). Not reviewed (4.7k lines, 178 unsafe raw syscall wrappers); Mozilla audited up to 0.3.5 and Zcash 0.4.1 -> 0.5.1 at safe-to-run only. Audit before adding any Redox target."
 
 [[exemptions.rustfft]]
 version = "6.4.1"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.rustls-webpki]]
-version = "0.103.17"
-criteria = "safe-to-deploy"
-notes = "Certificate verification for rustls (model downloads); rustls project, published by Daniel McCarney (cpu), co-maintainer with ctz whom Mozilla and the Bytecode Alliance trust. Critical: audit or trust before the first earful release, task 8.4 of add-voice-dictation."
+notes = "FFT under realfft/rubato (resampling to 16 kHz, design 4). Exempt: not fully audited (55k lines, 1432 unsafe, almost all in the SIMD backends: avx about 400, sse about 300, neon about 300; wasm_simd off). Reviewed: no build.rs, no proc macro, no file, network, process or environment access; the avx/sse/neon features are on through realfft's defaults and the backend is chosen at runtime by feature detection; array_utils::workaround_transmute casts only after TypeId checks that the element types are equal. The butterfly kernels' get_unchecked and SIMD loads were not checked one by one. Google audited 6.1.0 for safe-to-run. Input is microphone audio after our own downmix; no network input reaches it. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.rustversion]]
 version = "1.0.23"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.schemars]]
-version = "1.2.3"
-criteria = "safe-to-deploy"
-notes = "Build-time only in effect: earful-proto uses it to describe protocol types for schema generation; it reads no input and does no I/O. Widely used (de facto Rust JSON Schema crate); no imported audit set covers 1.x yet. Audit it, or import an audit set that covers it, before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.schemars_derive]]
-version = "1.2.3"
-criteria = "safe-to-deploy"
-notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.scopeguard]]
-version = "1.2.0"
-criteria = "safe-to-deploy"
-notes = "Defer-on-drop helper under lock_api (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.sha1]]
-version = "0.11.0"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Imported audits cover 0.10.6; audit the diff with the next update."
-
-[[exemptions.sha2]]
-version = "0.11.3"
-criteria = "safe-to-deploy"
-notes = "SHA-256 of downloaded models against the compiled-in catalogue (ADR 0013, ADR 0014); RustCrypto, the standard Rust implementation, same release line as digest 0.11 already exempted for tungstenite. Imported audits cover 0.10.9. Critical (model integrity rests on it): audit the diff before the first earful release, task 8.4 of add-voice-dictation."
 
 [[exemptions.signal-hook-registry]]
 version = "1.4.9"
@@ -544,105 +239,20 @@ version = "1.2.1"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.slab]]
-version = "0.4.12"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.smallvec]]
-version = "1.16.6"
-criteria = "safe-to-deploy"
-notes = "Small-vector type used by parking_lot_core and wayland-backend (clipboard stack of arboard). Imported audits cover 1.15.2. Audit before the first Earful release (task 8.4)."
-
 [[exemptions.socket2]]
 version = "0.6.7"
 criteria = "safe-to-deploy"
 notes = "Pulled in by tokio for socket setup. Published by the rust-lang/socket2 team; imported audits cover 0.6.5 and trust its maintainer Thomasdezeeuw for other versions. Audit the diff with the next tokio update."
-
-[[exemptions.strength_reduce]]
-version = "0.2.4"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.tempfile]]
-version = "3.27.0"
-criteria = "safe-to-deploy"
-notes = "Atomic writes of config.toml: a 0600 temporary file in the same folder, then a rename (design 8). Stebalien's crate, the standard choice; imported audits cover 3.3.0. Audit the diff with task 8.4 of add-voice-dictation."
-
-[[exemptions.thiserror]]
-version = "2.0.21"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.thiserror-impl]]
-version = "2.0.21"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.tokio-tungstenite]]
-version = "0.30.0"
-criteria = "safe-to-deploy"
-notes = "The WebSocket server and CLI client (ADR 0009, design 1), a critical networking dependency. Used with default features off (only `handshake`: no TLS, no connect helper); we set 1 MiB message and frame limits and check Host and Origin ourselves. The standard tokio WebSocket crate (snapshot-io org, formerly daniel-abramov), no imported audit. Audit it before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
-
-[[exemptions.toml_datetime]]
-version = "1.1.3+spec-1.1.0"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.toml_edit]]
 version = "0.25.21+spec-1.1.0"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.toml_parser]]
-version = "1.1.7+spec-1.1.0"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.toon-format]]
-version = "0.7.0"
-criteria = "safe-to-deploy"
-notes = "TOON output for the earful CLI (ADR 0004), the official Rust implementation, pinned =0.7.0 with default features off (no CLI or TUI crates). Same version clerical exempts. No imported audit exists; we audit it ourselves before earful's first release. Tracked as task 8.4 of add-voice-dictation."
-
-[[exemptions.transpose]]
-version = "0.2.3"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.tree_magic_mini]]
-version = "3.2.2"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). MIME sniffing in wl-clipboard-rs, used only for autodetected types; arboard copies text with an explicit text MIME type. Published by mbrubeck (trusted by Mozilla). Audit before the first Earful release (task 8.4)."
-
-[[exemptions.tungstenite]]
-version = "0.30.0"
-criteria = "safe-to-deploy"
-notes = "The WebSocket protocol implementation under tokio-tungstenite; parses every frame a client sends, so it is critical. Widely used, fuzzed upstream, no imported audit. We cap messages and frames at 1 MiB. Audit it with tokio-tungstenite before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
-
-[[exemptions.typenum]]
-version = "1.20.1"
-criteria = "safe-to-deploy"
-notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Type-level numbers under hybrid-array, compile-time only; no imported audit for this version."
-
 [[exemptions.ureq]]
 version = "3.6.0"
 criteria = "safe-to-deploy"
-notes = "The HTTPS client for model downloads (design 6): blocking, rustls only (default features off, no gzip, no cookies), https_only. Chosen over reqwest/hyper for its small tree. Published by algesten (Martin Algesten), its long-time maintainer; imported audits cover 2.9.1. Critical (networking): audit before the first earful release, task 8.4 of add-voice-dictation."
-
-[[exemptions.ureq-proto]]
-version = "0.7.2"
-criteria = "safe-to-deploy"
-notes = "ureq's HTTP/1.1 protocol state machine (parsing responses from the model server); same author as ureq. Critical (parses network input): audit with ureq before the first earful release, task 8.4 of add-voice-dictation."
-
-[[exemptions.utf8-zero]]
-version = "0.8.1"
-criteria = "safe-to-deploy"
-notes = "UTF-8 decoding helper in ureq (header and error text); same author as ureq, no unsafe I/O. Audit with ureq, task 8.4 of add-voice-dictation."
-
-[[exemptions.visibility]]
-version = "0.1.1"
-criteria = "safe-to-deploy"
-notes = "Proc macro that changes item visibility at compile time (used by the rubato/audioadapter family); generates no runtime code. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
+notes = "The HTTPS client for model downloads (design 6): rustls only, default features off. Exempt: due diligence, not an audit. #![forbid(unsafe_code)], no build.rs. Bytecode Alliance audits cover 2.9.1, 2.9.6 -> 2.10.0 and 2.10.0 -> 3.1.4; not reviewed: the gap 2.9.1 -> 2.9.6 (266 src lines) and 3.1.4 -> 3.6.0 (about 6.1k src lines). File use is only File as a send body and multipart (unused). Proxy::try_from_env honours ALL_PROXY/HTTPS_PROXY by default; TLS stays end-to-end and the host allowlist and SHA-256 checks still apply. Our delta audit covers ureq-proto, its HTTP parser. Maintainer algesten. No RustSec advisories. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.wasm-bindgen]]
 version = "0.2.130"
@@ -667,32 +277,7 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.wayland-backend]]
 version = "0.3.17"
 criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's Wayland wire implementation, pure Rust (no client_system feature, so libwayland is not linked). Audit before the first Earful release (task 8.4)."
-
-[[exemptions.wayland-client]]
-version = "0.31.15"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's Wayland client; talks only to $WAYLAND_DISPLAY. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.wayland-protocols]]
-version = "0.32.13"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated Wayland protocol bindings (Smithay); no logic of its own. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.wayland-protocols-wlr]]
-version = "0.3.12"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated bindings for wlroots protocols, here wlr-data-control (Smithay). Audit before the first Earful release (task 8.4)."
-
-[[exemptions.wayland-scanner]]
-version = "0.31.11"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Proc macro run at build time to generate the Wayland bindings from protocol XML (Smithay). Audit before the first Earful release (task 8.4)."
-
-[[exemptions.wayland-sys]]
-version = "0.31.11"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's FFI declarations; with wayland-backend's pure-Rust backend nothing is linked or loaded (checked with ldd). Audit before the first Earful release (task 8.4)."
+notes = "Wayland wire protocol for arboard's wl-clipboard-rs (clipboard sink). Exempt: partial review. Only the pure-Rust client path is compiled (client_system and log off). Reviewed in full: rs/socket.rs (recvmsg/sendmsg with SCM_RIGHTS, CMSG_CLOEXEC, bounded buffers), rs/wire.rs (bounds-checked length and array parsing, validated CStr), rs/map.rs and the client_impl unsafe sites (BorrowedFd::borrow_raw lifetimes). WAYLAND_DEBUG=1 prints protocol messages (not clipboard text) to stderr. Not reviewed: sys/ libwayland FFI (not compiled here), rs/server_impl (compiled, unused) and the remaining dispatch logic line by line. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.web-sys]]
 version = "0.3.107"
@@ -702,17 +287,12 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.whisper-rs]]
 version = "0.16.0"
 criteria = "safe-to-deploy"
-notes = "Rust bindings to whisper.cpp, Earful's speech model runtime (ADR 0014); pinned with =. Thin safe wrappers over whisper-rs-sys; the unsafe code is FFI. Earful also uses its VAD wrapper (WhisperVadContext, design 18): its new() leaks the path CString (into_raw, never freed; Earful loads the VAD model once) and panics on a NUL in the path (Earful refuses such paths first, with its own message). FullParams::set_abort_callback_safe is unsound for any closure type except Box<dyn FnMut() -> bool> (the trampoline reads the stored Box<Box<dyn FnMut>> as F) and leaks it; Earful passes exactly that type (design 18). Critical dependency: audit before the first earful release (add-voice-dictation task 8.4)."
+notes = "Rust bindings to whisper.cpp, Earful's speech runtime (ADR 0014), pinned with =. Exempt: due diligence, not a full audit (4.1k lines, 128 unsafe, all FFI). build.rs only forwards DEP_WHISPER_WHISPER_CPP_VERSION. Reviewed what Earful uses: full() refuses empty input; segment and token accessors are bounds-checked against n_segments; set_language, set_initial_prompt and the VAD path leak their CString (into_raw, never freed) and panic on NUL (Earful rejects NUL and control characters first); set_abort_callback_safe is sound for Box<dyn FnMut() -> bool> and leaks it. Not reviewed: grammar, logging hooks, standalone and raw-api. No RustSec advisories. Publisher tazz4843. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.whisper-rs-sys]]
 version = "0.15.0"
 criteria = "safe-to-deploy"
-notes = "Builds and links whisper.cpp 1.8.3 statically (ADR 0014) with cmake and bindgen. Its build script runs cmake on the vendored whisper.cpp sources and does no network access. Critical dependency: audit with whisper-rs before the first earful release (add-voice-dictation task 8.4)."
-
-[[exemptions.windowfunctions]]
-version = "0.1.1"
-criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
+notes = "Builds whisper.cpp 1.8.3 statically (ADR 0014). Exempt: due diligence, not an audit; the vendored C/C++ and shaders (about 225k lines, no prebuilt binaries) are upstream whisper.cpp/ggml, which we rely on. build.rs copies the sources into OUT_DIR (fs_extra), runs bindgen (or copies src/bindings.rs when WHISPER_DONT_GENERATE_BINDINGS is set) and cmake, and forwards every WHISPER_*, GGML_* and CMAKE_* environment variable to cmake, so the build environment can change the build. No network by default: GGML_CPU_KLEIDIAI=ON would make CMake FetchContent download KleidiAI (MD5-pinned); it is off. The vulkan feature builds a shader generator at build time. No RustSec advisories. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.windows]]
 version = "0.62.2"
@@ -744,16 +324,6 @@ version = "0.59.3"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.windows-link]]
-version = "0.2.1"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.windows-link]]
-version = "0.100.0"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
 [[exemptions.windows-numerics]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
@@ -774,27 +344,12 @@ version = "0.2.1"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
-[[exemptions.winnow]]
-version = "1.0.5"
-criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
-
-[[exemptions.wl-clipboard-rs]]
-version = "0.9.5"
-criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Wayland data-control client (the code behind wl-copy); arboard keeps it in-process, it serves the selection from a thread, no fork. Audit before the first Earful release (task 8.4)."
-
 [[exemptions.x11rb]]
 version = "0.13.2"
 criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Pure-Rust X11 client; connects only to $DISPLAY to own the clipboard selection. Published by psychon, the x11rb maintainer. Audit before the first Earful release (task 8.4)."
+notes = "X11 connection for arboard's X11 clipboard. Exempt: partial review. #![forbid(unsafe_code)] unless allow-unsafe-code, which arboard does not enable; all 75 unsafe are in xcb_ffi, not compiled. RustConnection connects to $DISPLAY (Unix or abstract socket, or TCP for host:N) and reads Xauthority through x11rb-protocol. About 7.4k hand-written lines plus 19.5k generated request code, not reviewed line by line. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
 
 [[exemptions.x11rb-protocol]]
 version = "0.13.2"
 criteria = "safe-to-deploy"
-notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated X11 protocol types for x11rb; no I/O of its own. Published by psychon, the x11rb maintainer. Audit before the first Earful release (task 8.4)."
-
-[[exemptions.zeroize]]
-version = "1.9.2"
-criteria = "safe-to-deploy"
-notes = "Clears key material in rustls and aws-lc-rs; RustCrypto. Imported audits cover 1.9.1. Audit the diff with task 8.4 of add-voice-dictation."
+notes = "X11 protocol (de)serialisers for x11rb. Exempt: partial review. no_std, #![forbid(unsafe_code)], no build.rs. About 142k lines, almost all generated parsers, safe and bounds-checked through slice parsing; not reviewed line by line. xauth.rs reads XAUTHORITY or ~/.Xauthority; resource_manager can read Xresources files but arboard does not use it. Policy: ADR 0005 (docs/adrs/0005-security-first.md); re-review on every update."
