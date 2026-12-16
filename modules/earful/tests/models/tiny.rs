@@ -156,9 +156,13 @@ fn speech_is_transcribed_and_the_model_stays_warm() {
     let mut again = request(&model, fixture("speech.wav"));
     again.language = Language::Auto;
     again.vocabulary = vec!["LibriVox".into(), "with\0nul".into()];
-    let second = words(&w.transcribe(again).unwrap());
+    let second = words(&w.transcribe(again.clone()).unwrap());
     assert!(second.contains(FIXTURE_WORD), "{second}");
-    // Preload and two requests: one load, the model stayed warm.
+    // The same language and vocabulary again reuse the decoding settings (whisper-rs leaks a copy per build).
+    let third = words(&w.transcribe(again).unwrap());
+    assert_eq!(third, second);
+    assert_eq!(w.param_builds(), 2);
+    // Preload and three requests: one load, the model stayed warm.
     assert_eq!(w.loads(), 1);
 }
 

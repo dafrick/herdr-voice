@@ -27,7 +27,15 @@ service takes `flock` on `earful.lock` in the runtime folder before it listens; 
 Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}`, 0600) atomically. Idle exit after
 10 minutes with no session, closing any connections (ADR 0007). WebSocket server: `tokio-tungstenite`, which checks
 `Host` and `Origin` in its handshake callback (ADR 0009). Messages are capped at 1 MiB (`max_message_size`), and
-`hello` compares the token in constant time.
+`hello` compares the token in constant time. Both ends (`server::ws_config`, which the CLI's client uses too) set
+every tungstenite limit explicitly: messages and frames at 1 MiB in, a 128 KiB write buffer and at most 2 MiB
+buffered out (`max_write_buffer_size`, which tungstenite leaves unbounded). Each message to a client is flushed
+before the next, and the whole send of one message may take at most 10 s (`WRITE_TIMEOUT`): a client that has not
+taken in all of a message 10 s after its send began is disconnected and its buffers freed. That includes a client
+that reads, but too slowly (under about 100 KiB/s for a 1 MiB message; results are a few KiB, and the text and
+outcome survive in `last.json` and the state for `result.last` and `dictation.status`), so a stuck or hostile
+client holds at most the kernel's socket buffers and one message, never a growing queue (events it missed are
+dropped by the hub's broadcast, which keeps only the newest).
 
 Details of the service shell (tasks 2.1–2.4):
 
@@ -115,6 +123,18 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   `https://` on the default port to `huggingface.co`, `*.hf.co` or `cdn-lfs*.huggingface.co`, with no user name.
   As of 2026-12 the pinned URLs answer 302 to `us.aws.cdn.hf.co` (signed, short-lived), so each attempt starts
   again at `huggingface.co`. Plain HTTP to `127.0.0.1` exists only in `test-mode` builds, for the fixture server.
+- **Proxies.** Downloads honour an HTTP CONNECT proxy from the environment, in ureq's order: the first of
+  `ALL_PROXY`, `HTTPS_PROXY` and `HTTP_PROXY` (each before its lowercase form) that parses and is `http://` or
+  `https://`, minus the hosts in `NO_PROXY` (`download::proxy_from`). `HTTP_PROXY` serves the HTTPS downloads too,
+  unlike curl. This build has no SOCKS, and ureq itself would pick a SOCKS `ALL_PROXY` over an HTTP `HTTPS_PROXY`
+  and then connect directly (only a `log::warn!` that nothing shows): Earful skips SOCKS proxies, and when only
+  SOCKS proxies are set the download fails naming the variable, never going direct. Networks that allow the internet only through a proxy need it for the one-time model
+  download, the only network use (ADR 0013), so it is kept rather than turned off. A proxy carries only the
+  connection: TLS runs end to end to the model's host, so the proxy sees the host name but not the paths or contents, and
+  every URL, the first and each redirect, is checked against the rules above before anything is sent. When a
+  download uses a proxy (one was chosen and `NO_PROXY` does not exempt the model's host), the service logs `downloading <file> through the proxy <host>:<port>` on stderr, never
+  the user name or password the variable may hold. Tests use a fake CONNECT proxy (`tests/fixture_proxy`), from
+  the environment through the binary and with redirects in process.
 - **Why aws-lc-rs.** ring has no X25519MLKEM768, which ADR 0005 asks for, and the Rust-only providers are young.
   aws-lc-rs and aws-lc-sys are maintained by AWS's cryptography team (`aws/aws-lc-rs`), are rustls's default
   provider, and are under ISC/Apache-2.0 with the OpenSSL-derived and MIT/BSD parts `deny.toml` allows. AWS-LC
@@ -437,7 +457,13 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   closure's own type, so it is sound only with a `Box<dyn FnMut() -> bool>` closure, which is what Earful passes; it
   also never frees it. Each inference that reaches Whisper leaks three allocations (two boxes and the closure) and
   one count each of two `Arc`s, so the transcriber's shared state is never freed: an estimated 60–80 bytes per
-  dictation, one per inference, nothing for recordings the gate or VAD ends. The VAD model comes with the request
+  dictation, one per inference, nothing for recordings the gate or VAD ends. Its `set_language` and
+  `set_initial_prompt` leak too: each copies its string into a `CString` it never frees. Built per request, that
+  was the language (one 32-byte allocation) and the whole vocabulary prompt (up to 100 terms of 80 characters:
+  about 8 KiB in ASCII, up to 32 KiB in other scripts) per dictation that reaches Whisper. The worker therefore
+  builds the decoding settings once per language and vocabulary and clones them for each request (a clone copies
+  the pointers; nothing frees what they point to), so these leak once per change of language or vocabulary
+  (or a replaced worker), not per dictation; `param_builds` counts the builds and the model test checks the reuse. The VAD model comes with the request
   (`Vad::File` with `Models::vad_path()` from the session, `Vad::Off` in test builds for a catalogue without one),
   else from the transcriber (`Vad::Own`). Greedy decoding with `best_of` 5 for temperature fallback, up to 8
   threads, no context carried between windows, non-speech tokens

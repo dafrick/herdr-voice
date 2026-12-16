@@ -53,6 +53,15 @@ close the connection.
 - **WHEN** a client sends `hello` asking for protocol 1.3
 - **THEN** the reply is error `protocol_too_new` naming 2.0.0 and 1.3
 
+### Requirement: Clients that do not read
+The system SHALL disconnect a client that has not read the whole of a message 10 s after the service began sending
+it, so no client can make the service hold messages for it without limit.
+
+#### Scenario: Client that never reads
+- **GIVEN** a client subscribed to events and stopped reading
+- **WHEN** a message to it is not fully read 10 s after its send began
+- **THEN** the service drops that connection and what it buffered for it, and keeps serving other clients
+
 ### Requirement: Access to the WebSocket
 The system SHALL write its address and a token that changes at every start to a connection file in the runtime
 folder that only the user can read. A connection whose first message is not a `hello` with that token SHALL be

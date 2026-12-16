@@ -67,7 +67,9 @@ can use `@earful/client` in [`clients/ts/`](clients/ts/): typed calls and events
 
 To connect: run `earful service connect --json` (or read `connection.json`), open the WebSocket at `url` with no
 `Origin` header (a browser page needs its origin in `clients.allowed_origins`), and send `hello` with the `token`
-as the first message, within 2 s. Anything else closes the connection. Messages are limited to 1 MiB. Subscribe with
+as the first message, within 2 s. Anything else closes the connection. Messages are limited to 1 MiB, and a client
+that has not read a whole message 10 s after the service started sending it is disconnected, so keep reading events
+while you are subscribed. Subscribe with
 `events.subscribe`; `event.state` comes within 250 ms of a change and never while nothing changes. When the service
 exits it closes the connection; fetch `url` and `token` again before reconnecting, as both change at every start.
 
@@ -75,6 +77,16 @@ exits it closes the connection; fetch `url` and `token` again before reconnectin
 
 Audio never leaves your machine and is never stored. Text leaves your machine only if you turn on a remote cleanup
 provider yourself.
+
+The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
+other host, also after a redirect). If your network needs a proxy, Earful uses the one your environment names, in
+this order: `ALL_PROXY`, `HTTPS_PROXY`, then `HTTP_PROXY` (each before its lowercase form), except for hosts in
+`NO_PROXY`. Unlike curl, which uses `HTTP_PROXY` only for plain-HTTP URLs, Earful also uses it for its HTTPS
+downloads when the other two are unset. Only HTTP CONNECT proxies (`http://` or `https://`) work. A SOCKS proxy is
+skipped in favour of the next variable, and when only SOCKS proxies are set the download fails and says so; Earful
+never quietly connects directly instead. Set these where the service starts, as it reads its own environment. The proxy sees which host Earful connects to, but not the
+files' paths or contents, since TLS runs through it to Hugging Face. When a download uses a proxy, the service logs its host and
+port (never a user name or password) on stderr, which `earful serve` shows.
 
 ## More
 

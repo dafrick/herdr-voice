@@ -2,6 +2,11 @@
 //! in process where a test needs to drive the state.
 
 mod common;
+#[expect(
+    dead_code,
+    reason = "the proxy fixture serves several test binaries; this one uses some"
+)]
+mod fixture_proxy;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -273,6 +278,99 @@ fn release_build_refuses_a_test_script() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["error"]["code"], "usage");
     assert!(env.connection().is_none());
+}
+
+#[test]
+fn downloads_use_the_proxy_from_the_environment_and_log_it_without_credentials() {
+    // Design 6, "Proxies": `HTTPS_PROXY` (and `ALL_PROXY`, `HTTP_PROXY`) are honoured for model downloads, and the
+    // service says so on stderr, naming the proxy's host and port but never its credentials. The fake proxy
+    // refuses every target but the loopback, so nothing reaches the internet.
+    let env = TestEnv::new("proxy-env");
+    let proxy = fixture_proxy::serve();
+    let child = env
+        .command(&["serve"])
+        .env(
+            "HTTPS_PROXY",
+            format!("http://someone:secret@{}", proxy.addr),
+        )
+        // SOCKS, which this build cannot use, is skipped for the HTTP proxy rather than bypassed.
+        .env("ALL_PROXY", "socks5://127.0.0.1:9")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    runtime_rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let reply = call(&mut ws, 2, "models.install", json!({"id": "tiny"})).await;
+        assert!(reply.get("result").is_some(), "{reply}");
+    });
+    let connects = wait_for(10 * SECOND, || {
+        let seen = proxy.seen();
+        (!seen.is_empty()).then_some(seen)
+    })
+    .expect("the download did not go through the proxy");
+    assert_eq!(connects[0].target, "huggingface.co:443");
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("through the proxy {}", proxy.addr)),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("secret") && !stderr.contains("someone"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_socks_proxy_alone_fails_the_download_instead_of_going_direct() {
+    let env = TestEnv::new("proxy-socks");
+    let child = env
+        .command(&["serve"])
+        .env("ALL_PROXY", "socks5h://someone:secret@127.0.0.1:9")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    let detail = runtime_rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["models"]}),
+        )
+        .await;
+        let reply = call(&mut ws, 3, "models.install", json!({"id": "tiny"})).await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        loop {
+            let event = recv(&mut ws, 10 * SECOND).await.expect("no failed event");
+            if event["method"] == "event.models" && event["params"]["state"] == "failed" {
+                return event["params"]["detail"].as_str().unwrap().to_string();
+            }
+        }
+    });
+    assert!(
+        detail.contains("ALL_PROXY") && detail.contains("SOCKS"),
+        "{detail}"
+    );
+    assert!(!detail.contains("secret"), "{detail}");
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("through the proxy"), "{stderr}");
+    assert!(!stderr.contains("secret"), "{stderr}");
 }
 
 #[test]
@@ -714,6 +812,70 @@ mod events {
                 .await
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_never_reads_is_closed_and_others_go_on() {
+        // A client that subscribes and then never reads: once the socket buffers are full, each send waits; after
+        // the write timeout the service drops that connection (and what it had buffered for it) instead of
+        // holding it, and its slot, for ever.
+        let server = Server::bind(Options {
+            write_timeout: Duration::from_millis(500),
+            ..Options::new(earful::config::defaults())
+        })
+        .await
+        .unwrap();
+        let info = server.connection_info();
+        let hub = server.hub();
+        tokio::spawn(server.run(std::future::pending(), || {}));
+        let mut stuck = connect_hello_as(&info, "stuck").await;
+        let mut other = connect_hello_as(&info, "other").await;
+        call(
+            &mut stuck,
+            2,
+            "events.subscribe",
+            json!({"topics": ["result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "stuck")
+            .expect("the stuck client is listed")
+            .id;
+        let outcome = Outcome {
+            id: "s1".into(),
+            code: OutcomeCode::Returned,
+            reason: None,
+            detail: None,
+            notes: vec![],
+            at: "2026-12-16T00:00:00Z".into(),
+        };
+        let result = DictationResult {
+            id: "s1".into(),
+            text: "x".repeat(256 * 1024),
+            raw: String::new(),
+            sink: Sink::Return,
+            target: None,
+            outcome,
+        };
+        let listed =
+            |hub: &earful::events::Hub| hub.connections().iter().any(|c| c.client == "stuck");
+        let started = Instant::now();
+        let mut sent = 0usize;
+        while listed(&hub) {
+            assert!(
+                started.elapsed() < 15 * SECOND,
+                "a client that never reads is still connected after {sent} results of 256 KiB"
+            );
+            hub.publish_result(id, result.clone());
+            sent += 1;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The others are served as before.
+        let status = call(&mut other, 3, "dictation.status", json!({})).await;
+        assert!(status.get("result").is_some(), "{status}");
+        drop(stuck);
     }
 
     #[tokio::test]

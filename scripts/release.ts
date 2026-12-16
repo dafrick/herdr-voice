@@ -19,7 +19,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { run } from "./lib/tools.ts";
+import { cleanGitEnv, run } from "./lib/tools.ts";
 import type { RunResult } from "./lib/tools.ts";
 import { checkEarfulLock } from "./check/earful-lock.ts";
 import { checkNotices, noticesPath } from "./notices.ts";
@@ -96,6 +96,29 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
   env.XDG_CACHE_HOME = join(targetDir, "..", "cache");
   if (arch === "x86_64") for (const k of ggmlV3) env[k] = variant === "v3" ? "ON" : "OFF";
   return env;
+}
+
+/**
+ * The variables a stray environment could change a release build through: whisper-rs-sys passes every `GGML_*`,
+ * `WHISPER_*` and `CMAKE_*` variable to CMake as a definition, and the cmake crate also reads `CMAKE` (the program)
+ * and the `TARGET_`/`HOST_` forms. The cc and cmake crates add `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (and
+ * `TARGET_`/`HOST_`/`<VAR>_<target>` forms) to every C and C++ compile, so a `-march=native` left in a shell would
+ * reach the release. None of these is needed: the build sets its own (`buildEnv`), and zig needs no flags.
+ */
+const buildSteering = [
+  /^((TARGET|HOST)_)?(CMAKE|GGML|WHISPER)(_|$)/,
+  /^((TARGET|HOST)_)?(C|CXX|CPP|LD)FLAGS(_.+)?$/,
+];
+
+/**
+ * The whole environment of a variant's build: `base` (this process's, without GIT_*) with every variable matching
+ * `buildSteering` removed, then the variant's own (`buildEnv`). Run it with `exactEnv`, so the build sees nothing
+ * else of that kind. Variables from [env] in .cargo/config.toml still apply where unset, as they are the repo's.
+ */
+export function buildProcessEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = "", base: NodeJS.ProcessEnv = cleanGitEnv()): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("GIT_") && !buildSteering.some((re) => re.test(k))) env[k] = v;
+  return { ...env, ...buildEnv(arch, variant, targetDir, vulkanLibDir) };
 }
 
 /** The cargo-zigbuild arguments of a variant's build. */
@@ -200,7 +223,7 @@ export function earfulBuild(root: string, variant: Variant): void {
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
-  const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildEnv(arch, variant, targetDir, vulkanLibDir) });
+  const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildProcessEnv(arch, variant, targetDir, vulkanLibDir), exactEnv: true });
   process.stdout.write(r.output);
   if (r.status !== 0) fail(`the ${variant} build failed`);
   const out = builtBinary(root, arch, variant);
