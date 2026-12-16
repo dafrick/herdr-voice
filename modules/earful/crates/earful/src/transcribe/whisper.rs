@@ -49,8 +49,6 @@ struct Shared {
     vad_loads: AtomicU64,
     /// The VAD model, when not the one next to each request's Whisper model.
     vad_model: Option<PathBuf>,
-    /// Whether a missing VAD model was already logged.
-    vad_missing_logged: AtomicBool,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -96,16 +94,17 @@ impl WhisperTranscriber {
 
     /// Where requests with Whisper model `model` look for the VAD model.
     pub fn vad_model_path(&self, model: &Path) -> PathBuf {
-        let _ = model;
-        todo!()
+        self.shared
+            .vad_model
+            .clone()
+            .unwrap_or_else(|| vad::model_path(model))
     }
 
     /// The state of the VAD model for Whisper model `model`, for the service to report: with
     /// [`vad::VadFile::Missing`] requests decide no speech with the energy gate alone, with
     /// [`vad::VadFile::Damaged`] they fail until the file is installed again.
     pub fn vad_status(&self, model: &Path) -> vad::VadFile {
-        let _ = model;
-        todo!()
+        vad::check_file(&self.vad_model_path(model))
     }
 
     /// How many times a VAD model was loaded: stays the same while it is warm.
@@ -145,6 +144,7 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
     let worker = Worker {
         loaded: None,
         vad: None,
+        vad_missing: None,
         failed: None,
         shared: Arc::clone(shared),
     };
@@ -203,6 +203,8 @@ struct Loaded {
 struct Worker {
     loaded: Option<Loaded>,
     vad: Option<vad::Detector>,
+    /// The missing VAD model last logged.
+    vad_missing: Option<PathBuf>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
     shared: Arc<Shared>,
@@ -274,15 +276,17 @@ impl Worker {
             .shared
             .vad_model
             .clone()
-            .unwrap_or_else(|| model.with_file_name(vad::VAD_MODEL_FILE));
+            .unwrap_or_else(|| vad::model_path(model));
         if self.vad.as_ref().is_none_or(|d| d.path() != path) {
             self.vad = None;
-            if !path.is_file() {
-                if !self.shared.vad_missing_logged.swap(true, Ordering::Relaxed) {
+            if vad::check_file(&path) == vad::VadFile::Missing {
+                // Logged once per missing path, and again if it goes missing after it was found.
+                if self.vad_missing.as_ref() != Some(&path) {
                     eprintln!(
                         "earful: no voice activity model at {}; deciding no speech with the energy gate alone",
                         path.display()
                     );
+                    self.vad_missing = Some(path);
                 }
                 return Ok(None);
             }
@@ -291,6 +295,7 @@ impl Worker {
                 message,
             })?;
             self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
+            self.vad_missing = None;
             self.vad = Some(detector);
         }
         Ok(self.vad.as_mut())

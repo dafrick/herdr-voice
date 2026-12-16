@@ -395,10 +395,17 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   Whisper invents most words, is cut, while pauses between words stay. A shorter lead-in (200 ms) made `tiny`
   mishear the first words of speech in noise more often. The model is `ggml-silero-v6.2.0.bin` (MIT, 885 kB,
   from `ggml-org/whisper-vad` pinned to a commit, SHA-256 checked), kept loaded with the Whisper model, on one CPU
-  thread: about 4 s for a 5-minute recording, read in 30 s chunks so a cancel stops it between chunks (the
-  model's state restarts with each chunk). It is looked for next to the Whisper model; until the model catalogue
-  lists it (follow-up for design 6: install it with the first Whisper model), a missing file means the gate alone
-  decides, logged once, and a corrupt one fails the request as a model load error. Measured with synthetic
+  thread: about 4 s for a 5-minute recording, read in 30 s chunks so a cancel stops it between chunks. whisper.cpp
+  restarts the model's state with each chunk, so each chunk rereads the last 512 ms of the one before and drops
+  those probabilities: a word across the boundary is neither split nor lost (tested). It is looked for next to the
+  Whisper model. Its size is checked on load; a truncated or other file fails each request as a model load error
+  that names the file and says to install a model again, and the next request tries afresh, so replacing the file
+  repairs it. Its SHA-256 is checked when it is installed. Until the model catalogue lists it (design 6: a
+  companion of every Whisper model, installed and verified with it, so that a usable model means Whisper and VAD),
+  a missing file means the gate alone decides, logged once per path; `WhisperTranscriber::vad_status` gives the
+  service the state to report. Once the catalogue installs it, that fallback is for tests only. The file, URL,
+  SHA-256 and size are in `transcribe::vad` and, for `just model-test`, in `tests/models/models.json`; a test
+  keeps the two the same until the catalogue becomes the one source. Measured with synthetic
   signals and the LibriVox fixture (`tests/models/`): silence, hiss and 50 Hz hum stay below 0.07; noise
   bursts, fast typing and door knocks, which all pass the gate, stay below 0.26; speech reaches 1.0 also at 5 dB
   and 0 dB SNR in white noise. Not covered: real typing and room recordings, music, a TV or other people talking

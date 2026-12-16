@@ -82,8 +82,25 @@ fn chunk_plan(
     chunk_frames: usize,
     overlap_frames: usize,
 ) -> Vec<(Range<usize>, usize)> {
-    let _ = (n_samples, chunk_frames, overlap_frames);
-    todo!("chunk_plan")
+    debug_assert!(chunk_frames > overlap_frames);
+    let total = n_samples.div_ceil(VAD_FRAME);
+    let mut plan = Vec::new();
+    let mut keep_from = 0;
+    while keep_from < total {
+        let skip = if plan.is_empty() {
+            0
+        } else {
+            overlap_frames.min(keep_from)
+        };
+        let read_from = keep_from - skip;
+        let read_to = (read_from + chunk_frames).min(total);
+        plan.push((
+            read_from * VAD_FRAME..(read_to * VAD_FRAME).min(n_samples),
+            skip,
+        ));
+        keep_from = read_to;
+    }
+    plan
 }
 
 /// The state of a VAD model file.
@@ -104,14 +121,25 @@ pub fn model_path(whisper_model: &Path) -> PathBuf {
 
 /// `path` as whisper-rs needs it: UTF-8 without NUL.
 fn path_str(path: &Path) -> Result<&str, String> {
-    let _ = path;
-    todo!("path_str")
+    let utf8 = path.to_str().ok_or("the path is not valid UTF-8")?;
+    if utf8.contains('\0') {
+        return Err("the path contains a NUL byte".into());
+    }
+    Ok(utf8)
 }
 
 /// Checks the VAD model file at `path` without loading it.
 pub fn check_file(path: &Path) -> VadFile {
-    let _ = path;
-    todo!("check_file")
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => VadFile::Missing,
+        Err(e) => VadFile::Damaged(format!("cannot read it: {e}")),
+        Ok(m) if !m.is_file() => VadFile::Damaged("not a file".into()),
+        Ok(m) if m.len() != VAD_MODEL_SIZE => VadFile::Damaged(format!(
+            "{} bytes, expected {VAD_MODEL_SIZE}: truncated or another file",
+            m.len()
+        )),
+        Ok(_) => VadFile::Ready,
+    }
 }
 
 /// A loaded Silero VAD model.
@@ -123,18 +151,22 @@ pub struct Detector {
 impl Detector {
     /// Loads the model at `path` on the CPU (it is small: about 1 ms per second of audio on one core).
     pub fn load(path: &Path) -> Result<Self, String> {
-        if !path.is_file() {
-            return Err("the file does not exist".into());
+        const REINSTALL: &str = "install a model again to replace it";
+        let utf8 = path_str(path)?;
+        match check_file(path) {
+            VadFile::Ready => {}
+            VadFile::Missing => return Err("the file does not exist".into()),
+            VadFile::Damaged(why) => {
+                return Err(format!("the VAD model is damaged ({why}); {REINSTALL}"));
+            }
         }
-        let utf8 = path
-            .to_str()
-            .filter(|p| !p.contains('\0'))
-            .ok_or("the path is not valid UTF-8")?;
+        // whisper.cpp logs while loading; route it away, as the transcriber does.
+        whisper_rs::install_logging_hooks();
         let mut params = WhisperVadContextParams::new();
         params.set_n_threads(1);
         params.set_use_gpu(false);
-        let ctx =
-            WhisperVadContext::new(utf8, params).map_err(|e| format!("not a VAD model ({e})"))?;
+        let ctx = WhisperVadContext::new(utf8, params)
+            .map_err(|e| format!("not a VAD model ({e}); {REINSTALL}"))?;
         Ok(Self {
             path: path.to_owned(),
             ctx,

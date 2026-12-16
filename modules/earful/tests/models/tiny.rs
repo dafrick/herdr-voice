@@ -341,22 +341,23 @@ fn speech_across_a_vad_chunk_boundary_is_whole() {
         span.end >= offset + speech.len() - 2 * vad::VAD_FRAME,
         "{span:?}"
     );
-    // A word of ten frames (320 ms, from the fixture's first) split five and five by the boundary: without the
-    // overlap each half is too short to count, and the word is lost.
+    // The first 192 ms of the fixture's first word, just long enough to count, split three and three frames by
+    // the boundary. whisper.cpp restarts the model at each chunk, and a cold model needs two frames to hear
+    // speech: without the overlap, the halves are three frames and one, too short, and the word is lost.
     let word_at = alone.start + vad::PAD_BEFORE;
-    let word = &speech[word_at..word_at + 10 * vad::VAD_FRAME];
+    let word = &speech[word_at..word_at + 6 * vad::VAD_FRAME];
     assert!(
         detector.speech_span(word, || false).unwrap().is_some(),
         "the word alone is speech"
     );
     let mut audio = hiss(0.001, 16_000 * 40);
-    let at = CHUNK_BOUNDARY - 5 * vad::VAD_FRAME;
+    let at = CHUNK_BOUNDARY - 3 * vad::VAD_FRAME;
     for (x, s) in audio[at..].iter_mut().zip(word) {
         *x += s;
     }
     let span = detector.speech_span(&audio, || false).unwrap();
     assert!(
-        span.is_some_and(|s| s.contains(&CHUNK_BOUNDARY)),
+        span.as_ref().is_some_and(|s| s.contains(&CHUNK_BOUNDARY)),
         "{span:?}"
     );
     // And Whisper, given the long recording, hears the sentence.
