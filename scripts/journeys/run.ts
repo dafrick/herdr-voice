@@ -12,8 +12,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { formatProblem, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
-import { differences, journeyOf } from "./lib/output.ts";
-import { journeyProjects } from "./lib/projects.ts";
+import { differences, explainDifference, journeyOf } from "./lib/output.ts";
+import { failuresDir, journeyProjects } from "./lib/projects.ts";
 import type { JourneyProjectSpec } from "./lib/projects.ts";
 
 const config = join(repoRoot, "scripts/journeys/playwright.config.ts");
@@ -37,10 +37,14 @@ export function staleProblems(project: JourneyProjectSpec, committed: string, fr
   const what = { missing: "is not committed", extra: "is left over; delete it", changed: "is out of date" };
   return differences(committed, fresh).map((d) => {
     const j = journeyOf(d.file, journeys);
+    // A screenshot beyond the tolerance: say what changed, and keep both for a look.
+    const why = d.problem === "changed" && d.file.endsWith(".png")
+      ? ` (${explainDifference(join(committed, d.file), join(fresh, d.file), join(failuresDir(), project.name), d.file.replace(/[/.]/g, "-"))})`
+      : "";
     return {
       file: `${project.docs}/${d.file}`,
       rule: "journey.stale",
-      message: `${j ? `journey ${j}: ` : ""}${what[d.problem]}; run \`just journey-run\` and commit the result`,
+      message: `${j ? `journey ${j}: ` : ""}${what[d.problem]}${why}; run \`just journey-run\` and commit the result`,
     };
   });
 }

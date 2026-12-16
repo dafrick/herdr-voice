@@ -105,6 +105,7 @@ export class Herdr {
     try {
       await h.sandbox(["up"]);
       await h.showJourneyLayout();
+      await h.waitForMods(mods);
     } catch (e) {
       // The sandbox folder goes with stop(), so read what explains the failure first.
       const why = h.diagnostics();
@@ -146,6 +147,30 @@ export class Herdr {
     await this.waitFor(async () => (await this.status()).layout === layoutName, 10_000, "the journey layout to show");
     const errors = (await this.status()).errors;
     if (errors.length) throw new Error(`herdr-app reports errors after start:\n${errors.join("\n")}`);
+  }
+
+  /**
+   * Waits until each installed mod that docks a view is shown. herdr docks it after the layout switch, and under
+   * load that can take seconds; a screenshot taken before would miss it. A `<mod>.<command>` reaches shown copies
+   * only, so the probe `<mod>.journey-ready` is accepted once the copy is shown (mods ignore commands they do not
+   * know). Mods with `"place": "none"` or no `main.js` are not waited for.
+   */
+  private async waitForMods(mods: Mod[]): Promise<void> {
+    for (const m of mods) {
+      const dir = join(this.home, "mods", m.name);
+      if (!existsSync(join(dir, "main.js"))) continue;
+      let place = "right";
+      try {
+        place = (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { place?: string }).place ?? place;
+      } catch {
+        // no mod.json: herdr docks it by default
+      }
+      if (place === "none") continue;
+      await this.waitFor(async () => {
+        const r = await this.run(["do", `${m.name}.journey-ready`, "{}"]);
+        return r.code === 0 && !r.stdout.includes('"error"');
+      }, 30_000, `mod ${m.name} to show`);
+    }
   }
 
   /** Runs the sandbox script; returns its exit status and output without failing. */
@@ -230,22 +255,21 @@ export class Herdr {
   }
 
   /**
-   * Saves a screenshot of the window once it has settled: shots are taken until two in a row are identical, so
-   * animations have finished. Fails if the window never settles.
+   * Saves a screenshot of the window once it has settled: shots are taken until three in a row are identical, so
+   * animations have finished, also when the machine is slow. Fails if the window never settles.
    */
   async shot(file: string, timeoutMs = 15_000): Promise<void> {
     mkdirSync(dirname(file), { recursive: true });
     const deadline = Date.now() + timeoutMs;
     const next = `${file}.next.png`;
     await this.sandbox(["shot", file]);
-    for (;;) {
+    for (let same = 0; same < 2; ) {
       await sleep(250);
       await this.sandbox(["shot", next]);
       // The same frame encodes to the same PNG bytes.
-      const same = readFileSync(file).equals(readFileSync(next));
+      same = readFileSync(file).equals(readFileSync(next)) ? same + 1 : 0;
       cpSync(next, file);
-      if (same) break;
-      if (Date.now() > deadline) throw new Error(`the window did not settle within ${timeoutMs} ms`);
+      if (same < 2 && Date.now() > deadline) throw new Error(`the window did not settle within ${timeoutMs} ms`);
     }
     await exec("rm", ["-f", next]);
   }

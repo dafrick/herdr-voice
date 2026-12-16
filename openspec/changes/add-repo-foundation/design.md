@@ -208,7 +208,13 @@ As built (PR 1d, 2026-12-16):
   (about one start in three under Playwright, and `down` then leaked it); and decide that a starting window died
   from whether its pid still runs, not from `ours`, whose `/proc/<pid>/environ` lacks `HERDR_APP_HOME` until the
   child has exec'd (the first start on a fresh CI runner failed this way in two CI runs soon after the merge). A failed start
-  or path prints the window's state and the end of its and Weston's logs to the CI log. `uv-constraints.txt` pins python-xlib.
+  or path prints the window's state and the end of its and Weston's logs to the CI log. Under heavy load a second
+  flake showed: the first screenshot missed the mod, which herdr docks after the layout switch. The fixture now
+  waits until each docked mod accepts the probe `<mod>.journey-ready` (mod commands reach shown copies only), and a
+  screenshot counts as settled after three identical shots in a row, not two.
+  The same missing mod made the first shot of a shared step differ between paths ("step looks different in path
+  …"). Any screenshot difference, between paths or against the committed one, now prints how many pixels differ
+  and the box around them, and saves both shots and a diff image (changes in red) to `.dev/journeys/failures/`. `uv-constraints.txt` pins python-xlib.
 - Fixture: each test gets a fresh sandbox (not one per worker: paths must start from the same state), named
   `hvj-<random>`, with `HERDR_APP_BIN`/`HERDR_CORE_DIRS` from the flake, `HERDR_RELEASES_URL` dead,
   `HERDR_APP_NO_UPDATE=1`, `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `VK_ICD_FILENAMES=$EARFUL_JOURNEY_VK_ICD` and its
@@ -228,7 +234,7 @@ As built (PR 1d, 2026-12-16):
   `hv-owner`, the dev folder of the working tree that started it, so `dev-clean` stops only its own. Mod commands are retried until the mod has loaded. Matchers: `toShowNote`, `toShowOverlay`,
   `toReportNoErrors`; each records what it asserted on the step. A `check` or `outcome` step that asserts nothing
   fails. Starting Earful in test mode is left to `add-voice-dictation` (TODO in `journey.ts`).
-- Screenshots: `sandbox shot` (1100 px wide) repeated until two in a row are identical. herdr-app embeds its fonts:
+- Screenshots: `sandbox shot` (1100 px wide) repeated until three in a row are identical. herdr-app embeds its fonts:
   output was identical with an empty fontconfig, so no font pin is needed. Locally, reruns are pixel-identical.
   Tolerance: a pixel differs when a channel differs by more than 4% (about 10 of 255); at most 0.01% of pixels may (a changed word
   of 12 px text is about 230). Counted from raw RGB, not `magick compare -metric AE`, which in ImageMagick 7.1.2

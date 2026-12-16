@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { differences, journeyOf, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
+import { differences, explainDifference, journeyOf, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
 import type { Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -121,7 +121,21 @@ test("a shared step that looks different on another path is reported, naming bot
   const same = shotsDir({ open: "o\nnoise", waved: "w" }).get("sample")!;
   const other = shotsDir({ open: "O", waved: "w" }).get("sample")!;
   assert.deepEqual(sharedStepDifferences(g, new Map([["A greets", a], ["B waves", same]]), fake), []);
-  assert.deepEqual(sharedStepDifferences(g, new Map([["A greets", a], ["B waves", other]]), fake), [
+  assert.deepEqual(sharedStepDifferences(g, new Map([["A greets", a], ["B waves", other]]), fake).map((d) => d.message), [
     'step "open" looks different in path "B waves" than in "A greets"',
   ]);
+});
+
+test("a screenshot difference is explained: pixel count, where, and both shots with a diff image saved", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const dir = makeTree({});
+  const img = (name: string, draw: string[]) => {
+    const f = join(dir, name);
+    spawnSync("magick", ["-size", "1100x705", "xc:white", ...draw, f]);
+    return f;
+  };
+  const a = img("a.png", []);
+  const b = img("b.png", ["-fill", "black", "-draw", "rectangle 880,0 1099,99"]);
+  const text = explainDifference(a, b, join(dir, "out"), "sample-start");
+  assert.match(text, /^22000 of 775500 pixels differ within x 880-1099, y 0-99 \(of 1100 x 705\); saved /);
+  for (const k of ["a", "b", "diff"]) assert.ok(existsSync(join(dir, "out", `sample-start-${k}.png`)), k);
 });

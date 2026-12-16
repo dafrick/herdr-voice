@@ -2,7 +2,7 @@
 // writes its storyboards to its docs/journeys/, and installs its mod (modules/<module>/mod/, named after the module).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { listModules } from "../../lib/repo.ts";
+import { listModules, repoRoot } from "../../lib/repo.ts";
 import type { Mod } from "./herdr.ts";
 
 export interface JourneyProjectSpec {
@@ -21,6 +21,11 @@ const sample: JourneyProjectSpec = {
   docs: "scripts/journeys/sample/docs/journeys",
   mods: [{ name: "journey-sample", dir: "scripts/journeys/sample/mod" }],
 };
+
+/** Where screenshots that explain a failure are saved: .dev/journeys/failures/ (the log names each file). */
+export function failuresDir(root = repoRoot): string {
+  return join(process.env.HERDR_VOICE_DEV_DIR || join(root, ".dev"), "journeys/failures");
+}
 
 export function journeyProjects(root: string): JourneyProjectSpec[] {
   const modules = listModules(root)
