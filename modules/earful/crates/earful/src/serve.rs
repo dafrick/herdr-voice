@@ -78,12 +78,12 @@ pub enum Engine {
 
 /// Runs the service in this process until it stops.
 pub fn run(paths: &Paths, engine: &Engine) -> Result<Outcome, ServeError> {
-    let deps = deps(paths, engine).map_err(ServeError::Io)?;
+    let parts = deps(paths, engine).map_err(ServeError::Io)?;
     runtime::ensure_dir(&paths.runtime_dir).map_err(ServeError::Dir)?;
     let Some(lock) = acquire(paths).map_err(ServeError::Io)? else {
         return Ok(Outcome::AlreadyRunning);
     };
-    let result = serve_locked(paths, deps);
+    let result = serve_locked(paths, parts);
     lock.release();
     result.map(Outcome::Stopped).map_err(ServeError::Io)
 }
@@ -96,22 +96,35 @@ pub fn detach() -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
-/// The session engine's parts for `engine`; a test script that cannot be read stops `serve` before it locks.
-fn deps(paths: &Paths, engine: &Engine) -> io::Result<Deps> {
+/// What the service runs with besides its paths and config: the session engine's parts and, from a test script,
+/// a model catalogue and its loopback downloads.
+struct Parts {
+    deps: Deps,
+    catalogue: Option<crate::models::catalogue::Catalogue>,
+}
+
+/// The parts for `engine`; a test script that cannot be read stops `serve` before it locks.
+fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
     let runtime_dir = Some(paths.runtime_dir.clone());
     match engine {
-        Engine::System => Ok(Deps::system(runtime_dir)),
+        Engine::System => Ok(Parts {
+            deps: Deps::system(runtime_dir),
+            catalogue: None,
+        }),
         #[cfg(feature = "test-mode")]
         Engine::Script(file) => {
             let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
             let script = crate::transcribe::Script::load(file).map_err(invalid)?;
             eprintln!("earful: test mode, script {}", file.display());
-            crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)
+            Ok(Parts {
+                catalogue: script.catalogue().map_err(invalid)?,
+                deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
+            })
         }
     }
 }
 
-fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
+fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
     let config = config::load(&paths.config_file).map_err(|err| match err {
         config::ConfigError::Io(err) => err,
         config::ConfigError::Invalid(invalid) => io::Error::new(
@@ -124,11 +137,19 @@ fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let server = Server::bind(Options {
-            engine: deps,
+        let mut options = Options {
+            engine: parts.deps,
             ..Options::for_paths(config, paths)
-        })
-        .await?;
+        };
+        if let Some(catalogue) = parts.catalogue {
+            options.catalogue = catalogue;
+            // A script's catalogue is served by a local fixture server (test-mode builds only).
+            #[cfg(feature = "test-mode")]
+            {
+                options.fetch.allow_loopback_http = true;
+            }
+        }
+        let server = Server::bind(options).await?;
         // Before the connection file is written: a client may stop the service as soon as it sees it.
         let mut term = signal(SignalKind::terminate())?;
         let mut int = signal(SignalKind::interrupt())?;

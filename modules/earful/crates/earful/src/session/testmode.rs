@@ -45,8 +45,8 @@ impl Clipboard for NoClipboard {
     }
 }
 
-/// The engine's parts for `script`, keeping `last.json` in `runtime_dir`. The model is never loaded, so any
-/// model counts as installed.
+/// The engine's parts for `script`, keeping `last.json` in `runtime_dir`. The model is never loaded: without the
+/// script's own catalogue any model counts as installed; with one, the models folder decides, as without a script.
 pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, String> {
     let clipboard: Arc<dyn Clipboard> = match &script.clipboard {
         ScriptClipboard::System => Arc::new(SystemClipboard::default()),
@@ -58,9 +58,13 @@ pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, S
         transcriber: Arc::new(script.transcriber()),
         sinks: Arc::new(Sinks::new(Arc::clone(&clipboard))),
         clipboard,
-        model: Some(Arc::new(|config| {
-            Some(ModelFiles::whisper(format!("scripted-{}", config.model)))
-        })),
+        model: if script.models.is_some() {
+            None
+        } else {
+            Some(Arc::new(|config| {
+                Some(ModelFiles::whisper(format!("scripted-{}", config.model)))
+            }))
+        },
         runtime_dir,
     })
 }

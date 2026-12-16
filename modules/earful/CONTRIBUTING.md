@@ -197,8 +197,19 @@ stops `serve` with exit 1 before it takes the lock. A test script is a JSON file
   0600; `path` is relative to the script's folder) or `{"to": "unavailable"}` (every copy fails, as on a desktop
   without clipboard access).
 
-The energy gate and model are skipped: scripted results do not depend on the audio, and any model counts as
-installed.
+- `models` (optional): a model catalogue in place of the built-in one, `[{"id", "url", "sha256", "size_bytes",
+  "english_only"?, "vad"?}]`, each file named `ggml-<id>.bin` in the models folder. URLs may be
+  `http://127.0.0.1:<port>/...` (a local fixture server); at most one entry is `"vad": true`, the voice activity
+  model that installs with every Whisper model. With it, `models.list`, `models.install`, `State.needs` and the
+  start check use this catalogue and the models folder as a release does, so setup can be tested; without it, any
+  selected model counts as installed.
+
+The energy gate and model are skipped: scripted results do not depend on the audio, and without `models` any model
+counts as installed.
+
+A service started by the CLI for a client (`earful service connect`, any command that starts one) has no
+`--test-script`; in a test-mode build it reads the script named by `EARFUL_TEST_SCRIPT` instead, so journeys can
+run the copy of Earful the mod installs.
 
 ## Real-model tests
 
