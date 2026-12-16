@@ -86,7 +86,9 @@ other tools' inline markers (`gitleaks:allow`, `eslint-disable`, `// @ts-expect-
 a reason.
 
 Custom checks, used only where no tool can express a rule (ADR 0002), are small scripts in `scripts/check/`. Each
-has a test with a failing example.
+has a test with a failing example. `spec-check` is one: after `openspec validate`, it fails on an open change whose
+`tasks.md` has tasks and all are ticked, naming the change and telling the contributor to archive it in its own pull
+request (`scripts/check/spec.ts`).
 
 The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeScript that Node 24 runs directly
 through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use
