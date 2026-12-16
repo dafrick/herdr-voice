@@ -39,6 +39,11 @@ version = "0.1.7"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.arboard]]
+version = "3.7.0"
+criteria = "safe-to-deploy"
+notes = "1Password's clipboard crate, used only to set text (clipboard sink and the ADR 0012 fallback). Default features off (no image support), wayland-data-control on; on Linux it is pure Rust and links no system library (checked with ldd). Audit before the first Earful release (task 8.4)."
+
 [[exemptions.audio-codec-algorithms]]
 version = "0.8.1"
 criteria = "safe-to-deploy"
@@ -104,6 +109,11 @@ version = "1.9.1"
 criteria = "safe-to-deploy"
 notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.clipboard-win]]
+version = "5.5.0"
+criteria = "safe-to-deploy"
+notes = "arboard's Windows clipboard backend; compiled only on Windows, not on the Linux release (ADR 0017). Audit before a Windows release."
+
 [[exemptions.cmake]]
 version = "0.1.58"
 criteria = "safe-to-deploy"
@@ -159,6 +169,11 @@ version = "0.3.1"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.downcast-rs]]
+version = "1.2.1"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Small trait-object downcasting helper used by wayland-backend; no I/O, no unsafe beyond Any. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.either]]
 version = "1.19.0"
 criteria = "safe-to-deploy"
@@ -169,6 +184,11 @@ version = "1.0.3"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.error-code]]
+version = "3.4.0"
+criteria = "safe-to-deploy"
+notes = "Error type of clipboard-win (arboard on Windows); compiled only on Windows, not on the Linux release (ADR 0017). Audit before a Windows release."
+
 [[exemptions.fastrand]]
 version = "2.5.0"
 criteria = "safe-to-deploy"
@@ -178,6 +198,11 @@ notes = "Non-cryptographic random names for tempfile's temporary files (config.t
 version = "0.1.18"
 criteria = "safe-to-deploy"
 notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
+
+[[exemptions.fixedbitset]]
+version = "0.5.9"
+criteria = "safe-to-deploy"
+notes = "Bit set used by petgraph (clipboard stack of arboard); no I/O. Imported audits cover 0.4.2. Audit before the first Earful release (task 8.4)."
 
 [[exemptions.fs_extra]]
 version = "1.3.0"
@@ -194,6 +219,11 @@ version = "0.3.34"
 criteria = "safe-to-deploy"
 notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
 
+[[exemptions.gethostname]]
+version = "1.1.0"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Tiny wrapper over gethostname(2), used by x11rb for X authority lookup. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.getrandom]]
 version = "0.2.17"
 criteria = "safe-to-deploy"
@@ -208,6 +238,11 @@ notes = "The OS random source for the service's 256-bit token (ADR 0009) and, th
 version = "0.3.4"
 criteria = "safe-to-deploy"
 notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
+
+[[exemptions.hashbrown]]
+version = "0.15.5"
+criteria = "safe-to-deploy"
+notes = "rust-lang's hash table (the one in std), older version pulled in by petgraph (clipboard stack of arboard). Imported audits cover other versions. Audit before the first Earful release (task 8.4)."
 
 [[exemptions.hashbrown]]
 version = "0.17.2"
@@ -274,6 +309,11 @@ version = "0.8.9"
 criteria = "safe-to-deploy"
 notes = "Build-time only on Linux: clang-sys loads libclang with it while bindgen runs in whisper-rs-sys's build script; never linked into earful. Audit before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.lock_api]]
+version = "0.4.14"
+criteria = "safe-to-deploy"
+notes = "Lock traits under parking_lot (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.log]]
 version = "0.4.35"
 criteria = "safe-to-deploy"
@@ -299,6 +339,11 @@ version = "0.6.0+11769913"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.nom]]
+version = "8.0.0"
+criteria = "safe-to-deploy"
+notes = "Parser combinators used by tree_magic_mini (clipboard stack of arboard) to read MIME rules; no I/O. Imported audits cover 7.1.3. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.num-complex]]
 version = "0.4.6"
 criteria = "safe-to-deploy"
@@ -318,6 +363,11 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 version = "0.7.6"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+
+[[exemptions.objc2-app-kit]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+notes = "AppKit bindings for arboard's macOS clipboard (NSPasteboard); compiled only on Apple targets, not on the Linux release (ADR 0017). Audit before a macOS release."
 
 [[exemptions.objc2-audio-toolbox]]
 version = "0.3.2"
@@ -344,6 +394,26 @@ version = "1.21.4"
 criteria = "safe-to-deploy"
 notes = "Lazy statics in rustls and tempfile; widely used, by matklad (its design is in std as OnceLock). Imported audits cover older versions. Audit the diff with task 8.4 of add-voice-dictation."
 
+[[exemptions.os_pipe]]
+version = "1.2.4"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Creates pipes for wl-clipboard-rs to pass data; small, by oconnor663. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.parking_lot]]
+version = "0.12.5"
+criteria = "safe-to-deploy"
+notes = "Amanieu's locks (trusted by Mozilla, ISRG and Bytecode Alliance), used by arboard to guard its clipboard state. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.parking_lot_core]]
+version = "0.9.12"
+criteria = "safe-to-deploy"
+notes = "Core of parking_lot (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.petgraph]]
+version = "0.8.3"
+criteria = "safe-to-deploy"
+notes = "Graph library used by tree_magic_mini (clipboard stack of arboard) for its MIME type tree; no I/O. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.pin-project-lite]]
 version = "0.2.19"
 criteria = "safe-to-deploy"
@@ -369,6 +439,11 @@ version = "3.5.0"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.quick-xml]]
+version = "0.41.0"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). XML parser used by wayland-scanner at build time only, on the protocol files shipped in wayland-protocols. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.r-efi]]
 version = "7.2.0"
 criteria = "safe-to-deploy"
@@ -383,6 +458,11 @@ notes = "Pulled in by tungstenite for client frame masking keys (masking is not 
 version = "3.5.1"
 criteria = "safe-to-deploy"
 notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
+
+[[exemptions.redox_syscall]]
+version = "0.5.18"
+criteria = "safe-to-deploy"
+notes = "Redox OS system calls under parking_lot_core; compiled only on Redox, never on our targets. Audit before the first Earful release (task 8.4)."
 
 [[exemptions.regex]]
 version = "1.13.2"
@@ -439,6 +519,11 @@ version = "1.2.3"
 criteria = "safe-to-deploy"
 notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.scopeguard]]
+version = "1.2.0"
+criteria = "safe-to-deploy"
+notes = "Defer-on-drop helper under lock_api (Amanieu, trusted by Mozilla, ISRG and Bytecode Alliance), used through arboard. Audit before the first Earful release (task 8.4)."
+
 [[exemptions.sha1]]
 version = "0.11.0"
 criteria = "safe-to-deploy"
@@ -463,6 +548,11 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 version = "0.4.12"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+
+[[exemptions.smallvec]]
+version = "1.16.6"
+criteria = "safe-to-deploy"
+notes = "Small-vector type used by parking_lot_core and wayland-backend (clipboard stack of arboard). Imported audits cover 1.15.2. Audit before the first Earful release (task 8.4)."
 
 [[exemptions.socket2]]
 version = "0.6.7"
@@ -519,6 +609,11 @@ version = "0.2.3"
 criteria = "safe-to-deploy"
 notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.tree_magic_mini]]
+version = "3.2.2"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). MIME sniffing in wl-clipboard-rs, used only for autodetected types; arboard copies text with an explicit text MIME type. Published by mbrubeck (trusted by Mozilla). Audit before the first Earful release (task 8.4)."
+
 [[exemptions.tungstenite]]
 version = "0.30.0"
 criteria = "safe-to-deploy"
@@ -568,6 +663,36 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 version = "0.2.130"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+
+[[exemptions.wayland-backend]]
+version = "0.3.17"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's Wayland wire implementation, pure Rust (no client_system feature, so libwayland is not linked). Audit before the first Earful release (task 8.4)."
+
+[[exemptions.wayland-client]]
+version = "0.31.15"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's Wayland client; talks only to $WAYLAND_DISPLAY. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.wayland-protocols]]
+version = "0.32.13"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated Wayland protocol bindings (Smithay); no logic of its own. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.wayland-protocols-wlr]]
+version = "0.3.12"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated bindings for wlroots protocols, here wlr-data-control (Smithay). Audit before the first Earful release (task 8.4)."
+
+[[exemptions.wayland-scanner]]
+version = "0.31.11"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Proc macro run at build time to generate the Wayland bindings from protocol XML (Smithay). Audit before the first Earful release (task 8.4)."
+
+[[exemptions.wayland-sys]]
+version = "0.31.11"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Smithay's FFI declarations; with wayland-backend's pure-Rust backend nothing is linked or loaded (checked with ldd). Audit before the first Earful release (task 8.4)."
 
 [[exemptions.web-sys]]
 version = "0.3.107"
@@ -653,6 +778,21 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 version = "1.0.5"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+
+[[exemptions.wl-clipboard-rs]]
+version = "0.9.5"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Wayland data-control client (the code behind wl-copy); arboard keeps it in-process, it serves the selection from a thread, no fork. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.x11rb]]
+version = "0.13.2"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Pure-Rust X11 client; connects only to $DISPLAY to own the clipboard selection. Published by psychon, the x11rb maintainer. Audit before the first Earful release (task 8.4)."
+
+[[exemptions.x11rb-protocol]]
+version = "0.13.2"
+criteria = "safe-to-deploy"
+notes = "Clipboard stack of arboard, used only to put text on the clipboard (clipboard sink and ADR 0012 fallback). Generated X11 protocol types for x11rb; no I/O of its own. Published by psychon, the x11rb maintainer. Audit before the first Earful release (task 8.4)."
 
 [[exemptions.zeroize]]
 version = "1.9.2"

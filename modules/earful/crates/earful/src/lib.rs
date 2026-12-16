@@ -14,5 +14,6 @@ pub mod paths;
 pub mod runtime;
 pub mod serve;
 pub mod server;
+pub mod sink;
 pub mod text;
 pub mod transcribe;

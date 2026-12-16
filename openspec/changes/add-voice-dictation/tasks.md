@@ -36,9 +36,9 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 6. Sinks
 
-- [ ] 6.1 Sink trait with `check` at start and `deliver`; `return` and `clipboard` sinks; test `target_not_found` and `clipboard_unavailable`; clipboard fallback for `target_gone`, `insert_failed` and `too_large`, never pressing Enter
-- [ ] 6.2 `herdr-terminal` sink behind `sink-herdr`: hc connect, framed attach at current size, bracketed-paste detection, sanitising, 64 KiB, plain typing with line breaks joined when bracketed paste is off; unit-test framing and sanitising
-- [ ] 6.3 Integration test against a real herdr-core: paste into a shell and into a fake agent; assert no CR and no resize; remote address case if available
+- [x] 6.1 Sink trait with `check` at start and `deliver`; `return` and `clipboard` sinks; test `target_not_found` and `clipboard_unavailable`; clipboard fallback for `target_gone`, `insert_failed` and `too_large`, never pressing Enter
+- [x] 6.2 `herdr-terminal` sink behind `sink-herdr`: hc connect, framed attach at current size, bracketed-paste detection, sanitising, 64 KiB, plain typing with line breaks joined when bracketed paste is off; unit-test framing and sanitising
+- [x] 6.3 Integration test against a real herdr-core: paste into a shell and into a fake agent; assert no CR and no resize; remote address case if available
 
 ## 7. herdr-voice mod
 
@@ -55,7 +55,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
 - [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
-- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format and the engine's cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, rubato (with its DSP crates), ringbuf and hound, and for model downloads ureq, ureq-proto, utf8-zero, rustls-webpki, aws-lc-rs, aws-lc-sys (record the due diligence), sha2, tempfile, fastrand, once_cell, zeroize, cc and find-msvc-tools (cargo vet; the aws-lc due diligence is in design 6; `trusted.ring` and the getrandom 0.2 exemption exist only for targets where rustls-webpki uses ring, not for our builds) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
+- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format and the engine's cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, rubato (with its DSP crates), ringbuf and hound, and for model downloads ureq, ureq-proto, utf8-zero, rustls-webpki, aws-lc-rs, aws-lc-sys (record the due diligence), sha2, tempfile, fastrand, once_cell, zeroize, cc and find-msvc-tools and the clipboard sink's arboard with its Linux clipboard stack (cargo vet; the aws-lc due diligence is in design 6; `trusted.ring` and the getrandom 0.2 exemption exist only for targets where rustls-webpki uses ring, not for our builds) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
 
 - [ ] 8.5 CPU variants on x86_64 (design 18, "CPU level"): build a baseline variant with `GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF` beside the x86-64-v3 one in the same tarball; the entry point picks one from the CPU's features before loading a model, together with the Vulkan choice of design 5; test that it picks the baseline on a CPU without AVX2 and v3 on one with it
 
