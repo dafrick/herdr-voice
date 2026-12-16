@@ -1,0 +1,80 @@
+# Accepting a crate
+
+How to put a crate into one of the tiers of [ADR 0020](../../../docs/adrs/0020-accept-dependencies-by-tiered-trust.md).
+The files here are cargo-vet's: `config.toml` (imports, policy, exemptions), `audits.toml` (our audits and
+`trusted` entries) and `imports.lock` (what we use from imported sets). Run the commands in `modules/earful`,
+inside `nix develop`.
+
+## 1. See what is missing
+
+`cargo vet` fetches the imports and fails on any crate without cover. `cargo vet suggest` lists the cheapest way to
+cover each one and prints a `NOTE:` when an imported set trusts its publisher. Do the steps below for each.
+
+## 2. Tier 1: outside evidence
+
+- **Imported audit.** If `cargo vet` passes after the update, you are done.
+- **Imported trust.** cargo-vet does not apply `trusted` entries from imported sets; it only mentions them in
+  `suggest`. Add our own with `cargo vet trust <crate> <publisher> --criteria safe-to-deploy --notes '…'`; the
+  end date defaults to one year, cargo-vet's maximum. Notes: `Tier 1: <set> trusts <publisher> for <crate>.` A
+  release pipeline is a publisher too (`github:<owner>/<repo>`, crates.io trusted publishing).
+- **Rust organisation.** A crate owned on crates.io by `rust-lang-owner` or a `rust-lang` team, or released from
+  a `github:rust-lang/*` pipeline: as above, notes `Tier 1: Rust project (<repo>).`
+- **Hardened upstream.** Only for the bundled upstream library of a `-sys` crate; name the evidence (proofs,
+  FIPS certificate, OSS-Fuzz project) in the notes of that crate's tier 2 or 3 record.
+
+A new import source: add it under `[imports]` in `config.toml` (registry:
+<https://raw.githubusercontent.com/mozilla/cargo-vet/main/registry.toml>); a code owner approves.
+
+## 3. Tier 2: our supplier assessment
+
+Not allowed for a crate that parses data from outside the machine (HTTP, TLS, downloaded files); go to tier 3.
+Collect the signals; a crate passes when none is a red flag and most are green:
+
+| Signal                  | Green                                                         | Red flag                                          |
+| ----------------------- | ------------------------------------------------------------- | ------------------------------------------------- |
+| Maintainers             | 2 or more, or an organisation; or one with 3+ years on it     | new owner in the last 6 months, owner unknown     |
+| Releases                | trusted publishing or the same long-standing publisher        | publisher changed without notice                  |
+| Activity                | a release or commit in the last 12 months, or "finished" code | open soundness issues with no answer              |
+| Security contact        | `SECURITY.md`, GitHub private reporting or a security email   | none, and advisories were handled in public       |
+| Advisories              | none, or fixed quickly (RustSec, GitHub)                      | unfixed, or fixed only after months               |
+| Scorecard (aggregate)   | 5 or more                                                     | below 3, or `Maintained` 0                        |
+| Adoption                | widely used (reverse dependencies, downloads)                 | few users and a name close to a popular crate     |
+
+Then review the risk surface of the exact version (`cargo vet inspect <crate> <version>`):
+
+- `build.rs` and proc macros: what they read, write, run or download;
+- native code and FFI: what is compiled or linked, and whether it is vendored or found on the system;
+- `unsafe`: count it (`rg -c '\bunsafe\b' src`), read the sites in the code paths Earful uses;
+- network, file, process and environment access, and which of it Earful reaches.
+
+Record: `cargo vet trust <crate> <publisher> --end-date <date>`, at most 6 months away, notes starting
+`Tier 2: our own decision.`, then the signals (with the Scorecard score and date) and what the risk review covered
+and did not. A code owner approves the pull request.
+
+Scorecard: <https://scorecard.dev/viewer/?uri=github.com/OWNER/REPO>, or the API at
+`https://api.securityscorecards.dev/projects/github.com/OWNER/REPO`. Publisher and trusted publishing: the
+version's page on crates.io, or `https://crates.io/api/v1/crates/<crate>/<version>` (`published_by`,
+`trustpub_data`).
+
+## 4. Tier 3: our audit
+
+Prefer a delta: `cargo vet suggest` shows `cargo vet diff <crate> <from> <to>` when an audited version exists.
+Otherwise `cargo vet inspect`. Certify with `cargo vet certify <crate> <version>` (or `<from> <to>`) at
+`safe-to-deploy`, or `safe-to-run` for a test-only crate. An agent's audit starts its notes with the prefix in
+[CONTRIBUTING](../../../CONTRIBUTING.md#commands); a person who reviews it replaces the prefix.
+
+For a `-sys` crate: audit the Rust, `build.rs` and packaging, and check that the bundled sources match the upstream
+tag it names (diff against a fresh checkout). The upstream library gets its own tier 1 or 2 note.
+
+## 5. Exemptions
+
+Only to unblock work, and a code owner adds or approves it. The notes end with
+`Approved by @<handle> on <date>; ends <date>.` (at most 90 days away) for a crate a release target builds, or
+`Approved by @<handle> on <date>; until <event>.` for one no release target builds. Check what a target builds
+with `cargo tree -p earful -e normal,build --target <triple>`.
+
+## When to come back
+
+`cargo vet` tells you about new crates and versions. Also re-assess when RustSec or GitHub publishes an advisory
+for a crate we use, when its crates.io owners change, and when a `trusted` end date or an exemption end is within
+a month (`rg -n '^end = ' audits.toml`).
