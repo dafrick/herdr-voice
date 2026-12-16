@@ -1,11 +1,14 @@
 // Shared setup of the herdr-voice journeys: the mic floating where design 11 puts it (bottom right of the terminal
 // area; placing it is task 7.7's "Add the mic", so the journeys put it there themselves), Earful's test mode on
 // PATH, and a space with the fake agent.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
 
 export const mod = "herdr-voice";
+/** What the popup (and setup in it) shows, for `toShowInMod`. */
+export const popup = "herdr-voice/popup";
 
 /** The journey options of every herdr-voice journey. */
 export const options: JourneyOptions = {
@@ -68,4 +71,24 @@ export async function agentReady(herdr: Herdr, journey: Journey, { paste = true 
     await expect(herdr).toReportNoErrors();
   });
   return terminal;
+}
+
+/** Puts a lock file into the sandbox's copy of the mod, naming a release the journey serves (never a real one). */
+export function writeLock(herdr: Herdr, lock: unknown): void {
+  writeFileSync(join(herdr.home, "mods", mod, "earful.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+}
+
+/**
+ * Opens setup from the palette, as a person does before the mic is placed: two steps, typing (the palette shows)
+ * and choosing. `choose` is the id of the second step, whose screenshot is the setup dialog.
+ */
+export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string): Promise<void> {
+  await journey.you("open-palette", "You open the palette and type “Dictation”", branch ? { branch } : {}, async () => {
+    await herdr.key("p", "Control_L", "Shift_L");
+    await herdr.type("Dictation: set up");
+  });
+  await journey.you(choose, "You choose “Dictation: set up, last result and settings”", async () => {
+    await herdr.key("Return");
+    await expect(herdr).toShowOverlay(mod);
+  });
 }

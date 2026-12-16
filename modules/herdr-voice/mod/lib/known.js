@@ -37,6 +37,7 @@ export const OUTCOME = known("OutcomeCode", [
 export const NOTE = known("NoteCode", ["joined_lines", "device_fallback"]);
 export const REASON = known("Reason", ["target_gone", "insert_failed", "too_large", "clipboard_unavailable"]);
 export const STATE = known("SessionState", ["starting", "recording"]);
+export const NEED = known("Need", ["model"]);
 export const SINK = known("Sink", ["herdr-terminal"]);
 export const ERROR = known("ErrorCode", [
   "protocol_too_old",
@@ -49,10 +50,11 @@ export const ERROR = known("ErrorCode", [
   "no_result",
   "clipboard_unavailable",
 ]);
-export const EVENT = knownEvents(["event.state", "event.level", "event.result"]);
+export const EVENT = knownEvents(["event.state", "event.level", "event.result", "event.models"]);
 /** The topic of each event the mod follows, from the schema. */
 export const TOPIC = {
   state: EVENT_TOPICS[EVENT["event.state"]],
   level: EVENT_TOPICS[EVENT["event.level"]],
   result: EVENT_TOPICS[EVENT["event.result"]],
+  models: EVENT_TOPICS[EVENT["event.models"]],
 };

@@ -1,0 +1,66 @@
+// Putting the mic into a layout (spec "Mod places the mic on request", design 11, task 7.7): a floating block over
+// the layout's tab node (`content.tab`), at the bottom right. herdr-app's built-in layouts take no structural edits,
+// so on one of those the mod makes a copy (`layout.clone`) and edits the copy. "Skip, use the key" places a hidden
+// copy instead (it draws nothing), so a copy runs to take the toggle key.
+//
+// Plain functions on layout trees, so Node tests them (tests/unit/placement.test.ts).
+
+export const MOD = "herdr-voice";
+export const MIC_ID = "herdr-voice-mic";
+/** herdr-app's own layouts, replaced on every start: edits go into a copy. */
+export const BUILT_IN = ["main", "terminals", "win98"];
+
+/** The name of our copy of a built-in layout, and the title Settings shows for it. */
+export function copyName(name) {
+  return `${name}-mic`;
+}
+export function copyTitle(name) {
+  return `${{ main: "Herdr", terminals: "Terminals", win98: "Herdr 98" }[name] ?? name} + mic`;
+}
+
+function nodes(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  out.push(node);
+  for (const c of node.children ?? []) nodes(c, out);
+  return out;
+}
+
+/** The node that shows the active tab's terminals, where the mic floats; null when the layout has none. */
+export function tabNode(layout) {
+  return nodes(layout).find((n) => n.content && n.content.tab !== undefined) ?? null;
+}
+
+const isMic = (block) => block?.content?.mod === MOD;
+
+/** How the mic is in the layout: `"shown"`, `"hidden"` (the key-only copy) or null. */
+export function micIn(layout) {
+  for (const n of nodes(layout)) {
+    const mic = (n.floating ?? []).find(isMic);
+    if (mic) return mic.content?.props?.hidden === true ? "hidden" : "shown";
+  }
+  return null;
+}
+
+/** A copy of `layout` without the mic, wherever it floats. */
+export function withoutMic(layout) {
+  const copy = JSON.parse(JSON.stringify(layout));
+  for (const n of nodes(copy)) {
+    if (!n.floating) continue;
+    n.floating = n.floating.filter((b) => !isMic(b));
+    if (n.floating.length === 0) delete n.floating;
+  }
+  return copy;
+}
+
+/**
+ * A copy of `layout` with the mic floating at the bottom right of its tab node; `hidden` places the key-only copy.
+ * Any mic already there is replaced. Throws when the layout shows no tab.
+ */
+export function withMic(layout, { hidden = false } = {}) {
+  const copy = withoutMic(layout);
+  const node = tabNode(copy);
+  if (!node) throw new Error("this layout shows no terminals to put the mic over");
+  const block = { id: MIC_ID, content: { mod: MOD, props: hidden ? { hidden: true } : {} }, edge: "bottom", align: "end" };
+  node.floating = [...(node.floating ?? []), block];
+  return copy;
+}

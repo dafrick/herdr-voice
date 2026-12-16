@@ -37,6 +37,12 @@ export interface StartOptions {
    * window also gets its own XDG folders, so whatever the mods start keeps its files in the sandbox.
    */
   path?: string;
+  /** Gives the window its own XDG folders under the sandbox without a PATH folder (implied by `path`). */
+  isolate?: boolean;
+  /** More environment for the window, set after the XDG folders (paths may name `{root}`, the sandbox folder). */
+  env?: Record<string, string>;
+  /** Merge each mod's suggested keys.json into the sandbox's keys (default true). */
+  mergeKeys?: boolean;
 }
 
 /** A notification as journey-toast records it while it is shown. */
@@ -132,7 +138,8 @@ export class Herdr {
     if (existsSync(h.root)) throw new Error(`${h.root} exists already; run \`just dev-clean\``);
     try {
       await h.install(mods, app);
-      if (options.path) h.isolate(options.path);
+      if (options.path || options.isolate) h.isolate(options.path);
+      for (const [k, v] of Object.entries(options.env ?? {})) env[k] = v.replaceAll("{root}", h.root);
     } catch (e) {
       rmSync(h.root, { recursive: true, force: true });
       throw e;
@@ -140,7 +147,7 @@ export class Herdr {
     h.started = true;
     try {
       await h.sandbox(["up"]);
-      await h.mergeKeys(mods);
+      if (options.mergeKeys !== false) await h.mergeKeys(mods);
       await h.showJourneyLayout(options.floating ?? {});
       await h.waitForMods(mods, options.floating ?? {});
     } catch (e) {
@@ -173,7 +180,7 @@ export class Herdr {
    * mods start (Earful) never sees the dev folder's or the person's files. The runtime folder holds sockets, whose
    * paths are limited to 107 bytes, so it is a short folder beside the dev runtime folder instead.
    */
-  private isolate(path: string): void {
+  private isolate(path?: string): void {
     const xdg = join(this.root, "xdg");
     const run = join(required(this.env, "XDG_RUNTIME_DIR", "set by scripts/dev.ts"), this.name);
     for (const d of ["config", "data", "cache"]) mkdirSync(join(xdg, d), { recursive: true });
@@ -181,7 +188,7 @@ export class Herdr {
     chmodSync(run, 0o700);
     this.runtime = run;
     Object.assign(this.env, {
-      PATH: `${path}:${this.env.PATH ?? ""}`,
+      PATH: path ? `${path}:${this.env.PATH ?? ""}` : (this.env.PATH ?? ""),
       XDG_CONFIG_HOME: join(xdg, "config"),
       XDG_DATA_HOME: join(xdg, "data"),
       XDG_CACHE_HOME: join(xdg, "cache"),

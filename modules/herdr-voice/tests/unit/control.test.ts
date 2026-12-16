@@ -152,3 +152,11 @@ test("the device a session used names the fallback", () => {
   const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "inserted", notes: [{ code: "device_fallback" }], at: "" } });
   assert.equal(form.text, "Using Built-in Mic");
 });
+
+test("a missing model shows the setup badge until Earful has one", () => {
+  const c = new Control();
+  c.applyState({ sessions: [], last_outcome: null, needs: ["model"] });
+  assert.equal(c.view().badge, "setup");
+  c.applyState({ sessions: [], last_outcome: null });
+  assert.equal(c.view().badge, null);
+});

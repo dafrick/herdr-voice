@@ -6,7 +6,7 @@
 // at most one action). Timed forms (the check mark, "Discarded", notes, busy) carry `ms`; the mod schedules their
 // end with a timer, or, in journeys, holds them until the journey releases them.
 
-import { NOTE, OUTCOME, STATE } from "./known.js";
+import { NEED, NOTE, OUTCOME, STATE } from "./known.js";
 
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
 export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, hoverGrace: 2000 };
@@ -101,6 +101,8 @@ export class Control {
     this.badge = null;
     /** The last start found no input device: show the crossed-out mic until the next attempt. */
     this.noMic = false;
+    /** Earful reported `needs: ["model"]`: the setup badge until a model is installed (spec "Earful setup"). */
+    this.needsModel = false;
     this.nextForm = 1;
     /** Outcome ids already shown, so a repeated `event.state` does not show one twice. */
     this.shownOutcome = null;
@@ -167,6 +169,7 @@ export class Control {
    */
   applyState(state) {
     this.sessions = Array.isArray(state?.sessions) ? state.sessions : [];
+    this.needsModel = Array.isArray(state?.needs) && state.needs.includes(NEED.model);
     const last = state?.last_outcome ?? null;
     this.last = last;
     if (!this.mine) return null;
@@ -235,7 +238,7 @@ export class Control {
       return { size: "small", kind: "transcribing", text: "Transcribing", cancel: Boolean(ctx.hovered), width: this.smallWidth("Transcribing", Boolean(ctx.hovered)) };
     }
     if (form) return this.formView(form);
-    if (this.setup) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
+    if (this.setup || this.needsModel) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     if (this.noMic) return { size: "minimal", kind: "nomic", width: SIZE.minimal };
     return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false, width: SIZE.minimal };
   }

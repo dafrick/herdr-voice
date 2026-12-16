@@ -15,12 +15,12 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { StepKind, StepRecord } from "./lib/graph.ts";
-import { Earful, earfulBinDir } from "./lib/earful.ts";
+import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
 import { Herdr } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
 
 export type { Herdr, Earful };
-export type { Script, Transcript } from "./lib/earful.ts";
+export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 
 /** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
 export interface JourneyProject {
@@ -48,11 +48,15 @@ export type Journey = Record<StepKind, StepFn>;
  * Per-journey settings, set with `test.use({ journeyOptions: {...} })` in a journey file.
  * - `floating`: blocks to float over nodes of the journey layout (a mod with `"place": "none"`).
  * - `earful`: put Earful's test-mode build on the window's PATH, with the sandbox's own XDG folders; the path
- *   then starts it with its script through the `earful` fixture.
+ *   then starts it with its script through the `earful` fixture. `"installable"`: the same XDG folders but no
+ *   Earful on PATH, for setup journeys that install it (`earful.serveRelease`). Either way a service the window
+ *   starts reads the path's script (`EARFUL_TEST_SCRIPT`, see `earful.script`).
+ * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
  */
 export interface JourneyOptions {
   floating?: StartOptions["floating"];
-  earful?: boolean;
+  earful?: boolean | "installable";
+  mergeKeys?: boolean;
 }
 
 export const annotationType = "journey-step";
@@ -115,7 +119,10 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     const project = testInfo.project.metadata as JourneyProject;
     const herdr = await Herdr.start(project.mods, process.env, {
       floating: journeyOptions.floating,
-      path: journeyOptions.earful ? earfulBinDir() : undefined,
+      path: journeyOptions.earful === true ? earfulBinDir() : undefined,
+      isolate: Boolean(journeyOptions.earful),
+      env: journeyOptions.earful ? { EARFUL_TEST_SCRIPT: scriptPath("{root}") } : {},
+      mergeKeys: journeyOptions.mergeKeys,
     });
     try {
       await use(herdr);

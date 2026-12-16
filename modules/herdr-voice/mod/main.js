@@ -20,13 +20,16 @@ import {
   panes,
   props,
   setShared,
+  shared,
   theme,
   window as appWindow,
 } from "herdr";
 import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
 import { ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
+import { Leader, copyId, practicing } from "./lib/leader.js";
 import { Popup } from "./popup.js";
+import { SETUP_DONE_KEY } from "./setup.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
@@ -36,7 +39,10 @@ const JOURNEY_KEY = "journey.shown.herdr-voice";
 
 export default class HerdrVoice extends View {
   init(initProps, cx) {
-    this.part = props()?.view === "popup" ? new Popup() : new Mic();
+    // Copies in the layout are the mic (or the hidden key-only copy); an overlay (`mod.open`, the mic's popup) is
+    // the popup.
+    const p = props() ?? {};
+    this.part = p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
     this.part.init(initProps, cx);
   }
 
@@ -62,6 +68,8 @@ class Mic {
     // variable only the journey fixture sets, so neither alone changes how the mic behaves.
     this.journey = false;
     this.recorded = "";
+    // Every shown copy gets each command; only the leader acts on it (design 11, lib/leader.js).
+    this.leader = new Leader({ id: copyId(), get: shared, set: setShared });
     if (checking()) return;
     if (props()?.journey === true) {
       cx.spawn(async (cx) => {
@@ -84,6 +92,7 @@ class Mic {
   }
 
   async close() {
+    this.leader.release();
     this.client?.close();
   }
 
@@ -105,6 +114,11 @@ class Mic {
   }
 
   async command(command, cx) {
+    if (command === "toggle" || command === "cancel" || command === "popup") {
+      // Setup's practice takes the toggle key; and one copy acts for all.
+      if (command === "toggle" && practicing(shared)) return;
+      if (!this.leader.claim()) return;
+    }
     switch (command) {
       case "toggle":
         return this.toggle(cx, "key");
@@ -265,7 +279,7 @@ class Mic {
       await this.call("dictation.finish", { id: c.mine.id });
       return;
     }
-    if (c.setup) {
+    if (c.setup || c.needsModel) {
       this.openPopup("setup");
       return;
     }
@@ -385,14 +399,16 @@ class Mic {
     }
   }
 
-  openPopup(section = "result") {
-    if (this.control.badge === "kept" && section === "result") this.control.badge = null;
+  /** The popup at `section` (`result`, `microphone`, `setup`); without one, setup until it has ended. */
+  openPopup(section) {
+    const at = section ?? (this.control.setup || shared(SETUP_DONE_KEY) !== true ? "setup" : "result");
+    if (this.control.badge === "kept" && at === "result") this.control.badge = null;
     openOverlay({
       mod: "herdr-voice",
-      kind: "popup",
-      width: 380,
+      kind: at === "setup" ? "dialog" : "popup",
+      width: at === "setup" ? 460 : 380,
       height: 560,
-      props: { view: "popup", section, setup: this.control.setup, journey: this.journey },
+      props: { view: "popup", section: at === "microphone" ? "result" : at, journey: this.journey },
     });
   }
 
@@ -419,7 +435,7 @@ class Mic {
   /** In journeys: what the control shows, as words a test can check (ADR 0018). */
   record(view) {
     if (!this.journey) return;
-    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
+    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
       .filter(Boolean);
     const value = { shown, held: Boolean(this.control.form) };
     const text = JSON.stringify(value);
