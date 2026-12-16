@@ -19,6 +19,86 @@ url = "https://raw.githubusercontent.com/divviup/libprio-rs/main/supply-chain/au
 [imports.mozilla]
 url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 
+[[exemptions.bitflags]]
+version = "2.13.2"
+criteria = "safe-to-deploy"
+notes = "Pulled in by rustix (setsid and getuid for the service). Published by KodrAus, the bitflags maintainer; imported audits cover 2.11.1, the diff to 2.13.2 is not audited yet. Same exemption as clerical; audit the diff with the next bitflags update."
+
+[[exemptions.block-buffer]]
+version = "0.12.2"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Buffer helper under digest; imported audits cover 0.10.3."
+
+[[exemptions.const-oid]]
+version = "0.10.3"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). OID constants under digest; no imported audit."
+
+[[exemptions.cpufeatures]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). CPU feature detection under sha1; imported audits cover 0.3.1."
+
+[[exemptions.crypto-common]]
+version = "0.2.2"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Shared traits under digest; imported audits cover 0.1.6."
+
+[[exemptions.data-encoding]]
+version = "2.11.1"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tungstenite to base64-encode the handshake's Sec-WebSocket-Accept; no unsafe in the encode path we use, no I/O. No imported audit; audit with tungstenite."
+
+[[exemptions.digest]]
+version = "0.11.3"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Trait crate under sha1; no imported audit for 0.11."
+
+[[exemptions.futures-task]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Part of futures-util, same team and release; no imported audit for this version. Audit with futures-util."
+
+[[exemptions.futures-util]]
+version = "0.3.34"
+criteria = "safe-to-deploy"
+notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.getrandom]]
+version = "0.4.4"
+criteria = "safe-to-deploy"
+notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.hashbrown]]
+version = "0.17.2"
+criteria = "safe-to-deploy"
+notes = "Pulled in by indexmap. Published by the rust-lang/hashbrown team (std's HashMap); the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
+
+[[exemptions.hybrid-array]]
+version = "0.4.16"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Array type under block-buffer and crypto-common; no imported audit."
+
+[[exemptions.libc]]
+version = "0.2.191"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tokio, mio, socket2 and getrandom. Published by the rust-lang/libc team; the imported sets trust rust-lang-owner, who published other versions. Audit or trust it with the next update."
+
+[[exemptions.pin-project-lite]]
+version = "0.2.19"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tokio and futures-util; a small macro crate by taiki-e. Imported audits cover 0.2.16; audit the diff with the next update."
+
+[[exemptions.r-efi]]
+version = "7.2.0"
+criteria = "safe-to-deploy"
+notes = "UEFI bindings, a dependency of getrandom only on UEFI targets; never built for Linux or macOS. Exempt until an imported audit covers it."
+
+[[exemptions.rand]]
+version = "0.10.5"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tungstenite for client frame masking keys (masking is not a security boundary on loopback). rust-random team; imported audits cover 0.10.3, the diff to 0.10.5 is not audited yet. Audit the diff with the next update."
+
 [[exemptions.schemars]]
 version = "1.2.3"
 criteria = "safe-to-deploy"
@@ -28,3 +108,38 @@ notes = "Build-time only in effect: earful-proto uses it to describe protocol ty
 version = "1.2.3"
 criteria = "safe-to-deploy"
 notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release."
+
+[[exemptions.sha1]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Imported audits cover 0.10.6; audit the diff with the next update."
+
+[[exemptions.signal-hook-registry]]
+version = "1.4.9"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tokio's `signal` feature, which lets `earful serve` remove its connection file on SIGTERM. Published by vorner, the signal-hook author; imported audits cover 1.4.1. Audit the diff with the next tokio update."
+
+[[exemptions.socket2]]
+version = "0.6.7"
+criteria = "safe-to-deploy"
+notes = "Pulled in by tokio for socket setup. Published by the rust-lang/socket2 team; imported audits cover 0.6.5 and trust its maintainer Thomasdezeeuw for other versions. Audit the diff with the next tokio update."
+
+[[exemptions.tokio-tungstenite]]
+version = "0.30.0"
+criteria = "safe-to-deploy"
+notes = "The WebSocket server and CLI client (ADR 0009, design 1), a critical networking dependency. Used with default features off (only `handshake`: no TLS, no connect helper); we set 1 MiB message and frame limits and check Host and Origin ourselves. The standard tokio WebSocket crate (snapshot-io org, formerly daniel-abramov), no imported audit. Audit it before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.toon-format]]
+version = "0.7.0"
+criteria = "safe-to-deploy"
+notes = "TOON output for the earful CLI (ADR 0004), the official Rust implementation, pinned =0.7.0 with default features off (no CLI or TUI crates). Same version clerical exempts. No imported audit exists; we audit it ourselves before earful's first release. Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.tungstenite]]
+version = "0.30.0"
+criteria = "safe-to-deploy"
+notes = "The WebSocket protocol implementation under tokio-tungstenite; parses every frame a client sends, so it is critical. Widely used, fuzzed upstream, no imported audit. We cap messages and frames at 1 MiB. Audit it with tokio-tungstenite before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.typenum]]
+version = "1.20.1"
+criteria = "safe-to-deploy"
+notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Type-level numbers under hybrid-array, compile-time only; no imported audit for this version."

@@ -129,9 +129,10 @@ running.
 
 - `fmt-check`: rustfmt finds nothing to change; `just fmt` formats in place.
 - `lint-check`: clippy over every target and feature with `-D warnings`, so every warning fails.
-- `cli-check`: runs clerical, our CLI checker (ADR 0004), against our CLIs with each one's config. For now that is
-  clerical itself (`modules/clerical/clerical.toml`); Earful is added with its placeholder binary. Its rules and
-  config are in the [clerical README](modules/clerical/README.md#rules).
+- `cli-check`: runs clerical, our CLI checker (ADR 0004), against our CLIs with each one's config: clerical itself
+  (`modules/clerical/clerical.toml`) and `earful` (`modules/earful/clerical.toml`), which runs with private XDG
+  folders under `.dev/cli-check/` and is stopped by the teardown. Its rules and config are in the
+  [clerical README](modules/clerical/README.md#rules).
 - `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
   (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
   Without Nix (manual setup) it notes that `flake.lock` was not checked.

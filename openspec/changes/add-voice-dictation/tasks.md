@@ -9,10 +9,10 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 2. Service shell
 
-- [ ] 2.1 `earful serve`: single instance (flock), WebSocket on `127.0.0.1:0`, `connection.json` 0600 in a 0700 runtime folder, JSON-RPC one message per frame, `hello` with token, features and sinks, `Host` and `Origin` checks; test handshake, `protocol_too_old`, `protocol_too_new`, no token, wrong token, foreign origin and host, a second instance exiting
-- [ ] 2.2 CLI as a WebSocket client that starts the service only for commands that need it (spawn detached, retry 2 s), `earful service connect --json`, `earful service stop [--now]`, output and errors per ADR 0004 (text, TOON, `--json`), passing `cli-check`; `version --json` without starting; test the first-request scenario and two concurrent starts
-- [ ] 2.3 Event subscriptions (`state`, `level`, `result`, `models`); test 250 ms publication and that no state files are written
-- [ ] 2.4 Idle exit with connected clients (connections closed), replacing a connection file left by a crash; test both
+- [x] 2.1 `earful serve`: single instance (flock), WebSocket on `127.0.0.1:0`, `connection.json` 0600 in a 0700 runtime folder, JSON-RPC one message per frame, `hello` with token, features and sinks, `Host` and `Origin` checks; test handshake, `protocol_too_old`, `protocol_too_new`, no token, wrong token, foreign origin and host, a second instance exiting
+- [x] 2.2 CLI as a WebSocket client that starts the service only for commands that need it (spawn detached, retry 2 s), `earful service connect --json`, `earful service stop [--now]`, output and errors per ADR 0004 (text, TOON, `--json`), passing `cli-check`; `version --json` without starting; test the first-request scenario and two concurrent starts
+- [x] 2.3 Event subscriptions (`state`, `level`, `result`, `models`); test 250 ms publication and that no state files are written
+- [x] 2.4 Idle exit with connected clients (connections closed), replacing a connection file left by a crash; test both
 
 ## 3. Config and models
 
@@ -55,6 +55,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
 - [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
+- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format (cargo vet) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
 
 ## 9. Test mode and real-model tests
 

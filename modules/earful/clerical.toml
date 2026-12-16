@@ -1,0 +1,19 @@
+# clerical checks the earful CLI with this config (ADR 0004). `just cli-check` runs it with private XDG folders
+# under .dev/cli-check/, so it never touches the person's real Earful. The options are in clerical's README.
+#
+# Only commands that read are listed, plus `service connect`, which starts the service; the teardown stops it.
+
+timeout = 10
+teardown = ["earful", "service", "stop", "--now"]
+
+[[command]]
+args = ["status"]
+
+[[command]]
+args = ["version"]
+
+[[command]]
+args = ["service", "connect"]
+
+[[command]]
+args = ["service", "stop"]
