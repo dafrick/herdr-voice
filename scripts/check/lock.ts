@@ -1,8 +1,11 @@
 // `just lock-check`: every lock file is tracked by git and matches its manifest, so builds can use it unchanged
-// (ADR 0005, design 2b): each module's Cargo.lock, pnpm-lock.yaml, and flake.lock.
+// (ADR 0005, design 2b): each module's Cargo.lock, pnpm-lock.yaml, and flake.lock. It also checks the mod's
+// earful.lock.json's form offline; `just earful-lock-verify` checks it against the Earful release it names (ADR 0016,
+// scripts/check/earful-lock.ts). lock-check never uses the network.
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
+import { checkEarfulLock } from "./earful-lock.ts";
 import { cargoWorkspaces, pnpmProjects, reportTool, run, skipped } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 
@@ -90,5 +93,6 @@ export function checkLock(root: string): LockResult {
 
 if (import.meta.main) {
   const { problems, notes } = checkLock(repoRoot);
-  reportTool("lock-check", problems, notes);
+  const earful = await checkEarfulLock(repoRoot, { online: false });
+  reportTool("lock-check", [...problems, ...earful.problems], [...notes, ...earful.notes]);
 }

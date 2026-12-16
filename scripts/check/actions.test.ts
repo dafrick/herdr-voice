@@ -177,3 +177,44 @@ test("checks every workflow file and ignores other files", () => {
   });
   assert.deepEqual(found(root), [".github/workflows/b.yaml:19: actions.run-step"]);
 });
+
+test("allows the cache, artifact and attestation actions the release and CI workflows use", () => {
+  for (const action of ["actions/cache", "actions/cache/restore", "actions/cache/save", "actions/upload-artifact", "actions/download-artifact", "actions/attest-build-provenance"]) {
+    const root = tree(goodWorkflow.replace(`actions/checkout@${sha} # v7.0.1`, `${action}@${sha} # v1.0.0`));
+    assert.deepEqual(found(root), [], action);
+  }
+  const other = tree(goodWorkflow.replace(`actions/checkout@${sha} # v7.0.1`, `softprops/action-gh-release@${sha} # v3.0.6`));
+  assert.deepEqual(found(other), [".github/workflows/ci.yml:15: actions.uses-allowed"]);
+});
+
+test("a run step may set GH_TOKEN to the job's own token, and nothing else", () => {
+  const withEnv = (key: string, value: string) =>
+    tree(goodWorkflow.replace("        run: nix develop -c just check\n", `        run: nix develop -c just check\n        env:\n          ${key}: ${value}\n`));
+  assert.deepEqual(found(withEnv("GH_TOKEN", "${{ github.token }}")), []);
+  assert.deepEqual(found(withEnv("GH_TOKEN", "${{ secrets.MY_PAT }}")), [".github/workflows/ci.yml:21: actions.env"]);
+  assert.match(checkActions(withEnv("GH_TOKEN", "${{ secrets.MY_PAT }}"))[0].message, /GH_TOKEN may only be/);
+  assert.deepEqual(found(withEnv("GITHUB_TOKEN", "${{ github.token }}")), [".github/workflows/ci.yml:21: actions.env"]);
+});
+
+const modelWorkflow = (paths: string[]) => `name: Model tests
+on:
+  pull_request:
+    paths:
+${paths.map((p) => `      - '${p}'`).join("\n")}
+permissions:
+  contents: read
+jobs:
+  model-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: nix develop -c just model-test
+`;
+
+test("model-test.yml runs on pull requests touching exactly the paths in PATHS", () => {
+  const paths = "# comment\nmodules/earful/tests/models/**\n\nscripts/model-cache.ts\n";
+  const ok = makeTree({ ".github/workflows/model-test.yml": modelWorkflow(["modules/earful/tests/models/**", "scripts/model-cache.ts"]), "modules/earful/tests/models/PATHS": paths });
+  assert.deepEqual(checkActions(ok), []);
+  const stale = makeTree({ ".github/workflows/model-test.yml": modelWorkflow(["modules/earful/tests/models/**"]), "modules/earful/tests/models/PATHS": paths });
+  assert.deepEqual(found(stale), [".github/workflows/model-test.yml:5: actions.model-paths"]);
+  assert.match(checkActions(stale)[0].message, /scripts\/model-cache.ts/);
+});

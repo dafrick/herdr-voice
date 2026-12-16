@@ -1,0 +1,72 @@
+# Earful with real models (add-repo-foundation design 2h, task 3.1c; add-voice-dictation design 16): nightly on
+# main, on pull requests that touch the paths in modules/earful/tests/models/PATHS (`actions-check` keeps the
+# `paths:` below equal to that file), and by hand. The models are cached, keyed on their list and the tests. A
+# failed nightly run opens one issue labelled `model-test`, or comments on the open one.
+name: Model tests
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    paths:
+      - 'modules/earful/tests/models/**'
+      - 'modules/earful/crates/earful/**'
+      - 'modules/earful/Cargo.lock'
+      - 'scripts/model-cache.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  model-test:
+    name: model-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      # The checksummed models (design 2h); the cache is checked again by the recipe, so a bad entry is fetched anew.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dev/cache/earful-test-models
+          key: models-${{ hashFiles('modules/earful/tests/models/models.json', 'modules/earful/tests/models/*.rs') }}
+          restore-keys: |
+            models-
+      - name: Run the model tests
+        run: nix develop -c just model-test
+
+  # Only for the nightly run: pull requests show their own failure, and a run by hand is watched.
+  report:
+    name: report
+    needs: model-test
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `model-test` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Open or update the model-test issue
+        run: nix develop -c just model-failure-report
+        env:
+          GH_TOKEN: ${{ github.token }}

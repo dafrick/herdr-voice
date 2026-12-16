@@ -44,9 +44,10 @@
   - Config files added in PR 1b (not yet run in a container); the verification remains.
 - [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
   - PR 1d: `scripts/dev.ts env` and `just dev-clean`, used by the journeys and `model-test`; a journey run with an empty `HOME` left it empty. Open: `earful-run` does not exist yet; it runs through `scripts/dev.ts env` when it lands, and the check above is made then.
-- [ ] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
-  - Waits for the CI workflow (PR 1c); the recipe, model list and `PATHS` are in (PR 1d).
-- [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
+- [x] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
+  - Done in PR 1e: `actions-check` keeps the workflow's paths equal to `PATHS`; `just model-test` runs `tests/models/`; the issue is opened or commented by `just model-failure-report` (tested with a fake `gh`). It ran on the pull request and found that cancelling does not stop inference (`cancel_stops_inference`), an engine bug for `add-voice-dictation`.
+- [x] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
+  - Done in PR 1e: headless `herdr-app check` works on the runner (`mod-check` in `just check`, design 3); no fallback.
 - [x] 3.3 Nix build job for changes under `modules/earful/` or `flake.nix`
 - [x] 3.4 Harden workflows: actions pinned to commit hashes, read-only default token, `actions-check` (zizmor); verify an unpinned action fails
 - [x] 3.5 Dependabot for actions, cargo, `flake.lock` (`nix`) and dev container features (one-week cooldown; security updates immediate once the owner enables them in the repo settings); CodeQL as a workflow, OpenSSF Scorecard (branch ruleset and private vulnerability reporting are done, design 3a)
@@ -55,9 +56,15 @@
 ## 4. Releases
 
 - [ ] 4.1 Earful release workflow (matrix, SHA256SUMS, schema asset, all-or-nothing); verify with a pre-release tag
+  - Built in PR 1e (design 5) and run as a dry run on the pull request: every build, pack and smoke test passed on x86_64 and aarch64 Ubuntu 22.04 runners. Open: the pre-release tag, which the owner pushes.
 - [ ] 4.2 Mod release workflow with `lock-check`; verify with a pre-release tag
+  - Built in PR 1e and run as a dry run; `lock-check` checks `earful.lock.json` against the release (fake-release tests). Open: the pre-release tag, after the first Earful release and its lock file (`add-voice-dictation` 8.1).
 - [ ] 4.3 Placeholders: `earful version --json`, `Hello` type, empty mod; verify the pre-release binaries print the tag's version
-- [ ] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
+  - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Open: seeing it with a pre-release tag (4.1).
+- [x] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
+  - PR 1e: the entry point never links `libvulkan.so.1` (`elfCheck`), and on the aarch64 runner, which has no Vulkan loader, the tarball started on CPU. Reopened after review and done again: with whisper.cpp linked (sessions, #13), the dry run's smoke test (run 49712263817) found baseline `[REPACK]`, v3 `[SSE3, SSSE3, AVX, AVX2, F16C, FMA, BMI2, REPACK]`, x86_64 Vulkan `[REPACK]`, aarch64 `[NEON, ARM_FMA, REPACK]`; aarch64's Vulkan build is not started there (no loader).
+- [ ] 4.5 Third-party licence notices in the Earful tarball (whisper.cpp, ggml, the crates; the static libc++ needs none); blocks the first tag
+- [ ] 4.6 Measure ggml's own thread pool against OpenMP (`GGML_OPENMP=OFF` in release builds) with the model tests and record it in design 5
 
 ## 5. Architecture decision records
 

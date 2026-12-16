@@ -1,0 +1,103 @@
+# The mod's release (add-repo-foundation design 5, task 4.2; ADR 0016). On a `herdr-voice-vX.Y.Z` tag: `pack` runs
+# `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the mod
+# with herdr-app and zips it with RECIPE.md and preview.png; `publish` creates the release with SHA256SUMS and a
+# build attestation, only if `pack` passed, and refuses a mod without a lock file. Run by hand (workflow_dispatch),
+# or on a pull request that changes the release files, it is a dry run with a read-only token. Like Earful's release
+# it restores no cache.
+name: herdr-voice release
+
+on:
+  push:
+    tags:
+      - 'herdr-voice-v*'
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main).
+  pull_request:
+    paths:
+      - '.github/workflows/herdr-voice-release.yml'
+      - 'scripts/release.ts'
+      - 'scripts/lib/release.ts'
+      - 'scripts/check/earful-lock.ts'
+      - 'scripts/check/mod.ts'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/**'
+      - 'rust-toolchain.toml'
+      - 'justfile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pack:
+    name: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Check earful.lock.json against its Earful release
+        run: nix develop -c just earful-lock-verify
+      - name: Check and zip the mod
+        run: nix develop -c just herdr-voice-release-pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: herdr-voice-zip
+          path: dist/herdr-voice/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  dry-run:
+    name: dry run
+    if: github.event_name != 'push'
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release check asks whether HEAD is on origin/main.
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: herdr-voice-zip
+          path: dist/herdr-voice/
+      - name: Check the release without publishing it
+        run: nix develop -c just release-publish herdr-voice
+
+  publish:
+    name: publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/herdr-voice-v')
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # sign the build attestation (Sigstore, ADR 0005)
+      attestations: write # store the build attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: herdr-voice-zip
+          path: dist/herdr-voice/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/herdr-voice/*.zip
+      - name: Publish the release
+        run: nix develop -c just release-publish herdr-voice --publish
+        env:
+          GH_TOKEN: ${{ github.token }}
