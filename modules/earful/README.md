@@ -25,14 +25,14 @@ scripts). Text and TOON end with suggested next commands.
 | `earful version [--json]` | `{version, protocol}`. Never starts the service. |
 | `earful service connect [--json]` | `{url, token}` for a WebSocket client, starting the service if none runs. |
 | `earful service stop [--now] [--json]` | Stop once active dictations finish; `--now` cancels them first. Succeeds when none runs. |
-| `earful serve` | Run the service in the foreground. Clients start it themselves; a second one exits at once. |
+| `earful serve [--detach]` | Run the service in the foreground. Clients start it themselves, with `--detach` (no controlling terminal); a second one exits at once. |
 
 A failure prints `{error: {code, message, hint}}` on stdout in the selected format and one line on stderr.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | An error, such as no runtime folder (`no_runtime_dir`) or a service that did not start (`start_failed`). |
+| 1 | An error, such as no runtime folder (`no_runtime_dir`), a runtime folder that is not yours or not 0700 (`runtime_dir_unsafe`), a running Earful of another protocol (`protocol_too_old`, `protocol_too_new`) or a service that did not start (`start_failed`). |
 | 2 | Usage error, such as an unknown flag. |
 
 The service exits after `idle_exit_s` (default 600) without a dictation, even with clients connected, and closes
@@ -47,7 +47,7 @@ can use `@earful/client` in [`clients/ts/`](clients/ts/): typed calls and events
 
 To connect: run `earful service connect --json` (or read `connection.json`), open the WebSocket at `url` with no
 `Origin` header (a browser page needs its origin in `clients.allowed_origins`), and send `hello` with the `token`
-as the first message. Anything else closes the connection. Messages are limited to 1 MiB. Subscribe with
+as the first message, within 2 s. Anything else closes the connection. Messages are limited to 1 MiB. Subscribe with
 `events.subscribe`; `event.state` comes within 250 ms of a change and never while nothing changes. When the service
 exits it closes the connection; fetch `url` and `token` again before reconnecting, as both change at every start.
 

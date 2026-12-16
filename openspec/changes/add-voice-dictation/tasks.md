@@ -55,6 +55,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
 - [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
+- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format (cargo vet) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
 
 ## 9. Test mode and real-model tests
 

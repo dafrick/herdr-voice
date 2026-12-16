@@ -21,8 +21,8 @@ idle; a protocol a second UI can use without changes.
 
 ### 1. One binary, CLI and service
 `earful` is the CLI; `earful serve` is the service. CLI commands read `connection.json` and connect to the WebSocket;
-if no service answers and the command needs one, they spawn `earful serve` detached (its own process group, no
-terminal, output discarded) and retry for up to 2 s. The
+if no service answers and the command needs one, they spawn `earful serve --detach` (output discarded) and retry
+for up to 2 s; `--detach` makes the service call `setsid` first, so it has no controlling terminal. The
 service takes `flock` on `earful.lock` in the runtime folder before it listens; a second instance exits at once.
 Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}`, 0600) atomically. Idle exit after
 10 minutes with no session, closing any connections (ADR 0007). WebSocket server: `tokio-tungstenite`, which checks
@@ -31,22 +31,32 @@ Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}
 
 Details of the service shell (tasks 2.1–2.4):
 
-- **Runtime folder.** `$XDG_RUNTIME_DIR/earful`, made 0700 (a symbolic link or a folder another user owns is
-  refused). Without `XDG_RUNTIME_DIR` every command fails with `no_runtime_dir`; there is no fallback to `/tmp`.
-  The lock file is removed on stop; a starter that locked a file just unlinked notices (inode check) and tries
-  again. A second `earful serve` exits 0 (`{"running": true, "started": false}`): the service the caller wanted is
-  running.
+- **Runtime folder.** `$XDG_RUNTIME_DIR/earful`, created 0700 inside an existing `XDG_RUNTIME_DIR`. An existing
+  folder must be a real folder owned by this user with mode 0700; anything else is refused (`runtime_dir_unsafe`),
+  never repaired. When `XDG_RUNTIME_DIR` is unset or does not exist, commands fail with `no_runtime_dir`; Earful
+  never creates it and has no fallback to `/tmp`.
+- **Lock.** The lock file is removed on stop; a starter that locked a file just unlinked notices (inode check) and
+  tries again. A new `earful serve` that finds the lock held by a service with a `connection.json` exits 0 at once
+  (`{"running": true, "started": false}`): the service the caller wanted is running. Held without the file means
+  starting or stopping, so it waits up to 2 s for the lock. The CLI also starts a new service while it waits, when
+  the one it started exited and there is still no connection file. Together these close the window in which a
+  stopping service has removed its file but still holds the lock.
 - **Stop order.** On stop, idle exit or SIGTERM/SIGINT the service removes `connection.json`, closes every
   connection (close code 1001, waiting at most 1 s), then removes the lock and exits 0. A client that sees its
   connection close finds no connection file.
-- **Handshake.** `Host` must be exactly `127.0.0.1:<port>` (not `localhost`), against DNS rebinding. An `Origin`
-  must match an entry of `clients.allowed_origins`, ignoring ASCII case; `null` is refused unless listed. A refused
-  handshake gets HTTP 403. The handshake and `hello` must complete within 10 s. At most 64 connections at once.
+- **Handshake.** `Host` must be exactly one header with `127.0.0.1:<port>` (not `localhost`), against DNS
+  rebinding. An `Origin` must match an entry of `clients.allowed_origins`, ignoring ASCII case; `null` is refused
+  unless listed. A refused handshake gets HTTP 403.
+- **Limits.** The handshake and `hello` must complete within 2 s. At most 16 connections may be before `hello`;
+  more are closed at once. Clients past `hello` have their own 64 slots (a 65th `hello` gets close code 1013), so
+  sockets that never prove the token cannot push out clients that did. A connection before `hello` is dropped as
+  soon as the service starts stopping.
 - **`hello`.** A first message that is not a `hello` request with the right token closes the connection without a
   reply (close code 1008). With the right token but a protocol the service does not speak, the reply is
   `protocol_too_old` or `protocol_too_new`, then the connection closes. The token is checked before the
   protocol, so nobody learns the version without it. Versions are `MAJOR.MINOR[.PATCH]`; patch is not compared.
-  A second `hello` on a connection is an invalid request (-32600).
+  A second `hello` on a connection is an invalid request (-32600). A request with `"id": null` is a request (JSON-RPC
+  2.0) and gets a reply with a null id; only a missing `id` makes a notification.
 - **Methods not built yet** (those whose engines come with later tasks) answer the standard -32601 with the message
   "`<method>` is not implemented in this Earful build yet". No protocol code fits "not in this build", and adding
   one would be a schema change; -32601 is what clients already handle for methods a service lacks. Until the sinks
@@ -61,7 +71,9 @@ Details of the service shell (tasks 2.1–2.4):
 - **CLI.** `earful service stop` waits up to 1 s for the service to close; if a dictation keeps it running it
   says the service stops once that finishes. With no service running it succeeds and starts nothing, so the
   `--now` teardown is safe to repeat. `earful status` and the bare `earful` report `running: false` when no service
-  answers (a stale connection file counts as not running) and never take the lock.
+  answers (a stale connection file counts as not running) and never take the lock. A service that answers but
+  refuses `hello` with `protocol_too_old` or `protocol_too_new` is reported as that error (exit 1, ADR 0010), never
+  as "not running", and no second service is started.
 
 ### 2. Protocol types first
 `earful-proto` defines every request, reply, event and outcome code as Rust types with `serde` and `schemars`.
