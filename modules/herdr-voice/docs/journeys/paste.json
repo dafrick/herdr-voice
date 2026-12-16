@@ -187,6 +187,7 @@
       "title": "The text is typed as one line, never as Enter; the mic says “Joined into one line”",
       "checks": [
         "herdr-voice shows \"Joined into one line\"",
+        "no notification",
         "the terminal shows \"> Rename the config loader then run the tests\"",
         "the terminal does not show \"sent:\""
       ],
@@ -240,7 +241,8 @@
         "herdr-voice shows \"inserted\"",
         "the terminal shows \"> Rename the config loader\"",
         "the terminal shows \"then run the tests\"",
-        "the terminal does not show \"sent:\""
+        "the terminal does not show \"sent:\"",
+        "no notification"
       ],
       "column": 5,
       "row": 4,
@@ -301,9 +303,13 @@
     {
       "id": "popup",
       "kind": "outcome",
-      "title": "The popup shows the kept text with Copy and Insert again",
+      "title": "The popup shows the kept text, why it was kept, Copy and Insert again",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"result:Rename the config loader\nthen run the tests\"",
+        "herdr-voice/popup shows \"Kept here: its pane had closed, and there was no clipboard\"",
+        "herdr-voice/popup shows \"Copy\"",
+        "herdr-voice/popup shows \"Insert again\""
       ],
       "column": 8,
       "row": 0,

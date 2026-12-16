@@ -6,6 +6,8 @@
 // at most one action). Timed forms (the check mark, "Discarded", notes, busy) carry `ms`; the mod schedules their
 // end with a timer, or, in journeys, holds them until the journey releases them.
 
+import { NOTE, OUTCOME, STATE } from "./known.js";
+
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
 export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, hoverGrace: 2000 };
 
@@ -34,32 +36,38 @@ export function targetOf(terminal) {
 
 /**
  * The timed form for an outcome of our own dictation, or null when the control simply returns to the mic.
- * `{kind, text?, level?, action?, badge?}`; `action` is `{label, command}` with command `insert` (deliver the
- * kept result to the focused terminal), `show` (open the popup) or `microphone` (open the popup at the
- * microphone). Unknown codes and reasons from later protocol versions get a plain message (ADR 0010).
+ * `{kind, text?, level?, action?, badge?, delivered?}`; `action` is `{label, command}` with command `insert`
+ * (deliver the kept result to the focused terminal), `show` (open the popup) or `microphone` (open the popup at
+ * the microphone). `delivered` marks a successful insert: the control may note it, herdr's notifications never do
+ * (spec "Notifications in the control"). `device` is the microphone the session used, for `device_fallback`.
+ * Unknown codes and reasons from later protocol versions get a plain message (ADR 0010).
  */
-export function outcomeForm(outcome) {
+export function outcomeForm(outcome, device) {
   const code = outcome?.code;
-    const notes = (outcome?.notes ?? []).map((n) => n.code);
+  const notes = (outcome?.notes ?? []).map((n) => n.code);
   switch (code) {
-    case "inserted":
-    case "returned":
-    case "copied":
-      if (notes.includes("mic_lost")) return { kind: "note", level: "warning", text: "Microphone lost · inserted what was heard" };
-      if (notes.includes("joined_lines")) return { kind: "note", level: "info", text: "Joined into one line" };
-      return code === "copied" ? { kind: "note", level: "info", text: "Copied to clipboard" } : { kind: "inserted" };
-    case "cancelled":
+    case OUTCOME.inserted:
+    case OUTCOME.returned:
+    case OUTCOME.copied:
+      // Spec "Picked device missing": the control notes the default it used.
+      if (notes.includes(NOTE.device_fallback)) {
+        return { kind: "note", level: "info", text: `Using ${device || "the default microphone"}`, action: { label: "Change", command: "microphone" }, delivered: true };
+      }
+      // Spec "Lines joined": the one successful insert the control notes.
+      if (notes.includes(NOTE.joined_lines)) return { kind: "note", level: "info", text: "Joined into one line", delivered: true };
+      return { kind: "inserted", delivered: true };
+    case OUTCOME.cancelled:
       return { kind: "discarded" };
-    case "no_speech":
+    case OUTCOME.no_speech:
       return { kind: "note", level: "info", text: "Didn't hear anything" };
-    case "fallback_copied":
+    case OUTCOME.fallback_copied:
       // The same words for every reason (ADR 0012: the reason is shown on request, in the popup).
       return { kind: "note", level: "warning", text: "Copied to clipboard", action: { label: "Insert", command: "insert" } };
-    case "kept":
+    case OUTCOME.kept:
       return { kind: "note", level: "warning", text: "Couldn't copy · text kept", action: { label: "Show", command: "show" }, badge: "kept" };
-    case "error_no_mic":
-      return { kind: "nomic" };
-    case "error_mic":
+    case OUTCOME.error_no_mic:
+      return { kind: "nomic", level: "warning", text: "No microphone found", action: { label: "Choose microphone", command: "microphone" } };
+    case OUTCOME.error_mic:
       return {
         kind: "note",
         level: "error",
@@ -67,7 +75,7 @@ export function outcomeForm(outcome) {
         action: { label: "Choose microphone", command: "microphone" },
         badge: "error",
       };
-    case "error_model":
+    case OUTCOME.error_model:
       return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error" };
     default:
       return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error" };
@@ -162,17 +170,22 @@ export class Control {
     const last = state?.last_outcome ?? null;
     this.last = last;
     if (!this.mine) return null;
-    const listed = this.sessions.some((s) => s.id === this.mine.id);
-    if (listed) return null;
+    const mine = this.sessions.find((s) => s.id === this.mine.id);
+    if (mine) {
+      if (mine.device) this.mine.device = mine.device;
+      return null;
+    }
     if (!last || last.id !== this.mine.id) return null;
+    const device = this.mine.device;
     this.mine = null;
     if (this.shownOutcome === last.id) return null;
     this.shownOutcome = last.id;
-    const form = outcomeForm(last);
-    if (!form) return null;
+    const form = outcomeForm(last, device);
     if (form.kind === "nomic") {
+      // Not a timed form: the crossed-out mic stays until the next attempt. Returned so a copy that is not
+      // drawn can notify instead.
       this.noMic = true;
-      return null;
+      return form;
     }
     return this.show(form);
   }
@@ -203,9 +216,9 @@ export class Control {
     const form = this.form;
     if (form?.kind === "busy") return this.formView(form);
     if (session || this.starting || this.mine) {
-      const state = session?.state ?? "starting";
-      if (state === "starting") return { size: "small", kind: "starting", text: "Starting", cancel: Boolean(ctx.hovered && session), width: this.smallWidth("Starting", Boolean(ctx.hovered && session)) };
-      if (state === "recording") {
+      const state = session?.state ?? STATE.starting;
+      if (state === STATE.starting) return { size: "small", kind: "starting", text: "Starting", cancel: Boolean(ctx.hovered && session), width: this.smallWidth("Starting", Boolean(ctx.hovered && session)) };
+      if (state === STATE.recording) {
         const remaining = session.limit_ms - session.recorded_ms;
         const countdown = remaining <= COUNTDOWN_MS ? Math.max(0, Math.ceil(remaining / 1000)) : null;
         return {

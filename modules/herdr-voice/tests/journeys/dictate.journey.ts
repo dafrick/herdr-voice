@@ -25,6 +25,7 @@ async function inserted(herdr: Herdr, journey: Journey, terminal: string) {
     await expect(herdr).toShowInMod(mod, "inserted");
     await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
     await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+    await expect(herdr).toShowNoNotes();
   });
   await journey.check("back-to-mic", "The mic is back, ready for the next dictation", async () => {
     await expect(herdr).toShowInMod(mod, "mic");
@@ -72,6 +73,7 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.outcome("discarded", "The mic says Discarded, nothing is typed and nothing is notified", async () => {
       await expect(herdr).toShowInMod(mod, "Discarded");
       await expect(herdr).not.toShowInTerminal(terminal, "Add a test");
+      await expect(herdr).toShowNoNotes();
     });
     await journey.check("back-to-mic-empty", "The mic is back and the agent's input is still empty", async () => {
       await expect(herdr).toShowInMod(mod, "mic");

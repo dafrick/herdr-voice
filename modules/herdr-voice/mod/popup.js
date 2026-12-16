@@ -7,8 +7,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { checking, closeOverlay, exec, keys, props, theme } from "herdr";
-import { connectEarful, resolveEarful } from "./lib/earful.js";
+import { checking, closeOverlay, exec, keys, props, setShared, theme } from "herdr";
+import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
+import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
+
+/** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
+const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
 
 /** Rules as the person edits them: one `from = to` per line. */
 export function rulesToText(rules) {
@@ -32,13 +36,17 @@ export function textToRules(text) {
 /** Why the last result was not inserted, for the popup (ADR 0012: the reason is shown on request). */
 export function outcomeNote(outcome) {
   const why = {
-    target_gone: "its pane had closed",
-    insert_failed: "the paste failed",
-    too_large: "it was too long to paste",
-    clipboard_unavailable: "there was no clipboard",
+    [REASON.target_gone]: "its pane had closed",
+    [REASON.insert_failed]: "the paste failed",
+    [REASON.too_large]: "it was too long to paste",
+    [REASON.clipboard_unavailable]: "there was no clipboard",
   }[outcome?.reason];
-  if (outcome?.code === "fallback_copied") return `Copied to clipboard: ${why ?? "it could not be inserted"}`;
-  if (outcome?.code === "kept") return `Kept here: ${why ?? "it could not be copied"}`;
+  if (outcome?.code === OUTCOME.fallback_copied) return `Copied to clipboard: ${why ?? "it could not be inserted"}`;
+  if (outcome?.code === OUTCOME.kept) {
+    // Kept means the clipboard failed too; the reason says what failed first.
+    if (!why || outcome.reason === REASON.clipboard_unavailable) return "Kept here: there was no clipboard";
+    return `Kept here: ${why}, and there was no clipboard`;
+  }
   return null;
 }
 
@@ -58,7 +66,16 @@ export class Popup {
     this.rules = TextareaState.new({ placeholder: "from = to, one per line", rows: 3 });
     this.language = InputState.new({ placeholder: "auto" });
     this.limit = InputState.new({ placeholder: "seconds" });
-    if (checking() || this.setup) return;
+    this.journey = false;
+    this.recorded = "";
+    if (checking()) return;
+    if (p.journey === true) {
+      cx.spawn(async (cx) => {
+        this.journey = await journeySandbox(exec);
+        cx.notify();
+      });
+    }
+    if (this.setup) return;
     cx.spawn(async (cx) => {
       await this.load(cx);
       cx.notify();
@@ -81,9 +98,12 @@ export class Popup {
         exec,
         connect: (url) => WebSocket.connect(url),
         bin: found.bin,
+        sleep: (ms) => cx.sleep(ms),
+        // Only the state: the popup disables Save while a dictation is active, and needs no levels or results.
+        topics: [TOPIC.state],
         spawn: (client) =>
           cx.spawn(async (cx) => {
-            client.on("event.state", (state) => {
+            client.on(EVENT["event.state"], (state) => {
               this.sessions = state?.sessions ?? [];
               cx.notify();
             });
@@ -127,14 +147,14 @@ export class Popup {
         await c.call("result.copy", { variant: what === "copy" ? "final" : "raw" });
         this.message = { level: "info", text: "Copied to clipboard" };
       } else if (what === "insert") {
-        const d = await c.call("result.deliver", { sink: "herdr-terminal" });
-        this.message = d?.code === "inserted" ? { level: "info", text: "Inserted" } : { level: "warning", text: d?.code === "fallback_copied" ? "Copied to clipboard" : "Couldn't insert" };
+        const d = await c.call("result.deliver", { sink: SINK["herdr-terminal"] });
+        this.message = d?.code === OUTCOME.inserted ? { level: "info", text: "Inserted" } : { level: "warning", text: d?.code === OUTCOME.fallback_copied ? "Copied to clipboard" : "Couldn't insert" };
       } else if (what === "clear") {
         await c.call("result.clear", {});
         this.result = null;
       }
     } catch (e) {
-      this.message = { level: "error", text: e?.is?.("clipboard_unavailable") ? "Couldn't copy: no clipboard" : (e?.message ?? String(e)) };
+      this.message = { level: "error", text: e?.is?.(ERROR.clipboard_unavailable) ? "Couldn't copy: no clipboard" : (e?.message ?? String(e)) };
     }
     cx.notify();
   }
@@ -159,14 +179,33 @@ export class Popup {
       this.setConfig(await this.client.call("config.set", { patch }));
       this.message = { level: "info", text: "Saved · applies to the next dictation" };
     } catch (e) {
-      this.message = { level: "error", text: e?.is?.("busy") ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
+      this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
     }
     cx.notify();
+  }
+
+  /** In journeys: the words the popup shows, as a test checks them (ADR 0018). */
+  record() {
+    if (!this.journey) return;
+    const shown = this.setup
+      ? ["setup", this.setup.message]
+      : [
+          this.result ? `result:${this.result.text}` : "no result",
+          ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
+          outcomeNote(this.result?.outcome),
+          this.config && (this.sessions.length ? "Save disabled" : "Save"),
+          this.message?.text,
+        ].filter(Boolean);
+    const text = JSON.stringify(shown);
+    if (text === this.recorded) return;
+    this.recorded = text;
+    setShared(JOURNEY_KEY, { shown });
   }
 
   render() {
     const t = theme();
     const p = props() ?? {};
+    this.record();
     const heading = (text) => div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child(text);
     const button = (id, text, onClick, { primary = false, disabled = false } = {}) =>
       h_flex()

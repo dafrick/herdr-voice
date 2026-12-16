@@ -24,7 +24,8 @@ import {
   window as appWindow,
 } from "herdr";
 import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
-import { ConnectError, connectEarful, protocolMessage, resolveEarful } from "./lib/earful.js";
+import { ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
+import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { Popup } from "./popup.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -56,9 +57,18 @@ class Mic {
     this.earful = null;
     this.hovered = false;
     this.lastMeter = 0;
-    this.journey = props()?.journey === true;
+    this.meterPending = false;
+    // Journey mode records what the control shows and holds timed forms. It needs both the layout's prop and the
+    // variable only the journey fixture sets, so neither alone changes how the mic behaves.
+    this.journey = false;
     this.recorded = "";
     if (checking()) return;
+    if (props()?.journey === true) {
+      cx.spawn(async (cx) => {
+        this.journey = await journeySandbox(exec);
+        cx.notify();
+      });
+    }
     // Find Earful once (two short `earful version` runs), so the setup badge shows before the first press.
     cx.spawn(async (cx) => {
       await this.resolve();
@@ -104,7 +114,7 @@ class Mic {
         return this.openPopup();
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
-        this.control.expire();
+        if (this.journey) this.control.expire();
         return;
       default:
         // Unknown commands are ignored: the journey runner probes with `journey-ready`.
@@ -120,10 +130,16 @@ class Mic {
 
   /** Shows a timed form and schedules its end (in journeys: held until released). */
   show(form, cx) {
+    if (form.kind === "nomic") {
+      // The crossed-out mic is not timed; a copy that is not drawn says it instead.
+      if (!this.onScreen()) notify({ title: form.text, level: form.level ?? "warning" });
+      return;
+    }
     const shown = form.id ? form : this.control.show(form);
     if (!this.onScreen()) {
-      // Without the control on screen, messages go to herdr-app's notifications (spec "Control not shown").
-      if (shown.kind === "note" || shown.kind === "busy") notify({ title: shown.text, level: shown.level ?? "info" });
+      // Without the control on screen, a dictation that did not insert is a herdr-app notification (spec
+      // "Control not shown"); a successful insert never is.
+      if ((shown.kind === "note" || shown.kind === "busy") && !shown.delivered) notify({ title: shown.text, level: shown.level ?? "info" });
       this.control.expire(shown.id);
       return;
     }
@@ -171,6 +187,7 @@ class Mic {
         connect: (url) => WebSocket.connect(url),
         bin: this.earful.bin,
         spawn: (c) => this.follow(c, cx),
+        sleep: (ms) => cx.sleep(ms),
       }));
     } catch (e) {
       if (e instanceof ConnectError && e.kind.startsWith("protocol_")) {
@@ -183,7 +200,10 @@ class Mic {
       throw e;
     }
     this.client = client;
-    const state = await client.call("dictation.status", {});
+    const state = await withTimeout(client.call("dictation.status", {}), "dictation.status", (ms) => cx.sleep(ms)).catch((e) => {
+      client.close();
+      throw new ConnectError("start", "Couldn't start Earful", e?.message);
+    });
     this.applyState(state, cx);
     return client;
   }
@@ -191,18 +211,27 @@ class Mic {
   /** Reads the connection in a task of its own until it closes; events update the control. */
   follow(client, cx) {
     cx.spawn(async (cx) => {
-      client.on("event.state", (state) => {
+      client.on(EVENT["event.state"], (state) => {
         this.applyState(state, cx);
         cx.notify();
       });
-      client.on("event.level", (level) => {
+      client.on(EVENT["event.level"], (level) => {
         if (!this.control.applyLevel(level)) return;
-        // Paused while the window is hidden (spec "Window hidden"), and at most 12 redraws a second.
+        // Paused while the window is hidden (spec "Window hidden"), and at most 12 redraws a second: a level that
+        // comes too soon is drawn by one trailing redraw, so the bars never lag behind the latest level.
         if (appWindow()?.visible === false) return;
-        const now = Date.now();
-        if (now - this.lastMeter < METER_MS) return;
-        this.lastMeter = now;
-        cx.notify();
+        const wait = METER_MS - (Date.now() - this.lastMeter);
+        if (wait <= 0) {
+          this.lastMeter = Date.now();
+          cx.notify();
+        } else if (!this.meterPending) {
+          this.meterPending = true;
+          cx.timer.after(wait, (cx) => {
+            this.meterPending = false;
+            this.lastMeter = Date.now();
+            cx.notify();
+          });
+        }
       });
       await client.run();
       if (this.client === client) this.client = null;
@@ -223,8 +252,8 @@ class Mic {
     if (c.starting) return;
     const session = c.session();
     if (c.mine) {
-      if (!session || session.state !== "recording") {
-        if (session?.state === "starting") await this.call("dictation.cancel", { id: c.mine.id });
+      if (!session || session.state !== STATE.recording) {
+        if (session?.state === STATE.starting) await this.call("dictation.cancel", { id: c.mine.id });
         return;
       }
       const here = focused()?.terminal ?? null;
@@ -258,7 +287,7 @@ class Mic {
     } catch (e) {
       c.startFailed(null);
       if (e instanceof ConnectError && (e.kind === "setup" || e.kind.startsWith("protocol_"))) this.openPopup("setup");
-      else this.show({ kind: "note", level: "error", text: e.message ?? "Couldn't start Earful", badge: "error" }, cx);
+      else this.show({ kind: "note", level: "error", text: "Couldn't start Earful", badge: "error" }, cx);
       return;
     }
     // The connection may show a dictation that started elsewhere meanwhile.
@@ -268,13 +297,19 @@ class Mic {
       return;
     }
     try {
-      const { id } = await client.call("dictation.start", { sink: "herdr-terminal", target: targetOf(terminal) });
+      const { id } = await withTimeout(client.call("dictation.start", { sink: SINK["herdr-terminal"], target: targetOf(terminal) }), "dictation.start", (ms) => cx.sleep(ms));
       c.started(id, terminal);
       // The reply can come after the state events of the session, even after the one that ended it.
       this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
     } catch (e) {
-      this.show(this.startError(e), cx);
       c.starting = null;
+      if (e instanceof TimeoutError) {
+        // A wedged service: drop the connection, so the next press starts afresh (review of PR #16).
+        client.close();
+        this.show({ kind: "note", level: "error", text: "Couldn't start Earful", badge: "error" }, cx);
+        return;
+      }
+      this.show(this.startError(e), cx);
     }
   }
 
@@ -288,10 +323,10 @@ class Mic {
   /** What a failed `dictation.start` shows. */
   startError(e) {
     const data = e?.data ?? {};
-    if (e?.is?.("busy")) return { kind: "busy", text: this.busyText(data) };
-    if (e?.is?.("target_not_found")) return { kind: "note", level: "info", text: "Focus a terminal to dictate" };
-    if (e?.is?.("error_model")) return { kind: "note", level: "error", text: "No speech model installed", action: { label: "Set up", command: "setup" }, badge: "error" };
-    if (e?.is?.("sink_unavailable")) return { kind: "note", level: "error", text: "This Earful can't type into herdr", badge: "error" };
+    if (e?.is?.(ERROR.busy)) return { kind: "busy", text: this.busyText(data) };
+    if (e?.is?.(ERROR.target_not_found)) return { kind: "note", level: "info", text: "Focus a terminal to dictate" };
+    if (e?.is?.(ERROR.error_model)) return { kind: "note", level: "error", text: "No speech model installed", action: { label: "Set up", command: "setup" }, badge: "error" };
+    if (e?.is?.(ERROR.sink_unavailable)) return { kind: "note", level: "error", text: "This Earful can't type into herdr", badge: "error" };
     return { kind: "note", level: "error", text: "Couldn't start dictation", action: { label: "Show", command: "show" }, badge: "error" };
   }
 
@@ -314,7 +349,7 @@ class Mic {
     try {
       return await this.client?.call(method, params);
     } catch (e) {
-      if (e?.is?.("session_not_found")) return null;
+      if (e?.is?.(ERROR.session_not_found)) return null;
       console.error(`herdr-voice: ${method}: ${e?.message ?? e}`);
       return null;
     }
@@ -331,9 +366,9 @@ class Mic {
         let delivery;
         try {
           const client = await this.connection(cx);
-          delivery = await client.call("result.deliver", { sink: "herdr-terminal", target: targetOf(terminal) });
+          delivery = await client.call("result.deliver", { sink: SINK["herdr-terminal"], target: targetOf(terminal) });
         } catch (e) {
-          return this.show({ kind: "note", level: "error", text: e?.is?.("no_result") ? "Nothing to insert" : "Couldn't insert", badge: "error" }, cx);
+          return this.show({ kind: "note", level: "error", text: e?.is?.(ERROR.no_result) ? "Nothing to insert" : "Couldn't insert", badge: "error" }, cx);
         }
         const form = outcomeForm(delivery);
         if (form && form.kind !== "nomic") this.show(form, cx);
@@ -357,7 +392,7 @@ class Mic {
       kind: "popup",
       width: 380,
       height: 560,
-      props: { view: "popup", section, setup: this.control.setup },
+      props: { view: "popup", section, setup: this.control.setup, journey: this.journey },
     });
   }
 

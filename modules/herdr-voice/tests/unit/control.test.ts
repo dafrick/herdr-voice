@@ -59,8 +59,15 @@ test("outcomes: none on success or cancel; the fallbacks say where the text went
     assert.deepEqual([f.text, f.level, f.action.label], ["Copied to clipboard", "warning", "Insert"]);
   }
   assert.deepEqual([out("kept", { reason: "clipboard_unavailable" }).text, out("kept").action.label], ["Couldn't copy · text kept", "Show"]);
+  assert.equal(out("inserted", { notes: [{ code: "mic_lost" }] }).kind, "inserted");
+  assert.deepEqual([out("error_no_mic").kind, out("error_no_mic").text], ["nomic", "No microphone found"]);
+  const fallback = outcomeForm({ id: "d-1", code: "inserted", notes: [{ code: "device_fallback" }], at: "" }, "Built-in Mic");
+  assert.deepEqual([fallback.text, fallback.action.label, fallback.delivered], ["Using Built-in Mic", "Change", true]);
+  assert.equal(out("inserted").delivered, true);
+  assert.equal(out("kept").delivered, undefined);
   const joined = out("inserted", { notes: [{ code: "joined_lines" }] });
   assert.deepEqual([joined.text, joined.level, joined.action], ["Joined into one line", "info", undefined]);
+  assert.equal(joined.delivered, true);
   assert.equal(out("error_mic", { detail: "USB Mic" }).text, "Couldn't use USB Mic");
   assert.equal(out("something_new").text, "Dictation failed");
 });
@@ -83,9 +90,10 @@ test("someone else's outcome does not touch the control", () => {
   assert.equal(c.view().kind, "mic");
 });
 
-test("no microphone shows the crossed-out mic until the next attempt", () => {
+test("no microphone shows the crossed-out mic until the next attempt, and returns its form for a hidden copy", () => {
   const c = started();
-  c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "error_no_mic", notes: [], at: "" } });
+  const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "error_no_mic", notes: [], at: "" } });
+  assert.equal(form.text, "No microphone found");
   assert.equal(c.view().kind, "nomic");
   c.attempt("t1");
   assert.equal(c.view().kind, "starting");
@@ -136,4 +144,11 @@ test("sizes follow the canvas: minimal 40, small 110–170, expanded 200", () =>
   const r = started();
   r.applyState({ sessions: [session("recording")], last_outcome: null });
   assert.equal(r.view().width, 200);
+});
+
+test("the device a session used names the fallback", () => {
+  const c = started();
+  c.applyState({ sessions: [session("recording", { device: "Built-in Mic" })], last_outcome: null });
+  const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "inserted", notes: [{ code: "device_fallback" }], at: "" } });
+  assert.equal(form.text, "Using Built-in Mic");
 });

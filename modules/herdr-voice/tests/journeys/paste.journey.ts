@@ -52,6 +52,7 @@ test.describe("J1.3 When it can't paste as is", () => {
       await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader");
       await expect(herdr).toShowInTerminal(terminal, "then run the tests");
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+      await expect(herdr).toShowNoNotes();
     });
   });
 
@@ -102,8 +103,13 @@ test.describe("J1.3 When it can't paste as is", () => {
       await expect(herdr).toShowInMod(mod, "Show", { keep: true });
     });
     await journey.you("click-show", "You click Show", { branch: "show" }, () => clickMic(herdr, "right"));
-    await journey.outcome("popup", "The popup shows the kept text with Copy and Insert again", async () => {
+    await journey.outcome("popup", "The popup shows the kept text, why it was kept, Copy and Insert again", async () => {
       await expect(herdr).toShowOverlay(mod);
+      const popup = `${mod}/popup`;
+      await expect(herdr).toShowInMod(popup, `result:${lines}`, { keep: true });
+      await expect(herdr).toShowInMod(popup, "Kept here: its pane had closed, and there was no clipboard", { keep: true });
+      await expect(herdr).toShowInMod(popup, "Copy", { keep: true });
+      await expect(herdr).toShowInMod(popup, "Insert again", { keep: true });
     });
   });
 
@@ -117,6 +123,7 @@ test.describe("J1.3 When it can't paste as is", () => {
     await journey.you("finish-no-paste", "You speak two sentences, then press Ctrl+Space again", () => herdr.key("space", "Control_L"));
     await journey.outcome("joined", "The text is typed as one line, never as Enter; the mic says “Joined into one line”", async () => {
       await expect(herdr).toShowInMod(mod, "Joined into one line");
+      await expect(herdr).toShowNoNotes();
       await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader then run the tests");
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
     });

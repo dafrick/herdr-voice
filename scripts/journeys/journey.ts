@@ -188,16 +188,17 @@ export const expect = baseExpect.extend({
    * shared `journey.shown.<mod>` = `{shown: string[]}` (herdr-voice: its state, text, action and badge). A mod's
    * timed forms (a check mark, a note) are held while it is in a journey, so screenshots do not depend on
    * timing; the step that asserts one releases it after its screenshot by sending `<mod>.journey-release`.
-   * `keep: true` leaves it held, for a path whose next steps use it (clicking a note's action).
+   * `keep: true` leaves it held, for a path whose next steps use it (clicking a note's action). Words match
+   * exactly (`"mic"` is not `"nomic"`). A mod may record parts under `<mod>/<part>` (`herdr-voice/popup`).
    */
   async toShowInMod(herdr: Herdr, mod: string, text: string, options: { timeout?: number; keep?: boolean } = {}) {
     const read = () => ((herdr.shared(`journey.shown.${mod}`) as { shown?: string[] } | undefined)?.shown ?? []);
-    const has = (shown: string[]) => shown.some((s) => s.includes(text));
+    const has = (shown: string[]) => shown.includes(text);
     const shown = await poll(read, (s) => has(s) !== this.isNot, options.timeout ?? 10_000);
     const pass = has(shown);
     if (pass !== this.isNot) {
       recordCheck(`${mod} ${this.isNot ? "does not show" : "shows"} "${text}"`);
-      if (!options.keep) current?.mods.add(mod);
+      if (!options.keep) current?.mods.add(mod.split("/")[0]);
     }
     return {
       pass,
@@ -205,6 +206,21 @@ export const expect = baseExpect.extend({
       expected: text,
       actual: shown,
       message: () => `expected ${mod} ${this.isNot ? "not " : ""}to show "${text}"; it shows: ${shown.join(", ") || "nothing"}`,
+    };
+  },
+
+  /** No notification is open (herdr-app's own, drawn by journey-toast). */
+  async toShowNoNotes(herdr: Herdr) {
+    const notes = herdr.notes();
+    const pass = notes.length === 0;
+    if (pass !== this.isNot) recordCheck(this.isNot ? "a notification is open" : "no notification");
+    const list = notes.map((n) => (n.body ? `${n.title}: ${n.body}` : n.title)).join(", ");
+    return {
+      pass,
+      name: "toShowNoNotes",
+      expected: [],
+      actual: notes,
+      message: () => (this.isNot ? "expected a notification" : `expected no notification; open: ${list}`),
     };
   },
 

@@ -2,6 +2,7 @@
 // (`earful version --json`, `earful service connect --json`) and the protocol over the local WebSocket.
 //
 // The herdr functions come in as arguments (`exec`, `connect`), so this file runs in Node for its tests.
+import { ERROR, TOPIC } from "./known.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import { EarfulError, RpcClient } from "./rpc.js";
 
@@ -9,8 +10,38 @@ import { EarfulError, RpcClient } from "./rpc.js";
 export const CLIENT_NAME = "herdr-voice";
 export const MOD_VERSION = "0.0.0";
 
-/** The events the mod follows. */
-export const TOPICS = ["state", "level", "result"];
+/** The events the mic follows; the popup follows only `state`. */
+export const TOPICS = [TOPIC.state, TOPIC.level, TOPIC.result];
+
+/** How long connecting, `hello` and `dictation.start` may take before the mod gives up (a wedged service). */
+export const TIMEOUT_MS = 10_000;
+
+/** A step that did not answer in time. */
+export class TimeoutError extends Error {
+  constructor(what) {
+    super(`${what} did not answer within ${TIMEOUT_MS / 1000} s`);
+    this.name = "TimeoutError";
+  }
+}
+
+/**
+ * `promise`, or a `TimeoutError` once `sleep(ms)` resolves first. `sleep` is the view's `cx.sleep`, so the wait
+ * runs on herdr's executor (mods have no setTimeout).
+ */
+export function withTimeout(promise, what, sleep, ms = TIMEOUT_MS) {
+  let done = false;
+  const settled = promise.finally(() => (done = true));
+  // Once `promise` settled, the race is decided and the timer's branch ends quietly.
+  const timer = sleep(ms).then(() => {
+    if (!done) throw new TimeoutError(what);
+  });
+  return Promise.race([settled, timer.then(() => new Promise(() => {}))]);
+}
+
+/** Whether `url` is Earful's loopback WebSocket (ADR 0009): `ws://127.0.0.1:<port>/` or `ws://[::1]:<port>/`. */
+export function isLoopbackUrl(url) {
+  return /^ws:\/\/(127\.0\.0\.1|\[::1\]):\d{1,5}(\/[^\s]*)?$/.test(String(url ?? ""));
+}
 
 function parseVersion(text) {
   const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(String(text ?? "").trim());
@@ -89,46 +120,62 @@ export class ConnectError extends Error {
  * Resolves `{client, hello}`. `spawn(client)` must run `client.run()` in a task of its own (and may register
  * event handlers first); it is called before the first call, so replies are read.
  */
-export async function connectEarful({ exec, connect, bin, spawn }) {
+export async function connectEarful({ exec, connect, bin, spawn, sleep, topics = TOPICS }) {
   let info;
   try {
     const r = await exec(bin, ["service", "connect", "--json"], { timeout: 15_000 });
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
     info = JSON.parse(r.stdout);
     if (typeof info?.url !== "string" || typeof info?.token !== "string") throw new Error("no url and token");
+    // The token goes only to Earful's own loopback address.
+    if (!isLoopbackUrl(info.url)) throw new Error(`not a loopback WebSocket: ${info.url}`);
   } catch (e) {
     throw new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
   }
   let socket;
   try {
-    socket = await connect(info.url);
+    socket = await withTimeout(connect(info.url), "connecting", sleep);
   } catch (e) {
-    throw new ConnectError("start", "Couldn't reach Earful", e?.message ?? String(e));
+    throw new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
   }
   const client = new RpcClient(socket);
   spawn(client);
   try {
-    const hello = await client.call("hello", {
-      token: info.token,
-      client: { name: CLIENT_NAME, version: MOD_VERSION },
-      protocol: PROTOCOL_VERSION,
-    });
-    await client.call("events.subscribe", { topics: TOPICS });
+    const hello = await withTimeout(
+      client.call("hello", { token: info.token, client: { name: CLIENT_NAME, version: MOD_VERSION }, protocol: PROTOCOL_VERSION }),
+      "hello",
+      sleep,
+    );
+    await withTimeout(client.call("events.subscribe", { topics }), "subscribing", sleep);
     return { client, hello };
   } catch (e) {
     client.close();
-    if (e instanceof EarfulError && (e.is("protocol_too_old") || e.is("protocol_too_new"))) {
-      const kind = e.is("protocol_too_old") ? "protocol_too_old" : "protocol_too_new";
+    if (e instanceof TimeoutError) throw new ConnectError("start", "Couldn't start Earful", e.message);
+    if (e instanceof EarfulError && (e.is(ERROR.protocol_too_old) || e.is(ERROR.protocol_too_new))) {
+      const kind = e.is(ERROR.protocol_too_old) ? ERROR.protocol_too_old : ERROR.protocol_too_new;
       throw new ConnectError(kind, protocolMessage(kind, e.data?.service_protocol), e.message);
     }
-    throw new ConnectError("hello", "Earful refused the connection", e?.message ?? String(e));
+    throw new ConnectError("hello", "Couldn't start Earful", e?.message ?? String(e));
   }
 }
 
 /** What the person reads when the running Earful speaks another protocol (ADR 0010; updates: add-earful-updates). */
 export function protocolMessage(kind, serviceProtocol) {
   const theirs = serviceProtocol ? ` (protocol ${serviceProtocol})` : "";
-  return kind === "protocol_too_old"
+  return kind === ERROR.protocol_too_old
     ? `Earful${theirs} is too old · needs protocol ${PROTOCOL_VERSION}`
     : `Earful${theirs} is newer than herdr-voice · update the mod`;
+}
+
+/**
+ * Whether this window runs in a journey sandbox: the journey fixture sets HERDR_JOURNEY_SANDBOX=1 for it (ADR
+ * 0018). Journey mode needs this as well as the layout's `journey` prop, so neither alone changes the mod.
+ */
+export async function journeySandbox(exec) {
+  try {
+    const r = await exec("sh", ["-c", 'printf %s "${HERDR_JOURNEY_SANDBOX:-}"'], { timeout: 5_000 });
+    return r.code === 0 && r.stdout === "1";
+  } catch {
+    return false;
+  }
 }

@@ -263,7 +263,9 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   `earful.writeTone()` writes a synthetic tone to record, and `earful.clipboard()` reads a `{"to": "file"}`
   clipboard. Mod keys suggested in a mod's `keys.json` are merged into the sandbox's keys.
 - **What a mod shows**: `toShowInMod(mod, text)` reads the words a mod records in shared `journey.shown.<mod>`
-  (`{shown: [...]}`) when its layout props say it is in a journey. Such a mod holds its timed forms (a check mark,
+  (`{shown: [...]}`, matched exactly; a part of a mod as `<mod>/<part>`) when it is in a journey: its layout props
+  say so and the window has `HERDR_JOURNEY_SANDBOX=1`, which only the fixture sets. `toShowNoNotes()` checks that
+  no herdr-app notification is open. Such a mod holds its timed forms (a check mark,
   a note in the control) until it gets `<mod>.journey-release`, which the step that asserted them sends after its
   screenshot, as for notifications.
 - **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with

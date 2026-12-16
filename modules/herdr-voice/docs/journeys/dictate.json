@@ -173,7 +173,8 @@
       "checks": [
         "herdr-voice shows \"inserted\"",
         "the terminal shows \"> Add a test for the parser\"",
-        "the terminal does not show \"sent:\""
+        "the terminal does not show \"sent:\"",
+        "no notification"
       ],
       "column": 5,
       "row": 0,
@@ -189,7 +190,8 @@
       "title": "The mic says Discarded, nothing is typed and nothing is notified",
       "checks": [
         "herdr-voice shows \"Discarded\"",
-        "the terminal does not show \"Add a test\""
+        "the terminal does not show \"Add a test\"",
+        "no notification"
       ],
       "column": 5,
       "row": 1,

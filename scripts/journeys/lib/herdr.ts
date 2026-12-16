@@ -118,6 +118,8 @@ export class Herdr {
       HERDR_APP_NO_UPDATE: "1",
       DO_NOT_TRACK: "1",
       HERDR_TELEMETRY: "0",
+      // Tells mods they run in a journey sandbox; a mod's journey hooks need it (herdr-voice: with props.journey).
+      HERDR_JOURNEY_SANDBOX: "1",
       // Lavapipe, so rendering is the same on every machine and needs no GPU.
       VK_ICD_FILENAMES: required(base, "EARFUL_JOURNEY_VK_ICD", "the dev shell sets it to Mesa's lavapipe on Linux"),
       // sandbox-input.py's python-xlib, at the version pinned there.

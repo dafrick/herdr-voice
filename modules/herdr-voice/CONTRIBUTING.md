@@ -9,7 +9,7 @@ what only the mod needs.
 | Path | What it holds |
 |---|---|
 | `mod/` | The mod as released: `main.js` (the inline mic), `popup.js` (last result and settings), `mod.json` (`"place": "none"`, palette entries, `version`), `keys.json` (the suggested key), `icons/`. `earful.lock.json` arrives with setup (task 7.6). |
-| `mod/lib/` | Plain-JavaScript parts that import nothing from herdr, so Node tests them: `control.js` (what the mic shows, from Earful's state and outcomes), `earful.js` (finding the binary, connecting), `rpc.js` (the JSON-RPC client) and `protocol.js` (generated, below). |
+| `mod/lib/` | Plain-JavaScript parts that import nothing from herdr, so Node tests them: `control.js` (what the mic shows, from Earful's state and outcomes), `known.js` (every protocol value the mod names, looked up in the generated tables, so a renamed value fails on load), `earful.js` (finding the binary, connecting), `rpc.js` (the JSON-RPC client) and `protocol.js` (generated, below). |
 | `scripts/` | `protocol.ts` (generates `mod/lib/protocol.js` from Earful's schema) with its test. |
 | `tests/unit/` | Node tests of `mod/lib/`. |
 | `tests/journeys/` | User journeys as Playwright tests (ADR 0018): J1.1 `dictate.journey.ts`, J1.3 `paste.journey.ts`, the shared setup in `helpers.ts` and `fake-agent.mjs`, a stand-in agent with an input line. How to write and run journeys is in the [root CONTRIBUTING.md](../../CONTRIBUTING.md#user-journeys). |
@@ -26,6 +26,9 @@ what only the mod needs.
   come from `modules/earful/schema/earful.openrpc.json` through `just mod-protocol-gen`, and
   `just mod-protocol-check` (in `just check`) fails when `mod/lib/protocol.js` is stale. Run `just
   mod-protocol-gen` after `just schema-gen`. Only the JSON-RPC framing in `rpc.js` is written by hand.
+- **Timeouts.** Opening the WebSocket, `hello`, the subscription, the first `dictation.status` and
+  `dictation.start` each give up after 10 s (`cx.sleep`); the mic then closes the connection, returns to idle and
+  says "Couldn't start Earful". The token goes only to a `ws://127.0.0.1:<port>/` or `ws://[::1]:<port>/` URL.
 - **No idle cost.** The mic connects on the first press and keeps the connection while Earful runs; when the
   service exits the mic shows idle and connects again on the next press. It runs no program and no timer while
   idle; timers only end timed forms (the check mark, notes).
@@ -34,9 +37,11 @@ what only the mod needs.
 
 The journeys float the mic over herdr's tab node with `props.journey` (placing it is task 7.7), and run Earful's
 test-mode build (`just earful-test-mode-build`, which `journey-run` and `journey-check` run first) with a script
-per path. In a journey the mic records what it shows in shared `journey.shown.herdr-voice` for
-`expect(herdr).toShowInMod(...)`, and holds its timed forms until the step that asserted them ends, so screenshots
-do not depend on timing. Without `props.journey` neither happens.
+per path. In a journey the mic records what it shows in shared `journey.shown.herdr-voice` (the popup in
+`journey.shown.herdr-voice/popup`) for `expect(herdr).toShowInMod(...)`, and holds its timed forms until the step
+that asserted them ends, so screenshots do not depend on timing. This needs both `props.journey` and
+`HERDR_JOURNEY_SANDBOX=1` in the window's environment, which only the journey fixture sets; otherwise neither
+happens and `journey-release` is ignored.
 
 ## Commands
 
