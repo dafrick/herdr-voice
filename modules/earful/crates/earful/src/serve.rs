@@ -10,6 +10,7 @@ use crate::config;
 use crate::paths::Paths;
 use crate::runtime::{self, DirError, InstanceLock, LockError};
 use crate::server::{Exit, Options, Server};
+use crate::session::Deps;
 
 /// How `serve` ended.
 #[derive(Debug)]
@@ -64,13 +65,25 @@ fn acquire(paths: &Paths) -> Result<Option<InstanceLock>, io::Error> {
     }
 }
 
+/// What the service records from and transcribes with.
+#[derive(Debug, Clone, Default)]
+pub enum Engine {
+    /// The microphone and Whisper.
+    #[default]
+    System,
+    /// Test mode (ADR 0018): the audio and results of this test script.
+    #[cfg(feature = "test-mode")]
+    Script(std::path::PathBuf),
+}
+
 /// Runs the service in this process until it stops.
-pub fn run(paths: &Paths) -> Result<Outcome, ServeError> {
+pub fn run(paths: &Paths, engine: &Engine) -> Result<Outcome, ServeError> {
+    let deps = deps(paths, engine).map_err(ServeError::Io)?;
     runtime::ensure_dir(&paths.runtime_dir).map_err(ServeError::Dir)?;
     let Some(lock) = acquire(paths).map_err(ServeError::Io)? else {
         return Ok(Outcome::AlreadyRunning);
     };
-    let result = serve_locked(paths);
+    let result = serve_locked(paths, deps);
     lock.release();
     result.map(Outcome::Stopped).map_err(ServeError::Io)
 }
@@ -83,7 +96,22 @@ pub fn detach() -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
-fn serve_locked(paths: &Paths) -> io::Result<Exit> {
+/// The session engine's parts for `engine`; a test script that cannot be read stops `serve` before it locks.
+fn deps(paths: &Paths, engine: &Engine) -> io::Result<Deps> {
+    let runtime_dir = Some(paths.runtime_dir.clone());
+    match engine {
+        Engine::System => Ok(Deps::system(runtime_dir)),
+        #[cfg(feature = "test-mode")]
+        Engine::Script(file) => {
+            let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+            let script = crate::transcribe::Script::load(file).map_err(invalid)?;
+            eprintln!("earful: test mode, script {}", file.display());
+            crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)
+        }
+    }
+}
+
+fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
     let config = config::load(&paths.config_file).map_err(|err| match err {
         config::ConfigError::Io(err) => err,
         config::ConfigError::Invalid(invalid) => io::Error::new(
@@ -96,7 +124,11 @@ fn serve_locked(paths: &Paths) -> io::Result<Exit> {
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let server = Server::bind(Options::for_paths(config, paths)).await?;
+        let server = Server::bind(Options {
+            engine: deps,
+            ..Options::for_paths(config, paths)
+        })
+        .await?;
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;

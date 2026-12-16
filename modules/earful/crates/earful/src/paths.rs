@@ -71,6 +71,11 @@ impl Paths {
         self.runtime_dir.join(crate::runtime::CONNECTION_FILE)
     }
 
+    /// `last.json` in the runtime folder.
+    pub fn last_file(&self) -> PathBuf {
+        self.runtime_dir.join(crate::session::LAST_FILE)
+    }
+
     /// `earful.lock` in the runtime folder.
     pub fn lock_file(&self) -> PathBuf {
         self.runtime_dir.join(crate::runtime::LOCK_FILE)

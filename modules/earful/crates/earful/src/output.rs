@@ -72,7 +72,12 @@ impl Output {
                 out
             }
             Format::Toon => {
-                let mut data = self.data.clone();
+                // TOON documents are objects; a reply that is not one (`earful last` with nothing kept is null)
+                // goes under `result`.
+                let mut data = match &self.data {
+                    Value::Object(_) => self.data.clone(),
+                    other => json!({ "result": other }),
+                };
                 if !self.next.is_empty()
                     && let Value::Object(map) = &mut data
                 {
@@ -151,6 +156,15 @@ mod tests {
         let toon = out.render(Format::Toon);
         assert!(toon.contains("version: \"1\""), "{toon}");
         assert!(toon.contains("next[1]: earful status"), "{toon}");
+    }
+
+    #[test]
+    fn toon_wraps_a_reply_that_is_not_an_object() {
+        let out = Output::new(Value::Null, "No result is kept.").next(&["earful start"]);
+        assert_eq!(out.render(Format::Json), "null\n");
+        let toon = out.render(Format::Toon);
+        assert!(toon.contains("result: null"), "{toon}");
+        assert!(toon.contains("next[1]: earful start"), "{toon}");
     }
 
     #[test]

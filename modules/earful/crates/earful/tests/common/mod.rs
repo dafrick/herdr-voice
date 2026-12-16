@@ -79,8 +79,15 @@ impl TestEnv {
 
     /// Starts `earful serve` and waits for its connection file.
     pub fn serve(&mut self) -> ConnectionInfo {
+        self.serve_with(&[])
+    }
+
+    /// Starts `earful serve` with more arguments (such as `--test-script`) and waits for its connection file.
+    pub fn serve_with(&mut self, args: &[&str]) -> ConnectionInfo {
+        let mut all = vec!["serve"];
+        all.extend_from_slice(args);
         let child = self
-            .command(&["serve"])
+            .command(&all)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
