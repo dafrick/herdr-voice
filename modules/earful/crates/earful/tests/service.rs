@@ -46,10 +46,11 @@ fn serve_writes_private_files_and_answers_hello() {
         assert!(result["features"].is_array());
         assert!(result["sinks"].is_array());
         assert_eq!(result["backend"], "cpu");
+        // No model is installed in a fresh data folder (task 3.3).
         let status = call(&mut ws, 2, "dictation.status", json!({})).await;
         assert_eq!(
             status["result"],
-            json!({"sessions": [], "last_outcome": null})
+            json!({"sessions": [], "last_outcome": null, "needs": ["model"]})
         );
     });
 }

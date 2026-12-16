@@ -1,14 +1,55 @@
-//! Reading `config.toml`. The service shell needs only `idle_exit_s` and `clients.allowed_origins`; validation,
-//! `config.set` and atomic writes come with task 3.1. A missing file means the defaults.
+//! `config.toml` (design 8, architecture §4.6): the defaults, validation with errors that name the setting, atomic
+//! writes (a private temporary file in the same folder, then a rename, mode 0600) and the [`Store`] the service
+//! reads its settings from. Earful is the only writer of the file; clients change it with `config.set`.
+//! A missing file means the defaults.
 
+use std::fmt;
 use std::fs;
-use std::io;
-use std::path::Path;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use earful_proto::types::{ClientsConfig, Config, ConfigPatch};
+use tokio::sync::watch;
+
+use crate::models::catalogue::Catalogue;
 
 /// The largest config file read, so a stray large file cannot fill memory.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// The most vocabulary terms (speech-transcription spec, "Vocabulary hints").
+pub const MAX_VOCABULARY: usize = 100;
+/// The longest vocabulary term, in characters.
+pub const MAX_TERM_CHARS: usize = 80;
+/// The most replacement rules.
+pub const MAX_RULES: usize = 100;
+/// The longest `from` of a rule, in characters.
+pub const MAX_RULE_FROM_CHARS: usize = 80;
+/// The longest `to` of a rule, in characters.
+pub const MAX_RULE_TO_CHARS: usize = 200;
+/// The recording limit's range, in seconds.
+pub const LIMIT_S: std::ops::RangeInclusive<u32> = 1..=1800;
+/// The idle time's range, in seconds.
+pub const IDLE_EXIT_S: std::ops::RangeInclusive<u32> = 1..=86_400;
+/// The longest device name, in characters.
+pub const MAX_DEVICE_CHARS: usize = 200;
+/// The most allowed origins.
+pub const MAX_ORIGINS: usize = 32;
+/// The longest origin, in characters.
+pub const MAX_ORIGIN_CHARS: usize = 200;
+
+/// The languages Whisper knows that have an ISO 639-1 code, as whisper.cpp names them (`jw` is its name for
+/// Javanese). Whisper's other languages (Hawaiian, Cantonese) have no two-letter code.
+pub const LANGUAGES: &[&str] = &[
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da",
+    "de", "el", "en", "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "he", "hi", "hr",
+    "ht", "hu", "hy", "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "ln",
+    "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my", "ne", "nl", "nn", "no",
+    "oc", "pa", "pl", "ps", "pt", "ro", "ru", "sa", "sd", "si", "sk", "sl", "sn", "so", "sq", "sr",
+    "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi", "yi",
+    "yo", "zh",
+];
 
 /// The settings when the file sets nothing.
 pub fn defaults() -> Config {
@@ -62,19 +103,199 @@ pub fn apply(config: &mut Config, patch: ConfigPatch) {
     }
 }
 
-/// Reads the config file over the defaults.
-pub fn load(path: &Path) -> io::Result<Config> {
+/// A setting that is not valid. `field` is its path as the file and `config.set` name it (`limit_s`,
+/// `vocabulary[3]`, `rules[0].from`, `clients.allowed_origins[1]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    /// The setting.
+    pub field: String,
+    /// What is wrong with it and what is allowed.
+    pub message: String,
+}
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.field, self.message)
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+fn invalid(field: impl Into<String>, message: impl Into<String>) -> Invalid {
+    Invalid {
+        field: field.into(),
+        message: message.into(),
+    }
+}
+
+/// Checks free text: not longer than `max` characters and free of control characters.
+fn check_text(field: &str, value: &str, max: usize, empty_ok: bool) -> Result<(), Invalid> {
+    if !empty_ok && value.trim().is_empty() {
+        return Err(invalid(field, "must not be empty"));
+    }
+    let chars = value.chars().count();
+    if chars > max {
+        return Err(invalid(
+            field,
+            format!("is {chars} characters long; at most {max} are allowed"),
+        ));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(invalid(field, "must not contain control characters"));
+    }
+    Ok(())
+}
+
+/// Checks a web origin: `http://` or `https://`, a host, an optional port, nothing else.
+fn check_origin(field: &str, origin: &str) -> Result<(), Invalid> {
+    check_text(field, origin, MAX_ORIGIN_CHARS, false)?;
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
+    let valid = rest.is_some_and(|host| {
+        !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid(
+            field,
+            format!(
+                "`{origin}` is not an origin; write scheme, host and optional port, such as `https://app.example`"
+            ),
+        ))
+    }
+}
+
+/// Checks every setting; the first problem found is returned.
+pub fn validate(config: &Config, catalogue: &Catalogue) -> Result<(), Invalid> {
+    if catalogue.get(&config.model).is_none() {
+        return Err(invalid(
+            "model",
+            format!(
+                "`{}` is not a known model; choose one of {} (`earful models list`)",
+                config.model,
+                catalogue.ids().join(", ")
+            ),
+        ));
+    }
+    if config.language != "auto" && !LANGUAGES.contains(&config.language.as_str()) {
+        return Err(invalid(
+            "language",
+            format!(
+                "`{}` is not a language Whisper knows; use `auto` or an ISO 639-1 code such as `en` or `de`",
+                config.language
+            ),
+        ));
+    }
+    if config.vocabulary.len() > MAX_VOCABULARY {
+        return Err(invalid(
+            "vocabulary",
+            format!(
+                "has {} terms; at most {MAX_VOCABULARY} are allowed",
+                config.vocabulary.len()
+            ),
+        ));
+    }
+    for (i, term) in config.vocabulary.iter().enumerate() {
+        check_text(&format!("vocabulary[{i}]"), term, MAX_TERM_CHARS, false)?;
+    }
+    if config.rules.len() > MAX_RULES {
+        return Err(invalid(
+            "rules",
+            format!(
+                "has {} rules; at most {MAX_RULES} are allowed",
+                config.rules.len()
+            ),
+        ));
+    }
+    for (i, rule) in config.rules.iter().enumerate() {
+        check_text(
+            &format!("rules[{i}].from"),
+            &rule.from,
+            MAX_RULE_FROM_CHARS,
+            false,
+        )?;
+        check_text(&format!("rules[{i}].to"), &rule.to, MAX_RULE_TO_CHARS, true)?;
+    }
+    if !LIMIT_S.contains(&config.limit_s) {
+        return Err(invalid(
+            "limit_s",
+            format!(
+                "is {}; it must be between {} and {} seconds",
+                config.limit_s,
+                LIMIT_S.start(),
+                LIMIT_S.end()
+            ),
+        ));
+    }
+    check_text("device", &config.device, MAX_DEVICE_CHARS, false)?;
+    if !IDLE_EXIT_S.contains(&config.idle_exit_s) {
+        return Err(invalid(
+            "idle_exit_s",
+            format!(
+                "is {}; it must be between {} and {} seconds",
+                config.idle_exit_s,
+                IDLE_EXIT_S.start(),
+                IDLE_EXIT_S.end()
+            ),
+        ));
+    }
+    let origins = &config.clients.allowed_origins;
+    if origins.len() > MAX_ORIGINS {
+        return Err(invalid(
+            "clients.allowed_origins",
+            format!(
+                "has {} origins; at most {MAX_ORIGINS} are allowed",
+                origins.len()
+            ),
+        ));
+    }
+    for (i, origin) in origins.iter().enumerate() {
+        check_origin(&format!("clients.allowed_origins[{i}]"), origin)?;
+    }
+    Ok(())
+}
+
+/// Why the config could not be read or written.
+#[derive(Debug)]
+pub enum ConfigError {
+    /// A setting is not valid.
+    Invalid(Invalid),
+    /// The file could not be read, parsed or written.
+    Io(io::Error),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigError::Invalid(err) => write!(f, "{err}"),
+            ConfigError::Io(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl From<io::Error> for ConfigError {
+    fn from(err: io::Error) -> Self {
+        ConfigError::Io(err)
+    }
+}
+
+/// Reads the config file over the defaults and validates it against `catalogue`.
+pub fn load_with(path: &Path, catalogue: &Catalogue) -> Result<Config, ConfigError> {
     let mut config = defaults();
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(config),
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     };
     if meta.len() > MAX_CONFIG_BYTES {
-        return Err(io::Error::other(format!(
-            "{} is larger than 1 MiB",
-            path.display()
-        )));
+        return Err(io::Error::other(format!("{} is larger than 1 MiB", path.display())).into());
     }
     let text = fs::read_to_string(path)?;
     let patch: ConfigPatch = toml::from_str(&text).map_err(|err| {
@@ -84,36 +305,319 @@ pub fn load(path: &Path) -> io::Result<Config> {
         )
     })?;
     apply(&mut config, patch);
+    validate(&config, catalogue).map_err(|err| {
+        ConfigError::Invalid(Invalid {
+            field: err.field,
+            message: format!("{} (in {})", err.message, path.display()),
+        })
+    })?;
     Ok(config)
+}
+
+/// Reads the config file over the defaults and validates it against the built-in model catalogue.
+pub fn load(path: &Path) -> Result<Config, ConfigError> {
+    load_with(path, &Catalogue::builtin())
+}
+
+/// What the file starts with.
+const HEADER: &str =
+    "# Earful's settings. Earful writes this file; change it with `earful config set`.\n\n";
+
+/// Writes `config` to `path` atomically: a temporary file in the same folder (mode 0600), synced, then renamed
+/// over the old file, then the folder synced. The folder is made 0700 if it is missing. A reader sees the old
+/// file or the new one, never a part.
+pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("the config path has no folder"))?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let text = toml::to_string(config).map_err(io::Error::other)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".config.toml.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(HEADER.as_bytes())?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|err| err.error)?;
+    fs::File::open(dir)?.sync_all()
+}
+
+/// The service's settings: the current config, where it is stored, and who watches it. Cheap to clone. The
+/// server, the model installer and (later) the session engine read the config here, so a `config.set` takes
+/// effect for the next dictation without a restart.
+#[derive(Debug, Clone)]
+pub struct Store {
+    inner: Arc<StoreInner>,
+}
+
+#[derive(Debug)]
+struct StoreInner {
+    config: watch::Sender<Config>,
+    /// Where changes are written; `None` keeps them in memory (tests of the service shell).
+    file: Option<PathBuf>,
+    catalogue: Catalogue,
+    /// Serialises writers, so two changes never interleave between validating and writing.
+    write: Mutex<()>,
+}
+
+impl Store {
+    /// A store holding `config`, writing changes to `file` when given.
+    pub fn new(config: Config, file: Option<PathBuf>, catalogue: Catalogue) -> Store {
+        Store {
+            inner: Arc::new(StoreInner {
+                config: watch::Sender::new(config),
+                file,
+                catalogue,
+                write: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// The current config.
+    pub fn get(&self) -> Config {
+        self.inner.config.borrow().clone()
+    }
+
+    /// Watches the config.
+    pub fn watch(&self) -> watch::Receiver<Config> {
+        self.inner.config.subscribe()
+    }
+
+    /// The model catalogue settings are checked against.
+    pub fn catalogue(&self) -> &Catalogue {
+        &self.inner.catalogue
+    }
+
+    /// Applies `patch`, validates the result, writes it and then publishes it. Nothing changes when the result
+    /// is not valid or cannot be written. Whether a dictation is active is the caller's check.
+    pub fn set(&self, patch: ConfigPatch) -> Result<Config, ConfigError> {
+        let _guard = self
+            .inner
+            .write
+            .lock()
+            .map_err(|_| io::Error::other("the config lock is poisoned"))?;
+        let mut config = self.get();
+        apply(&mut config, patch);
+        validate(&config, &self.inner.catalogue).map_err(ConfigError::Invalid)?;
+        if let Some(file) = &self.inner.file {
+            save(file, &config)?;
+        }
+        self.inner.config.send_replace(config.clone());
+        Ok(config)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use earful_proto::types::{ClientsPatch, Rule};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cfg-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn field_of(config: &Config) -> String {
+        validate(config, &Catalogue::builtin()).unwrap_err().field
+    }
 
     #[test]
     fn missing_file_gives_defaults() {
         assert_eq!(
-            load(Path::new("/nonexistent/svc-config.toml")).unwrap(),
+            load(Path::new("/nonexistent/cfg-config.toml")).unwrap(),
             defaults()
         );
     }
 
     #[test]
+    fn defaults_are_valid() {
+        validate(&defaults(), &Catalogue::builtin()).unwrap();
+    }
+
+    #[test]
     fn file_overrides_defaults() {
-        let path = std::env::temp_dir().join(format!("svc-config-{}.toml", std::process::id()));
+        let dir = temp_dir("override");
+        let path = dir.join("config.toml");
         fs::write(
             &path,
             "idle_exit_s = 5\n[clients]\nallowed_origins = [\"https://app.example\"]\n",
         )
         .unwrap();
         let config = load(&path).unwrap();
-        fs::remove_file(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(config.idle_exit_s, 5);
         assert_eq!(
             config.clients.allowed_origins,
             vec!["https://app.example".to_string()]
         );
         assert_eq!(config.model, "base");
+    }
+
+    #[test]
+    fn invalid_file_names_the_setting_and_the_file() {
+        let dir = temp_dir("invalid-file");
+        let path = dir.join("config.toml");
+        fs::write(&path, "limit_s = 0\n").unwrap();
+        let err = load(&path).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        let ConfigError::Invalid(err) = err else {
+            panic!("{err}")
+        };
+        assert_eq!(err.field, "limit_s");
+        assert!(err.message.contains("config.toml"), "{}", err.message);
+    }
+
+    #[test]
+    fn invalid_values_name_the_field() {
+        let mut c = defaults();
+        c.model = "huge".into();
+        assert_eq!(field_of(&c), "model");
+
+        let mut c = defaults();
+        c.language = "english".into();
+        assert_eq!(field_of(&c), "language");
+        c.language = "de".into();
+        validate(&c, &Catalogue::builtin()).unwrap();
+
+        let mut c = defaults();
+        c.vocabulary = (0..=MAX_VOCABULARY).map(|i| format!("term{i}")).collect();
+        assert_eq!(field_of(&c), "vocabulary");
+        c.vocabulary.truncate(MAX_VOCABULARY);
+        validate(&c, &Catalogue::builtin()).unwrap();
+        c.vocabulary[3] = "x".repeat(MAX_TERM_CHARS + 1);
+        assert_eq!(field_of(&c), "vocabulary[3]");
+        c.vocabulary[3] = "x".repeat(MAX_TERM_CHARS);
+        validate(&c, &Catalogue::builtin()).unwrap();
+        c.vocabulary[4] = "  ".into();
+        assert_eq!(field_of(&c), "vocabulary[4]");
+        c.vocabulary[4] = "a\u{7}b".into();
+        assert_eq!(field_of(&c), "vocabulary[4]");
+
+        let mut c = defaults();
+        c.rules = vec![
+            Rule {
+                from: "cloud code".into(),
+                to: "Claude Code".into(),
+            },
+            Rule {
+                from: "".into(),
+                to: "x".into(),
+            },
+        ];
+        assert_eq!(field_of(&c), "rules[1].from");
+        c.rules[1] = Rule {
+            from: "drop me".into(),
+            to: "".into(),
+        };
+        validate(&c, &Catalogue::builtin()).unwrap();
+        c.rules[1].to = "line\nbreak".into();
+        assert_eq!(field_of(&c), "rules[1].to");
+
+        let mut c = defaults();
+        c.limit_s = 0;
+        assert_eq!(field_of(&c), "limit_s");
+        c.limit_s = *LIMIT_S.end() + 1;
+        assert_eq!(field_of(&c), "limit_s");
+
+        let mut c = defaults();
+        c.idle_exit_s = 0;
+        assert_eq!(field_of(&c), "idle_exit_s");
+
+        let mut c = defaults();
+        c.device = "".into();
+        assert_eq!(field_of(&c), "device");
+
+        let mut c = defaults();
+        for bad in [
+            "*",
+            "app.example",
+            "https://app.example/path",
+            "null",
+            "https://",
+        ] {
+            c.clients.allowed_origins = vec!["https://ok.example:8443".into(), bad.into()];
+            assert_eq!(field_of(&c), "clients.allowed_origins[1]", "{bad}");
+        }
+        c.clients.allowed_origins = vec!["http://127.0.0.1:3000".into(), "https://[::1]:1".into()];
+        validate(&c, &Catalogue::builtin()).unwrap();
+    }
+
+    #[test]
+    fn save_is_private_and_round_trips() {
+        let dir = temp_dir("save");
+        let path = dir.join("earful").join("config.toml");
+        let mut config = defaults();
+        config.vocabulary = vec!["PostgreSQL".into(), "Kubernetes".into()];
+        config.rules = vec![Rule {
+            from: "cloud code".into(),
+            to: "Claude Code".into(),
+        }];
+        config.clients.allowed_origins = vec!["https://app.example".into()];
+        save(&path, &config).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(load(&path).unwrap(), config);
+        // Overwriting leaves no temporary file behind.
+        config.limit_s = 60;
+        save(&path, &config).unwrap();
+        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
+        assert_eq!(load(&path).unwrap().limit_s, 60);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn store_rejects_invalid_patches_and_keeps_the_file() {
+        let dir = temp_dir("store");
+        let path = dir.join("config.toml");
+        let store = Store::new(defaults(), Some(path.clone()), Catalogue::builtin());
+        let mut rx = store.watch();
+        rx.mark_unchanged();
+        let err = store
+            .set(ConfigPatch {
+                limit_s: Some(0),
+                ..ConfigPatch::default()
+            })
+            .unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid(ref i) if i.field == "limit_s"));
+        assert!(!path.exists());
+        assert!(!rx.has_changed().unwrap());
+        assert_eq!(store.get(), defaults());
+
+        let config = store
+            .set(ConfigPatch {
+                language: Some("de".into()),
+                clients: Some(ClientsPatch {
+                    allowed_origins: Some(vec!["https://app.example".into()]),
+                }),
+                ..ConfigPatch::default()
+            })
+            .unwrap();
+        assert_eq!(config.language, "de");
+        assert_eq!(config.model, "base");
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(load(&path).unwrap(), config);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

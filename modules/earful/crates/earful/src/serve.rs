@@ -84,13 +84,19 @@ pub fn detach() -> io::Result<()> {
 }
 
 fn serve_locked(paths: &Paths) -> io::Result<Exit> {
-    let config = config::load(&paths.config_file)?;
+    let config = config::load(&paths.config_file).map_err(|err| match err {
+        config::ConfigError::Io(err) => err,
+        config::ConfigError::Invalid(invalid) => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("config.toml: {invalid}"),
+        ),
+    })?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let server = Server::bind(Options::new(config)).await?;
+        let server = Server::bind(Options::for_paths(config, paths)).await?;
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;

@@ -27,13 +27,17 @@ hound = { version = "=3.5.1", optional = true }
 ringbuf = "=0.6.0"
 rubato = "=5.1.1"
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 subtle = "2.6.1"
+tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "net", "time", "macros", "sync", "signal", "io-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toon-format = { version = "=0.7.0", default-features = false }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 whisper-rs = "=0.16.0"
 
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.

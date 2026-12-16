@@ -1,6 +1,8 @@
 //! The `earful` command (ADR 0004, architecture §4.2): noun-verb subcommands that are clients of the service's
 //! WebSocket. It never prompts. Exit codes: 0 success, 1 error, 2 usage error.
 
+mod settings;
+
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ use crate::serve;
 #[command(
     name = "earful",
     version,
-    after_help = "Examples:\n  earful status\n  earful service connect --json\n  earful version --json\n\nExit codes: 0 success, 1 error, 2 usage error."
+    after_help = "Examples:\n  earful status\n  earful models install base\n  earful config set language=de\n  earful service connect --json\n  earful version --json\n\nExit codes: 0 success, 1 error, 2 usage error."
 )]
 struct Cli {
     /// Print JSON (the stable format for scripts).
@@ -49,6 +51,18 @@ enum Command {
         after_help = "Examples:\n  earful service connect --json\n  earful service stop --now"
     )]
     Service(ServiceCommand),
+    /// Read and change the settings.
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  earful config get\n  earful config set language=de limit_s=120"
+    )]
+    Config(settings::ConfigCommand),
+    /// List, install and remove Whisper models.
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  earful models list\n  earful models install base --wait"
+    )]
+    Models(settings::ModelsCommand),
     /// Run the service in the foreground. Clients start it on their own; run this only to watch it.
     #[command(after_help = "Examples:\n  earful serve\n  earful serve --detach")]
     Serve {
@@ -216,6 +230,8 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
         Some(Command::Serve { detach }) => run_serve(detach),
         Some(Command::Service(ServiceCommand::Connect)) => connect(),
         Some(Command::Service(ServiceCommand::Stop { now })) => stop(now),
+        Some(Command::Config(command)) => settings::config(command),
+        Some(Command::Models(command)) => settings::models(command),
     }
 }
 

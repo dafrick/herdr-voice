@@ -1,6 +1,7 @@
 //! The CLI's side of the protocol: find the running service through `connection.json`, start it when a command
 //! needs it (design 1), connect, send `hello` and make calls.
 
+use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -54,6 +55,8 @@ impl std::fmt::Display for ClientError {
 pub struct Client {
     ws: WebSocketStream<TcpStream>,
     next_id: u64,
+    /// Notifications (`event.*`) that arrived while waiting for a reply, oldest first.
+    events: VecDeque<(String, Value)>,
     /// What `hello` returned.
     pub hello: HelloResult,
     /// The connection file it came from.
@@ -96,6 +99,7 @@ impl Client {
         let mut client = Client {
             ws,
             next_id: 1,
+            events: VecDeque::new(),
             hello: HelloResult {
                 service_version: String::new(),
                 protocol: String::new(),
@@ -138,7 +142,15 @@ impl Client {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(lost()),
                 Some(Ok(_)) => continue,
             };
-            let Ok(response) = serde_json::from_str::<Response>(&text) else {
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if let Some(method) = value.get("method").and_then(Value::as_str) {
+                let params = value.get("params").cloned().unwrap_or(Value::Null);
+                self.events.push_back((method.to_string(), params));
+                continue;
+            }
+            let Ok(response) = serde_json::from_value::<Response>(value) else {
                 continue;
             };
             if response.id != id {
@@ -150,6 +162,32 @@ impl Client {
             return serde_json::from_value(response.result.unwrap_or(Value::Null)).map_err(|_| {
                 ClientError::Connection("the service sent a reply this client cannot read".into())
             });
+        }
+    }
+
+    /// The next notification (`event.*` and its params), waiting up to `limit`; `None` when none came or the
+    /// connection closed.
+    pub async fn next_event(&mut self, limit: Duration) -> Option<(String, Value)> {
+        if let Some(event) = self.events.pop_front() {
+            return Some(event);
+        }
+        let deadline = Instant::now() + limit;
+        loop {
+            let message = tokio::time::timeout_at(deadline, self.ws.next())
+                .await
+                .ok()?;
+            let text = match message {
+                Some(Ok(Message::Text(text))) => text,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(_)) => continue,
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if let Some(method) = value.get("method").and_then(Value::as_str) {
+                let params = value.get("params").cloned().unwrap_or(Value::Null);
+                return Some((method.to_string(), params));
+            }
         }
     }
 

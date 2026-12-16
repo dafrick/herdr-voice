@@ -6,6 +6,7 @@
 use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,8 +14,9 @@ use earful_proto::PROTOCOL_VERSION;
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::rpc::{self, Event, Method};
 use earful_proto::types::{
-    Backend, Config, DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult,
-    Level, ModelProgress, ServiceStopParams, Sink, Topic,
+    Backend, Config, ConfigSetParams, DictationResult, Empty, EventsSubscribeParams, HelloParams,
+    HelloResult, Level, ModelProgress, ModelsInstallParams, ModelsRemoveParams, ServiceStopParams,
+    Sink, Topic,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -32,8 +34,13 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
+use crate::config::{self, ConfigError};
 use crate::events::{ClientConnection, ConnectionId, Hub, STATE_INTERVAL};
 use crate::jsonrpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Response, RpcError};
+use crate::models::catalogue::Catalogue;
+use crate::models::download::Fetch;
+use crate::models::{ModelError, Models};
+use crate::paths::Paths;
 use crate::runtime::ConnectionInfo;
 
 /// The largest message (and frame) a client may send.
@@ -49,11 +56,19 @@ pub const MAX_PENDING: usize = 16;
 /// The most connections past `hello`; another `hello` is answered by closing.
 pub const MAX_CLIENTS: usize = 64;
 
-/// What the service offers, as `hello` reports it.
+/// What the service offers, as `hello` reports it, and where it keeps its settings and models.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// The settings (`clients.allowed_origins`, `idle_exit_s`).
+    /// The settings at start.
     pub config: Config,
+    /// Where `config.set` writes; `None` keeps changes in memory.
+    pub config_file: Option<PathBuf>,
+    /// The models folder; `None` runs without models (`models.*` then fail and `State.needs` is left alone).
+    pub models_dir: Option<PathBuf>,
+    /// The models that may be installed.
+    pub catalogue: Catalogue,
+    /// How models are downloaded.
+    pub fetch: Fetch,
     /// Earful's own version.
     pub service_version: String,
     /// The sinks this build can deliver to.
@@ -63,14 +78,27 @@ pub struct Options {
 }
 
 impl Options {
-    /// The options for this build with `config`. No sink can deliver until the sinks land (task 6), so the list
-    /// is empty.
+    /// The options for this build with `config`, kept in memory and without models. No sink can deliver until
+    /// the sinks land (task 6), so the list is empty.
     pub fn new(config: Config) -> Options {
         Options {
             config,
+            config_file: None,
+            models_dir: None,
+            catalogue: Catalogue::builtin(),
+            fetch: Fetch::default(),
             service_version: env!("CARGO_PKG_VERSION").into(),
             sinks: Vec::new(),
             backend: Backend::Cpu,
+        }
+    }
+
+    /// The options the service runs with: `config` stored in the config file, models in the models folder.
+    pub fn for_paths(config: Config, paths: &Paths) -> Options {
+        Options {
+            config_file: Some(paths.config_file.clone()),
+            models_dir: Some(paths.models_dir.clone()),
+            ..Options::new(config)
         }
     }
 }
@@ -129,7 +157,8 @@ struct Shared {
     hub: Hub,
     handle: Handle,
     hello: HelloResult,
-    config: Config,
+    config: config::Store,
+    models: Option<Models>,
     token: String,
     port: u16,
     closing: watch::Receiver<bool>,
@@ -144,7 +173,6 @@ pub struct Server {
     listener: TcpListener,
     shared: Arc<Shared>,
     closing: watch::Sender<bool>,
-    idle: Duration,
 }
 
 /// A new 256-bit token from the OS, as hex.
@@ -245,9 +273,16 @@ impl Server {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
         let port = listener.local_addr()?.port();
         let (closing_tx, closing_rx) = watch::channel(false);
-        let idle = Duration::from_secs(options.config.idle_exit_s.into());
+        let hub = Hub::default();
+        let store = config::Store::new(options.config, options.config_file, options.catalogue);
+        let models = options
+            .models_dir
+            .map(|dir| Models::new(dir, options.fetch, hub.clone(), store.clone()));
+        if let Some(models) = &models {
+            models.refresh_needs();
+        }
         let shared = Shared {
-            hub: Hub::default(),
+            hub,
             handle: Handle {
                 stop: watch::Sender::new(Stop::None),
             },
@@ -258,7 +293,8 @@ impl Server {
                 sinks: options.sinks,
                 backend: options.backend,
             },
-            config: options.config,
+            config: store,
+            models,
             token: new_token()?,
             port,
             closing: closing_rx,
@@ -269,7 +305,6 @@ impl Server {
             listener,
             shared: Arc::new(shared),
             closing: closing_tx,
-            idle,
         })
     }
 
@@ -292,6 +327,17 @@ impl Server {
         self.shared.handle.clone()
     }
 
+    /// The settings. The session engine reads the config here at each start.
+    pub fn config(&self) -> config::Store {
+        self.shared.config.clone()
+    }
+
+    /// The models, when the service has a models folder. The transcriber loads
+    /// [`Models::selected_path`].
+    pub fn models(&self) -> Option<Models> {
+        self.shared.models.clone()
+    }
+
     /// Serves until a stop request, the idle time or `shutdown`. `before_close` runs once the decision to stop
     /// is made and before connections are closed, so a client that sees its connection close finds no
     /// connection file.
@@ -304,15 +350,22 @@ impl Server {
             listener,
             shared,
             closing,
-            idle,
         } = self;
         let mut connections = JoinSet::new();
         let mut state = shared.hub.watch_state();
         let mut stop = shared.handle.stopping();
+        let mut settings = shared.config.watch();
+        let mut downloads = match &shared.models {
+            Some(models) => models.watch_active(),
+            None => watch::channel(0).1,
+        };
         let mut idle_since = Instant::now();
         tokio::pin!(shutdown);
         let exit = loop {
-            let no_sessions = state.borrow_and_update().sessions.is_empty();
+            let idle = Duration::from_secs(settings.borrow_and_update().idle_exit_s.into());
+            // A model download counts as activity, so the service does not exit in the middle of one.
+            let no_sessions = state.borrow_and_update().sessions.is_empty()
+                && *downloads.borrow_and_update() == 0;
             match *stop.borrow_and_update() {
                 Stop::Now => break Exit::Stopped,
                 Stop::AfterSessions if no_sessions => break Exit::Stopped,
@@ -324,6 +377,8 @@ impl Server {
                 // The idle time counts from the last change: while sessions run it is not counted at all, and
                 // the last session ending is a change.
                 _ = state.changed() => idle_since = Instant::now(),
+                _ = downloads.changed() => idle_since = Instant::now(),
+                _ = settings.changed() => {}
                 _ = stop.changed() => {}
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { continue };
@@ -337,6 +392,9 @@ impl Server {
             }
         };
         drop(listener);
+        if let Some(models) = &shared.models {
+            models.cancel_all();
+        }
         before_close();
         let _ = closing.send(true);
         let _ = timeout(CLOSE_TIMEOUT, async {
@@ -389,7 +447,7 @@ async fn accept(
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
     let port = shared.port;
-    let origins = shared.config.clients.allowed_origins.clone();
+    let origins = shared.config.get().clients.allowed_origins;
     let callback =
         move |request: &Request, response: HsResponse| -> Result<HsResponse, ErrorResponse> {
             check_headers(request, port, &origins)
@@ -611,11 +669,34 @@ impl Connection {
             rpc::EventsSubscribe::NAME => {
                 call::<rpc::EventsSubscribe>(params, |p| self.subscribe(p))
             }
-            rpc::DictationStatus::NAME => {
-                call::<rpc::DictationStatus>(params, |_| Ok(self.shared.hub.state()))
-            }
+            rpc::DictationStatus::NAME => call::<rpc::DictationStatus>(params, |_| {
+                if let Some(models) = &self.shared.models {
+                    models.refresh_needs();
+                }
+                Ok(self.shared.hub.state())
+            }),
             rpc::ConfigGet::NAME => {
-                call::<rpc::ConfigGet>(params, |_| Ok(self.shared.config.clone()))
+                call::<rpc::ConfigGet>(params, |_| Ok(self.shared.config.get()))
+            }
+            rpc::ConfigSet::NAME => {
+                call::<rpc::ConfigSet>(params, |p: ConfigSetParams| self.config_set(p))
+            }
+            rpc::ModelsList::NAME => call::<rpc::ModelsList>(params, |_| Ok(self.models()?.list())),
+            rpc::ModelsInstall::NAME => {
+                call::<rpc::ModelsInstall>(params, |p: ModelsInstallParams| {
+                    self.models()?
+                        .install(&p.id)
+                        .map_err(|e| self.model_error(e))?;
+                    Ok(Empty {})
+                })
+            }
+            rpc::ModelsRemove::NAME => {
+                call::<rpc::ModelsRemove>(params, |p: ModelsRemoveParams| {
+                    self.models()?
+                        .remove(&p.id)
+                        .map_err(|e| self.model_error(e))?;
+                    Ok(Empty {})
+                })
             }
             rpc::ServiceStop::NAME => call::<rpc::ServiceStop>(params, |p: ServiceStopParams| {
                 self.shared.handle.request_stop(p.now);
@@ -626,6 +707,70 @@ impl Connection {
                 format!("{name} is not implemented in this Earful build yet"),
             )),
             _ => Err(RpcError::standard(METHOD_NOT_FOUND, "Method not found")),
+        }
+    }
+
+    /// `busy` naming the active dictation's owner and target, if one is active. The session engine drives this
+    /// through the hub's state: a dictation is active while `State.sessions` lists it.
+    fn busy(&self, detail: &str) -> Option<RpcError> {
+        let state = self.shared.hub.state();
+        let session = state.sessions.first()?;
+        let mut data = ErrorData::new(ErrorCode::Busy);
+        data.owner = Some(session.owner.clone());
+        data.target_label = Some(session.target_label.clone());
+        data.detail = Some(detail.into());
+        Some(RpcError::protocol(data))
+    }
+
+    fn config_set(&self, params: ConfigSetParams) -> Result<Config, RpcError> {
+        if let Some(busy) =
+            self.busy("settings cannot change while a dictation is active; try again once it ends")
+        {
+            return Err(busy);
+        }
+        let config = self
+            .shared
+            .config
+            .set(params.patch)
+            .map_err(|err| match err {
+                ConfigError::Invalid(invalid) => {
+                    let mut data = ErrorData::new(ErrorCode::InvalidConfig);
+                    data.detail = Some(invalid.to_string());
+                    RpcError::protocol(data)
+                }
+                ConfigError::Io(err) => RpcError::standard(
+                    jsonrpc::INTERNAL_ERROR,
+                    format!("The config could not be written: {err}"),
+                ),
+            })?;
+        if let Some(models) = &self.shared.models {
+            models.refresh_needs();
+        }
+        Ok(config)
+    }
+
+    fn models(&self) -> Result<&Models, RpcError> {
+        self.shared.models.as_ref().ok_or_else(|| {
+            RpcError::standard(METHOD_NOT_FOUND, "This Earful runs without a models folder")
+        })
+    }
+
+    fn model_error(&self, err: ModelError) -> RpcError {
+        match err {
+            ModelError::NotFound(id) => {
+                let mut data = ErrorData::new(ErrorCode::ModelNotFound);
+                data.detail = Some(format!(
+                    "no model has the id `{id}`; see `earful models list`"
+                ));
+                RpcError::protocol(data)
+            }
+            ModelError::Busy => self
+                .busy("the selected model cannot be removed while a dictation is active")
+                .unwrap_or_else(|| RpcError::code(ErrorCode::Busy)),
+            ModelError::Io(err) => RpcError::standard(
+                jsonrpc::INTERNAL_ERROR,
+                format!("The models folder cannot be used: {err}"),
+            ),
         }
     }
 
