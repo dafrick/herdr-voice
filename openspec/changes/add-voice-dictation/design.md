@@ -469,12 +469,17 @@ follows:
   text over.
 - **Model.** A start needs a usable model: the selected Whisper model and, when the catalogue has one, the voice
   activity model installed (`Models::selected_path`, `Models::vad_path`; the same rule as `needs: model`),
-  else `error_model`. The session is added and its config read in one `Hub::update_state`, the lock `config.set`
+  else `error_model`. The model is found on a blocking thread before the state lock (file checks, and the voice
+  activity model's hash once per change); the session is then added and its config read in one
+  `Hub::update_state`, which only compares the model setting with the one the file was found for (a change in
+  between is `error_model`, start again), the lock `config.set`
   checks and writes under (decision 8, "Busy"), so a dictation never starts with a mix of old and new settings.
   Test mode's scripted transcriber needs no model, so any selected model counts; `needs` still reflects the
   models folder.
 - **Sinks.** The engine uses `sink::Sinks` (decision 7): the start check and every delivery run on a blocking
-  thread; `hello` reports `Sinks::available()`; `result.copy` uses the same clipboard.
+  thread; `hello` reports `Sinks::available()`; `result.copy` uses the same clipboard. A sink that is missing or fails outright
+  at delivery ends the dictation `error_internal` with the sink named in `detail`, and the text is kept as the last
+  result, as for every ending without delivery (ADR 0012).
 - **Test mode.** `earful serve --test-script <file>` exists only with the `test-mode` feature; without it clap
   rejects the flag (exit 2). The script also gives a microphone that is missing or fails to open, and a clipboard
   that writes a file or is unavailable (Earful's CONTRIBUTING.md, "Test scripts"). `just release-features-check`

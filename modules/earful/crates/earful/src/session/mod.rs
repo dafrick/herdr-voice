@@ -327,9 +327,19 @@ impl Engine {
                 ),
             )
         };
-        // A first look outside the state lock, so a missing model fails early and the model check is warm.
-        let early = (self.inner.config)();
-        (self.inner.model)(&early).ok_or_else(|| no_model(&early))?;
+        // The model is found (file checks, and the voice activity model's hash once per change) on a blocking
+        // thread before the state lock; inside the lock only the setting it was found for is compared.
+        let (config_source, resolver) = (
+            Arc::clone(&self.inner.config),
+            Arc::clone(&self.inner.model),
+        );
+        let (early, model) = blocking(move || {
+            let config = config_source();
+            let model = resolver(&config);
+            (config, model)
+        })
+        .await?;
+        let model = model.ok_or_else(|| no_model(&early))?;
         let id = new_id()?;
         let label = target_label(params.sink, params.target.as_ref(), &owner.client);
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -351,10 +361,16 @@ impl Engine {
                     return;
                 }
                 let config = (self.inner.config)();
-                let Some(model) = (self.inner.model)(&config) else {
-                    started = Err(no_model(&config));
+                if config.model != early.model {
+                    started = Err(protocol_error(
+                        ErrorCode::ErrorModel,
+                        format!(
+                            "the model setting changed from {} to {} while the dictation started; start again",
+                            early.model, config.model
+                        ),
+                    ));
                     return;
-                };
+                }
                 // The cap holds whatever the config says.
                 let limit_s = params
                     .limit_s
@@ -370,7 +386,7 @@ impl Engine {
                     target_label: label.clone(),
                     device: config.device.clone(),
                 });
-                started = Ok((config, model, limit_ms));
+                started = Ok((config, model.clone(), limit_ms));
             });
             if started.is_ok() {
                 *active = Some(Active {

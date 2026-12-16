@@ -386,16 +386,29 @@ pub(super) async fn run(
         })
     })
     .await;
-    let Ok(Some(delivery)) = delivered else {
-        end(&inner, &id, Ending::code(OutcomeCode::ErrorInternal), notes);
-        return;
+    // A sink missing from this build (it was there at start) or one that failed outright keeps the text, as
+    // every ending without delivery must (ADR 0012), and says which sink.
+    let name = super::sink_name(spec.sink);
+    let (delivery, detail) = match delivered {
+        Ok(Some(delivery)) => (delivery, None),
+        Ok(None) => (
+            crate::sink::delivery(OutcomeCode::ErrorInternal),
+            Some(format!("sink {name} is not available in this build")),
+        ),
+        Err(_) => (
+            crate::sink::delivery(OutcomeCode::ErrorInternal),
+            Some(format!("sink {name} failed while delivering")),
+        ),
     };
+    if let Some(detail) = &detail {
+        eprintln!("earful: {detail}");
+    }
     notes.extend(delivery.notes);
     let outcome = Outcome {
         id: id.clone(),
         code: delivery.code,
         reason: delivery.reason,
-        detail: None,
+        detail,
         notes,
         at: time::now(),
     };

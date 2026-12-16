@@ -71,6 +71,16 @@ async fn start(ws: &mut Ws, params: Value) -> String {
         .to_string()
 }
 
+/// The error a `herdr-terminal` call without a target gets: invalid params with the herdr sink, else
+/// `sink_unavailable` (1006), as the sink is not in the build.
+fn herdr_without_target() -> i64 {
+    if cfg!(feature = "sink-herdr") {
+        -32602
+    } else {
+        1006
+    }
+}
+
 /// Notifications until one of `method` satisfies `pred`; `None` after `limit`.
 async fn until_event(
     ws: &mut Ws,
@@ -499,7 +509,11 @@ fn kept_result_can_be_copied_delivered_and_cleared() {
             json!({"sink": "herdr-terminal"}),
         )
         .await;
-        assert_eq!(no_target["error"]["code"], -32602, "{no_target}");
+        assert_eq!(
+            no_target["error"]["code"],
+            herdr_without_target(),
+            "{no_target}"
+        );
         assert_eq!(
             error_code(&mut ws, "result.copy", json!({"id": "d-other"})).await,
             "no_result"
@@ -547,7 +561,11 @@ fn bad_starts_and_unknown_sessions_are_refused() {
             json!({"sink": "herdr-terminal"}),
         )
         .await;
-        assert_eq!(no_target["error"]["code"], -32602, "{no_target}");
+        assert_eq!(
+            no_target["error"]["code"],
+            herdr_without_target(),
+            "{no_target}"
+        );
         assert_eq!(
             error_code(
                 &mut ws,
@@ -769,4 +787,52 @@ fn cli_cancel_says_when_it_was_too_late() {
     let (_, status) = env.run_json(&["status", "--json"]);
     assert_eq!(status["state"]["sessions"], json!([]));
     assert_eq!(status["state"]["last_outcome"]["code"], "cancelled");
+}
+
+/// A herdr target that is not a terminal id (and machine name) is refused before anything records or anything
+/// runs `hc`, for a start and for "insert again".
+#[cfg(feature = "sink-herdr")]
+#[test]
+fn invalid_herdr_targets_are_invalid_params() {
+    let (_env, info) = serve_script("badtarget", text_script("x", 0), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        for target in [
+            json!({"terminal": "t1; rm -rf ~"}),
+            json!({"terminal": "build-pane"}),
+            json!({"terminal": "t7", "machine": "Box/../other"}),
+        ] {
+            let reply = call(
+                &mut ws,
+                3,
+                "dictation.start",
+                json!({"sink": "herdr-terminal", "target": target}),
+            )
+            .await;
+            assert_eq!(reply["error"]["code"], -32602, "{target}: {reply}");
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not a valid target"),
+                "{reply}"
+            );
+        }
+        assert_eq!(
+            ok(&mut ws, "dictation.status", json!({})).await["sessions"],
+            json!([])
+        );
+        // "Insert again" checks the target the same way.
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        idle(&mut ws, Duration::from_secs(2)).await;
+        let reply = call(
+            &mut ws,
+            4,
+            "result.deliver",
+            json!({"sink": "herdr-terminal", "target": {"terminal": "t1 x"}}),
+        )
+        .await;
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    });
 }
