@@ -1,6 +1,8 @@
 //! Config and models (tasks 3.1–3.3): `config.get`/`config.set`, the model installer and `State.needs`, with the
 //! server in process and models served by a local fixture server (no internet), and the `earful config` and
 //! `earful models` commands through the binary with private XDG folders.
+// Empty without the `test-mode` feature (needs test mode: only it lets the downloader reach the local fixture server); `just earful-test` enables it.
+#![cfg(feature = "test-mode")]
 
 #[expect(
     dead_code,

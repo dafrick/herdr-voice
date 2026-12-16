@@ -585,22 +585,33 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
 
 /// Records what each request asked for, and finds no speech.
 #[derive(Default)]
-struct Recording(std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>>);
+struct Recording(std::sync::Mutex<Vec<(PathBuf, crate::transcribe::Vad)>>);
 
 impl Transcriber for Recording {
     fn preload(&self, _: &std::path::Path) {}
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
-        self.0
-            .lock()
-            .unwrap()
-            .push((request.model, request.vad_model));
+        self.0.lock().unwrap().push((request.model, request.vad));
         Ok(Transcript::NoSpeech)
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_models_vad_file_reaches_the_transcriber() {
+    use crate::transcribe::Vad;
+    // With the catalogue's VAD file, and with a catalogue that has none (`vad: None`): then the gate alone.
+    for (vad, want) in [
+        (
+            Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+            Vad::File(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+        ),
+        (None, Vad::Off),
+    ] {
+        dictate_with_vad(vad, want).await;
+    }
+}
+
+async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
     let (_counts, mic) = counting(Duration::ZERO);
     let recording = Arc::new(Recording::default());
     let deps = Deps {
@@ -612,10 +623,10 @@ async fn the_models_vad_file_reaches_the_transcriber() {
         runtime_dir: None,
     };
     let (_stop, stopping) = watch::channel(Stop::None);
-    let model: ModelResolver = Arc::new(|_| {
+    let model: ModelResolver = Arc::new(move |_| {
         Some(ModelFiles {
             whisper: PathBuf::from("/models/ggml-base.bin"),
-            vad: Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+            vad: vad.clone(),
         })
     });
     let engine = Engine::new(
@@ -630,9 +641,49 @@ async fn the_models_vad_file_reaches_the_transcriber() {
     assert_eq!(outcome(&engine).await, OutcomeCode::NoSpeech);
     assert_eq!(
         *recording.0.lock().unwrap(),
-        vec![(
-            PathBuf::from("/models/ggml-base.bin"),
-            Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin"))
-        )]
+        vec![(PathBuf::from("/models/ggml-base.bin"), want)]
     );
+}
+
+#[test]
+fn without_a_vad_model_only_test_builds_dictate() {
+    use crate::transcribe::Vad;
+    let file = PathBuf::from("/m/ggml-silero-v6.2.0.bin");
+    assert_eq!(
+        request_vad(Some(file.clone()), false),
+        Some(Vad::File(file.clone()))
+    );
+    assert_eq!(request_vad(Some(file.clone()), true), Some(Vad::File(file)));
+    // A release build refuses to start (error_model) rather than dictate with the gate alone.
+    assert_eq!(request_vad(None, false), None);
+    assert_eq!(request_vad(None, true), Some(Vad::Off));
+}
+
+#[test]
+fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
+    // Earful's own catalogue always names the companion: a resolved model always carries it, so `Vad::Off` cannot
+    // come from it. A Whisper file of the right size without the VAD file does not resolve at all.
+    let catalogue = crate::models::catalogue::Catalogue::builtin();
+    assert!(catalogue.vad().is_some());
+    let tmp = tempfile::Builder::new()
+        .prefix("ses-builtin-")
+        .tempdir()
+        .unwrap();
+    let mut config = crate::config::defaults();
+    config.model = "tiny".into();
+    let store = crate::config::Store::new(config, None, catalogue.clone());
+    let models = Models::new(
+        tmp.path().to_path_buf(),
+        crate::models::download::Fetch::default(),
+        Hub::default(),
+        store.clone(),
+    );
+    let tiny = catalogue.get("tiny").unwrap();
+    std::fs::File::create(tmp.path().join(&tiny.file))
+        .unwrap()
+        .set_len(tiny.size_bytes)
+        .unwrap();
+    assert!(models.path("tiny").is_some(), "tiny counts as installed");
+    let resolve = installed_model(Some(models), store.clone());
+    assert_eq!(resolve(&store.get()), None);
 }

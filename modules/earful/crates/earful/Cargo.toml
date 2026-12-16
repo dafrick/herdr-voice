@@ -45,14 +45,14 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 whisper-rs = "=0.16.0"
 
 # Config and models with downloads from a local fixture server, which only test mode lets the downloader reach.
+# The test-mode and sink-herdr targets are empty without their feature (`#![cfg(feature = ...)]` in each file),
+# not `required-features`, so `cargo test --test '*'` builds every target instead of refusing.
 [[test]]
 name = "config_models"
-required-features = ["test-mode"]
 
 # Dictation sessions end to end over the WebSocket, with a test-mode service (tasks 5.1–5.4, 9.0).
 [[test]]
 name = "sessions"
-required-features = ["test-mode"]
 
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
 [[test]]
@@ -65,4 +65,3 @@ hound = "=3.5.1"
 # The herdr-terminal sink against a real, isolated herdr-core (task 6.3); needs `hc` on PATH.
 [[test]]
 name = "herdr_sink"
-required-features = ["sink-herdr"]

@@ -4,6 +4,8 @@
 //! Every core here has its own `HC_SESSION`, `HOME` and XDG folders under the temp folder, and every `hc` runs
 //! with a cleared environment, so the machine's own herdr-core is never reached. Needs `hc` on PATH (the dev
 //! shell has it on Linux); without it the tests are skipped, except in CI, where they fail.
+// Empty without the `sink-herdr` feature (on by default), which provides the herdr-terminal sink.
+#![cfg(feature = "sink-herdr")]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

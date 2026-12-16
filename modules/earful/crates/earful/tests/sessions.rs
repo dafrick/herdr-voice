@@ -1,5 +1,7 @@
 //! Dictation sessions end to end (tasks 5.1–5.4, 9.0): a test-mode `earful serve --test-script` over the real
 //! WebSocket, with scripted audio, transcription and clipboard. No microphone or model is used.
+// Empty without the `test-mode` feature (needs test mode: `earful serve --test-script`); `just earful-test` enables it.
+#![cfg(feature = "test-mode")]
 
 #[expect(dead_code, reason = "these tests use only part of the shared helpers")]
 mod common;

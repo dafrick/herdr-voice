@@ -51,17 +51,34 @@ pub type ModelResolver = Arc<dyn Fn(&Config) -> Option<ModelFiles> + Send + Sync
 pub struct ModelFiles {
     /// The selected Whisper model.
     pub whisper: PathBuf,
-    /// The voice activity model (`Models::vad_path()`); `None` lets the transcriber use its own.
+    /// The voice activity model (`Models::vad_path()`). `None` only when the catalogue has no VAD entry (test
+    /// catalogues; `Catalogue::builtin` always has one, which a test checks): a test build then asks for none
+    /// ([`Vad::Off`](crate::transcribe::Vad::Off)) and the energy gate alone decides; a release build refuses
+    /// the start with `error_model`.
     pub vad: Option<PathBuf>,
 }
 
 impl ModelFiles {
-    /// A Whisper model with the transcriber's own VAD model.
+    /// A Whisper model and no VAD model (as from a catalogue without one). Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
     pub fn whisper(path: impl Into<PathBuf>) -> ModelFiles {
         ModelFiles {
             whisper: path.into(),
             vad: None,
         }
+    }
+}
+
+/// Whether a dictation may run without a voice activity model (the energy gate alone): only in test and test-mode
+/// builds, whose catalogues may have no VAD entry. A release build refuses such a start with `error_model`, so a
+/// resolver or catalogue that lost the companion can never quietly drop the VAD (design 6, design 18).
+const VAD_OFF_ALLOWED: bool = cfg!(any(test, feature = "test-mode"));
+
+/// The VAD a dictation's requests use: the resolved file, or none when `off_allowed`; `None` refuses the start.
+fn request_vad(vad: Option<PathBuf>, off_allowed: bool) -> Option<crate::transcribe::Vad> {
+    match vad {
+        Some(file) => Some(crate::transcribe::Vad::File(file)),
+        None => off_allowed.then_some(crate::transcribe::Vad::Off),
     }
 }
 
@@ -363,6 +380,8 @@ impl Engine {
         })
         .await?;
         let model = model.ok_or_else(|| no_model(&early))?;
+        let vad =
+            request_vad(model.vad.clone(), VAD_OFF_ALLOWED).ok_or_else(|| no_model(&early))?;
         let id = new_id()?;
         let label = target_label(params.sink, params.target.as_ref(), &owner.client);
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -434,7 +453,7 @@ impl Engine {
             limit_ms,
             choice: DeviceChoice::from_config(&config.device),
             model: model.whisper,
-            vad_model: model.vad,
+            vad,
             language: crate::transcribe::Language::from_config(&config.language),
             vocabulary: config.vocabulary,
             rules: config.rules,

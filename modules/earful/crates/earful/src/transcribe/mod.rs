@@ -71,11 +71,23 @@ pub struct Request {
     pub language: Language,
     /// Terms to bias recognition toward (the config's `vocabulary`).
     pub vocabulary: Vec<String>,
-    /// The voice activity model to use (`Models::vad_path()`, the catalogue's companion in the models folder).
-    /// `None` uses the transcriber's own: the one it was made with, or the one next to `model`.
-    pub vad_model: Option<PathBuf>,
+    /// The voice activity model to use.
+    pub vad: Vad,
     /// Cancels this request (the session was cancelled, or the service is stopping).
     pub cancel: CancelToken,
+}
+
+/// Which voice activity model a request uses (design 18).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Vad {
+    /// The transcriber's own: the one it was made with, or the catalogue's file next to the Whisper model.
+    #[default]
+    Own,
+    /// This file: `Models::vad_path()`, the catalogue's companion in the models folder.
+    File(PathBuf),
+    /// None: the energy gate alone decides before Whisper. Only for a catalogue without a VAD entry (the test
+    /// catalogues); Earful's own catalogue always has one, and a missing file there is a load error instead.
+    Off,
 }
 
 /// What a recording held.
