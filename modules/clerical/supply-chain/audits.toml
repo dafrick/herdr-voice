@@ -5,13 +5,13 @@
 who = "agentbox agent <agent@agentbox>"
 criteria = "safe-to-deploy"
 delta = "2.11.1 -> 2.13.2"
-notes = "The 1k-line diff only changes macro_rules code: #[bitflags(flag_name = ...)] renaming through token-tree macros that emit a private module of name constants, Flags::all_named() and iter_equal_names() (a safe iterator over FLAGS), and all() computed in a const. No new unsafe (external.rs 2, internal.rs 1, unchanged), no dependency changes, no build.rs, no I/O."
+notes = "AI-agent audit (not a human attestation; human review pending). The 1k-line diff only changes macro_rules code: #[bitflags(flag_name = ...)] renaming through token-tree macros that emit a private module of name constants, Flags::all_named() and iter_equal_names() (a safe iterator over FLAGS), and all() computed in a const. No new unsafe (external.rs 2, internal.rs 1, unchanged), no dependency changes, no build.rs, no I/O."
 
 [[audits.toon-format]]
 who = "agentbox agent <agent@agentbox>"
 criteria = "safe-to-deploy"
 version = "0.7.0"
-notes = "Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
+notes = "AI-agent audit (not a human attestation; human review pending). Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
 
 [[trusted.anstream]]
 criteria = "safe-to-deploy"
@@ -78,7 +78,7 @@ criteria = "safe-to-deploy"
 user-id = 539 # Josh Stone (cuviper)
 start = "2023-02-05"
 end = "2027-12-16"
-notes = "Josh Stone (cuviper) maintains equivalent with indexmap; Mozilla and the Bytecode Alliance trust him for equivalent, and this project trusts him for indexmap."
+notes = "Josh Stone (cuviper) maintains equivalent alongside indexmap; Mozilla and the Bytecode Alliance trust him for this exact crate (their entries have since expired), and this project trusts him for indexmap."
 
 [[trusted.errno]]
 criteria = "safe-to-deploy"
@@ -91,7 +91,7 @@ criteria = "safe-to-deploy"
 trusted-publisher = "github:rust-lang/hashbrown"
 start = "2026-11-22"
 end = "2027-12-16"
-notes = "Versions published by crates.io trusted publishing from the rust-lang/hashbrown repository (same rust-lang team that the imported sets trust as rust-lang-owner for hashbrown; crates.io owner is rust-lang-owner only). Mozilla trusts rust-lang trusted publishers the same way (github:rust-lang/log, github:rust-lang/backtrace-rs)."
+notes = "rust-lang/hashbrown (std's HashMap), published by rust-lang-owner; Mozilla, the Bytecode Alliance, ISRG and Ariel OS trust rust-lang-owner for this exact crate."
 
 [[trusted.indexmap]]
 criteria = "safe-to-deploy"
@@ -116,7 +116,7 @@ criteria = "safe-to-deploy"
 trusted-publisher = "github:rust-lang/libc"
 start = "2026-10-02"
 end = "2027-12-16"
-notes = "rust-lang/libc, released by crates.io trusted publishing from the rust-lang/libc repository; crates.io owner is rust-lang-owner, whom the imported sets and this project trust for libc and other rust-lang crates. Mozilla trusts rust-lang trusted publishers the same way (github:rust-lang/log)."
+notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/libc repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for libc."
 
 [[trusted.linux-raw-sys]]
 criteria = "safe-to-deploy"
