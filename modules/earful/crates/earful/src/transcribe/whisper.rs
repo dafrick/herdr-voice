@@ -451,6 +451,7 @@ mod tests {
             audio,
             language: Language::Auto,
             vocabulary: vec![],
+            vad_model: None,
             cancel: super::super::CancelToken::new(),
         }
     }
@@ -562,6 +563,22 @@ mod tests {
         assert_eq!(
             explicit.vad_model_path(&model),
             Path::new("/nonexistent/vad.bin")
+        );
+    }
+
+    #[test]
+    fn the_request_names_the_vad_model() {
+        // The session passes `Models::vad_path()`; it wins over the transcriber's own.
+        let path = std::env::temp_dir().join(format!("vad-unit-req-{}.bin", std::process::id()));
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+        let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
+        r.vad_model = Some(path.clone());
+        let err = w.transcribe(r).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model, .. } if *model == path),
+            "{err:?}"
         );
     }
 

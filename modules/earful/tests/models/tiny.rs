@@ -118,6 +118,7 @@ fn request(model: &Path, audio: Vec<f32>) -> Request {
         audio,
         language: Language::Code("en".into()),
         vocabulary: vec![],
+        vad_model: None,
         cancel: CancelToken::new(),
     }
 }
@@ -396,23 +397,29 @@ fn cancel_stops_inference() {
         return;
     };
     let w = std::sync::Arc::new(w);
-    // Five minutes of speech (the default limit) takes seconds; cancel shortly after it starts.
+    // Five minutes of speech (the default limit) takes many seconds; cancel once Whisper is running (after the
+    // VAD), through whisper's abort callback.
     let speech = fixture("speech.wav");
     let audio: Vec<f32> = speech.iter().cycle().take(16_000 * 300).copied().collect();
     let r = request(&model, audio);
     let token = r.cancel.clone();
     w.preload(&model);
-    let started = Instant::now();
     let worker = std::thread::spawn({
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
     });
-    std::thread::sleep(Duration::from_millis(200));
+    let waiting = Instant::now();
+    while w.inferences() == 0 {
+        assert!(waiting.elapsed() < Duration::from_secs(120), "Whisper never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let cancelled = Instant::now();
     token.cancel();
     assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
-    let took = started.elapsed();
-    eprintln!("cancelled after {took:?}");
-    assert!(took < Duration::from_secs(3), "cancel took {took:?}");
+    let took = cancelled.elapsed();
+    eprintln!("inference stopped {took:?} after the cancel");
+    assert!(took < Duration::from_millis(1000), "cancel took {took:?}");
     // The transcriber still works afterwards, with the model still loaded.
     let text = words(
         &w.transcribe(request(&model, fixture("speech.wav")))
@@ -420,6 +427,21 @@ fn cancel_stops_inference() {
     );
     assert!(text.contains(FIXTURE_WORD), "{text}");
     assert_eq!(w.loads(), 1);
+    assert_eq!(w.inferences(), 2);
+}
+
+#[test]
+fn the_request_names_the_vad_model() {
+    let Some((tiny, vad_model)) = models() else {
+        return;
+    };
+    // A transcriber with no VAD model of its own, as the service makes it; the session passes
+    // `Models::vad_path()` with each request.
+    let w = WhisperTranscriber::new().unwrap();
+    let mut r = request(&tiny, noise_bursts(16_000 * 3));
+    r.vad_model = Some(vad_model);
+    assert_eq!(w.transcribe(r).unwrap(), Transcript::NoSpeech);
+    assert_eq!(w.vad_loads(), 1);
 }
 
 #[test]
