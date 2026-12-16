@@ -87,6 +87,16 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
   in the root `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times
   slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
   CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
+- **Nix package.** `nix build .#earful` builds `earful` from this source (`nix/earful.nix`: `buildRustPackage`
+  with the toolchain from `rust-toolchain.toml` and the crates from `Cargo.lock`, offline in the sandbox, with
+  vendored AWS-LC as in the releases). It is the CPU build for the architecture's baseline, so it runs on any CPU
+  of that architecture; `ggmlV3 = true` (x86-64-v3) and `vulkan = true` are overrides (`earful.override { ... }`).
+  It links Nix's glibc and libraries and picks no variant at start. Paths into the toolchain are remapped
+  (`--remap-path-prefix`), and `disallowedReferences` fails the build if the toolchain or the compiler ends up in
+  its runtime closure (about 70 MiB: glibc, the C++ runtime, alsa-lib). It installs `LICENSE` and
+  `THIRD-PARTY-NOTICES` in `share/doc/earful/`, and `meta.license` lists the licences of what is compiled in.
+  `nix flake check` (`just flake-build`) builds it and runs its `version --json`; it does not run the tests,
+  which `just check` runs.
 
 ## Release builds
 
@@ -96,7 +106,8 @@ baseline CPU code). `earful` is the entry point. When `earful serve` starts and 
 it picks a build before any model loads (`src/variant.rs`, design 5 and 18):
 
 1. `earful-vulkan`, if it exits 0 when started with `EARFUL_PROBE_VULKAN=1`: it does so when whisper.cpp lists a
-   Vulkan device. Without a Vulkan loader the child does not start; a hanging driver is killed after 5 s.
+   Vulkan GPU. Software rasterisers (lavapipe, which Vulkan lists as `llvmpipe`, and SwiftShader) do not count: they run on the
+   CPU. Without a Vulkan loader the child does not start; a hanging driver is killed after 5 s.
 2. `earful-v3`, on a CPU with AVX, AVX2, FMA, F16C and BMI2.
 3. Otherwise `earful` itself.
 
@@ -113,6 +124,40 @@ the repo root); [Releases](../../CONTRIBUTING.md#releases) in the root CONTRIBUT
 Each binary may need only glibc, `libasound.so.2` and, for the Vulkan build, `libvulkan.so.1`; the build fails
 otherwise. So a new dependency that links another system library (or needs OpenMP or `libstdc++.so`) breaks the
 release: link it statically, load it at run time, or raise it in review first (ADR 0017).
+
+**Licence notices.** Each tarball carries [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), which `just notices-gen`
+writes (`scripts/notices.ts`) and `notices-check` (in `just check`) keeps current: after changing a dependency,
+`Cargo.lock`, `rust-toolchain.toml` or the zig, Vulkan headers or other pins in `flake.lock`, run `just notices-gen`
+and commit the file. Crates are named without their versions, so a version bump alone (a Dependabot pull request)
+changes nothing; a changed licence text does. It holds:
+
+- the Rust crates of the release builds (default features and `vulkan`, Linux x86_64 and aarch64, without build
+  and dev dependencies), from each crate's own licence files, by cargo-about ([`about.toml`](about.toml)) offline;
+  a crate whose licence it cannot read, or one not on the list, fails, and `accepted` there must equal
+  `deny.toml`'s allow list;
+- AWS-LC (aws-lc-sys and aws-lc-rs, rustls's cryptography), written out verbatim: its `LICENSE` (Amazon,
+  BoringSSL's Google, the OpenSSL Project, Eric Young's SSLeay, s2n-bignum and the others it names), fiat-crypto's
+  licence and the jitterentropy notice (BSD-3-Clause, Stephan Mueller). cargo-about cannot split such a combined
+  licence file and falls back to empty templates, so a template left unfilled (`<year>`, `<owner>`, the ISC
+  licence naming the Internet Systems Consortium) fails `notices-check`; such a crate goes into `byHand` in
+  `scripts/notices.ts` with its real files;
+- whisper.cpp and ggml (MIT), vendored by whisper-rs-sys, whose own Unlicense covers only the binding, and the
+  YaRN code in ggml's CPU backend (MIT, its own copyright);
+- the Vulkan headers (Apache-2.0 OR MIT), whose C++ wrapper the Vulkan build compiles in;
+- LLVM's libc++, libc++abi and libunwind, which zig links statically: their Apache-2.0 with LLVM Exceptions
+  needs no notice in compiled form, but their older code is also under the NCSA and MIT licences, which do, so
+  their licence files are included;
+- zig's compiler-rt (MIT);
+- the Rust standard library (MIT OR Apache-2.0): its in-tree notices from the toolchain's
+  `COPYRIGHT-library.html` (with the Unicode tables' licence), and the `LICENSE-MIT` files of the crates.io crates
+  it links on Linux (addr2line, adler2, cfg-if, gimli, hashbrown, libc, memchr, miniz_oxide, object,
+  rustc-demangle) at the versions of its own `Cargo.lock` from rust-src, which cargo fetches for `notices-gen`.
+
+Not listed, because none of it is in the binaries: glibc, linked dynamically from the system (the startup files
+zig links statically are LGPL-2.1 with the FSF's exception for linking them into any program, apart from
+`csu/init.c`, which holds only the `_IO_stdin_used` constant); ggml's code that the build leaves out (llamafile,
+KleidiAI, the other GPU backends); the build tools; and the models, which Earful downloads (the Whisper models and
+the Silero VAD model, both MIT). The mod's zip bundles no third-party code, so it has no notices.
 
 ## Test scripts
 

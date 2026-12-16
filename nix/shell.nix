@@ -17,6 +17,7 @@
   pnpm,
   just,
   cargo-deny,
+  cargo-about,
   cargo-vet,
   gitleaks,
   zizmor,
@@ -64,6 +65,8 @@ mkShell {
     pnpm
     just
     cargo-deny
+    # Third-party notices of the Earful release (scripts/notices.ts).
+    cargo-about
     cargo-vet
     gitleaks
     zizmor

@@ -154,7 +154,10 @@ fn dictation_runs_through_its_states() {
             session_state(&first),
             Some("starting" | "recording")
         ));
-        until_state(&mut ws, SECOND, "recording").await;
+        // State events come only on a change: a session already recording in the first one sends no second.
+        if session_state(&first) == Some("starting") {
+            until_state(&mut ws, SECOND, "recording").await;
+        }
         assert!(
             started.elapsed() < Duration::from_millis(750),
             "recording within 500 ms (plus one event interval)"

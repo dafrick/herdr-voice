@@ -76,7 +76,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check"
+check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -191,6 +191,16 @@ vet-check:
 actions-check:
     zizmor --offline --persona pedantic --no-progress .github/workflows .github/dependabot.yml
     node scripts/check/actions.ts
+
+# Write modules/earful/THIRD-PARTY-NOTICES: the licences of the crates, whisper.cpp, ggml and the runtimes zig links into Earful's release (cargo-about, offline)
+[group('release')]
+notices-gen:
+    node scripts/notices.ts gen
+
+# Check that modules/earful/THIRD-PARTY-NOTICES is what `just notices-gen` writes from Cargo.lock and the pinned build tools
+[group('check')]
+notices-check:
+    node scripts/notices.ts check
 
 # Build one Earful release variant (baseline, v3 or vulkan) for this machine's architecture, for glibc 2.35, into dist/earful/build/
 [group('release')]

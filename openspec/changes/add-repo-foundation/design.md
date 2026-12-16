@@ -5,14 +5,14 @@
 ### 1. Nix flake as the source of tools
 `flake.nix` pins nixpkgs and a Rust toolchain (via `rust-overlay`) and provides `devShells.default`
 (rustc, cargo, clippy, rustfmt, clang/libclang for bindgen, cmake for whisper.cpp, alsa-lib, pkg-config, Vulkan
-headers/loader/shaderc, Node 24 (also for the repo scripts, 2c), pnpm, just, cargo-deny, cargo-vet, gitleaks, zizmor, lefthook, openspec, ffmpeg,
+headers/loader/shaderc, Node 24 (also for the repo scripts, 2c), pnpm, just, cargo-deny, cargo-vet, cargo-about, gitleaks, zizmor, lefthook, openspec, ffmpeg,
 Weston, Xwayland, ImageMagick, uv, Mesa, the pinned herdr-app and herdr-core) and `packages.earful`. CI runs nothing
 outside it (2i). direnv users get `use flake`. The manual path is written in `CONTRIBUTING.md` (rustup + distro
 packages) and checked occasionally, not in CI.
 
 Pins and choices (PR 1b, 2026-12-16):
 - nixpkgs `nixos-26.11` (stable; Dependabot's `nix` ecosystem moves it, 2b). Tool versions are nixpkgs': just 1.59.0,
-  cargo-deny 0.21.0, cargo-vet 0.10.4, gitleaks 8.30.1, zizmor 1.33.1, lefthook 2.2.3, openspec 2.0.0, Node
+  cargo-deny 0.21.0, cargo-vet 0.10.4, cargo-about 0.9.0, gitleaks 8.30.1, zizmor 1.33.1, lefthook 2.2.3, openspec 2.0.0, Node
   24.22.3, pnpm 12.9.0, Weston 16.0.0, Mesa 26.3.2. They trail the newest releases slightly (cargo-deny 0.22,
   lefthook 2.3); we take nixpkgs' rather than overriding, so the binary cache covers them. openspec is in nixpkgs, so
   no pnpm pin is needed. Playwright Test comes from the pnpm lock file, not the shell.
@@ -425,7 +425,19 @@ branches are deleted.
   creates the release only if every matrix job passed.
 - `herdr-voice-v*` tags: `lock-check`, then a zip of the mod folder plus `RECIPE.md` and `preview.png`.
 - Nix: `packages.earful` builds from the same source; CI builds it on pull requests that touch `modules/earful/` or
-  `flake.nix`.
+  `flake.nix`. As built (PR 1f): `nix/earful.nix`, nixpkgs' `rustPlatform.buildRustPackage` through
+  `makeRustPlatform` with the rust-toolchain.toml toolchain, `cargoLock.lockFile` (crates.io only, so no output
+  hashes and no crane input), the source cut down to Earful's workspace and `.cargo/config.toml`. whisper-rs-sys
+  gets cmake (with the cmake configure hook off) and `bindgenHook`; `dontCargoUseSystemLibs` keeps nixpkgs from
+  forcing a system AWS-LC (`AWS_LC_SYS_USE_SYSTEM=1`), so AWS-LC is built from the crate as in the releases.
+  The default is the baseline CPU build without Vulkan (portable, like the tarball's entry point; `GGML_*` set
+  in the derivation win over `[env]`); `ggmlV3` and `vulkan` are overrides. Tests are off in the sandbox (they
+  need herdr-core and test mode); `checks.earful-version` runs `earful version --json` and checks the version.
+  `--remap-path-prefix` maps the toolchain (std's panic locations) to `/rustc` and the build folder to `/build`;
+  without it the runtime closure was 1.3 GiB (rustc, cargo, the compiler), with it about 70 MiB, and
+  `disallowedReferences` (the toolchain, the compiler wrapper, gcc, binutils) fails a build that brings them back.
+  It installs `LICENSE` and `THIRD-PARTY-NOTICES` to `share/doc/earful/` (the notices describe the zig build; this
+  one links Nix's libstdc++ instead of libc++), and `meta.license` lists the licences of what is compiled in.
 
 As built (PR 1e, 2026-12-16):
 - **glibc 2.35 inside Nix.** The dev shell's compiler links against Nix's glibc (2.42) and writes a `/nix/store`
@@ -448,7 +460,7 @@ As built (PR 1e, 2026-12-16):
   `baseline` and `vulkan`. Each variant has its own target folder (`target/earful-release/<arch>-<variant>`),
   since whisper-rs-sys does not rerun CMake when the `GGML_*` variables change. The tarball
   `earful-<version>-linux-<arch>.tar.gz` holds one folder `earful-<version>-linux-<arch>/` with `earful` (the
-  baseline, the entry point), `libexec/earful-v3` (x86_64), `libexec/earful-vulkan`, `LICENSE` and Earful's
+  baseline, the entry point), `libexec/earful-v3` (x86_64), `libexec/earful-vulkan`, `LICENSE`, `THIRD-PARTY-NOTICES` and Earful's
   `README.md`; the mod's installer unpacks it with `--strip-components=1`. Archives are reproducible for a commit
   (sorted, owner 0, the commit's time, `gzip -n`).
 - **Start-up choice** (`crates/earful/src/variant.rs`, `add-voice-dictation` task 8.5): only `earful serve` hands
@@ -460,8 +472,14 @@ As built (PR 1e, 2026-12-16):
   FMA, F16C and BMI2, `earful-v3`; else it goes on itself. Only `EARFUL_PROBE_VULKAN=1` makes a build a probe (a
   stray `0` or empty export does nothing). `EARFUL_VARIANT=cpu|v3|vulkan` forces a build, for support cases such
   as a GPU that lists fine but fails in inference; a build the release lacks falls back to `cpu`. `serve` logs the
-  choice and its reason on stderr (`earful: info: running the v3 build: ...`). Reporting the backend in `hello` is
-  left to the service.
+  choice and its reason on stderr (`earful: info: running the v3 build: ...`). The service reports the backend in
+  `hello` (`variant::backend`): `vulkan` only in the Vulkan build when whisper.cpp lists a GPU (so a forced
+  `EARFUL_VARIANT=vulkan` without one says `cpu`), else `cpu`. A software rasteriser (lavapipe/`llvmpipe`,
+  SwiftShader) is no GPU, in the probe or here. ggml already skips Vulkan's CPU-type devices unless
+  `GGML_VK_VISIBLE_DEVICES` names one; with lavapipe alone the probe failed, and with `GGML_VK_VISIBLE_DEVICES=0` it passed
+  before this filter was added. The protocol's `backend` has no CPU level, so the
+  build and its level (`baseline` or `v3`, read from ggml's compile-time CPU features) are only logged when `serve`
+  starts (`earful: info: whisper runs on the CPU (v3 build, CPU code for v3)`).
 - **Smoke test** on each architecture's own Ubuntu 22.04 runner (glibc 2.35), in `earful-release-pack`: unpack the
   tarball, check its file list, run `version --json` of every variant this machine can start (`earful-v3` needs
   AVX2, `earful-vulkan` a Vulkan loader; a variant that cannot start is named) and compare the version and the
@@ -518,8 +536,30 @@ As built (PR 1e, 2026-12-16):
      coordinator with admin rights) can push a release tag.
   3. Together with the `origin/main` check in `release-publish`, a release needs an admin-pushed tag on a merged
      commit.
-- Not yet: `packages.earful` (task 2.1), third-party licence notices in the tarball (task 4.5, before the first
-  tag), `cargo binstall` metadata (architecture §7), the speed of ggml's own thread pool against OpenMP (task 4.6),
+- **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
+  every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
+  writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;
+  cargo-deny lists licences but not their texts), JSON output, over the release crates (default and `vulkan`
+  features, the two Linux targets, no build or dev dependencies, offline, `--fail`; `accepted` must equal
+  `deny.toml`'s allow list), rendered with crate names but no versions, so a version bump alone changes nothing.
+  Written out by hand: AWS-LC (aws-lc-sys's combined `LICENSE` verbatim, fiat-crypto's licence and the
+  jitterentropy notice from `jitterentropy.h`, aws-lc-rs's `LICENSE`; cargo-about had matched the combined file to
+  bare SPDX templates, `Copyright (c) <year> <owner>` and the ISC licence naming its own author), whisper.cpp and
+  ggml (MIT; whisper-rs-sys's Unlicense covers only the binding) from the vendored `whisper.cpp/LICENSE`, the YaRN
+  notice in `ggml-cpu/ops.cpp` (the generator fails if the line goes, so an upgrade is looked at), the Vulkan
+  headers' notice (Apache-2.0 OR MIT, compiled into the Vulkan build through `vulkan.hpp`), the `LICENSE.TXT` of
+  libc++, libc++abi and libunwind from zig's lib folder, zig's compiler-rt (MIT) and the Rust standard library:
+  the in-tree notices of the toolchain's `COPYRIGHT-library.html` (its other crate list also names build tools and
+  misses some of std's crates), and the `LICENSE-MIT` of each crates.io crate std links on Linux at the version
+  of rust-src's `library/Cargo.lock`, fetched through a throwaway workspace under `target/`. `notices-check` also
+  fails on any unfilled template placeholder in the text. Findings: the LLVM exception waives the Apache-2.0
+  notice for compiled libc++, but its pre-2019 code is also NCSA/MIT (the "legacy" part of its licence), which
+  asks for one, so the libc++ texts are included after all. zig's glibc stubs only resolve symbols at link time;
+  glibc itself is the system's, linked dynamically. The startup files zig compiles in (crt1, crti, crtn and
+  libc_nonshared) carry the FSF's linking exception, except `csu/init.c`, a single constant; so no glibc notice.
+  ggml's llamafile code (`GGML_LLAMAFILE`, off in whisper.cpp builds) and KleidiAI (off) are not built. The
+  models are downloaded, not shipped (Earful's README says so); the mod zip bundles nothing third-party.
+- Not yet: `cargo binstall` metadata (architecture §7), the speed of ggml's own thread pool against OpenMP (task 4.6),
   and a verified first release (tasks 4.1 to 4.4 are verified with dry runs only, since no tag may be pushed yet).
 
 ### 6. Placeholders

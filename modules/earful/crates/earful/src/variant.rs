@@ -16,11 +16,17 @@
 //!
 //! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
 //! and the variants themselves) never hands over.
+//!
+//! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
+//! Vulkan build and whisper.cpp lists a device, else `cpu`. `serve` also logs the build and its CPU level
+//! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
+
+use earful_proto::types::Backend;
 
 /// The variable that makes a build only check for a Vulkan device and exit: 0 when it found one.
 pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
@@ -156,6 +162,78 @@ pub fn parse_cpu_features(info: &str) -> Option<Vec<String>> {
     found.then_some(out)
 }
 
+/// The build this is: the Vulkan build, else the CPU level of its ggml (`AVX2` among its CPU features is the
+/// x86-64-v3 build, which development and CI builds are too).
+pub fn this_build() -> Variant {
+    build_of(cfg!(feature = "vulkan"), cpu_features().as_deref())
+}
+
+/// The build with whisper.cpp's Vulkan backend (`vulkan`) or ggml's compile-time CPU `features`.
+pub fn build_of(vulkan: bool, features: Option<&[String]>) -> Variant {
+    if vulkan {
+        Variant::Vulkan
+    } else if cpu_level_of(features) == "v3" {
+        Variant::V3
+    } else {
+        Variant::Baseline
+    }
+}
+
+/// The CPU level ggml is built for here: `v3` or `baseline` (the release's Vulkan build has baseline CPU code).
+pub fn cpu_level() -> &'static str {
+    cpu_level_of(cpu_features().as_deref())
+}
+
+/// `v3` when ggml's compile-time CPU `features` include AVX2 (x86-64-v3), else `baseline`.
+pub fn cpu_level_of(features: Option<&[String]>) -> &'static str {
+    if features.is_some_and(|f| f.iter().any(|n| n == "AVX2")) {
+        "v3"
+    } else {
+        "baseline"
+    }
+}
+
+/// The backend whisper.cpp runs the model on here, as `hello` reports it (add-voice-dictation design 5).
+pub fn backend() -> Backend {
+    backend_of(cfg!(feature = "vulkan"), vulkan_devices())
+}
+
+/// Vulkan when the build has whisper.cpp's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
+/// models then load onto the first one (`use_gpu`). Without one whisper.cpp runs on the CPU, also in the Vulkan
+/// build.
+pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
+    if vulkan_build && devices > 0 {
+        Backend::Vulkan
+    } else {
+        Backend::Cpu
+    }
+}
+
+/// Whether a Vulkan device is a software rasteriser on the CPU (Mesa's lavapipe, shown as `llvmpipe`, or
+/// SwiftShader). ggml leaves out devices of Vulkan's CPU type unless `GGML_VK_VISIBLE_DEVICES` names one; then
+/// inference runs on the CPU anyway, so it does not count as a GPU.
+pub fn is_software_device(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["llvmpipe", "lavapipe", "swiftshader"]
+        .iter()
+        .any(|s| name.contains(s))
+}
+
+/// The Vulkan GPUs whisper.cpp sees, software rasterisers left out; 0 in a build without its Vulkan backend.
+fn vulkan_devices() -> usize {
+    #[cfg(feature = "vulkan")]
+    {
+        whisper_rs::vulkan::list_devices()
+            .iter()
+            .filter(|d| !is_software_device(&d.name))
+            .count()
+    }
+    #[cfg(not(feature = "vulkan"))]
+    {
+        0
+    }
+}
+
 /// Runs `exe` with [`PROBE_ENV`] set and no input or output; true when it exits 0 within `timeout`. A child that
 /// does not finish in time is killed.
 pub fn probe(exe: &Path, timeout: Duration) -> bool {
@@ -214,11 +292,11 @@ pub fn is_serve(args: &[OsString]) -> bool {
         .is_some_and(|a| a == "serve")
 }
 
-/// Answers the Vulkan probe: exit 0 when whisper.cpp's Vulkan backend lists a device.
+/// Answers the Vulkan probe: exit 0 when whisper.cpp's Vulkan backend lists a GPU (not a software rasteriser).
 fn probe_main() -> ExitCode {
     #[cfg(feature = "vulkan")]
     {
-        if whisper_rs::vulkan::list_devices().is_empty() {
+        if vulkan_devices() == 0 {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
@@ -331,6 +409,55 @@ mod tests {
             "{}",
             whisper_rs::print_system_info()
         );
+    }
+
+    #[test]
+    fn names_this_build_from_its_features() {
+        let f = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let v3 = f(&[
+            "SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK",
+        ]);
+        assert_eq!(build_of(false, Some(&v3)), Variant::V3);
+        assert_eq!(build_of(false, Some(&f(&["REPACK"]))), Variant::Baseline);
+        assert_eq!(
+            build_of(false, Some(&f(&["NEON", "ARM_FMA"]))),
+            Variant::Baseline
+        );
+        assert_eq!(build_of(false, None), Variant::Baseline);
+        // The Vulkan build has baseline CPU code; it is named for its GPU backend.
+        assert_eq!(build_of(true, Some(&f(&["REPACK"]))), Variant::Vulkan);
+        assert_eq!(cpu_level_of(Some(&v3)), "v3");
+        assert_eq!(cpu_level_of(Some(&f(&["NEON"]))), "baseline");
+        assert_eq!(cpu_level_of(None), "baseline");
+    }
+
+    #[test]
+    fn reports_vulkan_only_when_whisper_runs_on_a_device() {
+        assert_eq!(backend_of(false, 0), Backend::Cpu);
+        assert_eq!(backend_of(false, 2), Backend::Cpu);
+        // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): whisper.cpp runs on the CPU.
+        assert_eq!(backend_of(true, 0), Backend::Cpu);
+        assert_eq!(backend_of(true, 1), Backend::Vulkan);
+    }
+
+    #[test]
+    fn software_rasterisers_are_not_gpus() {
+        assert!(is_software_device("llvmpipe (LLVM 21.1.8, 256 bits)"));
+        assert!(is_software_device("Lavapipe"));
+        assert!(is_software_device("SwiftShader Device (Subzero)"));
+        assert!(!is_software_device("Intel(R) HD Graphics P630 (KBL GT2)"));
+        assert!(!is_software_device("Quadro M2200 (NVK GM206)"));
+        assert!(!is_software_device("AMD Radeon RX 7800 XT (RADV NAVI32)"));
+    }
+
+    #[test]
+    fn this_build_reports_its_backend() {
+        if cfg!(feature = "vulkan") {
+            assert_eq!(this_build(), Variant::Vulkan);
+        } else {
+            assert_ne!(this_build(), Variant::Vulkan);
+            assert_eq!(backend(), Backend::Cpu);
+        }
     }
 
     fn choose0(host: &Fake) -> Variant {
