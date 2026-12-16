@@ -94,6 +94,20 @@ impl WhisperTranscriber {
         })
     }
 
+    /// Where requests with Whisper model `model` look for the VAD model.
+    pub fn vad_model_path(&self, model: &Path) -> PathBuf {
+        let _ = model;
+        todo!()
+    }
+
+    /// The state of the VAD model for Whisper model `model`, for the service to report: with
+    /// [`vad::VadFile::Missing`] requests decide no speech with the energy gate alone, with
+    /// [`vad::VadFile::Damaged`] they fail until the file is installed again.
+    pub fn vad_status(&self, model: &Path) -> vad::VadFile {
+        let _ = model;
+        todo!()
+    }
+
     /// How many times a VAD model was loaded: stays the same while it is warm.
     pub fn vad_loads(&self) -> u64 {
         self.shared.vad_loads.load(Ordering::Relaxed)
@@ -500,6 +514,41 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(w.vad_loads(), 0);
+    }
+
+    #[test]
+    fn a_damaged_vad_model_is_reported_until_it_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("vad-unit-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("ggml-none.bin");
+        let vad_path = vad::model_path(&model);
+        let w = WhisperTranscriber::new().unwrap();
+        assert_eq!(w.vad_model_path(&model), vad_path);
+        assert_eq!(w.vad_status(&model), vad::VadFile::Missing);
+        // A truncated download: every request says so, naming the file and what to do...
+        std::fs::write(&vad_path, [0u8; 100]).unwrap();
+        assert!(matches!(w.vad_status(&model), vad::VadFile::Damaged(_)));
+        for _ in 0..2 {
+            let err = w.transcribe(request(&model, speechlike())).unwrap_err();
+            let TranscribeError::Load { model: m, message } = &err else {
+                panic!("{err:?}")
+            };
+            assert_eq!(m, &vad_path);
+            assert!(message.contains("install"), "{message}");
+        }
+        // ... and once it is gone (or replaced), the next request no longer fails on it.
+        std::fs::remove_file(&vad_path).unwrap();
+        let err = w.transcribe(request(&model, speechlike())).unwrap_err();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model: m, .. } if *m == model),
+            "{err:?}"
+        );
+        let explicit = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+        assert_eq!(
+            explicit.vad_model_path(&model),
+            Path::new("/nonexistent/vad.bin")
+        );
     }
 
     #[test]

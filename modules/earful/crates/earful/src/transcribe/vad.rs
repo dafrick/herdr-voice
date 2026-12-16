@@ -67,9 +67,52 @@ pub fn speech_span(probs: &[f32], n_samples: usize) -> Option<Range<usize>> {
     (from < to).then_some(from..to)
 }
 
-/// Samples the detector reads at a time (about 30 s, whole frames). Cancelling is checked between chunks, and the
-/// model's state starts afresh with each, which costs a frame or two of accuracy at the boundary.
-const CHUNK: usize = VAD_FRAME * 937;
+/// Frames the detector reads at a time (about 30 s). Cancelling is checked between chunks.
+const CHUNK_FRAMES: usize = 937;
+/// Frames each chunk after the first rereads from the one before (512 ms). whisper.cpp restarts the model's state
+/// with each chunk; their probabilities are dropped, so the state is warm again at the frames that are kept, and a
+/// word across the boundary is not split.
+const OVERLAP_FRAMES: usize = 16;
+
+/// How to read `n_samples` samples in chunks of `chunk_frames` frames that overlap by `overlap_frames`: each
+/// chunk's sample range and how many of its first probabilities to drop. The kept probabilities are each frame's,
+/// once and in order.
+fn chunk_plan(
+    n_samples: usize,
+    chunk_frames: usize,
+    overlap_frames: usize,
+) -> Vec<(Range<usize>, usize)> {
+    let _ = (n_samples, chunk_frames, overlap_frames);
+    todo!("chunk_plan")
+}
+
+/// The state of a VAD model file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VadFile {
+    /// Present with the expected size (its SHA-256 is checked when it is installed).
+    Ready,
+    /// Not there: requests fall back to the energy gate alone.
+    Missing,
+    /// Present but not the expected file (truncated, or another file); it must be installed again.
+    Damaged(String),
+}
+
+/// Where the VAD model belongs for the Whisper model at `whisper_model`: next to it.
+pub fn model_path(whisper_model: &Path) -> PathBuf {
+    whisper_model.with_file_name(VAD_MODEL_FILE)
+}
+
+/// `path` as whisper-rs needs it: UTF-8 without NUL.
+fn path_str(path: &Path) -> Result<&str, String> {
+    let _ = path;
+    todo!("path_str")
+}
+
+/// Checks the VAD model file at `path` without loading it.
+pub fn check_file(path: &Path) -> VadFile {
+    let _ = path;
+    todo!("check_file")
+}
 
 /// A loaded Silero VAD model.
 pub struct Detector {
@@ -111,14 +154,14 @@ impl Detector {
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<Range<usize>>, VadError> {
         let mut probs = Vec::with_capacity(audio.len().div_ceil(VAD_FRAME));
-        for chunk in audio.chunks(CHUNK) {
+        for (range, skip) in chunk_plan(audio.len(), CHUNK_FRAMES, OVERLAP_FRAMES) {
             if cancelled() {
                 return Err(VadError::Cancelled);
             }
             self.ctx
-                .detect_speech(chunk)
+                .detect_speech(&audio[range])
                 .map_err(|e| VadError::Failed(e.to_string()))?;
-            probs.extend_from_slice(self.ctx.probabilities());
+            probs.extend_from_slice(self.ctx.probabilities().get(skip..).unwrap_or_default());
         }
         Ok(speech_span(&probs, audio.len()))
     }
@@ -218,5 +261,116 @@ mod tests {
             speech_span(&p, 9 * VAD_FRAME + 100),
             Some(0..9 * VAD_FRAME + 100)
         );
+    }
+
+    #[test]
+    fn chunks_overlap_and_keep_each_frame_once() {
+        for n in [
+            0,
+            1,
+            VAD_FRAME,
+            VAD_FRAME * 10,
+            VAD_FRAME * 10 + 7,
+            VAD_FRAME * 11,
+            VAD_FRAME * 25 + 300,
+            VAD_FRAME * 100,
+        ] {
+            let plan = chunk_plan(n, 10, 3);
+            let mut next = 0; // the next frame to keep
+            for (i, (range, skip)) in plan.iter().enumerate() {
+                assert_eq!(range.start % VAD_FRAME, 0, "{n}: whole frames");
+                assert!(range.len() <= 10 * VAD_FRAME, "{n}: chunk too long");
+                assert!(!range.is_empty(), "{n}: empty chunk");
+                // The first chunk keeps everything; later ones reread 3 frames, or what there is.
+                assert_eq!(*skip, if i == 0 { 0 } else { 3 }, "{n}: skip");
+                assert_eq!(
+                    range.start / VAD_FRAME + skip,
+                    next,
+                    "{n}: kept frames follow on"
+                );
+                next = range.end.div_ceil(VAD_FRAME);
+            }
+            assert_eq!(next, n.div_ceil(VAD_FRAME), "{n}: every frame kept");
+            assert_eq!(plan.last().map_or(0, |(r, _)| r.end), n, "{n}: to the end");
+        }
+        // Real sizes: a 5-minute recording reads 11 chunks.
+        assert_eq!(
+            chunk_plan(16_000 * 300, CHUNK_FRAMES, OVERLAP_FRAMES).len(),
+            11
+        );
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("vad-unit-{name}-{}.bin", std::process::id()))
+    }
+
+    #[test]
+    fn missing_damaged_and_ready_files() {
+        let path = temp("check");
+        assert_eq!(check_file(&path), VadFile::Missing);
+        std::fs::write(&path, [0u8; 1000]).unwrap();
+        let VadFile::Damaged(why) = check_file(&path) else {
+            panic!("a truncated file is damaged")
+        };
+        assert!(
+            why.contains("1000 bytes") && why.contains("885098"),
+            "{why}"
+        );
+        // Right size but not a model: the size check passes, loading it fails and says what to do.
+        std::fs::write(&path, vec![0u8; VAD_MODEL_SIZE as usize]).unwrap();
+        assert_eq!(check_file(&path), VadFile::Ready);
+        let err = Detector::load(&path).err().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.contains("install"), "{err}");
+        assert_eq!(
+            model_path(Path::new("/m/ggml-base.bin")),
+            Path::new("/m").join(VAD_MODEL_FILE)
+        );
+    }
+
+    #[test]
+    fn damaged_files_and_bad_paths_say_what_is_wrong() {
+        let path = temp("short");
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        let err = Detector::load(&path).err().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.contains("10 bytes") && err.contains("install"), "{err}");
+        let err = Detector::load(Path::new("/nonexistent/vad.bin"))
+            .err()
+            .unwrap();
+        assert!(err.contains("does not exist"), "{err}");
+    }
+
+    #[test]
+    fn path_problems_are_named() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            path_str(Path::new(OsStr::from_bytes(b"/m/a\0b"))),
+            Err("the path contains a NUL byte".into())
+        );
+        assert_eq!(
+            path_str(Path::new(OsStr::from_bytes(b"/m/\xff"))),
+            Err("the path is not valid UTF-8".into())
+        );
+        assert_eq!(path_str(Path::new("/m/v.bin")), Ok("/m/v.bin"));
+    }
+
+    #[test]
+    fn the_constants_match_the_model_test_list() {
+        // One source of truth until the model catalogue lists the VAD model: models.json, which `just model-test`
+        // fetches, must name the same file, URL, SHA-256 and size.
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tests/models/models.json")).unwrap();
+        let entry = list["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == VAD_MODEL_FILE)
+            .expect("the VAD model is in models.json");
+        assert_eq!(entry["url"], VAD_MODEL_URL);
+        assert_eq!(entry["sha256"], VAD_MODEL_SHA256);
+        assert_eq!(entry["size"], VAD_MODEL_SIZE);
+        assert!(VAD_MODEL_URL.ends_with(VAD_MODEL_FILE));
     }
 }

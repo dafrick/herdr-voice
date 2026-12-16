@@ -18,8 +18,8 @@ use earful::transcribe::{
     silence, vad,
 };
 
-const TINY_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
-const TINY_SHA256: &str = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
+/// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.
+const MODELS_JSON: &str = include_str!("models.json");
 /// A word the fixture's transcript must contain: it is LibriVox's preamble, "This is a LibriVox recording. All
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
 const FIXTURE_WORD: &str = "recording";
@@ -41,20 +41,10 @@ fn models() -> Option<(PathBuf, PathBuf)> {
     Some(
         MODELS
             .get_or_init(|| {
-                let tiny = std::env::var_os("EARFUL_TINY_MODEL").map_or_else(
-                    || fetch("ggml-tiny.bin", TINY_URL, TINY_SHA256),
-                    PathBuf::from,
-                );
-                let vad = std::env::var_os("EARFUL_VAD_MODEL").map_or_else(
-                    || {
-                        fetch(
-                            vad::VAD_MODEL_FILE,
-                            vad::VAD_MODEL_URL,
-                            vad::VAD_MODEL_SHA256,
-                        )
-                    },
-                    PathBuf::from,
-                );
+                let tiny = std::env::var_os("EARFUL_TINY_MODEL")
+                    .map_or_else(|| fetch("ggml-tiny.bin"), PathBuf::from);
+                let vad = std::env::var_os("EARFUL_VAD_MODEL")
+                    .map_or_else(|| fetch(vad::VAD_MODEL_FILE), PathBuf::from);
                 (tiny, vad)
             })
             .clone(),
@@ -67,7 +57,23 @@ fn transcriber() -> Option<(WhisperTranscriber, PathBuf)> {
     Some((WhisperTranscriber::with_vad_model(vad).unwrap(), tiny))
 }
 
-fn fetch(file: &str, url: &str, sha256: &str) -> PathBuf {
+/// The URL and SHA-256 of `file` in `models.json`.
+fn listed(file: &str) -> (String, String) {
+    let list: serde_json::Value = serde_json::from_str(MODELS_JSON).unwrap();
+    let entry = list["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == file)
+        .unwrap_or_else(|| panic!("{file} is not in models.json"));
+    (
+        entry["url"].as_str().unwrap().to_owned(),
+        entry["sha256"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn fetch(file: &str) -> PathBuf {
+    let (url, sha256) = listed(file);
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
@@ -84,13 +90,13 @@ fn fetch(file: &str, url: &str, sha256: &str) -> PathBuf {
         .arg("-fsSL")
         .arg("-o")
         .arg(&partial)
-        .arg(url)
+        .arg(&url)
         .status()
         .unwrap();
     assert!(ok.success(), "download failed");
     let out = Command::new("sha256sum").arg(&partial).output().unwrap();
     let sum = String::from_utf8_lossy(&out.stdout);
-    if !sum.starts_with(sha256) {
+    if !sum.starts_with(&sha256) {
         let _ = std::fs::remove_file(&partial);
         panic!("checksum mismatch: {sum}");
     }
@@ -307,6 +313,84 @@ fn noise_around_speech_is_trimmed_away() {
     eprintln!("trimmed: {text}");
     assert!(text.contains(FIXTURE_WORD), "{text}");
     assert!(!text.contains("thank"), "{text}");
+}
+
+/// Where the VAD's second chunk starts: 937 frames of 512 samples (about 30 s, `vad::CHUNK_FRAMES`).
+const CHUNK_BOUNDARY: usize = 937 * 512;
+
+#[test]
+fn speech_across_a_vad_chunk_boundary_is_whole() {
+    let Some((tiny, vad_model)) = models() else {
+        return;
+    };
+    let speech = fixture("speech.wav");
+    let mut detector = vad::Detector::load(&vad_model).unwrap();
+    let alone = detector.speech_span(&speech, || false).unwrap().unwrap();
+    // The fixture placed so the boundary falls 1 s into its first sentence, in a 40 s recording of quiet hiss.
+    let offset = CHUNK_BOUNDARY - (alone.start + vad::PAD_BEFORE) - 16_000;
+    let mut audio = hiss(0.001, 16_000 * 40);
+    for (x, s) in audio[offset..].iter_mut().zip(&speech) {
+        *x += s;
+    }
+    let span = detector.speech_span(&audio, || false).unwrap().unwrap();
+    eprintln!("alone {alone:?}, at {offset}: {span:?}");
+    // The same span as on its own, give or take two frames.
+    let near = |a: usize, b: usize| a.abs_diff(b) <= 2 * vad::VAD_FRAME;
+    assert!(near(span.start, offset + alone.start), "{span:?}");
+    assert!(
+        span.end >= offset + speech.len() - 2 * vad::VAD_FRAME,
+        "{span:?}"
+    );
+    // A word of ten frames (320 ms, from the fixture's first) split five and five by the boundary: without the
+    // overlap each half is too short to count, and the word is lost.
+    let word_at = alone.start + vad::PAD_BEFORE;
+    let word = &speech[word_at..word_at + 10 * vad::VAD_FRAME];
+    assert!(
+        detector.speech_span(word, || false).unwrap().is_some(),
+        "the word alone is speech"
+    );
+    let mut audio = hiss(0.001, 16_000 * 40);
+    let at = CHUNK_BOUNDARY - 5 * vad::VAD_FRAME;
+    for (x, s) in audio[at..].iter_mut().zip(word) {
+        *x += s;
+    }
+    let span = detector.speech_span(&audio, || false).unwrap();
+    assert!(
+        span.is_some_and(|s| s.contains(&CHUNK_BOUNDARY)),
+        "{span:?}"
+    );
+    // And Whisper, given the long recording, hears the sentence.
+    let w = WhisperTranscriber::with_vad_model(vad_model).unwrap();
+    let mut audio = hiss(0.001, 16_000 * 40);
+    for (x, s) in audio[offset..].iter_mut().zip(&speech) {
+        *x += s;
+    }
+    let text = words(&w.transcribe(request(&tiny, audio)).unwrap());
+    assert!(text.contains(FIXTURE_WORD), "{text}");
+}
+
+#[test]
+fn cancel_stops_voice_detection() {
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
+    let w = std::sync::Arc::new(w);
+    // Five minutes of noise bursts: they pass the gate, and the VAD reads them in eleven chunks.
+    let r = request(&model, noise_bursts(16_000 * 300));
+    let token = r.cancel.clone();
+    let started = Instant::now();
+    let worker = std::thread::spawn({
+        let w = std::sync::Arc::clone(&w);
+        move || w.transcribe(r)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    token.cancel();
+    assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
+    let took = started.elapsed();
+    eprintln!("voice detection cancelled after {took:?}");
+    assert!(took < Duration::from_secs(2), "cancel took {took:?}");
+    assert_eq!(w.vad_loads(), 1);
+    assert_eq!(w.loads(), 0, "Whisper was never needed");
 }
 
 #[test]
