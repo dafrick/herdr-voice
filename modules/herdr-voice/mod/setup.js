@@ -68,7 +68,8 @@ export class SetupFlow {
             client.on(EVENT["event.state"], (state) => this.onState(state, cx));
             client.on(EVENT["event.level"], (level) => this.onLevel(level, cx));
             client.on(EVENT["event.result"], (result) => {
-              if (result?.id === this.practice.id) this.practice.transcript = result.text;
+              // The result can come before or after the state that ends the dictation.
+              if (result?.id && (result.id === this.practice.id || result.id === this.practice.lastId)) this.practice.transcript = result.text;
               cx.notify();
             });
             client.on(EVENT["event.models"], (progress) => this.onModels(progress, cx));
@@ -238,7 +239,7 @@ export class SetupFlow {
       return;
     }
     if (p.id) return;
-    Object.assign(p, { phase: "running", transcript: null, flat: false, state: "starting", watch: new FlatWatch() });
+    Object.assign(p, { phase: "running", transcript: null, flat: false, state: "starting", watch: new FlatWatch(), lastId: null });
     try {
       const { id } = await this.client.call("dictation.start", { sink: "return" });
       p.id = id;
@@ -259,9 +260,20 @@ export class SetupFlow {
       if (s) p.state = s.state;
       else if (state?.last_outcome?.id === p.id) {
         const code = state.last_outcome.code;
+        p.lastId = p.id;
         p.id = null;
         p.state = null;
-        if (code === OUTCOME.returned) p.phase = "heard";
+        if (code === OUTCOME.returned) {
+          p.phase = "heard";
+          // Should the result event be lost, the kept result has the same text.
+          if (p.transcript === null) {
+            cx.spawn(async (cx) => {
+              const last = await this.client?.call("result.last", {}).catch(() => null);
+              if (p.transcript === null && last?.id === p.lastId) p.transcript = last.text;
+              cx.notify();
+            });
+          }
+        }
         else {
           p.phase = "idle";
           this.error =
