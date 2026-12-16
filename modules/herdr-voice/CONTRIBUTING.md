@@ -8,11 +8,11 @@ what only the mod needs.
 
 | Path | What it holds |
 |---|---|
-| `mod/` | The mod as released: `main.js` (the inline mic), `popup.js` (last result and settings), `mod.json` (`"place": "none"`, palette entries, `version`), `keys.json` (the suggested key), `icons/`. `earful.lock.json` arrives with setup (task 7.6). |
-| `mod/lib/` | Plain-JavaScript parts that import nothing from herdr, so Node tests them: `control.js` (what the mic shows, from Earful's state and outcomes), `known.js` (every protocol value the mod names, looked up in the generated tables, so a renamed value fails on load), `earful.js` (finding the binary, connecting), `rpc.js` (the JSON-RPC client) and `protocol.js` (generated, below). |
+| `mod/` | The mod as released: `main.js` (the inline mic), `popup.js` (last result and settings), `setup.js` (first-run setup in the popup), `mod.json` (`"place": "none"`, palette entries, `version`), `keys.json` (the suggested key), `icons/`. `earful.lock.json` arrives with setup (task 7.6). |
+| `mod/lib/` | Plain-JavaScript parts that import nothing from herdr, so Node tests them: `control.js` (what the mic shows, from Earful's state and outcomes), `known.js` (every protocol value the mod names, looked up in the generated tables, so a renamed value fails on load), `earful.js` (finding the binary, connecting), `rpc.js` (the JSON-RPC client), `install.js` (the Earful install from the lock file), `placement.js` (the mic in a layout), `leader.js` (one copy acts on commands), `keys.js` (the toggle key), `practice.js` (the practice dictation) and `protocol.js` (generated, below). |
 | `scripts/` | `protocol.ts` (generates `mod/lib/protocol.js` from Earful's schema) with its test. |
 | `tests/unit/` | Node tests of `mod/lib/`. |
-| `tests/journeys/` | User journeys as Playwright tests (ADR 0018): J1.1 `dictate.journey.ts`, J1.3 `paste.journey.ts`, the shared setup in `helpers.ts` and `fake-agent.mjs`, a stand-in agent with an input line. How to write and run journeys is in the [root CONTRIBUTING.md](../../CONTRIBUTING.md#user-journeys). |
+| `tests/journeys/` | User journeys as Playwright tests (ADR 0018): J1.1 `dictate.journey.ts`, J1.2 `setup.journey.ts`, J1.3 `paste.journey.ts`, J1.4 `problems.journey.ts`, J1.5 `limits.journey.ts`, the shared setup in `helpers.ts` and `fake-agent.mjs`, a stand-in agent with an input line. How to write and run journeys is in the [root CONTRIBUTING.md](../../CONTRIBUTING.md#user-journeys). |
 | `docs/journeys/` | Storyboards and GIFs generated from the journeys by `just journey-run`; do not edit. |
 
 ## How the mod talks to Earful
@@ -32,6 +32,14 @@ what only the mod needs.
 - **No idle cost.** The mic connects on the first press and keeps the connection while Earful runs; when the
   service exits the mic shows idle and connects again on the next press. It runs no program and no timer while
   idle; timers only end timed forms (the check mark, notes).
+
+## Setup and placement
+
+Setup (design 21) is the popup's first view until it has ended. The palette opens it with `mod.open`, which needs
+no copy of the mod in the layout. It installs Earful from `mod/earful.lock.json` (there is none until the first
+Earful release, task 8.1; setup then asks for an `earful` on PATH), picks a model, binds the key, places the mic
+(or a hidden copy for "Skip, use the key") and runs a practice dictation. Every placed copy gets each command;
+`lib/leader.js` lets one act.
 
 ## Journeys
 

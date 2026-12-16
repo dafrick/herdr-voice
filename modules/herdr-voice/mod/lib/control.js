@@ -238,8 +238,9 @@ export class Control {
       return { size: "small", kind: "transcribing", text: "Transcribing", cancel: Boolean(ctx.hovered), width: this.smallWidth("Transcribing", Boolean(ctx.hovered)) };
     }
     if (form) return this.formView(form);
-    if (this.setup || this.needsModel) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
+    if (this.setup) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     if (this.noMic) return { size: "minimal", kind: "nomic", width: SIZE.minimal };
+    if (this.needsModel) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false, width: SIZE.minimal };
   }
 

@@ -116,7 +116,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
         await expect(herdr).toShowInMod(mod, "mic");
       });
-      await openSetup(herdr, journey, "choose-setup-practice", "not practised");
+      await openSetup(herdr, journey, "choose-setup-practice", "not practised", "open-palette-placed");
       await journey.check("practice-offered", "Setup asks you to try it", async () => {
         await expect(herdr).toShowInMod(popup, "step:practice");
       });

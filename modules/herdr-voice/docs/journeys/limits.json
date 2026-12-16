@@ -1,0 +1,402 @@
+{
+  "journey": "limits",
+  "title": "J1.5 Time limit, key in another pane, settings",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "note",
+      "title": "An agent runs; the mic sits at the bottom right",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane",
+        "settings-locked-while-recording",
+        "time-limit"
+      ]
+    },
+    {
+      "id": "idle",
+      "kind": "check",
+      "title": "The mic is idle and the agent's input is empty",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "the terminal shows \"bracketed paste\"",
+        "herdr-app reports no error"
+      ],
+      "column": 1,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane",
+        "settings-locked-while-recording",
+        "time-limit"
+      ]
+    },
+    {
+      "id": "second-pane",
+      "kind": "note",
+      "title": "A second agent, “api”, runs beside it",
+      "checks": [],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "press-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space and keep talking",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "press-key-limit",
+      "kind": "you",
+      "title": "You press Ctrl+Space and keep talking",
+      "checks": [
+        "herdr-voice shows \"countdown\""
+      ],
+      "column": 2,
+      "row": 2,
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "id": "press-key-first",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the first agent's pane",
+      "checks": [],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "open-settings",
+      "kind": "you",
+      "title": "You right-click the mic",
+      "checks": [],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "countdown",
+      "kind": "check",
+      "title": "In the last 30 seconds the mic counts down in the warning colour",
+      "checks": [
+        "herdr-voice shows \"countdown\""
+      ],
+      "column": 3,
+      "row": 2,
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "id": "recording-first",
+      "kind": "check",
+      "title": "The mic records for the first agent",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "locked",
+      "kind": "outcome",
+      "title": "The popup's Save is disabled: settings apply once the dictation ends",
+      "checks": [
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"Save disabled\""
+      ],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "limit",
+      "kind": "service",
+      "title": "The limit is reached",
+      "checks": [
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 4,
+      "row": 2,
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "id": "focus-api",
+      "kind": "you",
+      "title": "You click into “api” and press Ctrl+Space",
+      "checks": [],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "finish-from-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space to finish",
+      "checks": [],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "limit-inserted",
+      "kind": "outcome",
+      "title": "Earful finished at the limit: the text is in the agent's input",
+      "checks": [
+        "the terminal shows \"> Stopped at the limit\"",
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 5,
+      "row": 2,
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "id": "busy",
+      "kind": "outcome",
+      "title": "The mic says “Busy · in agent” with ×, and keeps recording for the first agent",
+      "checks": [
+        "herdr-voice shows \"Busy · in agent\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "unlocked",
+      "kind": "outcome",
+      "title": "With the dictation done, Save works again",
+      "checks": [
+        "herdr-voice/popup shows \"Save\""
+      ],
+      "column": 6,
+      "row": 1,
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "back-to-first",
+      "kind": "you",
+      "title": "You go back to the first agent and press Ctrl+Space",
+      "checks": [],
+      "column": 7,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "first-inserted",
+      "kind": "outcome",
+      "title": "The text is in the first agent's input, not in api's",
+      "checks": [
+        "the terminal shows \"> Only for the first pane\"",
+        "the terminal does not show \"Only for the first pane\"",
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 8,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "idle",
+      "paths": [
+        "key-in-another-pane",
+        "settings-locked-while-recording",
+        "time-limit"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "second-pane",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-limit",
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "from": "second-pane",
+      "to": "press-key-first",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "press-key-first",
+      "to": "recording-first",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "recording-first",
+      "to": "focus-api",
+      "paths": [
+        "key-in-another-pane"
+      ],
+      "branch": "other pane"
+    },
+    {
+      "from": "focus-api",
+      "to": "busy",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "busy",
+      "to": "back-to-first",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "back-to-first",
+      "to": "first-inserted",
+      "paths": [
+        "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "press-key",
+      "to": "open-settings",
+      "paths": [
+        "settings-locked-while-recording"
+      ],
+      "branch": "settings"
+    },
+    {
+      "from": "open-settings",
+      "to": "locked",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "locked",
+      "to": "finish-from-key",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "finish-from-key",
+      "to": "unlocked",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "press-key-limit",
+      "to": "countdown",
+      "paths": [
+        "time-limit"
+      ]
+    },
+    {
+      "from": "countdown",
+      "to": "limit",
+      "paths": [
+        "time-limit"
+      ],
+      "branch": "limit"
+    },
+    {
+      "from": "limit",
+      "to": "limit-inserted",
+      "paths": [
+        "time-limit"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "name": "Key in another pane",
+      "slug": "key-in-another-pane",
+      "steps": [
+        "start",
+        "idle",
+        "second-pane",
+        "press-key-first",
+        "recording-first",
+        "focus-api",
+        "busy",
+        "back-to-first",
+        "first-inserted"
+      ]
+    },
+    {
+      "name": "Settings locked while recording",
+      "slug": "settings-locked-while-recording",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "open-settings",
+        "locked",
+        "finish-from-key",
+        "unlocked"
+      ]
+    },
+    {
+      "name": "Time limit",
+      "slug": "time-limit",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-limit",
+        "countdown",
+        "limit",
+        "limit-inserted"
+      ]
+    }
+  ]
+}

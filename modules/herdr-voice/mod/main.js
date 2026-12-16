@@ -128,7 +128,10 @@ class Mic {
         return this.openPopup();
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
-        if (this.journey) this.control.expire();
+        if (this.journey) {
+          this.control.expire();
+          this.heldCountdown = null;
+        }
         return;
       default:
         // Unknown commands are ignored: the journey runner probes with `journey-ready`.
@@ -447,6 +450,12 @@ class Mic {
   render(cx) {
     const t = theme();
     const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered });
+    // In journeys the countdown holds still until released, as timed forms do: it changes every second, and a
+    // screenshot needs a still window.
+    if (this.journey) {
+      if (view.countdown == null) this.heldCountdown = null;
+      else view.countdown = this.heldCountdown ??= view.countdown;
+    }
     this.record(view);
     if (!this.onScreen()) return div();
     const iconButton = (id, icon, label, onClick, color) =>

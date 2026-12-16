@@ -141,18 +141,21 @@ export class Earful {
    * `just earful-pack` lays out a real one) and the model files of `release.models`. Never a real release: the
    * lock it returns points only at this server.
    */
-  async serveRelease({ badChecksum = false }: { badChecksum?: boolean } = {}): Promise<Release> {
+  async serveRelease({ badChecksum = false, tarball: withTarball = true }: { badChecksum?: boolean; tarball?: boolean } = {}): Promise<Release> {
     const bin = join(earfulBinDir(), "earful");
     const v = JSON.parse(spawnSync(bin, ["version", "--json"], { encoding: "utf8" }).stdout) as { version: string; protocol: string };
-    const stage = join(this.dir, "release");
-    const top = `earful-${v.version}-linux-x86_64`;
-    mkdirSync(join(stage, top), { recursive: true });
-    copyFileSync(bin, join(stage, top, "earful"));
-    chmodSync(join(stage, top, "earful"), 0o755);
-    const tarball = join(this.dir, "earful.tar.gz");
-    const tar = spawnSync("tar", ["-czf", tarball, "-C", stage, top], { encoding: "utf8" });
-    if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);
-    const files = new Map<string, Buffer>([["/earful.tar.gz", readFileSync(tarball)]]);
+    const files = new Map<string, Buffer>();
+    if (withTarball) {
+      const stage = join(this.dir, "release");
+      const top = `earful-${v.version}-linux-x86_64`;
+      mkdirSync(join(stage, top), { recursive: true });
+      copyFileSync(bin, join(stage, top, "earful"));
+      chmodSync(join(stage, top, "earful"), 0o755);
+      const tarball = join(this.dir, "earful.tar.gz");
+      const tar = spawnSync("tar", ["-czf", tarball, "-C", stage, top], { encoding: "utf8" });
+      if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);
+      files.set("/earful.tar.gz", readFileSync(tarball));
+    }
     const sizes: [string, number, boolean][] = [["base", 300_000, false], ["tiny", 120_000, false], ["silero", 40_000, true]];
     for (const [id, size] of sizes) files.set(`/models/${id}.bin`, modelBody(id, size));
     const server = createServer((req, res) => {
@@ -167,7 +170,7 @@ export class Earful {
     this.server = server;
     const address = server.address();
     const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
-    const sum = badChecksum ? "0".repeat(64) : sha256(files.get("/earful.tar.gz")!);
+    const sum = badChecksum || !withTarball ? "0".repeat(64) : sha256(files.get("/earful.tar.gz")!);
     const asset = { url: `${base}/earful.tar.gz`, sha256: sum };
     return {
       base,
@@ -188,9 +191,17 @@ export class Earful {
     writeFileSync(join(dir, `ggml-${model.id}.bin`), modelBody(model.id, model.size_bytes));
   }
 
-  /** Starts `earful serve --test-script` with `script` and waits until it listens. */
+  /**
+   * Starts `earful serve --test-script` with `script` and waits until it listens. A script without `models` gets
+   * the fixture's catalogue with `base` and the voice activity model installed: a machine where setup is done.
+   */
   async start(script: Script): Promise<void> {
     if (this.child) throw new Error("Earful is already running in this sandbox");
+    if (!script.models) {
+      const release = await this.serveRelease({ tarball: false });
+      script = { ...script, models: release.models };
+      for (const m of release.models.filter((m) => m.id === "base" || m.vad)) this.installModel(m);
+    }
     const file = this.script(script);
     const env = this.env();
     const bin = join(earfulBinDir(), "earful");

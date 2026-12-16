@@ -175,7 +175,8 @@ SHALL work without it.
 
 #### Scenario: Skipped
 - **WHEN** the person chooses "Skip, use the key"
-- **THEN** no layout changes and the toggle key still starts dictation
+- **THEN** no mic appears (a hidden copy that draws nothing is placed, so the key has a copy to answer it) and the
+  toggle key still starts dictation
 
 ### Requirement: Keyboard toggle
 The system SHALL provide a toggle command bound by default to Ctrl+Space, which the person can change in the popup

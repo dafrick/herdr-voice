@@ -51,8 +51,10 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
  * without bracketed paste. Returns the terminal's address.
  */
-export async function openAgent(herdr: Herdr, { paste = true } = {}): Promise<string> {
-  const opened = (await herdr.do("space.new", { name: "demo", argv: ["node", agent, ...(paste ? [] : ["--no-paste"])] })) as { terminal: string };
+export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "" } = {}): Promise<string> {
+  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : [])];
+  // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
+  const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
   await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), 10_000, "the agent's input line");
   return terminal;
@@ -80,10 +82,11 @@ export function writeLock(herdr: Herdr, lock: unknown): void {
 
 /**
  * Opens setup from the palette, as a person does before the mic is placed: two steps, typing (the palette shows)
- * and choosing. `choose` is the id of the second step, whose screenshot is the setup dialog.
+ * and choosing. `choose` is the id of the second step, whose screenshot is the setup dialog; `palette` the first's,
+ * which differs when the mic is on screen.
  */
-export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string): Promise<void> {
-  await journey.you("open-palette", "You open the palette and type “Dictation”", branch ? { branch } : {}, async () => {
+export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string, palette = "open-palette"): Promise<void> {
+  await journey.you(palette, "You open the palette and type “Dictation”", branch ? { branch } : {}, async () => {
     await herdr.key("p", "Control_L", "Shift_L");
     await herdr.type("Dictation: set up");
   });

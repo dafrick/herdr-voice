@@ -604,6 +604,44 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   journeys have no model, and the model step is setup's (task 7.6). A start without a model gets `error_model`,
   shown as "No speech model installed" with "Set up".
 
+### 21. Setup and placement readings (tasks 7.6, 7.7)
+Where decisions 10, 11 and 15 leave room, setup reads them as follows:
+
+- **Where.** Setup is the popup's first view (`setup.js`): five steps in order, each a done line with a check mark
+  or, for the first step not done, its text and buttons: "Install the dictation service" (or "Update Earful"),
+  "Pick a speech model", "Choose the toggle key", "Add the mic", "Try it". The palette entry "Dictation: set up,
+  last result and settings" opens it with `mod.open`, which needs no copy of the mod in the layout, so setup can
+  start before the mic is placed; the mic opens it from its setup badge. After setup has ended (shared
+  `herdr-voice.setup-done`) the palette entry opens the last result and settings, whose "Mic" row has "Remove the
+  mic" or "Set up…". Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
+- **Install.** The lock file is read from the mod's folder; its URLs must be Earful's GitHub releases (journeys
+  also allow `http://127.0.0.1:<port>/`, and only with `HERDR_JOURNEY_SANDBOX=1`). `uname -m` picks the asset;
+  `curl -fsSL --proto =https` downloads it to `bin/.download-<version>.tar.gz`, `sha256sum` checks it ("The
+  download failed verification; nothing was installed"), `tar --strip-components=1` unpacks it into
+  `bin/.unpack-<version>/`, whose `earful version --json` must report the lock's version and a fitting protocol;
+  then it moves to `bin/<version>/` and `bin/current` is pointed at it with a rename. Temporary files go either
+  way. An update installs beside the old version and asks the old copy's service to stop once idle.
+- **Model.** The catalogue comes from `models.list`; the suggested model is `base`. "Download <id>" calls
+  `models.install`, which brings the voice activity model with it; `event.models` shows "Downloading <id> ·
+  N%". The step is done when `State.needs` no longer has `model`; until then the mic shows the setup badge.
+- **Key.** Done when a key runs `herdr-voice.toggle`. Else "Use Ctrl+Space" (when free), or, when Ctrl+Space is
+  taken, three free alternatives; the choice is added to the `global` section of keys.json with `writeTextFile`
+  (only if the file did not change meanwhile); nothing else in the file changes.
+- **Mic.** The mic floats over the layout's tab node (`content.tab`) at the bottom right (`herdr-voice-mic`). On
+  a personal layout "Add the mic" edits it with `layout.set`; on a built-in one (main, terminals, win98) setup
+  says why and "Make my copy with the mic" runs `layout.clone {name, as: "<name>-mic"}` (titled "Herdr + mic"),
+  then `layout.set` on the copy. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
+  notifies through herdr-app. "Remove the mic" takes it out and switches a `-mic` copy back to its original.
+- **Leader.** Every placed copy gets each command; a lease in shared `herdr-voice.leader` (`{id, until}`, 15 s,
+  renewed when the leader acts, released when it closes) decides which one acts; the others ignore `toggle`,
+  `cancel` and `popup`. While setup's practice runs, the popup holds shared `herdr-voice.practice` and takes the
+  toggle key itself; the mic ignores it.
+- **Practice.** A dictation with sink `return` on the popup's own connection; the step coaches each state
+  ("Starting… wait for the bars before you speak", "Speak now…", "Transcribing…"), shows "You said: “…”" and
+  "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it says "We can't hear you. Pick the
+  microphone you speak into:" and lists "System default" and `devices.list`; picking one sets `device` and starts
+  over. Live levels per device are not in protocol 1.0.0, so the list has none yet. Skip ends setup too.
+
 ## Risks / Trade-offs
 
 - [The attach path is meant for viewers] → Attach at the current size, never FOCUS or RESIZE, integration test per
