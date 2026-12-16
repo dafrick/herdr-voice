@@ -498,7 +498,7 @@ export interface Note {
 /**
  * Something worth knowing about a dictation that did not change its outcome.
  */
-export type NoteCode = "joined_lines" | "mic_lost" | "device_fallback";
+export type NoteCode = "joined_lines" | "mic_lost" | "device_fallback" | "unconfirmed";
 
 /**
  * How the last dictation ended. Holds no text.
@@ -680,11 +680,11 @@ export interface State {
  */
 export interface Target {
   /**
-   * The machine the terminal runs on, when it is not the local one.
+   * The machine the terminal runs on, when it is not the local one: its name in herdr-core (`box`).
    */
   machine?: string;
   /**
-   * The herdr terminal id (for example `t7`).
+   * The herdr terminal id (for example `t7`, `t1b`). Never a name: herdr reuses names, ids are fixed.
    */
   terminal: string;
 }

@@ -162,6 +162,68 @@ history, read the first paint for the latest `CSI ?2004h/l`, send the sanitised 
 Behind cargo feature `sink-herdr`, on in release builds. We ask upstream for `terminal.paste`; if it lands it
 replaces this path.
 
+As built (`crates/earful/src/sink/`):
+
+- **Interface.** `Sink::check(target)` at start returns `target_not_found`, `sink_unavailable` (no `hc` to run)
+  or invalid params (no target, or one that is not a terminal id and machine name); `Sink::deliver(text, opts)`
+  always returns a `Delivery`, never an error. Sinks block on other processes with timeouts of a few seconds,
+  so the session runs them on a blocking thread. `Sinks` lists this build's sinks for `hello` and answers
+  `sink_unavailable` for the rest.
+- **No `send` yet.** Protocol 1.0.0 has no "send" (decision 17), so `DeliverOptions` has no send flag:
+  `add-send-immediately` adds it with its protocol field. Until then no code path can press Enter, and a
+  fallback never could (it only copies).
+- **Targets are ids.** `terminal` must be a herdr terminal id (`t`, a digit 1-9, then herdr's id symbols
+  `0-9 b-z` without vowels and `l`; at most 16), never a name: herdr names are unique only among live terminals
+  and are reused, so a name could reach another program. `machine` is 1-32 of `a-z 0-9 . _ -` starting with a
+  letter or digit, and `machine/terminal` inside `terminal` is refused. `Target::is_valid` in earful-proto holds
+  the rule, the schema states it (decision 17).
+- **No core is started.** Every `hc` command starts a herdr-core when none runs, and a core started during a
+  delivery could resume or replace the target's program under the same id. So before running `hc` the sink
+  connects to the core's socket, found by herdr-core's rules: `HC_SOCKET`, else `socket` in
+  `$XDG_CONFIG_HOME/herdr-core/config.toml`, else `<session>.sock` (`HC_SESSION` or `default`) in
+  `$XDG_RUNTIME_DIR/herdr-core/`, in `/run/user/<uid>/herdr-core/`, or in the session's state folder. Nothing
+  listening is `target_not_found` at start and `target_gone` (so the clipboard) at delivery. A core that stops
+  between that check and `hc connect` would still be started again; the window is a few milliseconds.
+- **Text.** Sanitising turns each carriage return (alone or before a newline) and U+2028 and U+2029 into a
+  newline, and drops every other control character but newline and tab (C0, DEL, C1) and the bidirectional
+  controls U+202A-U+202E and U+2066-U+2069. The 64 KiB limit counts the sanitised UTF-8. Typed (no bracketed
+  paste) text also turns tabs into spaces, as a typed tab would complete in a shell. Text is never typed in
+  pieces: one DATA frame.
+- **Paste mode.** The last `CSI ? … 2004 h/l` (also inside combined modes such as `?1049;2004h`) in the first
+  paint, what follows within 50 ms, and, read again right before the write, whatever else has arrived by then.
+  A terminal that never set it counts as off. The first paint of herdr-core 0.1.23 resets modes (`?2004l`)
+  before restoring them, so only the last one counts. A window remains: a program that turns bracketed paste
+  off after that last read (a command that starts reading a line just then) gets the text typed with its line
+  breaks, which act as Enter there. It is the time a frame takes through herdr-core; only herdr-core's
+  `terminal.paste` (task 8.3) closes it.
+- **Reasons.** No `hc`, no core, a terminal not found, finished or on an unknown machine, and a stream that
+  closes before the write are `target_gone`; an attach refused for another reason, no first paint within 3 s,
+  and a write that fails or blocks over 5 s (`hc` is killed) are `insert_failed`. Every one falls back to the
+  clipboard (`fallback_copied`), or `kept` when that fails too. Once the text is written, a confirming
+  `terminal.get` that fails or finds the terminal gone gives `inserted` with note `unconfirmed`, not a
+  fallback: the text is most likely in the terminal, and copying would not take it back.
+- **Bounded.** Every call and read has a deadline; writes go through a thread and fail after 5 s. While a call
+  waits, at most 256 stream frames (1 MiB) are kept; the rest are dropped (only output after the write can
+  pile up there, and the sink does not read it).
+- **Remote terminals.** `{terminal: "t7", machine: "box"}` is herdr-core's address `box/t7`; the same steps run
+  through the local core, and the text crosses herdr's link to that machine, which the person set up (ADR 0013).
+- **`hc`.** `hc` from PATH with Earful's environment, so it reaches the core of the herdr session that started
+  Earful, plus `HERDR_TELEMETRY=0` and `DO_NOT_TRACK=1`.
+- **Clipboard.** `arboard` (Wayland data-control, else X11), kept for the service's life because a Linux
+  clipboard is served by the program that set it; then `wl-copy` (Wayland) or `xclip` / `xsel` (X11) if
+  installed, which serve from their own process; else `clipboard_unavailable`. What `arboard` set is gone when
+  the service exits (idle exit), unless a clipboard manager took it. Copied text is sanitised like inserted text.
+  For ADR 0013, `arboard` copies carry `x-kde-passwordManagerHint` (`secret`), the common Linux sign for
+  clipboard managers to keep a copy out of their history; the command-line tools offer no such hint, so text
+  they copy can land in a clipboard manager's history. The clipboard stays on the machine either way.
+- **Tests.** Unit tests use a fake clipboard and a fake terminal transport, and fake `hc` scripts for the
+  write timeout and hello. `tests/herdr_sink.rs` runs isolated real herdr-cores (own `HC_SESSION`, `HOME` and
+  XDG folders, cleared environment, under `/tmp` when the temp folder is too long for a socket path): a fake
+  agent with and without bracketed paste (exact bytes, no CR, no SIGWINCH, same size), exactly 64 KiB as one
+  paste and one byte more falling back, bash with and without bracketed paste (nothing runs), a killed
+  terminal, unknown targets and names, no core running (none is started), and a second core joined as machine
+  `box`. They need `hc` and a bash with readline; they skip without them, except in CI.
+
 ### 8. Configuration and last result
 Earful is the only writer of `config.toml`; clients use `config.set`, which validates and writes atomically and is
 refused while a dictation is active.
@@ -269,8 +331,12 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   JSON-RPC codes.
 - **Outcomes** are `{id, code, reason?, detail?, notes, at}`; `reason` is one of `target_gone`, `insert_failed`,
   `too_large`, `clipboard_unavailable`; `detail` is human-readable (the device for `error_mic`) and never
-  transcript text. Notes are `{code, reason?}`. `Delivery` (from `result.deliver`) is `{code, reason?, notes}`.
+  transcript text. Notes are `{code, reason?}`; besides the architecture's, note `unconfirmed` says a paste was written but herdr-core did not confirm it (decision 7). `Delivery` (from `result.deliver`) is `{code, reason?, notes}`.
   `Result` is called `DictationResult` in the schema: `{id, text, raw, sink, target?, outcome}`.
+- **Targets.** `Target.terminal` is a herdr terminal id (pattern `^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$`, at most
+  16) and `Target.machine` a machine name (`^[a-z0-9][a-z0-9._-]*$`, 1-32), both in the schema, so names and
+  `machine/terminal` in `terminal` are refused (decision 7). These, and note `unconfirmed`, were added to 1.0.0
+  before its first release, so the version stays 1.0.0.
 - **Unknown values.** Every enum the service sends (session state, outcome code, reason, note code, need, model
   progress state, sink, backend, error code) decodes a value it does not know as `Unknown` in Rust, and the
   TypeScript client passes such values through; code that switches on them needs a default branch. This is what

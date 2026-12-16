@@ -13,6 +13,8 @@ needs.
 | `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
 | `crates/earful/tests/config_models.rs` | Config and models: the server in process with models from `tests/fixture_http/`, a local HTTP server (no test needs the internet), and the `config` and `models` commands. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
+| `crates/earful/src/sink/` | Delivery sinks (ADR 0011, ADR 0012): the `Sink` trait, `return`, `clipboard.rs` (arboard, then the command-line tools), `text.rs` (sanitising, size limit, joined lines), and `herdr/` behind the `sink-herdr` feature (`wire.rs` framing, `conn.rs` the `hc connect` transport, `paste.rs` bracketed-paste detection). |
+| `crates/earful/tests/herdr_sink.rs` | The herdr-terminal sink against isolated real herdr-cores, including a joined machine. |
 | `clerical.toml` | The config `just cli-check` checks the `earful` CLI with. |
 | `crates/earful-client/` | Rust client for the protocol. |
 | `clients/ts/` | `@earful/client`, the TypeScript client: `src/generated/` comes from the schema, `src/client.ts` is written by hand. |
@@ -61,6 +63,13 @@ should add a session and read the config inside one `Hub::update_state`. The voi
 Tests that download use `models::download::Fetch::allow_loopback_http` and the fixture server. The field exists
 only with the `test-mode` feature, so `tests/config_models.rs` needs it (`required-features`; `just earful-test`
 runs it). Otherwise only `https://` URLs to Hugging Face's hosts are fetched.
+
+**Sinks.** `sink::Sinks::new` builds this build's sinks around one shared clipboard; `available()` is what
+`hello` reports. Sinks block (they run other programs with timeouts), so call them from a blocking thread. The
+`sink-herdr` feature (on by default, so release builds have it) adds the herdr-terminal sink;
+`cargo build --no-default-features` builds Earful without it. Its integration tests start their own herdr-cores
+with private `HC_SESSION`, `HOME` and XDG folders and a cleared environment, never your real one; they need `hc`
+(in the Linux dev shell) and a bash with readline, and skip without them except in CI.
 
 ## Building whisper.cpp
 
