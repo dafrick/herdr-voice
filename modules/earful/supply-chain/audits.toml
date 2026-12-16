@@ -1,7 +1,348 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.arboard]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "3.7.0"
+notes = "Linux paths reviewed in full: platform/linux/{mod,wayland,x11}.rs, lib.rs, common.rs. No unsafe on Linux; reads only WAYLAND_DISPLAY; connects to the X server through x11rb's RustConnection or to Wayland through wl-clipboard-rs; text is served from memory (any X client may read the selection, as X11 is designed); adds the x-kde-passwordManagerHint exclusion when asked; atom names are cached with Box::leak (small, bounded). The Windows and macOS backends (67 unsafe, mostly the image-data feature, off here) were only scanned; they are cfg-gated and never compiled on Linux."
+
+[[audits.audio-codec-algorithms]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.8.1"
+notes = "Full review (1.5k lines): A-law, mu-law and IMA ADPCM encode and decode. No unsafe, no build.rs; include_bytes! only under cfg(test); the optional no-panic proc macro sits behind the internal-no-panic feature, which is off."
+
+[[audits.audioadapter]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "5.0.0"
+notes = "Full review (1.9k lines). Adapter and AdapterMut are unsafe traits with *_unchecked accessors; every default method checks channel, frame and skip bounds first in overflow-safe form, and the iterators check bounds in new() and next(). No I/O, no build.rs."
+
+[[audits.audioadapter-buffers]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "5.2.0"
+notes = "Full review (4.6k lines, 129 unsafe, mostly unsafe trait impls using get_unchecked). Constructors check lengths with a saturating channels*frames; copy_within_slice runs only after overflow-safe range checks; the byte-slice views are limited to PlainBytes types, repr(transparent) [u8; N] newtypes (alignment 1, any bit pattern valid). No I/O, no build.rs."
+
+[[audits.audioadapter-sample]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "5.2.0"
+notes = "Full review (2.3k lines): repr(transparent) byte-array sample types and conversions, plus ReadSamples/WriteSamples extension traits over caller-supplied std::io readers and writers; it opens nothing itself. No unsafe, no build.rs."
+
+[[audits.bitflags]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "2.11.1 -> 2.13.2"
+notes = "The 1k-line diff only changes macro_rules code: #[bitflags(flag_name = ...)] renaming through token-tree macros that emit a private module of name constants, Flags::all_named() and iter_equal_names() (a safe iterator over FLAGS), and all() computed in a const. No new unsafe (external.rs 2, internal.rs 1, unchanged), no dependency changes, no build.rs, no I/O."
+
+[[audits.block-buffer]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.12.2"
+notes = "Full review of src (758 lines, 26 unsafe). No build.rs, no I/O. The buffer is MaybeUninit<Array<u8, BS>> with BS in 1..=255; eager buffers keep pos < BS in the last byte, lazy ones in a u8; ptr::copy_nonoverlapping writes are guarded by the invariant checks; ResetGuard restores the invariant if compress panics; digest_pad writes exactly size - pos bytes before assume_init; Clone by ptr::read is sound (no owned resources; the comment saying there is no Drop is stale, Drop only zeroizes); ReadBuffer keeps pos in 1..=BS; deserialize validates pos and zero padding."
+
+[[audits.clang-sys]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.9.1"
+notes = "Read build.rs, build/{common,dynamic,static,macros}.rs, src/link.rs and src/support.rs in full; src/lib.rs (2.9k lines of extern declarations and enums) skimmed, its only unsafe is mem::zeroed Default for C structs. With bindgen's runtime feature build.rs does nothing. At run time (inside bindgen, build-time only) it looks for libclang in LIBCLANG_PATH, llvm-config --prefix (LLVM_CONFIG_PATH), LD_LIBRARY_PATH, LIBRARY_PATH and fixed /usr/lib* globs, checks the ELF class from the header and dlopens it through libloading; support.rs runs clang and llvm-config (CLANG_PATH, PATH) to find include dirs. No network."
+
+[[audits.const-oid]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.10.3"
+notes = "Compiled through digest's oid feature (sha1 and sha2 defaults). Full review of the compiled src (lib, arcs, encoder, parser, buffer, checked, error, traits; about 1.2k lines). #![deny(unsafe_code)] with one allowed cast of &[u8] to the repr(transparent) ObjectIdentifierRef after from_bytes validates every arc (overflow-checked). No build.rs, no I/O. The string parser and base-128 encoder use checked arithmetic and a fixed 39-byte buffer (Error::Length when full). db/generated.rs (generated OID names, off db feature) was only scanned (no unsafe)."
+
+[[audits.cpufeatures]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.3.1 -> 0.3.2"
+notes = "Reviewed the diff (about 2.2k lines with tests). A new build.rs runs $RUSTC --print target-features for the host arch and writes a feature_cfg.rs macro into OUT_DIR (a process spawn, no network), so detection falls back to runtime for features this rustc does not know. x86 detection reads more CPUID leaves conditionally, masks known errata (SKL052 BMI, P4 CX16, non-AMD extended bits) and checks XCR0 only after the XSAVE/OSXSAVE bits; aarch64 adds AT_HWCAP2 via getauxval; the Apple sysctlbyname wrapper checks the NUL terminator and returned size; miri returns false. Unsafe remains CPUID, xgetbv, getauxval and sysctl FFI; a wrong answer means an illegal-instruction crash, not memory unsafety."
+
+[[audits.crossbeam-utils]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.8.23"
+notes = "Full review of src (about 4.2k lines) and build.rs, which only reads TARGET and CARGO_CFG_SANITIZE and emits cfgs. No proc macros, no filesystem, network or process access. thread.rs is the classic scoped spawn with a lifetime transmute bounded by the join at scope end. The unsafe code (80 mentions) is mostly AtomicCell (transmute_copy to native atomics or a global SeqLock fallback), Parker raw-pointer APIs, OnceLock, ShardedLock guard storage and Send/Sync impls. Known upstream caveats (AtomicCell's fallback volatile read racing writes; transmute_copy with padded types) are unchanged from audited versions and unreachable through CachePadded, the only item Earful uses (via ringbuf)."
+
+[[audits.crypto-common]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.2.2"
+notes = "Full review of src (853 lines: lib, hazmat, generate). #![forbid(unsafe_code)], no build.rs, no I/O. Size and key/IV traits plus SerializableState impls for integers and arrays (fixed-size, little-endian). Key and IV generation through rand_core or getrandom sits behind features that are off in our tree."
+
+[[audits.dasp_sample]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.11.0"
+notes = 'Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
+
+[[audits.digest]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.11.3"
+notes = "Full review of src (2.9k lines). #![forbid(unsafe_code)], no build.rs, no I/O, no_std. Trait crate: Update/FixedOutput/Digest/Mac, the block_api core wrappers (CtOutWrapper truncates with checked slicing) and the buffer macros generating hasher newtypes (const OIDs through const_oid new_unwrap at compile time). include_bytes! only in the dev feature (test vectors, off). unwraps only on infallible fixed-size finalize paths. Used by sha2 (model checksums) and sha1 (WebSocket handshake)."
+
+[[audits.downcast-rs]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.2.1"
+notes = "#![deny(unsafe_code)]. A blanket trait over Any and a macro generating is/downcast/downcast_ref/downcast_mut through std's Any. No I/O, no build.rs."
+
+[[audits.fastrand]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "2.3.0 -> 2.5.0"
+notes = "Adds f32/f64_inclusive and rewrites f32/f64 as rejection loops over them; core::$t::MIN paths become $t::MIN; with_seed becomes const; the wasm seed source moves from getrandom 0.2 to 0.4 (getrandom::fill). The rest is docs, benches and dev-deps. No unsafe added, no build.rs, no I/O."
+
+[[audits.fs_extra]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.3.0"
+notes = "2.8k lines, no unsafe, no build.rs, no dependencies, no network, process or environment access; wraps std::fs (create_dir*, recursive read_dir walk, std::fs::copy, remove_dir_all, metadata). Read the copy, create, remove, move and directory-listing paths. Overwrite/skip checks are separate exists() calls (not atomic) and the walk follows symlinked directories, acceptable for trusted build-time paths. Only whisper-rs-sys's build script uses it, to copy the vendored whisper.cpp into OUT_DIR."
+
+[[audits.futures-task]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.3.31"
+notes = "Full review of src/ (815 lines; no dependencies, build.rs or I/O); root for the imported delta to 0.3.34. Unsafe: Arc-based RawWaker vtables (ManuallyDrop refcounting is correct), WakerRef ptr::read without drop, noop_waker_ref's repr(transparent) cast and FutureObj lifetime-erasing transmutes. Every UnsafeFutureObj impl frees memory the way it was made (Box::from_raw / Pin<Box>); unsafe Send for FutureObj holds because its constructor requires F: Send."
+
+[[audits.gethostname]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.1.0"
+notes = "147 lines. On Unix it calls rustix::system::uname() and returns nodename; the Windows path has two unsafe GetComputerNameExW calls with size checks. Tests run uname -n. No build.rs."
+
+[[audits.getrandom]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.2.2"
+notes = "Full review of src/ and build.rs (root for the imported 0.2.x and 0.3/0.4 delta chains). build.rs only emits link flags for bcrypt (Windows) and Security.framework (iOS). On Linux it calls getrandom(2) through libc::syscall and falls back to /dev/urandom (opened once with O_CLOEXEC after poll() on /dev/random reports a ready pool) only on ENOSYS or EPERM. Unsafe is limited to FFI calls and transmutes of dlsym results in the Weak helper, with correct lengths. No network or other file access."
+
+[[audits.getrandom]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.4.3 -> 0.4.4"
+notes = "Linux path unchanged apart from INT_MAX -> c_int::MAX in the use_file futex wake. macOS moves from getentropy to CCRandomGenerateBytes; Redox moves to libc getrandom; adds nuttx/qnx cfgs; fixes the esp_fill_random signature; backend error constants consolidated in error.rs; extern_impl drops the u32/u64 #[eii] hooks. libc 0.2.154 -> 0.2.176 and r-efi 6 -> 7. build.rs unchanged."
+
+[[audits.hound]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-run"
+version = "3.5.1"
+notes = "Full review of src (lib.rs, read.rs, write.rs; about 3.1k lines with inline tests). No dependencies, build.rs or proc macros; no network or process access; files only through the caller's WavReader::open, WavWriter::create and append. Google rated 3.5.0 ub-risk-4 for Vec<u8>::set_len over uninitialised memory in get_i16_writer (hound PR #58); 3.5.1 uses Vec<MaybeUninit<u8>> and flush() asserts every slot was written. Other unsafe: bounds-checked get_unchecked writes, an f32-to-u32 transmute and the documented unsafe write_sample_unchecked. The header parser rejects zero channels and bits, uses checked_mul and skips chunks in 1 KiB reads. Not checked that every hostile WAV is panic-free, hence safe-to-run only; Earful uses hound in tests and the test-mode feature, never in release builds."
+
+[[audits.hybrid-array]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.4.16"
+notes = "Full review of src (3.2k lines, 43 unsafe). No build.rs, no I/O. Array<T, U> is repr(transparent) over [T; N] with N fixed by crate-only unsafe ArraySize impls that tests check against U::USIZE. Slice casts and chunking check lengths first; split/split_ref need U: Sub<N>; from_fn uses a drop guard over initialized elements; concat writes every element before assume_init; flatten/unflatten casts match [[T; K]; M] and [T; K*M]. Optional bytemuck/zerocopy/serde/subtle/zeroize/arbitrary integrations are off."
+
+[[audits.libloading]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.9.0 -> 0.8.9"
+notes = "Backward delta from Mozilla's full audit of 0.9.0 (the imported 0.7.x -> 0.8.6 chain has no full root). 0.8.9 is the std-based 0.8 line (edition 2015, CString-based errors). Unix: dlopen/dlsym/dlclose/dlerror FFI, interior NULs rejected, a size check before transmuting symbols; Windows: LoadLibraryExW/GetProcAddress. No build.rs, no file, network or process access; dependencies cfg-if (unix) and windows-link (windows). Build-time only: clang-sys loads libclang with it inside bindgen."
+
+[[audits.minimal-lexical]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.2.1"
+notes = "5.4k lines of float parsing; no build.rs, no I/O, no dependencies. All 46 unsafe uses reviewed: unchecked push/extend/resize/set_len in StackVec and HeapVec are guarded by capacity checks in the safe wrappers; normalize/shl_limbs check bounds explicitly; get_unchecked in pow_fast_path and int_pow_fast_path is bounded by is_fast_path and the exponent limits; the x87 fldcw/fnstcw asm compiles only with the nightly feature (off). The Bytecode Alliance audited this version for safe-to-run. Build-time only (nom 7 -> cexpr -> bindgen)."
+
+[[audits.once_cell]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.12.0"
+notes = "Full review of src/ (imp_std, imp_pl, race, lib); root for the imported delta chain to 1.21.4. No build.rs, no I/O. imp_std is std's Once queue without poisoning (the Waiter list reads next before signalling, as std does); unsync try_insert checks for None before writing and get_or_try_init asserts against reentrant init; race::OnceBox/OnceNonZeroUsize use correct Acquire/AcqRel CAS; Sync/Send impls require T: Send + Sync. The optional parking_lot_core and atomic-polyfill deps are off by default."
+
+[[audits.os_pipe]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.2.4"
+notes = "Unix: pipe2(O_CLOEXEC) through libc with the fds wrapped as OwnedFd, try_clone_to_owned for dup, wrappers around File. The 16 unsafe blocks are fd ownership transfers and are correct. The bin/ helpers and Command use are test-only. No build.rs."
+
+[[audits.primal-check]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.3.4"
+notes = "Full review (330 lines): Miller-Rabin primality and perfect-power checks. No unsafe, no I/O, no build.rs."
+
+[[audits.rand]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.10.3 -> 0.10.5"
+notes = "Reviewed the whole diff: UniformDuration gets a hand-written Deserialize rejecting sampler states that would overflow or loop (serde feature); WeightedIndex::update_weights returns Error::Overflow on weight-sum overflow; sample_weighted clamps amount to length; index::sample's rejection HashSet uses a multiplicative hasher (keys are random indices); StdRng names ChaCha12Rng directly (same algorithm); the rest is docs. No unsafe added (23 before and after), build = false, no I/O."
+
+[[audits.realfft]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "3.5.1"
+notes = "Full review (1.1k lines). Two unsafe blocks reinterpret &mut [T] as &mut [Complex<T>] of half the length (Complex is repr(C) of two T, same alignment) after explicit input, output and scratch length checks. No I/O, no build.rs."
+
+[[audits.ringbuf]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "Full review of non-test src (about 3.5k lines; examples, benches and tests skipped). No build.rs, no proc macros, no filesystem, network or process access (std::io Read/Write only when the caller uses them). The unsafe code (about 245 mentions) is in storage (MaybeUninit slots, Heap from Vec parts), index ranges and slot moves: indices run modulo 2*capacity with capacity asserted in 1..=usize::MAX/2, Acquire loads and Release stores order slot accesses, AtomicBool hold flags stop a second producer or consumer, and Send/Sync need Item: Send (or Sync for shared views). No unsoundness found. Uses only CachePadded from crossbeam-utils."
+
+[[audits.rubato]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "5.1.1"
+notes = "Full review of src (8.2k lines, 52 unsafe). No build.rs, I/O or proc macro. AlignedBuf is a 32-byte aligned heap buffer with a checked Layout, alloc_zeroed only for numeric Sample types and a matching dealloc. The SSE, AVX and NEON sinc dot products slice with bounds checks, then use get_unchecked over a sinc length asserted to be a multiple of 8; AVX/FMA is chosen at runtime with is_x86_feature_detected; the NEON prefetch asm is a read-only prfm. asynchro_fast.rs (polynomial resampler) relies on computed buffer sizes for get_unchecked; a past out-of-bounds bug there is fixed with a regression test. Earful uses only Fft (synchro.rs, no unsafe)."
+
+[[audits.rustc-hash]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "2.1.1 -> 2.1.5"
+notes = "Hash-function changes only: the 32-bit finish xors with a 15-bit rotate, a FAST_WIDE_MUL const selects the multiply_mix path, multiplies are wrapping, and the bulk byte loop is rewritten with chunks_exact (same coverage). Default is derived; the optional rand dep moves 0.8 -> 0.9; CI workflows are hash-pinned. No unsafe, no build.rs, no I/O. Build-time only in earful (bindgen)."
+
+[[audits.rustls-webpki]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.103.16 -> 0.103.17"
+notes = "Read the whole diff (448 lines): a new sct module, a bounds-checked SCT list parser on untrusted::Reader with no unsafe, panics or allocation outside tests. The certificate parser now records the SCT extension (OID 1.3.6.1.4.1.11129.2.4.2, encoding checked) once as an OCTET STRING and rejects duplicates (stricter, fails closed). New spki_for_anchor / issuer_spki accessors. No change to path building, signature verification, name constraints or revocation."
+
+[[audits.schemars]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "1.1.0 -> 1.2.3"
+notes = "Map key schemas now handle anyOf, enum and $ref keys; internally tagged enums put the tag first; arbitrary_precision numbers return Unexpected::Other instead of unreachable!(); adds an optional smol_str 0.3 impl; the rest is lint-driven path cleanups. schemars_derive is pinned to =1.2.3 (a separate crate). No unsafe, no build.rs, no I/O."
+
+[[audits.schemars_derive]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.2.3"
+notes = "Proc macro, 3.2k lines, #![forbid(unsafe_code)], no build.rs, no file, environment, process or network access (include_str! only for its own docs). Dependencies proc-macro2, quote, syn, serde_derive_internals. The generated JsonSchema impls refer only to ::core, ::alloc and schemars::_private helpers and contain no unsafe. Attribute parsing and code generation read, not every branch traced. Reviewed 1.2.3 directly (a delta from Embark's 0.8.12 would be about 4.5k changed lines)."
+
+[[audits.sha1]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.11.0"
+notes = "Full review of src (1k lines). build = false; dependencies cfg-if, digest 0.11, cpufeatures 0.3. The x86 SHA-NI backend (runtime cpufeatures dispatch) uses _mm_loadu/storeu within the 20-byte state and 64-byte blocks; the aarch64 sha2 backend is equivalent with vld1q; the soft backend has no unsafe; forced backends compile_error without the target features. The LoongArch asm was skimmed (not compiled for our targets). No I/O. Plain SHA-1 without collision detection; Earful uses it only for Sec-WebSocket-Accept (RFC 6455)."
+
+[[audits.sha2]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.11.3"
+notes = "Full review of 0.11.3 src (3354 lines, 40 unsafe) rather than the restructured diff from 0.10.9. build = false; dependencies cfg-if, digest 0.11 and cpufeatures 0.3 (no sha2-asm C/asm). Reviewed in depth: x86 SHA-NI and AVX2 and aarch64 sha2/sha3 backends (unaligned loads and stores all in bounds for 64/128-byte blocks, 8-word state and RK slices), runtime dispatch through cpufeatures, the soft backend (read/read_volatile of RK with const bounds asserts), and block_api (state zeroized on drop). Only skimmed: the LoongArch, RISC-V and wasm backends, which are not compiled for our x86_64/aarch64 Linux builds. No I/O."
+
+[[audits.smallvec]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "1.15.2 -> 1.16.6"
+notes = "Read the whole diff after running rustfmt on both versions (most of the raw diff is reformatting by the new smallvec GitHub org; crates.io ownership moved away from mbrubeck, so the publisher is not trusted and each version needs an audit). Cargo.toml: repository moves to github.com/smallvec/smallvec, include becomes exclude, the debugger_visualizer feature, natvis file and its dev-deps are removed; no new dependencies, build = false. Code: PhantomData<A::Item> for sound #[may_dangle] drop checking; push split into spilled and inline branches, both growing through reserve_one_unchecked before writing; try_grow returns Ok when new_cap < len instead of asserting; retain rewritten after std's Vec::retain with a PanicGuard (indices correct, no double drop). No I/O, process or environment access; nothing suspicious."
+
+[[audits.strength_reduce]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.2.4"
+notes = "Full review (1.1k lines): integer strength-reduced division and modulo with 128/256-bit long multiplication. No unsafe, no I/O, no dependencies, no build.rs."
+
+[[audits.tempfile]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "3.3.0"
+notes = "Full review of src/; root for the imported delta chain to 3.27.0. No build.rs. Named files use create_new (O_EXCL) with mode 0600, so a predictable name is no symlink or race risk; names are 6 fastrand alphanumerics (not cryptographic). On Linux the unnamed path uses O_TMPFILE with a create+unlink fallback; reopen checks dev/ino; persist uses rename(2) or link+unlink. Unsafe is only FFI with CString paths (winapi on Windows). In this old version TempDir uses fs::create_dir with the default mode and remove_dir_all 0.5 (RUSTSEC-2023-0018, Windows race); both are gone in later versions and do not affect our 3.27.0."
+
+[[audits.tokio-tungstenite]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.30.0"
+notes = "Full review of src/ (1267 lines): lib.rs, compat.rs, handshake.rs, stream.rs, and connect.rs/tls.rs, which compile only with the connect or TLS features (off for Earful, which uses only handshake). No unsafe, no build.rs, no proc macros. With these features it does no DNS, connect, filesystem or process access; it only drives the AsyncRead/AsyncWrite stream the caller passes. compat.rs maps tokio polling to std Read/Write through AtomicWaker proxies; the Stream/Sink impls delegate to tungstenite and pass its size limits through. Logging is trace/debug of states only."
+
+[[audits.toon-format]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.7.0"
+notes = "Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
+
+[[audits.transpose]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.2.3"
+notes = "Full review (424 lines). get_unchecked in transpose_small, transpose_block and transpose_block_segmented; the public transpose() asserts width*height == input.len() (checked_mul) and input.len() == output.len(), and the tiled and recursive callers stay inside those bounds. in_place.rs is safe code. No I/O, no build.rs."
+
+[[audits.tungstenite]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.30.0"
+notes = "Full review of src/ (5519 lines) with the handshake feature; TLS (native-tls/rustls) and url are off. No build.rs, no proc macros. Five unsafe uses, all sound: align_to_mut::<u32> for XOR masking; three from_utf8_unchecked on prefixes already validated by std::str::from_utf8 (valid_up_to) or on Utf8Bytes, whose constructors validate; one pub unsafe fn from_bytes_unchecked the crate never calls. The frame parser checks the 64-bit length against max_frame_size before narrowing or reserving (so callers must keep a frame limit set; Earful sets 1 MiB); it rejects reserved opcodes and RSV bits, non-final or over-125-byte control frames and unmasked client frames; fragmented messages are checked against max_message_size with overflow-safe arithmetic; text is UTF-8 validated incrementally. The handshake uses httparse (at most 124 headers) and caps the request at 64 KiB / 512 reads; it does not check Host or Origin (Earful does). No filesystem or process access; TcpStream::connect and DNS exist only in the blocking connect helper, which Earful does not call."
+
+[[audits.typenum]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "1.15.0"
+notes = "Full review of src (6.3k lines) and build/ (main.rs, op.rs, tests.rs); root for the imported chain to 1.20.1 (Mozilla 1.15.0 -> 1.16.0, Bytecode Alliance 1.16.0 -> 1.20.1). #![forbid(unsafe_code)]. build.rs only generates consts.rs, op.rs and tests.rs into OUT_DIR from hard-coded ranges, with no network or process access. Type-level arithmetic with no runtime behaviour beyond constant conversions."
+
+[[audits.ureq-proto]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "0.5.3 -> 0.7.2"
+notes = "Both versions #![forbid(unsafe_code)], no build.rs, no I/O (sans-IO state machine). Read every changed line of src outside test/ on the client path (about 2.2k of the 4.3k diff lines): strict RFC 9110/9112 Content-Length parsing (digits only, list values must agree); TE+CL conflict rejected on requests; status codes below 100 now an error instead of a panic; invalid header names rejected; 1xx responses consumed; Connection tokens matched case-insensitively; close_reason is an ArrayVec of 6 and a client pushes at most 5. The server/ module (feature server, not enabled by ureq) was only skimmed for panics."
+
+[[audits.utf8-zero]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.8.1"
+notes = "Full review (565 lines; Simon Sapin's utf-8 crate, continued by ureq's author). no_std plus an optional std BufReadDecoder. No build.rs, no proc macros, no I/O of its own. Three unsafe blocks, all str::from_utf8_unchecked on bytes str::from_utf8 has just validated. BufReadDecoder::next_strict trusts a second fill_buf() to return the bytes it validated, so a misbehaving safe BufRead could break that; ureq calls only decode() and never uses BufReadDecoder."
+
+[[audits.wayland-client]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.31.15"
+notes = "2k lines, 1 unsafe: connect_to_env takes the fd from WAYLAND_SOCKET (OwnedFd::from_raw_fd, sets CLOEXEC, then env::remove_var) or connects to WAYLAND_DISPLAY under an absolute XDG_RUNTIME_DIR, as libwayland does. event_queue and globals are safe code. build.rs only emits check-cfg."
+
+[[audits.wayland-protocols]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.32.13"
+notes = "src/ is only wayland_protocol! macro invocations of wayland-scanner over the vendored upstream protocol XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
+
+[[audits.wayland-protocols-wlr]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.3.12"
+notes = "Same as wayland-protocols: wayland-scanner macro invocations over the vendored wlr-protocols XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
+
+[[audits.wayland-scanner]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.31.11"
+notes = "Proc macro, compile time only. Opens only the protocol XML path the calling crate gives (relative to CARGO_MANIFEST_DIR) and parses it with quick-xml. The generated client and server code contains no unsafe; the only unsafe is in c_interfaces, used for the sys backend. rustfmt is spawned only in tests."
+
+[[audits.wayland-sys]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.31.11"
+notes = "Built without features here, so only common.rs compiles: repr(C) types plus unsafe impl Send/Sync on wl_interface for static tables. The client, server, cursor and egl modules are dlib FFI declarations; the server container_of listener helpers were reviewed. build.rs only runs a pkg-config probe for enabled features (none here). No network or file access."
+
+[[audits.windowfunctions]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.1.1"
+notes = "Full review (828 lines): window-function formulas over num-traits floats. No unsafe, no I/O, no build.rs."
+
+[[audits.wl-clipboard-rs]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.9.5"
+notes = "No unsafe. Connects to the Unix socket named by WAYLAND_DISPLAY / XDG_RUNTIME_DIR. Copy keeps the data in memory (Source::Bytes) and writes it to the pipe fd the compositor provides; no temp files (the temp-file error variants are unused) and no process spawning. tree_magic_mini is called only for MimeType::Autodetect; arboard passes MimeType::Text. A background serving thread is used outside foreground mode. An unwrap on an unknown seat lets a misbehaving compositor cause a panic (denial of service only)."
+
+[[audits.zeroize]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+delta = "1.9.1 -> 1.9.2"
+notes = "New bulk.rs: on asm targets (x86_64, aarch64 and others) a plain fill/write_bytes followed by an asm optimization barrier (readonly, nostack); elsewhere chunked write_volatile. New unsafe: zeroize_byte_ptr, an as_chunks_mut copied from core, and the [MaybeUninit<Z>] impl using size_of_val, all correct. Option and flat-type paths use the same backend; ZSTs return early; the fallback barrier uses black_box instead of a custom read_volatile. Adds a criterion dev-dep and benches. No build.rs, no I/O."
+
+[[trusted.aho-corasick]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-03-28"
+end = "2027-12-16"
+notes = "Andrew Gallant (BurntSushi) is the author and maintainer of the regex family; this project already trusts him (memchr) and the imported sets trust him for his crates. Build-time only in earful (bindgen)."
 
 [[trusted.anstream]]
 criteria = "safe-to-deploy"
@@ -33,6 +374,13 @@ user-id = 6743 # Ed Page (epage)
 start = "2023-03-08"
 end = "2027-12-15"
 
+[[trusted.autocfg]]
+criteria = "safe-to-deploy"
+user-id = 539 # Josh Stone (cuviper)
+start = "2019-05-22"
+end = "2027-12-16"
+notes = "Josh Stone (cuviper) is the maintainer and publisher; this project trusts him for indexmap and equivalent, and Mozilla, the Bytecode Alliance and ISRG trust him for indexmap, equivalent, find-msvc-tools and the num-* crates."
+
 [[trusted.bytes]]
 criteria = "safe-to-deploy"
 user-id = 6741 # Alice Ryhl (Darksonn)
@@ -44,6 +392,13 @@ criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
 start = "2022-10-29"
 end = "2027-12-16"
+
+[[trusted.cc]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:rust-lang/cc-rs"
+start = "2025-09-01"
+end = "2027-12-16"
+notes = "cc is published by crates.io trusted publishing from the rust-lang/cc-rs repository; earlier versions came from rust-lang-owner, whom Mozilla and ISRG (and this project) trust for cc. Same team and repository; Mozilla trusts rust-lang trusted publishers the same way (github:rust-lang/log)."
 
 [[trusted.cfg-if]]
 criteria = "safe-to-deploy"
@@ -93,6 +448,13 @@ user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-12-23"
 end = "2027-12-15"
 
+[[trusted.either]]
+criteria = "safe-to-deploy"
+user-id = 539 # Josh Stone (cuviper)
+start = "2019-04-02"
+end = "2027-12-16"
+notes = "Josh Stone (cuviper) is the maintainer and publisher; this project trusts him for indexmap and equivalent, and Mozilla, the Bytecode Alliance and ISRG trust him for indexmap, equivalent, find-msvc-tools and the num-* crates."
+
 [[trusted.equivalent]]
 criteria = "safe-to-deploy"
 user-id = 539 # Josh Stone (cuviper)
@@ -110,6 +472,34 @@ criteria = "safe-to-deploy"
 user-id = 539 # Josh Stone (cuviper)
 start = "2025-08-29"
 end = "2027-12-16"
+
+[[trusted.find-msvc-tools]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:rust-lang/cc-rs"
+start = "2025-09-05"
+end = "2027-12-16"
+notes = "Split out of cc and released from the same rust-lang/cc-rs repository and workflow run as cc; Mozilla, ISRG and the Bytecode Alliance trust its earlier publisher (cuviper) and audited 0.1.2 to 0.1.15. Build-time only (cc on Windows targets)."
+
+[[trusted.glob]]
+criteria = "safe-to-deploy"
+user-id = 55123 # rust-lang-owner
+start = "2023-01-06"
+end = "2027-12-16"
+notes = "rust-lang/glob, published by rust-lang-owner, whom the imported sets and this project trust for rust-lang crates. Build-time only (clang-sys inside bindgen)."
+
+[[trusted.hashbrown]]
+criteria = "safe-to-deploy"
+user-id = 55123 # rust-lang-owner
+start = "2025-04-30"
+end = "2027-12-16"
+notes = "rust-lang/hashbrown (std HashMap), published by the rust-lang-owner account; Mozilla, the Bytecode Alliance, ISRG and Ariel OS trust rust-lang-owner for hashbrown, and this project already trusts it for other rust-lang crates."
+
+[[trusted.hashbrown]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:rust-lang/hashbrown"
+start = "2026-11-22"
+end = "2027-12-16"
+notes = "Versions published by crates.io trusted publishing from the rust-lang/hashbrown repository (same rust-lang team that the imported sets trust as rust-lang-owner for hashbrown; crates.io owner is rust-lang-owner only). Mozilla trusts rust-lang trusted publishers the same way (github:rust-lang/log, github:rust-lang/backtrace-rs)."
 
 [[trusted.http]]
 criteria = "safe-to-deploy"
@@ -147,11 +537,25 @@ user-id = 55123 # rust-lang-owner
 start = "2024-07-23"
 end = "2027-12-16"
 
+[[trusted.libc]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:rust-lang/libc"
+start = "2026-10-02"
+end = "2027-12-16"
+notes = "rust-lang/libc, released by crates.io trusted publishing from the rust-lang/libc repository; crates.io owner is rust-lang-owner, whom the imported sets and this project trust for libc and other rust-lang crates. Mozilla trusts rust-lang trusted publishers the same way (github:rust-lang/log)."
+
 [[trusted.linux-raw-sys]]
 criteria = "safe-to-deploy"
 user-id = 6825 # Dan Gohman (sunfishcode)
 start = "2021-06-12"
 end = "2027-12-15"
+
+[[trusted.lock_api]]
+criteria = "safe-to-deploy"
+user-id = 2915 # Amanieu d'Antras (Amanieu)
+start = "2019-05-04"
+end = "2027-12-16"
+notes = "Amanieu d'Antras is the author and maintainer; Mozilla, the Bytecode Alliance and Ariel OS trust him for this crate in their imported audit sets (ADR 0005: reuse published audits)."
 
 [[trusted.log]]
 criteria = "safe-to-deploy"
@@ -171,11 +575,39 @@ user-id = 6025 # Thomas de Zeeuw (Thomasdezeeuw)
 start = "2019-12-17"
 end = "2027-12-15"
 
+[[trusted.num-integer]]
+criteria = "safe-to-deploy"
+user-id = 539 # Josh Stone (cuviper)
+start = "2019-05-20"
+end = "2027-12-16"
+notes = "Josh Stone (cuviper) is the maintainer and publisher; this project trusts him for indexmap and equivalent, and Mozilla, the Bytecode Alliance and ISRG trust him for indexmap, equivalent, find-msvc-tools and the num-* crates."
+
 [[trusted.once_cell_polyfill]]
 criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
 start = "2025-05-22"
 end = "2027-12-15"
+
+[[trusted.parking_lot]]
+criteria = "safe-to-deploy"
+user-id = 2915 # Amanieu d'Antras (Amanieu)
+start = "2019-05-04"
+end = "2027-12-16"
+notes = "Amanieu d'Antras is the author and maintainer; Mozilla, the Bytecode Alliance and Ariel OS trust him for this crate in their imported audit sets (ADR 0005: reuse published audits)."
+
+[[trusted.parking_lot_core]]
+criteria = "safe-to-deploy"
+user-id = 2915 # Amanieu d'Antras (Amanieu)
+start = "2019-05-04"
+end = "2027-12-16"
+notes = "Amanieu d'Antras is the author and maintainer; Mozilla, the Bytecode Alliance and Ariel OS trust him for this crate in their imported audit sets (ADR 0005: reuse published audits)."
+
+[[trusted.prettyplease]]
+criteria = "safe-to-deploy"
+user-id = 3618 # David Tolnay (dtolnay)
+start = "2022-01-04"
+end = "2027-12-16"
+notes = "David Tolnay is the author and maintainer; this project trusts him for syn, serde and others. Build-time only (bindgen)."
 
 [[trusted.proc-macro2]]
 criteria = "safe-to-deploy"
@@ -194,6 +626,27 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-05-05"
 end = "2027-12-15"
+
+[[trusted.regex]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-02-27"
+end = "2027-12-16"
+notes = "Andrew Gallant (BurntSushi) is the author and maintainer of the regex family; this project already trusts him (memchr) and the imported sets trust him for his crates. Build-time only in earful (bindgen)."
+
+[[trusted.regex-automata]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-02-25"
+end = "2027-12-16"
+notes = "Andrew Gallant (BurntSushi) is the author and maintainer of the regex family; this project already trusts him (memchr) and the imported sets trust him for his crates. Build-time only in earful (bindgen)."
+
+[[trusted.regex-syntax]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-03-30"
+end = "2027-12-16"
+notes = "Andrew Gallant (BurntSushi) is the author and maintainer of the regex family; this project already trusts him (memchr) and the imported sets trust him for his crates. Build-time only in earful (bindgen)."
 
 [[trusted.ring]]
 criteria = "safe-to-deploy"
@@ -218,6 +671,20 @@ criteria = "safe-to-deploy"
 user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2023-09-07"
 end = "2027-12-16"
+
+[[trusted.rustls-webpki]]
+criteria = "safe-to-deploy"
+user-id = 2751 # Joe Birr-Pixton (ctz)
+start = "2023-01-09"
+end = "2027-12-16"
+notes = "Joe Birr-Pixton (ctz) founded and maintains rustls; Mozilla trusts him for rustls-webpki. Versions he published (for example 0.103.16) are trusted; 0.103.17, published by co-maintainer Daniel McCarney (cpu), is covered by our delta audit."
+
+[[trusted.scopeguard]]
+criteria = "safe-to-deploy"
+user-id = 2915 # Amanieu d'Antras (Amanieu)
+start = "2020-02-16"
+end = "2027-12-16"
+notes = "Amanieu d'Antras is the author and maintainer; Mozilla, the Bytecode Alliance and Ariel OS trust him for this crate in their imported audit sets (ADR 0005: reuse published audits)."
 
 [[trusted.serde]]
 criteria = "safe-to-deploy"
@@ -320,6 +787,13 @@ criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
 start = "2025-07-08"
 end = "2027-12-15"
+
+[[trusted.tree_magic_mini]]
+criteria = "safe-to-deploy"
+user-id = 2017 # Matt Brubeck (mbrubeck)
+start = "2020-06-10"
+end = "2027-12-16"
+notes = "Matt Brubeck maintains tree_magic_mini (a maintained fork of tree_magic); Mozilla and Ariel OS trust him for other crates (smallvec until he handed it over). Earful reaches it only through wl-clipboard-rs (clipboard sink)."
 
 [[trusted.unicode-ident]]
 criteria = "safe-to-deploy"

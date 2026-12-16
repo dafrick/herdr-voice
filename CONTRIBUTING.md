@@ -166,9 +166,11 @@ running.
   `pnpm-lock.yaml`; a `package.json` with no lock file fails. While there is no `package.json` it says there is
   nothing to audit.
 - `vet-check`: `cargo vet --locked`: every third-party crate has an audit, ours or imported (Mozilla, Google,
-  Bytecode Alliance, Embark Studios, ISRG), or an exemption whose `notes` say why (empty notes fail). The records are in each
-  module's `supply-chain/`. After adding a crate, run `cargo vet` in the module: it fetches imported audits and
-  lists what is missing; then `cargo vet certify` it, or add an exemption with notes.
+  Bytecode Alliance, Embark Studios, ISRG; Earful also Zcash and Ariel OS, from cargo-vet's registry), a trusted
+  publisher that the imported sets also trust, or an exemption whose `notes` say why and what was reviewed (empty
+  notes fail). The records are in each module's `supply-chain/`. After adding a crate, run `cargo vet` in the
+  module: it fetches imported audits and lists what is missing; then `cargo vet certify` it, or add an exemption
+  with notes.
 - `secrets-check`: gitleaks with [`.gitleaks.toml`](.gitleaks.toml) over every commit and the staged and unstaged
   changes; it names file, line and rule, never the secret. A secret that was committed must be revoked.
 - `suppress-check`: every exception gives a reason. Rust uses `#[expect(lint, reason = "…")]`, never `#[allow]`
