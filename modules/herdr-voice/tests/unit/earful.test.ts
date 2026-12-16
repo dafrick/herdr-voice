@@ -1,0 +1,111 @@
+// Finding Earful and its protocol fit (mod/lib/earful.js, design 9, ADR 0010, ADR 0016).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { protocolFit, resolveEarful } from "../../mod/lib/earful.js";
+
+test("protocol fit: same major and at least our minor", () => {
+  assert.equal(protocolFit("1.0.0", "1.0.0"), "ok");
+  assert.equal(protocolFit("1.3.2", "1.2.0"), "ok");
+  assert.equal(protocolFit("1.1.0", "1.2.0"), "too_old");
+  assert.equal(protocolFit("0.9.0", "1.0.0"), "too_old");
+  assert.equal(protocolFit("2.0.0", "1.0.0"), "too_new");
+  assert.equal(protocolFit("garbage", "1.0.0"), "unknown");
+});
+
+type Exec = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+const versions = (byBin: Record<string, string | null>): Exec => async (cmd, args) => {
+  if (cmd === "sh") return { code: 0, stdout: "/data", stderr: "" };
+  assert.deepEqual(args, ["version", "--json"]);
+  const protocol = byBin[cmd];
+  if (protocol === undefined) throw new Error("not found");
+  return protocol === null ? { code: 1, stdout: "", stderr: "broken" } : { code: 0, stdout: JSON.stringify({ version: "0.1.0", protocol }), stderr: "" };
+};
+
+test("the PATH copy wins when it fits", async () => {
+  const r = await resolveEarful(versions({ earful: "1.0.0", "/data/earful/bin/current/earful": "1.0.0" }));
+  assert.equal(r.ok, true);
+  assert.equal(r.bin, "earful");
+});
+
+test("the data-folder copy is used when the PATH copy is too old", async () => {
+  const r = await resolveEarful(versions({ earful: "0.9.0", "/data/earful/bin/current/earful": "1.0.0" }));
+  assert.equal(r.bin, "/data/earful/bin/current/earful");
+});
+
+test("no Earful means install; only an unfitting one means update", async () => {
+  assert.deepEqual(await resolveEarful(versions({})), { ok: false, need: "install" });
+  const r = await resolveEarful(versions({ earful: "2.0.0" }));
+  assert.equal(r.need, "update");
+  assert.equal(r.found.fit, "too_new");
+  assert.deepEqual(await resolveEarful(versions({ earful: null })), { ok: false, need: "install" });
+});
+
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { ConnectError, TimeoutError, connectEarful, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
+
+const now = () => Promise.resolve();
+const never = () => new Promise<never>(() => {});
+
+test("withTimeout: a step that never answers times out; one that answers wins", async () => {
+  await assert.rejects(withTimeout(never(), "hello", now), (e: Error) => e instanceof TimeoutError);
+  assert.equal(await withTimeout(Promise.resolve(7), "x", () => new Promise((r) => setTimeout(r, 5))), 7);
+});
+
+test("only Earful's loopback address gets the token", () => {
+  assert.ok(isLoopbackUrl("ws://127.0.0.1:41234/"));
+  assert.ok(isLoopbackUrl("ws://[::1]:41234"));
+  for (const bad of ["ws://example.com:80/", "wss://127.0.0.1:1/", "ws://127.0.0.1.evil:1/", "ws://0.0.0.0:1/", "http://127.0.0.1:1/"]) {
+    assert.equal(isLoopbackUrl(bad), false, bad);
+  }
+});
+
+const connectExec = (url: string) => async () => ({ code: 0, stdout: JSON.stringify({ url, token: "secret" }), stderr: "" });
+
+test("a service that never answers hello gives up with “Couldn't start Earful” and closes the socket", async () => {
+  let closed = false;
+  const socket = { read: never, write: async () => {}, close: async () => { closed = true; } };
+  await assert.rejects(
+    connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => socket, bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep: now }),
+    (e: InstanceType<typeof ConnectError>) => e.kind === "start" && e.message === "Couldn't start Earful",
+  );
+  assert.equal(closed, true);
+});
+
+test("a connection that never opens times out too", async () => {
+  await assert.rejects(
+    connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: never, bin: "earful", spawn: () => {}, sleep: now }),
+    (e: InstanceType<typeof ConnectError>) => e.message === "Couldn't start Earful",
+  );
+});
+
+test("a URL that is not loopback is refused before connecting", async () => {
+  let connected = false;
+  await assert.rejects(
+    connectEarful({ exec: connectExec("ws://example.com:80/"), connect: async () => { connected = true; }, bin: "earful", spawn: () => {}, sleep: never }),
+    (e: InstanceType<typeof ConnectError>) => e.kind === "start",
+  );
+  assert.equal(connected, false);
+});
+
+test("the popup subscribes to the topics it asks for", async () => {
+  const sent: { method: string; params: { topics?: string[] } }[] = [];
+  const replies: string[] = [];
+  let wake: (() => void) | null = null;
+  const socket = {
+    async read() {
+      while (!replies.length) await new Promise<void>((r) => (wake = r));
+      return replies.shift();
+    },
+    async write(text: string) {
+      const m = JSON.parse(text);
+      sent.push(m);
+      replies.push(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "hello" ? { protocol: "1.0.0" } : {} }));
+      wake?.();
+    },
+    async close() {},
+  };
+  const { client } = await connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => socket, bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep: never, topics: ["state"] });
+  assert.deepEqual(sent.find((m) => m.method === "events.subscribe")?.params.topics, ["state"]);
+  client.close();
+});

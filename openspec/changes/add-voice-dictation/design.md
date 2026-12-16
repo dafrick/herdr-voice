@@ -275,6 +275,12 @@ mod.json uses `"place": "none"`. "Add the mic" reads `layout()`, adds the floati
 calls `layout.set`. herdr-app's built-in layouts reject structural edits and are restored at start, so on those the
 mod runs `layout.clone {name, as: "<name>-mic"}` first, then `layout.set` on the copy. "Remove the mic" reverses it.
 
+Copies and commands (decided for task 7.7): herdr delivers `<mod>.<command>` only to shown copies, and to every
+one of them. So exactly one placed copy always exists: the visible mic, or, for "Skip, use the key", a hidden
+zero-size copy (rendering nothing, notifying through `notify()`). Of the copies that run (two windows, a mic and
+a popup), a single leader acts on commands: copies elect it through the mod's shared state with a lease the leader
+renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice.
+
 - *Rejected: editing `layouts/main.json` directly*: herdr-app restores built-in layouts and moves edits to
   `<name>-edited`.
 - *Rejected: a bottom pane header*: a pane has one header, and the default layout uses it for `sheet-pane`.
@@ -524,6 +530,79 @@ follows:
   rejects the flag (exit 2). The script also gives a microphone that is missing or fails to open, and a clipboard
   that writes a file or is unavailable (Earful's CONTRIBUTING.md, "Test scripts"). `just release-features-check`
   runs `cargo tree` on the release feature sets and fails when `test-mode` or `hound` is in one.
+
+### 20. Mod readings (tasks 7.1–7.5, 10.1, 10.3)
+Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) reads them as follows:
+
+- **Client.** Earful's TypeScript client cannot run in a mod: herdr's `WebSocket` is read with `read()` in a loop,
+  not events, and mods are plain JavaScript. The mod has its own small JSON-RPC client (`mod/lib/rpc.js`); the
+  tables it checks calls against (method names and required params, event topics, error numbers, enum values) are
+  generated from the schema into `mod/lib/protocol.js` (`just mod-protocol-gen`), and `mod-protocol-check` fails
+  when they are stale. Only the JSON-RPC framing is hand-written.
+- **Binary.** At start the mic runs `earful version --json` on PATH, then on
+  `$XDG_DATA_HOME/earful/bin/current/earful` (the folder comes from `sh -c`, since a mod cannot read its
+  environment); the first whose protocol has our major and at least our minor wins. None is the setup badge
+  (`install`), only unfitting ones `update`; clicking the mic then opens the popup's setup section, a placeholder
+  until task 7.6. A `protocol_too_old` or `protocol_too_new` from `hello` does the same, with the message naming
+  the versions (ADR 0010; updating is `add-earful-updates`).
+- **Values from the schema.** Every outcome code, note, reason, session state, sink, error code, event and topic
+  the mod names is looked up in the generated tables when `mod/lib/known.js` loads, so one renamed in the schema
+  fails the mod's tests and `herdr-app check`.
+- **Timeouts.** Opening the WebSocket, `hello`, the subscription, the first status and `dictation.start` each give
+  up after 10 s: the mic closes the connection, returns to idle and says "Couldn't start Earful" (also for any
+  other failure to start). The URL from `earful service connect` must be `ws://127.0.0.1:<port>/` or
+  `ws://[::1]:<port>/` before the token is sent.
+- **Connection.** Opened on the first press (key, click, palette, or the popup), kept while the service runs; the
+  mic subscribes to `state`, `level` and `result`. When it closes, a dictation of ours is shown as lost ("Dictation
+  lost · Earful stopped") and the mic returns to idle; the next press connects again. Nothing runs while idle.
+  The popup opens its own connection while it is open.
+- **Toggle.** Start uses sink `herdr-terminal` and `focused().terminal` (split into `machine` and `terminal` for
+  `machine/tN`). While our dictation records, the key or palette in another terminal shows "Busy · in
+  <pane>" (spec: "Busy · in A") and changes nothing; in its own terminal, or a click on ■, it finishes. A key press while still starting
+  cancels (nothing was said yet). Someone else's session (from `event.state`, or a `busy` reply) shows "Busy · in
+  <pane>" from its `target_label`, or "Busy · <label or owner>" when that is no terminal; × cancels it.
+- **Control.** One floating block, 32 px high: minimal 40 px (mic, check, crossed-out mic, with a 7 px badge dot: setup in
+  the accent colour, kept in the warning colour, error in the error colour); small (110–170 px, an icon and a word: "Starting"
+  with a pulsing mic, "Transcribing" with a spinning ring, "Discarded", "Busy · in <pane>"; × appears on hover
+  while starting or transcribing); expanded (200 px: × · eight bars · ■, plus the remaining seconds in the warning colour in the
+  last 30 s); a note (a warning icon or a coloured dot, one line, at most one action button; a click anywhere on it
+  runs the action). Width animates over 200 ms with
+  `.transition("width")`; widths are estimated from the text length. The meter's eight 4 px bars are the eight
+  levels of each `event.level` (the last 0.8 s, design 18), 3–16 px high, with a 90 ms height transition; it redraws at
+  most 12 times a second (a level that comes too soon gets one trailing redraw) and not while `window().visible`
+  is false.
+- **Timed forms.** The check mark stays 2 s, "Discarded" 1.5 s, busy 4 s, notes 6 s and 2 s more while hovered,
+  each ended by one `cx.timer.after`. A start or a new outcome replaces the form shown.
+- **Outcome messages.** `inserted` → check mark; `cancelled` → "Discarded"; `no_speech` → "Didn't hear anything"
+  (a note rather than "Discarded", since the person should know why nothing came); `fallback_copied` → the
+  warning "Copied to clipboard" with Insert into the focused terminal, whatever the reason (ADR 0012: the reason is
+  shown on request, with the last result in the popup); `kept` →
+  "Couldn't copy · text kept" with Show and the kept badge; `error_no_mic` → the crossed-out mic, whose click shows
+  "No microphone found" with "Choose microphone"; `error_mic` → "Couldn't use <device>" with "Choose microphone";
+  `error_model` → "Couldn't transcribe" with Show; anything unknown → "Dictation failed" with Show. A successful
+  insert shows the check mark, except: note `device_fallback` shows "Using <device>" with Change (spec "Picked
+  device missing"; the device is the session's), and `joined_lines` the info note "Joined into one line" with no
+  action (spec "Lines joined"). Other notes (`mic_lost`, `unconfirmed`) show nothing more than the
+  check mark, as the spec has a successful insert notify nothing else. "Show", "Choose microphone" and "Change"
+  open the popup.
+- **Notifications.** Messages show in the control; `notify()` is used only when the control is not drawn (a copy
+  with `props.hidden`, the hook for "Skip, use the key", task 7.7), and then only for a dictation that did not
+  insert (including "No microphone found"), never for a successful insert.
+- **Popup.** `openOverlay({kind: "popup"})` of the same mod with `props.view = "popup"` (380 × 560): the last
+  result (with why it was not inserted, for a fallback or a kept result; Copy, Copy without replacements, Insert
+  again to its first target, Clear), then microphone ("System
+  default" and `devices.list`, clicked through), model (the installed ones), language, the toggle key as
+  `keys.json` binds it (changing it in the popup comes with setup), vocabulary (one term per line), replacement
+  rules (`from = to` per line) and the recording limit, and Save. While any session is active Save is disabled
+  and says "Settings apply once the dictation ends". A right-click on the mic opens it too.
+- **Journeys.** The mic is floated over the tab node by the journey layout with `props.journey`. With that prop
+  and `HERDR_JOURNEY_SANDBOX=1` (set only by the journey fixture; the mod reads it once with `sh -c`), it records
+  its shown words in shared state and holds its timed forms until released, so screenshots are deterministic;
+  `journey-release` does nothing otherwise. The popup records its words the same way. Earful runs in test mode with a synthetic tone, so the meter stands still; a stand-in agent
+  (`tests/journeys/fake-agent.mjs`) shows its input line and what Enter would have sent.
+- **Model needs.** `State.needs` (`model`) is not shown yet: test mode reports it from the models folder, where
+  journeys have no model, and the model step is setup's (task 7.6). A start without a model gets `error_model`,
+  shown as "No speech model installed" with "Set up".
 
 ## Risks / Trade-offs
 

@@ -1,1 +1,21 @@
-{ "version": "0.0.0" }
+{
+  "version": "0.0.0",
+  "place": "none",
+  "palette": [
+    {
+      "title": "Dictate: start or finish",
+      "command": "herdr-voice.toggle",
+      "words": "dictate dictation voice speech mic microphone talk"
+    },
+    {
+      "title": "Dictate: cancel",
+      "command": "herdr-voice.cancel",
+      "words": "dictate dictation voice discard stop"
+    },
+    {
+      "title": "Dictation: last result and settings",
+      "command": "herdr-voice.popup",
+      "words": "dictate dictation voice settings vocabulary microphone model"
+    }
+  ]
+}

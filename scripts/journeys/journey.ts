@@ -15,10 +15,12 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { StepKind, StepRecord } from "./lib/graph.ts";
+import { Earful, earfulBinDir } from "./lib/earful.ts";
 import { Herdr } from "./lib/herdr.ts";
-import type { Mod } from "./lib/herdr.ts";
+import type { Mod, StartOptions } from "./lib/herdr.ts";
 
-export type { Herdr };
+export type { Herdr, Earful };
+export type { Script, Transcript } from "./lib/earful.ts";
 
 /** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
 export interface JourneyProject {
@@ -42,6 +44,17 @@ type StepFn = {
 };
 export type Journey = Record<StepKind, StepFn>;
 
+/**
+ * Per-journey settings, set with `test.use({ journeyOptions: {...} })` in a journey file.
+ * - `floating`: blocks to float over nodes of the journey layout (a mod with `"place": "none"`).
+ * - `earful`: put Earful's test-mode build on the window's PATH, with the sandbox's own XDG folders; the path
+ *   then starts it with its script through the `earful` fixture.
+ */
+export interface JourneyOptions {
+  floating?: StartOptions["floating"];
+  earful?: boolean;
+}
+
 export const annotationType = "journey-step";
 export const shotPrefix = "journey-shot:";
 const idPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -49,8 +62,11 @@ const idPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** A note's identity across re-posts (journey-toast gives a held note a new overlay id). */
 const noteKey = (n: { title: string; body: string }) => `${n.title}\n${n.body}`;
 
-/** The step running now in this worker: matchers add what they asserted, and the notes they found shown. */
-let current: { record: StepRecord; notes: Set<string> } | null = null;
+/**
+ * The step running now in this worker: matchers add what they asserted, the notes they found shown, and the mods
+ * whose shown words they checked (released after the step's screenshot, see `toShowInMod`).
+ */
+let current: { record: StepRecord; notes: Set<string>; mods: Set<string> } | null = null;
 
 function recordCheck(text: string): void {
   current?.record.checks.push(text);
@@ -69,7 +85,8 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
       count++;
       await base.step(title, async () => {
         const notes = new Set<string>();
-        current = { record, notes };
+        const mods = new Set<string>();
+        current = { record, notes, mods };
         try {
           await body();
         } finally {
@@ -85,18 +102,21 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
         await herdr.shot(file);
         await testInfo.attach(`${shotPrefix}${id}`, { path: file, contentType: "image/png" });
         await herdr.releaseNotes((n) => notes.has(noteKey(n)));
+        for (const mod of mods) await herdr.do(`${mod}.journey-release`);
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
     }) as StepFn;
   return { you: step("you"), service: step("service"), check: step("check"), outcome: step("outcome"), note: step("note") };
 }
 
-export const test = base.extend<{ herdr: Herdr; journey: Journey }>({
-  herdr: async ({}, use, testInfo) => {
+export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; journey: Journey; earful: Earful }>({
+  journeyOptions: [{}, { option: true }],
+  herdr: async ({ journeyOptions }, use, testInfo) => {
     const project = testInfo.project.metadata as JourneyProject;
-    // TODO(add-voice-dictation): start Earful built with `test-mode` and the journey's script here, once it exists
-    // (ADR 0018); the placeholder mod needs no service.
-    const herdr = await Herdr.start(project.mods);
+    const herdr = await Herdr.start(project.mods, process.env, {
+      floating: journeyOptions.floating,
+      path: journeyOptions.earful ? earfulBinDir() : undefined,
+    });
     try {
       await use(herdr);
     } finally {
@@ -107,6 +127,16 @@ export const test = base.extend<{ herdr: Herdr; journey: Journey }>({
   },
   journey: async ({ herdr }, use, testInfo) => {
     await use(makeJourney(herdr, testInfo));
+  },
+  // Earful in test mode (ADR 0018): the path starts it with its script (`earful.start(...)`); stopped at the end.
+  earful: async ({ herdr }, use, testInfo) => {
+    const earful = new Earful(herdr);
+    try {
+      await use(earful);
+    } finally {
+      if (testInfo.status !== testInfo.expectedStatus) console.error(earful.diagnostics());
+      await earful.stop();
+    }
   },
 });
 
@@ -150,6 +180,62 @@ export const expect = baseExpect.extend({
       expected: text,
       actual: list,
       message: () => `${this.isNot ? "expected no" : "expected a"} note showing "${text}"; notes seen: ${list}${r.consistent ? "" : " (some no longer open)"}`,
+    };
+  },
+
+  /**
+   * A mod shows a word or text (waits for it, up to `timeout` ms). Mods record what they show in journeys, as
+   * shared `journey.shown.<mod>` = `{shown: string[]}` (herdr-voice: its state, text, action and badge). A mod's
+   * timed forms (a check mark, a note) are held while it is in a journey, so screenshots do not depend on
+   * timing; the step that asserts one releases it after its screenshot by sending `<mod>.journey-release`.
+   * `keep: true` leaves it held, for a path whose next steps use it (clicking a note's action). Words match
+   * exactly (`"mic"` is not `"nomic"`). A mod may record parts under `<mod>/<part>` (`herdr-voice/popup`).
+   */
+  async toShowInMod(herdr: Herdr, mod: string, text: string, options: { timeout?: number; keep?: boolean } = {}) {
+    const read = () => ((herdr.shared(`journey.shown.${mod}`) as { shown?: string[] } | undefined)?.shown ?? []);
+    const has = (shown: string[]) => shown.includes(text);
+    const shown = await poll(read, (s) => has(s) !== this.isNot, options.timeout ?? 10_000);
+    const pass = has(shown);
+    if (pass !== this.isNot) {
+      recordCheck(`${mod} ${this.isNot ? "does not show" : "shows"} "${text}"`);
+      if (!options.keep) current?.mods.add(mod.split("/")[0]);
+    }
+    return {
+      pass,
+      name: "toShowInMod",
+      expected: text,
+      actual: shown,
+      message: () => `expected ${mod} ${this.isNot ? "not " : ""}to show "${text}"; it shows: ${shown.join(", ") || "nothing"}`,
+    };
+  },
+
+  /** No notification is open (herdr-app's own, drawn by journey-toast). */
+  async toShowNoNotes(herdr: Herdr) {
+    const notes = herdr.notes();
+    const pass = notes.length === 0;
+    if (pass !== this.isNot) recordCheck(this.isNot ? "a notification is open" : "no notification");
+    const list = notes.map((n) => (n.body ? `${n.title}: ${n.body}` : n.title)).join(", ");
+    return {
+      pass,
+      name: "toShowNoNotes",
+      expected: [],
+      actual: notes,
+      message: () => (this.isNot ? "expected a notification" : `expected no notification; open: ${list}`),
+    };
+  },
+
+  /** A terminal's visible text contains `text` (waits for it, up to `timeout` ms; `hc read`). */
+  async toShowInTerminal(herdr: Herdr, terminal: string, text: string, options: { timeout?: number } = {}) {
+    const read = () => herdr.terminalText(terminal).catch((e: Error) => `(cannot read ${terminal}: ${e.message})`);
+    const screen = await poll(read, (s) => s.includes(text) !== this.isNot, options.timeout ?? 10_000);
+    const pass = screen.includes(text);
+    if (pass !== this.isNot) recordCheck(`the terminal ${this.isNot ? "does not show" : "shows"} "${text}"`);
+    return {
+      pass,
+      name: "toShowInTerminal",
+      expected: text,
+      actual: screen,
+      message: () => `expected the terminal ${this.isNot ? "not " : ""}to show "${text}"; it shows:\n${screen}`,
     };
   },
 

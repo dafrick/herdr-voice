@@ -1,2 +1,16 @@
 # The herdr-voice mod's recipes, imported by the root justfile. Run `just` from the repo root; here only this file's recipes are found.
-# There are none yet; `mod-check` and the journeys arrive with add-repo-foundation.
+
+# Run the mod's unit tests (its plain-JavaScript parts in Node) and the tests of its scripts
+[group('dev')]
+herdr-voice-test:
+    node --test {{quote(source_directory())}}/tests/unit/*.test.ts {{quote(source_directory())}}/scripts/*.test.ts
+
+# Write mod/lib/protocol.js, the mod's protocol table, from Earful's schema
+[group('dev')]
+mod-protocol-gen:
+    node {{quote(source_directory())}}/scripts/protocol.ts
+
+# Fail when mod/lib/protocol.js differs from what Earful's schema generates
+[group('check')]
+mod-protocol-check:
+    node {{quote(source_directory())}}/scripts/protocol.ts --check
