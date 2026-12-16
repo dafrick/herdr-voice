@@ -134,15 +134,14 @@ last result's text is kept in `last.json` until you log out or clear it (`result
 only if you turn on a remote cleanup provider yourself; none is built yet.
 
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
-other host, also after a redirect). If your network needs a proxy, Earful uses the one your environment names, in
-this order: `ALL_PROXY`, `HTTPS_PROXY`, then `HTTP_PROXY` (each before its lowercase form), except for hosts in
-`NO_PROXY`. Unlike curl, which uses `HTTP_PROXY` only for plain-HTTP URLs, Earful also uses it for its HTTPS
-downloads when the other two are unset. Only HTTP CONNECT proxies (`http://` or `https://`) work. A SOCKS proxy is
-skipped in favour of the next variable, and when only SOCKS proxies are set the download fails and says so; Earful
-never quietly connects directly instead. Set these where the service starts, as it reads its own environment. The
-proxy sees which host Earful connects to, but not the files' paths or contents, since TLS runs through it to
-Hugging Face. When a download uses a proxy, the service logs its host and port (never a user name or password) on
-stderr, which `earful serve` shows.
+other host, also after a redirect).
+
+**Proxies.** Earful uses the HTTP CONNECT proxy its environment names, in this order: `ALL_PROXY`, `HTTPS_PROXY`,
+then `HTTP_PROXY` (each before its lowercase form), except for hosts in `NO_PROXY`. Unlike curl, it also uses
+`HTTP_PROXY` for HTTPS when the other two are unset. A SOCKS proxy is skipped, and when only SOCKS proxies are set
+the download fails and says so; Earful never quietly connects directly instead. Set these where the service starts,
+as it reads its own environment. The proxy sees the host, not the files, since TLS runs through it. The service
+logs the proxy's host and port (never a user name or password) on stderr.
 
 ## More
 

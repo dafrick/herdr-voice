@@ -3,6 +3,7 @@
 - What this is and how to use it: [README.md](README.md).
 - How to work here (layout, changes, commands, conventions): [CONTRIBUTING.md](CONTRIBUTING.md). It applies to
   agents as much as to people.
+- Writing or changing docs: follow "Writing docs" in [CONTRIBUTING.md](CONTRIBUTING.md#writing-docs).
 - Commands: run `just help` first. Run `just check` and see it pass before every push (the pre-push hook enforces it);
   never push to find out whether CI passes.
 - Decisions: before changing a file, run `just adr-list <path>` and read the summaries of the records that apply

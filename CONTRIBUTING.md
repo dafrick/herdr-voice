@@ -1,7 +1,8 @@
 # Contributing
 
-This guide is for anyone who changes this repo, person or agent. It holds only what the code, `just help`, the
-commands' `--help` and the [ADRs](docs/adrs/) do not already say. How to use herdr-voice is in [README.md](README.md).
+This guide is for anyone who changes this repo, person or agent. Like every doc here, it holds only what the code,
+`just help`, `--help` and the [ADRs](docs/adrs/) don't say ([Writing docs](#writing-docs)). How to use herdr-voice
+is in [README.md](README.md).
 
 ## Contributor journeys
 
@@ -30,7 +31,7 @@ is pointed at that release, and CI refuses it if the release or a checksum does 
    its `design.md`.
 3. **Review.** The change is reviewed before work starts. Every review, of a change or a pull request, checks it
    against the Accepted ADRs that apply to the changed files (`just adr-list <path>`), and every finding cites the
-   rule it relies on (ADR 0002).
+   rule it relies on (ADR 0002); new or changed docs are also checked against [Writing docs](#writing-docs).
 4. **Apply.** The pull requests that implement the change tick its tasks (`- [x]`) as they do them; a change may
    take several. `just check` must pass, the change gets a security review (ADR 0005), and a code owner approves.
 5. **Archive.** Once the last task is ticked, `spec-check` fails for that change and names it. A pull request of its
@@ -85,8 +86,9 @@ Everything runs in one Nix environment, the same one CI uses (ADR 0019); `flake.
 
 - **Dev container** (leaves your machine untouched): VS Code "Reopen in Container", Codespaces, or
   `devcontainer up --workspace-folder .`. On a Linux host, the `linux-hardware` variant
-  (`.devcontainer/linux-hardware/devcontainer.json`) passes in your GPU and PipeWire for real dictation; it is not
-  yet verified on real hardware (task 3.1b), and its file's comments cover the group and `XDG_RUNTIME_DIR` caveats.
+  (`.devcontainer/linux-hardware/devcontainer.json`) passes in your GPU and PipeWire for real dictation. It is not
+  yet verified on real hardware (task 3.1b): Vulkan there is untested, and the microphone still needs ALSA routed
+  to PipeWire. The file's comments cover the render group and `XDG_RUNTIME_DIR`.
 - **On the host**: install Nix with flakes, then `nix develop`, or `direnv allow` once (`.envrc` holds `use flake`).
 
 Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree, never in your real
@@ -141,10 +143,19 @@ What gets a record, its format and its statuses are in
 [ADR 0000](docs/adrs/0000-record-architecture-decisions.md). `just adr-new "Title"` starts one and prints the
 next steps; `just adr-list <path>` shows which records apply to a file.
 
+## Writing docs
+
+- Docs hold only what the code, `just help`, `--help` and the ADRs don't already tell you. Point to those instead
+  of restating them.
+- A README leads with what the thing is and a demo, then how to install and use it, then the details. It doesn't
+  list every command: it points to `<tool> help` and shows a few key commands for flavour.
+- A doc about one part of the code lives next to that code (as `scripts/journeys/README.md` does).
+- Keep docs short, so a code change rarely needs a docs change.
+
 ## Conventions
 
 - **Writing:** plain words, short sentences, no jargon and no filler. This holds for docs, specs, ADRs, UI text
-  and error messages. Docs hold only what the code, `just help`, `--help` and the ADRs do not say.
+  and error messages. How to write docs: [Writing docs](#writing-docs).
 - **Rules are checks:** a mechanical rule gets a blocking check in the same change, using the strongest tool that
   works (types, then linters, then scripts); judgment calls go to review. Exceptions are inline, with a reason
   (ADR 0002).
