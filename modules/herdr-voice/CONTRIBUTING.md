@@ -47,7 +47,9 @@ The journeys float the mic over herdr's tab node with `props.journey` (placing i
 test-mode build (`just earful-test-mode-build`, which `journey-run` and `journey-check` run first) with a script
 per path. In a journey the mic records what it shows in shared `journey.shown.herdr-voice` (the popup in
 `journey.shown.herdr-voice/popup`) for `expect(herdr).toShowInMod(...)`, and holds its timed forms until the step
-that asserted them ends, so screenshots do not depend on timing. This needs both `props.journey` and
+that asserted them ends, so screenshots do not depend on timing. The pulsing "Starting" mic and the "Transcribing"
+spinner hold still in journeys too (a screenshot waits for a still window); a script's `open_delay_ms` keeps a
+dictation starting, and `devices` gives named microphones at steady levels for the device test. This needs both `props.journey` and
 `HERDR_JOURNEY_SANDBOX=1` in the window's environment, which only the journey fixture sets; otherwise neither
 happens and `journey-release` is ignored.
 

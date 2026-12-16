@@ -109,13 +109,19 @@ SHALL a successful insert, unless its line breaks were joined into one line.
 
 ### Requirement: Busy states
 The system SHALL show a small "Busy" state naming where the active dictation is, with × to cancel it, when the
-person tries to start while a dictation is recording elsewhere, and SHALL NOT finish or move that dictation.
+person tries to start while a dictation is under way elsewhere (starting, recording or transcribing), and SHALL NOT
+finish or move that dictation.
 
 #### Scenario: Key pressed in another pane
 - **GIVEN** the mod started a dictation in pane A and it is recording
 - **WHEN** the person presses the toggle key while pane B is focused
 - **THEN** the control shows "Busy · in A" with ×, the dictation keeps recording for pane A
 - **AND** clicking × cancels it, and pressing the key while pane A is focused finishes it
+
+#### Scenario: Key pressed while pane A transcribes
+- **GIVEN** the mod's dictation for pane A is transcribing
+- **WHEN** the person presses the toggle key while pane B is focused
+- **THEN** the control shows "Busy · in A", nothing starts in pane B, and the text still goes to pane A
 
 #### Scenario: Another app is dictating
 - **GIVEN** another app is dictating through Earful
@@ -224,6 +230,11 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 - **GIVEN** no `earful` is on PATH or in the mod's install folder
 - **THEN** the mic shows a setup badge, and clicking it opens setup at "Install the dictation service"
 
+#### Scenario: Model download fails
+- **GIVEN** setup is at the model step
+- **WHEN** the model download fails (offline, or the server refuses it)
+- **THEN** setup says dictation is unavailable, why the download failed, and offers "Retry"
+
 #### Scenario: Earful too old
 - **GIVEN** the installed Earful reports an older protocol than the mod needs
 - **THEN** setup offers "Update Earful" and names the required version
@@ -286,7 +297,18 @@ is poor it SHALL offer a larger model.
 #### Scenario: Can't hear the person
 - **GIVEN** the practice dictation is recording
 - **WHEN** the level stays at its floor for 4 seconds
-- **THEN** setup says "We can't hear you" and lists the microphones with live levels
+- **THEN** setup stops the practice, says "We can't hear you" and lists the microphones with live levels
+
+#### Scenario: Pick another microphone
+- **GIVEN** setup lists the microphones with live levels
+- **WHEN** the person picks the one whose level moves when they speak
+- **THEN** setup uses that microphone and the practice starts over with it
+
+#### Scenario: Text looks wrong
+- **GIVEN** setup shows the practice transcript
+- **WHEN** the person says the text looks wrong
+- **THEN** setup offers the next larger model with its size, or to keep the current one, and after the download
+  the practice starts over with the larger model
 
 #### Scenario: Skip the practice
 - **WHEN** the person clicks "Skip"

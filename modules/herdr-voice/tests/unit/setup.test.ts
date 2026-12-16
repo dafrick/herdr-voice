@@ -8,7 +8,7 @@ import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMi
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { FLAT_MS, FlatWatch, coach } from "../../mod/lib/practice.js";
+import { FLAT_MS, FlatWatch, coach, deviceRows, largerModel } from "../../mod/lib/practice.js";
 
 const sha = "a".repeat(64);
 const lock = {
@@ -251,4 +251,55 @@ test("placement on a built-in layout: a copy, then the edit; a switch that never
   shown = "mine";
   assert.equal(await placeMic(herdr(true)), "mine");
   assert.deepEqual(runs.map(([c]) => c), ["layout.set"], "a personal layout is edited in place");
+});
+
+test("a larger model is the next one up of the same kind", () => {
+  const models = [
+    { id: "tiny", size_bytes: 75, english_only: false },
+    { id: "base", size_bytes: 142, english_only: false, selected: true },
+    { id: "base.en", size_bytes: 142, english_only: true },
+    { id: "medium", size_bytes: 1500, english_only: false },
+    { id: "small", size_bytes: 466, english_only: false },
+    { id: "small.en", size_bytes: 466, english_only: true },
+    { id: "silero", size_bytes: 1, english_only: false, companion: true },
+  ];
+  assert.equal(largerModel(models, "base").id, "small");
+  assert.equal(largerModel(models, "base.en").id, "small.en");
+  assert.equal(largerModel(models, "small").id, "medium");
+  assert.equal(largerModel(models, "medium"), null);
+  assert.equal(largerModel(models, "small.en"), null);
+  assert.equal(largerModel(models, "nope"), null);
+  assert.equal(largerModel(null, "base"), null);
+});
+
+test("the microphone list shows each device's live level, and which hear something", () => {
+  const devices = [
+    { name: "Built-in Microphone", default: true },
+    { name: "USB Headset", default: false },
+    { name: "Gone", default: false },
+  ];
+  const quiet = [0, 0, 0, 0, 0, 0, 0, 0.01];
+  const loud = [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6];
+  const rows = deviceRows(devices, {
+    devices: [
+      { name: "Built-in Microphone", levels: quiet },
+      { name: "USB Headset", levels: loud },
+      { name: "Gone", levels: [0, 0, 0, 0, 0, 0, 0, 0], detail: "not found" },
+    ],
+    ended: false,
+  });
+  assert.deepEqual(
+    rows.map((r: { id: string; label: string; heard: boolean; detail: string | null }) => [r.id, r.label, r.heard, r.detail]),
+    [
+      ["system", "System default (Built-in Microphone)", false, null],
+      ["Built-in Microphone", "Built-in Microphone", false, null],
+      ["USB Headset", "USB Headset", true, null],
+      ["Gone", "Gone", false, "not found"],
+    ],
+  );
+  assert.deepEqual(rows[2].levels, loud);
+  assert.equal(rows[3].levels, null);
+  // Before the first levels arrive, and without a default device.
+  const before = deviceRows([{ name: "USB Headset", default: false }], null);
+  assert.deepEqual(before.map((r: { label: string; levels: unknown }) => [r.label, r.levels]), [["System default", null], ["USB Headset", null]]);
 });

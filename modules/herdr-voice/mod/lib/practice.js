@@ -41,3 +41,36 @@ export function coach(state, key) {
       return "Transcribing…";
   }
 }
+
+/**
+ * The model setup offers when the practice text looks wrong (spec "Guided first dictation"): the smallest one
+ * larger than `selected`, of the same kind (English-only or not), or null when there is none.
+ */
+export function largerModel(models, selected) {
+  const now = (models ?? []).find((m) => m.id === selected && !m.companion);
+  if (!now) return null;
+  return (
+    models
+      .filter((m) => !m.companion && Boolean(m.english_only) === Boolean(now.english_only) && m.size_bytes > now.size_bytes)
+      .sort((a, b) => a.size_bytes - b.size_bytes)[0] ?? null
+  );
+}
+
+/**
+ * The microphone list of "We can't hear you": "System default" (naming the default) and each device, with its live
+ * levels from the latest `event.devices` (`test`), why it can't be tested, and whether it hears anything now.
+ * `{id, label, levels: number[] | null, detail: string | null, heard}`; `id` is what the config's `device` takes.
+ */
+export function deviceRows(devices, test) {
+  const live = new Map((test?.devices ?? []).map((d) => [d.name, d]));
+  const fallback = (devices ?? []).find((d) => d.default);
+  const row = (id, label, name) => {
+    const l = name === undefined ? undefined : live.get(name);
+    const levels = Array.isArray(l?.levels) && !l.detail ? l.levels : null;
+    return { id, label, levels, detail: l?.detail ?? null, heard: Boolean(levels?.some((v) => v > FLOOR)) };
+  };
+  return [
+    row("system", fallback ? `System default (${fallback.name})` : "System default", fallback?.name),
+    ...(devices ?? []).map((d) => row(d.name, d.name, d.name)),
+  ];
+}

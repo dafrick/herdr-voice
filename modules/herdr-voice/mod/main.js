@@ -283,12 +283,15 @@ class Mic {
     if (c.starting) return;
     const session = c.session();
     if (c.mine) {
+      const here = focused()?.terminal ?? null;
+      const elsewhere = source !== "click" && here && here !== c.mine.terminal;
       if (!session || session.state !== STATE.recording) {
-        if (session?.state === STATE.starting) await this.call("dictation.cancel", { id: c.mine.id });
+        if (session?.state === STATE.starting && !elsewhere) await this.call("dictation.cancel", { id: c.mine.id });
+        // Key pressed in another pane while ours starts or transcribes: Busy too, nothing changes (design 20).
+        else if (session && elsewhere) this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}` }, cx);
         return;
       }
-      const here = focused()?.terminal ?? null;
-      if (source !== "click" && here && here !== c.mine.terminal) {
+      if (elsewhere) {
         // Key pressed in another pane: the dictation keeps recording for its own pane (spec "Busy states").
         this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}` }, cx);
         return;
@@ -530,7 +533,7 @@ class Mic {
         content = h_flex()
           .gap(6)
           .items_center()
-          .child(svg(ICON("mic")).size(18).flex_none().text_color(t.foreground).loop("opacity", { from: 0.35, to: 1, period: 1000 }))
+          .child(this.moving(svg(ICON("mic")).size(18).flex_none().text_color(t.foreground), (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1000 })))
           .child(word(view.text, t.muted))
           .when(view.cancel, (el) => el.child(cancel));
         break;
@@ -538,7 +541,7 @@ class Mic {
         content = h_flex()
           .gap(6)
           .items_center()
-          .child(svg(ICON("ring")).size(18).flex_none().text_color(t.accent).spin(900))
+          .child(this.moving(svg(ICON("ring")).size(18).flex_none().text_color(t.accent), (el) => el.spin(900)))
           .child(word(view.text, t.muted))
           .when(view.cancel, (el) => el.child(cancel));
         break;
@@ -642,6 +645,14 @@ class Mic {
           .on_click((_e, cx) => this.run(cx, (cx) => this.act(noteAction, cx))),
       )
       .child(content);
+  }
+
+  /**
+   * The pulse of "Starting" and the spin of "Transcribing". In journeys they hold still, as the countdown does: a
+   * screenshot needs a still window (scripts/journeys/lib/herdr.ts, `shot`).
+   */
+  moving(el, animate) {
+    return this.journey ? el : animate(el);
   }
 
   /** The level meter: bars that follow the latest levels Earful sent, flat at their minimum in silence. */

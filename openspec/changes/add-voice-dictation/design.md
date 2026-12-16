@@ -606,8 +606,9 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   The popup opens its own connection while it is open.
 - **Toggle.** Start uses sink `herdr-terminal` and `focused().terminal` (split into `machine` and `terminal` for
   `machine/tN`). While our dictation records, the key or palette in another terminal shows "Busy · in
-  <pane>" (spec: "Busy · in A") and changes nothing; in its own terminal, or a click on ■, it finishes. A key press while still starting
-  cancels (nothing was said yet). Someone else's session (from `event.state`, or a `busy` reply) shows "Busy · in
+  <pane>" (spec: "Busy · in A") and changes nothing; in its own terminal, or a click on ■, it finishes. A key press
+  in its own terminal while still starting cancels (nothing was said yet), and while transcribing does nothing; in
+  another terminal it shows "Busy · in <pane>" in both cases too (the canvas: "Only transcribing? Busy too"). Someone else's session (from `event.state`, or a `busy` reply) shows "Busy · in
   <pane>" from its `target_label`, or "Busy · <label or owner>" when that is no terminal; × cancels it.
 - **Control.** One floating block, 32 px high: minimal 40 px (mic, check, crossed-out mic, with a 7 px badge dot: setup in
   the accent colour, kept in the warning colour, error in the error colour); small (110–170 px, an icon and a word: "Starting"
@@ -646,7 +647,9 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
 - **Journeys.** The mic is floated over the tab node by the journey layout with `props.journey`. With that prop
   and `HERDR_JOURNEY_SANDBOX=1` (set only by the journey fixture; the mod reads it once with `sh -c`), it records
   its shown words in shared state and holds its timed forms until released, so screenshots are deterministic;
-  `journey-release` does nothing otherwise. The popup records its words the same way. Earful runs in test mode with a synthetic tone, so the meter stands still; a stand-in agent
+  `journey-release` does nothing otherwise. The popup records its words the same way. In journeys the pulsing
+  "Starting" mic and the "Transcribing" spinner hold still too, since a screenshot waits for a still window; Earful's
+  script `open_delay_ms` keeps a dictation `starting` long enough to be seen. Earful runs in test mode with a synthetic tone, so the meter stands still; a stand-in agent
   (`tests/journeys/fake-agent.mjs`) shows its input line and what Enter would have sent.
 - **Model needs.** `State.needs` (`model`) is not shown yet: test mode reports it from the models folder, where
   journeys have no model, and the model step is setup's (task 7.6). A start without a model gets `error_model`,
@@ -705,9 +708,21 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   takes the toggle key itself; the mic ignores it.
 - **Practice.** A dictation with sink `return` on the popup's own connection; the step coaches each state
   ("Starting… wait for the bars before you speak", "Speak now…", "Transcribing…"), shows "You said: “…”" and
-  "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it says "We can't hear you. Pick the
-  microphone you speak into:" and lists "System default" and `devices.list`; picking one sets `device` and starts
-  over. Live levels per device are not in protocol 1.0.0, so the list has none yet. Skip ends setup too.
+  "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it cancels the practice dictation, says
+  "We can't hear you. Pick the microphone you speak into:" and lists "System default (<default>)" and
+  `devices.list`, each with eight live bars from a device test (`devices.monitor`, decision 17) once the practice
+  has ended; a device that hears something has its bars in the done colour, one that cannot be tested says why.
+  The arrow keys move through the list and Enter ("Use <device>") sets `device` (`system` for the default), ends
+  the test and starts the practice over ("Microphone: <device>."); the toggle key waits meanwhile. The test ends
+  by itself after 60 s ("Listen again" restarts it), and when the popup closes. Skip ends setup too.
+- **Larger model.** After the transcript, "The text looks wrong" (W) offers the next model up: the smallest larger
+  one of the same kind (English-only or not) in `models.list`, "<id> (<size>) hears more accurately than <now>,
+  but takes longer. Download it and try again?", with "Download <id>" and "Keep <now>" (K, which ends setup).
+  The download (`models.install`, which selects it) shows its progress; then the practice starts over ("Speech
+  model: <id>. Try it again."). Without a larger model the button is not shown. Whether the text is poor is the
+  person's call: setup cannot know what they read aloud as said, so it never judges the transcript itself.
+- **Model download fails.** A failed `event.models` ends the progress and the model step says "Dictation
+  unavailable: the download of <id> failed (<why>). Check your connection and retry." with Retry.
 
 ## Risks / Trade-offs
 

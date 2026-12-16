@@ -12,7 +12,7 @@ import { keyLabel, keyStatus, withBinding } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
-import { FlatWatch, SENTENCE, coach } from "./lib/practice.js";
+import { FlatWatch, SENTENCE, coach, deviceRows, largerModel } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -21,6 +21,25 @@ export const SETUP_DONE_KEY = "herdr-voice.setup-done";
 const SUGGESTED_MODEL = "base";
 
 const megabytes = (bytes) => (bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
+
+/** A device's live level in the microphone list: eight 3 px bars, 2 px in silence, 14 px at full. */
+function levelBars(levels, color) {
+  return h_flex()
+    .h(16)
+    .gap(2)
+    .items_center()
+    .flex_none()
+    .children(
+      levels.map((level, i) =>
+        div()
+          .id(`hv-device-bar-${i}`)
+          .w(3)
+          .h(Math.round(2 + 12 * Math.max(0, Math.min(1, Number(level) || 0))))
+          .rounded(1)
+          .bg(color),
+      ),
+    );
+}
 
 export class SetupFlow {
   /** `owner.notify(cx)` redraws the popup. */
@@ -36,7 +55,12 @@ export class SetupFlow {
     this.needs = [];
     this.pick = null;
     this.progress = null;
-    this.practice = { phase: "idle", transcript: null, flat: false, devices: [], id: null, state: null, watch: null };
+    /** The last model download that failed: `{id, detail}` (setup then offers Retry). */
+    this.failed = null;
+    // `test`: the latest `event.devices` of the device test "We can't hear you" runs; `highlight`: the device the
+    // arrow keys are on; `offer`: the larger model offered when the text looks wrong; `lead`: a line before the
+    // coaching after a new microphone or model.
+    this.practice = { phase: "idle", transcript: null, flat: false, devices: [], id: null, state: null, watch: null, test: null, testEnded: false, highlight: -1, offer: null, lead: null };
     this.loaded = false;
   }
 
@@ -62,7 +86,7 @@ export class SetupFlow {
         connect: (url) => WebSocket.connect(url),
         bin: this.found.bin,
         sleep: (ms) => cx.sleep(ms),
-        topics: [TOPIC.state, TOPIC.level, TOPIC.result, TOPIC.models],
+        topics: [TOPIC.state, TOPIC.level, TOPIC.result, TOPIC.models, TOPIC.devices],
         spawn: (client) =>
           cx.spawn(async (cx) => {
             client.on(EVENT["event.state"], (state) => this.onState(state, cx));
@@ -73,6 +97,7 @@ export class SetupFlow {
               cx.notify();
             });
             client.on(EVENT["event.models"], (progress) => this.onModels(progress, cx));
+            client.on(EVENT["event.devices"], (levels) => this.onDevices(levels, cx));
             await client.run();
             if (this.client === client) this.client = null;
             cx.notify();
@@ -163,14 +188,15 @@ export class SetupFlow {
     cx.notify();
   }
 
-  async installModel(cx) {
-    if (!this.client || !this.pick) return;
+  async installModel(cx, id = this.pick) {
+    if (!this.client || !id) return;
     this.error = null;
-    this.progress = { id: this.pick, state: "downloading", received: 0, total: this.models.find((m) => m.id === this.pick)?.size_bytes ?? 0 };
+    this.failed = null;
+    this.progress = { id, state: "downloading", received: 0, total: this.models.find((m) => m.id === id)?.size_bytes ?? 0 };
     try {
-      await this.client.call("models.install", { id: this.pick });
+      await this.client.call("models.install", { id });
     } catch (e) {
-      this.error = `Couldn't download ${this.pick}: ${e?.message ?? e}`;
+      this.failed = { id, detail: e?.message ?? String(e) };
       this.progress = null;
     }
     cx.notify();
@@ -181,10 +207,14 @@ export class SetupFlow {
     if (p.id !== this.progress.id) return;
     this.progress = { id: p.id, state: p.state, received: p.received_bytes, total: p.total_bytes };
     if (p.state === "installed" || p.state === "failed" || p.state === "cancelled") {
-      if (p.state === "failed") this.error = `The download of ${p.id} failed${p.detail ? `: ${p.detail}` : ""}`;
-      this.progress = p.state === "installed" ? null : this.progress;
+      // A failed download offers Retry (design 21); a cancelled one the list again.
+      if (p.state === "failed") this.failed = { id: p.id, detail: p.detail ?? null };
+      this.progress = null;
+      const offered = this.practice.offer?.id === p.id && p.state === "installed";
       cx.spawn(async (cx) => {
         await this.refreshModels().catch(() => {});
+        // The larger model is selected: the practice starts over with it.
+        if (offered) Object.assign(this.practice, { phase: "idle", transcript: null, offer: null, lead: `Speech model: ${p.id}. Try it again.` });
         cx.notify();
       });
     }
@@ -233,7 +263,8 @@ export class SetupFlow {
 
   async togglePractice(cx) {
     const p = this.practice;
-    if (!this.client) return;
+    // While the microphones are tested the key waits for a pick (or Skip).
+    if (!this.client || p.flat) return;
     if (p.id && (p.state === "starting" || p.state === "recording")) {
       await this.client.call("dictation.finish", { id: p.id }).catch(() => {});
       return;
@@ -278,6 +309,8 @@ export class SetupFlow {
           p.phase = "idle";
           this.error =
             code === OUTCOME.no_speech ? "Didn't hear anything. Try again." : code === OUTCOME.error_no_mic ? "No microphone found" : code === OUTCOME.cancelled ? null : "The practice dictation failed. Try again.";
+          // "We can't hear you": with the practice over, the microphones are free for a test of each.
+          if (p.flat) cx.spawn(async (cx) => this.testDevices(cx));
         }
       }
     }
@@ -288,27 +321,63 @@ export class SetupFlow {
     const p = this.practice;
     if (!p.id || level?.id !== p.id || p.state !== "recording" || p.flat) return;
     if (p.watch?.level(level.levels)) {
-      p.flat = true;
+      // Flat for 4 s: the practice stops, and once it has ended each microphone is tested (onState).
+      Object.assign(p, { flat: true, test: null, testEnded: false, highlight: -1, lead: null });
+      const id = p.id;
       cx.spawn(async (cx) => {
         p.devices = (await this.client.call("devices.list", {}).catch(() => [])) ?? [];
+        await this.client?.call("dictation.cancel", { id }).catch(() => {});
         cx.notify();
       });
       cx.notify();
     }
   }
 
-  async useDevice(name, cx) {
+  /** Starts (or restarts) the live level of each microphone (`devices.monitor`); it ends by itself after 60 s. */
+  async testDevices(cx) {
+    const p = this.practice;
+    if (!this.client || !p.flat) return;
+    p.testEnded = false;
     try {
-      if (this.practice.id) await this.client.call("dictation.cancel", { id: this.practice.id });
-      await this.client.call("config.set", { patch: { device: name } });
-      Object.assign(this.practice, { flat: false, phase: "idle", devices: [] });
-    } catch (e) {
-      this.error = `Couldn't use ${name}: ${e?.message ?? e}`;
+      await this.client.call("devices.monitor", {});
+    } catch {
+      p.testEnded = true;
     }
     cx.notify();
   }
 
+  onDevices(levels, cx) {
+    const p = this.practice;
+    if (!p.flat) return;
+    p.test = levels;
+    if (levels?.ended) p.testEnded = true;
+    cx.notify();
+  }
+
+  /** Picks the microphone the person speaks into (`system` for the default); the practice starts over with it. */
+  async useDevice(id, cx) {
+    const p = this.practice;
+    const row = deviceRows(p.devices, p.test).find((r) => r.id === id);
+    try {
+      await this.client.call("devices.unmonitor", {}).catch(() => {});
+      if (p.id) await this.client.call("dictation.cancel", { id: p.id });
+      await this.client.call("config.set", { patch: { device: id } });
+      Object.assign(p, { flat: false, phase: "idle", devices: [], test: null, testEnded: false, highlight: -1, lead: `Microphone: ${row?.label ?? id}.` });
+    } catch (e) {
+      this.error = `Couldn't use ${row?.label ?? id}: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  /** "The text looks wrong": offers the next model up (spec "Guided first dictation"). */
+  offerLarger() {
+    const selected = this.models?.find((m) => m.selected && !m.companion);
+    const larger = largerModel(this.models, selected?.id);
+    if (larger) this.practice.offer = { id: larger.id, size: larger.size_bytes, now: selected.id };
+  }
+
   finishSetup(how) {
+    if (this.practice.flat) this.client?.call("devices.unmonitor", {}).catch(() => {});
     this.practice.phase = how;
     this.holdKey(false);
     setShared(SETUP_DONE_KEY, true);
@@ -329,7 +398,11 @@ export class SetupFlow {
       out.push(row.title);
       if (row.text) out.push(row.text);
       for (const b of row.buttons ?? []) out.push(b.label);
-      for (const item of row.list ?? []) out.push(item.label);
+      for (const item of row.list ?? []) {
+        out.push(item.label);
+        if (item.detail) out.push(`${item.label}: ${item.detail}`);
+        if (item.heard) out.push(`heard:${item.id}`);
+      }
     }
     if (this.error) out.push(this.error);
     return out.filter(Boolean);
@@ -359,6 +432,12 @@ export class SetupFlow {
       const p = this.progress;
       if (p) {
         modelRow.text = p.state === "verifying" ? `Verifying ${p.id}…` : `Downloading ${p.id} · ${p.total ? Math.floor((100 * p.received) / p.total) : 0}%`;
+      } else if (this.failed) {
+        // Spec "Earful setup": no silent failure. Dictation waits for a model; Retry downloads it again.
+        const f = this.failed;
+        const why = f.detail?.replace(/^the download failed: /, "");
+        modelRow.text = `Dictation unavailable: the download of ${f.id} failed${why ? ` (${why})` : ""}. Check your connection and retry.`;
+        modelRow.buttons = [{ id: "hv-model-retry", label: "Retry", primary: true, run: (cx) => this.installModel(cx, f.id) }];
       } else {
         modelRow.list = this.models
           .filter((m) => !m.companion)
@@ -401,17 +480,42 @@ export class SetupFlow {
 
     // 5. Practice
     const p = this.practice;
-    const practiceRow = { id: "practice", title: p.phase === "heard" || p.phase === "done" ? "That's it" : "Try it", state: state("practice") };
+    const offer = p.phase === "heard" ? p.offer : null;
+    const practiceRow = {
+      id: "practice",
+      title: offer ? "Try a larger model" : p.phase === "heard" || p.phase === "done" ? "That's it" : "Try it",
+      state: state("practice"),
+    };
     if (state("practice") === "active") {
-      if (p.phase === "heard") {
+      if (offer) {
+        const pr = this.progress?.id === offer.id ? this.progress : null;
+        practiceRow.text = pr
+          ? `Downloading ${offer.id} · ${pr.total ? Math.floor((100 * pr.received) / pr.total) : 0}%`
+          : `${offer.id} (${megabytes(offer.size)}) hears more accurately than ${offer.now}, but takes longer. Download it and try again?`;
+        if (this.failed?.id === offer.id) practiceRow.text = `The download of ${offer.id} failed. Try again, or keep ${offer.now}.`;
+        practiceRow.buttons = pr
+          ? []
+          : [
+              { id: "hv-larger", label: `Download ${offer.id}`, primary: true, run: (cx) => this.installModel(cx, offer.id) },
+              { id: "hv-keep", label: `Keep ${offer.now}`, key: "k", run: () => this.finishSetup("done") },
+            ];
+      } else if (p.phase === "heard") {
         practiceRow.text = `You said: “${p.transcript ?? ""}”`;
+        const selected = this.models?.find((m) => m.selected && !m.companion);
         practiceRow.buttons = [{ id: "hv-done", label: "Done", primary: true, run: () => this.finishSetup("done") }];
+        if (largerModel(this.models, selected?.id)) practiceRow.buttons.push({ id: "hv-wrong", label: "The text looks wrong", key: "w", run: () => this.offerLarger() });
       } else if (p.flat) {
         practiceRow.text = "We can't hear you. Pick the microphone you speak into:";
-        practiceRow.list = [{ id: "system", label: "System default", on: false }, ...p.devices.map((d) => ({ id: d.name, label: d.name, on: false }))];
+        practiceRow.list = deviceRows(p.devices, p.test).map((r, i) => ({ ...r, on: i === p.highlight }));
         practiceRow.pickDevice = true;
+        const picked = practiceRow.list[p.highlight];
+        practiceRow.buttons = [
+          ...(picked ? [{ id: "hv-use-mic", label: `Use ${picked.label}`, primary: true, run: (cx) => this.useDevice(picked.id, cx) }] : []),
+          ...(p.testEnded ? [{ id: "hv-listen", label: "Listen again", primary: !picked, run: (cx) => this.testDevices(cx) }] : []),
+          { id: "hv-skip", label: "Skip", run: () => this.finishSetup("skipped") },
+        ];
       } else {
-        practiceRow.text = `${coach(p.state, this.keyName())} “${SENTENCE}”`;
+        practiceRow.text = `${p.lead && !p.id ? `${p.lead} ` : ""}${coach(p.state, this.keyName())} “${SENTENCE}”`;
         practiceRow.buttons = [
           { id: "hv-practice", label: p.id ? "Finish" : "Start", primary: true, run: (cx) => this.togglePractice(cx) },
           { id: "hv-skip", label: "Skip", run: () => this.finishSetup("skipped") },
@@ -439,15 +543,18 @@ export class SetupFlow {
     };
     if (key === "enter") return run(row.buttons?.find((b) => b.primary));
     if (key === "s") return run(row.buttons?.find((b) => b.label.startsWith("Skip")));
+    const keyed = row.buttons?.find((b) => b.key === key);
+    if (keyed) return run(keyed);
     if ((key === "down" || key === "up") && row.list?.length) {
-      const i = row.list.findIndex((item) => item.on);
-      const next = row.list[(Math.max(0, i) + (key === "down" ? 1 : row.list.length - 1)) % row.list.length];
+      const n = row.list.length;
       if (row.pickDevice) {
-        cx.spawn(async (cx) => {
-          await this.useDevice(next.id, cx);
-          cx.notify();
-        });
-      } else this.pick = next.id;
+        // The arrows move through the microphones; Enter uses the one they are on.
+        const i = this.practice.highlight;
+        this.practice.highlight = i < 0 ? (key === "down" ? 0 : n - 1) : (i + (key === "down" ? 1 : n - 1)) % n;
+      } else {
+        const i = row.list.findIndex((item) => item.on);
+        this.pick = row.list[(Math.max(0, i) + (key === "down" ? 1 : n - 1)) % n].id;
+      }
       cx.notify();
       return true;
     }
@@ -479,7 +586,8 @@ export class SetupFlow {
           });
         })
         .child(b.label)
-        .when(Boolean(b.primary), (el) => el.child(div().pl(8).text_size(10.5).opacity(0.7).child("Enter")));
+        .when(Boolean(b.primary), (el) => el.child(div().pl(8).text_size(10.5).opacity(0.7).child("Enter")))
+        .when(!b.primary && Boolean(b.key), (el) => el.child(div().pl(8).text_size(10.5).opacity(0.7).child(b.key.toUpperCase())));
     const body = v_flex().gap(10);
     if (!this.loaded) return body.child(div().text_size(12.5).text_color(t.muted).child("Looking for Earful…"));
     for (const row of this.rows()) {
@@ -487,7 +595,7 @@ export class SetupFlow {
         row.state === "done"
           ? svg(ICON("check")).size(16).flex_none().text_color(t.done)
           : div().size(16).flex_none().rounded_full().border_1().border_color(row.state === "active" ? t.accent : t.border);
-      const col = v_flex().flex_1().gap(6).child(div().text_size(13).font_medium().text_color(row.state === "waiting" ? t.dim : t.foreground).child(row.title));
+      const col = v_flex().flex_1().min_w_0().gap(6).child(div().text_size(13).font_medium().text_color(row.state === "waiting" ? t.dim : t.foreground).child(row.title));
       if (row.text) col.child(div().text_size(12).text_color(t.muted).whitespace_normal().child(row.text));
       if (row.list) {
         col.child(
@@ -515,7 +623,9 @@ export class SetupFlow {
                   }
                 })
                 .child(div().size(8).rounded_full().bg(item.on ? t.accent : t.border))
-                .child(div().text_size(12.5).child(item.label)),
+                .child(div().flex_1().text_size(12.5).child(item.label))
+                .when(Boolean(item.detail), (el) => el.child(div().text_size(11).text_color(t.dim).child(item.detail)))
+                .when(Array.isArray(item.levels), (el) => el.child(levelBars(item.levels, item.heard ? t.done : t.dim))),
             ),
           ),
         );
