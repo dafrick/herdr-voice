@@ -115,16 +115,32 @@ fn engine_with(
     results: Vec<ScriptedResult>,
     config: ConfigSource,
 ) -> (Engine, watch::Sender<Stop>) {
+    let model: ModelResolver = Arc::new(|_| Some(PathBuf::from("model")));
+    engine_full(
+        audio,
+        results,
+        config,
+        Sinks::from_list(vec![Box::new(ReturnSink)]),
+        model,
+    )
+}
+
+fn engine_full(
+    audio: Arc<dyn AudioSource>,
+    results: Vec<ScriptedResult>,
+    config: ConfigSource,
+    sinks: Sinks,
+    model: ModelResolver,
+) -> (Engine, watch::Sender<Stop>) {
     let deps = Deps {
         audio,
         transcriber: Arc::new(ScriptedTranscriber::new(results)),
         clipboard: Arc::new(NoClipboard),
-        sinks: Arc::new(Sinks::from_list(vec![Box::new(ReturnSink)])),
+        sinks: Arc::new(sinks),
         model: None,
         runtime_dir: None,
     };
     let (stop, stopping) = watch::channel(Stop::None);
-    let model: ModelResolver = Arc::new(|_| Some(PathBuf::from("model")));
     (
         Engine::new(Hub::default(), deps, model, config, stopping),
         stop,
@@ -395,4 +411,165 @@ async fn config_is_read_at_every_start_and_the_limit_capped() {
         .await
         .unwrap_err();
     assert_eq!(err.code, INVALID_PARAMS);
+}
+
+/// A sink that panics when it delivers (as one whose process died would fail).
+struct PanicSink;
+
+impl crate::sink::Sink for PanicSink {
+    fn kind(&self) -> SinkKind {
+        SinkKind::Clipboard
+    }
+
+    fn check(&self, _target: Option<&Target>) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn deliver(&self, text: &str, _opts: &DeliverOptions<'_>) -> Delivery {
+        // As an `expect` on a formatted value would: the message holds the text.
+        panic!("cannot paste {text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let model: ModelResolver = Arc::new(|_| Some(PathBuf::from("model")));
+    let (engine, _stop) = engine_full(
+        mic,
+        vec![ScriptedResult::Text {
+            text: "not lost 41c9".into(),
+            delay_ms: 0,
+        }],
+        Arc::new(crate::config::defaults),
+        Sinks::from_list(vec![Box::new(PanicSink)]),
+        model,
+    );
+    let params = DictationStartParams {
+        sink: SinkKind::Clipboard,
+        target: None,
+        limit_s: None,
+    };
+    let id = engine.start(&owner(), params).await.unwrap().id;
+    engine.finish(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::ErrorInternal);
+    let ended = engine.status().last_outcome.unwrap();
+    assert!(
+        ended.detail.as_deref().unwrap_or("").contains("clipboard"),
+        "{ended:?}"
+    );
+    let kept = engine.last().expect("the text is kept");
+    assert_eq!(kept.text, "not lost 41c9");
+    // The panic was reported by sink name, never with its message.
+    let reported = quiet::REPORTED.lock().unwrap().clone();
+    assert!(
+        reported
+            .iter()
+            .any(|l| l.contains("sink clipboard panicked")),
+        "{reported:?}"
+    );
+    assert!(reported.iter().all(|l| !l.contains("41c9")), "{reported:?}");
+    assert_eq!(kept.outcome.code, OutcomeCode::ErrorInternal);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_is_resolved_once_outside_the_state_lock() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let model: ModelResolver = Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Some(PathBuf::from("model"))
+    });
+    // The model setting changes between that look and the start.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let config: ConfigSource = Arc::new(move || {
+        let mut c = crate::config::defaults();
+        if reads.fetch_add(1, Ordering::SeqCst) > 0 {
+            c.model = "small".into();
+        }
+        c
+    });
+    let (engine, _stop) = engine_full(
+        mic,
+        vec![],
+        config,
+        Sinks::from_list(vec![Box::new(ReturnSink)]),
+        model,
+    );
+    let err = engine
+        .start(&owner(), start_params(None))
+        .await
+        .unwrap_err();
+    let data = err.error_data().unwrap();
+    assert_eq!(data.code, ErrorCode::ErrorModel);
+    assert!(data.detail.unwrap().contains("changed"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(engine.status().sessions.is_empty());
+}
+
+/// A models folder with a test catalogue: Whisper model `w` (4 bytes) and, when `vad`, a 3-byte voice activity
+/// model `v`.
+fn models_with(vad: bool) -> (tempfile::TempDir, Models, crate::config::Store) {
+    use crate::models::catalogue::{Catalogue, Entry};
+    use sha2::{Digest, Sha256};
+    let hex = |b: &[u8]| -> String {
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    let entry = |id: &str, bytes: &[u8]| Entry {
+        id: id.into(),
+        file: format!("ggml-{id}.bin"),
+        url: format!("https://127.0.0.1/{id}"),
+        sha256: hex(bytes),
+        size_bytes: bytes.len() as u64,
+        english_only: false,
+    };
+    let mut catalogue = Catalogue::new(vec![entry("w", b"wwww")]);
+    if vad {
+        catalogue = catalogue.with_vad(entry("v", b"vvv"));
+    }
+    // Removed when the guard drops, also when an assertion fails.
+    let tmp = tempfile::Builder::new()
+        .prefix("ses-models-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path().to_path_buf();
+    let mut config = crate::config::defaults();
+    config.model = "w".into();
+    let store = crate::config::Store::new(config, None, catalogue);
+    let models = Models::new(
+        dir.clone(),
+        crate::models::download::Fetch::default(),
+        Hub::default(),
+        store.clone(),
+    );
+    (tmp, models, store)
+}
+
+#[test]
+fn installed_model_needs_whisper_and_the_voice_activity_model() {
+    let (tmp, models, store) = models_with(true);
+    let dir = tmp.path();
+    let resolve = installed_model(Some(models), store.clone());
+    let config = store.get();
+    assert_eq!(resolve(&config), None, "nothing installed");
+    std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
+    assert_eq!(resolve(&config), None, "no voice activity model");
+    std::fs::write(dir.join("ggml-v.bin"), b"xxx").unwrap();
+    assert_eq!(resolve(&config), None, "a corrupt voice activity model");
+    std::fs::write(dir.join("ggml-v.bin"), b"vvv").unwrap();
+    assert_eq!(resolve(&config), Some(dir.join("ggml-w.bin")));
+    std::fs::write(dir.join("ggml-w.bin"), b"ww").unwrap();
+    assert_eq!(resolve(&config), None, "a Whisper file of the wrong size");
+
+    // A catalogue without a voice activity model needs only Whisper; no models folder means no model.
+    let (tmp, models, store) = models_with(false);
+    let dir = tmp.path();
+    std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
+    let resolve = installed_model(Some(models), store.clone());
+    assert_eq!(resolve(&store.get()), Some(dir.join("ggml-w.bin")));
+    assert_eq!(installed_model(None, store.clone())(&store.get()), None);
 }
