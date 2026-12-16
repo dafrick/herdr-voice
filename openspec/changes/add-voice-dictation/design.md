@@ -95,7 +95,8 @@ whisper.cpp statically linked; vocabulary becomes the initial prompt; features `
 The `vulkan` feature links `libvulkan.so.1` (whisper-rs 0.16), so a release tarball carries two binaries: `earful`
 (CPU, the entry point) and `libexec/earful-vulkan`. Before loading a model, `earful serve` probes the loader with
 `dlopen` and a device check in a child process; if both work it execs `earful-vulkan serve`, else it stays on CPU
-and reports the backend in `hello`. This keeps ADR 0017's one download and optional loader.
+and reports the backend in `hello`. This keeps ADR 0017's one download and optional loader. The same start-up choice picks between a baseline
+and an x86-64-v3 CPU build on x86_64 (decision 18, "CPU level").
 Silence: an energy gate before inference, then whisper's no-speech probability. Each kind of model runs on its own
 worker thread, fed by the pipeline (13).
 
@@ -217,6 +218,70 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   reconnect: the port and token change at every start, so the caller fetches them again.
 - **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
   `event.models`.
+
+### 18. Engine readings (tasks 4.1–4.4, 9.0)
+Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
+
+- **Sources.** Capture takes any `AudioSource`: the cpal microphone, or in tests and `test-mode` a WAV file or
+  silence (paced in real time). The cpal callback only converts samples to f32 and mixes channels down to mono,
+  into a lock-free ring buffer; a capture worker thread drains it every 10 ms, resamples to 16 kHz with rubato's
+  FFT resampler and keeps the recording as 16-bit samples (5 minutes ≈ 9.6 MB, as `docs/architecture.md` §5
+  says, rather than f32). The device's default config is used, whatever its format, rate and channels. The worker
+  owns the open device, so it releases the microphone itself whenever it stops.
+- **Levels.** Each `event.level` carries the levels of the last eight 100 ms windows of resampled audio, oldest
+  first, so the meter scrolls and shows the last 0.8 s. A level is the window's RMS on a decibel scale from
+  −60 dBFS (0) to 0 dBFS (1). Windows are counted in audio time, but events are at least 85 ms apart, so a backlog
+  of audio never sends more than 12 a second; the newest series wins.
+- **Device loss.** cpal errors that end the stream (device not available, stream invalidated) mark the device
+  lost. Others (xruns, ALSA backend errors, route changes), which cpal survives, are counted, and the count is
+  logged at the end. A device that delivers nothing for 1 s also counts as lost: behind PipeWire or PulseAudio an
+  unplugged USB mic often goes quiet rather than failing. Either way capture keeps what it has and reports it
+  once, so the session finishes with `mic_lost`.
+- **Failures and limits.** A capture error (the resampler) releases the device, sends a failure event and makes
+  `finish` fail (`error_mic`). Samples dropped because the worker fell behind are counted and the count logged.
+  Capture keeps at most the recording limit plus 5 s, whatever the session does, then reports that it is full.
+- **Energy gate.** 30 ms frames; the floor is the 10th percentile of their RMS. A frame is sound above −50 dBFS
+  and 10 dB above the floor; at least four sound frames (120 ms), three of them in a row (a syllable), or the
+  recording is `no_speech` without running the model. The floor makes steady hiss, hum and fan noise silence; the
+  run rule does the same for clicks, typing and knocks. Trade-off: speech passes down to about 5 dB SNR in steady
+  noise (tested), because its loud syllables still stand 10 dB above that noise; speech quieter than the noise
+  around it is lost, and noise that changes as fast as speech passes the gate.
+- **No-speech probability.** A segment is dropped when its no-speech probability is above 0.6 and its mean token
+  log probability below −1 (OpenAI's rule, which whisper.cpp also applies per window), or when its text is only
+  an annotation (`[BLANK_AUDIO]`, `(music)`, `*…*`) or punctuation. No text left is `no_speech`. Known gap:
+  whisper.cpp 1.8 reads that probability after the language and task tokens, not at the start token; with `tiny`
+  it stays near 0 for noise bursts that pass the gate, which become "Thank you." (an ignored model test records
+  it). Closing the gap needs a real voice detector, such as whisper.cpp's Silero VAD (an open question below).
+- **Whisper.** One worker thread owns the context and its state and keeps the last model loaded; jobs run in
+  order. A panic in a job is caught, the model dropped and loaded again by the next request; a worker that dies
+  anyway is replaced. Each request carries a cancel token, checked through whisper's abort callback, so a cancel
+  (or dropping the transcriber) stops inference within a step and returns "cancelled". Greedy decoding with
+  `best_of` 5 for temperature fallback, up to 8 threads, no context carried between windows, non-speech tokens
+  suppressed. English-only models always get `en`. whisper.cpp's logging is routed away, since it can print
+  transcript fragments. Tuning (beam search, audio context) waits for the model tests.
+- **Vocabulary prompt.** The terms, with control characters (NUL included) turned into spaces, blanks and repeats
+  dropped, at most 100 of 80 characters, joined as `term, term, term.`.
+- **Replacement rules.** One left-to-right pass; at each word start the longest `from` wins, the earlier rule
+  among equally long ones. Letters match ignoring case (per character, so `ß` does not match `SS`), any
+  whitespace matches any whitespace, and `'`, `’` and `ʼ` match each other. Letters, digits and `_` are word
+  characters, and so is an apostrophe between two of them (`code's` is one word; a quote mark is not part of
+  one). A rule that starts or ends with punctuation needs no word boundary on that side. Replaced text is not
+  searched again.
+- **Test scripts** (9.0). A JSON *test script* names the audio (`silence` or a WAV file, and what happens at its
+  end: silence, stop or a lost microphone) and the transcription results in order (text, no speech or error, each
+  with a delay that a cancel cuts short). The format is versioned and documented in Earful's CONTRIBUTING.md
+  (published interface). How `earful serve` is given a script, and its refusal in release builds, belong to the
+  service.
+- **CPU level.** On x86_64 a ggml built for the x86-64 baseline is about ten times slower than one built for
+  x86-64-v3 (AVX2, FMA, F16C): `tiny` on 4 s of speech takes 10.6 s against 1.1 s on 8 cores. Development and CI
+  builds use x86-64-v3 (`GGML_*` in the root `.cargo/config.toml`). Release tarballs carry both a baseline and a
+  v3 build, and the entry point picks one at start from the CPU's features, as it picks the Vulkan build
+  (decision 5). So there is still one download (ADR 0017), and a CPU without AVX2 never crashes on an illegal
+  instruction. The release build passes `GGML_AVX2=OFF` and the others for the baseline variant, since `[env]`
+  does not override variables already set (task 8.5).
+- **Real-model tests.** `tests/models/` is a Cargo test target of the `earful` crate, skipped unless
+  `EARFUL_MODEL_TEST=1`. The model is downloaded once per process into a file of its own and renamed into the
+  cache. The speech fixture is a CC0 LibriVox recording (`fixtures/SOURCES.md`).
 
 ## Risks / Trade-offs
 

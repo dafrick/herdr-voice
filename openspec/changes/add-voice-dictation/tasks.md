@@ -22,10 +22,10 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 4. Recording and transcription
 
-- [ ] 4.1 cpal capture to memory, 16 kHz resample, RMS levels at 10 Hz as `event.level`; test with a fake input stream
-- [ ] 4.2 whisper-rs transcription with vocabulary prompt and language; model warm across sessions; test with a short WAV fixture
-- [ ] 4.3 Silence detection (energy gate + no-speech probability) → `no_speech`; test with silence and speech fixtures
-- [ ] 4.4 Replacement rules (single pass, whole words, raw kept); test the cascading case
+- [x] 4.1 cpal capture to memory, 16 kHz resample, RMS levels at 10 Hz as `event.level`; test with a fake input stream
+- [x] 4.2 whisper-rs transcription with vocabulary prompt and language; model warm across sessions; test with a short WAV fixture
+- [x] 4.3 Silence detection (energy gate + no-speech probability) → `no_speech`; test with silence and speech fixtures
+- [x] 4.4 Replacement rules (single pass, whole words, raw kept); test the cascading case
 
 ## 5. Sessions
 
@@ -55,11 +55,13 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [ ] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`; verify a fresh agent can follow it
 - [ ] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
-- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format (cargo vet) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
+- [ ] 8.4 Audit tokio-tungstenite, tungstenite, getrandom, futures-util, toon-format and the engine's cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, rubato (with its DSP crates), ringbuf and hound (cargo vet) before the first Earful release; replace their exemptions in `modules/earful/supply-chain/` with audits (ADR 0005)
+
+- [ ] 8.5 CPU variants on x86_64 (design 18, "CPU level"): build a baseline variant with `GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF` beside the x86-64-v3 one in the same tarball; the entry point picks one from the CPU's features before loading a model, together with the Vulkan choice of design 5; test that it picks the baseline on a CPU without AVX2 and v3 on one with it
 
 ## 9. Test mode and real-model tests
 
-- [ ] 9.0 Earful `test-mode` build feature (ADR 0018): audio from a WAV file or silence, scripted transcription (text, no speech, error) with delays, script format in Earful's `CONTRIBUTING.md`; off in release builds (`cargo tree` check); test that scripted and real input reach the same outcomes for no speech, error and success
+- [ ] 9.0 Earful `test-mode` build feature (ADR 0018): audio from a WAV file or silence, scripted transcription (text, no speech, error) with delays, script format in Earful's `CONTRIBUTING.md`; off in release builds (a `cargo tree -e features` check in the release workflow that fails when `test-mode` or `hound` is in a release build); the engine half (test sources, `ScriptedTranscriber`, script format) is done, the service half (`earful serve` taking a script, refusing it without the feature) is not; test that scripted and real input reach the same outcomes for no speech, error and success
 - [ ] 9.0a Real-model tests in `modules/earful/tests/models/` per design 16: English and German fixtures with word error rate limits for `tiny` and `base`, vocabulary hints, silence, a recording longer than one chunk, missing/corrupt/wrong-checksum model, a cut and resumed download, microphone lost mid-recording (fake device), cancel during transcription, service killed during transcription; fill `PATHS`
 
 ## 10. Journeys (ADR 0018)

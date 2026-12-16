@@ -9,11 +9,23 @@ publish.workspace = true
 name = "earful"
 path = "src/main.rs"
 
+[features]
+default = []
+# whisper.cpp's Vulkan backend (design 5). Links libvulkan.so.1; the default build is CPU only.
+vulkan = ["whisper-rs/vulkan"]
+# Earful's test mode (ADR 0018, design 16): audio from a WAV file or silence and scripted transcription. Never in
+# release builds.
+test-mode = ["dep:hound"]
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+cpal = "=0.18.2"
 earful-proto = { version = "0.0.0", path = "../earful-proto" }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
+hound = { version = "=3.5.1", optional = true }
+ringbuf = "=0.6.0"
+rubato = "=5.1.1"
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -22,3 +34,12 @@ tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "net", "time"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toon-format = { version = "=0.7.0", default-features = false }
+whisper-rs = "=0.16.0"
+
+# Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
+[[test]]
+name = "model-tiny"
+path = "../../tests/models/tiny.rs"
+
+[dev-dependencies]
+hound = "=3.5.1"

@@ -18,6 +18,7 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. They need no npm packages to run; `tsc` (from the root `package.json`) only checks their types. |
 | `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` and Earful's TS client, one lock file. |
 | `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
+| `.cargo/config.toml` | Cargo settings for every module's workspace: the CPU level whisper.cpp is built for ([Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#building-whispercpp)). |
 | `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates, the workflows in `workflows/` and `dependabot.yml`. |
 
 ## Status
@@ -241,7 +242,9 @@ and run `just actions-check`.
   privately, as `SECURITY.md` explains.
 - **Modules:** a module uses another only through its published interface (for Earful, the protocol schema and
   generated clients), never its source files; `module-check` enforces it (ADR 0003).
-- **Privacy:** tests and fixtures use synthetic audio and text only.
+- **Privacy:** tests and fixtures use synthetic audio and text, or recordings whose recording (not only the text)
+  is in the public domain or under CC0, with source and licence recorded next to them (for Earful,
+  `modules/earful/tests/models/fixtures/SOURCES.md`); never anyone's private voice.
 - **References:** Theyisuskill/herdr-voice is a source of ideas only; do not copy its code.
 
 ## Releases
