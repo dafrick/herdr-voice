@@ -15,8 +15,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `docs/adrs/` | Architecture decision records, one file each. |
 | `docs/research/` | Notes from research that informed decisions. |
 | `openspec/` | Specs (how the software behaves) and changes (what we plan to change). |
-| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002) and shared helpers in `scripts/lib/`. Each has a `*.test.ts` next to it. They need no npm packages to run; `tsc` (from the root `package.json`) only checks their types. |
-| `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` and Earful's TS client, one lock file. |
+| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002), shared helpers in `scripts/lib/`, the journey runner in `scripts/journeys/`, `dev.ts` (runtime folders under `.dev/`) and `model-cache.ts`. Each has a `*.test.ts` next to it. Only the journeys need an npm package (Playwright Test); `tsc` (from the root `package.json`) checks their types. |
+| `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` (tsc, Playwright Test for the journeys, never its browsers) and Earful's TS client, one lock file, install scripts off. |
 | `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
 | `.cargo/config.toml` | Cargo settings for every module's workspace: the CPU level whisper.cpp is built for ([Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#building-whispercpp)). |
 | `.github/` | `CODEOWNERS` (its module section is generated), issue and pull request templates, the workflows in `workflows/` and `dependabot.yml`. |
@@ -25,7 +25,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
 crates, the module documents, the `justfile`, the ADR tool, the Nix dev shell, the pre-commit hook and the
-checks listed under [Commands](#commands) are in, and so is CI (see [CI](#ci)). The
+checks listed under [Commands](#commands), the [journey runner](#user-journeys) and the model cache are in, and so is CI
+(see [CI](#ci)). The
 other checks described there follow.
 
 ## Development environment
@@ -44,8 +45,10 @@ pins it. Pick one of two ways in:
   its comment says; if `XDG_RUNTIME_DIR` is unset on your host, the PipeWire mount assumes `/run/user/1000`.
 - **On the host**: install Nix with flakes enabled, then run `nix develop` in the repo, or `direnv allow` once to
   enter it on `cd` (`.envrc` holds `use flake`). Tools live in the Nix store, not your system. Recipes that start
-  Earful or herdr-app keep their files under `.dev/` in the working tree (`$HERDR_VOICE_DEV_DIR`); `just dev-clean`
-  removes them.
+  Earful or herdr-app keep their files under `.dev/` in the working tree (`$HERDR_VOICE_DEV_DIR`): they run
+  through `node scripts/dev.ts env --`, which points `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
+  `XDG_CACHE_HOME` there. `XDG_RUNTIME_DIR` holds sockets, whose paths are limited to 107 bytes, so it is a short
+  private folder `/tmp/hv-<hash>` instead. `just dev-clean` stops this working tree's leftover journey sandboxes and removes both.
 
 The shell provides, on every system:
 
@@ -121,7 +124,7 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
-`spec-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`,
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
 `suppress-check` and `actions-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
@@ -214,6 +217,38 @@ your tree is clean (`git status`) and that you are at the pull request's commit,
 commit of a release (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, and for an annotated tag the commit it
 points to) with the version as a comment, grant a job only the permissions it needs with a comment saying why,
 and run `just actions-check`.
+
+## User journeys
+
+Each user journey is a Playwright Test file (ADR 0018) in `modules/<module>/tests/journeys/<journey>.journey.ts`;
+each test in it is one path. Only Playwright's test runner is used, from the pnpm lock file; never install its
+browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
+
+- **Write**: import `test` and `expect` from `scripts/journeys/journey.ts`. Describe each step with
+  `journey.you|service|check|outcome|note(id, title, {sub?, branch?}, fn)`: who acts, what is checked, which branch
+  is taken. Steps with the same id in different tests are the same step, so give shared steps the same id and
+  title, and they must look the same on every path (the reporter compares their screenshots). A `check` or
+  `outcome` step must assert what the person sees through `expect(herdr)`: `toShowNote(text)` (an open
+  notification whose first line of title or body contains the text), `toShowOverlay(name)`, `toReportNoErrors()`.
+  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`.
+- **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with
+  `toShowNote` ends, so screenshots do not depend on timing. Assert every notification a path posts.
+- **Run**: `just journey-run` runs every journey, each path in a fresh headless herdr-app (the pinned release, the
+  module's `mod/` installed, lavapipe) and writes `modules/<module>/docs/journeys/`: `<journey>.html` (the
+  storyboard: click a step or branch to follow its paths, ▶ plays a path), `<journey>-<path>.gif`, `<journey>.json`
+  (the graph and assertions), one screenshot per step and `index.html`. Commit them with the change.
+- **Check**: `just journey-check` runs the journeys into a copy of that output and fails, naming the journey, when
+  a journey fails or a file differs: the graph and assertions exactly, screenshots beyond a small per-pixel
+  tolerance (`scripts/journeys/lib/output.ts`). journey-run keeps a screenshot within the tolerance as it is, so
+  reruns change nothing. It is a step of `just check`, so CI runs it.
+- The runner's own sample, a mod with a label and a journey with two paths, is in `scripts/journeys/sample/`.
+- The herdr-app sandbox script is vendored from the pinned release with two small fixes
+  (`scripts/journeys/sandbox/UPSTREAM.md`); only the `herdr` fixture (`scripts/journeys/lib/herdr.ts`) uses it.
+  Each sandbox has a unique name and its own herdr-core session, so a herdr you run yourself is never touched.
+
+**Model tests.** `just model-test` (not in `just check`) fetches the models in
+`modules/earful/tests/models/models.json` to `$XDG_CACHE_HOME/earful-test-models` (under `.dev/`), verifying each
+SHA-256; a mismatch fails and deletes the download. The tests themselves arrive with `add-voice-dictation`.
 
 ## Architecture decision records
 

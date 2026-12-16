@@ -1,0 +1,4 @@
+# Pins for sandbox-input.py, which the sandbox script runs with `uv run --with python-xlib`. The herdr fixture passes
+# this file as UV_CONSTRAINT, so uv installs these versions and no newer ones. uv keeps them in $XDG_CACHE_HOME (.dev/).
+python-xlib==0.33
+six==1.17.0

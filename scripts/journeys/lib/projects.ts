@@ -1,0 +1,35 @@
+// The journey projects (design 2g): one per module that has tests/journeys/, plus the runner's own sample. Each
+// writes its storyboards to its docs/journeys/, and installs its mod (modules/<module>/mod/, named after the module).
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { listModules } from "../../lib/repo.ts";
+import type { Mod } from "./herdr.ts";
+
+export interface JourneyProjectSpec {
+  name: string;
+  /** Folder of the journey tests (`*.journey.ts`), relative to the repo root. */
+  testDir: string;
+  /** Folder of the generated storyboards, relative to the repo root. */
+  docs: string;
+  mods: Mod[];
+}
+
+/** The runner's self-test: a sample mod and a journey with two paths (scripts/journeys/sample/). */
+const sample: JourneyProjectSpec = {
+  name: "journey-sample",
+  testDir: "scripts/journeys/sample/tests/journeys",
+  docs: "scripts/journeys/sample/docs/journeys",
+  mods: [{ name: "journey-sample", dir: "scripts/journeys/sample/mod" }],
+};
+
+export function journeyProjects(root: string): JourneyProjectSpec[] {
+  const modules = listModules(root)
+    .filter((m) => existsSync(join(root, "modules", m, "tests/journeys")))
+    .map((m) => ({
+      name: m,
+      testDir: `modules/${m}/tests/journeys`,
+      docs: `modules/${m}/docs/journeys`,
+      mods: existsSync(join(root, "modules", m, "mod")) ? [{ name: m, dir: `modules/${m}/mod` }] : [],
+    }));
+  return [sample, ...modules];
+}
