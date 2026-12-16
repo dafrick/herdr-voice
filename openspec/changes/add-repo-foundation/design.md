@@ -323,7 +323,9 @@ As built (PR 1d, 2026-12-16):
   whisper.cpp twice (with and without Vulkan shaders). `check` restores `~/.cargo/registry/{index,cache}` and
   `modules/*/target` (without `*/incremental`) with `actions/cache/restore`, keyed on `modules/*/Cargo.lock`,
   `rust-toolchain.toml`, `flake.lock` and `.cargo/config.toml`, falling back to the newest cache with the same
-  prefix, and saves with `actions/cache/save` after a passing run only when the exact key missed. Swatinem's
+  prefix, and saves with `actions/cache/save` after a passing run only when the exact key missed. Measured on this
+  pull request: `check` took 6 min 37 s with an empty cache and about 2 min (1 min 47 s to 2 min 10 s, of which
+  about 1 min restores the Nix store and 12 s the Cargo cache) with it. Swatinem's
   rust-cache was not taken: it runs the runner's own `cargo`/`rustc` (rustup would install the toolchain outside
   Nix). `actions-check` allows `actions/cache` (also for the model cache), its `restore` and `save` parts, the
   artifact actions and `attest-build-provenance`, and a `run:` step may set `GH_TOKEN`, only to `${{ github.token
