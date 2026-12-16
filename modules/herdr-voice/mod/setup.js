@@ -347,9 +347,10 @@ export class SetupFlow {
   async testDevices(cx) {
     const p = this.practice;
     if (!this.client || !mayTestDevices(p)) return;
-    Object.assign(p, { testEnded: false, test: null });
+    Object.assign(p, { testEnded: false, test: null, testId: null });
     try {
-      await this.client.call("devices.monitor", {});
+      const started = await this.client.call("devices.monitor", {});
+      p.testId = started?.test_id ?? null;
       // Setup ended while the test started: close the microphones again at once.
       if (!mayTestDevices(p)) await this.client.call("devices.unmonitor", {}).catch(() => {});
     } catch {

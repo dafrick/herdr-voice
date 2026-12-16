@@ -83,9 +83,10 @@ export function mayTestDevices(p) {
   return Boolean(p.flat) && p.phase !== "done" && p.phase !== "skipped";
 }
 
-/** Takes an `event.devices` into the practice state when it is still wanted; returns whether it was. */
+/** Takes an `event.devices` of our test into the practice state when it is still wanted; returns whether it was. */
 export function acceptDevices(p, levels) {
-  if (!mayTestDevices(p)) return false;
+  // Only the test `devices.monitor` last answered with (`p.testId`): a replaced test's late events are not ours.
+  if (!mayTestDevices(p) || !p.testId || levels?.test_id !== p.testId) return false;
   p.test = levels;
   if (levels?.ended) p.testEnded = true;
   return true;
@@ -96,7 +97,7 @@ export function acceptDevices(p, levels) {
  * afterwards (the cancel coming back) never starts a device test.
  */
 export function endPractice(p, how) {
-  Object.assign(p, { phase: how, flat: false, test: null, testEnded: false, highlight: -1, offer: null, pendingDevice: null });
+  Object.assign(p, { phase: how, flat: false, test: null, testEnded: false, testId: null, highlight: -1, offer: null, pendingDevice: null });
   return p;
 }
 

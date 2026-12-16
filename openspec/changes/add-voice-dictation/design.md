@@ -713,7 +713,7 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and
   Enter." and lists "System default (<default>)" and
   `devices.list`, each with eight live bars from a device test (`devices.monitor`, decision 17) once the practice
-  has ended; a device that hears something has its bars in the done colour, one that cannot be tested says why.
+  has ended (only events with that test's `test_id` count, so a replaced test's late `ended` stops nothing); a device that hears something has its bars in the done colour, one that cannot be tested says why.
   The arrow keys move through the list and Enter ("Use <device>") sets `device` (`system` for the default), ends
   the test and starts the practice over ("Microphone: <device>."); the toggle key waits meanwhile. A pick made
   before the cancelled practice has ended is used once it has. The test ends by itself after 60 s: the bars then

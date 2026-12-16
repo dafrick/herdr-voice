@@ -324,12 +324,23 @@ test("skipping setup while the microphones are listed means no device test ever 
 });
 
 test("device levels are taken while the list is shown, and the test's end is noted", () => {
-  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null };
-  const live = { devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0.6, 0.6, 0.6, 0.6] }], ended: false };
+  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: "t-2" };
+  const live = { test_id: "t-2", devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0.6, 0.6, 0.6, 0.6] }], ended: false };
   assert.equal(acceptDevices(p, live), true);
   assert.equal(p.test, live);
   assert.equal(acceptDevices(p, { ...live, ended: true }), true);
   assert.equal(p.testEnded, true);
+});
+
+test("events of another device test (one this one replaced) are ignored", () => {
+  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: "t-2" };
+  // The replaced test's last event comes after the new test has started: it must not stop the new one.
+  assert.equal(acceptDevices(p, { test_id: "t-1", devices: [], ended: true }), false);
+  assert.equal(p.testEnded, false);
+  assert.equal(p.test, null);
+  // Before `devices.monitor` has answered, no test is ours yet.
+  const q = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: null };
+  assert.equal(acceptDevices(q, { test_id: "t-3", devices: [], ended: false }), false);
 });
 
 test("after the 60 s test the bars show as stopped, not as live", () => {
