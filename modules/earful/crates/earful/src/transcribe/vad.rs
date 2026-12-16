@@ -349,14 +349,14 @@ mod tests {
             "{why}"
         );
         // Right size but not a model: the size check passes, loading it fails and says what to do.
-        std::fs::write(&path, vec![0u8; VAD_MODEL_SIZE as usize]).unwrap();
+        std::fs::write(&path, vec![0u8; VAD_SIZE_BYTES as usize]).unwrap();
         assert_eq!(check_file(&path), VadFile::Ready);
         let err = Detector::load(&path).err().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(err.contains("install"), "{err}");
         assert_eq!(
             model_path(Path::new("/m/ggml-base.bin")),
-            Path::new("/m").join(VAD_MODEL_FILE)
+            Path::new("/m").join(VAD_FILE)
         );
     }
 
@@ -389,20 +389,19 @@ mod tests {
     }
 
     #[test]
-    fn the_constants_match_the_model_test_list() {
-        // One source of truth until the model catalogue lists the VAD model: models.json, which `just model-test`
-        // fetches, must name the same file, URL, SHA-256 and size.
+    fn the_catalogue_and_the_model_test_list_agree() {
+        // The catalogue is the source; models.json, which `just model-test` and the model tests fetch, must name the
+        // same file, URL, SHA-256 and size.
         let list: serde_json::Value =
             serde_json::from_str(include_str!("../../../../tests/models/models.json")).unwrap();
         let entry = list["models"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|m| m["name"] == VAD_MODEL_FILE)
+            .find(|m| m["name"] == VAD_FILE)
             .expect("the VAD model is in models.json");
-        assert_eq!(entry["url"], VAD_MODEL_URL);
-        assert_eq!(entry["sha256"], VAD_MODEL_SHA256);
-        assert_eq!(entry["size"], VAD_MODEL_SIZE);
-        assert!(VAD_MODEL_URL.ends_with(VAD_MODEL_FILE));
+        assert_eq!(entry["url"], catalogue::VAD_URL);
+        assert_eq!(entry["sha256"], catalogue::VAD_SHA256);
+        assert_eq!(entry["size"], VAD_SIZE_BYTES);
     }
 }

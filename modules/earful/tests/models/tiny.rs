@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use earful::models::catalogue;
 use earful::transcribe::{
     CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber,
     silence, vad,
@@ -23,11 +24,6 @@ const MODELS_JSON: &str = include_str!("models.json");
 /// A word the fixture's transcript must contain: it is LibriVox's preamble, "This is a LibriVox recording. All
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
 const FIXTURE_WORD: &str = "recording";
-
-/// The tiny model, or `None` when model tests are off.
-fn tiny() -> Option<PathBuf> {
-    models().map(|(tiny, _)| tiny)
-}
 
 /// The tiny model and the Silero VAD model, or `None` when model tests are off. Tests run in parallel; each
 /// download happens once per process, into a file only this process writes, which is renamed into place when its
@@ -44,7 +40,7 @@ fn models() -> Option<(PathBuf, PathBuf)> {
                 let tiny = std::env::var_os("EARFUL_TINY_MODEL")
                     .map_or_else(|| fetch("ggml-tiny.bin"), PathBuf::from);
                 let vad = std::env::var_os("EARFUL_VAD_MODEL")
-                    .map_or_else(|| fetch(vad::VAD_MODEL_FILE), PathBuf::from);
+                    .map_or_else(|| fetch(catalogue::VAD_FILE), PathBuf::from);
                 (tiny, vad)
             })
             .clone(),
@@ -395,25 +391,11 @@ fn cancel_stops_voice_detection() {
 }
 
 #[test]
-fn without_the_vad_model_the_energy_gate_still_works() {
-    let Some(model) = tiny() else { return };
-    let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
-    assert_eq!(
-        w.transcribe(request(&model, vec![0.0; 16_000])).unwrap(),
-        Transcript::NoSpeech
-    );
-    let text = words(
-        &w.transcribe(request(&model, fixture("speech.wav")))
-            .unwrap(),
-    );
-    assert!(text.contains(FIXTURE_WORD), "{text}");
-    assert_eq!(w.vad_loads(), 0);
-}
-
-#[test]
 fn cancel_stops_inference() {
-    let Some(model) = tiny() else { return };
-    let w = std::sync::Arc::new(WhisperTranscriber::new().unwrap());
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
+    let w = std::sync::Arc::new(w);
     // Five minutes of speech (the default limit) takes seconds; cancel shortly after it starts.
     let speech = fixture("speech.wav");
     let audio: Vec<f32> = speech.iter().cycle().take(16_000 * 300).copied().collect();
@@ -442,8 +424,9 @@ fn cancel_stops_inference() {
 
 #[test]
 fn missing_and_corrupt_models_fail_to_load() {
-    let Some(_) = tiny() else { return };
-    let w = WhisperTranscriber::new().unwrap();
+    let Some((w, _)) = transcriber() else {
+        return;
+    };
     let speech = fixture("speech.wav");
     let missing = PathBuf::from("/nonexistent/ggml-none.bin");
     assert!(matches!(
