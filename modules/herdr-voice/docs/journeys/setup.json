@@ -36,7 +36,8 @@
       "column": 0,
       "row": 2,
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -96,7 +97,8 @@
       "column": 1,
       "row": 2,
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -148,7 +150,8 @@
       "column": 2,
       "row": 2,
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -219,7 +222,8 @@
       "column": 3,
       "row": 2,
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -315,12 +319,25 @@
       ]
     },
     {
+      "id": "skip-main",
+      "kind": "you",
+      "title": "You press S: “Skip, use the key”",
+      "checks": [
+        "herdr-voice/popup shows \"No mic: the key dictates\""
+      ],
+      "column": 4,
+      "row": 5,
+      "paths": [
+        "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
       "id": "practice-silent",
       "kind": "you",
       "title": "You press Ctrl+Space and say nothing",
       "checks": [],
       "column": 4,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard"
       ]
@@ -333,7 +350,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-use-the-key"
       ]
@@ -398,16 +415,30 @@
     {
       "id": "copy-made",
       "kind": "outcome",
-      "title": "herdr shows the copy, “Herdr + mic”, with the mic; “Herdr” is unchanged",
+      "title": "herdr shows the copy, “Herdr + mic”, with the mic",
       "checks": [
         "shows layout \"main-mic\"",
-        "shows floating block \"herdr-voice-mic\"",
+        "shows floating block \"herdr-voice-mic\", drawn",
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 5,
       "row": 4,
       "paths": [
         "herdr-s-own-layout"
+      ]
+    },
+    {
+      "id": "key-copy-made",
+      "kind": "outcome",
+      "title": "herdr shows the copy “Herdr + key”: no mic shows, a hidden copy answers the key",
+      "checks": [
+        "shows layout \"main-key\"",
+        "shows floating block \"herdr-voice-mic\", drawing nothing"
+      ],
+      "column": 5,
+      "row": 5,
+      "paths": [
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -419,7 +450,7 @@
         "herdr-voice/popup shows \"practice:flat\""
       ],
       "column": 5,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard"
       ]
@@ -430,10 +461,10 @@
       "title": "No mic shows; a hidden copy answers the key",
       "checks": [
         "herdr-voice/popup shows \"No mic: the key dictates\"",
-        "shows floating block \"herdr-voice-mic\""
+        "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-use-the-key"
       ]
@@ -465,6 +496,21 @@
       ]
     },
     {
+      "id": "main-unchanged",
+      "kind": "check",
+      "title": "Switched back, “Herdr” itself is unchanged: no mic",
+      "checks": [
+        "shows layout \"main\"",
+        "no floating block \"herdr-voice-mic\""
+      ],
+      "column": 6,
+      "row": 2,
+      "paths": [
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
       "id": "close-setup",
       "kind": "you",
       "title": "You close setup with Esc and press Ctrl+Space in the agent's pane",
@@ -472,7 +518,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 2,
+      "row": 3,
       "paths": [
         "skip-use-the-key"
       ]
@@ -496,7 +542,7 @@
       "kind": "outcome",
       "title": "The mic is at the bottom right; setup asks you to try it",
       "checks": [
-        "shows floating block \"herdr-voice-mic\"",
+        "shows floating block \"herdr-voice-mic\", drawn",
         "herdr-voice/popup shows \"The mic is at the bottom right\"",
         "herdr-voice/popup shows \"step:practice\""
       ],
@@ -798,7 +844,8 @@
       "from": "start-main",
       "to": "open-palette-main",
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ],
       "branch": "built-in layout"
     },
@@ -806,14 +853,16 @@
       "from": "open-palette-main",
       "to": "choose-setup-main",
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
       "from": "choose-setup-main",
       "to": "copy-offered",
       "paths": [
-        "herdr-s-own-layout"
+        "herdr-s-own-layout",
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -825,10 +874,39 @@
       "branch": "built-in"
     },
     {
+      "from": "copy-offered",
+      "to": "skip-main",
+      "paths": [
+        "herdr-s-own-layout-key-only"
+      ],
+      "branch": "key only"
+    },
+    {
       "from": "make-copy",
       "to": "copy-made",
       "paths": [
         "herdr-s-own-layout"
+      ]
+    },
+    {
+      "from": "copy-made",
+      "to": "main-unchanged",
+      "paths": [
+        "herdr-s-own-layout"
+      ]
+    },
+    {
+      "from": "skip-main",
+      "to": "key-copy-made",
+      "paths": [
+        "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "from": "key-copy-made",
+      "to": "main-unchanged",
+      "paths": [
+        "herdr-s-own-layout-key-only"
       ]
     },
     {
@@ -987,7 +1065,21 @@
         "choose-setup-main",
         "copy-offered",
         "make-copy",
-        "copy-made"
+        "copy-made",
+        "main-unchanged"
+      ]
+    },
+    {
+      "name": "Herdr's own layout, key only",
+      "slug": "herdr-s-own-layout-key-only",
+      "steps": [
+        "start-main",
+        "open-palette-main",
+        "choose-setup-main",
+        "copy-offered",
+        "skip-main",
+        "key-copy-made",
+        "main-unchanged"
       ]
     },
     {

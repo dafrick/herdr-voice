@@ -281,7 +281,9 @@ zero-size copy (rendering nothing, notifying through `notify()`). Of the copies 
 a popup), a single copy acts on each command: copies elect it through the mod's shared state with a lease the leader
 renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice. Leadership
 follows the work: while a dictation is under way, the copy that started it acts on its toggle and cancel; while
-idle, the copy in the window that has the focus acts (herdr's `window().active`), else the leader.
+idle, the copy in the window that has the focus acts (herdr's `window().active`; among several there, the one
+holding the leader lease, else the lowest id), else the leader. A dictation whose copy is gone (its lease ran out)
+is finished, not dropped, by the next copy that acts, so its text is still delivered to its own target.
 
 - *Rejected: editing `layouts/main.json` directly*: herdr-app restores built-in layouts and moves edits to
   `<name>-edited`.
@@ -623,8 +625,9 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   into it ("The download failed"), `sha256sum` checks it ("The download failed verification; nothing was
   installed"), `tar -tvzf` lists it and anything but plain files and folders with relative paths inside the
   archive (a link, `/…`, `..`) is refused, `tar --strip-components=1` unpacks it, and its `earful version --json`
-  must report the lock's version and a fitting protocol. It then moves to `bin/<version>/` (if another install
-  put the same release there first, that one is used; a broken folder there is moved aside), and `bin/current`
+  must report the lock's version and a fitting protocol. It then moves to `bin/<version>/` (a folder already there
+  is used only if `diff -r` finds it equal to this checked copy, else it is moved aside; two runs that meet there
+  both end with the release in place), and `bin/current`
   is switched with one rename of a new link. Only then is anything deleted: the work folder, with a broken
   folder moved aside. An update installs beside the old version, which stays, and asks the old copy's service
   to stop once idle.
@@ -643,10 +646,14 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   stops and changes nothing. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
   notifies through herdr-app. A float is a structural edit, which herdr-app refuses on its own layouts, so on a
   built-in layout even the hidden copy needs a copy of the layout: it is named `<name>-key`, titled "Herdr + key",
-  since it shows no mic. "Remove the mic" takes it out and switches such a copy back to its original.
+  since it shows no mic. Setup run again on one of our copies edits it in place and retitles it ("+ mic" or
+  "+ key"). "Remove the mic" takes it out and switches such a copy back to its original.
 - **Leader** (design 11). Every placed copy gets each command and one acts (`lib/leader.js`): a dictation's own
   copy while it is under way (shared `herdr-voice.owner`), else the copy whose window has the focus
-  (`window().active`, recorded in shared `herdr-voice.copies`), else the leader (shared `herdr-voice.leader`). The
+  (`window().active`, recorded in shared `herdr-voice.copies` at once when it changes, from render and at every
+  claim; among several there, the one holding the leader lease, else the lowest copy id), else the leader (shared
+  `herdr-voice.leader`). An orphan (a dictation this mod started whose owner lease ran out) is adopted and
+  finished by the copy that acts on the next toggle; another app's dictation stays "Busy". The
   leases last 15 s, and each copy renews its own on a 5 s heartbeat while it runs, so a long dictation keeps its
   copy and a copy that is gone loses its leases within 15 s; a copy that closes gives them up at once. The start
   target is always the acting copy's `focused().terminal`. While setup's practice runs, the popup holds shared

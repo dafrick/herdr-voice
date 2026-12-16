@@ -5,7 +5,8 @@
 // 1. A dictation is under way: the copy that started it acts on toggle and cancel (it alone knows the session and
 //    its target), as long as its owner lease (`herdr-voice.owner`) is fresh.
 // 2. Otherwise the copy in the window that has the focus acts (herdr's `window().active`), so the key works in the
-//    window the person is in.
+//    window the person is in; among several copies in that window, the one holding the leader lease, else the
+//    lowest id. A copy records a change of its window's focus at once (from render and at every claim).
 // 3. Otherwise (no copy's window is active, e.g. a command from `herdr-app do`) the leader acts: a lease in
 //    `herdr-voice.leader` that the copy holding it renews on a heartbeat while it runs.
 //
@@ -58,18 +59,48 @@ export class Leader {
     return this.claimIdle();
   }
 
-  /** With no dictation under way (or a command not about one): the copy of the focused window, else the leader. */
+  /**
+   * With no dictation under way (or a command not about one): exactly one copy acts. Among copies whose window has
+   * the focus, a fresh leader lease held by one of them decides, else the lowest copy id; with no focused window,
+   * the leader. This copy's own entry is refreshed first, so it never acts on a focus that has moved.
+   */
   claimIdle() {
     const t = this.now();
-    if (!this.active()) {
-      const copies = this.get(COPIES_KEY) ?? {};
+    const active = this.sync();
+    const copies = this.get(COPIES_KEY) ?? {};
+    const focusedIds = Object.entries(copies)
+      .filter(([, c]) => c?.active && fresh(c, t))
+      .map(([id]) => id);
+    const lease = this.get(LEADER_KEY);
+    const leaseOther = fresh(lease, t) && lease.id !== this.id;
+    if (active) {
+      if (leaseOther && focusedIds.includes(lease.id)) return false;
+      if (!(fresh(lease, t) && lease.id === this.id) && [...focusedIds].sort()[0] !== this.id) return false;
+    } else {
       // Another copy's window has the focus: it acts.
-      if (Object.entries(copies).some(([id, c]) => id !== this.id && c?.active && fresh(c, t))) return false;
-      const lease = this.get(LEADER_KEY);
-      if (fresh(lease, t) && lease.id !== this.id) return false;
+      if (focusedIds.some((id) => id !== this.id)) return false;
+      if (leaseOther) return false;
     }
     this.set(LEADER_KEY, { id: this.id, until: t + LEASE_MS });
     return true;
+  }
+
+  /**
+   * Records at once whether this copy's window has the focus, when that changed (called from render, which herdr
+   * runs when the focus moves, and before every claim). Returns the value.
+   */
+  sync() {
+    const t = this.now();
+    const active = Boolean(this.active());
+    const copies = this.get(COPIES_KEY) ?? {};
+    const mine = copies[this.id];
+    if (!mine || mine.active !== active || !fresh(mine, t)) this.set(COPIES_KEY, { ...copies, [this.id]: { active, until: t + LEASE_MS } });
+    return active;
+  }
+
+  /** Whether some copy owns a dictation now (its owner lease is fresh). */
+  ownerFresh() {
+    return fresh(this.get(OWNER_KEY), this.now());
   }
 
   /** This copy started a dictation: it owns the session until it ends. */

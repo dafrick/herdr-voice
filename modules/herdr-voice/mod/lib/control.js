@@ -82,6 +82,14 @@ export function outcomeForm(outcome, device) {
   }
 }
 
+/**
+ * Whether `session` is an orphan this copy should finish: started by this mod (`client`, the hello name) in a copy
+ * that no longer owns it (no fresh owner lease, lib/leader.js). Another app's dictation is never one.
+ */
+export function orphaned(session, { client, ownerFresh }) {
+  return Boolean(session) && session.owner === client && !ownerFresh;
+}
+
 /** The mod's state of the control. Mutated by the methods below; `view()` reads it. */
 export class Control {
   constructor() {
@@ -155,6 +163,16 @@ export class Control {
   started(id, terminal) {
     this.starting = null;
     this.mine = { id, terminal };
+  }
+
+  /**
+   * Takes over a dictation another copy of this mod started and can no longer finish (its owner lease ran out:
+   * the copy crashed or closed). From here it is this copy's: its outcome shows here. The text still goes to the
+   * dictation's own target (ADR 0012).
+   */
+  adopt(session) {
+    this.starting = null;
+    this.mine = { id: session.id, terminal: session.target_label };
   }
 
   /** `dictation.start` failed; `form` says why (or null to return to the mic). */

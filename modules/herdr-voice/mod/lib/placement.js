@@ -35,6 +35,12 @@ export function isCopy(name) {
  */
 export async function placeMic(herdr, { hidden = false, waitMs = 2000 } = {}) {
   const name = herdr.shared("layout");
+  if (isCopy(name)) {
+    // Our copy from an earlier setup: edited in place, its title saying what it now holds ("+ mic" or "+ key").
+    const base = name.replace(/-(mic|key)$/, "");
+    herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden }), title: copyTitle(base, { hidden }) } });
+    return name;
+  }
   if (!BUILT_IN.includes(name)) {
     herdr.run("layout.set", { layout: withMic(herdr.layout(), { hidden }) });
     return name;

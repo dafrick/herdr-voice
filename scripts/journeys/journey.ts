@@ -231,12 +231,24 @@ export const expect = baseExpect.extend({
     };
   },
 
-  /** A floating block with this id is in the shown layout (herdr-app status), e.g. a mic a mod placed. */
-  async toShowFloat(herdr: Herdr, id: string, options: { timeout?: number } = {}) {
-    const floats = async () => Object.keys(((await herdr.status()).floats as Record<string, unknown> | undefined) ?? {});
-    const ids = await poll(floats, (f) => f.includes(id) !== this.isNot, options.timeout ?? 10_000);
-    const pass = ids.includes(id);
-    if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} floating block "${id}"`);
+  /**
+   * A floating block with this id is in the shown layout (herdr-app status), e.g. a mic a mod placed. `hidden:
+   * true` asks that it draws nothing (zero size, as herdr-voice's key-only copy), `hidden: false` that it draws.
+   */
+  async toShowFloat(herdr: Herdr, id: string, options: { timeout?: number; hidden?: boolean } = {}) {
+    type Floats = Record<string, { bounds?: number[] }>;
+    const matches = (f: Floats) => {
+      const b = f[id]?.bounds;
+      if (!f[id]) return false;
+      if (options.hidden === undefined) return true;
+      const empty = !b || (b[2] === 0 && b[3] === 0);
+      return options.hidden ? empty : !empty;
+    };
+    const floats = await poll(async () => ((await herdr.status()).floats as Floats | undefined) ?? {}, (f) => matches(f) !== this.isNot, options.timeout ?? 10_000);
+    const ids = Object.keys(floats);
+    const pass = matches(floats);
+    const how = options.hidden === undefined ? "" : options.hidden ? ", drawing nothing" : ", drawn";
+    if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} floating block "${id}"${how}`);
     return {
       pass,
       name: "toShowFloat",

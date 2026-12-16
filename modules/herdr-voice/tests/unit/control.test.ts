@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, outcomeForm, targetOf } from "../../mod/lib/control.js";
+import { Control, orphaned, outcomeForm, targetOf } from "../../mod/lib/control.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -159,4 +159,17 @@ test("a missing model shows the setup badge until Earful has one", () => {
   assert.equal(c.view().badge, "setup");
   c.applyState({ sessions: [], last_outcome: null });
   assert.equal(c.view().badge, null);
+});
+
+test("a dictation whose copy is gone is finished by the copy that acts, and its outcome shows there", () => {
+  const s = session("recording", { id: "d-7", owner: "herdr-voice", target_label: "t4" });
+  assert.equal(orphaned(s, { client: "herdr-voice", ownerFresh: false }), true);
+  assert.equal(orphaned(s, { client: "herdr-voice", ownerFresh: true }), false, "its copy still owns it");
+  assert.equal(orphaned({ ...s, owner: "t3-code" }, { client: "herdr-voice", ownerFresh: false }), false, "another app's");
+  const c = new Control();
+  c.applyState({ sessions: [s], last_outcome: null });
+  c.adopt(s);
+  assert.equal(c.view().kind, "recording");
+  c.applyState({ sessions: [], last_outcome: { id: "d-7", code: "inserted", notes: [], at: "" } });
+  assert.equal(c.view().kind, "inserted", "the text went to t4, as when it started");
 });

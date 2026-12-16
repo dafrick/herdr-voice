@@ -107,24 +107,43 @@ test("install: a binary that reports another version is not made current", async
 });
 
 test("install: the same release installed by another run at once is used, not replaced", async () => {
-  // Its own move fails (the folder is there), and the folder there is the release: it is used as it is.
-  const { exec, calls } = machine((cmd, args) => (cmd === "mv" && args[1] === `${work}/earful` ? { code: 1 } : undefined));
+  // Its own move fails (the folder is there) and the folder there has the same files as the checked copy.
+  const { exec, calls } = machine((cmd, args) => {
+    if (cmd === "mv" && args[1] === `${work}/earful`) return { code: 1 };
+    if (cmd === "diff") return { code: 0 };
+  });
   await installEarful({ exec, lock, dataHome: "/d" });
+  assert.deepEqual(calls.find((c) => c[0] === "diff"), ["diff", "-r", `${work}/earful`, "/d/earful/bin/0.2.0"], "compared with the checked copy");
   assert.ok(!calls.some((c) => c[0] === "mv" && c[2] === "/d/earful/bin/0.2.0"), "the other run's folder is not moved aside");
   assert.ok(calls.some((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"));
 });
 
-test("install: a broken folder in the way is moved aside, and deleted only after the switch", async () => {
+test("install: a folder in the way that differs is moved aside, and deleted only after the switch", async () => {
   let moves = 0;
   const { exec, calls } = machine((cmd, args) => {
     if (cmd === "mv" && args[1] === `${work}/earful` && moves++ === 0) return { code: 1 };
-    if (cmd === "/d/earful/bin/0.2.0/earful") return { code: 1 };
+    if (cmd === "diff") return { code: 1 };
   });
   await installEarful({ exec, lock, dataHome: "/d" });
-  const aside = calls.findIndex((c) => c[0] === "mv" && c[2] === "/d/earful/bin/0.2.0" && c[3] === `${work}/old`);
+  const aside = calls.findIndex((c) => c[0] === "mv" && c[2] === "/d/earful/bin/0.2.0" && c[3].startsWith(`${work}/old`));
   const link = calls.findIndex((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current");
   const removed = calls.findIndex((c) => c[0] === "rm" && c[2] === work);
   assert.ok(aside >= 0 && aside < link && link < removed, calls.map((c) => c.join(" ")).join("\n"));
+});
+
+test("install: two runs that both find a broken folder both succeed", async () => {
+  // This run loses every race: the other run moves the broken folder aside first (so this move-aside fails) and
+  // then puts the same release in place (so this run's second move fails, and the comparison then matches).
+  let moves = 0;
+  let diffs = 0;
+  const { exec, calls } = machine((cmd, args) => {
+    if (cmd === "mv" && args[1] === `${work}/earful`) return { code: moves++ < 2 ? 1 : 0 };
+    if (cmd === "mv" && args[1] === "/d/earful/bin/0.2.0") return { code: 1 };
+    if (cmd === "diff") return { code: diffs++ === 0 ? 1 : 0 };
+  });
+  const r = await installEarful({ exec, lock, dataHome: "/d" });
+  assert.equal(r.version, "0.2.0");
+  assert.ok(calls.some((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"));
 });
 
 test("the Earful step names install, update and newer", () => {
@@ -219,6 +238,14 @@ test("placement on a built-in layout: a copy, then the edit; a switch that never
   const hidden = runs.find(([c]) => c === "layout.set")![1] as { layout: { title: string } };
   assert.deepEqual([hidden.layout.title, micIn(hidden.layout)], ["Herdr + key", "hidden"]);
   assert.ok(isCopy("main-key") && isCopy("main-mic") && !isCopy("mine-mic"));
+
+  // Setup again on our "Herdr + mic" copy, choosing Skip: the copy is edited in place and retitled.
+  runs.length = 0;
+  shown = "main-mic";
+  assert.equal(await placeMic(herdr(true), { hidden: true }), "main-mic");
+  assert.deepEqual(runs.map(([c]) => c), ["layout.set"]);
+  const retitled = runs[0][1] as { layout: { title: string } };
+  assert.deepEqual([retitled.layout.title, micIn(retitled.layout)], ["Herdr + key", "hidden"]);
 
   runs.length = 0;
   shown = "mine";

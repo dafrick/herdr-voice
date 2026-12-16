@@ -24,8 +24,8 @@ import {
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
-import { ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
+import { BARS, Control, DURATION, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, copyId, practicing } from "./lib/leader.js";
 import { Popup } from "./popup.js";
@@ -301,6 +301,7 @@ class Mic {
       return;
     }
     const other = c.other();
+    if (other && (await this.finishOrphan(other, cx))) return;
     if (other) {
       this.show({ kind: "busy", text: this.busyText(other) }, cx);
       return;
@@ -324,6 +325,10 @@ class Mic {
       return;
     }
     // The connection may show a dictation that started elsewhere meanwhile.
+    if (c.other() && (await this.finishOrphan(c.other(), cx))) {
+      c.startFailed(null);
+      return;
+    }
     if (c.other()) {
       c.startFailed(null);
       this.show({ kind: "busy", text: this.busyText(c.other()) }, cx);
@@ -344,6 +349,19 @@ class Mic {
       }
       this.show(this.startError(e), cx);
     }
+  }
+
+  /**
+   * A dictation another copy of this mod started, whose copy is gone (no fresh owner lease): this copy adopts it
+   * and finishes it, so the text is delivered to its own target and never lost. Returns true when it did.
+   */
+  async finishOrphan(session, cx) {
+    if (!orphaned(session, { client: CLIENT_NAME, ownerFresh: this.leader.ownerFresh() }) || !this.client) return false;
+    this.control.adopt(session);
+    this.leader.own();
+    await this.call("dictation.finish", { id: session.id });
+    cx.notify();
+    return true;
   }
 
   /** "Busy · in <pane>" for a dictation elsewhere (`target_label`, a terminal), else "Busy · <owner>". */
@@ -465,6 +483,8 @@ class Mic {
 
   render(cx) {
     const t = theme();
+    // herdr renders when the focus moves: record it at once, so a key pressed right after reaches this window.
+    if (!checking()) this.leader.sync();
     const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered });
     // In journeys the countdown holds still until released, as timed forms do: it changes every second, and a
     // screenshot needs a still window.

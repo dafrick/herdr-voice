@@ -96,3 +96,34 @@ test("the practice hold runs out unless renewed", () => {
   assert.equal(practicing((k: string) => w.store.get(k), w.clock.t), true);
   assert.equal(practicing((k: string) => w.store.get(k), w.clock.t + 11), false);
 });
+
+test("several copies in the focused window: exactly one acts, every time", () => {
+  const w = world();
+  const a = w.copy("b-copy", { active: true });
+  const b = w.copy("a-copy", { active: true });
+  const c = w.copy("c-copy", { active: true });
+  w.pass(HEARTBEAT_MS, [a, b, c]);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(deliver([a, b, c]).length, 1, "one popup, one setup, one note");
+    assert.equal(deliver([c, b, a]).length, 1);
+  }
+  // Without beats, too: copies that have not recorded their focus yet still agree.
+  const v = world();
+  const x = v.copy("x", { active: true });
+  const y = v.copy("y", { active: true });
+  assert.equal(deliver([y, x]).length, 1);
+});
+
+test("a focus switch is never routed to the window that had it", () => {
+  const w = world();
+  const a = w.copy("a", { active: true });
+  const b = w.copy("b", { active: false });
+  w.pass(HEARTBEAT_MS, [a, b]);
+  assert.deepEqual(deliver([a, b]), ["a"]);
+  // The person clicks b's window and presses the key at once: herdr re-renders b (sync) before the key arrives,
+  // and a looks at its own focus when it claims.
+  a.state.active = false;
+  b.state.active = true;
+  b.leader.sync();
+  assert.deepEqual(deliver([a, b]), ["b"], "a holds the lease but its window lost the focus");
+});

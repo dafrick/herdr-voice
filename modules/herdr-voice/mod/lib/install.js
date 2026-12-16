@@ -84,7 +84,7 @@ export function archiveProblem(listing) {
  *
  * Everything happens in a new folder of its own (`bin/.install-XXXXXX`, from `mktemp -d`), so a crashed run's
  * leftovers are never reused and two installs at once cannot meet. The checked release then moves to
- * `bin/<version>/` (if another install got there first with the same release, that copy is used), and `bin/current`
+ * `bin/<version>/` (if another install got there first with the same files, that copy is used), and `bin/current`
  * is switched to it with one rename. Only after that is a broken folder that stood in the way deleted. A failure
  * before the switch leaves the installed Earful as it was.
  */
@@ -133,14 +133,16 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       return r?.code === 0 && v.version === lock.version && protocolFit(v.protocol, lock.protocol) === "ok";
     };
     if (!(await fits(staging))) throw new InstallError("check", "The installed Earful is not the expected release");
-    // Into place. `mv -T` refuses a folder that is there already: one another install of the same release finished
-    // (use it), or a broken one (moved aside, deleted after the switch).
-    const moved = await exec("mv", ["-T", staging, target], { timeout: 30_000 }).catch(() => ({ code: 1 }));
-    if (moved.code !== 0) {
-      if (!(await fits(target))) {
-        await run(exec, "mv", ["-T", target, aside], "unpack", "Couldn't install Earful");
-        await run(exec, "mv", ["-T", staging, target], "unpack", "Couldn't install Earful");
-      }
+    // Into place. `mv -T` refuses a folder that is there already: the same release from another run (the same
+    // files as this checked copy: used as it is), or something else (moved aside, deleted after the switch). Two
+    // runs that meet here both end with the release in place, whichever moves first.
+    const same = async () => (await exec("diff", ["-r", staging, target], { timeout: 60_000 }).catch(() => ({ code: 2 }))).code === 0;
+    for (let attempt = 0; ; attempt++) {
+      if ((await exec("mv", ["-T", staging, target], { timeout: 30_000 }).catch(() => ({ code: 1 }))).code === 0) break;
+      if (await same()) break;
+      if (attempt >= 2) throw new InstallError("unpack", "Couldn't install Earful", `${target} is in the way`);
+      // Moving it aside may fail because another run moved it first; then this run tries again.
+      await exec("mv", ["-T", target, `${aside}-${attempt}`], { timeout: 30_000 }).catch(() => {});
     }
     // The switch: a new link, renamed over `current` in one step.
     await run(exec, "ln", ["-s", lock.version, `${work}/current`], "unpack", "Couldn't install Earful");

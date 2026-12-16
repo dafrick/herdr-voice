@@ -56,7 +56,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
       });
       await journey.outcome("mic-added", "The mic is at the bottom right; setup asks you to try it", async () => {
-        await expect(herdr).toShowFloat("herdr-voice-mic");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
         await expect(herdr).toShowInMod(popup, "step:practice");
       });
@@ -177,7 +177,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.outcome("key-only", "No mic shows; a hidden copy answers the key", async () => {
         await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
-        await expect(herdr).toShowFloat("herdr-voice-mic");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       });
       await journey.you("close-setup", "You close setup with Esc and press Ctrl+Space in the agent's pane", async () => {
         await herdr.key("Escape");
@@ -210,10 +210,42 @@ test.describe("J1.2 Install, first run and practice", () => {
         await herdr.key("Return");
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
       });
-      await journey.outcome("copy-made", "herdr shows the copy, “Herdr + mic”, with the mic; “Herdr” is unchanged", async () => {
+      await journey.outcome("copy-made", "herdr shows the copy, “Herdr + mic”, with the mic", async () => {
         await expect(herdr).toShowLayout("main-mic");
-        await expect(herdr).toShowFloat("herdr-voice-mic");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
+      });
+      await journey.check("main-unchanged", "Switched back, “Herdr” itself is unchanged: no mic", async () => {
+        await herdr.key("Escape");
+        await herdr.do("layout.switch", { name: "main" });
+        await expect(herdr).toShowLayout("main");
+        await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      });
+    });
+
+    test("Herdr's own layout, key only", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await journey.note("start-main", "herdr-app shows its own layout, “Herdr”; the mic is not placed", async () => {
+        await herdr.do("layout.switch", { name: "main" });
+        await expect(herdr).toShowLayout("main");
+      });
+      await openSetup(herdr, journey, "choose-setup-main", "built-in layout", "open-palette-main");
+      await journey.check("copy-offered", "Setup explains it makes a copy of Herdr's layout", async () => {
+        await expect(herdr).toShowInMod(popup, "Make my copy with the mic");
+      });
+      await journey.you("skip-main", "You press S: “Skip, use the key”", { branch: "key only" }, async () => {
+        await herdr.key("s");
+        await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
+      });
+      await journey.outcome("key-copy-made", "herdr shows the copy “Herdr + key”: no mic shows, a hidden copy answers the key", async () => {
+        await expect(herdr).toShowLayout("main-key");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+      });
+      await journey.check("main-unchanged", "Switched back, “Herdr” itself is unchanged: no mic", async () => {
+        await herdr.key("Escape");
+        await herdr.do("layout.switch", { name: "main" });
+        await expect(herdr).toShowLayout("main");
+        await expect(herdr).not.toShowFloat("herdr-voice-mic");
       });
     });
   });
