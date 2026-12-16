@@ -37,20 +37,33 @@ function rgb(file: string): { width: number; height: number; data: Buffer } {
   return { width, height, data: r.stdout };
 }
 
+/** How two pictures differ: pixels beyond the tolerance, of how many, and the box around them (inclusive). */
+export interface PixelDifference {
+  different: number;
+  total: number;
+  box: { x0: number; y0: number; x1: number; y1: number } | null;
+}
+
 /**
  * How many pixels differ between two pictures of the same size by more than `fuzzPercent` in any channel, or null
  * when their sizes differ. Counted here rather than with `magick compare -metric AE`, whose count averages channels.
  */
-export function differentPixels(a: string, b: string, fuzzPercent = tolerance.fuzzPercent): { different: number; total: number } | null {
+export function differentPixels(a: string, b: string, fuzzPercent = tolerance.fuzzPercent): PixelDifference | null {
   const pa = rgb(a);
   const pb = rgb(b);
   if (pa.width !== pb.width || pa.height !== pb.height) return null;
   const limit = (fuzzPercent / 100) * 255;
   let n = 0;
+  let box: PixelDifference["box"] = null;
   for (let i = 0; i < pa.data.length; i += 3) {
-    if (Math.abs(pa.data[i] - pb.data[i]) > limit || Math.abs(pa.data[i + 1] - pb.data[i + 1]) > limit || Math.abs(pa.data[i + 2] - pb.data[i + 2]) > limit) n++;
+    if (Math.abs(pa.data[i] - pb.data[i]) > limit || Math.abs(pa.data[i + 1] - pb.data[i + 1]) > limit || Math.abs(pa.data[i + 2] - pb.data[i + 2]) > limit) {
+      n++;
+      const x = (i / 3) % pa.width;
+      const y = Math.floor(i / 3 / pa.width);
+      box = box ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
+    }
   }
-  return { different: n, total: pa.width * pa.height };
+  return { different: n, total: pa.width * pa.height, box };
 }
 
 /** The real tools: ImageMagick to decode and compare, ffmpeg to animate (both from the dev shell). */
@@ -176,8 +189,19 @@ export function journeyOf(file: string, journeys: string[]): string | null {
  * Steps that several paths share must look the same on each: the storyboard shows one screenshot for them (from the
  * first path by name), so a difference on another path would go unseen. Returns one message per step that differs.
  */
-export function sharedStepDifferences(g: Graph, shotsByPath: Map<string, Map<string, string>>, tools: Tools = realTools): string[] {
-  const out: string[] = [];
+export interface SharedStepDifference {
+  step: string;
+  /** The path whose screenshot the storyboard shows, and its shot. */
+  firstPath: string;
+  first: string;
+  /** The path whose shot differs, and that shot. */
+  path: string;
+  shot: string;
+  message: string;
+}
+
+export function sharedStepDifferences(g: Graph, shotsByPath: Map<string, Map<string, string>>, tools: Tools = realTools): SharedStepDifference[] {
+  const out: SharedStepDifference[] = [];
   for (const n of g.nodes) {
     const paths = g.paths.filter((p) => p.steps.includes(n.id));
     const first = paths[0];
@@ -185,8 +209,31 @@ export function sharedStepDifferences(g: Graph, shotsByPath: Map<string, Map<str
     if (!firstShot) continue;
     for (const p of paths.slice(1)) {
       const shot = shotsByPath.get(p.name)?.get(n.id);
-      if (shot && !tools.similar(firstShot, shot)) out.push(`step "${n.id}" looks different in path "${p.name}" than in "${first.name}"`);
+      if (shot && !tools.similar(firstShot, shot)) {
+        out.push({
+          step: n.id, firstPath: first.name, first: firstShot, path: p.name, shot,
+          message: `step "${n.id}" looks different in path "${p.name}" than in "${first.name}"`,
+        });
+      }
     }
   }
   return out;
+}
+
+/**
+ * Explains a screenshot difference for the log: saves both shots and a diff image (changed pixels in red) into
+ * `dir` as `<name>-a.png`, `<name>-b.png` and `<name>-diff.png`, and says how many pixels differ and where.
+ */
+export function explainDifference(a: string, b: string, dir: string, name: string): string {
+  mkdirSync(dir, { recursive: true });
+  const [fa, fb, fd] = ["a", "b", "diff"].map((k) => join(dir, `${name}-${k}.png`));
+  copyFileSync(a, fa);
+  copyFileSync(b, fb);
+  // compare exits 1 when the pictures differ, which is the case here.
+  spawnSync("magick", ["compare", "-fuzz", `${tolerance.fuzzPercent}%`, "-highlight-color", "red", "-lowlight-color", "white", fa, fb, fd]);
+  const d = differentPixels(a, b);
+  const what = d === null
+    ? "the screenshots have different sizes"
+    : `${d.different} of ${d.total} pixels differ${d.box ? ` within x ${d.box.x0}-${d.box.x1}, y ${d.box.y0}-${d.box.y1} (of 1100 x ${Math.round(d.total / 1100)})` : ""}`;
+  return `${what}; saved ${fa}, ${fb} and ${fd}`;
 }

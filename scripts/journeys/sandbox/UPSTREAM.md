@@ -12,8 +12,8 @@ Upstream files (sha256):
 
 ## Our changes
 
-Two changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to take
-both, so the patches can go.
+Three changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to
+take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch.
 
 1. `start_window` runs `cargo build` in the herdr-app source tree on every `up`, which we do not have; it now skips
    the build when `HERDR_APP_BIN` names a binary (we pass the flake's pinned herdr-app).
@@ -21,13 +21,22 @@ both, so the patches can go.
    match, so with a large environment `tr` gets SIGPIPE and the pipeline fails: a live window counts as "died" on
    `up`, and `down` leaves it running. Seen in about one start in three under Playwright. `grep` now reads to the
    end.
+3. `start_window` decided the window had died when `ours` said no. But `/proc/<pid>/environ` is the environment a
+   process was exec'd with, and the script exports `HERDR_APP_HOME` itself, so until the background child has
+   exec'd `setsid` its environ lacks it: a window still starting counted as "died" (with an empty log). It happened
+   on the first start of a fresh CI runner, whose cold Nix store makes that exec slow. The start loop now asks
+   whether the pid still runs and is not a zombie (`alive`); `ours` stays where it guards a kill.
 
 ```diff
 -ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -qx "HERDR_APP_HOME=$HERDR_APP_HOME"; }
 +ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -x "HERDR_APP_HOME=$HERDR_APP_HOME" >/dev/null; }
++alive() { local state; read -r _ _ state _ 2>/dev/null <"/proc/$1/stat" && [[ $state != Z ]]; }
 ...
 -  (cd "$here/.." && cargo build --locked)
 +  if [[ -z ${HERDR_APP_BIN:-} ]]; then (cd "$here/.." && cargo build --locked); fi
+...
+-    ours "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
++    alive "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
 ```
 
 `down` can also fail to delete the sandbox folder while the closing window still writes to it, and the sandbox's
