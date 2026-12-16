@@ -3,7 +3,7 @@
 // PATH, and a space with the fake agent.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect } from "../../../../scripts/journeys/journey.ts";
+import { expect, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
 
 export const mod = "herdr-voice";
@@ -38,7 +38,7 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
     const same = next.every((v, i) => v === bounds[i]);
     bounds = next;
     return same;
-  }, 5_000, "the mic to stop resizing");
+  }, waitMs, "the mic to stop resizing");
   const [x, y, w, h] = bounds;
   const at = { middle: x + w / 2, left: x + 18, right: x + w - 24 }[part];
   await herdr.click(Math.round(at), Math.round(y + h / 2));
@@ -61,7 +61,7 @@ export async function clickHoverCancel(herdr: Herdr): Promise<void> {
     const settled = next[2] > w && next.every((v, i) => v === bounds[i]);
     bounds = next;
     return settled;
-  }, 5_000, "× to appear on the mic");
+  }, waitMs, "× to appear on the mic");
   const [nx, , nw] = bounds;
   const at = Math.round(nx + nw - 19);
   await herdr.click(at, cy);
@@ -77,7 +77,7 @@ export async function openAgent(herdr: Herdr, { paste = true, title = "", place 
   // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
   const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
-  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), 10_000, "the agent's input line");
+  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), waitMs, "the agent's input line");
   return terminal;
 }
 

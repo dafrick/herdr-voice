@@ -4,6 +4,7 @@ import { defineConfig } from "@playwright/test";
 import { join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
 import type { JourneyProject } from "./journey.ts";
+import { waitMs } from "./lib/herdr.ts";
 import { journeyProjects } from "./lib/projects.ts";
 
 const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
@@ -16,8 +17,10 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
-  timeout: 180_000,
-  expect: { timeout: 10_000 },
+  // A ceiling against a hung path; every wait inside has its own (waitMs, lib/herdr.ts). On a loaded machine a path
+  // takes several times as long as on an idle one.
+  timeout: 600_000,
+  expect: { timeout: waitMs },
   forbidOnly: true,
   outputDir: join(dev, "journeys/results"),
   reporter: [["list"], [join(import.meta.dirname, "reporter.ts")]],

@@ -16,10 +16,11 @@ import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { StepKind, StepRecord } from "./lib/graph.ts";
 import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
-import { Herdr } from "./lib/herdr.ts";
+import { Herdr, waitMs } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
 
 export type { Herdr, Earful };
+export { waitMs };
 export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 
 /** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
@@ -103,7 +104,11 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
         // notes are held open (journey-toast) until the step that asserts them with toShowNote ends, so every
         // screenshot shows the notes posted and not yet asserted, whatever the timing.
         const file = testInfo.outputPath(`${String(count).padStart(2, "0")}-${id}.png`);
-        await herdr.shot(file);
+        await herdr.shot(file).catch(async (e: Error) => {
+          // The last frame, for the report: it shows what kept changing (or what hung).
+          await testInfo.attach(`unsettled-${id}`, { path: file, contentType: "image/png" }).catch(() => {});
+          throw e;
+        });
         await testInfo.attach(`${shotPrefix}${id}`, { path: file, contentType: "image/png" });
         await herdr.releaseNotes((n) => notes.has(noteKey(n)));
         for (const mod of mods) await herdr.do(`${mod}.journey-release`);
@@ -174,7 +179,7 @@ export const expect = baseExpect.extend({
       return { notes, consistent: open === notes.length };
     };
     const shown = (r: { notes: { title: string; body: string }[]; consistent: boolean }) => r.consistent && r.notes.some(matches);
-    const r = await poll(read, (x) => shown(x) !== this.isNot, options.timeout ?? 10_000);
+    const r = await poll(read, (x) => shown(x) !== this.isNot, options.timeout ?? waitMs);
     const pass = shown(r);
     if (pass !== this.isNot) {
       recordCheck(`${this.isNot ? "no" : "shows"} note "${text}"`);
@@ -201,7 +206,7 @@ export const expect = baseExpect.extend({
   async toShowInMod(herdr: Herdr, mod: string, text: string, options: { timeout?: number; keep?: boolean } = {}) {
     const read = () => ((herdr.shared(`journey.shown.${mod}`) as { shown?: string[] } | undefined)?.shown ?? []);
     const has = (shown: string[]) => shown.includes(text);
-    const shown = await poll(read, (s) => has(s) !== this.isNot, options.timeout ?? 10_000);
+    const shown = await poll(read, (s) => has(s) !== this.isNot, options.timeout ?? waitMs);
     const pass = has(shown);
     if (pass !== this.isNot) {
       recordCheck(`${mod} ${this.isNot ? "does not show" : "shows"} "${text}"`);
@@ -244,7 +249,7 @@ export const expect = baseExpect.extend({
       const empty = !b || (b[2] === 0 && b[3] === 0);
       return options.hidden ? empty : !empty;
     };
-    const floats = await poll(async () => ((await herdr.status()).floats as Floats | undefined) ?? {}, (f) => matches(f) !== this.isNot, options.timeout ?? 10_000);
+    const floats = await poll(async () => ((await herdr.status()).floats as Floats | undefined) ?? {}, (f) => matches(f) !== this.isNot, options.timeout ?? waitMs);
     const ids = Object.keys(floats);
     const pass = matches(floats);
     const how = options.hidden === undefined ? "" : options.hidden ? ", drawing nothing" : ", drawn";
@@ -260,7 +265,7 @@ export const expect = baseExpect.extend({
 
   /** herdr-app shows this layout (herdr-app status). */
   async toShowLayout(herdr: Herdr, name: string, options: { timeout?: number } = {}) {
-    const status = await poll(() => herdr.status(), (s) => (s.layout === name) !== this.isNot, options.timeout ?? 10_000);
+    const status = await poll(() => herdr.status(), (s) => (s.layout === name) !== this.isNot, options.timeout ?? waitMs);
     const pass = status.layout === name;
     if (pass !== this.isNot) recordCheck(`${this.isNot ? "does not show" : "shows"} layout "${name}"`);
     return { pass, name: "toShowLayout", expected: name, actual: status.layout, message: () => `expected layout ${name}; it shows ${status.layout}` };
@@ -269,7 +274,7 @@ export const expect = baseExpect.extend({
   /** A terminal's visible text contains `text` (waits for it, up to `timeout` ms; `hc read`). */
   async toShowInTerminal(herdr: Herdr, terminal: string, text: string, options: { timeout?: number } = {}) {
     const read = () => herdr.terminalText(terminal).catch((e: Error) => `(cannot read ${terminal}: ${e.message})`);
-    const screen = await poll(read, (s) => s.includes(text) !== this.isNot, options.timeout ?? 10_000);
+    const screen = await poll(read, (s) => s.includes(text) !== this.isNot, options.timeout ?? waitMs);
     const pass = screen.includes(text);
     if (pass !== this.isNot) recordCheck(`the terminal ${this.isNot ? "does not show" : "shows"} "${text}"`);
     return {
@@ -297,7 +302,7 @@ export const expect = baseExpect.extend({
 
   /** herdr-app status lists this overlay (a mod opened as a dialog, popup or window). */
   async toShowOverlay(herdr: Herdr, name: string, options: { timeout?: number } = {}) {
-    const status = await poll(() => herdr.status(), (s) => s.overlays.includes(name) !== this.isNot, options.timeout ?? 10_000);
+    const status = await poll(() => herdr.status(), (s) => s.overlays.includes(name) !== this.isNot, options.timeout ?? waitMs);
     const pass = status.overlays.includes(name);
     if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} overlay "${name}"`);
     return {

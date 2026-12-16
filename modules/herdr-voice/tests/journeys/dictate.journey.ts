@@ -4,7 +4,7 @@
 // runs in test mode: a steady tone as the microphone, a scripted transcript.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
 import { agentReady, clickHoverCancel, clickMic, mod, openAgent, options } from "./helpers.ts";
 
@@ -82,7 +82,7 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.you("palette", "You open the palette and type “Dictate”", { branch: "palette" }, async () => {
       await herdr.key("p", "Control_L", "Shift_L");
       await herdr.type("Dictate: start");
-      await expect.poll(async () => (await herdr.status()).overlays.length, { timeout: 10_000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await herdr.status()).overlays.length).toBeGreaterThan(0);
     });
     await journey.you("palette-choose", "You choose “Dictate: start or finish”", () => herdr.key("Return"));
     await recording(herdr, journey);
@@ -124,14 +124,14 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.you("press-key-cold", "You press Ctrl+Space; Earful is not running yet", { branch: "not running" }, async () => {
       expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(false);
       await herdr.key("space", "Control_L");
-      await expect(herdr).toShowInMod(mod, "Starting", { timeout: 15_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "Starting", { keep: true });
     });
     await journey.check("starting", "The mic says “Starting”: Earful starts and opens the microphone; wait", async () => {
       await expect(herdr).toShowInMod(mod, "Starting");
     });
     await journey.service("recording-cold", "The microphone is open and audio flows: the mic grows into × · level meter · ■", async () => {
       earful.release("mic-open");
-      await expect(herdr).toShowInMod(mod, "recording", { timeout: 15_000 });
+      await expect(herdr).toShowInMod(mod, "recording");
       expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(true);
     });
     await journey.you("press-key-again", "You speak, then press Ctrl+Space again", { branch: "key" }, () => herdr.key("space", "Control_L"));
@@ -171,7 +171,7 @@ test.describe("J1.1 Dictate into an agent", () => {
     });
     await journey.outcome("start-pane-inserted", "The text lands in the first agent, where you started; api's input stays empty", async () => {
       earful.release("transcribed");
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
+      await expect(herdr).toShowInMod(mod, "inserted");
       await expect(herdr).toShowInTerminal(first, `> ${text}`);
       await expect(herdr).not.toShowInTerminal(second, text);
       await expect(herdr).not.toShowInTerminal(second, "sent:");

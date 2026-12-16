@@ -6,10 +6,12 @@
 // the runtime folder of scripts/dev.ts, and is always taken down at the end.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { ownerFile, reap, sandboxPrefix } from "../../dev.ts";
+import { explainDifference } from "./output.ts";
+import { failuresDir } from "./projects.ts";
 
 const exec = promisify(execFile);
 const here = import.meta.dirname;
@@ -76,7 +78,13 @@ function findNode(node: LayoutNode, id: string): LayoutNode | null {
   return null;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/**
+ * How long the fixture and the matchers wait for something to show. A wait ends as soon as it shows, so this costs
+ * nothing when a journey passes. It is long because on a loaded machine (several journey runs at once) a state can
+ * take many seconds to show, and short enough that one that never comes fails well within the test's timeout.
+ */
+export const waitMs = 30_000;
 
 function required(env: NodeJS.ProcessEnv, name: string, why: string): string {
   const v = env[name];
@@ -88,6 +96,70 @@ async function which(cmd: string, env: NodeJS.ProcessEnv): Promise<string> {
   const { stdout } = await exec("sh", ["-c", 'command -v "$0"', cmd], { env }).catch(() => ({ stdout: "" }));
   if (!stdout.trim()) throw new Error(`${cmd} not found; run journeys in the dev shell (nix develop) on Linux`);
   return stdout.trim();
+}
+
+/** How `settle` decides that the window is still. */
+export interface SettleOptions {
+  /** Identical frames in a row after the first one. */
+  repeats: number;
+  /** ...that also span at least this long, so a slow capture under load cannot hide a short animation. */
+  quietMs: number;
+  /** Pause between two captures. */
+  intervalMs: number;
+  /** The ceiling: a window still changing after this long hangs (an endless animation, a busy loop). */
+  timeoutMs: number;
+}
+
+/**
+ * A ceiling high enough for a machine under heavy load (each capture then takes seconds), low enough that a window
+ * that never stops changing fails within a minute.
+ */
+export const settleDefaults: SettleOptions = { repeats: 2, quietMs: 750, intervalMs: 250, timeoutMs: 60_000 };
+
+/** What `settle` uses besides the capture: a clock, and how to explain the last change when it fails. */
+export interface SettleDeps {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  explain(before: string, after: string, name: string): string;
+}
+
+const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name) => explainDifference(a, b, failuresDir(), name) };
+
+/**
+ * Captures frames with `capture` into `file` until the frame stopped changing: `repeats` identical captures in a
+ * row (the same frame encodes to the same PNG bytes) spanning at least `quietMs`. Animations have then finished,
+ * however slow the machine. Throws after `timeoutMs`, saying how often and when the frame changed and where it
+ * differed (`explainDifference`); `file` then holds the last frame.
+ */
+export async function settle(capture: (file: string) => Promise<void>, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
+  const o = { ...settleDefaults, ...options };
+  const start = deps.now();
+  const next = `${file}.next.png`;
+  const before = `${file}.before.png`;
+  const changes: number[] = [];
+  await capture(file);
+  let stillSince = deps.now();
+  for (let same = 0; ; ) {
+    if (same >= o.repeats && deps.now() - stillSince >= o.quietMs) break;
+    if (deps.now() - start > o.timeoutMs) {
+      const where = changes.length ? `; the last change: ${deps.explain(before, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}` : "";
+      rmSync(next, { force: true });
+      rmSync(before, { force: true });
+      throw new Error(`the window did not settle within ${o.timeoutMs} ms: the frame changed ${changes.length} times, last ${changes.length ? `${changes.at(-1)} ms` : "never"} after the first capture${where}`);
+    }
+    await deps.sleep(o.intervalMs);
+    await capture(next);
+    if (readFileSync(file).equals(readFileSync(next))) {
+      same++;
+    } else {
+      same = 0;
+      changes.push(deps.now() - start);
+      renameSync(file, before);
+      stillSince = deps.now();
+    }
+    renameSync(next, file);
+  }
+  rmSync(before, { force: true });
 }
 
 export class Herdr {
@@ -138,7 +210,16 @@ export class Herdr {
     for (const k of Object.keys(env)) if (k.startsWith("GIT_") && k !== "GIT_EXEC_PATH") delete env[k];
     const h = new Herdr(name, env);
     env.HERDR_APP_SANDBOX_USER_HOME = join(h.root, "user-home");
-    if (existsSync(h.root)) throw new Error(`${h.root} exists already; run \`just dev-clean\``);
+    // Claimed with one mkdir, which fails if the folder exists: two runs can never share a sandbox, however they
+    // interleave. Everything else that is per sandbox follows from its name: the core's session and socket, the
+    // Weston socket, the runtime folder. Weston picks a free X display itself (a lock file, then a bind to the
+    // display's abstract socket, which only one process can hold).
+    try {
+      mkdirSync(h.root, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${h.root} exists already; run \`just dev-clean\``);
+      throw e;
+    }
     try {
       await h.install(mods, app);
       if (options.path || options.isolate) h.isolate(options.path);
@@ -187,7 +268,7 @@ export class Herdr {
     const xdg = join(this.root, "xdg");
     const run = join(required(this.env, "XDG_RUNTIME_DIR", "set by scripts/dev.ts"), this.name);
     for (const d of ["config", "data", "cache"]) mkdirSync(join(xdg, d), { recursive: true });
-    mkdirSync(run, { recursive: true, mode: 0o700 });
+    mkdirSync(run, { mode: 0o700 });
     chmodSync(run, 0o700);
     this.runtime = run;
     Object.assign(this.env, {
@@ -207,7 +288,7 @@ export class Herdr {
     const file = join(this.home, "keys.json");
     const suggested = mods.map((m) => join(m.dir, "keys.json")).filter((f) => existsSync(f));
     if (!suggested.length) return;
-    await this.waitFor(() => existsSync(file), 10_000, "herdr-app to write keys.json");
+    await this.waitFor(() => existsSync(file), waitMs, "herdr-app to write keys.json");
     const keys = JSON.parse(readFileSync(file, "utf8")) as Record<string, Record<string, unknown>>;
     for (const f of suggested) {
       for (const [section, bindings] of Object.entries(JSON.parse(readFileSync(f, "utf8")) as Record<string, Record<string, unknown>>)) {
@@ -235,7 +316,7 @@ export class Herdr {
     }
     writeFileSync(join(this.home, `layouts/${layoutName}.json`), `${JSON.stringify({ ...main, toast: "journey-toast" }, null, 2)}\n`);
     await this.do("layout.switch", { name: layoutName });
-    await this.waitFor(async () => (await this.status()).layout === layoutName, 10_000, "the journey layout to show");
+    await this.waitFor(async () => (await this.status()).layout === layoutName, waitMs, "the journey layout to show");
     const errors = (await this.status()).errors;
     if (errors.length) throw new Error(`herdr-app reports errors after start:\n${errors.join("\n")}`);
   }
@@ -261,7 +342,7 @@ export class Herdr {
       await this.waitFor(async () => {
         const r = await this.run(["do", `${m.name}.journey-ready`, "{}"]);
         return r.code === 0 && !r.stdout.includes('"error"');
-      }, 30_000, `mod ${m.name} to show`);
+      }, 2 * waitMs, `mod ${m.name} to show`);
     }
   }
 
@@ -287,10 +368,10 @@ export class Herdr {
 
   /**
    * Runs an app command (`herdr-app do`), such as `layout.switch` or a mod's `<mod>.<command>`. A mod's command is
-   * unknown until the mod has loaded after the start, so that one is retried for a few seconds.
+   * unknown until the mod has loaded after the start, so that one is retried for a while (`waitMs`).
    */
   async do(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + waitMs;
     for (;;) {
       // `do` prints its result or {"error": ...} as JSON, and exits 1 on an error.
       const r = await this.run(["do", command, JSON.stringify(args)]);
@@ -343,7 +424,7 @@ export class Herdr {
    */
   async releaseNotes(which: (n: Note) => boolean): Promise<void> {
     for (const n of this.notes().filter(which)) if (n.id) await this.do(`journey-toast.release-${n.id}`);
-    await this.waitFor(() => !this.notes().some(which), 10_000, "released notes to close");
+    await this.waitFor(() => !this.notes().some(which), waitMs, "released notes to close");
   }
 
   /** A value from the sandbox's shared state (what mods share with `setShared`), or undefined. */
@@ -366,23 +447,12 @@ export class Herdr {
   }
 
   /**
-   * Saves a screenshot of the window once it has settled: shots are taken until three in a row are identical, so
-   * animations have finished, also when the machine is slow. Fails if the window never settles.
+   * Saves a screenshot of the window once it has settled (`settle`). Fails if the window never settles, naming what
+   * kept changing, with the last two frames saved under .dev/journeys/failures/; the last one stays in `file`.
    */
-  async shot(file: string, timeoutMs = 15_000): Promise<void> {
+  async shot(file: string, options: Partial<SettleOptions> = {}): Promise<void> {
     mkdirSync(dirname(file), { recursive: true });
-    const deadline = Date.now() + timeoutMs;
-    const next = `${file}.next.png`;
-    await this.sandbox(["shot", file]);
-    for (let same = 0; same < 2; ) {
-      await sleep(250);
-      await this.sandbox(["shot", next]);
-      // The same frame encodes to the same PNG bytes.
-      same = readFileSync(file).equals(readFileSync(next)) ? same + 1 : 0;
-      cpSync(next, file);
-      if (same < 2 && Date.now() > deadline) throw new Error(`the window did not settle within ${timeoutMs} ms`);
-    }
-    await exec("rm", ["-f", next]);
+    await settle((out) => this.sandbox(["shot", out]).then(() => {}), file, options);
   }
 
   /**
@@ -411,6 +481,8 @@ export class Herdr {
     return [
       `--- herdr sandbox ${this.name} diagnostics`,
       `window: ${window}`,
+      // Weston logs "failed to bind" for each display it finds taken before it takes a free one; this is the one.
+      `display: ${tail("display")}`,
       `--- app.log (last ${lines} lines)`,
       tail("app.log"),
       `--- weston.log (last ${lines} lines)`,
