@@ -140,9 +140,9 @@ running.
   [clerical README](modules/clerical/README.md#rules).
 - `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
   (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
-  Without Nix (manual setup) it notes that `flake.lock` was not checked. The mod's `earful.lock.json` must name a
-  published Earful release: its URLs, its `SHA256SUMS` and its schema's protocol version are checked online (ADR
-  0016); offline that is a note locally and a failure in CI.
+  Without Nix (manual setup) it notes that `flake.lock` was not checked. The form of the mod's `earful.lock.json`
+  is checked too, offline; `just earful-lock-verify` checks it online against the published release (its
+  `SHA256SUMS`, downloads and schema; ADR 0016), and CI runs that when the lock file changes.
 - `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
   CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
   links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
@@ -221,8 +221,10 @@ store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `acti
 - **Releases** (`earful-release.yml`, `herdr-voice-release.yml`): on release tags, and as dry runs by hand; see
   [Releases](#releases). They restore no cache, so a release never uses files another run wrote.
 - **Caches**: the Nix store (`cache-nix-action`) and, in `check`, Cargo's registry and `modules/*/target`
-  (`actions/cache`, keyed on the `Cargo.lock` files, `rust-toolchain.toml`, `flake.lock` and `.cargo/config.toml`),
-  so whisper.cpp is not rebuilt on every run. A run saves a cache only when no cache had its exact key.
+  (`actions/cache`), so whisper.cpp is not rebuilt on every run. The build output is keyed on the `Cargo.lock`
+  files, `rust-toolchain.toml`, `flake.lock`, `flake.nix`, `nix/` and `.cargo/config.toml` and restored only on an
+  exact match. A run saves a cache only when no cache had its exact key.
+- **earful-lock** (`ci.yml`): when `earful.lock.json` changes, `just earful-lock-verify`; `required` needs it.
 
 **Reproducing a CI failure.** The failed step's name says which recipe ran (`Run every check` is `just check`;
 its log names the failing step, as in `check failed: docs-check`). Run the same recipe at the same commit in the
@@ -327,7 +329,7 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
    on Ubuntu 22.04 (`just earful-release-pack`), and only when all of that passed attests the tarballs and runs
    `just release-publish earful --publish`. That refuses a tag that is not `earful-v` plus the version, writes
    `SHA256SUMS` over the tarballs and `earful.openrpc.json`, creates a draft with every file and then publishes
-   it. If a job fails, fix it and run the workflow again for the tag; a draft left behind is replaced.
+   it. It refuses a commit that is not on `origin/main`. If a job fails, fix it and run the workflow again for the tag; a draft left behind is replaced.
 
 How the binaries are built for glibc 2.35 with zig, what each may link and how `earful` picks a variant at start
 are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
@@ -340,9 +342,15 @@ are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
    fails until all of it matches the published release. Set `version` in `mod/mod.json`; `RECIPE.md` and
    `preview.png` sit in `modules/herdr-voice/`.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`.
-3. `herdr-voice-release.yml` runs `just lock-check` and `just herdr-voice-release-pack` (`mod-check`, then the
+3. `herdr-voice-release.yml` runs `just earful-lock-verify` and `just herdr-voice-release-pack` (`mod-check`, then the
    zip), and `just release-publish herdr-voice --publish`, which refuses a mod without `earful.lock.json`,
    `RECIPE.md` or `preview.png`.
+
+**Repository settings for releases** (the owner applies them; the agents' tokens cannot): an environment
+`release` with no required reviewers and deployment tags limited to `earful-v*` and `herdr-voice-v*`, and a tag
+ruleset on `refs/tags/earful-v*` and `refs/tags/herdr-voice-v*` that restricts creation, update and deletion to
+repository admins. The exact settings are in `openspec/changes/add-repo-foundation/design.md` (decision 5, owner
+checklist).
 
 Anyone can check a download against `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`) and its build
 provenance (`gh attestation verify <file> -R dafrick/herdr-voice`).

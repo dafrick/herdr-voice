@@ -25,6 +25,7 @@ jobs:
       pull-requests: read # paths-filter lists a pull request's files through the API
     outputs:
       nix: ${{ steps.filter.outputs.nix }}
+      lock: ${{ steps.filter.outputs.lock }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +42,9 @@ jobs:
               - 'modules/earful/**'
               - 'justfile'
               - '.github/workflows/ci.yml'
+            lock:
+              - 'modules/herdr-voice/mod/earful.lock.json'
+              - 'scripts/check/earful-lock.ts'
 
   check:
     name: check
@@ -59,32 +63,45 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           gc-max-store-size-linux: 8G
       # Cargo's registry and build output, so whisper.cpp (with its Vulkan shaders) is not rebuilt on every run
-      # (design 2j). Keyed on what changes the build: the lock files, the toolchain, the flake (compilers and
-      # libraries) and .cargo/config.toml (ggml's CPU level). On a miss the newest cache with the same prefix is
-      # restored; incremental files of our own crates are left out, since they are rebuilt anyway.
-      - id: cargo-cache
+      # (design 2j). The build output is keyed on what changes it: the lock files, the toolchain, the flake and nix/
+      # (compilers and libraries, as the Nix key) and .cargo/config.toml (ggml's CPU level); incremental files of
+      # our own crates are left out, since they are rebuilt anyway.
+      # Crate downloads: any older copy helps, so a prefix match is restored too.
+      - id: cargo-registry
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('modules/*/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+      # Build output only on an exact match: Cargo does not track the C compiler or CMake's output, so a target
+      # folder from another toolchain could survive into this one.
+      - id: cargo-target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
             modules/*/target
             !modules/*/target/*/incremental
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}
       - name: Run every check
         run: nix develop -c just check
       # Saved only when the exact key missed, so a run with unchanged inputs uploads nothing.
-      - if: steps.cargo-cache.outputs.cache-hit != 'true'
+      - if: steps.cargo-registry.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+          key: ${{ steps.cargo-registry.outputs.cache-primary-key }}
+      - if: steps.cargo-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
             modules/*/target
             !modules/*/target/*/incremental
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
   flake:
     name: flake
@@ -107,13 +124,35 @@ jobs:
       - name: Build the flake's packages and checks
         run: nix develop -c just flake-build
 
-  # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and `flake`
-  # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
+  # ADR 0016: a pull request that changes earful.lock.json must name a published release with those checksums. The
+  # check goes online, so it is its own job rather than part of `just check`.
+  earful-lock:
+    name: earful-lock
+    needs: changes
+    if: needs.changes.outputs.lock == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          gc-max-store-size-linux: 8G
+          save: false
+      - name: Check earful.lock.json against its Earful release
+        run: nix develop -c just earful-lock-verify
+
+  # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and `flake` and
+  # `earful-lock` each succeeded, or were skipped because their path filter matched nothing. Its only step is `exit 1`, the one exception
   # `actions-check` allows, so it needs no checkout and no Nix.
   required:
     name: required
     if: always()
-    needs: [changes, check, flake]
+    needs: [changes, check, flake, earful-lock]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -122,5 +161,7 @@ jobs:
           needs.changes.result != 'success' ||
           needs.check.result != 'success' ||
           (needs.flake.result != 'success' &&
-          !(needs.flake.result == 'skipped' && needs.changes.outputs.nix != 'true'))
+          !(needs.flake.result == 'skipped' && needs.changes.outputs.nix != 'true')) ||
+          (needs.earful-lock.result != 'success' &&
+          !(needs.earful-lock.result == 'skipped' && needs.changes.outputs.lock != 'true'))
         run: exit 1

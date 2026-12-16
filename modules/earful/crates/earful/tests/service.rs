@@ -294,10 +294,9 @@ fn version_and_status_do_not_start_the_service() {
     let env = TestEnv::new("readonly");
     let (code, version) = env.run_json(&["version", "--json"]);
     assert_eq!(code, 0);
-    assert_eq!(
-        version,
-        json!({"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"})
-    );
+    assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(version["protocol"], "1.0.0");
+    assert!(version["cpu_features"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(status, json!({"running": false}));

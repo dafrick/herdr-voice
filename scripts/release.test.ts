@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, hostArch, parseReadelf, variantPath,
+  archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, variantPath,
 } from "./release.ts";
 import { makeTree } from "./lib/fixture.ts";
 import { earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -29,6 +29,8 @@ test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and Op
   assert.equal(base.GGML_NATIVE, "OFF");
   assert.equal(buildEnv("x86_64", "vulkan", "/t/x").GGML_AVX2, "OFF");
   assert.equal(buildEnv("x86_64", "v3", "/t/x").GGML_AVX2, "ON");
+  assert.equal(base.GGML_SSE42, "OFF");
+  assert.equal(buildEnv("x86_64", "v3", "/t/x").GGML_SSE42, "ON");
   assert.equal(buildEnv("aarch64", "baseline", "/t/x").GGML_AVX2, undefined);
   assert.equal(base.CARGO_TARGET_DIR, "/t/x");
   assert.equal(base.RUSTFLAGS, undefined);
@@ -44,7 +46,10 @@ test("links against glibc 2.35 through zig, with the vulkan feature only for the
   assert.ok(!buildArgs("x86_64", "v3").includes("--features"));
 });
 
-const readelf = (opts: { needed?: string[]; interp?: string; runpath?: string; glibc?: string[] } = {}) => `
+const readelf = (opts: { needed?: string[]; interp?: string; runpath?: string; glibc?: string[]; machine?: string; stack?: string } = {}) => `
+ELF Header:
+  Class:                             ELF64
+  Machine:                           ${opts.machine ?? "Advanced Micro Devices X86-64"}
 Dynamic section at offset 0x2d8 contains 30 entries:
   Tag        Type                         Name/Value
 ${(opts.needed ?? ["libm.so.6", "libc.so.6", "ld-linux-x86-64.so.2"]).map((l) => ` 0x0000000000000001 (NEEDED)             Shared library: [${l}]`).join("\n")}
@@ -52,6 +57,7 @@ ${opts.runpath ? ` 0x000000000000001d (RUNPATH)            Library runpath: [${o
 Program Headers:
   INTERP         0x0002a8 0x00000000000002a8 0x00000000000002a8 0x00001c 0x00001c R   0x1
       [Requesting program interpreter: ${opts.interp ?? "/lib64/ld-linux-x86-64.so.2"}]
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 ${opts.stack ?? "RW "} 0x10
 Version needs section '.gnu.version_r' contains 2 entries:
  Addr: 0x0000000000000a10  Offset: 0x000a10  Link: 6 (.dynstr)
   000000: Version: 1  File: libc.so.6  Cnt: 3
@@ -71,10 +77,14 @@ test("fails a binary built against a newer glibc, with Nix's loader, a RUNPATH o
   assert.match(problems({ interp: "/nix/store/x-glibc-2.42/lib/ld-linux-x86-64.so.2" }).join(), /interpreter/);
   assert.match(problems({ runpath: "/nix/store/x-alsa-lib/lib" }).join(), /RUNPATH/);
   assert.match(problems({ needed: ["libc.so.6", "libstdc++.so.6", "libgomp.so.1"] }).join(), /libstdc\+\+.so.6.*libgomp.so.1/);
+  assert.match(problems({ needed: ["libc.so.6", "libgcc_s.so.1"] }).join(), /libgcc_s.so.1/);
+  assert.match(problems({ needed: ["libc.so.6", "libpthread.so.0"] }).join(), /libpthread/);
+  assert.match(problems({ machine: "AArch64" }).join(), /built for AArch64/);
+  assert.match(problems({ stack: "RWE" }).join(), /stack is executable/);
 });
 
 test("only the Vulkan build may need libvulkan.so.1", () => {
-  const info = parseReadelf(readelf({ needed: ["libc.so.6", "libvulkan.so.1"], interp: "/lib/ld-linux-aarch64.so.1" }));
+  const info = parseReadelf(readelf({ needed: ["libc.so.6", "libvulkan.so.1"], interp: "/lib/ld-linux-aarch64.so.1", machine: "AArch64" }));
   assert.deepEqual(elfProblems(info, "aarch64", "vulkan"), []);
   assert.match(elfProblems(info, "aarch64", "baseline").join(), /libvulkan.so.1/);
 });
@@ -152,4 +162,24 @@ test("never publishes a partial release", () => {
   const r = publish(releaseTree("earful-v0.1.0"), "--publish", "--host-only");
   assert.equal(r.status, 1);
   assert.match(r.stderr, /--host-only is for local dry runs/);
+});
+
+test("each variant must report the CPU features of its level, from ggml's CPU backend", () => {
+  const v3 = ["SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK"];
+  assert.deepEqual(featureProblems("x86_64", "v3", v3), []);
+  assert.deepEqual(featureProblems("x86_64", "baseline", ["REPACK"]), []);
+  assert.deepEqual(featureProblems("x86_64", "vulkan", []), []);
+  assert.deepEqual(featureProblems("aarch64", "baseline", ["NEON", "ARM_FMA"]), []);
+  assert.match(featureProblems("x86_64", "baseline", v3).join(), /has SSE3.*has AVX2/);
+  assert.match(featureProblems("x86_64", "v3", ["SSE3", "REPACK"]).join(), /lacks AVX2/);
+  assert.match(featureProblems("x86_64", "baseline", ["OPENMP"]).join(), /OPENMP/);
+  assert.match(featureProblems("x86_64", "baseline", null).join(), /no cpu_features/);
+  assert.match(featureProblems("aarch64", "vulkan", []).join(), /lacks NEON/);
+});
+
+test("a real release must be on origin/main", () => {
+  const root = releaseTree("earful-v0.1.0");
+  const r = publish(root, "--publish");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /origin\/main/);
 });

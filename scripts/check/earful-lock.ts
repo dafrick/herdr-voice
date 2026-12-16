@@ -1,9 +1,13 @@
-// The mod's earful.lock.json, checked by `lock-check` (ADR 0016: CI refuses a lock file that names a release that
-// does not exist or whose checksums differ; add-repo-foundation design 5). The lock names an Earful version, the
-// protocol it speaks and, per platform, the tarball's URL and SHA-256 (add-voice-dictation design 10). The check
-// downloads the release's SHA256SUMS and schema (a draft or missing release has none), compares each checksum,
-// makes sure each tarball can be downloaded and that the protocol matches the released schema. Without a network
-// it is a note locally and a failure in CI. Before the first Earful release there is no lock file (task 8.1).
+// The mod's earful.lock.json (ADR 0016: CI refuses a lock file that names a release that does not exist or whose
+// checksums differ; add-repo-foundation design 5). The lock names an Earful version, the protocol it speaks and, per
+// platform, the tarball's URL and SHA-256 (add-voice-dictation design 10). `lock-check` checks its form offline.
+// Online (`just earful-lock-verify`: CI when the lock changes, and the mod's release) it also downloads the
+// release's SHA256SUMS and schema (a draft or missing release has none), compares each checksum, makes sure each
+// tarball can be downloaded and that the protocol matches the released schema. Each request gives up after
+// `fetchTimeoutMs`. Without a network that is a note locally and a failure in CI. Before the first Earful release
+// there is no lock file (task 8.1).
+//
+//   node scripts/check/earful-lock.ts    the online check
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetUrl, earfulArches, earfulTarball, parseSums, platformKey, releaseTag, schemaAsset, semver, sumsAsset } from "../lib/release.ts";
@@ -13,7 +17,10 @@ import type { ToolProblem } from "../lib/tools.ts";
 export const lockPath = "modules/herdr-voice/mod/earful.lock.json";
 
 /** `fetch`, or a fake of it in tests. */
-export type Fetch = (url: string, init?: { method?: string }) => Promise<Response>;
+export type Fetch = (url: string, init?: { method?: string; signal?: AbortSignal }) => Promise<Response>;
+
+/** How long one request may take. */
+export const fetchTimeoutMs = 15_000;
 
 interface Lock {
   version: string;
@@ -46,7 +53,13 @@ function parseLock(text: string): Lock | string {
 }
 
 /** Every problem with the lock file under `root`, checked against the release it names. */
-export async function checkEarfulLock(root: string, fetchFn: Fetch = fetch): Promise<{ problems: ToolProblem[]; notes: string[] }> {
+export async function checkEarfulLock(
+  root: string,
+  opts: { online?: boolean; fetch?: Fetch } = {},
+): Promise<{ problems: ToolProblem[]; notes: string[] }> {
+  const online = opts.online ?? true;
+  const fetchFn: Fetch = opts.fetch ?? fetch;
+  const get = (url: string, method = "GET") => fetchFn(url, { method, signal: AbortSignal.timeout(fetchTimeoutMs) });
   const problems: ToolProblem[] = [];
   const notes: string[] = [];
   const problem = (rule: string, message: string) => problems.push({ file: lockPath, rule: `earful-lock.${rule}`, message });
@@ -64,10 +77,10 @@ export async function checkEarfulLock(root: string, fetchFn: Fetch = fetch): Pro
     const want = assetUrl(tag, earfulTarball(lock.version, arch));
     if (lock.assets[platformKey(arch)].url !== want) problem("url", `\`assets.${platformKey(arch)}.url\` must be ${want}`);
   }
-  if (problems.length) return { problems, notes };
+  if (problems.length || !online) return { problems, notes };
 
   try {
-    const sumsResponse = await fetchFn(assetUrl(tag, sumsAsset));
+    const sumsResponse = await get(assetUrl(tag, sumsAsset));
     if (!sumsResponse.ok) {
       problem("release", `release ${tag} has no ${sumsAsset} (HTTP ${sumsResponse.status}): it does not exist or is not published`);
       return { problems, notes };
@@ -81,16 +94,34 @@ export async function checkEarfulLock(root: string, fetchFn: Fetch = fetch): Pro
         problem("checksum", `\`assets.${key}.sha256\` is ${lock.assets[key].sha256}, but ${tag}'s ${sumsAsset} says ${released ?? "nothing"} for ${name}`);
         continue;
       }
-      const head = await fetchFn(lock.assets[key].url, { method: "HEAD" });
+      const head = await get(lock.assets[key].url, "HEAD");
       if (!head.ok) problem("asset", `${lock.assets[key].url} cannot be downloaded (HTTP ${head.status})`);
     }
-    const schema = await fetchFn(assetUrl(tag, schemaAsset));
-    const protocol = schema.ok ? ((await schema.json()) as { info?: { version?: string } }).info?.version : undefined;
-    if (protocol !== lock.protocol) {
-      problem("protocol", `\`protocol\` is ${lock.protocol}, but ${tag}'s ${schemaAsset} has ${protocol ?? "no version"}`);
+    const schema = await get(assetUrl(tag, schemaAsset));
+    if (!schema.ok) {
+      problem("protocol", `release ${tag} has no ${schemaAsset} (HTTP ${schema.status})`);
+    } else {
+      const text = await schema.text();
+      let protocol: string | undefined;
+      try {
+        protocol = (JSON.parse(text) as { info?: { version?: string } }).info?.version;
+      } catch {
+        problem("protocol", `${tag}'s ${schemaAsset} is not JSON`);
+        return { problems, notes };
+      }
+      if (protocol !== lock.protocol) {
+        problem("protocol", `\`protocol\` is ${lock.protocol}, but ${tag}'s ${schemaAsset} has ${protocol ?? "no version"}`);
+      }
     }
   } catch (e) {
     skipped(problems, notes, { file: lockPath, rule: "earful-lock.network", message: `cannot reach the release ${tag}: ${(e as Error).message}` });
   }
   return { problems, notes };
+}
+
+if (import.meta.main) {
+  const { repoRoot } = await import("../lib/repo.ts");
+  const { reportTool } = await import("../lib/tools.ts");
+  const { problems, notes } = await checkEarfulLock(repoRoot, { online: true });
+  reportTool("earful-lock-verify", problems, notes);
 }

@@ -12,7 +12,7 @@ const standardNames = new Set(["help", "check", "test", "fmt"]);
 /**
  * The verbs a recipe name may end with. A new verb is added here, in review, so names stay predictable for agents.
  */
-export const verbs = ["check", "test", "new", "list", "gen", "build", "run", "clean", "dry-run", "install", "pack", "publish", "report"];
+export const verbs = ["check", "test", "new", "list", "gen", "build", "run", "clean", "dry-run", "install", "pack", "publish", "report", "verify"];
 
 /** The variable that lists, in order, the steps `just check` runs. */
 const stepsVariable = "check_steps";

@@ -102,6 +102,11 @@ fmt-check:
 lint-check:
     node scripts/check/rust.ts lint-check
 
+# Check the mod's earful.lock.json online against the Earful release it names (ADR 0016; CI when it changes, and the mod's release)
+[group('release')]
+earful-lock-verify:
+    node scripts/check/earful-lock.ts
+
 # Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date
 [group('check')]
 lock-check:

@@ -11,6 +11,9 @@
 //! 2. `earful-v3`, when the CPU has the features ggml was built for (AVX, AVX2, FMA, F16C, BMI2).
 //! 3. Otherwise the entry point itself.
 //!
+//! `EARFUL_VARIANT=cpu|v3|vulkan` skips the choice and runs that build, for troubleshooting (a GPU that lists fine
+//! but fails in inference, say). The choice and its reason are logged on stderr when `serve` starts.
+//!
 //! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
 //! and the variants themselves) never hands over.
 
@@ -21,6 +24,8 @@ use std::time::{Duration, Instant};
 
 /// The variable that makes a build only check for a Vulkan device and exit: 0 when it found one.
 pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
+/// The variable that forces a build: `cpu`, `v3` or `vulkan`.
+pub const OVERRIDE_ENV: &str = "EARFUL_VARIANT";
 /// How long the Vulkan probe may take before it counts as failed.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -36,6 +41,22 @@ pub enum Variant {
 }
 
 impl Variant {
+    /// The name `EARFUL_VARIANT` and the log use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Variant::Baseline => "cpu",
+            Variant::V3 => "v3",
+            Variant::Vulkan => "vulkan",
+        }
+    }
+
+    /// The variant `EARFUL_VARIANT` names, if any.
+    pub fn parse(name: &str) -> Option<Variant> {
+        [Variant::Baseline, Variant::V3, Variant::Vulkan]
+            .into_iter()
+            .find(|v| v.name() == name)
+    }
+
     /// The file in `libexec/`, or `None` for the entry point.
     pub fn file_name(self) -> Option<&'static str> {
         match self {
@@ -56,14 +77,32 @@ pub trait Host {
     fn vulkan_works(&self) -> bool;
 }
 
-/// The build to run on `host`.
-pub fn choose(host: &impl Host) -> Variant {
+/// The build to run on `host`, and why. `forced` is the build `EARFUL_VARIANT` names.
+pub fn choose(host: &impl Host, forced: Option<Variant>) -> (Variant, &'static str) {
+    if let Some(v) = forced {
+        return if host.has(v) {
+            (v, "EARFUL_VARIANT asks for it")
+        } else {
+            (
+                Variant::Baseline,
+                "EARFUL_VARIANT names a build this release does not have",
+            )
+        };
+    }
     if host.has(Variant::Vulkan) && host.vulkan_works() {
-        Variant::Vulkan
+        (Variant::Vulkan, "a Vulkan device answered the probe")
     } else if host.has(Variant::V3) && host.cpu_v3() {
-        Variant::V3
+        (
+            Variant::V3,
+            "no Vulkan device; the CPU has AVX2, FMA and F16C",
+        )
+    } else if host.has(Variant::Vulkan) || host.has(Variant::V3) {
+        (
+            Variant::Baseline,
+            "no Vulkan device, and no x86-64-v3 CPU build for this CPU",
+        )
     } else {
-        Variant::Baseline
+        (Variant::Baseline, "no other build")
     }
 }
 
@@ -82,6 +121,39 @@ pub fn cpu_has_v3() -> bool {
     {
         false
     }
+}
+
+/// The CPU features ggml was compiled with in this build (whisper.cpp's system info, the `CPU` backend's part),
+/// such as `AVX2` or `NEON`. `earful version --json` reports them as `cpu_features`, so a release's smoke test can
+/// tell its variants apart; it also keeps ggml's CPU backend linked into every build. `None` when the build has
+/// no CPU backend.
+pub fn cpu_features() -> Option<Vec<String>> {
+    parse_cpu_features(whisper_rs::print_system_info())
+}
+
+/// The features listed after `CPU : ` in whisper.cpp's system info (`NAME = value | ...`), those whose value is not
+/// `0`, up to the next backend (`NAME : `); `None` when there is no `CPU` backend.
+pub fn parse_cpu_features(info: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut in_cpu = false;
+    let mut found = false;
+    for part in info.split('|') {
+        let mut item = part.trim();
+        if let Some((backend, rest)) = item.split_once(" : ") {
+            in_cpu = backend.trim() == "CPU";
+            found |= in_cpu;
+            item = rest.trim();
+        }
+        if !in_cpu {
+            continue;
+        }
+        if let Some((name, value)) = item.split_once(" = ")
+            && value.trim() != "0"
+        {
+            out.push(name.trim().to_owned());
+        }
+    }
+    found.then_some(out)
 }
 
 /// Runs `exe` with [`PROBE_ENV`] set and no input or output; true when it exits 0 within `timeout`. A child that
@@ -124,7 +196,7 @@ impl Machine {
 
 impl Host for Machine {
     fn has(&self, variant: Variant) -> bool {
-        self.path(variant).is_some_and(|p| p.is_file())
+        variant == Variant::Baseline || self.path(variant).is_some_and(|p| p.is_file())
     }
     fn cpu_v3(&self) -> bool {
         cpu_has_v3()
@@ -161,7 +233,8 @@ fn probe_main() -> ExitCode {
 /// Called first by `main`: answers the probe, or execs another build for `serve`. Returns `None` when this build
 /// should go on and run the command itself.
 pub fn start() -> Option<ExitCode> {
-    if std::env::var_os(PROBE_ENV).is_some() {
+    // Only exactly "1": a stray or empty export must not turn every command into a probe.
+    if std::env::var_os(PROBE_ENV).is_some_and(|v| v == "1") {
         return Some(probe_main());
     }
     let mut args = std::env::args_os();
@@ -174,7 +247,17 @@ pub fn start() -> Option<ExitCode> {
     let machine = Machine {
         libexec: exe.parent()?.join("libexec"),
     };
-    let target = machine.path(choose(&machine))?;
+    if !machine.libexec.is_dir() {
+        return None;
+    }
+    let forced = std::env::var(OVERRIDE_ENV).ok().filter(|v| !v.is_empty());
+    let parsed = forced.as_deref().and_then(Variant::parse);
+    if let (Some(name), None) = (&forced, parsed) {
+        eprintln!("earful: warning: {OVERRIDE_ENV}={name} is not cpu, v3 or vulkan; ignoring it");
+    }
+    let (variant, why) = choose(&machine, parsed);
+    eprintln!("earful: info: running the {} build: {why}", variant.name());
+    let target = machine.path(variant)?;
     exec(&target, argv0, &rest);
     // exec returned, so it failed: run here, on the baseline build.
     None
@@ -223,6 +306,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reads_the_cpu_features_from_the_system_info() {
+        let info = "WHISPER : COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | OPENMP = 0 | REPACK = 1 | ";
+        assert_eq!(
+            parse_cpu_features(info).unwrap(),
+            [
+                "SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK"
+            ]
+        );
+        let two = "WHISPER : COREML = 0 | Vulkan : X = 1 | CPU : NEON = 1 | ARM_FMA = 1 | ";
+        assert_eq!(parse_cpu_features(two).unwrap(), ["NEON", "ARM_FMA"]);
+        assert_eq!(
+            parse_cpu_features("WHISPER : COREML = 0 | CPU : OPENMP = 0 | "),
+            Some(vec![])
+        );
+        assert_eq!(parse_cpu_features("WHISPER : COREML = 0 | "), None);
+    }
+
+    #[test]
+    fn this_build_links_the_ggml_cpu_backend() {
+        assert!(
+            cpu_features().is_some(),
+            "{}",
+            whisper_rs::print_system_info()
+        );
+    }
+
+    fn choose0(host: &Fake) -> Variant {
+        choose(host, None).0
+    }
+
+    #[test]
+    fn the_override_wins_without_a_probe_and_falls_back_when_missing() {
+        let host = fake(true, true, false, true);
+        assert_eq!(choose(&host, Some(Variant::Baseline)).0, Variant::Baseline);
+        assert!(!host.probed.get());
+        assert_eq!(choose(&host, Some(Variant::V3)).0, Variant::V3);
+        assert_eq!(
+            choose(&fake(false, true, true, true), Some(Variant::V3)).0,
+            Variant::Baseline
+        );
+        assert_eq!(Variant::parse("cpu"), Some(Variant::Baseline));
+        assert_eq!(Variant::parse("vulkan"), Some(Variant::Vulkan));
+        assert_eq!(Variant::parse("gpu"), None);
+    }
+
     fn fake(v3: bool, vulkan: bool, cpu_v3: bool, vulkan_works: bool) -> Fake {
         Fake {
             v3,
@@ -235,31 +364,31 @@ mod tests {
 
     #[test]
     fn picks_vulkan_when_a_device_starts() {
-        assert_eq!(choose(&fake(true, true, true, true)), Variant::Vulkan);
-        assert_eq!(choose(&fake(true, true, false, true)), Variant::Vulkan);
+        assert_eq!(choose0(&fake(true, true, true, true)), Variant::Vulkan);
+        assert_eq!(choose0(&fake(true, true, false, true)), Variant::Vulkan);
     }
 
     #[test]
     fn picks_v3_on_a_cpu_with_avx2_when_vulkan_fails() {
-        assert_eq!(choose(&fake(true, true, true, false)), Variant::V3);
-        assert_eq!(choose(&fake(true, false, true, false)), Variant::V3);
+        assert_eq!(choose0(&fake(true, true, true, false)), Variant::V3);
+        assert_eq!(choose0(&fake(true, false, true, false)), Variant::V3);
     }
 
     #[test]
     fn picks_the_baseline_on_a_cpu_without_avx2() {
-        assert_eq!(choose(&fake(true, true, false, false)), Variant::Baseline);
+        assert_eq!(choose0(&fake(true, true, false, false)), Variant::Baseline);
     }
 
     #[test]
     fn aarch64_has_no_v3_build() {
-        assert_eq!(choose(&fake(false, true, true, false)), Variant::Baseline);
-        assert_eq!(choose(&fake(false, true, true, true)), Variant::Vulkan);
+        assert_eq!(choose0(&fake(false, true, true, false)), Variant::Baseline);
+        assert_eq!(choose0(&fake(false, true, true, true)), Variant::Vulkan);
     }
 
     #[test]
     fn development_builds_never_probe() {
         let host = fake(false, false, true, true);
-        assert_eq!(choose(&host), Variant::Baseline);
+        assert_eq!(choose(&host, None).0, Variant::Baseline);
         assert!(!host.probed.get());
     }
 

@@ -52,7 +52,26 @@ export function hostArch(nodeArch = process.arch): Arch {
 }
 
 /** ggml's CPU level for x86_64 (add-voice-dictation design 18): v3 is AVX2, FMA, F16C; the others the baseline. */
-const ggmlV3 = ["GGML_AVX", "GGML_AVX2", "GGML_FMA", "GGML_F16C", "GGML_BMI2"];
+// GGML_SSE42 too: with GGML_NATIVE off, ggml turns it on by default, and the x86-64 baseline has no SSE4.2.
+const ggmlV3 = ["GGML_SSE42", "GGML_AVX", "GGML_AVX2", "GGML_FMA", "GGML_F16C", "GGML_BMI2"];
+
+/**
+ * What `earful version --json` must report as `cpu_features` (ggml's compile-time CPU features) for each variant,
+ * so the smoke test proves the GGML_* settings reached CMake and ggml's CPU backend is linked.
+ */
+export function featureProblems(arch: Arch, variant: Variant, features: string[] | null | undefined): string[] {
+  if (!Array.isArray(features)) return ["reports no cpu_features: ggml's CPU backend is not in the binary"];
+  const has = new Set(features);
+  const out: string[] = [];
+  const require = (names: string[]) => { for (const f of names) if (!has.has(f)) out.push(`lacks ${f}`); };
+  const forbid = (names: string[]) => { for (const f of names) if (has.has(f)) out.push(`has ${f}, beyond its CPU level`); };
+  forbid(["OPENMP"]);
+  if (arch === "aarch64") require(["NEON"]);
+  else if (variant === "v3") require(["SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2"]);
+  else forbid(["SSE3", "SSSE3", "AVX", "AVX_VNNI", "AVX2", "F16C", "FMA", "BMI2", "AVX512"]);
+  if (variant === "v3") forbid(["AVX512"]);
+  return out;
+}
 
 /**
  * The environment of a variant's build. [env] in .cargo/config.toml sets the v3 flags only where they are unset, so
@@ -92,28 +111,37 @@ function must(r: RunResult, what: string): RunResult {
 
 // ---- ELF checks -------------------------------------------------------------------------------------------------
 
-/** What a release binary may need from the system: glibc's libraries, libasound, and libvulkan for that variant. */
+/**
+ * What a release binary may need from the system (ADR 0017): glibc (libc, libm and the loader; since glibc 2.34 the
+ * rest is in libc), libasound, and libvulkan for the Vulkan variant. Not libgcc_s or a C++ runtime: zig links
+ * those statically.
+ */
 export function allowedLibraries(arch: Arch, variant: Variant): Set<string> {
   const loader = arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1";
-  const libs = ["libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libgcc_s.so.1", loader, "libasound.so.2"];
+  const libs = ["libc.so.6", "libm.so.6", loader, "libasound.so.2"];
   if (variant === "vulkan") libs.push("libvulkan.so.1");
   return new Set(libs);
 }
 
 export interface ElfInfo {
+  machine: string | undefined;
+  /** The GNU_STACK program header's flags, e.g. `RW`; undefined when there is none. */
+  stack: string | undefined;
   needed: string[];
   interpreter: string | undefined;
   runpath: string[];
   glibcVersions: string[];
 }
 
-/** Reads `readelf -W -d -l -V` output. */
+/** Reads `readelf -W -h -d -l -V` output. */
 export function parseReadelf(text: string): ElfInfo {
+  const machine = text.match(/^\s*Machine:\s+(.+?)\s*$/m)?.[1];
+  const stack = text.match(/^\s*GNU_STACK(?:\s+0x[0-9a-f]+){5}\s+([RWE ]+?)\s+(?:0x[0-9a-f]+|\d+)\s*$/m)?.[1].replace(/\s+/g, "");
   const needed = [...text.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map((m) => m[1]);
   const interpreter = text.match(/\[Requesting program interpreter: ([^\]]+)\]/)?.[1];
   const runpath = [...text.matchAll(/\((?:RUNPATH|RPATH)\)\s+Library r(?:un)?path: \[([^\]]*)\]/g)].map((m) => m[1]);
   const glibcVersions = [...new Set([...text.matchAll(/Name: GLIBC_(\d+(?:\.\d+)+)/g)].map((m) => m[1]))];
-  return { needed, interpreter, runpath, glibcVersions };
+  return { machine, stack, needed, interpreter, runpath, glibcVersions };
 }
 
 const versionKey = (v: string) => v.split(".").map(Number);
@@ -128,6 +156,9 @@ function newer(a: string, b: string): boolean {
 /** What is wrong with a release binary for `arch` and `variant`: libraries, loader, RUNPATH, glibc symbols. */
 export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string[] {
   const out: string[] = [];
+  const machine = arch === "x86_64" ? "Advanced Micro Devices X86-64" : "AArch64";
+  if (info.machine !== machine) out.push(`is built for ${info.machine ?? "an unknown machine"}, not ${machine}`);
+  if (info.stack === undefined || info.stack.includes("E")) out.push(`its stack is ${info.stack === undefined ? "not marked" : "executable"} (GNU_STACK ${info.stack ?? "missing"})`);
   const allowed = allowedLibraries(arch, variant);
   for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0017: only glibc and libasound.so.2${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
   const loader = arch === "x86_64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
@@ -139,7 +170,7 @@ export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string
 
 /** Fails unless `file` is a valid release binary for `arch` and `variant`. */
 export function elfCheck(file: string, arch: Arch, variant: Variant): void {
-  const r = must(run("readelf", ["-W", "-d", "-l", "-V", file], { cwd: "/" }), `readelf ${file}`);
+  const r = must(run("readelf", ["-W", "-h", "-d", "-l", "-V", file], { cwd: "/" }), `readelf ${file}`);
   const info = parseReadelf(r.stdout);
   const problems = elfProblems(info, arch, variant);
   if (problems.length) fail(`${file}:\n  ${problems.join("\n  ")}`);
@@ -209,6 +240,31 @@ export function earfulPack(root: string): void {
   smokeTest(tarball, arch, version);
 }
 
+type Runner = (exe: string, args: string[], env?: Record<string, string>) => RunResult;
+
+/**
+ * How to start the release binaries here. On a regular distribution (CI's Ubuntu 22.04) they run as they are.
+ * A host whose loader finds no `libasound.so.2` for them (NixOS) can only run them through the dev shell's
+ * alsa-lib with the glibc it was built against, by starting that glibc's loader explicitly; that is fine for a
+ * local dry run, but in CI a missing libasound is a failure, since every target system has one (ADR 0017). Run
+ * that way, /proc/self/exe is the loader, so `serve` does not hand over to another build.
+ */
+function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; direct: boolean } {
+  const direct: Runner = (exe, args, env) => run(exe, args, { cwd, env });
+  const r = direct(probe, ["version", "--json"]);
+  if (!(r.status === 127 && /libasound/.test(r.output))) return { run: direct, direct: true };
+  if (process.env.CI) fail(`this runner has no libasound.so.2, which every target system has:\n${r.output}`);
+  const libdir = (pkg: string) => must(run("pkg-config", ["--variable=libdir", pkg], { cwd }), `pkg-config ${pkg}`).stdout.trim();
+  const alsa = libdir("alsa");
+  const dyn = must(run("readelf", ["-d", join(alsa, "libasound.so.2")], { cwd }), "readelf libasound").stdout;
+  const glibcDir = dyn.match(/Library runpath: \[([^\]:]+)/)?.[1];
+  if (!glibcDir) fail("cannot find the glibc of the dev shell's alsa-lib");
+  const loader = join(glibcDir, arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1");
+  const path = [glibcDir, alsa, libdir("vulkan")].join(":");
+  console.log(`release: smoke: note: this host has no usable libasound.so.2 (NixOS?); running the binaries with the dev shell's alsa-lib through ${loader}`);
+  return { run: (exe, args, env) => run(loader, ["--library-path", path, exe, ...args], { cwd, env }), direct: false };
+}
+
 /** Unpacks a tarball and runs its entry point and the variants this machine can run (task 4.3, 4.4). */
 export function smokeTest(tarball: string, arch: Arch, version: string): void {
   const dir = mkdtempSync(join(tmpdir(), "rel-smoke-"));
@@ -218,22 +274,29 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     const files = [...listTree(top)].sort();
     const want = ["LICENSE", "README.md", ...archVariants(arch).map(variantPath)].sort();
     if (files.join() !== want.join()) fail(`the tarball holds ${files.join(", ")}, not ${want.join(", ")}`);
-    const versionOf = (exe: string) => {
-      const r = must(run(join(top, exe), ["version", "--json"], { cwd: dir }), `${exe} version --json`);
-      const v = (JSON.parse(r.stdout) as { version: string }).version;
-      if (v !== version) fail(`${exe} prints version ${v}, not ${version}`);
-      console.log(`release: smoke: ${exe} version --json: ${r.stdout.trim()}`);
+    const host = hostRunner(join(top, "earful"), arch, dir);
+    const versionOf = (variant: Variant) => {
+      const exe = variantPath(variant);
+      const r = must(host.run(join(top, exe), ["version", "--json"]), `${exe} version --json`);
+      const out = JSON.parse(r.stdout) as { version: string; cpu_features?: string[] | null };
+      if (out.version !== version) fail(`${exe} prints version ${out.version}, not ${version}`);
+      const problems = featureProblems(arch, variant, out.cpu_features);
+      if (problems.length) fail(`${exe} (${variant}): ${problems.join("; ")}`);
+      console.log(`release: smoke: ${exe} version --json: ${r.stdout.trim()} (CPU features as expected for ${variant})`);
     };
-    versionOf("earful");
+    versionOf("baseline");
     if (arch === "x86_64") {
-      if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) versionOf(variantPath("v3"));
+      if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) versionOf("v3");
       else console.log("release: smoke: this CPU has no AVX2, so earful-v3 was not run");
     }
-    const vk = run(join(top, variantPath("vulkan")), [], { cwd: dir, env: { EARFUL_PROBE_VULKAN: "1" } });
-    const why = vk.status === 0 ? "found a Vulkan device" : vk.status === 127 || /libvulkan/.test(vk.output) ? "no Vulkan loader here" : `no Vulkan device (exit ${vk.status})`;
+    const vk = host.run(join(top, variantPath("vulkan")), [], { EARFUL_PROBE_VULKAN: "1" });
+    const noLoader = vk.status === 127 || /libvulkan/.test(vk.output);
+    if (noLoader) console.log("release: smoke: no Vulkan loader here, so earful-vulkan's CPU features were not checked");
+    else versionOf("vulkan");
+    const why = vk.status === 0 ? "found a Vulkan device" : noLoader ? "no Vulkan loader here" : `no Vulkan device (exit ${vk.status})`;
     console.log(`release: smoke: Vulkan probe: ${why}; \`earful serve\` ${vk.status === 0 ? "would run earful-vulkan" : "stays on the CPU"}`);
-    must(run(join(top, "earful"), ["serve", "--help"], { cwd: dir }), "earful serve --help (through the variant choice)");
-    console.log("release: smoke: earful serve --help: ok");
+    must(host.run(join(top, "earful"), ["serve", "--help"]), "earful serve --help (through the variant choice)");
+    console.log(`release: smoke: earful serve --help: ok${host.direct ? "" : " (without the hand-over, run through the loader)"}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -319,6 +382,13 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
   const problems: string[] = [];
   if (opts.publish && opts.hostOnly) fail("--host-only is for local dry runs; a release has every architecture");
 
+  // Only a commit on main is released (ADR 0005): a tag on an unreviewed branch must not publish.
+  const onMain = run("git", ["merge-base", "--is-ancestor", "HEAD", "origin/main"], { cwd: root });
+  if (onMain.status !== 0) {
+    const msg = onMain.status === 1 ? "HEAD is not on origin/main; release only merged commits" : `cannot tell whether HEAD is on origin/main (${onMain.output.trim()}); fetch origin/main`;
+    if (dry) console.log(`release: dry run: ${msg}`);
+    else problems.push(msg);
+  }
   const tags = tagsAtHead(root, module);
   if (!tags.includes(tag)) {
     const msg = tags.length ? `HEAD is tagged ${tags.join(", ")}, but the version is ${version}: tag ${tag}` : `HEAD has no tag ${tag}`;

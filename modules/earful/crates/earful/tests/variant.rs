@@ -22,6 +22,10 @@ fn release(name: &str, fakes: &[(&str, &str)]) -> PathBuf {
 }
 
 fn run(root: &Path, args: &[&str]) -> String {
+    run_env(root, args, &[])
+}
+
+fn run_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     // Tests run in parallel: a child forked by another test may still hold the copy open for writing for a
     // moment, which makes exec fail with "text file busy". Retry briefly.
     let mut tries = 0;
@@ -29,6 +33,8 @@ fn run(root: &Path, args: &[&str]) -> String {
         match Command::new(root.join("earful"))
             .args(args)
             .env_remove("EARFUL_PROBE_VULKAN")
+            .env_remove("EARFUL_VARIANT")
+            .envs(env.iter().copied())
             .output()
         {
             Err(e) if e.raw_os_error() == Some(26) && tries < 50 => {
@@ -107,4 +113,31 @@ fn the_probe_fails_in_a_build_without_vulkan() {
         .unwrap();
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn earful_variant_forces_a_build() {
+    let fakes = [
+        ("earful-vulkan", vulkan(0)),
+        ("earful-v3", "echo \"v3 $*\"".to_owned()),
+    ];
+    let fakes: Vec<(&str, &str)> = fakes.iter().map(|(f, b)| (*f, b.as_str())).collect();
+    let root = release("forced", &fakes);
+    let cpu = run_env(&root, &["serve", "--help"], &[("EARFUL_VARIANT", "cpu")]);
+    assert!(cpu.contains("Run the service in the foreground"), "{cpu}");
+    assert_eq!(
+        run_env(&root, &["serve"], &[("EARFUL_VARIANT", "v3")]),
+        "v3 serve\n"
+    );
+}
+
+#[test]
+fn only_probe_vulkan_1_is_a_probe() {
+    let out = Command::new(BIN)
+        .args(["version", "--json"])
+        .env("EARFUL_PROBE_VULKAN", "0")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"protocol\""));
 }

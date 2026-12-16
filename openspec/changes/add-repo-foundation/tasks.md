@@ -61,8 +61,10 @@
   - Built in PR 1e and run as a dry run; `lock-check` checks `earful.lock.json` against the release (fake-release tests). Open: the pre-release tag, after the first Earful release and its lock file (`add-voice-dictation` 8.1).
 - [ ] 4.3 Placeholders: `earful version --json`, `Hello` type, empty mod; verify the pre-release binaries print the tag's version
   - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Open: seeing it with a pre-release tag (4.1).
-- [x] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
-  - Done in PR 1e: the entry point never links `libvulkan.so.1` (`elfCheck`), and on the aarch64 runner, which has no Vulkan loader, the tarball started on CPU (the probe found no loader, `serve` stayed on the entry point).
+- [ ] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
+  - PR 1e: the entry point never links `libvulkan.so.1` (`elfCheck`), and on the aarch64 runner, which has no Vulkan loader, the tarball started on CPU. Reopened after review: tick it when the smoke test's `cpu_features` checks pass in the release dry run with whisper.cpp linked (design 5).
+- [ ] 4.5 Third-party licence notices in the Earful tarball (whisper.cpp, ggml, the crates; the static libc++ needs none); blocks the first tag
+- [ ] 4.6 Measure ggml's own thread pool against OpenMP (`GGML_OPENMP=OFF` in release builds) with the model tests and record it in design 5
 
 ## 5. Architecture decision records
 
