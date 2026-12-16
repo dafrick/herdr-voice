@@ -133,6 +133,9 @@ export class Herdr {
     };
     delete env.DISPLAY;
     delete env.WAYLAND_DISPLAY;
+    // Inside a git hook (pre-push runs `just check`) git exports GIT_DIR and friends; the sandbox must not see this
+    // repository through them (herdr would show its branch in the sidebar).
+    for (const k of Object.keys(env)) if (k.startsWith("GIT_") && k !== "GIT_EXEC_PATH") delete env[k];
     const h = new Herdr(name, env);
     env.HERDR_APP_SANDBOX_USER_HOME = join(h.root, "user-home");
     if (existsSync(h.root)) throw new Error(`${h.root} exists already; run \`just dev-clean\``);
