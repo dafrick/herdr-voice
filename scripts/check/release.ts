@@ -3,8 +3,10 @@
 // test script. `cargo tree` resolves the `earful` package with each feature set a release builds (the defaults, and
 // the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature or
 // `hound` (its WAV reader) is in it.
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
+import { changelogSection, earfulVersion, modVersion } from "../lib/release.ts";
 import { reportTool, run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 
@@ -58,4 +60,17 @@ export function checkRelease(root: string, opts: ReleaseOptions = {}): ToolProbl
   });
 }
 
-if (import.meta.main) reportTool("release-features-check", checkRelease(repoRoot));
+/** A module whose version is not 0.0.0 must have its release notes: a non-empty `## <version>` section in
+ * `modules/<module>/CHANGELOG.md`. `release-publish` needs it; failing here is cheaper than failing at the tag. */
+export function checkChangelogs(root: string): ToolProblem[] {
+  const modules: [string, string][] = [["earful", earfulVersion(root)], ["herdr-voice", modVersion(root)]];
+  return modules.flatMap(([module, version]): ToolProblem[] => {
+    if (version === "0.0.0") return [];
+    const file = `modules/${module}/CHANGELOG.md`;
+    const text = existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
+    if (changelogSection(text, version) !== null) return [];
+    return [{ file, rule: "release.changelog", message: `${file} has no "## ${version}" section (the release notes of version ${version})` }];
+  });
+}
+
+if (import.meta.main) reportTool("release-features-check", [...checkRelease(repoRoot), ...checkChangelogs(repoRoot)]);

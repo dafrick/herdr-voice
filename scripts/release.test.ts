@@ -226,10 +226,15 @@ test("takes a release's notes from the ## <version> section of the change log, u
   assert.equal(changelogSection("## 0.1.0 (2026-12-16)\n\nx\n", "0.1.0"), null);
 });
 
-test("a dry run uses the change log section as the release notes", () => {
-  const r = publish(releaseTree());
+test("the release notes go to gh as a file next to SHA256SUMS, holding the change log section", () => {
+  const root = releaseTree();
+  const r = publish(root);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /--notes "First release\.\\n\\n### Platforms\\n\\nLinux\."/);
+  assert.match(r.stdout, /--notes-file \S*dist\/earful\/NOTES\.md/);
+  assert.doesNotMatch(r.stdout, /--notes /);
+  assert.equal(readFileSync(join(root, "dist/earful/NOTES.md"), "utf8"), "First release.\n\n### Platforms\n\nLinux.\n");
+  // A second run finds the notes of the first and does not take them for a stray file.
+  assert.equal(publish(root).status, 0);
 });
 
 test("a real release is refused without a change log section for its version; a dry run only says so", () => {

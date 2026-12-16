@@ -1,5 +1,7 @@
 # Change log
 
+One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
+
 ## 0.1.0-rc.1
 
 First pre-release of Earful.
@@ -14,7 +16,7 @@ local WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-
 
 - The `earful` service and command: dictation, model downloads, settings, replacement rules, and delivery to a herdr
   terminal, the clipboard or the client.
-- The WebSocket protocol, with its schema (`earful.openrpc.json`) and a TypeScript client.
+- The WebSocket protocol, with its schema (`earful.openrpc.json`, attached to this release).
 - One tarball per architecture. It holds several builds, and `earful` picks the best one for your CPU and GPU.
 - It is a release candidate. Expect rough edges; some planned tests and checks are not done yet.
 
@@ -24,11 +26,23 @@ local WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-
 - Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU.
 - macOS and Windows are not supported yet.
 
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-0.1.0-rc.1-linux-<arch>.tar.gz -R dafrick/herdr-voice
+```
+
 ### Supply-chain audits
 
-Every dependency is checked with cargo-vet. This release ships with eight critical crates that are still cargo-vet
-exemptions, not fully audited. The owner accepted this on 2026-12-16. Notes on what was reviewed for each are in
-`modules/earful/supply-chain/`.
+Every dependency is covered by cargo-vet, but 64 crates are still exempted rather than audited. Each exemption has
+notes on what was reviewed. Many are not compiled on Linux; some are (for example futures-util, rustfft, x11rb,
+wayland-backend, petgraph and nom). The full list is in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0-rc.1/modules/earful/supply-chain/config.toml).
+
+Eight of them are critical, and are not fully audited. The owner accepted them for this pre-release on 2026-12-16:
 
 - cpal
 - alsa

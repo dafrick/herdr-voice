@@ -18,6 +18,7 @@ on:
       - 'scripts/lib/release.ts'
       - 'scripts/check/earful-lock.ts'
       - 'scripts/check/mod.ts'
+      - 'modules/herdr-voice/CHANGELOG.md'
       - 'flake.nix'
       - 'flake.lock'
       - 'nix/**'

@@ -29,6 +29,9 @@ import {
 } from "./lib/release.ts";
 import type { Arch } from "./lib/release.ts";
 
+/** The release notes written next to SHA256SUMS: the change log section, passed to `gh` as a file. */
+const notesAsset = "NOTES.md";
+
 /** The glibc release binaries are built against (ADR 0017). */
 export const glibc = "2.35";
 
@@ -446,7 +449,7 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
   const arches = opts.hostOnly ? [hostArch()] : earfulArches;
   const assets = expectedAssets(module, version, arches);
   for (const a of assets) if (!existsSync(join(dir, a))) problems.push(`dist/${module}/${a} is missing`);
-  const unexpected = readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile() && f !== sumsAsset && !assets.includes(f));
+  const unexpected = readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile() && f !== sumsAsset && f !== notesAsset && !assets.includes(f));
   if (unexpected.length) problems.push(`dist/${module}/ also holds ${unexpected.join(", ")}; remove them`);
 
   if (module === "herdr-voice") {
@@ -470,7 +473,9 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
   console.log(`release: ${tag}${version.includes("-") ? " (pre-release)" : ""}:`);
   for (const f of files) console.log(`  ${basename(f)}  ${statSync(f).size} bytes  sha256 ${sha256(f)}`);
 
-  const create = ["release", "create", tag, "--draft", "--verify-tag", "--title", `${module} ${version}`, "--notes", notes ?? ""];
+  const notesFile = join(dir, notesAsset);
+  writeFileSync(notesFile, `${notes ?? ""}\n`);
+  const create = ["release", "create", tag, "--draft", "--verify-tag", "--title", `${module} ${version}`, "--notes-file", notesFile];
   if (version.includes("-")) create.push("--prerelease");
   create.push(...files);
   const undraft = ["release", "edit", tag, "--draft=false"];

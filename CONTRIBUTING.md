@@ -193,7 +193,9 @@ running.
   and the defaults with `vulkan`) and fails when the `test-mode` feature or `hound`, its WAV reader, is in the tree
   (ADR 0018): a release build must refuse a test script. A new release feature set (a new Cargo feature that a
   release build turns on) must be added to `releaseFeatureSets` in `scripts/check/release.ts`, or the check
-  does not see it.
+  does not see it. It also fails when a module's version (Earful's `Cargo.toml`, the mod's `mod.json`) is not
+  `0.0.0` and its `CHANGELOG.md` has no non-empty `## <version>` section, the release notes that `release-publish`
+  needs.
 - `notices-check`: `modules/earful/THIRD-PARTY-NOTICES`, which every Earful tarball carries, is what `just
   notices-gen` writes from `Cargo.lock` and the pinned build tools (cargo-about for the crates, plus whisper.cpp,
   ggml and the runtimes linked in; [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds)). It
@@ -370,7 +372,9 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
    is, what it contains, platforms, supply-chain audits and any cargo-vet exemptions the release ships with). That
    section is the release's notes: `release-publish` uses it as the text of the GitHub release (the heading must be
    exactly `## <version>`, the text runs to the next `## `), and refuses a real release when the section is
-   missing or empty. A dry run only says so.
+   missing or empty (`release-features-check` in `just check` fails earlier, once the version is not `0.0.0`). It passes
+   them to `gh` as a file, `dist/<module>/NOTES.md`; a dry run shows the path. Put the verification steps
+   (`sha256sum -c`, `gh attestation verify`) in the section, since the notes are all the release page says.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64

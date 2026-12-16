@@ -22,6 +22,7 @@ on:
       - 'scripts/release.ts'
       - 'scripts/lib/release.ts'
       - 'scripts/notices.ts'
+      - 'modules/earful/CHANGELOG.md'
       - 'modules/earful/THIRD-PARTY-NOTICES'
       - 'modules/earful/about.toml'
       - '.cargo/config.toml'
