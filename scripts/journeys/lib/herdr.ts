@@ -6,15 +6,14 @@
 // the runtime folder of scripts/dev.ts, and is always taken down at the end.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { reap, sandboxPrefix } from "../../dev.ts";
 
 const exec = promisify(execFile);
 const here = import.meta.dirname;
 export const sandboxScript = join(here, "../sandbox/sandbox");
-/** Same prefix as `sandboxPrefix` in scripts/dev.ts, which cleans up leftovers. */
-const prefix = "hvj-";
 /** The layout journeys show: herdr's own `main`, with notifications drawn by journey-toast so they can be read. */
 const layoutName = "journey";
 /** Files `herdr-app check` writes into a mod folder; not part of the mod. */
@@ -75,7 +74,7 @@ export class Herdr {
     required(base, "XDG_RUNTIME_DIR", "set by scripts/dev.ts, so the sandbox core has its own socket folder");
     const app = await which("herdr-app", base);
     const core = await which("herdr-core", base);
-    const name = `${prefix}${randomBytes(4).toString("hex")}`;
+    const name = `${sandboxPrefix}${randomBytes(4).toString("hex")}`;
     const env: NodeJS.ProcessEnv = {
       ...base,
       HERDR_APP_SANDBOX: name,
@@ -248,30 +247,4 @@ export class Herdr {
     rmSync(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (existsSync(this.root)) throw down ?? new Error(`could not delete ${this.root}`);
   }
-}
-
-/**
- * Sends SIGTERM to every process of this user that belongs to sandbox `name`: its environment has
- * HERDR_APP_HOME=`home` (the window and its core client) or HC_SESSION=herdr-app-`name` (its core). Returns how many.
- */
-export function reap(home: string, name: string): number {
-  const markers = [`HERDR_APP_HOME=${home}`, `HC_SESSION=herdr-app-${name}`];
-  let n = 0;
-  for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
-    let env: string;
-    try {
-      env = readFileSync(`/proc/${pid}/environ`, "utf8");
-    } catch {
-      continue; // another user's process, or gone
-    }
-    const vars = env.split("\0");
-    if (!markers.some((m) => vars.includes(m))) continue;
-    try {
-      process.kill(Number(pid), "SIGTERM");
-      n++;
-    } catch {
-      // exited meanwhile
-    }
-  }
-  return n;
 }

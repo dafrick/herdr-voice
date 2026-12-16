@@ -9,8 +9,8 @@ what only the mod needs.
 | Path | What it holds |
 |---|---|
 | `mod/` | The mod as released (`main.js`, `mod.json`, `keys.json`, `earful.lock.json`). Empty for now. |
-| `tests/journeys/` | User journeys as Playwright tests (ADR 0018). Not added yet. |
-| `docs/journeys/` | Storyboards and GIFs generated from the journeys. Not added yet. |
+| `tests/journeys/` | User journeys as Playwright tests (ADR 0018); how to write and run them is in the [root CONTRIBUTING.md](../../CONTRIBUTING.md#user-journeys). None yet. |
+| `docs/journeys/` | Storyboards and GIFs generated from the journeys by `just journey-run`; do not edit. None yet. |
 
 ## Commands
 

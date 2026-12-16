@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
-import { devDir, isSandboxDisplay, leftoverSandboxes, prepare, runtimeDir, xdgEnv } from "./dev.ts";
+import { devDir, isSandboxDisplay, leftoverSandboxes, prepare, reap, runtimeDir, xdgEnv } from "./dev.ts";
 
 test("the XDG folders go under the dev folder, the runtime folder to a short private one", () => {
   const env = xdgEnv("/work/tree/.dev", "/tmp");
@@ -63,4 +63,18 @@ test("a pid counts as a sandbox display only when it is that sandbox's Weston", 
   assert.equal(isSandboxDisplay(String(process.pid), "hvj-00000000"), false);
   assert.equal(isSandboxDisplay("not-a-pid", "hvj-00000000"), false);
   assert.equal(isSandboxDisplay("999999999", "hvj-00000000"), false);
+});
+
+test("reap stops the processes of one sandbox, found by its home or its core session, and nothing else", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  const name = `hvj-test${process.pid}`;
+  const start = (env: Record<string, string>) => spawn("sleep", ["30"], { env: { ...process.env, ...env }, stdio: "ignore" });
+  const window = start({ HERDR_APP_HOME: `/var/tmp/herdr-app-${name}/home` });
+  const core = start({ HC_SESSION: `herdr-app-${name}` });
+  const other = start({ HC_SESSION: "herdr-app-hvj-someone-else" });
+  const exited = (p: ReturnType<typeof spawn>) => new Promise((r) => p.once("exit", r));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(reap(`/var/tmp/herdr-app-${name}/home`, name), 2);
+  await Promise.all([exited(window), exited(core)]);
+  assert.equal(other.exitCode, null);
+  other.kill();
 });

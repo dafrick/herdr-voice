@@ -83,6 +83,33 @@ export function isSandboxDisplay(pid: string, name: string): boolean {
   }
 }
 
+/**
+ * Sends SIGTERM to every process of this user that belongs to sandbox `name`: its environment has
+ * HERDR_APP_HOME=`home` (the window and its core client) or HC_SESSION=herdr-app-`name` (its core). Returns how many.
+ */
+export function reap(home: string, name: string): number {
+  const markers = [`HERDR_APP_HOME=${home}`, `HC_SESSION=herdr-app-${name}`];
+  let n = 0;
+  if (!existsSync("/proc")) return 0; // not Linux: no journeys, so no sandboxes
+  for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
+    let env: string;
+    try {
+      env = readFileSync(`/proc/${pid}/environ`, "utf8");
+    } catch {
+      continue; // another user's process, or gone
+    }
+    const vars = env.split("\0");
+    if (!markers.some((m) => vars.includes(m))) continue;
+    try {
+      process.kill(Number(pid), "SIGTERM");
+      n++;
+    } catch {
+      // exited meanwhile
+    }
+  }
+  return n;
+}
+
 function clean(root: string): void {
   const dev = devDir(root);
   const env = { ...process.env, ...xdgEnv(dev) };
@@ -92,8 +119,10 @@ function clean(root: string): void {
     // The script's `down` kills the pid in xpid; a stale file could name a process that is no longer Weston.
     const xpid = join(dir, "xpid");
     if (existsSync(xpid) && !isSandboxDisplay(readFileSync(xpid, "utf8").trim(), name)) rmSync(xpid);
-    const r = spawnSync(script, ["down"], { env: { ...env, HERDR_APP_SANDBOX: name }, encoding: "utf8" });
-    if (r.status !== 0) rmSync(dir, { recursive: true, force: true });
+    spawnSync(script, ["down"], { env: { ...env, HERDR_APP_SANDBOX: name }, encoding: "utf8" });
+    // As in the journey fixture: whatever `down` missed (scripts/journeys/lib/herdr.ts).
+    for (let i = 0; i < 50 && reap(join(dir, "home"), name) > 0; i++) spawnSync("sleep", ["0.1"]);
+    rmSync(dir, { recursive: true, force: true });
     console.log(`stopped leftover sandbox ${name}`);
   }
   for (const dir of [dev, env.XDG_RUNTIME_DIR!]) {

@@ -29,9 +29,12 @@
 
 ## 2b. Journeys and model tests
 
-- [ ] 2.10 Journey runner per design 2g: Playwright config, `journey` helper, `herdr` fixture on the pinned herdr-app sandbox, reporter (graph, HTML storyboard, GIFs, index); verify with a sample journey of two paths against the placeholder mod
-- [ ] 2.11 `just journey-run` and `journey-check`; verify a changed step and a stale storyboard both fail
-- [ ] 2.12 `just model-test` skeleton and model cache per design 2h; verify a checksum mismatch fails
+- [x] 2.10 Journey runner per design 2g: Playwright config, `journey` helper, `herdr` fixture on the pinned herdr-app sandbox, reporter (graph, HTML storyboard, GIFs, index); verify with a sample journey of two paths against the placeholder mod
+  - Done in PR 1d with the runner's own sample mod (`scripts/journeys/sample/`), since the herdr-voice mod is still empty; starting Earful in test mode waits for `add-voice-dictation`.
+- [x] 2.11 `just journey-run` and `journey-check`; verify a changed step and a stale storyboard both fail
+  - Done in PR 1d. `journey-check` is kept out of `just check` (`notYetInCheck`) until CI runs it on the runner; adding it to `check_steps` follows the CI workflow (PR 1c).
+- [x] 2.12 `just model-test` skeleton and model cache per design 2h; verify a checksum mismatch fails
+  - Done in PR 1d: the model cache and the recipe; the tests themselves come with `add-voice-dictation`. The workflow is 3.1c.
 
 ## 3. CI
 
@@ -39,8 +42,10 @@
 - [x] 3.1a `actions-check` rule: every `run:` step is `nix develop -c just <recipe>`; verify a direct `cargo test` step fails (ADR 0019)
 - [ ] 3.1b Dev container and its Linux hardware variant per design 2i; verify `just check` and a sample journey run inside it, and the microphone and Vulkan inside the Linux variant
   - Config files added in PR 1b (not yet run in a container); the verification remains.
-- [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
+- [x] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
+  - Done in PR 1d for the journeys (an empty `HOME` stayed empty) and `model-test`; `earful-run` does not exist yet and must run through `scripts/dev.ts env` when it lands.
 - [ ] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
+  - Waits for the CI workflow (PR 1c); the recipe, model list and `PATHS` are in (PR 1d).
 - [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
 - [x] 3.3 Nix build job for changes under `modules/earful/` or `flake.nix`
 - [x] 3.4 Harden workflows: actions pinned to commit hashes, read-only default token, `actions-check` (zizmor); verify an unpinned action fails
