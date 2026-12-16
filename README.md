@@ -4,7 +4,8 @@ Local voice dictation for [Herdr App](https://github.com/herdrdev/herdr-app): cl
 and the text lands in the agent's input box in the pane you started in. It is only submitted if you ask. Speech is
 transcribed on your machine with OpenAI's open Whisper models.
 
-Status: in development; the first release is pending, so there is no release to install yet. Specs and changes live
+Status: Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
+The herdr-voice mod is not released yet. Specs and changes live
 in [`openspec/`](openspec/); the architecture is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Modules
@@ -22,13 +23,13 @@ The mod is shared through herdr.dev/mods (a public repo with the mod folder, `RE
 
 ## Install
 
-- **Earful on its own:** from the release tarball, or `nix profile install github:dafrick/herdr-voice#earful`. The
-  tarball does not exist until the first release; the Nix command builds `main` today. Steps, models and the CLI are
+- **Earful on its own:** from the release tarball (pre-release 0.1.0-rc.1, on the GitHub release page), or
+  `nix profile install github:dafrick/herdr-voice#earful`, which builds `main`. Steps, models and the CLI are
   in [Earful's README](modules/earful/README.md#install).
 - **The mod:** copy `modules/herdr-voice/mod/` to `mods/herdr-voice/` in your Herdr home, or, after the first
   release, ask your agent to add it from herdr.dev/mods. Then run "Dictation: set up, last result and settings" from
-  the palette: setup finds or installs Earful, picks a model, binds the key and adds the mic. Until the first Earful
-  release, put `earful` on PATH first. Details are in [the mod's README](modules/herdr-voice/README.md).
+  the palette: setup finds or installs Earful, picks a model, binds the key and adds the mic. Until the mod's own
+  release lists an Earful to install, put `earful` on PATH first (from the Earful pre-release). Details are in [the mod's README](modules/herdr-voice/README.md).
 
 ## Privacy
 

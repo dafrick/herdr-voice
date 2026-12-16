@@ -1,8 +1,8 @@
 // release-features-check: cargo tree over a fixture crate whose release features do or do not turn on test-mode.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRelease, testOnlyLines } from "./release.ts";
-import { writeTree } from "../lib/fixture.ts";
+import { checkChangelogs, checkRelease, testOnlyLines } from "./release.ts";
+import { makeTree, writeTree } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
 /** A repo whose `demo` crate has a `test-mode` and a `vulkan` feature, with `features` as its feature table. */
@@ -44,4 +44,30 @@ test("finds the feature and the WAV reader in tree output", () => {
   const tree = 'earful v0.0.0 (/x)\nearful feature "default" (command-line)\nearful feature "test-mode" (command-line)\nhound v3.5.1\nhound feature "default"\nserde v1.0.0\n';
   assert.deepEqual(testOnlyLines(tree), ['earful feature "test-mode" (command-line)', "hound v3.5.1"]);
   assert.deepEqual(testOnlyLines("serde v1.0.0\nshound v1.0.0\n"), []);
+});
+
+// A module whose version is not 0.0.0 needs release notes: its change log's `## <version>` section.
+const changelogTree = (earful: string, mod: string, files: Record<string, string> = {}) =>
+  makeTree({
+    "modules/earful/Cargo.toml": `[workspace.package]\nversion = "${earful}"\n`,
+    "modules/herdr-voice/mod/mod.json": JSON.stringify({ version: mod }),
+    ...files,
+  });
+
+test("a version other than 0.0.0 needs a non-empty change log section", () => {
+  assert.deepEqual(rules(checkChangelogs(changelogTree("0.0.0", "0.0.0"))), []);
+  const ok = changelogTree("0.1.0-rc.1", "0.0.0", { "modules/earful/CHANGELOG.md": "# Change log\n\n## 0.1.0-rc.1\n\nFirst.\n" });
+  assert.deepEqual(rules(checkChangelogs(ok)), []);
+  const missing = checkChangelogs(changelogTree("0.1.0-rc.1", "0.0.0"));
+  assert.deepEqual(rules(missing), ["release.changelog"]);
+  assert.match(missing[0].message, /modules\/earful\/CHANGELOG.md has no "## 0.1.0-rc.1" section/);
+  const other = changelogTree("0.1.0-rc.1", "0.0.0", { "modules/earful/CHANGELOG.md": "## 0.1.0\n\nx\n\n## 0.1.0-rc.1\n\n\n" });
+  assert.deepEqual(rules(checkChangelogs(other)), ["release.changelog"], "an empty section does not count");
+});
+
+test("the mod's version is checked the same way", () => {
+  const root = changelogTree("0.0.0", "0.2.0");
+  const problems = checkChangelogs(root);
+  assert.deepEqual(rules(problems), ["release.changelog"]);
+  assert.match(problems[0].message, /modules\/herdr-voice\/CHANGELOG.md has no "## 0.2.0" section/);
 });

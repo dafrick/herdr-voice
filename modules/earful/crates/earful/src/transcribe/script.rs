@@ -45,12 +45,20 @@ pub(crate) fn wait_for_gate(file: &Path, cancelled: impl Fn() -> bool) -> bool {
 /// The script format version this build reads.
 pub const SCRIPT_VERSION: u32 = 1;
 
+/// The Earful version a test-mode build reports when the script sets none. It is fixed, not the crate's version,
+/// so that what journeys show does not change on every release.
+pub const DEFAULT_EARFUL_VERSION: &str = "0.1.0";
+
 /// A test script.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
     /// The format version; must be [`SCRIPT_VERSION`].
     pub version: u32,
+    /// The version `earful version` and `hello` report, in place of the crate's; default
+    /// [`DEFAULT_EARFUL_VERSION`]. Not the script's format `version`.
+    #[serde(default)]
+    pub earful_version: Option<String>,
     /// Where the "microphone" audio comes from.
     #[serde(default)]
     pub audio: ScriptAudio,
@@ -203,6 +211,9 @@ impl Script {
                 script.version
             ));
         }
+        if script.earful_version.as_deref() == Some("") {
+            return Err("invalid test script: `earful_version` must not be empty".into());
+        }
         if let Some(devices) = &script.devices {
             if script.audio != ScriptAudio::Silence {
                 return Err("invalid test script: give `devices` or `audio`, not both".into());
@@ -247,6 +258,13 @@ impl Script {
             *path = base.join(&*path);
         }
         Ok(script)
+    }
+
+    /// The version this script makes the service report.
+    pub fn reported_version(&self) -> String {
+        self.earful_version
+            .clone()
+            .unwrap_or_else(|| DEFAULT_EARFUL_VERSION.into())
     }
 
     /// Reads a script file.
@@ -425,6 +443,18 @@ mod tests {
             vad: crate::transcribe::Vad::Own,
             cancel: CancelToken::new(),
         }
+    }
+
+    #[test]
+    fn the_reported_version_is_the_scripts_or_a_fixed_default() {
+        let parse = |json: &str| Script::parse(json, Path::new("/")).unwrap();
+        assert_eq!(parse(r#"{"version": 1}"#).reported_version(), "0.1.0");
+        assert_eq!(
+            parse(r#"{"version": 1, "earful_version": "9.8.7-rc.2"}"#).reported_version(),
+            "9.8.7-rc.2"
+        );
+        let err = Script::parse(r#"{"version": 1, "earful_version": ""}"#, Path::new("/"));
+        assert!(err.unwrap_err().contains("earful_version"));
     }
 
     #[test]

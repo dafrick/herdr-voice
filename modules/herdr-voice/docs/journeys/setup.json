@@ -342,7 +342,7 @@
       "kind": "check",
       "title": "Setup uses the Earful on PATH and the installed model, and asks for the key",
       "checks": [
-        "herdr-voice/popup shows \"Earful 0.0.0 is ready\"",
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
         "herdr-voice/popup shows \"Speech model: base\"",
         "herdr-voice/popup shows \"step:key\"",
         "herdr-voice/popup shows \"Use Ctrl+Space\""
@@ -623,7 +623,7 @@
       "kind": "outcome",
       "title": "Earful is downloaded, verified and installed; setup asks for a model",
       "checks": [
-        "herdr-voice/popup shows \"Earful 0.0.0 is ready\"",
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
         "herdr-voice/popup shows \"Pick a speech model\"",
         "herdr-voice/popup shows \"Download base\""
       ],

@@ -333,7 +333,7 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
 }
 
 fn version() -> Output {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::version::reported();
     Output::new(
         // cpu_features: what ggml was built for (add-repo-foundation design 5, the release smoke test).
         json!({"version": version, "protocol": PROTOCOL_VERSION, "cpu_features": crate::variant::cpu_features()}),

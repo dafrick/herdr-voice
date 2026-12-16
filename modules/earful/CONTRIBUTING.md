@@ -198,7 +198,12 @@ stops `serve` with exit 1 before it takes the lock. A test script is a JSON file
 }
 ```
 
-- `version`: 1. Unknown fields are refused.
+- `version`: 1, the script format. Unknown fields are refused.
+- `earful_version` (optional, default `"0.1.0"`): the version the test-mode build reports, in `earful version` (which
+  reads the script `EARFUL_TEST_SCRIPT` names; without one it reports the default) and in `hello`'s
+  `service_version`. It is fixed, not the crate's version, so the journeys' screens and storyboards do not change
+  when the version is bumped for a release. Release builds report the crate's version; they have no test mode
+  (`just release-features-check`).
 - `audio`: `{"source": "silence"}` (the default) or `{"source": "wav", "path", "at_end", "device"?}` (`device`
   names the microphone, as `devices.list` and `Session.device` show it; default `file:<path>`). Audio arrives in real
   time, as from a microphone. `path` is relative to the script's folder; any channel count, rate and integer or

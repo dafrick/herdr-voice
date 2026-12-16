@@ -62,6 +62,17 @@ export function modVersion(root: string): string {
   return mod.version;
 }
 
+/** A release's notes: the text under `## <version>` in a change log, up to the next `## ` heading, trimmed. The
+ * heading must be exactly the version. Null when there is no such section or it is empty. */
+export function changelogSection(text: string, version: string): string | null {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.trimEnd() === `## ${version}`);
+  if (start < 0) return null;
+  const end = lines.findIndex((l, i) => i > start && /^## /.test(l));
+  const body = lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+  return body === "" ? null : body;
+}
+
 /** Parses SHA256SUMS (`<64 hex>  <name>` per line) into name → checksum. */
 export function parseSums(text: string): Map<string, string> {
   const out = new Map<string, string>();
