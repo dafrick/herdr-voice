@@ -20,7 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
@@ -32,18 +32,22 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-use crate::events::{ConnectionId, Hub, STATE_INTERVAL};
+use crate::events::{ClientConnection, ConnectionId, Hub, STATE_INTERVAL};
 use crate::jsonrpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Response, RpcError};
 use crate::runtime::ConnectionInfo;
 
 /// The largest message (and frame) a client may send.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// How long a new connection has to complete the WebSocket handshake and send `hello`.
-pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a new connection has to complete the WebSocket handshake and send `hello`. A real client does both
+/// in milliseconds; a short limit keeps idle sockets from holding the pre-hello slots.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long stopping waits for connections to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-/// The most connections served at once; more are closed straight away.
-const MAX_CONNECTIONS: usize = 64;
+/// The most connections that have not sent `hello` yet; more are closed straight away. Anyone on the machine can
+/// open these, so they have their own, smaller cap and never take the slots of clients that proved the token.
+pub const MAX_PENDING: usize = 16;
+/// The most connections past `hello`; another `hello` is answered by closing.
+pub const MAX_CLIENTS: usize = 64;
 
 /// What the service offers, as `hello` reports it.
 #[derive(Debug, Clone)]
@@ -129,6 +133,10 @@ struct Shared {
     token: String,
     port: u16,
     closing: watch::Receiver<bool>,
+    /// Slots for connections that have not sent `hello`.
+    pending: Arc<Semaphore>,
+    /// Slots for connections past `hello`.
+    clients: Arc<Semaphore>,
 }
 
 /// A bound server, ready to run.
@@ -204,7 +212,12 @@ pub fn check_headers(
     allowed_origins: &[String],
 ) -> Result<(), &'static str> {
     let headers = request.headers();
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = match (hosts.next(), hosts.next()) {
+        (Some(host), None) => host.to_str().ok(),
+        (Some(_), Some(_)) => return Err("more than one Host"),
+        (None, _) => None,
+    };
     if host != Some(format!("127.0.0.1:{port}").as_str()) {
         return Err("Host must be the service's loopback address and port");
     }
@@ -249,6 +262,8 @@ impl Server {
             token: new_token()?,
             port,
             closing: closing_rx,
+            pending: Arc::new(Semaphore::new(MAX_PENDING)),
+            clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
         };
         Ok(Server {
             listener,
@@ -313,11 +328,11 @@ impl Server {
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { continue };
                     while connections.try_join_next().is_some() {}
-                    if connections.len() >= MAX_CONNECTIONS {
+                    let Ok(permit) = shared.pending.clone().try_acquire_owned() else {
                         drop(stream);
                         continue;
-                    }
-                    connections.spawn(serve_connection(stream, shared.clone()));
+                    };
+                    connections.spawn(serve_connection(stream, shared.clone(), permit));
                 }
             }
         };
@@ -345,8 +360,31 @@ async fn send(ws: &mut WebSocketStream<TcpStream>, text: String) -> bool {
     ws.send(Message::text(text)).await.is_ok()
 }
 
-/// One connection: handshake, `hello`, then requests and events until either side closes.
-async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
+/// One connection: handshake, `hello`, then requests and events until either side closes. The pre-hello part
+/// holds a pending slot and gives up as soon as the service starts stopping.
+async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, pending: OwnedSemaphorePermit) {
+    let mut closing = shared.closing.clone();
+    let accepted = tokio::select! {
+        biased;
+        () = async { drop(closing.wait_for(|c| *c).await) } => return,
+        accepted = timeout(HELLO_TIMEOUT, accept(stream, &shared)) => accepted,
+    };
+    drop(pending);
+    let Ok(Some((ws, client, slot))) = accepted else {
+        return;
+    };
+    let id = ConnectionId::next();
+    let _listed = shared.hub.register(ClientConnection { id, client });
+    Connection::new(id, shared).run(ws).await;
+    drop(slot);
+}
+
+/// The handshake and `hello`. Returns the WebSocket, the client's name and its client slot, or `None` when the
+/// connection was refused (and closed).
+async fn accept(
+    stream: TcpStream,
+    shared: &Shared,
+) -> Option<(WebSocketStream<TcpStream>, String, OwnedSemaphorePermit)> {
     let ws_config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));
@@ -362,39 +400,35 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
                     refusal
                 })
         };
-    let deadline = Instant::now() + HELLO_TIMEOUT;
-    let handshake =
-        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_config));
-    let Ok(Ok(mut ws)) = tokio::time::timeout_at(deadline, handshake).await else {
-        return;
-    };
-
-    let Ok(first) = tokio::time::timeout_at(deadline, ws.next()).await else {
-        close(&mut ws, CloseCode::Policy, "hello expected").await;
-        return;
-    };
-    let text = match first {
+    let mut ws = tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_config))
+        .await
+        .ok()?;
+    let text = match ws.next().await {
         Some(Ok(Message::Text(text))) => text,
         Some(Err(WsError::Capacity(_))) => {
             close(&mut ws, CloseCode::Size, "message too large").await;
-            return;
+            return None;
         }
         _ => {
             close(&mut ws, CloseCode::Policy, "hello expected").await;
-            return;
+            return None;
         }
     };
-    let id = match hello(&text, &shared) {
-        Ok((id, result)) => {
+    match hello(&text, shared) {
+        Ok((id, result, client)) => {
+            let Ok(slot) = shared.clients.clone().try_acquire_owned() else {
+                close(&mut ws, CloseCode::Again, "too many clients").await;
+                return None;
+            };
             if !send(&mut ws, Response::ok(id, result).to_text()).await {
-                return;
+                return None;
             }
-            ConnectionId::next()
+            Some((ws, client, slot))
         }
         Err(HelloFailure::Reply(response)) => {
             let _ = send(&mut ws, response.to_text()).await;
             close(&mut ws, CloseCode::Policy, "protocol mismatch").await;
-            return;
+            None
         }
         Err(HelloFailure::Close) => {
             close(
@@ -403,10 +437,9 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
                 "hello with a valid token expected",
             )
             .await;
-            return;
+            None
         }
-    };
-    Connection::new(id, shared).run(ws).await;
+    }
 }
 
 enum HelloFailure {
@@ -416,7 +449,7 @@ enum HelloFailure {
     Reply(Box<Response>),
 }
 
-fn hello(text: &str, shared: &Shared) -> Result<(Value, Value), HelloFailure> {
+fn hello(text: &str, shared: &Shared) -> Result<(Value, Value, String), HelloFailure> {
     let request = jsonrpc::parse_request(text).map_err(|_| HelloFailure::Close)?;
     let Some(id) = request.id else {
         return Err(HelloFailure::Close);
@@ -432,7 +465,7 @@ fn hello(text: &str, shared: &Shared) -> Result<(Value, Value), HelloFailure> {
     negotiate(&shared.hello.protocol, &params.protocol)
         .map_err(|error| HelloFailure::Reply(Box::new(Response::err(id.clone(), error))))?;
     let result = serde_json::to_value(&shared.hello).map_err(|_| HelloFailure::Close)?;
-    Ok((id, result))
+    Ok((id, result, params.client.name))
 }
 
 /// Waits for the state to change; pends for ever without a subscription.
@@ -713,6 +746,10 @@ mod tests {
             )
             .is_ok()
         );
+        let mut dup = request(Some("127.0.0.1:4000"), &[]);
+        dup.headers_mut()
+            .append(header::HOST, "evil.example".parse().unwrap());
+        assert!(check_headers(&dup, 4000, &[]).is_err());
         let two = request(
             Some("127.0.0.1:4000"),
             &["https://app.example", "https://x.example"],

@@ -4,7 +4,7 @@
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use earful_proto::PROTOCOL_VERSION;
@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::jsonrpc::{Response, RpcError};
 use crate::paths::Paths;
-use crate::runtime::{self, ConnectionInfo};
+use crate::runtime::{self, ConnectionInfo, DirError};
 use crate::server::MAX_MESSAGE_BYTES;
 
 /// How long a command waits for a service it started (design 1).
@@ -168,50 +168,63 @@ impl Client {
     }
 }
 
-/// Connects to the running service, if there is one. Never starts it.
-pub async fn connect_running(paths: &Paths) -> Option<Client> {
-    let info = runtime::read_connection(&paths.runtime_dir)?;
-    Client::connect(&info).await.ok()
+/// Connects to the running service. `Ok(None)` when none answers (no connection file, or a stale one); an error
+/// when one answers but refuses this client, such as a protocol mismatch (ADR 0010). Never starts it.
+pub async fn connect_running(paths: &Paths) -> Result<Option<Client>, RpcError> {
+    let Some(info) = runtime::read_connection(&paths.runtime_dir) else {
+        return Ok(None);
+    };
+    match Client::connect(&info).await {
+        Ok(client) => Ok(Some(client)),
+        Err(ClientError::Connection(_)) => Ok(None),
+        Err(ClientError::Rpc(error)) => Err(error),
+    }
 }
 
-/// Starts `earful serve` in the background: its own process group, no terminal, no inherited output. A second
-/// start while one runs exits at once, so racing starters end with one service.
-fn spawn_service() -> io::Result<()> {
-    use std::os::unix::process::CommandExt;
+/// Starts `earful serve --detach` in the background with no inherited input or output; the service leaves this
+/// session (setsid) itself. A second start while one runs exits at once, so racing starters end with one service.
+fn spawn_service() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     Command::new(exe)
-        .arg("serve")
+        .args(["serve", "--detach"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    Ok(())
+        .spawn()
 }
 
 /// Why the service could not be reached or started.
 #[derive(Debug)]
 pub enum StartError {
-    /// The paths are not set.
-    Paths(String),
+    /// The runtime folder cannot be used.
+    Dir(DirError),
     /// Spawning failed.
     Spawn(io::Error),
+    /// A service answered but refused this client.
+    Rpc(RpcError),
     /// It did not answer within [`START_TIMEOUT`].
     Timeout,
 }
 
 /// Connects to the service, starting it first if no service answers, and retries for up to [`START_TIMEOUT`].
+/// A service that exits without serving (it found the lock of one that was stopping) is started again.
 pub async fn connect_or_start(paths: &Paths) -> Result<Client, StartError> {
-    if let Some(client) = connect_running(paths).await {
+    if let Some(client) = connect_running(paths).await.map_err(StartError::Rpc)? {
         return Ok(client);
     }
-    runtime::ensure_dir(&paths.runtime_dir).map_err(|err| StartError::Paths(err.to_string()))?;
-    spawn_service().map_err(StartError::Spawn)?;
+    runtime::ensure_dir(&paths.runtime_dir).map_err(StartError::Dir)?;
+    let mut child = spawn_service().map_err(StartError::Spawn)?;
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         sleep(Duration::from_millis(25)).await;
-        if let Some(client) = connect_running(paths).await {
+        if let Some(client) = connect_running(paths).await.map_err(StartError::Rpc)? {
+            let _ = child.try_wait();
             return Ok(client);
+        }
+        if matches!(child.try_wait(), Ok(Some(_)))
+            && runtime::read_connection(&paths.runtime_dir).is_none()
+        {
+            child = spawn_service().map_err(StartError::Spawn)?;
         }
     }
     Err(StartError::Timeout)

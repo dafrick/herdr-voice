@@ -217,14 +217,23 @@ pub async fn closes(ws: &mut Ws, limit: Duration) -> bool {
 }
 
 pub fn hello_request(token: &str, protocol: &str) -> Value {
+    hello_request_as(token, protocol, "test")
+}
+
+pub fn hello_request_as(token: &str, protocol: &str, name: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": 1, "method": "hello",
-           "params": {"token": token, "client": {"name": "test", "version": "0"}, "protocol": protocol}})
+           "params": {"token": token, "client": {"name": name, "version": "0"}, "protocol": protocol}})
 }
 
 /// Connects and completes `hello`.
 pub async fn connect_hello(info: &ConnectionInfo) -> Ws {
+    connect_hello_as(info, "test").await
+}
+
+/// Connects and completes `hello` as client `name`.
+pub async fn connect_hello_as(info: &ConnectionInfo, name: &str) -> Ws {
     let mut ws = ws_connect(&info.url, None, None).await.unwrap();
-    send(&mut ws, hello_request(&info.token, "1.0")).await;
+    send(&mut ws, hello_request_as(&info.token, "1.0", name)).await;
     let reply = recv(&mut ws, Duration::from_secs(2))
         .await
         .expect("hello reply");

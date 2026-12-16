@@ -1,8 +1,8 @@
 //! The event hub: the service's live state and the streams that subscribed connections receive (architecture
 //! §4.3). Engines publish here; each connection forwards what it subscribed to. Nothing is written to files.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use earful_proto::types::{DictationResult, Level, ModelProgress, State};
@@ -28,6 +28,15 @@ impl ConnectionId {
     }
 }
 
+/// A connection that completed `hello`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientConnection {
+    /// Its id, for [`Hub::publish_result`].
+    pub id: ConnectionId,
+    /// The client name it gave in `hello`, shown as a session's owner.
+    pub client: String,
+}
+
 /// The publishing side of every event. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Hub {
@@ -40,6 +49,7 @@ struct Inner {
     level: broadcast::Sender<Level>,
     models: broadcast::Sender<ModelProgress>,
     results: broadcast::Sender<(ConnectionId, DictationResult)>,
+    connections: Mutex<Vec<ClientConnection>>,
 }
 
 impl Default for Hub {
@@ -61,6 +71,7 @@ impl Hub {
                 level: broadcast::Sender::new(CHANNEL_CAPACITY),
                 models: broadcast::Sender::new(CHANNEL_CAPACITY),
                 results: broadcast::Sender::new(CHANNEL_CAPACITY),
+                connections: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -99,6 +110,27 @@ impl Hub {
         let _ = self.inner.results.send((to, result));
     }
 
+    /// The connections that completed `hello`, oldest first.
+    pub fn connections(&self) -> Vec<ClientConnection> {
+        self.inner
+            .connections
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default()
+    }
+
+    /// Lists a connection until the returned guard is dropped.
+    pub(crate) fn register(&self, connection: ClientConnection) -> Registration {
+        let id = connection.id;
+        if let Ok(mut list) = self.inner.connections.lock() {
+            list.push(connection);
+        }
+        Registration {
+            hub: self.clone(),
+            id,
+        }
+    }
+
     pub(crate) fn subscribe_level(&self) -> broadcast::Receiver<Level> {
         self.inner.level.subscribe()
     }
@@ -109,6 +141,20 @@ impl Hub {
 
     pub(crate) fn subscribe_results(&self) -> broadcast::Receiver<(ConnectionId, DictationResult)> {
         self.inner.results.subscribe()
+    }
+}
+
+/// Keeps a connection in [`Hub::connections`] while it lives.
+pub(crate) struct Registration {
+    hub: Hub,
+    id: ConnectionId,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        if let Ok(mut list) = self.hub.inner.connections.lock() {
+            list.retain(|c| c.id != self.id);
+        }
     }
 }
 

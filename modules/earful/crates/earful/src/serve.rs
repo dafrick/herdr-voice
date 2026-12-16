@@ -2,12 +2,13 @@
 //! `connection.json`, serves until stopped or idle, then removes the connection file and the lock.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::config;
 use crate::paths::Paths;
-use crate::runtime::{self, InstanceLock, LockError};
+use crate::runtime::{self, DirError, InstanceLock, LockError};
 use crate::server::{Exit, Options, Server};
 
 /// How `serve` ended.
@@ -19,17 +20,67 @@ pub enum Outcome {
     AlreadyRunning,
 }
 
+/// Why `serve` could not run.
+#[derive(Debug)]
+pub enum ServeError {
+    /// The runtime folder cannot be used.
+    Dir(DirError),
+    /// Anything else (the lock, the config, the listener).
+    Io(io::Error),
+}
+
+impl std::fmt::Display for ServeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServeError::Dir(err) => write!(f, "{err}"),
+            ServeError::Io(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+/// How long a new service waits for a lock that a stopping service still holds. A stopping service removes
+/// `connection.json` first and releases the lock within about a second; a starting one holds the lock without a
+/// connection file only for milliseconds.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Takes the lock. While another service holds it and has written `connection.json`, that service is running
+/// and this one gives up at once. While it holds it without the file, it is starting or stopping, so this waits
+/// up to [`LOCK_WAIT`] for it to finish.
+fn acquire(paths: &Paths) -> Result<Option<InstanceLock>, io::Error> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        match InstanceLock::acquire(&paths.runtime_dir) {
+            Ok(lock) => return Ok(Some(lock)),
+            Err(LockError::Io(err)) => return Err(err),
+            Err(LockError::Held) => {
+                if runtime::read_connection(&paths.runtime_dir).is_some()
+                    || Instant::now() >= deadline
+                {
+                    return Ok(None);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
 /// Runs the service in this process until it stops.
-pub fn run(paths: &Paths) -> io::Result<Outcome> {
-    runtime::ensure_dir(&paths.runtime_dir)?;
-    let lock = match InstanceLock::acquire(&paths.runtime_dir) {
-        Ok(lock) => lock,
-        Err(LockError::Held) => return Ok(Outcome::AlreadyRunning),
-        Err(LockError::Io(err)) => return Err(err),
+pub fn run(paths: &Paths) -> Result<Outcome, ServeError> {
+    runtime::ensure_dir(&paths.runtime_dir).map_err(ServeError::Dir)?;
+    let Some(lock) = acquire(paths).map_err(ServeError::Io)? else {
+        return Ok(Outcome::AlreadyRunning);
     };
     let result = serve_locked(paths);
     lock.release();
-    result.map(Outcome::Stopped)
+    result.map(Outcome::Stopped).map_err(ServeError::Io)
+}
+
+/// Leaves the caller's session, so the service has no controlling terminal (design 1). Clients that start the
+/// service pass `--detach`. Fails when this process leads a process group, as a shell's foreground job does.
+pub fn detach() -> io::Result<()> {
+    rustix::process::setsid()
+        .map(|_| ())
+        .map_err(io::Error::from)
 }
 
 fn serve_locked(paths: &Paths) -> io::Result<Exit> {

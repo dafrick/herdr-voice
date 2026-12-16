@@ -7,13 +7,16 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use earful_proto::PROTOCOL_VERSION;
+use earful_proto::errors::ErrorCode;
 use earful_proto::rpc::{DictationStatus, ServiceStop};
 use earful_proto::types::{Empty, ServiceStopParams, State};
 use serde_json::json;
 
 use crate::client::{self, Client, ClientError, StartError};
+use crate::jsonrpc::RpcError;
 use crate::output::{Failure, Format, Output};
 use crate::paths::Paths;
+use crate::runtime::DirError;
 use crate::serve;
 
 /// Earful: local dictation with Whisper. A background service that clients reach over a local WebSocket; this
@@ -47,8 +50,13 @@ enum Command {
     )]
     Service(ServiceCommand),
     /// Run the service in the foreground. Clients start it on their own; run this only to watch it.
-    #[command(after_help = "Examples:\n  earful serve")]
-    Serve,
+    #[command(after_help = "Examples:\n  earful serve\n  earful serve --detach")]
+    Serve {
+        /// Leave the terminal's session first, so the service has no controlling terminal. Clients that start
+        /// the service pass it.
+        #[arg(long)]
+        detach: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -128,6 +136,29 @@ fn runtime() -> Result<tokio::runtime::Runtime, Failure> {
         .map_err(|err| Failure::new("internal", format!("Cannot start: {err}"), "Try again."))
 }
 
+/// A refusal from the service as a structured error. Protocol mismatches say which side to update (ADR 0010).
+fn rpc_failure(error: RpcError) -> Failure {
+    let data = error.error_data();
+    let code = data.as_ref().map_or_else(
+        || "service_error".to_string(),
+        |d| d.code.name().to_string(),
+    );
+    let message = data
+        .as_ref()
+        .and_then(|d| d.detail.clone())
+        .unwrap_or_else(|| error.message.clone());
+    let hint = match data.map(|d| d.code) {
+        Some(ErrorCode::ProtocolTooOld) => {
+            "The running Earful is older than this client: update Earful, or stop it with `earful service stop` from that version."
+        }
+        Some(ErrorCode::ProtocolTooNew) => {
+            "The running Earful is newer than this client: update this `earful` command (or the client that runs it)."
+        }
+        _ => "Run `earful status` to see what the service is doing.",
+    };
+    Failure::new(&code, message, hint)
+}
+
 fn service_failure(err: ClientError) -> Failure {
     match err {
         ClientError::Connection(why) => Failure::new(
@@ -135,27 +166,35 @@ fn service_failure(err: ClientError) -> Failure {
             format!("Lost the connection to the service: {why}"),
             "Run the command again.",
         ),
-        ClientError::Rpc(error) => {
-            let code = error.error_data().map_or_else(
-                || "service_error".to_string(),
-                |d| d.code.name().to_string(),
-            );
-            Failure::new(
-                &code,
-                error.message,
-                "Run `earful status` to see what the service is doing.",
-            )
-        }
+        ClientError::Rpc(error) => rpc_failure(error),
+    }
+}
+
+/// The runtime folder cannot be used.
+fn dir_failure(err: DirError) -> Failure {
+    match err {
+        DirError::NoRuntimeDir(_) => Failure::new(
+            "no_runtime_dir",
+            format!("Earful cannot use its runtime folder: {err}"),
+            "Set XDG_RUNTIME_DIR to an existing folder of yours; a desktop session sets it.",
+        ),
+        DirError::NotPrivate(_) | DirError::NotOwned(_) => Failure::new(
+            "runtime_dir_unsafe",
+            format!("Earful refuses its runtime folder: {err}"),
+            "Remove the folder, or make it yours with mode 0700 (`chmod 700`), then try again.",
+        ),
+        DirError::Io(_) => Failure::new(
+            "runtime_dir_unusable",
+            format!("Earful cannot use its runtime folder: {err}"),
+            "Check that XDG_RUNTIME_DIR is a folder you own and can write to.",
+        ),
     }
 }
 
 fn start_failure(err: StartError) -> Failure {
     match err {
-        StartError::Paths(why) => Failure::new(
-            "start_failed",
-            format!("Cannot prepare the runtime folder: {why}"),
-            "Check that XDG_RUNTIME_DIR is a folder you own.",
-        ),
+        StartError::Dir(err) => dir_failure(err),
+        StartError::Rpc(error) => rpc_failure(error),
         StartError::Spawn(why) => Failure::new(
             "start_failed",
             format!("Cannot start the service: {why}"),
@@ -174,7 +213,7 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
         None => home(),
         Some(Command::Version) => Ok(version()),
         Some(Command::Status) => status(),
-        Some(Command::Serve) => run_serve(),
+        Some(Command::Serve { detach }) => run_serve(detach),
         Some(Command::Service(ServiceCommand::Connect)) => connect(),
         Some(Command::Service(ServiceCommand::Stop { now })) => stop(now),
     }
@@ -192,7 +231,7 @@ fn version() -> Output {
 /// The running service's state, if one answers.
 fn running_state(paths: &Paths) -> Result<Option<(Client, State)>, Failure> {
     runtime()?.block_on(async {
-        let Some(mut client) = client::connect_running(paths).await else {
+        let Some(mut client) = client::connect_running(paths).await.map_err(rpc_failure)? else {
             return Ok(None);
         };
         let state = client
@@ -291,7 +330,7 @@ fn stop(now: bool) -> Result<Output, Failure> {
         Output::new(json!({"running": false}), "Earful is not running.").next(&["earful status"])
     };
     runtime()?.block_on(async {
-        let Some(mut client) = client::connect_running(&paths).await else {
+        let Some(mut client) = client::connect_running(&paths).await.map_err(rpc_failure)? else {
             return Ok(not_running());
         };
         client
@@ -316,8 +355,11 @@ fn stop(now: bool) -> Result<Output, Failure> {
     })
 }
 
-fn run_serve() -> Result<Output, Failure> {
+fn run_serve(detach: bool) -> Result<Output, Failure> {
     let paths = paths()?;
+    if detach && let Err(err) = serve::detach() {
+        eprintln!("earful: cannot leave the terminal's session ({err}); serving in this one");
+    }
     match serve::run(&paths) {
         Ok(serve::Outcome::AlreadyRunning) => Ok(Output::new(
             json!({"running": true, "started": false}),
@@ -335,6 +377,7 @@ fn run_serve() -> Result<Output, Failure> {
                 format!("Earful stopped ({reason})."),
             ))
         }
+        Err(serve::ServeError::Dir(err)) => Err(dir_failure(err)),
         Err(err) => Err(Failure::new(
             "serve_failed",
             format!("The service could not run: {err}"),

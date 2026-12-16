@@ -484,7 +484,9 @@ fn stale_connection_file_is_replaced() {
 mod events {
     use super::*;
     use earful::server::{Options, Server};
-    use earful_proto::types::{Level, Need};
+    use earful_proto::types::{
+        DictationResult, Level, ModelProgress, ModelProgressState, Need, Outcome, OutcomeCode, Sink,
+    };
 
     async fn start(
         config_patch: impl FnOnce(&mut earful_proto::types::Config),
@@ -612,6 +614,90 @@ mod events {
     }
 
     #[tokio::test]
+    async fn results_go_only_to_the_owning_connection() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut owner = connect_hello_as(&info, "owner").await;
+        let mut other = connect_hello_as(&info, "other").await;
+        call(
+            &mut owner,
+            2,
+            "events.subscribe",
+            json!({"topics": ["result"]}),
+        )
+        .await;
+        call(
+            &mut other,
+            2,
+            "events.subscribe",
+            json!({"topics": ["result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "owner")
+            .expect("the owner is listed")
+            .id;
+        let outcome = Outcome {
+            id: "s1".into(),
+            code: OutcomeCode::Returned,
+            reason: None,
+            detail: None,
+            notes: vec![],
+            at: "2026-12-16T00:00:00Z".into(),
+        };
+        let result = DictationResult {
+            id: "s1".into(),
+            text: "hello world".into(),
+            raw: "hello world".into(),
+            sink: Sink::Return,
+            target: None,
+            outcome,
+        };
+        hub.publish_result(id, result);
+        let event = recv(&mut owner, SECOND).await.unwrap();
+        assert_eq!(event["method"], "event.result");
+        assert_eq!(event["params"]["text"], "hello world");
+        assert!(
+            events_within(&mut other, Duration::from_millis(200))
+                .await
+                .is_empty()
+        );
+        drop(owner);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(hub.connections().iter().all(|c| c.client != "owner"));
+    }
+
+    #[tokio::test]
+    async fn model_progress_goes_to_subscribers() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut ws = connect_hello(&info).await;
+        let mut other = connect_hello(&info).await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["models"]}),
+        )
+        .await;
+        hub.publish_models(ModelProgress {
+            id: "base".into(),
+            state: ModelProgressState::Downloading,
+            received_bytes: 10,
+            total_bytes: 100,
+            detail: None,
+        });
+        let event = recv(&mut ws, SECOND).await.unwrap();
+        assert_eq!(event["method"], "event.models");
+        assert_eq!(event["params"]["received_bytes"], 10);
+        assert!(
+            events_within(&mut other, Duration::from_millis(200))
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
     async fn stop_closes_connections() {
         let (info, _hub, handle) = start(|_| {}).await;
         let mut ws = connect_hello(&info).await;
@@ -652,4 +738,266 @@ fn no_state_files_are_written() {
         others.is_empty(),
         "files outside the runtime folder: {others:?}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review fixes: shutdown race, pre-hello limits, headers, ids, protocol errors, session, runtime folder
+
+#[test]
+fn start_during_shutdown_window_succeeds() {
+    let mut env = TestEnv::new("window");
+    let old = env.serve();
+    let rt = runtime_rt();
+    // A socket that never sends hello must not hold the old service open, nor block the new one.
+    let idle = rt.block_on(async { ws_connect(&old.url, None, None).await.unwrap() });
+    let stopper = env
+        .command(&["service", "stop", "--json"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let (code, value) = env.run_json(&["service", "connect", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    assert_ne!(value["token"], old.token);
+    let _ = stopper.wait_with_output();
+    drop(idle);
+}
+
+#[test]
+fn start_while_stopping_with_a_slow_client() {
+    // The reviewer's case: an idle pre-hello socket, stop in the background, connect 150 ms later.
+    for _ in 0..3 {
+        let mut env = TestEnv::new("window-loop");
+        let old = env.serve();
+        let rt = runtime_rt();
+        let idle = rt.block_on(async {
+            tokio::net::TcpStream::connect(old.url.trim_start_matches("ws://"))
+                .await
+                .unwrap()
+        });
+        let stopper = env
+            .command(&["service", "stop"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        let started = Instant::now();
+        let (code, value) = env.run_json(&["service", "connect", "--json"]);
+        assert_eq!(code, 0, "{value}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let _ = stopper.wait_with_output();
+        drop(idle);
+    }
+}
+
+#[test]
+fn pre_hello_connections_time_out() {
+    let mut env = TestEnv::new("prehello");
+    let info = env.serve();
+    runtime_rt().block_on(async {
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        let started = Instant::now();
+        assert!(closes(&mut ws, 4 * SECOND).await);
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(1500) && waited < Duration::from_secs(3),
+            "{waited:?}"
+        );
+    });
+}
+
+#[test]
+fn idle_sockets_cannot_take_the_slots_of_clients() {
+    let mut env = TestEnv::new("caps");
+    let info = env.serve();
+    runtime_rt().block_on(async {
+        let mut client = connect_hello(&info).await;
+        // Sixteen sockets that finish the WebSocket handshake but never send hello fill the pre-hello slots;
+        // the 17th is refused. They time out after 2 s, so under heavy load the round is repeated.
+        let mut refused = false;
+        for _ in 0..3 {
+            let began = Instant::now();
+            let mut idle = Vec::new();
+            for _ in 0..16 {
+                idle.push(ws_connect(&info.url, None, None).await.unwrap());
+            }
+            let seventeenth = ws_connect(&info.url, None, None).await;
+            if began.elapsed() < Duration::from_millis(1500) {
+                refused = seventeenth.is_err();
+                break;
+            }
+            drop(idle);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(refused, "the 17th connection before hello was accepted");
+        // A client that already said hello keeps working.
+        let status = call(&mut client, 2, "dictation.status", json!({})).await;
+        assert!(status.get("result").is_some());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Authenticated clients have their own 64 slots.
+        let mut clients = vec![client];
+        for _ in 0..63 {
+            clients.push(connect_hello(&info).await);
+        }
+        let mut extra = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut extra, hello_request(&info.token, "1.0")).await;
+        assert!(closes(&mut extra, SECOND).await);
+        let status = call(&mut clients[0], 3, "dictation.status", json!({})).await;
+        assert!(status.get("result").is_some());
+        clients.pop();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        connect_hello(&info).await;
+    });
+}
+
+#[test]
+fn duplicate_host_header_is_refused() {
+    use std::io::{Read, Write};
+    let mut env = TestEnv::new("dup-host");
+    let info = env.serve();
+    let addr = info.url.trim_start_matches("ws://");
+    let handshake = |hosts: &[&str]| {
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        stream.set_read_timeout(Some(SECOND)).unwrap();
+        let mut request = String::from("GET / HTTP/1.1\r\n");
+        for host in hosts {
+            request.push_str(&format!("Host: {host}\r\n"));
+        }
+        request
+            .push_str("Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n");
+        let key = tokio_tungstenite::tungstenite::handshake::client::generate_key();
+        request.push_str(&format!("Sec-WebSocket-Key: {key}\r\n\r\n"));
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = [0u8; 64];
+        let n = stream.read(&mut reply).unwrap_or(0);
+        String::from_utf8_lossy(&reply[..n])
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(handshake(&[addr]).contains("101"), "a single Host works");
+    assert!(handshake(&[addr, "evil.example"]).contains("403"));
+}
+
+#[test]
+fn null_id_is_a_request() {
+    let mut env = TestEnv::new("null-id");
+    let info = env.serve();
+    runtime_rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        send(
+            &mut ws,
+            json!({"jsonrpc": "2.0", "id": null, "method": "dictation.status"}),
+        )
+        .await;
+        let reply = recv(&mut ws, SECOND)
+            .await
+            .expect("a request with a null id gets a reply");
+        assert_eq!(reply["id"], Value::Null);
+        assert_eq!(reply["result"]["sessions"], json!([]));
+    });
+}
+
+/// A stand-in service that answers every `hello` with a protocol error.
+fn fake_service(env: &TestEnv, code: i64, name: &'static str) -> std::thread::JoinHandle<()> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    let info = ConnectionInfo {
+        url: format!("ws://127.0.0.1:{port}"),
+        token: "a".repeat(64),
+        pid: 999_999,
+    };
+    runtime::write_connection(&env.runtime_dir(), &info).unwrap();
+    std::thread::spawn(move || {
+        let rt = runtime_rt();
+        rt.block_on(async move {
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            loop {
+                let Ok(Ok((stream, _))) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await else {
+                    return;
+                };
+                let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { continue };
+                let Some(hello) = recv(&mut ws, SECOND).await else { continue };
+                let reply = json!({"jsonrpc": "2.0", "id": hello["id"], "error": {
+                    "code": code, "message": "mismatch",
+                    "data": {"code": name, "service_protocol": "2.0.0", "client_protocol": "1.0"}}});
+                send(&mut ws, reply).await;
+            }
+        });
+    })
+}
+
+#[test]
+fn protocol_mismatch_is_reported_not_hidden() {
+    for (code, name) in [(1001, "protocol_too_old"), (1002, "protocol_too_new")] {
+        let env = TestEnv::new(name);
+        let server = fake_service(&env, code, name);
+        for args in [
+            &["status", "--json"][..],
+            &["service", "connect", "--json"],
+            &[],
+        ] {
+            let mut args = args.to_vec();
+            if args.is_empty() {
+                args = vec!["--json"];
+            }
+            let (exit, value) = env.run_json(&args);
+            assert_eq!(exit, 1, "{args:?}: {value}");
+            assert_eq!(value["error"]["code"], name, "{args:?}");
+        }
+        // No service was started over it.
+        assert!(!env.runtime_dir().join("earful.lock").exists());
+        drop(server);
+    }
+}
+
+#[test]
+fn started_service_has_no_terminal() {
+    let env = TestEnv::new("setsid");
+    let (code, _) = env.run_json(&["service", "connect", "--json"]);
+    assert_eq!(code, 0);
+    let pid = env.connection().unwrap().pid;
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let fields: Vec<&str> = stat
+        .rsplit(')')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    // After the command name: state, ppid, pgrp, session, tty_nr.
+    assert_eq!(
+        fields[3],
+        pid.to_string(),
+        "the service leads its own session"
+    );
+    assert_eq!(fields[4], "0", "the service has no controlling terminal");
+}
+
+#[test]
+fn missing_runtime_dir_is_not_created() {
+    let env = TestEnv::new("no-xdg-run");
+    let missing = env.root.join("gone");
+    let output = env
+        .command(&["service", "connect", "--json"])
+        .env("XDG_RUNTIME_DIR", &missing)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "no_runtime_dir");
+    assert!(!missing.exists());
+}
+
+#[test]
+fn open_runtime_folder_is_refused() {
+    let env = TestEnv::new("open-run");
+    fs::create_dir_all(env.runtime_dir()).unwrap();
+    fs::set_permissions(env.runtime_dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, value) = env.run_json(&["service", "connect", "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(value["error"]["code"], "runtime_dir_unsafe");
+    assert_eq!(mode(&env.runtime_dir()), 0o755);
 }

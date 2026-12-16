@@ -19,6 +19,11 @@ url = "https://raw.githubusercontent.com/divviup/libprio-rs/main/supply-chain/au
 [imports.mozilla]
 url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 
+[[exemptions.bitflags]]
+version = "2.13.2"
+criteria = "safe-to-deploy"
+notes = "Pulled in by rustix (setsid and getuid for the service). Published by KodrAus, the bitflags maintainer; imported audits cover 2.11.1, the diff to 2.13.2 is not audited yet. Same exemption as clerical; audit the diff with the next bitflags update."
+
 [[exemptions.block-buffer]]
 version = "0.12.2"
 criteria = "safe-to-deploy"
@@ -57,12 +62,12 @@ notes = "Part of futures-util, same team and release; no imported audit for this
 [[exemptions.futures-util]]
 version = "0.3.34"
 criteria = "safe-to-deploy"
-notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release."
+notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.getrandom]]
 version = "0.4.4"
 criteria = "safe-to-deploy"
-notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release."
+notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.hashbrown]]
 version = "0.17.2"
@@ -122,17 +127,17 @@ notes = "Pulled in by tokio for socket setup. Published by the rust-lang/socket2
 [[exemptions.tokio-tungstenite]]
 version = "0.30.0"
 criteria = "safe-to-deploy"
-notes = "The WebSocket server and CLI client (ADR 0009, design 1), a critical networking dependency. Used with default features off (only `handshake`: no TLS, no connect helper); we set 1 MiB message and frame limits and check Host and Origin ourselves. The standard tokio WebSocket crate (snapshot-io org, formerly daniel-abramov), no imported audit. Audit it before the first earful release (ADR 0005)."
+notes = "The WebSocket server and CLI client (ADR 0009, design 1), a critical networking dependency. Used with default features off (only `handshake`: no TLS, no connect helper); we set 1 MiB message and frame limits and check Host and Origin ourselves. The standard tokio WebSocket crate (snapshot-io org, formerly daniel-abramov), no imported audit. Audit it before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.toon-format]]
 version = "0.7.0"
 criteria = "safe-to-deploy"
-notes = "TOON output for the earful CLI (ADR 0004), the official Rust implementation, pinned =0.7.0 with default features off (no CLI or TUI crates). Same version clerical exempts. No imported audit exists; we audit it ourselves before earful's first release."
+notes = "TOON output for the earful CLI (ADR 0004), the official Rust implementation, pinned =0.7.0 with default features off (no CLI or TUI crates). Same version clerical exempts. No imported audit exists; we audit it ourselves before earful's first release. Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.tungstenite]]
 version = "0.30.0"
 criteria = "safe-to-deploy"
-notes = "The WebSocket protocol implementation under tokio-tungstenite; parses every frame a client sends, so it is critical. Widely used, fuzzed upstream, no imported audit. We cap messages and frames at 1 MiB. Audit it with tokio-tungstenite before the first earful release (ADR 0005)."
+notes = "The WebSocket protocol implementation under tokio-tungstenite; parses every frame a client sends, so it is critical. Widely used, fuzzed upstream, no imported audit. We cap messages and frames at 1 MiB. Audit it with tokio-tungstenite before the first earful release (ADR 0005). Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.typenum]]
 version = "1.20.1"

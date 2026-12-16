@@ -24,26 +24,70 @@ pub struct ConnectionInfo {
     pub pid: u32,
 }
 
-/// Creates the runtime folder if needed and makes it 0700. A path that is not a real folder (a symbolic link, a
-/// file) is refused; `chmod` fails on a folder someone else owns, so that is refused too.
-pub fn ensure_dir(dir: &Path) -> io::Result<()> {
-    if let Some(parent) = dir.parent() {
-        fs::create_dir_all(parent)?;
+/// Why the runtime folder cannot be used.
+#[derive(Debug)]
+pub enum DirError {
+    /// `XDG_RUNTIME_DIR` (the folder's parent) does not exist; Earful does not create it.
+    NoRuntimeDir(PathBuf),
+    /// The folder is not a real folder (a symbolic link, a file) or its mode is not 0700.
+    NotPrivate(PathBuf),
+    /// Another user owns the folder.
+    NotOwned(PathBuf),
+    /// Creating or reading it failed.
+    Io(io::Error),
+}
+
+impl std::fmt::Display for DirError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DirError::NoRuntimeDir(dir) => {
+                write!(f, "XDG_RUNTIME_DIR ({}) does not exist", dir.display())
+            }
+            DirError::NotPrivate(dir) => {
+                write!(f, "{} is not a folder with mode 0700", dir.display())
+            }
+            DirError::NotOwned(dir) => write!(f, "{} belongs to another user", dir.display()),
+            DirError::Io(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for DirError {}
+
+impl From<io::Error> for DirError {
+    fn from(err: io::Error) -> Self {
+        DirError::Io(err)
+    }
+}
+
+/// Creates the runtime folder (0700) if it is missing, inside an existing `XDG_RUNTIME_DIR`. An existing folder
+/// must be a real folder, owned by this user, with mode 0700; anything else is refused, never repaired, since
+/// someone else may have prepared it.
+pub fn ensure_dir(dir: &Path) -> Result<(), DirError> {
+    let parent = dir.parent().unwrap_or(Path::new("/"));
+    if !parent.is_dir() {
+        return Err(DirError::NoRuntimeDir(parent.to_path_buf()));
     }
     match DirBuilder::new().mode(0o700).create(dir) {
-        Ok(()) => {}
+        // The umask may have taken bits away; it cannot have added any.
+        Ok(()) => fs::set_permissions(dir, Permissions::from_mode(0o700))?,
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     }
     let meta = fs::symlink_metadata(dir)?;
+    check_private(dir, &meta, rustix::process::getuid().as_raw())
+}
+
+/// Checks that `meta` (of `dir`) is a folder owned by `uid` with mode 0700.
+pub fn check_private(dir: &Path, meta: &fs::Metadata, uid: u32) -> Result<(), DirError> {
     if !meta.file_type().is_dir() {
-        return Err(io::Error::other(format!(
-            "{} is not a folder",
-            dir.display()
-        )));
+        return Err(DirError::NotPrivate(dir.to_path_buf()));
+    }
+    if meta.uid() != uid {
+        return Err(DirError::NotOwned(dir.to_path_buf()));
     }
     if meta.mode() & 0o777 != 0o700 {
-        fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+        return Err(DirError::NotPrivate(dir.to_path_buf()));
     }
     Ok(())
 }
@@ -166,12 +210,47 @@ mod tests {
     }
 
     #[test]
-    fn folder_is_made_private() {
+    fn new_folder_is_private() {
+        let base = temp_dir("new");
+        fs::create_dir_all(&base).unwrap();
+        ensure_dir(&base.join("earful")).unwrap();
+        assert_eq!(
+            fs::metadata(base.join("earful")).unwrap().mode() & 0o777,
+            0o700
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn open_folder_is_refused() {
         let dir = temp_dir("mode");
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(ensure_dir(&dir), Err(DirError::NotPrivate(_))));
+        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o755);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_runtime_dir_is_not_created() {
+        let base = temp_dir("missing");
+        assert!(matches!(
+            ensure_dir(&base.join("earful")),
+            Err(DirError::NoRuntimeDir(_))
+        ));
+        assert!(!base.exists());
+    }
+
+    #[test]
+    fn folder_of_another_user_is_refused() {
+        let dir = temp_dir("owner");
         ensure_dir(&dir).unwrap();
-        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        let meta = fs::symlink_metadata(&dir).unwrap();
+        assert!(check_private(&dir, &meta, meta.uid()).is_ok());
+        assert!(matches!(
+            check_private(&dir, &meta, meta.uid() + 1),
+            Err(DirError::NotOwned(_))
+        ));
         fs::remove_dir_all(&dir).unwrap();
     }
 

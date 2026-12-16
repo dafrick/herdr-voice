@@ -22,7 +22,7 @@ pub const INTERNAL_ERROR: i64 = -32603;
 pub struct Request {
     /// Always `"2.0"`.
     pub jsonrpc: String,
-    /// The call's id: a string or a number; absent for a notification.
+    /// The call's id: a string, a number or null; absent for a notification.
     #[serde(default)]
     pub id: Option<Value>,
     /// The method name.
@@ -134,20 +134,24 @@ pub fn parse_request(text: &str) -> Result<Request, Box<Response>> {
             RpcError::standard(PARSE_ERROR, "Parse error"),
         ))
     })?;
-    let id = value.get("id").cloned().unwrap_or(Value::Null);
+    // `"id": null` is a request (JSON-RPC 2.0 allows a null id); only a missing id makes a notification. serde
+    // reads both as `None`, so the member is taken from the object itself.
+    let id_member = value.get("id").cloned();
+    let id = id_member.clone().unwrap_or(Value::Null);
     let invalid = |id: Value| {
         Box::new(Response::err(
             id,
             RpcError::standard(INVALID_REQUEST, "Invalid request"),
         ))
     };
-    let request: Request = serde_json::from_value(value).map_err(|_| invalid(id.clone()))?;
+    let mut request: Request = serde_json::from_value(value).map_err(|_| invalid(id.clone()))?;
+    request.id = id_member;
     let id_ok = matches!(
         request.id,
-        None | Some(Value::String(_)) | Some(Value::Number(_))
+        None | Some(Value::Null | Value::String(_) | Value::Number(_))
     );
     if request.jsonrpc != "2.0" || !id_ok {
-        return Err(invalid(id));
+        return Err(invalid(if id_ok { id } else { Value::Null }));
     }
     Ok(request)
 }
@@ -162,6 +166,10 @@ mod tests {
             parse_request(r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}"#).unwrap();
         assert_eq!(req.method, "hello");
         assert_eq!(req.id, Some(Value::from(1)));
+        let null = parse_request(r#"{"jsonrpc":"2.0","id":null,"method":"x"}"#).unwrap();
+        assert_eq!(null.id, Some(Value::Null));
+        let notification = parse_request(r#"{"jsonrpc":"2.0","method":"x"}"#).unwrap();
+        assert_eq!(notification.id, None);
     }
 
     #[test]
