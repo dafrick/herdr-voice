@@ -87,6 +87,12 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
   in the root `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times
   slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
   CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
+- **Nix package.** `nix build .#earful` builds `earful` from this source (`nix/earful.nix`: `buildRustPackage`
+  with the toolchain from `rust-toolchain.toml` and the crates from `Cargo.lock`, offline in the sandbox, with
+  vendored AWS-LC as in the releases). It is the CPU build for the architecture's baseline, so it runs on any CPU
+  of that architecture; `ggmlV3 = true` (x86-64-v3) and `vulkan = true` are overrides (`earful.override { ... }`).
+  It links Nix's glibc and libraries and picks no variant at start. `nix flake check` (`just flake-build`)
+  builds it and runs its `version --json`; it does not run the tests, which `just check` runs.
 
 ## Release builds
 
@@ -113,6 +119,29 @@ the repo root); [Releases](../../CONTRIBUTING.md#releases) in the root CONTRIBUT
 Each binary may need only glibc, `libasound.so.2` and, for the Vulkan build, `libvulkan.so.1`; the build fails
 otherwise. So a new dependency that links another system library (or needs OpenMP or `libstdc++.so`) breaks the
 release: link it statically, load it at run time, or raise it in review first (ADR 0017).
+
+**Licence notices.** Each tarball carries [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), which `just notices-gen`
+writes (`scripts/notices.ts`) and `notices-check` (in `just check`) keeps current: after changing a dependency,
+`Cargo.lock`, `rust-toolchain.toml` or the zig, Vulkan headers or other pins in `flake.lock`, run `just notices-gen`
+and commit the file. It holds:
+
+- the Rust crates of the release builds (default features and `vulkan`, Linux x86_64 and aarch64, without build
+  and dev dependencies), from each crate's own licence files, by cargo-about ([`about.toml`](about.toml),
+  [`about.hbs`](about.hbs)) offline; a crate whose licence it cannot read, or one not on the list (the same as
+  `deny.toml`'s), fails;
+- whisper.cpp and ggml (MIT), vendored by whisper-rs-sys, whose own Unlicense covers only the binding, and the
+  YaRN code in ggml's CPU backend (MIT, its own copyright);
+- the Vulkan headers (Apache-2.0 OR MIT), whose C++ wrapper the Vulkan build compiles in;
+- LLVM's libc++, libc++abi and libunwind, which zig links statically: their Apache-2.0 with LLVM Exceptions
+  needs no notice in compiled form, but their older code is also under the NCSA and MIT licences, which do, so
+  their licence files are included;
+- zig's compiler-rt (MIT) and the Rust standard library (MIT OR Apache-2.0).
+
+Not listed, because none of it is in the binaries: glibc, linked dynamically from the system (the startup files
+zig links statically are LGPL-2.1 with the FSF's exception for linking them into any program, apart from
+`csu/init.c`, which holds only the `_IO_stdin_used` constant); ggml's code that the build leaves out (llamafile,
+KleidiAI, the other GPU backends); the build tools; and the models, which Earful downloads (the Whisper models and
+the Silero VAD model, both MIT). The mod's zip bundles no third-party code, so it has no notices.
 
 ## Test scripts
 

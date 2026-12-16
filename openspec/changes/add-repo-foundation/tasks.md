@@ -11,8 +11,9 @@
 
 ## 2. Tooling
 
-- [ ] 2.1 `flake.nix` with the pinned toolchain, dev shell and `packages.earful`; verify `nix develop -c just check` in a fresh clone
-  - Done in PR 1b: `flake.nix`, `flake.lock`, `rust-toolchain.toml`, the dev shell (`nix/shell.nix`), pinned herdr-app and herdr-core packages, `.envrc`. Remaining: `packages.earful` (PR 1e, TODO in `flake.nix`). `nix develop -c just check` passes with the root justfile of PR 1a.
+- [x] 2.1 `flake.nix` with the pinned toolchain, dev shell and `packages.earful`; verify `nix develop -c just check` in a fresh clone
+  - Done in PR 1b: `flake.nix`, `flake.lock`, `rust-toolchain.toml`, the dev shell (`nix/shell.nix`), pinned herdr-app and herdr-core packages, `.envrc`. `nix develop -c just check` passes with the root justfile of PR 1a.
+  - PR 1f: `packages.earful` (`nix/earful.nix`, design 5): baseline CPU build from `Cargo.lock`, `ggmlV3` and `vulkan` overrides; `nix build .#earful` and `nix flake check` build it, and `checks.earful-version` runs it.
 - [x] 2.2 `justfile` per design 2: groups, doc comments, `help` as default, module justfiles imported, `fmt-check` and `lint-check` (clippy `-D warnings`); verify a deliberate failure in each check is reported by name
   - Done in PR 1b: `fmt`, `fmt-check`, `lint-check`, `lock-check` (Cargo, pnpm, flake), `check_steps`; a deliberate format error and a clippy warning in `earful` each stopped `just check` with the step's name. The type check for `scripts/` is `script-type-check` (PR 4).
 - [x] 2.2a `just-check`: every recipe has a doc comment and a noun-verb name; verify with an undocumented recipe
@@ -63,7 +64,8 @@
   - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Open: seeing it with a pre-release tag (4.1).
 - [x] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
   - PR 1e: the entry point never links `libvulkan.so.1` (`elfCheck`), and on the aarch64 runner, which has no Vulkan loader, the tarball started on CPU. Reopened after review and done again: with whisper.cpp linked (sessions, #13), the dry run's smoke test (run 49712263817) found baseline `[REPACK]`, v3 `[SSE3, SSSE3, AVX, AVX2, F16C, FMA, BMI2, REPACK]`, x86_64 Vulkan `[REPACK]`, aarch64 `[NEON, ARM_FMA, REPACK]`; aarch64's Vulkan build is not started there (no loader).
-- [ ] 4.5 Third-party licence notices in the Earful tarball (whisper.cpp, ggml, the crates; the static libc++ needs none); blocks the first tag
+- [x] 4.5 Third-party licence notices in the Earful tarball (whisper.cpp, ggml, the crates; the static libc++ needs none); blocks the first tag
+  - PR 1f: `THIRD-PARTY-NOTICES` from `just notices-gen` (cargo-about and the vendored and toolchain licence files), `notices-check` in `just check`, packed by `earful-release-pack`, which refuses stale notices (design 5). libc++ does need its licence after all: its older code is also NCSA/MIT. No glibc notice (the startup files carry the FSF's linking exception); the models are downloaded, not shipped; the mod bundles nothing.
 - [ ] 4.6 Measure ggml's own thread pool against OpenMP (`GGML_OPENMP=OFF` in release builds) with the model tests and record it in design 5
 
 ## 5. Architecture decision records

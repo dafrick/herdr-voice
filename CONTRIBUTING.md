@@ -56,7 +56,7 @@ The shell provides, on every system:
   pkg-config; the Vulkan headers and loader, and shaderc (`glslc`) for the Vulkan build.
 - Node 24 and pnpm; JavaScript tools such as Playwright Test come from the pnpm lock file, never Playwright's
   browsers.
-- just, cargo-deny, cargo-vet, gitleaks, zizmor, lefthook and openspec.
+- just, cargo-deny, cargo-vet, cargo-about, gitleaks, zizmor, lefthook and openspec.
 - ffmpeg, and uv with the shell's Python (it never downloads one).
 - `DO_NOT_TRACK=1` and `HERDR_TELEMETRY=0`, so nothing run from it sends telemetry.
 
@@ -126,7 +126,7 @@ repo root: inside a module folder it finds only that module's `justfile`.
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
 `spec-check`, `adr-check`, `docs-check`, `module-check`, `mod-protocol-check`, `mod-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
-`suppress-check`, `actions-check` and `release-features-check`. `mod-protocol-check` comes from the herdr-voice mod (its
+`suppress-check`, `actions-check`, `release-features-check` and `notices-check`. `mod-protocol-check` comes from the herdr-voice mod (its
 [CONTRIBUTING](modules/herdr-voice/CONTRIBUTING.md#commands)); `mod-check` runs `herdr-app check` on every module's `mod/`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
@@ -185,8 +185,13 @@ running.
 - `release-features-check`: `cargo tree` resolves `earful` with each feature set a release builds (the defaults,
   and the defaults with `vulkan`) and fails when the `test-mode` feature or `hound`, its WAV reader, is in the tree
   (ADR 0018): a release build must refuse a test script.
+- `notices-check`: `modules/earful/THIRD-PARTY-NOTICES`, which every Earful tarball carries, is what `just
+  notices-gen` writes from `Cargo.lock` and the pinned build tools (cargo-about for the crates, plus whisper.cpp,
+  ggml and the runtimes linked in; [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds)). It
+  names the first line that differs; run `just notices-gen` and commit the file.
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
-- Not in `just check`: `flake-build` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
+- Not in `just check`: `flake-build` (`nix flake check`: the shell, the herdr pins and `packages.earful`, with a
+  run of its `version --json`), which CI runs when Nix files, Earful, the `justfile` or
   `ci.yml` change.
 
 **Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
@@ -340,8 +345,8 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64
-   baseline, x86-64-v3 and Vulkan; aarch64 baseline and Vulkan), packs one tarball per architecture and runs it
-   on Ubuntu 22.04 (`just earful-release-pack`), and only when all of that passed attests the tarballs and runs
+   baseline, x86-64-v3 and Vulkan; aarch64 baseline and Vulkan), packs one tarball per architecture with `LICENSE`, `THIRD-PARTY-NOTICES` and the README (refusing notices that
+   are not current) and runs it on Ubuntu 22.04 (`just earful-release-pack`), and only when all of that passed attests the tarballs and runs
    `just release-publish earful --publish`. That refuses a tag that is not `earful-v` plus the version, writes
    `SHA256SUMS` over the tarballs and `earful.openrpc.json`, creates a draft with every file and then publishes
    it. It refuses a commit that is not on `origin/main`. If a job fails, fix it and run the workflow again for the tag; a draft left behind is replaced.

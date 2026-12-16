@@ -54,6 +54,10 @@ it with `earful config set` or `config.set`. An invalid file, or one with a key 
 from starting, with a message naming the setting. Models are in `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`, 0644), downloaded only from the
 compiled-in catalogue (the official whisper.cpp files on Hugging Face, pinned to one commit) over HTTPS and checked
 against their SHA-256. `earful status` lists `needs: ["model"]` while the selected model is not installed.
+The models are not part of Earful's release: the Whisper models (MIT, from OpenAI) and the Silero VAD model
+(`ggml-silero-v6.2.0.bin`, MIT) come with their own licences from where they are downloaded. What the release
+binaries contain besides Earful (whisper.cpp, ggml, the Rust crates, the runtimes linked in) and their licences
+are listed in `THIRD-PARTY-NOTICES` in each tarball ([`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES) here).
 
 ## For client authors
 
