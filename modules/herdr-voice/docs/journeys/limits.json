@@ -195,7 +195,9 @@
       "id": "focus-api-starting",
       "kind": "you",
       "title": "You click into “api” and press Ctrl+Space",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Discarded\""
+      ],
       "column": 5,
       "row": 1,
       "paths": [

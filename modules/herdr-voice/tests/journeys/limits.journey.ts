@@ -131,6 +131,8 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     await journey.you("focus-api-starting", "You click into “api” and press Ctrl+Space", { branch: "still starting" }, async () => {
       await herdr.do("pane.focus", { terminal: second });
       await herdr.key("space", "Control_L");
+      // The cancel takes effect once the microphone has opened; the screenshot waits for it.
+      await expect(herdr).toShowInMod(mod, "Discarded", { timeout: 15_000, keep: true });
     });
     await journey.outcome("starting-cancelled", "Nothing was said yet, so the dictation is cancelled: Discarded, nothing typed anywhere", async () => {
       await expect(herdr).toShowInMod(mod, "Discarded", { timeout: 15_000 });
