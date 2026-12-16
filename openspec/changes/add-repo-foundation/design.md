@@ -53,7 +53,7 @@ root; module recipes use `source_directory()` so they also work from the module'
 | Group | Recipes |
 |---|---|
 | `help` | `help` |
-| `dev` | `fmt`, `test`, `hook-install` (the pre-commit hook, 2c), `schema-gen` (schema and TS client), `journey-run`, `model-test`, `dev-clean` (2i) |
+| `dev` | `fmt`, `test`, `hook-install` (the pre-push and pre-commit hooks, 2c), `schema-gen` (schema and TS client), `journey-run`, `model-test`, `dev-clean` (2i) |
 | `adr` | `adr-new`, `adr-list`, `adr-check` |
 | `check` | `check` (all below, in this order), `fmt-check`, `lint-check` (clippy `-D warnings`), `test`, `schema-check`, `client-check`, `compat-check`, `cli-check` (our CLI checker, 2d), `mod-check` (`herdr-app check modules/herdr-voice/mod`), `lock-check`, `spec-check` (`openspec validate --all --strict`), `adr-check`, `docs-check`, `module-check`, `journey-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`, `actions-check`, `suppress-check` |
 | `release` | `release-dry-run` |
@@ -75,8 +75,9 @@ print its report, then `file: rule: message` lines; their tests run the tool on 
 vendored fake crates.io crate, a local RustSec database, a fake npm registry on loopback).
 
 ### 2c. Pre-commit hooks and suppressions (ADR 0002)
-`lefthook` (in the dev shell) installs a pre-commit hook that runs the fast checks through the same `just` recipes
-CI uses: `fmt-check`, `secrets-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `spec-check`. CI runs every
+`lefthook` (in the dev shell) installs a pre-push hook that runs the full `just check` (CI confirms, it is not where
+tests are first run) and a pre-commit hook that runs the fast checks through the same `just` recipes CI uses:
+`fmt-check`, `secrets-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `spec-check`. CI runs every
 check. No check only warns: clippy runs with `-D warnings`, and every tool is set to fail, not warn.
 
 `suppress-check` makes sure every exception has a reason: clippy's `allow_attributes` and
