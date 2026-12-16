@@ -19,7 +19,7 @@
 //!
 //! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
 //! Vulkan build and whisper.cpp lists a device, else `cpu`. `serve` also logs the build and its CPU level
-//! ([`this_build`]: `baseline` or `v3`), which the protocol does not carry.
+//! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -61,14 +61,6 @@ impl Variant {
         [Variant::Baseline, Variant::V3, Variant::Vulkan]
             .into_iter()
             .find(|v| v.name() == name)
-    }
-
-    /// The CPU level its ggml is built for: `v3` (x86-64-v3) or `baseline` (also the Vulkan build's CPU code).
-    pub fn level(self) -> &'static str {
-        match self {
-            Variant::V3 => "v3",
-            Variant::Baseline | Variant::Vulkan => "baseline",
-        }
     }
 
     /// The file in `libexec/`, or `None` for the entry point.
@@ -180,10 +172,24 @@ pub fn this_build() -> Variant {
 pub fn build_of(vulkan: bool, features: Option<&[String]>) -> Variant {
     if vulkan {
         Variant::Vulkan
-    } else if features.is_some_and(|f| f.iter().any(|n| n == "AVX2")) {
+    } else if cpu_level_of(features) == "v3" {
         Variant::V3
     } else {
         Variant::Baseline
+    }
+}
+
+/// The CPU level ggml is built for here: `v3` or `baseline` (the release's Vulkan build has baseline CPU code).
+pub fn cpu_level() -> &'static str {
+    cpu_level_of(cpu_features().as_deref())
+}
+
+/// `v3` when ggml's compile-time CPU `features` include AVX2 (x86-64-v3), else `baseline`.
+pub fn cpu_level_of(features: Option<&[String]>) -> &'static str {
+    if features.is_some_and(|f| f.iter().any(|n| n == "AVX2")) {
+        "v3"
+    } else {
+        "baseline"
     }
 }
 
@@ -406,8 +412,9 @@ mod tests {
         assert_eq!(build_of(false, None), Variant::Baseline);
         // The Vulkan build has baseline CPU code; it is named for its GPU backend.
         assert_eq!(build_of(true, Some(&f(&["REPACK"]))), Variant::Vulkan);
-        assert_eq!(Variant::Baseline.level(), "baseline");
-        assert_eq!(Variant::V3.level(), "v3");
+        assert_eq!(cpu_level_of(Some(&v3)), "v3");
+        assert_eq!(cpu_level_of(Some(&f(&["NEON"]))), "baseline");
+        assert_eq!(cpu_level_of(None), "baseline");
     }
 
     #[test]

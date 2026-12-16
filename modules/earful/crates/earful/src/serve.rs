@@ -141,7 +141,7 @@ fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
         eprintln!(
             "earful: info: whisper runs on {backend} ({} build, CPU code for {})",
             build.name(),
-            build.level()
+            crate::variant::cpu_level()
         );
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
