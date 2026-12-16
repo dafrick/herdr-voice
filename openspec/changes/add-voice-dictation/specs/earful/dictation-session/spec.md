@@ -83,7 +83,8 @@ transcript text, so clients need no timer polling. Idle is an empty list.
 ### Requirement: Input level is published
 The system SHALL publish the microphone input level while recording, as a short series of normalised samples
 between 0 and 1, at no more than 12 updates per second, separately from the session state. It SHALL publish
-nothing while not recording and SHALL NOT include audio content.
+nothing while not recording, apart from a device test a client asks for (Device test), and SHALL NOT include
+audio content.
 
 #### Scenario: Level while recording
 - **GIVEN** a dictation is recording
@@ -151,3 +152,26 @@ recording, transcribe what it captured and deliver it as usual, with a note that
 - **GIVEN** a dictation is recording from a USB mic
 - **WHEN** the mic is unplugged
 - **THEN** the captured audio is transcribed and delivered, and the outcome notes `mic_lost`
+
+### Requirement: Device test
+The system SHALL test input devices on request: send each one's live level, about ten times a second, to the
+client that asked and no other, while no dictation is active, and stop when that client stops it or disconnects,
+when any client starts another test or a dictation, or after 60 seconds. Each test SHALL carry an id in its level
+events. A test SHALL keep no audio; only levels leave it.
+
+#### Scenario: Test the devices
+- **GIVEN** no dictation is active
+- **WHEN** a client starts a device test
+- **THEN** that client, and only it, receives each device's level about ten times a second, and a device that is
+  missing or cannot be opened is reported as such
+
+#### Scenario: Test ends
+- **GIVEN** a client is testing the devices
+- **WHEN** it stops the test, disconnects, any client starts another test or a dictation, or 60 seconds pass
+- **THEN** the devices are closed and the client gets a last level event, with its test's id, that says the test
+  ended; no event of that test comes after the first event of a test that replaced it
+
+#### Scenario: Test while dictating
+- **GIVEN** a dictation is active
+- **WHEN** a client starts a device test
+- **THEN** it is refused with `busy`

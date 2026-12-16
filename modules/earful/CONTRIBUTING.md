@@ -51,6 +51,15 @@ scratch folder to keep your real Earful out of it, for example
 `XDG_RUNTIME_DIR=$PWD/.dev/run XDG_CONFIG_HOME=$PWD/.dev/config earful service connect`. Tests must do the same
 (`tests/common/mod.rs` does); they never touch the real `$HOME`.
 
+**Device tests.** `devices.monitor` (`Engine::test_devices`, `audio/monitor.rs`) opens the devices on a thread of
+its own, one after another, and sends each one's levels, ten times a second, to the connection that asked
+(`event.devices`, with the test's `test_id`). Samples go only into a level meter and are dropped at once (ADR
+0013). A name the source does not list is reported as not found and never opened. One test runs at a time, and
+calls are serialized, so a device is never opened by two tests; a new call, from any client, replaces the test. It
+ends on `devices.unmonitor`, when its connection closes (`DeviceTestGuard`), when a dictation starts (it needs the
+microphone; a start ends the test before it opens one, and a failure while closing never fails the start) or
+after 60 s, when it also leaves the engine's slot; its last event has `ended` and all levels 0.
+
 **Adding a method.** The dispatch table is `Connection::dispatch` in `server.rs`: match the method's `NAME` and
 decode its params with `call::<M>`. Methods not matched there answer "not implemented in this Earful build yet".
 Engines publish state, levels, model progress and results through `events::Hub`; they never write state files.
@@ -196,6 +205,13 @@ stops `serve` with exit 1 before it takes the lock. A test script is a JSON file
   which capture reports as a lost microphone after 1 s) or `lost` (the microphone is unplugged at once). Both give
   note `mic_lost`. `{"source": "none"}` is a machine without an input device (outcome `error_no_mic`), and
   `{"source": "unavailable", "device": "USB Mic"}` a device that fails to open (`error_mic`, detail `USB Mic`).
+- `devices` (optional): several input devices in place of `audio`, which must then be left out:
+  `[{"name", "default"?, "level"?}]`. Each delivers a steady tone at `level` (0, the default, is silence; 1 is
+  full scale) on the scale of `event.level`; the first marked `default` is the default (else the first). A
+  dictation records from the configured `device`, or the default with note `device_fallback` when that one is not
+  listed; `devices.monitor` hears each at its level. An empty list is a machine without an input device.
+- `open_delay_ms` (optional, default 0): how long opening the microphone takes, so a dictation stays `starting`
+  that long (a slow device, a cold sound server).
 - `transcripts`: what each dictation's transcription returns, in order; after the last one the last repeats, and
   an empty list returns no speech every time. `text` is the recognised text before the replacement rules (outcome
   as for real speech), `no_speech` gives outcome `no_speech`, `error` gives `error_model` with `detail`.

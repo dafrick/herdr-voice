@@ -39,6 +39,7 @@ pub struct FileSource {
     sample_rate: u32,
     at_end: AtEnd,
     pace: Pace,
+    repeat: bool,
 }
 
 impl FileSource {
@@ -50,7 +51,14 @@ impl FileSource {
             sample_rate,
             at_end: AtEnd::Silence,
             pace: Pace::RealTime,
+            repeat: false,
         }
+    }
+
+    /// Plays the samples over and over instead of ending (a steady tone).
+    fn repeating(mut self) -> Self {
+        self.repeat = true;
+        self
     }
 
     /// Reads a WAV file (any integer or float format, any channel count; mixed down to mono).
@@ -193,6 +201,108 @@ impl AudioSource for UnavailableSource {
     }
 }
 
+/// A microphone that takes `delay` to open, as a slow device or a busy sound server does: the dictation stays
+/// `starting` that long.
+pub struct SlowSource {
+    inner: Box<dyn AudioSource>,
+    delay: Duration,
+}
+
+impl SlowSource {
+    /// `inner`, opening only after `delay`.
+    pub fn new(inner: Box<dyn AudioSource>, delay: Duration) -> Self {
+        Self { inner, delay }
+    }
+}
+
+impl AudioSource for SlowSource {
+    fn devices(&self) -> Result<Vec<Device>, AudioError> {
+        self.inner.devices()
+    }
+
+    fn open(&self, choice: &DeviceChoice, sink: FrameSink) -> Result<OpenInput, AudioError> {
+        std::thread::sleep(self.delay);
+        self.inner.open(choice, sink)
+    }
+}
+
+/// One input device of a test script: a steady tone at a level of the meter's scale (0 is silence).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptedDevice {
+    /// Its name, as `devices.list` shows it.
+    pub name: String,
+    /// Whether it is the system's default input.
+    pub default: bool,
+    /// Its level, 0 to 1 on the scale of `event.level`.
+    pub level: f32,
+}
+
+impl ScriptedDevice {
+    /// One second of a 440 Hz tone whose 100 ms level is `level` (44 whole cycles per window, so every window
+    /// has the same RMS).
+    fn tone(&self) -> Vec<f32> {
+        if self.level <= 0.0 {
+            return vec![0.0; super::SAMPLE_RATE as usize];
+        }
+        // level = (dBFS + 60) / 60, so RMS = 10^(3 (level - 1)); a sine's peak is RMS · √2.
+        let rms = 10f32.powf(3.0 * (self.level.min(1.0) - 1.0));
+        let peak = (rms * std::f32::consts::SQRT_2).min(1.0);
+        (0..super::SAMPLE_RATE)
+            .map(|i| {
+                (i as f32 * 440.0 * std::f32::consts::TAU / super::SAMPLE_RATE as f32).sin() * peak
+            })
+            .collect()
+    }
+}
+
+/// Several input devices, each a steady tone (test scripts' `devices`): a dictation records from the one the
+/// config names, or the default, and a device test hears each at its own level.
+#[derive(Debug, Clone)]
+pub struct ScriptedDevices {
+    devices: Vec<ScriptedDevice>,
+}
+
+impl ScriptedDevices {
+    /// The devices; the first marked `default` is the default, else the first.
+    pub fn new(devices: Vec<ScriptedDevice>) -> Self {
+        Self { devices }
+    }
+
+    fn default_index(&self) -> Option<usize> {
+        self.devices
+            .iter()
+            .position(|d| d.default)
+            .or((!self.devices.is_empty()).then_some(0))
+    }
+}
+
+impl AudioSource for ScriptedDevices {
+    fn devices(&self) -> Result<Vec<Device>, AudioError> {
+        let default = self.default_index();
+        Ok(self
+            .devices
+            .iter()
+            .enumerate()
+            .map(|(i, d)| Device {
+                name: d.name.clone(),
+                default: Some(i) == default,
+            })
+            .collect())
+    }
+
+    fn open(&self, choice: &DeviceChoice, sink: FrameSink) -> Result<OpenInput, AudioError> {
+        let named = match choice {
+            DeviceChoice::Named(name) => self.devices.iter().position(|d| d.name == *name),
+            DeviceChoice::System => None,
+        };
+        let device = &self.devices[named.or(self.default_index()).ok_or(AudioError::NoDevice)?];
+        // The file source marks a fallback when the name asked for is not its own.
+        FileSource::new(device.name.clone(), device.tone(), super::SAMPLE_RATE)
+            .repeating()
+            .open(choice, sink)
+    }
+}
+
 struct StopOnDrop {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -249,7 +359,10 @@ impl FileSource {
         let mut sent = 0usize;
         let silence = vec![0.0f32; block];
         while !stop.load(Ordering::Acquire) {
-            let chunk: &[f32] = if sent < self.samples.len() {
+            let chunk: &[f32] = if self.repeat && !self.samples.is_empty() {
+                let at = sent % self.samples.len();
+                &self.samples[at..(at + block).min(self.samples.len())]
+            } else if sent < self.samples.len() {
                 &self.samples[sent..(sent + block).min(self.samples.len())]
             } else {
                 match self.at_end {

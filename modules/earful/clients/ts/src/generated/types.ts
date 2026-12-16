@@ -162,7 +162,71 @@ export interface Device {
   name: string;
 }
 
+/**
+ * One device's level during a device test.
+ */
+export interface DeviceLevel {
+  /**
+   * Why the device cannot be tested (not found, cannot be opened); left out when it can.
+   */
+  detail?: string;
+  /**
+   * Eight levels between 0 and 1, oldest first, on the scale of `event.level`; all 0 when the device cannot
+   * be tested.
+   *
+   * @minItems 8
+   * @maxItems 8
+   */
+  levels: [number, number, number, number, number, number, number, number];
+  /**
+   * The device name, as `devices.list` gives it.
+   */
+  name: string;
+}
+
+/**
+ * The levels of the devices under test, as `event.devices`.
+ */
+export interface DeviceLevels {
+  /**
+   * Each device under test, in the order asked for.
+   */
+  devices: DeviceLevel[];
+  /**
+   * True on the last event of a test: it was stopped or replaced, its connection closed, a dictation started, or
+   * 60 seconds passed. The devices are closed by then, so its levels are all 0.
+   */
+  ended: boolean;
+  /**
+   * The test these levels belong to (`devices.monitor`'s `test_id`). All events of a test come before those of
+   * a test that replaces it.
+   */
+  test_id: string;
+}
+
 export type DevicesListResult = Device[];
+
+/**
+ * Test input devices: their live levels come as `event.devices` to this connection only.
+ */
+export interface DevicesMonitorParams {
+  /**
+   * The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8
+   * are opened; names past that are left out. A name `devices.list` does not give is reported as not found and
+   * never opened. An empty list is invalid params.
+   */
+  devices?: string[];
+}
+
+/**
+ * The device test that `devices.monitor` started.
+ */
+export interface DevicesMonitorResult {
+  /**
+   * Names this test in its `event.devices`; events with another id belong to a test this one replaced.
+   */
+  test_id: string;
+}
 
 /**
  * Discard a dictation; nothing is delivered or kept.
@@ -692,4 +756,4 @@ export interface Target {
 /**
  * A kind of event.
  */
-export type Topic = "state" | "level" | "result" | "models";
+export type Topic = "state" | "level" | "result" | "models" | "devices";

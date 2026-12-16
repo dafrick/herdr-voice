@@ -11,6 +11,7 @@ mod capture;
 pub mod convert;
 mod cpal_source;
 pub mod level;
+mod monitor;
 pub mod resample;
 #[cfg(any(test, feature = "test-mode"))]
 mod test_source;
@@ -25,9 +26,11 @@ use ringbuf::traits::Producer;
 pub use capture::{Capture, CaptureEvent, CaptureOptions, Recording, start};
 pub use cpal_source::CpalSource;
 pub use level::{LEVELS, LevelMeter};
+pub use monitor::DeviceTest;
 #[cfg(any(test, feature = "test-mode"))]
 pub use test_source::{
-    AtEnd, FileSource, NoDeviceSource, Pace, SilenceSource, UnavailableSource, read_wav,
+    AtEnd, FileSource, NoDeviceSource, Pace, ScriptedDevice, ScriptedDevices, SilenceSource,
+    SlowSource, UnavailableSource, read_wav,
 };
 
 /// The sample rate of everything after capture: what Whisper takes.
