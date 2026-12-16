@@ -62,6 +62,15 @@ root; module recipes use `source_directory()` so they also work from the module'
 prints its name; the first failure stops the run with that name. `just-check` fails on a recipe without a doc
 comment or a name that is not noun-verb (except `help`, `check`, `test`, `fmt`).
 
+Git exports `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_PREFIX`, `GIT_CONFIG_PARAMETERS` and more to a hook, and a child process that
+inherits them works on this repository instead of its own folder (a test's fixture `git init` committed to the real
+branch; herdr in a journey showed the real branch). Every hook command therefore starts with `scripts/hook-env`, which
+unsets every `GIT_*` variable, so every recipe runs clean. The repo scripts do the same for what they start: `run`,
+`dev.ts env` and every fixture use `cleanGitEnv()` (all `GIT_*` dropped), so a `GIT_DIR` exported by a user is as harmless as
+one from a hook. `hook.test.ts` checks each hook command uses the wrapper, that the wrapper unsets every `GIT_*`
+variable, that a recipe run by a real hook sees none, and that the whole `scripts/**/*.test.ts` suite, run under an exported
+`GIT_DIR`, leaves that repository's refs, tags and config unchanged.
+
 As built (PR 1b): `check` runs the recipes listed in the `check_steps` variable, so `just-check` can also fail on a
 `*-check` recipe outside the `check` group or missing from `check_steps`, and on a step that is not a recipe. A
 name is noun-verb when its last word is one of a short list of verbs in `scripts/check/just.ts` (`check`, `test`,
@@ -86,7 +95,9 @@ other tools' inline markers (`gitleaks:allow`, `eslint-disable`, `// @ts-expect-
 a reason.
 
 Custom checks, used only where no tool can express a rule (ADR 0002), are small scripts in `scripts/check/`. Each
-has a test with a failing example.
+has a test with a failing example. `spec-check` is one: after `openspec validate`, it fails on an open change whose
+`tasks.md` has tasks and all are ticked, naming the change and telling the contributor to archive it in its own pull
+request (`scripts/check/spec.ts`).
 
 The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeScript that Node 24 runs directly
 through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use

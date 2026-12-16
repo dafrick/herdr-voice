@@ -19,14 +19,23 @@ export interface RunResult {
 }
 
 /**
+ * `process.env` without any GIT_* variable. Git exports GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_PARAMETERS and more to hooks,
+ * and a user may export them; a child that inherits them works on that repository instead of the one in its own
+ * folder. Everything that starts a program on a given folder (`run`, the fixtures) uses this (design 2c).
+ */
+export function cleanGitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+}
+
+/**
  * Runs `cmd` with an argument list (never a shell string, ADR 0005) and returns its status and combined output.
- * `env` is added to this process's environment. A missing program is reported as status 127 with a message that says which one.
+ * `env` is added to this process's environment without its GIT_* variables. A missing program is reported as status 127 with a message that says which one.
  */
 export function run(cmd: string, args: string[], opts: { cwd: string; env?: Record<string, string>; exactEnv?: boolean }): RunResult {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd,
     // With `exactEnv`, the command gets only `env`, so variables left out of it are unset.
-    env: opts.exactEnv ? opts.env : { ...process.env, ...opts.env },
+    env: opts.exactEnv ? opts.env : { ...cleanGitEnv(), ...opts.env },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });

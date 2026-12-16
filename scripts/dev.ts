@@ -13,6 +13,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
+import { cleanGitEnv } from "./lib/tools.ts";
 
 /** Sandboxes started by the journey runner are named with this prefix (scripts/journeys/lib/herdr.ts). */
 export const sandboxPrefix = "hvj-";
@@ -148,7 +149,7 @@ function main(argv: string[]): number {
   if (argv[0] === "env" && argv[1] === "--" && argv.length > 2) {
     const env = xdgEnv(devDir(root));
     prepare(env);
-    const r = spawnSync(argv[2], argv.slice(3), { stdio: "inherit", env: { ...process.env, ...env } });
+    const r = spawnSync(argv[2], argv.slice(3), { stdio: "inherit", env: { ...cleanGitEnv(), ...env } });
     if (r.error) {
       console.error(`${argv[2]}: ${r.error.message}`);
       return 127;
