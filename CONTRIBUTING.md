@@ -230,7 +230,9 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   title, and they must look the same on every path (the reporter compares their screenshots). A `check` or
   `outcome` step must assert what the person sees through `expect(herdr)`: `toShowNote(text)` (an open
   notification whose first line of title or body contains the text), `toShowOverlay(name)`, `toReportNoErrors()`.
-  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`.
+  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`. Before the first step the fixture waits
+  until each docked mod accepts `<mod>.journey-ready`, so a mod's command loop must ignore commands it does not
+  know.
 - **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with
   `toShowNote` ends, so screenshots do not depend on timing. Assert every notification a path posts.
 - **Run**: `just journey-run` runs every journey, each path in a fresh headless herdr-app (the pinned release, the

@@ -37,6 +37,9 @@ if [[ -f $root/display ]]; then export DISPLAY=$(cat "$root/display"); fi
 # herdr-voice patch: grep reads to the end instead of -q, so tr never gets SIGPIPE, which pipefail made a "no" (see UPSTREAM.md).
 ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -x "HERDR_APP_HOME=$HERDR_APP_HOME" >/dev/null; }
 
+# herdr-voice patch: a pid that still runs and is not a zombie (see UPSTREAM.md).
+alive() { local state; read -r _ _ state _ 2>/dev/null <"/proc/$1/stat" && [[ $state != Z ]]; }
+
 start_display() {
   mkdir -p "$root"
   if [[ -f $root/xpid ]] && kill -0 "$(cat "$root/xpid")" 2>/dev/null; then return 0; fi
@@ -84,7 +87,8 @@ start_window() {
   echo $! >"$root/pid"
   for _ in $(seq 100); do
     "$bin" status >/dev/null 2>&1 && { echo "sandbox $name is up on $DISPLAY (log: $root/app.log)"; return 0; }
-    ours "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
+    # herdr-voice patch: alive, not ours: until the child has exec'd, its environ lacks HERDR_APP_HOME (see UPSTREAM.md).
+    alive "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
     sleep 0.2
   done
   echo "sandbox $name did not answer; see $root/app.log" >&2

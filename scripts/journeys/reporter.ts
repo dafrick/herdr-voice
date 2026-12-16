@@ -1,14 +1,15 @@
 // The journey reporter (design 2g): collects each passing test's steps and screenshots, merges each journey's tests
 // into its graph and writes the module's docs/journeys/ (lib/output.ts). It writes only when every journey passed and
 // run.ts asked for it (JOURNEY_WRITE=1), so a filtered or failing run never leaves half a storyboard.
-import { basename, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
 import { repoRoot } from "../lib/repo.ts";
 import type { JourneyProject } from "./journey.ts";
 import { annotationType, shotPrefix } from "./journey.ts";
-import { mergeGraph } from "./lib/graph.ts";
+import { mergeGraph, slug } from "./lib/graph.ts";
+import { failuresDir } from "./lib/projects.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
-import { sharedStepDifferences, writeJourneys } from "./lib/output.ts";
+import { explainDifference, sharedStepDifferences, writeJourneys } from "./lib/output.ts";
 
 interface Collected {
   title: string;
@@ -81,7 +82,11 @@ export default class JourneyReporter implements Reporter {
             for (const [id, file] of j.shots.get(path.name) ?? []) if (!byStep.has(id)) byStep.set(id, file);
           }
           shots.set(name, byStep);
-          for (const d of sharedStepDifferences(g, j.shots)) problems.push(`journey ${name}: ${d}`);
+          for (const d of sharedStepDifferences(g, j.shots)) {
+            const dir = join(failuresDir(), name);
+            const why = explainDifference(d.first, d.shot, dir, `${d.step}-${slug(d.firstPath)}-vs-${slug(d.path)}`);
+            problems.push(`journey ${name}: ${d.message}: ${why}`);
+          }
         } catch (e) {
           problems.push(`journey ${name}: ${(e as Error).message}`);
         }

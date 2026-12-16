@@ -100,6 +100,8 @@ export const test = base.extend<{ herdr: Herdr; journey: Journey }>({
     try {
       await use(herdr);
     } finally {
+      // A failed path prints the window's and Weston's logs, so a CI failure can be read from the CI log alone.
+      if (testInfo.status !== testInfo.expectedStatus) console.error(herdr.diagnostics());
       await herdr.stop();
     }
   },
