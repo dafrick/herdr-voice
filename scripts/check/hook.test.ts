@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { makeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
 
+/** The environment for fixture git/lefthook runs: no GIT_* variables, so a test run inside a git hook (pre-push runs
+ * `just check`) can never reach the outer repository. */
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_") && k !== "LEFTHOOK"));
+
 /** The fast checks design 2c puts in the pre-commit hook, in its order. */
 const fastChecks = ["fmt-check", "secrets-check", "adr-check", "docs-check", "module-check", "just-check", "spec-check"];
 
@@ -34,13 +38,14 @@ test("a failing just check stops the push", () => {
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
       cwd,
       encoding: "utf8",
+      env,
     });
   git(remote, "init", "-q", "--bare", "-b", "main");
   git(root, "init", "-q", "-b", "main");
   git(root, "remote", "add", "origin", remote);
   git(root, "add", "a.txt");
   assert.equal(git(root, "commit", "-q", "--no-verify", "-m", "x").status, 0);
-  const install = spawnSync("lefthook", ["install"], { cwd: root, encoding: "utf8" });
+  const install = spawnSync("lefthook", ["install"], { cwd: root, encoding: "utf8", env });
   assert.equal(install.status, 0, install.stderr);
   const push = git(root, "push", "-q", "origin", "main");
   assert.notEqual(push.status, 0, "the push must fail");
@@ -55,9 +60,10 @@ test("a failing check stops the commit and is named", () => {
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
       cwd: root,
       encoding: "utf8",
+      env,
     });
   git("init", "-q", "-b", "main");
-  const install = spawnSync("lefthook", ["install"], { cwd: root, encoding: "utf8" });
+  const install = spawnSync("lefthook", ["install"], { cwd: root, encoding: "utf8", env });
   assert.equal(install.status, 0, install.stderr);
   git("add", ".");
   const commit = git("commit", "-q", "-m", "unformatted");

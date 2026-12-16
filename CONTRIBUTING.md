@@ -196,8 +196,9 @@ passed locally, treat it as a bug to fix (an environment difference or a flaky t
 until green. Model tests (`just model-test`) run locally before a push that touches the paths in
 `modules/earful/tests/models/PATHS`.
 
-**Git hooks.** Run `just hook-install` once per clone. Before each push, lefthook runs `just check`, the same
-command CI runs, and stops the push if it fails. Before each commit, lefthook
+**Git hooks.** Run `just hook-install` once per clone. Before each push, lefthook runs `just check` (CI's `check`
+job) and stops the push if it fails. Do not skip it (`git push --no-verify`, `LEFTHOOK=0`); if the hook itself is
+wrong, fix the hook. Before each commit, lefthook
 ([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
 `adr-check`, `docs-check`, `module-check`, `just-check` and `spec-check`. CI runs every check. The hook checks the
 working tree, not only what is staged: an unformatted or secret-holding file you have not staged also stops the
