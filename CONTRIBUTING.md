@@ -166,9 +166,14 @@ running.
   `pnpm-lock.yaml`; a `package.json` with no lock file fails. While there is no `package.json` it says there is
   nothing to audit.
 - `vet-check`: `cargo vet --locked`: every third-party crate has an audit, ours or imported (Mozilla, Google,
-  Bytecode Alliance, Embark Studios, ISRG), or an exemption whose `notes` say why (empty notes fail). The records are in each
-  module's `supply-chain/`. After adding a crate, run `cargo vet` in the module: it fetches imported audits and
-  lists what is missing; then `cargo vet certify` it, or add an exemption with notes.
+  Bytecode Alliance, Embark Studios, ISRG; Earful also Zcash and Ariel OS, from cargo-vet's registry), a trusted
+  publisher that the imported sets also trust, or an exemption whose `notes` say why and what was reviewed (empty
+  notes fail). The records are in each module's `supply-chain/`. After adding a crate, run `cargo vet` in the
+  module: it fetches imported audits and lists what is missing; then `cargo vet certify` it, or add an exemption
+  with notes. An audit written by an AI agent starts its `notes` with `AI-agent audit (not a human attestation;
+  human review pending).`; a person who reviews it replaces that prefix with `Human-reviewed by @handle on
+  <date>.` (`who` stays the original author). A trust entry's notes say whether an imported set trusts that
+  publisher for that crate, or whether the trust is our own decision.
 - `secrets-check`: gitleaks with [`.gitleaks.toml`](.gitleaks.toml) over every commit and the staged and unstaged
   changes; it names file, line and rule, never the secret. A secret that was committed must be revoked.
 - `suppress-check`: every exception gives a reason. Rust uses `#[expect(lint, reason = "…")]`, never `#[allow]`
@@ -186,7 +191,9 @@ running.
   flow-style steps).
 - `release-features-check`: `cargo tree` resolves `earful` with each feature set a release builds (the defaults,
   and the defaults with `vulkan`) and fails when the `test-mode` feature or `hound`, its WAV reader, is in the tree
-  (ADR 0018): a release build must refuse a test script.
+  (ADR 0018): a release build must refuse a test script. A new release feature set (a new Cargo feature that a
+  release build turns on) must be added to `releaseFeatureSets` in `scripts/check/release.ts`, or the check
+  does not see it.
 - `notices-check`: `modules/earful/THIRD-PARTY-NOTICES`, which every Earful tarball carries, is what `just
   notices-gen` writes from `Cargo.lock` and the pinned build tools (cargo-about for the crates, plus whisper.cpp,
   ggml and the runtimes linked in; [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds)). It

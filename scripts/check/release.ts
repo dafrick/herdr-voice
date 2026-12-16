@@ -8,7 +8,8 @@ import { repoRoot } from "../lib/repo.ts";
 import { reportTool, run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 
-/** The feature sets release builds use, on top of the defaults. */
+/** The feature sets release builds use, on top of the defaults. A release that turns on another feature set must add
+ * it here; the check only sees the sets listed. */
 export const releaseFeatureSets: string[][] = [[], ["vulkan"]];
 
 /** What must not be in a release build: the feature itself, and the crate only it pulls in. */

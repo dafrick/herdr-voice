@@ -1,6 +1,7 @@
 // `just vet-check`: every third-party crate has a recorded cargo-vet audit, imported or our own, or an exemption
 // with notes saying why (ADR 0005, design 2b). Each module's workspace keeps its records in `supply-chain/`; audits
-// published by Mozilla, Google, the Bytecode Alliance, Embark Studios and ISRG are imported.
+// published by Mozilla, Google, the Bytecode Alliance, Embark Studios and ISRG are imported (Earful also imports Zcash
+// and Ariel OS, both in cargo-vet's registry).
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
