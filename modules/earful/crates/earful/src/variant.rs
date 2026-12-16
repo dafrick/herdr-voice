@@ -198,8 +198,9 @@ pub fn backend() -> Backend {
     backend_of(cfg!(feature = "vulkan"), vulkan_devices())
 }
 
-/// Vulkan when the build has whisper.cpp's Vulkan backend and it lists `devices`: models then load onto the first
-/// one (`use_gpu`). Without a device whisper.cpp runs on the CPU, also in the Vulkan build.
+/// Vulkan when the build has whisper.cpp's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
+/// models then load onto the first one (`use_gpu`). Without one whisper.cpp runs on the CPU, also in the Vulkan
+/// build.
 pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
     if vulkan_build && devices > 0 {
         Backend::Vulkan
@@ -208,11 +209,24 @@ pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
     }
 }
 
-/// The Vulkan devices whisper.cpp sees; 0 in a build without its Vulkan backend.
+/// Whether a Vulkan device is a software rasteriser on the CPU (Mesa's lavapipe, shown as `llvmpipe`, or
+/// SwiftShader). ggml leaves out devices of Vulkan's CPU type unless `GGML_VK_VISIBLE_DEVICES` names one; then
+/// inference runs on the CPU anyway, so it does not count as a GPU.
+pub fn is_software_device(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["llvmpipe", "lavapipe", "swiftshader"]
+        .iter()
+        .any(|s| name.contains(s))
+}
+
+/// The Vulkan GPUs whisper.cpp sees, software rasterisers left out; 0 in a build without its Vulkan backend.
 fn vulkan_devices() -> usize {
     #[cfg(feature = "vulkan")]
     {
-        whisper_rs::vulkan::list_devices().len()
+        whisper_rs::vulkan::list_devices()
+            .iter()
+            .filter(|d| !is_software_device(&d.name))
+            .count()
     }
     #[cfg(not(feature = "vulkan"))]
     {
@@ -278,7 +292,7 @@ pub fn is_serve(args: &[OsString]) -> bool {
         .is_some_and(|a| a == "serve")
 }
 
-/// Answers the Vulkan probe: exit 0 when whisper.cpp's Vulkan backend lists a device.
+/// Answers the Vulkan probe: exit 0 when whisper.cpp's Vulkan backend lists a GPU (not a software rasteriser).
 fn probe_main() -> ExitCode {
     #[cfg(feature = "vulkan")]
     {
@@ -424,6 +438,16 @@ mod tests {
         // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): whisper.cpp runs on the CPU.
         assert_eq!(backend_of(true, 0), Backend::Cpu);
         assert_eq!(backend_of(true, 1), Backend::Vulkan);
+    }
+
+    #[test]
+    fn software_rasterisers_are_not_gpus() {
+        assert!(is_software_device("llvmpipe (LLVM 21.1.8, 256 bits)"));
+        assert!(is_software_device("Lavapipe"));
+        assert!(is_software_device("SwiftShader Device (Subzero)"));
+        assert!(!is_software_device("Intel(R) HD Graphics P630 (KBL GT2)"));
+        assert!(!is_software_device("Quadro M2200 (NVK GM206)"));
+        assert!(!is_software_device("AMD Radeon RX 7800 XT (RADV NAVI32)"));
     }
 
     #[test]
