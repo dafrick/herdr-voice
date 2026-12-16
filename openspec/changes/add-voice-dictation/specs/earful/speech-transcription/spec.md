@@ -19,7 +19,9 @@ or transcripts over the network.
 ### Requirement: Model installation
 The system SHALL install a Whisper model on request: download it once from its published source,
 verify it against a known checksum, and store it in the user's data folder. A model that fails
-verification SHALL NOT be used.
+verification SHALL NOT be used. Downloads SHALL go through the HTTP proxy the environment names (`HTTPS_PROXY`,
+`ALL_PROXY`, `HTTP_PROXY`, minus `NO_PROXY`), with the same HTTPS and host checks for every URL and redirect, and
+the service SHALL log the proxy's host and port, never its credentials.
 
 #### Scenario: First setup
 - **GIVEN** no model is installed
@@ -29,6 +31,12 @@ verification SHALL NOT be used.
 #### Scenario: Corrupt download
 - **GIVEN** a downloaded model does not match its checksum
 - **THEN** the file is deleted, the install request fails with the reason and no model is selected
+
+#### Scenario: Download through a proxy
+- **GIVEN** `HTTPS_PROXY` names an HTTP proxy with a user name and password
+- **WHEN** a client asks to install a model
+- **THEN** the download goes through that proxy, the service logs the proxy's host and port without the
+  credentials, and a redirect to a host other than Hugging Face's, or to plain HTTP, still fails the install
 
 ### Requirement: Model choice
 The system SHALL offer at least the `tiny`, `base`, `small` and `medium` Whisper sizes in multilingual and

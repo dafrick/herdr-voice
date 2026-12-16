@@ -35,6 +35,9 @@ pub struct Fetch {
     /// Exists only in `test-mode` builds, never in a release.
     #[cfg(feature = "test-mode")]
     pub allow_loopback_http: bool,
+    /// A proxy for the tests' fake proxy, used instead of the environment's. Exists only in `test-mode` builds.
+    #[cfg(feature = "test-mode")]
+    pub proxy: Option<String>,
 }
 
 impl Default for Fetch {
@@ -46,6 +49,8 @@ impl Default for Fetch {
             timeout: Duration::from_secs(30),
             #[cfg(feature = "test-mode")]
             allow_loopback_http: false,
+            #[cfg(feature = "test-mode")]
+            proxy: None,
         }
     }
 }
@@ -113,13 +118,40 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(provider)
 }
 
-fn agent(fetch: &Fetch) -> ureq::Agent {
+/// The proxy downloads go through (design 6, "Proxies"): the first of `ALL_PROXY`, `HTTPS_PROXY` and `HTTP_PROXY`
+/// (or their lowercase forms) that parses, as ureq reads them, with `NO_PROXY`. Only HTTP CONNECT proxies (`http://`
+/// or `https://`): this build has no SOCKS. A proxy only carries the connection: TLS still runs to the model's host
+/// and every URL is checked by [`check_url`] first. Test builds use [`Fetch::proxy`] instead, and no proxy for the
+/// loopback fixture server.
+fn proxy(fetch: &Fetch) -> Option<ureq::Proxy> {
+    #[cfg(feature = "test-mode")]
+    if let Some(proxy) = &fetch.proxy {
+        return ureq::Proxy::new(proxy).ok();
+    }
+    if fetch.loopback_allowed() {
+        return None;
+    }
+    ureq::Proxy::try_from_env()
+}
+
+/// How the log names a proxy: its host and port, never the user name or password it may carry.
+fn proxy_name(proxy: &ureq::Proxy) -> String {
+    format!("{}:{}", proxy.host(), proxy.port())
+}
+
+/// The proxy that will carry a request to `url`, unless `NO_PROXY` exempts its host.
+fn proxy_for<'p>(proxy: Option<&'p ureq::Proxy>, url: &str) -> Option<&'p ureq::Proxy> {
+    let uri: ureq::http::Uri = url.parse().ok()?;
+    proxy.filter(|p| !p.is_no_proxy(&uri))
+}
+
+fn agent(fetch: &Fetch, proxy: Option<ureq::Proxy>) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::WebPki)
         .unversioned_rustls_crypto_provider(crypto_provider())
         .build();
-    let mut config = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .https_only(!fetch.loopback_allowed())
         .http_status_as_error(false)
@@ -129,10 +161,8 @@ fn agent(fetch: &Fetch) -> ureq::Agent {
         .user_agent(concat!("earful/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(fetch.timeout))
         .timeout_recv_response(Some(fetch.timeout))
-        .timeout_per_read(Some(fetch.timeout));
-    if fetch.loopback_allowed() {
-        config = config.proxy(None);
-    }
+        .timeout_per_read(Some(fetch.timeout))
+        .proxy(proxy);
     config.build().new_agent()
 }
 
@@ -220,7 +250,15 @@ pub fn download(
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
     check_url(&entry.url, fetch)?;
-    let agent = agent(fetch);
+    let proxy = proxy(fetch);
+    if let Some(proxy) = proxy_for(proxy.as_ref(), &entry.url) {
+        eprintln!(
+            "earful: info: downloading {} through the proxy {}",
+            entry.file,
+            proxy_name(proxy)
+        );
+    }
+    let agent = agent(fetch, proxy);
     let mut delay = fetch.retry_delay;
     let mut last_error = String::from("no attempt was made");
     let mut validator: Option<String> = None;
@@ -537,6 +575,14 @@ mod tests {
         assert!(check_url("http://localhost:8080/x", &test).is_err());
         assert!(check_url("http://example.com:8080/x", &test).is_err());
         assert!(check_url("http://127.0.0.1:8080/x", &Fetch::default()).is_err());
+    }
+
+    #[test]
+    fn the_proxy_is_named_without_its_credentials() {
+        let proxy = ureq::Proxy::new("http://someone:secret@proxy.example:3128").unwrap();
+        assert_eq!(proxy_name(&proxy), "proxy.example:3128");
+        let proxy = ureq::Proxy::new("proxy.example").unwrap();
+        assert_eq!(proxy_name(&proxy), "proxy.example:80");
     }
 
     #[test]

@@ -42,6 +42,8 @@ struct Shared {
     inferences: AtomicU64,
     /// Whisper inferences stopped by the abort callback.
     aborts: AtomicU64,
+    /// Decoding settings built so far ([`ParamsCache`]).
+    param_builds: AtomicU64,
     /// The VAD model, when not the one next to each request's Whisper model.
     vad_model: Option<PathBuf>,
 }
@@ -116,6 +118,12 @@ impl WhisperTranscriber {
         self.shared.aborts.load(Ordering::Relaxed)
     }
 
+    /// How many times the decoding settings were built: once per language and vocabulary in a row, since
+    /// whisper-rs leaks the copies of them it makes for C.
+    pub fn param_builds(&self) -> u64 {
+        self.shared.param_builds.load(Ordering::Relaxed)
+    }
+
     /// How many times a VAD model was loaded: stays the same while it is warm.
     pub fn vad_loads(&self) -> u64 {
         self.shared.vad_loads.load(Ordering::Relaxed)
@@ -150,15 +158,20 @@ impl WhisperTranscriber {
 
 fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), TranscribeError> {
     let (tx, rx) = mpsc::channel();
-    let worker = Worker {
-        loaded: None,
-        vad: None,
-        failed: None,
-        shared: Arc::clone(shared),
-    };
+    let shared = Arc::clone(shared);
+    // Built on the thread: the cached decoding settings hold raw pointers, so the worker is not `Send`.
     let handle = std::thread::Builder::new()
         .name("earful-whisper".into())
-        .spawn(move || worker.run(&rx))
+        .spawn(move || {
+            let worker = Worker {
+                loaded: None,
+                vad: None,
+                failed: None,
+                params: ParamsCache::default(),
+                shared,
+            };
+            worker.run(&rx);
+        })
         .map_err(|e| TranscribeError::Inference(format!("cannot start the Whisper thread: {e}")))?;
     Ok((tx, handle))
 }
@@ -213,7 +226,71 @@ struct Worker {
     vad: Option<vad::Detector>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
+    /// The decoding settings of the last language and vocabulary.
+    params: ParamsCache,
     shared: Arc<Shared>,
+}
+
+/// The decoding settings for the last language and initial prompt, kept for the worker's lifetime. whisper-rs
+/// 0.16's `set_language` and `set_initial_prompt` copy their string into a `CString` that is never freed (it
+/// keeps only the raw pointer, and `FullParams` has no `Drop`). Built for every request, that leaked the language
+/// (a 3-5 byte string, one 32-byte allocation with glibc) and the whole prompt (up to 100 terms of 80 characters,
+/// about 8 KiB of ASCII and up to 32 KiB of other scripts) per dictation that reached Whisper. Building them once
+/// and cloning per request (a clone copies the pointers, which stay valid as nothing frees them) leaks one copy per
+/// change of language or vocabulary instead (design 18).
+#[derive(Default)]
+struct ParamsCache {
+    last: Option<(&'static str, Option<String>, FullParams<'static, 'static>)>,
+    /// Settings built so far.
+    builds: u64,
+}
+
+impl ParamsCache {
+    /// The settings for `language` (whisper's own code or `auto`) and `prompt`, without the abort callback.
+    fn get(
+        &mut self,
+        language: &'static str,
+        prompt: Option<&str>,
+    ) -> FullParams<'static, 'static> {
+        if let Some((l, p, params)) = &self.last
+            && *l == language
+            && p.as_deref() == prompt
+        {
+            return params.clone();
+        }
+        self.builds += 1;
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
+        params.set_n_threads(threads());
+        params.set_language(Some(language));
+        params.set_detect_language(false);
+        params.set_translate(false);
+        params.set_no_context(true);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        params.set_no_speech_thold(silence::NO_SPEECH_THRESHOLD);
+        params.set_logprob_thold(silence::LOGPROB_THRESHOLD);
+        params.set_print_special(false);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        if let Some(p) = prompt {
+            params.set_initial_prompt(p);
+        }
+        self.last = Some((language, prompt.map(str::to_owned), params.clone()));
+        params
+    }
+}
+
+/// `code` as whisper.cpp's own `'static` language code (`None`: auto-detect, as `"auto"`), or `None` when whisper
+/// does not know it.
+fn static_language(code: Option<&str>) -> Option<&'static str> {
+    match code {
+        None => Some("auto"),
+        Some(code) if !code.contains('\0') => {
+            whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str)
+        }
+        Some(_) => None,
+    }
 }
 
 impl Worker {
@@ -336,38 +413,29 @@ impl Worker {
             },
             None => &request.audio,
         };
-        let loaded = self.ensure(&request.model)?;
+        let multilingual = self.ensure(&request.model)?.multilingual;
         // An English-only model always transcribes English (speech-transcription spec, "Language").
-        let language = match (&request.language, loaded.multilingual) {
+        let language = match (&request.language, multilingual) {
             (_, false) => Some("en"),
             (Language::Auto, true) => None,
             (Language::Code(code), true) => Some(code.as_str()),
         };
-        if let Some(code) = language
-            && !known_language(code)
-        {
+        let Some(language) = static_language(language) else {
             return Err(TranscribeError::Inference(format!(
-                "unknown language {code:?}"
+                "unknown language {:?}",
+                language.unwrap_or_default()
             )));
-        }
+        };
         let prompt = prompt::initial_prompt(&request.vocabulary);
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
-        params.set_n_threads(threads());
-        params.set_language(Some(language.unwrap_or("auto")));
-        params.set_detect_language(false);
-        params.set_translate(false);
-        params.set_no_context(true);
-        params.set_suppress_blank(true);
-        params.set_suppress_nst(true);
-        params.set_no_speech_thold(silence::NO_SPEECH_THRESHOLD);
-        params.set_logprob_thold(silence::LOGPROB_THRESHOLD);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        if let Some(p) = &prompt {
-            params.set_initial_prompt(p);
+        let builds = self.params.builds;
+        let mut params = self.params.get(language, prompt.as_deref());
+        if self.params.builds != builds {
+            shared.param_builds.fetch_add(1, Ordering::Relaxed);
         }
+        let loaded = self
+            .loaded
+            .as_mut()
+            .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))?;
         // Cancel through whisper's abort callback, which whisper.cpp polls after each encoder and decoder step
         // (from one thread at a time). whisper-rs 0.16's `set_abort_callback_safe` is sound only for one closure
         // type: it stores a `Box<Box<dyn FnMut() -> bool>>` as the user data and its trampoline reads it back as
@@ -484,6 +552,30 @@ mod tests {
             vad: Vad::Own,
             cancel: super::super::CancelToken::new(),
         }
+    }
+
+    #[test]
+    fn decoding_settings_are_built_once_per_language_and_prompt() {
+        // whisper-rs leaks the language and prompt it copies for C; building them once per change, not per
+        // request, bounds the leak by the settings' changes (design 18).
+        let mut cache = ParamsCache::default();
+        drop(cache.get("en", None));
+        drop(cache.get("en", None));
+        assert_eq!(cache.builds, 1);
+        drop(cache.get("en", Some("LibriVox.")));
+        drop(cache.get("en", Some("LibriVox.")));
+        assert_eq!(cache.builds, 2);
+        drop(cache.get("auto", Some("LibriVox.")));
+        assert_eq!(cache.builds, 3);
+        drop(cache.get("auto", None));
+        assert_eq!(cache.builds, 4);
+    }
+
+    #[test]
+    fn languages_resolve_to_whispers_own_codes() {
+        assert_eq!(static_language(Some("de")), Some("de"));
+        assert_eq!(static_language(None), Some("auto"));
+        assert_eq!(static_language(Some("xx")), None);
     }
 
     #[test]

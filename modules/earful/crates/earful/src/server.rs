@@ -47,6 +47,15 @@ use crate::session::{self, Deps, Engine};
 
 /// The largest message (and frame) a client may send.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Outgoing bytes collected before tungstenite writes them to the socket (its default, set explicitly).
+pub const WRITE_BUFFER_BYTES: usize = 128 * 1024;
+/// The most outgoing bytes tungstenite holds for one connection; a message that would go past it fails, which
+/// closes the connection. tungstenite's default is unbounded. Each message is flushed before the next, so the
+/// buffer holds at most one message (up to [`MAX_MESSAGE_BYTES`], the most a client accepts) and a pending
+/// control frame; this keeps that true if that ever changes.
+pub const MAX_WRITE_BUFFER_BYTES: usize = 2 * MAX_MESSAGE_BYTES;
+// tungstenite needs room for the write buffer and one whole message (it panics otherwise).
+const _: () = assert!(MAX_WRITE_BUFFER_BYTES >= WRITE_BUFFER_BYTES + MAX_MESSAGE_BYTES);
 /// How long a new connection has to complete the WebSocket handshake and send `hello`. A real client does both
 /// in milliseconds; a short limit keeps idle sockets from holding the pre-hello slots.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,6 +68,10 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_PENDING: usize = 16;
 /// The most connections past `hello`; another `hello` is answered by closing.
 pub const MAX_CLIENTS: usize = 64;
+/// How long one message to a client may wait for the client to read it (once the socket's buffers are full); a
+/// client that reads nothing for this long is disconnected, so a client that never reads cannot hold its slot or
+/// make the service buffer events for it without end.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the service offers, as `hello` reports it, and where it keeps its settings and models.
 #[derive(Debug, Clone)]
@@ -79,6 +92,9 @@ pub struct Options {
     pub backend: Backend,
     /// What dictations record from, transcribe with and deliver to; `hello` reports its sinks.
     pub engine: Deps,
+    /// How long one message to a client may wait for the client to read ([`WRITE_TIMEOUT`]); a client that reads
+    /// nothing for longer is disconnected. Tests shorten it.
+    pub write_timeout: Duration,
 }
 
 impl Options {
@@ -94,6 +110,7 @@ impl Options {
             service_version: env!("CARGO_PKG_VERSION").into(),
             backend: crate::variant::backend(),
             engine: Deps::system(None),
+            write_timeout: WRITE_TIMEOUT,
         }
     }
 
@@ -171,6 +188,8 @@ struct Shared {
     pending: Arc<Semaphore>,
     /// Slots for connections past `hello`.
     clients: Arc<Semaphore>,
+    /// [`Options::write_timeout`].
+    write_timeout: Duration,
 }
 
 /// A bound server, ready to run.
@@ -320,6 +339,7 @@ impl Server {
             closing: closing_rx,
             pending: Arc::new(Semaphore::new(MAX_PENDING)),
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
+            write_timeout: options.write_timeout,
         };
         Ok(Server {
             listener,
@@ -449,8 +469,23 @@ async fn close(ws: &mut WebSocketStream<TcpStream>, code: CloseCode, reason: &'s
     let _ = timeout(Duration::from_millis(200), ws.close(Some(frame))).await;
 }
 
-async fn send(ws: &mut WebSocketStream<TcpStream>, text: String) -> bool {
-    ws.send(Message::text(text)).await.is_ok()
+/// The WebSocket limits of both ends, the service and the CLI's client: messages and frames up to
+/// [`MAX_MESSAGE_BYTES`] in, and at most [`MAX_WRITE_BUFFER_BYTES`] buffered out.
+pub fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES))
+        .write_buffer_size(WRITE_BUFFER_BYTES)
+        .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
+}
+
+/// Sends one message and waits until it is written to the socket, for at most `limit`. False when it failed or
+/// the client read nothing for that long; the caller then drops the connection with whatever it buffered.
+async fn send(ws: &mut WebSocketStream<TcpStream>, text: String, limit: Duration) -> bool {
+    matches!(
+        timeout(limit, ws.send(Message::text(text))).await,
+        Ok(Ok(()))
+    )
 }
 
 /// One connection: handshake, `hello`, then requests and events until either side closes. The pre-hello part
@@ -481,9 +516,7 @@ async fn accept(
     stream: TcpStream,
     shared: &Shared,
 ) -> Option<(WebSocketStream<TcpStream>, String, OwnedSemaphorePermit)> {
-    let ws_config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_MESSAGE_BYTES))
-        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let ws_config = ws_config();
     let port = shared.port;
     let origins = shared.config.get().clients.allowed_origins;
     let callback =
@@ -516,13 +549,19 @@ async fn accept(
                 close(&mut ws, CloseCode::Again, "too many clients").await;
                 return None;
             };
-            if !send(&mut ws, Response::ok(id, result).to_text()).await {
+            if !send(
+                &mut ws,
+                Response::ok(id, result).to_text(),
+                shared.write_timeout,
+            )
+            .await
+            {
                 return None;
             }
             Some((ws, client, slot))
         }
         Err(HelloFailure::Reply(response)) => {
-            let _ = send(&mut ws, response.to_text()).await;
+            let _ = send(&mut ws, response.to_text(), shared.write_timeout).await;
             close(&mut ws, CloseCode::Policy, "protocol mismatch").await;
             None
         }
@@ -620,6 +659,7 @@ impl Connection {
 
     async fn run(mut self, mut ws: WebSocketStream<TcpStream>) {
         let mut closing = self.shared.closing.clone();
+        let limit = self.shared.write_timeout;
         loop {
             let state_armed = self.state.is_some() && !self.state_pending;
             tokio::select! {
@@ -630,11 +670,11 @@ impl Connection {
                     let changed = self.state_pending
                         || self.state.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(false));
                     if changed && let Some(state) = self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) {
-                        let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state)).await;
+                        let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit.min(CLOSE_TIMEOUT)).await;
                     }
                     while let Some(Ok((to, result))) = self.results.as_mut().map(|rx| rx.try_recv()) {
                         if to == self.me.id {
-                            let _ = send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result)).await;
+                            let _ = send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result), limit.min(CLOSE_TIMEOUT)).await;
                         }
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
@@ -642,7 +682,7 @@ impl Connection {
                 }
                 message = ws.next() => match message {
                     Some(Ok(Message::Text(text))) => {
-                        if let Some(reply) = self.handle(&text).await && !send(&mut ws, reply.to_text()).await {
+                        if let Some(reply) = self.handle(&text).await && !send(&mut ws, reply.to_text(), limit).await {
                             return;
                         }
                     }
@@ -669,24 +709,24 @@ impl Connection {
                     self.state_next = Instant::now() + STATE_INTERVAL;
                     let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
                     if let Some(state) = state
-                        && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state)).await
+                        && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit).await
                     {
                         return;
                     }
                 }
                 Some(level) = next_event(&mut self.level) => {
-                    if !send(&mut ws, jsonrpc::notification(rpc::EventLevel::NAME, &level)).await {
+                    if !send(&mut ws, jsonrpc::notification(rpc::EventLevel::NAME, &level), limit).await {
                         return;
                     }
                 }
                 Some(progress) = next_event(&mut self.models) => {
-                    if !send(&mut ws, jsonrpc::notification(rpc::EventModels::NAME, &progress)).await {
+                    if !send(&mut ws, jsonrpc::notification(rpc::EventModels::NAME, &progress), limit).await {
                         return;
                     }
                 }
                 Some((to, result)) = next_event(&mut self.results) => {
                     if to == self.me.id
-                        && !send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result)).await
+                        && !send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result), limit).await
                     {
                         return;
                     }
@@ -924,6 +964,15 @@ mod tests {
 
     fn code_of(result: Result<(), RpcError>) -> Option<ErrorCode> {
         result.err().and_then(|e| e.error_data()).map(|d| d.code)
+    }
+
+    #[test]
+    fn websocket_limits_are_explicit_and_bounded() {
+        let config = ws_config();
+        assert_eq!(config.max_message_size, Some(MAX_MESSAGE_BYTES));
+        assert_eq!(config.max_frame_size, Some(MAX_MESSAGE_BYTES));
+        assert_eq!(config.write_buffer_size, WRITE_BUFFER_BYTES);
+        assert_eq!(config.max_write_buffer_size, MAX_WRITE_BUFFER_BYTES);
     }
 
     #[test]

@@ -17,12 +17,10 @@ use tokio::net::TcpStream;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::jsonrpc::{Response, RpcError};
 use crate::paths::Paths;
 use crate::runtime::{self, ConnectionInfo, DirError};
-use crate::server::MAX_MESSAGE_BYTES;
 
 /// How long a command waits for a service it started (design 1).
 pub const START_TIMEOUT: Duration = Duration::from_secs(2);
@@ -88,9 +86,7 @@ impl Client {
             .await
             .map_err(|_| lost("the service did not answer"))?
             .map_err(|_| lost("the service did not answer"))?;
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_MESSAGE_BYTES))
-            .max_frame_size(Some(MAX_MESSAGE_BYTES));
+        let config = crate::server::ws_config();
         let (ws, _) = timeout(
             CONNECT_TIMEOUT,
             tokio_tungstenite::client_async_with_config(info.url.as_str(), stream, Some(config)),
