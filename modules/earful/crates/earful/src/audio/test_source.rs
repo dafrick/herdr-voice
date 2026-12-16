@@ -24,7 +24,8 @@ pub enum Pace {
 pub enum AtEnd {
     /// Keep delivering silence in real time, as a microphone in a quiet room does.
     Silence,
-    /// Deliver nothing more.
+    /// Deliver nothing more, as a device that goes quiet without an error; capture reports it lost after its
+    /// stall time.
     Stop,
     /// Report the device as lost, as an unplugged microphone does (note `mic_lost`).
     Lost,

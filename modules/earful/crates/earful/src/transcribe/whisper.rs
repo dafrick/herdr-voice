@@ -1,9 +1,11 @@
 //! The Whisper backend: whisper.cpp through whisper-rs (ADR 0014), on one dedicated worker thread that owns the
 //! loaded model and its decoding state and keeps them warm across sessions (design 3).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use whisper_rs::{
@@ -29,14 +31,28 @@ pub fn known_language(code: &str) -> bool {
 
 enum Job {
     Load(PathBuf),
-    Run(Request, Sender<Result<Transcript, TranscribeError>>),
+    Run(Arc<Request>, Sender<Result<Transcript, TranscribeError>>),
+    /// Test hook: panic inside the worker, as a bug in a job would.
+    #[cfg(test)]
+    Panic,
+}
+
+/// What the transcriber and its worker share.
+#[derive(Default)]
+struct Shared {
+    /// Set when the transcriber is dropped: the running inference aborts.
+    shutdown: AtomicBool,
+    /// Models loaded successfully so far.
+    loads: AtomicU64,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
-/// transcriber is dropped.
+/// transcriber is dropped. A worker that dies (a panic) is replaced on the next request, which loads the model
+/// again.
 pub struct WhisperTranscriber {
     jobs: Mutex<Option<Sender<Job>>>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+    shared: Arc<Shared>,
 }
 
 impl WhisperTranscriber {
@@ -45,35 +61,67 @@ impl WhisperTranscriber {
         // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
         // transcript, and nothing may log transcript text (speech-transcription spec).
         whisper_rs::install_logging_hooks();
-        let (tx, rx) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("earful-whisper".into())
-            .spawn(move || Worker::default().run(&rx))
-            .map_err(|e| {
-                TranscribeError::Inference(format!("cannot start the Whisper thread: {e}"))
-            })?;
+        let shared = Arc::new(Shared::default());
+        let (tx, worker) = spawn(&shared)?;
         Ok(Self {
             jobs: Mutex::new(Some(tx)),
-            worker: Mutex::new(Some(worker)),
+            workers: Mutex::new(vec![worker]),
+            shared,
         })
     }
 
-    fn send(&self, job: Job) -> bool {
-        self.jobs
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|tx| tx.send(job).is_ok()))
-            .unwrap_or(false)
+    /// How many times a model was loaded: stays the same while the model is warm.
+    pub fn loads(&self) -> u64 {
+        self.shared.loads.load(Ordering::Relaxed)
     }
+
+    /// Sends a job, starting a new worker if the last one died.
+    fn send(&self, job: Job) -> bool {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return false;
+        };
+        let job = match jobs.as_ref().map(|tx| tx.send(job)) {
+            Some(Ok(())) => return true,
+            Some(Err(mpsc::SendError(job))) => job,
+            None => return false, // dropping
+        };
+        let Ok((tx, worker)) = spawn(&self.shared) else {
+            return false;
+        };
+        if let Ok(mut workers) = self.workers.lock() {
+            workers.push(worker);
+        }
+        let sent = tx.send(job).is_ok();
+        *jobs = Some(tx);
+        sent
+    }
+}
+
+fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), TranscribeError> {
+    let (tx, rx) = mpsc::channel();
+    let worker = Worker {
+        loaded: None,
+        failed: None,
+        shared: Arc::clone(shared),
+    };
+    let handle = std::thread::Builder::new()
+        .name("earful-whisper".into())
+        .spawn(move || worker.run(&rx))
+        .map_err(|e| TranscribeError::Inference(format!("cannot start the Whisper thread: {e}")))?;
+    Ok((tx, handle))
 }
 
 impl Drop for WhisperTranscriber {
     fn drop(&mut self) {
+        // Abort what is running, close the queue, and wait for the worker to drop the model.
+        self.shared.shutdown.store(true, Ordering::Release);
         if let Ok(mut g) = self.jobs.lock() {
             g.take();
         }
-        if let Some(h) = self.worker.lock().ok().and_then(|mut g| g.take()) {
-            let _ = h.join();
+        if let Ok(mut workers) = self.workers.lock() {
+            for h in workers.drain(..) {
+                let _ = h.join();
+            }
         }
     }
 }
@@ -84,17 +132,20 @@ impl Transcriber for WhisperTranscriber {
     }
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
-        let (tx, rx) = mpsc::channel();
-        if !self.send(Job::Run(request, tx)) {
-            return Err(TranscribeError::Inference(
-                "the Whisper thread stopped".into(),
-            ));
+        let request = Arc::new(request);
+        // A worker that dies with this job still queued drops the reply; the second try goes to its replacement.
+        for _ in 0..2 {
+            let (tx, rx) = mpsc::channel();
+            if !self.send(Job::Run(Arc::clone(&request), tx)) {
+                break;
+            }
+            if let Ok(result) = rx.recv() {
+                return result;
+            }
         }
-        rx.recv().unwrap_or_else(|_| {
-            Err(TranscribeError::Inference(
-                "the Whisper thread stopped".into(),
-            ))
-        })
+        Err(TranscribeError::Inference(
+            "the Whisper thread stopped".into(),
+        ))
     }
 }
 
@@ -105,11 +156,11 @@ struct Loaded {
     state: WhisperState,
 }
 
-#[derive(Default)]
 struct Worker {
     loaded: Option<Loaded>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
+    shared: Arc<Shared>,
 }
 
 impl Worker {
@@ -117,12 +168,21 @@ impl Worker {
         while let Ok(job) = jobs.recv() {
             match job {
                 Job::Load(path) => {
-                    let _ = self.ensure(&path);
+                    let _ = catch_unwind(AssertUnwindSafe(|| self.ensure(&path).map(|_| ())));
                 }
                 Job::Run(request, reply) => {
-                    let result = self.transcribe(request);
+                    let result = catch_unwind(AssertUnwindSafe(|| self.transcribe(&request)))
+                        .unwrap_or_else(|_| {
+                            // The model's state may be half-written: drop it, so the next request loads afresh.
+                            self.loaded = None;
+                            Err(TranscribeError::Inference(
+                                "the Whisper worker failed".into(),
+                            ))
+                        });
                     let _ = reply.send(result);
                 }
+                #[cfg(test)]
+                Job::Panic => panic!("test panic in the Whisper worker"),
             }
         }
     }
@@ -143,7 +203,10 @@ impl Worker {
             // Drop the old model first, so two never share memory.
             self.loaded = None;
             match load(path) {
-                Ok(l) => self.loaded = Some(l),
+                Ok(l) => {
+                    self.shared.loads.fetch_add(1, Ordering::Relaxed);
+                    self.loaded = Some(l);
+                }
                 Err(message) => {
                     self.failed = Some((path.to_owned(), message.clone()));
                     return Err(TranscribeError::Load {
@@ -159,7 +222,13 @@ impl Worker {
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))
     }
 
-    fn transcribe(&mut self, request: Request) -> Result<Transcript, TranscribeError> {
+    fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
+        let shared = Arc::clone(&self.shared);
+        let token = request.cancel.clone();
+        let cancelled = move || request_cancelled(&shared, &token);
+        if cancelled() {
+            return Err(TranscribeError::Cancelled);
+        }
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
@@ -233,6 +302,10 @@ impl Loaded {
     }
 }
 
+fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
+    token.is_cancelled() || shared.shutdown.load(Ordering::Acquire)
+}
+
 fn load(path: &Path) -> Result<Loaded, String> {
     if !path.is_file() {
         return Err("the file does not exist".into());
@@ -279,6 +352,7 @@ mod tests {
             audio,
             language: Language::Auto,
             vocabulary: vec![],
+            cancel: super::super::CancelToken::new(),
         }
     }
 
@@ -338,5 +412,28 @@ mod tests {
             matches!(result, Err(TranscribeError::Load { .. })),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn a_panic_does_not_end_the_transcriber() {
+        let w = WhisperTranscriber::new().unwrap();
+        assert!(w.send(Job::Panic));
+        // The dead worker is replaced: requests keep working.
+        let missing = Path::new("/nonexistent/model.bin");
+        for _ in 0..3 {
+            assert_eq!(
+                w.transcribe(request(missing, vec![])),
+                Ok(Transcript::NoSpeech)
+            );
+        }
+        assert_eq!(w.loads(), 0);
+    }
+
+    #[test]
+    fn a_cancelled_request_returns_cancelled() {
+        let w = WhisperTranscriber::new().unwrap();
+        let r = request(Path::new("/nonexistent/model.bin"), speechlike());
+        r.cancel.cancel();
+        assert_eq!(w.transcribe(r), Err(TranscribeError::Cancelled));
     }
 }

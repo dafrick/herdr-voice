@@ -9,6 +9,8 @@ pub mod silence;
 mod whisper;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use prompt::initial_prompt;
 #[cfg(any(test, feature = "test-mode"))]
@@ -35,8 +37,30 @@ impl Language {
     }
 }
 
+/// Cancels a transcription: the running inference stops at its next step (whisper's abort callback) and the
+/// request returns [`TranscribeError::Cancelled`]. Clones share the flag.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    /// A token not yet cancelled.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancels the request; it can no longer succeed.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Whether [`cancel`](CancelToken::cancel) was called.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// One transcription job: a whole recording in this change (one segment per recording, design 13).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Request {
     /// The model file to use. The transcriber loads it if another or none is loaded.
     pub model: PathBuf,
@@ -46,6 +70,8 @@ pub struct Request {
     pub language: Language,
     /// Terms to bias recognition toward (the config's `vocabulary`).
     pub vocabulary: Vec<String>,
+    /// Cancels this request (the session was cancelled, or the service is stopping).
+    pub cancel: CancelToken,
 }
 
 /// What a recording held.
@@ -69,6 +95,8 @@ pub enum TranscribeError {
     },
     /// Inference failed or the worker stopped.
     Inference(String),
+    /// The request was cancelled through its [`CancelToken`]; there is no result.
+    Cancelled,
 }
 
 impl std::fmt::Display for TranscribeError {
@@ -78,6 +106,7 @@ impl std::fmt::Display for TranscribeError {
                 write!(f, "cannot load model {}: {message}", model.display())
             }
             Self::Inference(message) => write!(f, "transcription failed: {message}"),
+            Self::Cancelled => f.write_str("transcription cancelled"),
         }
     }
 }

@@ -22,7 +22,7 @@ use earful_proto::types::Device;
 use ringbuf::HeapProd;
 use ringbuf::traits::Producer;
 
-pub use capture::{Capture, CaptureEvent, Recording, start};
+pub use capture::{Capture, CaptureEvent, CaptureOptions, Recording, start};
 pub use cpal_source::CpalSource;
 pub use level::{LEVELS, LevelMeter};
 #[cfg(any(test, feature = "test-mode"))]
@@ -117,6 +117,7 @@ pub struct FrameSink {
 pub(crate) struct SinkShared {
     lost: AtomicBool,
     overruns: AtomicU64,
+    glitches: AtomicU64,
 }
 
 impl FrameSink {
@@ -151,22 +152,27 @@ impl FrameSink {
 
     /// Reports that the device went away; capture keeps what it has (note `mic_lost`).
     pub fn lost(&self) {
-        self.loss_reporter().lost();
+        self.reporter().lost();
     }
 
-    /// A handle that reports the loss of the device from another callback (cpal's error callback).
-    pub fn loss_reporter(&self) -> LossReporter {
-        LossReporter(Arc::clone(&self.shared))
+    /// A handle that reports stream errors from another callback (cpal's error callback).
+    pub fn reporter(&self) -> StreamReporter {
+        StreamReporter(Arc::clone(&self.shared))
     }
 }
 
-/// Reports that the device went away, from any thread.
+/// Reports stream errors from any thread, without blocking or allocating.
 #[derive(Clone)]
-pub struct LossReporter(Arc<SinkShared>);
+pub struct StreamReporter(Arc<SinkShared>);
 
-impl LossReporter {
+impl StreamReporter {
     /// Marks the device as lost; capture keeps what it has (note `mic_lost`).
     pub fn lost(&self) {
         self.0.lost.store(true, Ordering::Release);
+    }
+
+    /// Counts an error the stream survives (an xrun, a backend hiccup); the recording reports the count.
+    pub fn glitch(&self) {
+        self.0.glitches.fetch_add(1, Ordering::Relaxed);
     }
 }

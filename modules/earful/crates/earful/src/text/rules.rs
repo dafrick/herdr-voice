@@ -33,11 +33,13 @@ pub fn apply_rules(rules: &[Rule], raw: &str) -> Replaced {
     let mut out = String::with_capacity(raw.len());
     let mut i = 0;
     while i < chars.len() {
-        let at_word_start = i == 0 || !is_word_char(chars[i - 1]);
-        if at_word_start
-            && let Some((len, to)) = patterns
-                .iter()
-                .find_map(|(from, to)| matches_at(&chars, i, from).map(|len| (len, *to)))
+        let at_word_start = i == 0 || !is_word_at(&chars, i - 1);
+        if let Some((len, to)) = patterns
+            .iter()
+            // A rule that starts with punctuation needs no word boundary before it, as one that ends with
+            // punctuation needs none after it.
+            .filter(|(from, _)| at_word_start || !is_word_char(from[0]))
+            .find_map(|(from, to)| matches_at(&chars, i, from).map(|len| (len, *to)))
         {
             out.push_str(to);
             i += len;
@@ -63,16 +65,36 @@ fn matches_at(chars: &[char], start: usize, from: &[char]) -> Option<usize> {
         .zip(from)
         .all(|(&c, &f)| same_char(c, f));
     let at_word_end =
-        end == chars.len() || !is_word_char(chars[end]) || !is_word_char(chars[end - 1]);
+        end == chars.len() || !is_word_at(chars, end) || !is_word_char(chars[end - 1]);
     (same && at_word_end).then_some(from.len())
 }
 
 fn same_char(c: char, f: char) -> bool {
-    c == f || (c.is_whitespace() && f.is_whitespace()) || c.to_lowercase().eq(f.to_lowercase())
+    c == f
+        || (c.is_whitespace() && f.is_whitespace())
+        || (is_apostrophe(c) && is_apostrophe(f))
+        || c.to_lowercase().eq(f.to_lowercase())
 }
 
+/// Letters, digits and `_`.
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '\''
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `chars[i]` is part of a word: a word character, or an apostrophe between two of them, so `code's` is
+/// one word whichever apostrophe Whisper wrote, while a quote mark around a word is not part of it.
+fn is_word_at(chars: &[char], i: usize) -> bool {
+    let c = chars[i];
+    is_word_char(c)
+        || (is_apostrophe(c)
+            && i > 0
+            && is_word_char(chars[i - 1])
+            && chars.get(i + 1).is_some_and(|&n| is_word_char(n)))
+}
+
+/// The ASCII apostrophe and the typographic ones Whisper also writes (’ U+2019, ʼ U+02BC).
+fn is_apostrophe(c: char) -> bool {
+    matches!(c, '\'' | '\u{2019}' | '\u{02BC}')
 }
 
 #[cfg(test)]
@@ -123,6 +145,32 @@ mod tests {
         assert_eq!(text(&rules, "cat concat cats cat."), "dog concat cats dog.");
         assert_eq!(text(&rules, "(cat)"), "(dog)");
         assert_eq!(text(&rules, "cat's"), "cat's");
+    }
+
+    #[test]
+    fn apostrophes_are_the_same_everywhere() {
+        let rules = [rule("cloud code", "Claude Code")];
+        // A possessive is another word for either apostrophe.
+        assert_eq!(
+            text(&rules, "cloud code's cloud code\u{2019}s"),
+            "cloud code's cloud code\u{2019}s"
+        );
+        assert_eq!(
+            text(&rules, "'cloud code' \u{2018}cloud code\u{2019}"),
+            "'Claude Code' \u{2018}Claude Code\u{2019}"
+        );
+        // A rule written with one apostrophe matches the other.
+        let rules = [rule("don't", "do not")];
+        assert_eq!(
+            text(&rules, "don't don\u{2019}t donʼt"),
+            "do not do not do not"
+        );
+    }
+
+    #[test]
+    fn rules_starting_with_punctuation() {
+        let rules = [rule(".net", ".NET")];
+        assert_eq!(text(&rules, "asp.net and .net"), "asp.NET and .NET");
     }
 
     #[test]

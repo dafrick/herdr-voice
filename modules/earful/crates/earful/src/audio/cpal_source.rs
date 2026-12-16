@@ -106,20 +106,17 @@ where
     f32: cpal::FromSample<T>,
 {
     let channels = usize::from(config.channels);
-    let loss = sink.loss_reporter();
+    let reporter = sink.reporter();
     device.build_input_stream::<T, _, _>(
         *config,
         move |data: &[T], _| sink.push_interleaved(data, channels),
-        move |err| {
-            // Xruns and route changes keep the stream running; anything that ends it counts as a lost device.
-            if matches!(
-                err.kind(),
-                ErrorKind::DeviceNotAvailable
-                    | ErrorKind::StreamInvalidated
-                    | ErrorKind::BackendError
-            ) {
-                loss.lost();
-            }
+        move |err| match err.kind() {
+            // Only these end the stream. A device behind PipeWire or PulseAudio that is unplugged may instead go
+            // quiet without an error; the capture worker's stall watchdog catches that.
+            ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => reporter.lost(),
+            // Xruns, backend hiccups and route changes: cpal keeps the stream running (ALSA host). Counted only;
+            // nothing is logged from the audio thread.
+            _ => reporter.glitch(),
         },
         Some(OPEN_TIMEOUT),
     )

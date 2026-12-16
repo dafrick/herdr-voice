@@ -13,4 +13,5 @@
 - [ ] Security review done: secrets, inputs, permissions, dependencies, and what can leave the machine (ADR 0005).
       Findings and how they were handled:
 - [ ] Documents updated where this changes commands, layout or use (README, CONTRIBUTING, AGENTS).
-- [ ] Tests and fixtures use synthetic audio and text only.
+- [ ] Tests and fixtures use synthetic audio and text, or public-domain or CC0 recordings with source and licence
+      recorded; never anyone's private voice.

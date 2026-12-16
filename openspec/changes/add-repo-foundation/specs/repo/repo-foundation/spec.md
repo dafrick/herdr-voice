@@ -154,7 +154,9 @@ fail otherwise. Releasing the mod SHALL produce the mod folder in the layout her
 - **THEN** the lock-file step fails
 
 ### Requirement: No secrets or personal data in the repo
-The checks SHALL scan for committed secrets, and tests and fixtures SHALL use synthetic audio and text only.
+The checks SHALL scan for committed secrets, and tests and fixtures SHALL use synthetic audio and text, or
+recordings whose recording is in the public domain or under CC0 with their source and licence recorded, and never
+anyone's private voice.
 
 #### Scenario: Committed token
 - **WHEN** a change adds a file containing an API token

@@ -153,7 +153,7 @@ impl ScriptedTranscriber {
 impl Transcriber for ScriptedTranscriber {
     fn preload(&self, _model: &Path) {}
 
-    fn transcribe(&self, _request: Request) -> Result<Transcript, TranscribeError> {
+    fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
         let result = {
             let mut next = self
                 .next
@@ -173,7 +173,17 @@ impl Transcriber for ScriptedTranscriber {
                 (delay_ms, Err(TranscribeError::Inference(detail)))
             }
         };
-        std::thread::sleep(Duration::from_millis(delay));
+        // Wait out the delay in small steps, so a cancel ends it as it would end real inference.
+        let until = std::time::Instant::now() + Duration::from_millis(delay);
+        while std::time::Instant::now() < until {
+            if request.cancel.is_cancelled() {
+                return Err(TranscribeError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(5).min(until - std::time::Instant::now()));
+        }
+        if request.cancel.is_cancelled() {
+            return Err(TranscribeError::Cancelled);
+        }
         outcome
     }
 }
@@ -181,7 +191,7 @@ impl Transcriber for ScriptedTranscriber {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcribe::Language;
+    use crate::transcribe::{CancelToken, Language};
     use std::time::Instant;
 
     fn request() -> Request {
@@ -190,6 +200,7 @@ mod tests {
             audio: vec![],
             language: Language::Auto,
             vocabulary: vec![],
+            cancel: CancelToken::new(),
         }
     }
 
@@ -281,5 +292,24 @@ mod tests {
         let started = Instant::now();
         assert_eq!(t.transcribe(request()), Ok(Transcript::NoSpeech));
         assert!(started.elapsed() >= Duration::from_millis(120));
+    }
+
+    #[test]
+    fn cancel_ends_the_delay() {
+        let t = std::sync::Arc::new(ScriptedTranscriber::new(vec![ScriptedResult::Text {
+            text: "late".into(),
+            delay_ms: 5000,
+        }]));
+        let r = request();
+        let token = r.cancel.clone();
+        let started = Instant::now();
+        let worker = std::thread::spawn({
+            let t = std::sync::Arc::clone(&t);
+            move || t.transcribe(r)
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        token.cancel();
+        assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

@@ -57,8 +57,9 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
 
 - The default build is CPU only. `--features vulkan` adds whisper.cpp's Vulkan backend (design 5) and links
   `libvulkan.so.1`.
-- On x86_64, ggml is built for x86-64-v3 (AVX2, FMA, F16C) through the `GGML_*` variables in the root
-  `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times slower.
+- On x86_64, development and CI builds of ggml target x86-64-v3 (AVX2, FMA, F16C) through the `GGML_*` variables
+  in the root `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times
+  slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
   CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
 
 ## Test scripts
@@ -81,20 +82,23 @@ returns scripted transcription results instead of running a model. A test script
 - `version`: 1. Unknown fields are refused.
 - `audio`: `{"source": "silence"}` (the default) or `{"source": "wav", "path", "at_end"}`. Audio arrives in real
   time, as from a microphone. `path` is relative to the script's folder; any channel count, rate and integer or
-  float format works. `at_end` says what happens after the file: `silence` (default), `stop` (no more audio) or
-  `lost` (the microphone is unplugged: note `mic_lost`).
+  float format works. `at_end` says what happens after the file: `silence` (default), `stop` (no more audio,
+  which capture reports as a lost microphone after 1 s) or `lost` (the microphone is unplugged at once). Both give
+  note `mic_lost`.
 - `transcripts`: what each dictation's transcription returns, in order; after the last one the last repeats, and
   an empty list returns no speech every time. `text` is the recognised text before the replacement rules (outcome
   as for real speech), `no_speech` gives outcome `no_speech`, `error` gives `error_model` with `detail`.
-  `delay_ms` (default 0) is how long transcription takes.
+  `delay_ms` (default 0) is how long transcription takes; cancelling the dictation ends it early.
 
 The energy gate and model are skipped: scripted results do not depend on the audio.
 
 ## Real-model tests
 
 `tests/models/` runs the real Whisper backend with real models (design 16). The tests are skipped unless
-`EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` or download the `tiny` model, checked against its SHA-256,
-into `$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything.
+`EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` or download the `tiny` model once, checked against its
+SHA-256, into `$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything. Fixtures are synthetic or
+public-domain/CC0 recordings; `tests/models/fixtures/SOURCES.md` records each one's source, licence and how it was
+cut.
 
 ```sh
 EARFUL_MODEL_TEST=1 cargo test --locked --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny

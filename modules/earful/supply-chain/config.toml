@@ -22,52 +22,52 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [[exemptions.aho-corasick]]
 version = "1.1.5"
 criteria = "safe-to-deploy"
-notes = "Build-time only: string search inside regex, which bindgen uses while generating whisper.cpp bindings; never linked into earful. Audit before the first earful release."
+notes = "Build-time only: string search inside regex, which bindgen uses while generating whisper.cpp bindings; never linked into earful. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.alsa]]
 version = "0.11.0"
 criteria = "safe-to-deploy"
-notes = "Safe ALSA bindings used by cpal's Linux host; the only system library Earful may need (ADR 0017). Audit with cpal before the first earful release."
+notes = "Safe ALSA bindings used by cpal's Linux host; the only system library Earful may need (ADR 0017). Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.alsa-sys]]
 version = "0.4.0"
 criteria = "safe-to-deploy"
-notes = "Raw ALSA FFI declarations for the alsa crate, linking libasound.so.2 (ADR 0017). Audit with cpal before the first earful release."
+notes = "Raw ALSA FFI declarations for the alsa crate, linking libasound.so.2 (ADR 0017). Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.android_system_properties]]
 version = "0.1.7"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.audio-codec-algorithms]]
 version = "0.8.1"
 criteria = "safe-to-deploy"
-notes = "Small sample-format helpers used by cpal; no I/O. Audit with cpal before the first earful release."
+notes = "Small sample-format helpers used by cpal; no I/O. Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.audioadapter]]
 version = "5.0.0"
 criteria = "safe-to-deploy"
-notes = "Buffer adapter traits used by rubato's API; no I/O, tiny. Audit with rubato before the first earful release."
+notes = "Buffer adapter traits used by rubato's API; no I/O, tiny. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.audioadapter-buffers]]
 version = "5.2.0"
 criteria = "safe-to-deploy"
-notes = "Buffer adapters used by rubato's API; no I/O. Audit with rubato before the first earful release."
+notes = "Buffer adapters used by rubato's API; no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.audioadapter-sample]]
 version = "5.2.0"
 criteria = "safe-to-deploy"
-notes = "Sample conversion helpers used by rubato's API; no I/O. Audit with rubato before the first earful release."
+notes = "Sample conversion helpers used by rubato's API; no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.autocfg]]
 version = "1.5.2"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.bindgen]]
 version = "0.72.1"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.bitflags]]
 version = "2.13.2"
@@ -82,22 +82,22 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.cc]]
 version = "1.14.0"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.cfg-if]]
 version = "1.0.5"
 criteria = "safe-to-deploy"
-notes = "Ubiquitous one-macro crate for cfg selection; no runtime code of its own. Audit before the first earful release."
+notes = "Ubiquitous one-macro crate for cfg selection; no runtime code of its own. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.clang-sys]]
 version = "1.9.1"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.cmake]]
 version = "0.1.58"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.const-oid]]
 version = "0.10.3"
@@ -107,12 +107,12 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.coreaudio-rs]]
 version = "0.14.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.cpal]]
 version = "0.18.2"
 criteria = "safe-to-deploy"
-notes = "Earful's microphone input (design 4, add-voice-dictation 4.1). The de facto Rust audio I/O crate (RustAudio); on Linux only its ALSA host is compiled. Unsafe code is the ALSA FFI. Critical dependency: audit (or import an audit that covers it) before the first earful release."
+notes = "Earful's microphone input (design 4, add-voice-dictation 4.1). The de facto Rust audio I/O crate (RustAudio); on Linux only its ALSA host is compiled. Unsafe code is the ALSA FFI. Critical dependency: audit (or import an audit that covers it) before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.cpufeatures]]
 version = "0.3.2"
@@ -122,7 +122,7 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.crossbeam-utils]]
 version = "0.8.23"
 criteria = "safe-to-deploy"
-notes = "Concurrency primitives used by ringbuf/cpal; widely used and reviewed in the ecosystem. Audit before the first earful release."
+notes = "Concurrency primitives used by ringbuf/cpal; widely used and reviewed in the ecosystem. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.crypto-common]]
 version = "0.2.2"
@@ -132,7 +132,7 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.dasp_sample]]
 version = "0.11.0"
 criteria = "safe-to-deploy"
-notes = "Sample format conversion traits used by cpal (and our downmix); no unsafe-heavy code, no I/O. Audit with cpal before the first earful release."
+notes = "Sample format conversion traits used by cpal (and our downmix); no unsafe-heavy code, no I/O. Audit with cpal before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.data-encoding]]
 version = "2.11.1"
@@ -147,27 +147,27 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.dispatch2]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.either]]
 version = "1.19.0"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.equivalent]]
 version = "1.0.3"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.find-msvc-tools]]
 version = "0.1.18"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.fs_extra]]
 version = "1.3.0"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.futures-task]]
 version = "0.3.34"
@@ -177,17 +177,17 @@ notes = "Part of futures-util, same team and release; no imported audit for this
 [[exemptions.futures-util]]
 version = "0.3.34"
 criteria = "safe-to-deploy"
-notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
+notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.getrandom]]
 version = "0.4.4"
 criteria = "safe-to-deploy"
-notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release. Tracked as task 8.4 of add-voice-dictation."
+notes = "The OS random source for the service's 256-bit token (ADR 0009) and, through rand, tungstenite's masking keys. The standard crate from the rust-random team; no imported audit for 0.4. Critical (the token's strength depends on it): audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
 
 [[exemptions.glob]]
 version = "0.3.4"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.hashbrown]]
 version = "0.17.2"
@@ -197,7 +197,7 @@ notes = "Pulled in by indexmap. Published by the rust-lang/hashbrown team (std's
 [[exemptions.hound]]
 version = "3.5.1"
 criteria = "safe-to-deploy"
-notes = "WAV reader for tests and the test-mode feature only (ADR 0018); never in release builds. Pure Rust, reads files the test or test script names. Audit before test mode ships in any distributed build."
+notes = "WAV reader for tests and the test-mode feature only (ADR 0018); never in release builds. Pure Rust, reads files the test or test script names. Audit before test mode ships in any distributed build (add-voice-dictation task 8.4)."
 
 [[exemptions.hybrid-array]]
 version = "0.4.16"
@@ -207,42 +207,42 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.indexmap]]
 version = "2.15.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.itertools]]
 version = "0.13.0"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.jni]]
 version = "0.22.5"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.jni-macros]]
 version = "0.22.5"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.jni-sys]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.jni-sys]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.jni-sys-macros]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.js-sys]]
 version = "0.3.107"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.libc]]
 version = "0.2.191"
@@ -252,72 +252,72 @@ notes = "Pulled in by tokio, mio, socket2 and getrandom. Published by the rust-l
 [[exemptions.libloading]]
 version = "0.8.9"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: clang-sys loads libclang with it while bindgen runs in whisper-rs-sys's build script; never linked into earful. Audit before the first earful release."
+notes = "Build-time only on Linux: clang-sys loads libclang with it while bindgen runs in whisper-rs-sys's build script; never linked into earful. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.log]]
 version = "0.4.35"
 criteria = "safe-to-deploy"
-notes = "Build-time only for this crate set: logging facade used by bindgen and cc; whisper-rs's log backend is off, so it is not in earful's Linux runtime tree. Audit before the first earful release."
+notes = "Build-time only for this crate set: logging facade used by bindgen and cc; whisper-rs's log backend is off, so it is not in earful's Linux runtime tree. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.mach2]]
 version = "0.6.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.minimal-lexical]]
 version = "0.2.1"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.ndk]]
 version = "0.9.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.ndk-sys]]
 version = "0.6.0+11769913"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.num-complex]]
 version = "0.4.6"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.num-integer]]
 version = "0.1.47"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.num_enum]]
 version = "0.7.6"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.num_enum_derive]]
 version = "0.7.6"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.objc2-audio-toolbox]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.objc2-avf-audio]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.objc2-core-audio]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.objc2-core-audio-types]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.pin-project-lite]]
 version = "0.2.19"
@@ -327,22 +327,22 @@ notes = "Pulled in by tokio and futures-util; a small macro crate by taiki-e. Im
 [[exemptions.portable-atomic]]
 version = "1.15.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.prettyplease]]
 version = "0.2.37"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.primal-check]]
 version = "0.3.4"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.proc-macro-crate]]
 version = "3.5.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.r-efi]]
 version = "7.2.0"
@@ -357,57 +357,57 @@ notes = "Pulled in by tungstenite for client frame masking keys (masking is not 
 [[exemptions.realfft]]
 version = "3.5.1"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.regex]]
 version = "1.13.2"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.regex-automata]]
 version = "0.4.19"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.regex-syntax]]
 version = "0.8.12"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.ringbuf]]
 version = "0.6.0"
 criteria = "safe-to-deploy"
-notes = "Lock-free SPSC ring buffer from the audio callback to the capture worker (design 4). Small crate with unsafe atomics; widely used. Audit before the first earful release."
+notes = "Lock-free SPSC ring buffer from the audio callback to the capture worker (design 4). Small crate with unsafe atomics; widely used. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.rubato]]
 version = "5.1.1"
 criteria = "safe-to-deploy"
-notes = "Resamples microphone audio to 16 kHz on the capture worker (design 4). Pure Rust DSP (FFT resampler), no I/O; widely used in Rust audio. Audit before the first earful release."
+notes = "Resamples microphone audio to 16 kHz on the capture worker (design 4). Pure Rust DSP (FFT resampler), no I/O; widely used in Rust audio. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.rustc-hash]]
 version = "2.1.5"
 criteria = "safe-to-deploy"
-notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release."
+notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.rustfft]]
 version = "6.4.1"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.rustversion]]
 version = "1.0.23"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.schemars]]
 version = "1.2.3"
 criteria = "safe-to-deploy"
-notes = "Build-time only in effect: earful-proto uses it to describe protocol types for schema generation; it reads no input and does no I/O. Widely used (de facto Rust JSON Schema crate); no imported audit set covers 1.x yet. Audit it, or import an audit set that covers it, before the first earful release."
+notes = "Build-time only in effect: earful-proto uses it to describe protocol types for schema generation; it reads no input and does no I/O. Widely used (de facto Rust JSON Schema crate); no imported audit set covers 1.x yet. Audit it, or import an audit set that covers it, before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.schemars_derive]]
 version = "1.2.3"
 criteria = "safe-to-deploy"
-notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release."
+notes = "Proc macro of schemars, same author and release; it only generates JsonSchema impls at compile time. Audit together with schemars before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.sha1]]
 version = "0.11.0"
@@ -422,12 +422,12 @@ notes = "Pulled in by tokio's `signal` feature, which lets `earful serve` remove
 [[exemptions.simd_cesu8]]
 version = "1.2.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.slab]]
 version = "0.4.12"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.socket2]]
 version = "0.6.7"
@@ -437,17 +437,17 @@ notes = "Pulled in by tokio for socket setup. Published by the rust-lang/socket2
 [[exemptions.strength_reduce]]
 version = "0.2.4"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.thiserror]]
 version = "2.0.21"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.thiserror-impl]]
 version = "2.0.21"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.tokio-tungstenite]]
 version = "0.30.0"
@@ -457,17 +457,17 @@ notes = "The WebSocket server and CLI client (ADR 0009, design 1), a critical ne
 [[exemptions.toml_datetime]]
 version = "1.1.3+spec-1.1.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.toml_edit]]
 version = "0.25.21+spec-1.1.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.toml_parser]]
 version = "1.1.7+spec-1.1.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.toon-format]]
 version = "0.7.0"
@@ -477,7 +477,7 @@ notes = "TOON output for the earful CLI (ADR 0004), the official Rust implementa
 [[exemptions.transpose]]
 version = "0.2.3"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.tungstenite]]
 version = "0.30.0"
@@ -492,109 +492,109 @@ notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake
 [[exemptions.visibility]]
 version = "0.1.1"
 criteria = "safe-to-deploy"
-notes = "Proc macro that changes item visibility at compile time (used by the rubato/audioadapter family); generates no runtime code. Audit with rubato before the first earful release."
+notes = "Proc macro that changes item visibility at compile time (used by the rubato/audioadapter family); generates no runtime code. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.wasm-bindgen]]
 version = "0.2.130"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.wasm-bindgen-macro]]
 version = "0.2.130"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.wasm-bindgen-macro-support]]
 version = "0.2.130"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.wasm-bindgen-shared]]
 version = "0.2.130"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.web-sys]]
 version = "0.3.107"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.whisper-rs]]
 version = "0.16.0"
 criteria = "safe-to-deploy"
-notes = "Rust bindings to whisper.cpp, Earful's speech model runtime (ADR 0014); pinned with =. Thin safe wrappers over whisper-rs-sys; the unsafe code is FFI. Critical dependency: audit before the first earful release."
+notes = "Rust bindings to whisper.cpp, Earful's speech model runtime (ADR 0014); pinned with =. Thin safe wrappers over whisper-rs-sys; the unsafe code is FFI. Critical dependency: audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.whisper-rs-sys]]
 version = "0.15.0"
 criteria = "safe-to-deploy"
-notes = "Builds and links whisper.cpp 1.8.3 statically (ADR 0014) with cmake and bindgen. Its build script runs cmake on the vendored whisper.cpp sources and does no network access. Critical dependency: audit with whisper-rs before the first earful release."
+notes = "Builds and links whisper.cpp 1.8.3 statically (ADR 0014) with cmake and bindgen. Its build script runs cmake on the vendored whisper.cpp sources and does no network access. Critical dependency: audit with whisper-rs before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.windowfunctions]]
 version = "0.1.1"
 criteria = "safe-to-deploy"
-notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release."
+notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.windows]]
 version = "0.62.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-collections]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-core]]
 version = "0.62.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-future]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-implement]]
 version = "0.60.2"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-interface]]
 version = "0.59.3"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-link]]
 version = "0.2.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-link]]
 version = "0.100.0"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-numerics]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-result]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-strings]]
 version = "0.5.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.windows-threading]]
 version = "0.2.1"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
 [[exemptions.winnow]]
 version = "1.0.5"
 criteria = "safe-to-deploy"
-notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform."
+notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."

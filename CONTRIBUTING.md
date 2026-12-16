@@ -242,7 +242,9 @@ and run `just actions-check`.
   privately, as `SECURITY.md` explains.
 - **Modules:** a module uses another only through its published interface (for Earful, the protocol schema and
   generated clients), never its source files; `module-check` enforces it (ADR 0003).
-- **Privacy:** tests and fixtures use synthetic audio and text only.
+- **Privacy:** tests and fixtures use synthetic audio and text, or recordings whose recording (not only the text)
+  is in the public domain or under CC0, with source and licence recorded next to them (for Earful,
+  `modules/earful/tests/models/fixtures/SOURCES.md`); never anyone's private voice.
 - **References:** Theyisuskill/herdr-voice is a source of ideas only; do not copy its code.
 
 ## Releases
