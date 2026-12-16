@@ -58,10 +58,8 @@ svg { position: absolute; left: 0; top: 0; overflow: visible; }
 <div class="card" id="step-waved" data-paths="wave" style="left:1032px;top:302px"><img src="sample/waved.png" alt="The mod and a note say Waved" loading="lazy"><div class="kind outcome">Outcome</div><div class="title">The mod and a note say Waved</div><ul class="checks"><li>shows note &quot;Waved&quot;</li></ul></div>
 </div></div>
 <div class="player"><div class="frame"><img alt=""><div class="bar"><span class="caption"></span><button data-step="prev">◀</button><button data-step="next">▶</button><button data-step="close">Close</button></div></div></div>
-<script type="application/json" id="data">{"journey":"sample","nodes":[{"id":"start","title":"herdr-app starts with the sample mod docked on the right","checks":[]},{"id":"ready","title":"The mod is loaded and reports no error","checks":["herdr-app reports no error"]},{"id":"greet","title":"You run journey-sample.greet","checks":[]},{"id":"wave","title":"You run journey-sample.wave","checks":[]},{"id":"hello","title":"The mod and a note say Hello","checks":["shows note \"Hello\""]},{"id":"waved","title":"The mod and a note say Waved","checks":["shows note \"Waved\""]}],"paths":[{"name":"Greet","slug":"greet","steps":["start","ready","greet","hello"]},{"name":"Wave","slug":"wave","steps":["start","ready","wave","waved"]}]}</script>
-<script>
-const data = JSON.parse(document.getElementById("data").textContent);
-const shot = (id) => data.journey + "/" + id + ".png";
+<script>const data = {"journey":"sample","nodes":[{"id":"start","title":"herdr-app starts with the sample mod docked on the right","checks":[]},{"id":"ready","title":"The mod is loaded and reports no error","checks":["herdr-app reports no error"]},{"id":"greet","title":"You run journey-sample.greet","checks":[]},{"id":"wave","title":"You run journey-sample.wave","checks":[]},{"id":"hello","title":"The mod and a note say Hello","checks":["shows note \"Hello\""]},{"id":"waved","title":"The mod and a note say Waved","checks":["shows note \"Waved\""]}],"paths":[{"name":"Greet","slug":"greet","steps":["start","ready","greet","hello"]},{"name":"Wave","slug":"wave","steps":["start","ready","wave","waved"]}]};
+const shot = (id) => encodeURIComponent(data.journey) + "/" + encodeURIComponent(id) + ".png";
 let selected = null;
 function select(paths) {
   selected = paths;

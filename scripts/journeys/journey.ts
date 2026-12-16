@@ -46,11 +46,14 @@ export const annotationType = "journey-step";
 export const shotPrefix = "journey-shot:";
 const idPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** The step running now in this worker; matchers add what they asserted to it. */
-let current: StepRecord | null = null;
+/** A note's identity across re-posts (journey-toast gives a held note a new overlay id). */
+const noteKey = (n: { title: string; body: string }) => `${n.title}\n${n.body}`;
+
+/** The step running now in this worker: matchers add what they asserted, and the notes they found shown. */
+let current: { record: StepRecord; notes: Set<string> } | null = null;
 
 function recordCheck(text: string): void {
-  current?.checks.push(text);
+  current?.record.checks.push(text);
 }
 
 function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
@@ -65,7 +68,8 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
       if (options.branch !== undefined) record.branch = options.branch;
       count++;
       await base.step(title, async () => {
-        current = record;
+        const notes = new Set<string>();
+        current = { record, notes };
         try {
           await body();
         } finally {
@@ -74,9 +78,13 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
         if ((kind === "outcome" || kind === "check") && record.checks.length === 0) {
           throw new Error(`${kind} step "${id}" asserts nothing; use expect(herdr) to check what the person sees`);
         }
+        // herdr closes a note after 5 s, so whether one is still in a screenshot would depend on timing. In journeys
+        // notes are held open (journey-toast) until the step that asserts them with toShowNote ends, so every
+        // screenshot shows the notes posted and not yet asserted, whatever the timing.
         const file = testInfo.outputPath(`${String(count).padStart(2, "0")}-${id}.png`);
         await herdr.shot(file);
         await testInfo.attach(`${shotPrefix}${id}`, { path: file, contentType: "image/png" });
+        await herdr.releaseNotes((n) => notes.has(noteKey(n)));
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
     }) as StepFn;
@@ -110,25 +118,36 @@ async function poll<T>(read: () => Promise<T> | T, done: (v: T) => boolean, time
 }
 
 export const expect = baseExpect.extend({
-  /** A notification with this title or body is shown (waits for it, up to `timeout` ms). */
+  /**
+   * A notification whose visible text contains `text` is open (waits for it, up to `timeout` ms). The stock toast
+   * shows only the first line of the title and of the body, cut with "…" when wider than the toast, so only those
+   * first lines count; check long text in the screenshot. The note must also be open: one journey-toast overlay per
+   * recorded note, so a record whose toast is gone does not count.
+   */
   async toShowNote(herdr: Herdr, text: string, options: { timeout?: number } = {}) {
-    const shows = (notes: { title: string; body: string }[]) => notes.some((n) => n.title === text || n.body === text);
-    // Every note seen while waiting, for the message: a note can come and go before the wait ends.
+    const firstLine = (s: string) => s.split("\n", 1)[0];
+    const matches = (n: { title: string; body: string }) => firstLine(n.title).includes(text) || firstLine(n.body).includes(text);
     const seen = new Set<string>();
-    const notes = await poll(() => {
-      const now = herdr.notes();
-      for (const n of now) seen.add(JSON.stringify(n.body ? `${n.title}: ${n.body}` : n.title));
-      return now;
-    }, (n) => shows(n) !== this.isNot, options.timeout ?? 10_000);
-    const pass = shows(notes);
-    if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} note "${text}"`);
-    const shown = [...seen].join(", ") || "none";
+    const read = async () => {
+      const notes = herdr.notes();
+      const open = (await herdr.status()).overlays.filter((o) => o === "journey-toast").length;
+      for (const n of notes) seen.add(JSON.stringify(n.body ? `${n.title}: ${n.body}` : n.title));
+      return { notes, consistent: open === notes.length };
+    };
+    const shown = (r: { notes: { title: string; body: string }[]; consistent: boolean }) => r.consistent && r.notes.some(matches);
+    const r = await poll(read, (x) => shown(x) !== this.isNot, options.timeout ?? 10_000);
+    const pass = shown(r);
+    if (pass !== this.isNot) {
+      recordCheck(`${this.isNot ? "no" : "shows"} note "${text}"`);
+      if (pass) for (const n of r.notes.filter(matches)) current?.notes.add(noteKey(n));
+    }
+    const list = [...seen].join(", ") || "none";
     return {
       pass,
       name: "toShowNote",
       expected: text,
-      actual: shown,
-      message: () => `${this.isNot ? "expected no" : "expected a"} note "${text}"; notes seen: ${shown}`,
+      actual: list,
+      message: () => `${this.isNot ? "expected no" : "expected a"} note showing "${text}"; notes seen: ${list}${r.consistent ? "" : " (some no longer open)"}`,
     };
   },
 

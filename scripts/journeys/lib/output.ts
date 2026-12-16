@@ -10,8 +10,8 @@ import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
-  /** Per-pixel colour distance (ImageMagick -fuzz) under which two pixels count as equal: anti-aliasing noise. */
-  fuzzPercent: 10,
+  /** Per channel, the difference (in percent of 255) up to which two pixels count as equal: anti-aliasing noise. */
+  fuzzPercent: 4,
   /** The share of pixels that may differ beyond that: about 75 of a 1100 x 705 shot, less than one changed word. */
   maxDifferentPixels: 0.0001,
 };
@@ -170,4 +170,23 @@ export function differences(expectedDir: string, actualDir: string): { file: str
 export function journeyOf(file: string, journeys: string[]): string | null {
   const hits = journeys.filter((j) => file === `${j}.json` || file === `${j}.html` || file.startsWith(`${j}/`) || file.startsWith(`${j}-`));
   return hits.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+/**
+ * Steps that several paths share must look the same on each: the storyboard shows one screenshot for them (from the
+ * first path by name), so a difference on another path would go unseen. Returns one message per step that differs.
+ */
+export function sharedStepDifferences(g: Graph, shotsByPath: Map<string, Map<string, string>>, tools: Tools = realTools): string[] {
+  const out: string[] = [];
+  for (const n of g.nodes) {
+    const paths = g.paths.filter((p) => p.steps.includes(n.id));
+    const first = paths[0];
+    const firstShot = first && shotsByPath.get(first.name)?.get(n.id);
+    if (!firstShot) continue;
+    for (const p of paths.slice(1)) {
+      const shot = shotsByPath.get(p.name)?.get(n.id);
+      if (shot && !tools.similar(firstShot, shot)) out.push(`step "${n.id}" looks different in path "${p.name}" than in "${first.name}"`);
+    }
+  }
+  return out;
 }

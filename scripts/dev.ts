@@ -18,6 +18,8 @@ import { repoRoot } from "./lib/repo.ts";
 export const sandboxPrefix = "hvj-";
 /** The herdr-app sandbox script keeps each sandbox here (scripts/journeys/sandbox/sandbox). */
 export const sandboxBase = "/var/tmp";
+/** File in a sandbox's folder naming the dev folder of the working tree that started it. */
+export const ownerFile = "hv-owner";
 
 /** The folder for runtime files: $HERDR_VOICE_DEV_DIR, else .dev/ in the working tree. */
 export function devDir(root: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -56,15 +58,18 @@ export function prepare(env: Record<string, string>): void {
   }
 }
 
-/** Leftover journey sandboxes: /var/tmp/herdr-app-hvj-* folders owned by this user. */
-export function leftoverSandboxes(base = sandboxBase): string[] {
+/**
+ * Leftover journey sandboxes of this working tree: /var/tmp/herdr-app-hvj-* folders owned by this user whose owner
+ * file names `dev`. Sandboxes of other working trees on the same machine, which may be running, are left alone.
+ */
+export function leftoverSandboxes(dev: string, base = sandboxBase): string[] {
   if (!existsSync(base)) return [];
   const uid = userInfo().uid;
   return readdirSync(base)
     .filter((n) => n.startsWith(`herdr-app-${sandboxPrefix}`))
     .filter((n) => {
       try {
-        return statSync(join(base, n)).uid === uid;
+        return statSync(join(base, n)).uid === uid && readFileSync(join(base, n, ownerFile), "utf8") === dev;
       } catch {
         return false;
       }
@@ -114,7 +119,7 @@ function clean(root: string): void {
   const dev = devDir(root);
   const env = { ...process.env, ...xdgEnv(dev) };
   const script = join(root, "scripts/journeys/sandbox/sandbox");
-  for (const name of leftoverSandboxes()) {
+  for (const name of leftoverSandboxes(dev)) {
     const dir = join(sandboxBase, `herdr-app-${name}`);
     // The script's `down` kills the pid in xpid; a stale file could name a process that is no longer Weston.
     const xpid = join(dir, "xpid");
@@ -125,10 +130,11 @@ function clean(root: string): void {
     rmSync(dir, { recursive: true, force: true });
     console.log(`stopped leftover sandbox ${name}`);
   }
-  for (const dir of [dev, env.XDG_RUNTIME_DIR!]) {
+  // Named, not printed: the paths come from the environment (HERDR_VOICE_DEV_DIR).
+  for (const [dir, what] of [[dev, "the dev folder (.dev/)"], [env.XDG_RUNTIME_DIR!, "its runtime folder in /tmp"]]) {
     if (existsSync(dir)) {
       rmSync(dir, { recursive: true, force: true });
-      console.log(`removed ${dir}`);
+      console.log(`removed ${what}`);
     }
   }
 }

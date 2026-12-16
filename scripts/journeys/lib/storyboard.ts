@@ -21,7 +21,7 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-/** JSON that is safe inside a <script> element. */
+/** JSON that is safe inside a <script> element, as a JavaScript literal (no `<`, so no `</script>`). */
 function scriptJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
@@ -67,8 +67,7 @@ svg { position: absolute; left: 0; top: 0; overflow: visible; }
 `;
 
 const script = `
-const data = JSON.parse(document.getElementById("data").textContent);
-const shot = (id) => data.journey + "/" + id + ".png";
+const shot = (id) => encodeURIComponent(data.journey) + "/" + encodeURIComponent(id) + ".png";
 let selected = null;
 function select(paths) {
   selected = paths;
@@ -173,8 +172,7 @@ ${g.nodes.map((n) => card(g.journey, n)).join("\n")}
 </div></div>
 <div class="player"><div class="frame"><img alt=""><div class="bar"><span class="caption"></span>` +
     `<button data-step="prev">◀</button><button data-step="next">▶</button><button data-step="close">Close</button></div></div></div>
-<script type="application/json" id="data">${scriptJson(data)}</script>
-<script>${script}</script>
+<script>const data = ${scriptJson(data)};${script}</script>
 </body>
 </html>
 `;

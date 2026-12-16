@@ -8,7 +8,7 @@ import type { JourneyProject } from "./journey.ts";
 import { annotationType, shotPrefix } from "./journey.ts";
 import { mergeGraph } from "./lib/graph.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
-import { writeJourneys } from "./lib/output.ts";
+import { sharedStepDifferences, writeJourneys } from "./lib/output.ts";
 
 interface Collected {
   title: string;
@@ -81,6 +81,7 @@ export default class JourneyReporter implements Reporter {
             for (const [id, file] of j.shots.get(path.name) ?? []) if (!byStep.has(id)) byStep.set(id, file);
           }
           shots.set(name, byStep);
+          for (const d of sharedStepDifferences(g, j.shots)) problems.push(`journey ${name}: ${d}`);
         } catch (e) {
           problems.push(`journey ${name}: ${(e as Error).message}`);
         }

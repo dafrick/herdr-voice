@@ -42,8 +42,8 @@
 - [x] 3.1a `actions-check` rule: every `run:` step is `nix develop -c just <recipe>`; verify a direct `cargo test` step fails (ADR 0019)
 - [ ] 3.1b Dev container and its Linux hardware variant per design 2i; verify `just check` and a sample journey run inside it, and the microphone and Vulkan inside the Linux variant
   - Config files added in PR 1b (not yet run in a container); the verification remains.
-- [x] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
-  - Done in PR 1d for the journeys (an empty `HOME` stayed empty) and `model-test`; `earful-run` does not exist yet and must run through `scripts/dev.ts env` when it lands.
+- [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
+  - PR 1d: `scripts/dev.ts env` and `just dev-clean`, used by the journeys and `model-test`; a journey run with an empty `HOME` left it empty. Open: `earful-run` does not exist yet; it runs through `scripts/dev.ts env` when it lands, and the check above is made then.
 - [ ] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
   - Waits for the CI workflow (PR 1c); the recipe, model list and `PATHS` are in (PR 1d).
 - [ ] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md

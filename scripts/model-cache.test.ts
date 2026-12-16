@@ -46,6 +46,17 @@ test("a checksum mismatch fails, names the model and leaves nothing behind", asy
   srv.close();
 });
 
+test("a download of the wrong size fails before its checksum is computed", async () => {
+  const srv = await server();
+  const dir = makeTree({});
+  await assert.rejects(
+    fetchModels([{ name: "tiny.bin", url: srv.url, sha256: sum, size: body.length + 1 }], dir),
+    new RegExp(`tiny.bin: size mismatch: expected ${body.length + 1} bytes, got ${body.length}`),
+  );
+  assert.deepEqual(readdirSync(dir), []);
+  srv.close();
+});
+
 test("a cached file that no longer matches is downloaded again", async () => {
   const srv = await server();
   const dir = makeTree({});

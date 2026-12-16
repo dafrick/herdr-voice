@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { differences, journeyOf, realTools, writeJourneys } from "./output.ts";
+import { differences, journeyOf, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
 import type { Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -113,4 +113,15 @@ test("ImageMagick: a few changed pixels are within tolerance, a changed area is 
   assert.equal(realTools.similar(base, speck), true);
   assert.equal(realTools.similar(base, block), false);
   assert.equal(realTools.similar(base, small), false);
+});
+
+test("a shared step that looks different on another path is reported, naming both paths", () => {
+  const g = mergeGraph("sample", "Sample", paths());
+  const a = shotsDir({ open: "o", hello: "h" }).get("sample")!;
+  const same = shotsDir({ open: "o\nnoise", waved: "w" }).get("sample")!;
+  const other = shotsDir({ open: "O", waved: "w" }).get("sample")!;
+  assert.deepEqual(sharedStepDifferences(g, new Map([["A greets", a], ["B waves", same]]), fake), []);
+  assert.deepEqual(sharedStepDifferences(g, new Map([["A greets", a], ["B waves", other]]), fake), [
+    'step "open" looks different in path "B waves" than in "A greets"',
+  ]);
 });

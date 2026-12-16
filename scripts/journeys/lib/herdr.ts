@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { reap, sandboxPrefix } from "../../dev.ts";
+import { ownerFile, reap, sandboxPrefix } from "../../dev.ts";
 
 const exec = promisify(execFile);
 const here = import.meta.dirname;
@@ -95,7 +95,12 @@ export class Herdr {
     const h = new Herdr(name, env);
     env.HERDR_APP_SANDBOX_USER_HOME = join(h.root, "user-home");
     if (existsSync(h.root)) throw new Error(`${h.root} exists already; run \`just dev-clean\``);
-    await h.install(mods, app);
+    try {
+      await h.install(mods, app);
+    } catch (e) {
+      rmSync(h.root, { recursive: true, force: true });
+      throw e;
+    }
     h.started = true;
     try {
       await h.sandbox(["up"]);
@@ -112,6 +117,8 @@ export class Herdr {
     const { stdout } = await exec(app, ["--version"], { env: this.env });
     const version = stdout.trim().split(/\s+/).pop()!;
     mkdirSync(join(this.home, "mods"), { recursive: true });
+    // So `just dev-clean` stops only this working tree's leftovers (scripts/dev.ts).
+    writeFileSync(join(this.root, ownerFile), required(this.env, "HERDR_VOICE_DEV_DIR", "set by scripts/dev.ts"));
     for (const m of mods) {
       cpSync(m.dir, join(this.home, "mods", m.name), { recursive: true, filter: (src) => !generated.has(src.split("/").pop()!) });
     }
@@ -139,17 +146,24 @@ export class Herdr {
     if (errors.length) throw new Error(`herdr-app reports errors after start:\n${errors.join("\n")}`);
   }
 
+  /** Runs the sandbox script; returns its exit status and output without failing. */
+  private async run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+    try {
+      const { stdout, stderr } = await exec(sandboxScript, args, { env: this.env, maxBuffer: 16 * 1024 * 1024 });
+      return { code: 0, stdout, stderr };
+    } catch (e) {
+      const err = e as { code?: number; stdout?: string; stderr?: string; message: string };
+      return { code: typeof err.code === "number" ? err.code : 1, stdout: err.stdout ?? "", stderr: err.stderr || err.message };
+    }
+  }
+
   /** Runs the sandbox script and returns what it printed; fails with its output when it fails. */
   async sandbox(args: string[]): Promise<string> {
-    try {
-      const { stdout } = await exec(sandboxScript, args, { env: this.env, maxBuffer: 16 * 1024 * 1024 });
-      return stdout;
-    } catch (e) {
-      const err = e as { stdout?: string; stderr?: string; message: string };
-      // `up` prints the window's log on stdout when the window dies, and the reason on stderr.
-      const output = [err.stdout, err.stderr].filter(Boolean).join("\n").trim();
-      throw new Error(`sandbox ${args.join(" ")} failed: ${output || err.message}`);
-    }
+    const r = await this.run(args);
+    if (r.code === 0) return r.stdout;
+    // `up` prints the window's log on stdout when the window dies, and the reason on stderr.
+    const output = [r.stdout, r.stderr].filter(Boolean).join("\n").trim();
+    throw new Error(`sandbox ${args.join(" ")} failed: ${output}`);
   }
 
   /**
@@ -159,17 +173,18 @@ export class Herdr {
   async do(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
     const deadline = Date.now() + 10_000;
     for (;;) {
-      // `do` exits 1 on an error and prints it as JSON.
-      const out = await this.sandbox(["do", command, JSON.stringify(args)]).catch((e: Error) => e.message.replace(/^[^{]*/, ""));
-      let r: { error?: string };
+      // `do` prints its result or {"error": ...} as JSON, and exits 1 on an error.
+      const r = await this.run(["do", command, JSON.stringify(args)]);
+      let out: { error?: unknown };
       try {
-        r = JSON.parse(out) as { error?: string };
+        out = JSON.parse(r.stdout) as { error?: unknown };
       } catch {
-        throw new Error(`herdr-app do ${command}: ${out}`);
+        throw new Error(`herdr-app do ${command}: ${(r.stdout + r.stderr).trim()}`);
       }
-      if (!(r && typeof r === "object" && "error" in r)) return r;
-      if (!(command.includes(".") && /^unknown command/.test(String(r.error)) && Date.now() < deadline)) {
-        throw new Error(`herdr-app do ${command}: ${r.error}`);
+      if (r.code === 0 && !(out && typeof out === "object" && "error" in out)) return out;
+      const error = String(out?.error ?? r.stderr);
+      if (!(command.includes(".") && error.startsWith("unknown command") && Date.now() < deadline)) {
+        throw new Error(`herdr-app do ${command}: ${error}`);
       }
       await sleep(200);
     }
@@ -191,6 +206,15 @@ export class Herdr {
   /** Presses one key with modifiers held, e.g. `key("l", "Control_L")`. */
   async key(keysym: string, ...mods: string[]): Promise<void> {
     await this.sandbox(["key", keysym, ...mods]);
+  }
+
+  /**
+   * Closes the open notes for which `which` is true, for good: journey-toast holds every note open (posting it again
+   * when herdr's 5 s timeout closes it) until it gets `journey-toast.release-<id>`.
+   */
+  async releaseNotes(which: (n: Note) => boolean): Promise<void> {
+    for (const n of this.notes().filter(which)) if (n.id) await this.do(`journey-toast.release-${n.id}`);
+    await this.waitFor(() => !this.notes().some(which), 10_000, "released notes to close");
   }
 
   /** The notifications shown now. */

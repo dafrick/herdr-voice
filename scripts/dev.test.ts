@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
-import { devDir, isSandboxDisplay, leftoverSandboxes, prepare, reap, runtimeDir, xdgEnv } from "./dev.ts";
+import { devDir, isSandboxDisplay, leftoverSandboxes, ownerFile, prepare, reap, runtimeDir, xdgEnv } from "./dev.ts";
 
 test("the XDG folders go under the dev folder, the runtime folder to a short private one", () => {
   const env = xdgEnv("/work/tree/.dev", "/tmp");
@@ -52,11 +52,18 @@ test("env runs the command with the XDG folders under the dev folder", () => {
   rmSync(run, { recursive: true, force: true });
 });
 
-test("leftover sandboxes are the journey runner's folders of this user", () => {
+test("leftover sandboxes are the journey runner's folders of this working tree", () => {
   const base = makeTree({});
-  for (const n of ["herdr-app-hvj-0a1b2c3d", "herdr-app-sandbox", "herdr-app-hvj-ffffffff", "unrelated"]) mkdirSync(join(base, n));
-  assert.deepEqual(leftoverSandboxes(base), ["hvj-0a1b2c3d", "hvj-ffffffff"]);
-  assert.deepEqual(leftoverSandboxes(join(base, "missing")), []);
+  const mine = "/work/tree/.dev";
+  for (const n of ["herdr-app-hvj-0a1b2c3d", "herdr-app-sandbox", "herdr-app-hvj-ffffffff", "herdr-app-hvj-11111111", "herdr-app-hvj-22222222", "unrelated"]) {
+    mkdirSync(join(base, n));
+  }
+  writeFileSync(join(base, "herdr-app-hvj-0a1b2c3d", ownerFile), mine);
+  writeFileSync(join(base, "herdr-app-hvj-ffffffff", ownerFile), mine);
+  writeFileSync(join(base, "herdr-app-hvj-11111111", ownerFile), "/other/tree/.dev");
+  // hvj-22222222 has no owner file: not known to be ours, so left alone.
+  assert.deepEqual(leftoverSandboxes(mine, base), ["hvj-0a1b2c3d", "hvj-ffffffff"]);
+  assert.deepEqual(leftoverSandboxes(mine, join(base, "missing")), []);
 });
 
 test("a pid counts as a sandbox display only when it is that sandbox's Weston", () => {

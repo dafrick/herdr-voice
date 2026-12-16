@@ -48,7 +48,7 @@ pins it. Pick one of two ways in:
   Earful or herdr-app keep their files under `.dev/` in the working tree (`$HERDR_VOICE_DEV_DIR`): they run
   through `node scripts/dev.ts env --`, which points `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
   `XDG_CACHE_HOME` there. `XDG_RUNTIME_DIR` holds sockets, whose paths are limited to 107 bytes, so it is a short
-  private folder `/tmp/hv-<hash>` instead. `just dev-clean` stops leftover journey sandboxes and removes both.
+  private folder `/tmp/hv-<hash>` instead. `just dev-clean` stops this working tree's leftover journey sandboxes and removes both.
 
 The shell provides, on every system:
 
@@ -227,9 +227,12 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
 - **Write**: import `test` and `expect` from `scripts/journeys/journey.ts`. Describe each step with
   `journey.you|service|check|outcome|note(id, title, {sub?, branch?}, fn)`: who acts, what is checked, which branch
   is taken. Steps with the same id in different tests are the same step, so give shared steps the same id and
-  title. A `check` or `outcome` step must assert what the person sees through `expect(herdr)`: `toShowNote(text)`
-  (a notification), `toShowOverlay(name)`, `toReportNoErrors()`. Drive the app with `herdr.do(command, args)`,
-  `click`, `type`, `key`.
+  title, and they must look the same on every path (the reporter compares their screenshots). A `check` or
+  `outcome` step must assert what the person sees through `expect(herdr)`: `toShowNote(text)` (an open
+  notification whose first line of title or body contains the text), `toShowOverlay(name)`, `toReportNoErrors()`.
+  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`.
+- **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with
+  `toShowNote` ends, so screenshots do not depend on timing. Assert every notification a path posts.
 - **Run**: `just journey-run` runs every journey, each path in a fresh headless herdr-app (the pinned release, the
   module's `mod/` installed, lavapipe) and writes `modules/<module>/docs/journeys/`: `<journey>.html` (the
   storyboard: click a step or branch to follow its paths, ▶ plays a path), `<journey>-<path>.gif`, `<journey>.json`

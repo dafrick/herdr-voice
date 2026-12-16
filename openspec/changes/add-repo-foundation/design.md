@@ -212,23 +212,33 @@ As built (PR 1d, 2026-12-16):
   own `HERDR_APP_SANDBOX_USER_HOME`. Before `up` it copies the mods into the sandbox home and seeds `shared.json`
   (welcome done), `settings.json` (light, updates and sounds off) and `update-notes.json`; after `up` it switches to
   a `journey` layout, herdr's `main` with `"toast": "journey-toast"`: herdr's own toast, drawn unchanged, that also
-  records the shown notification in shared state, which `toShowNote` reads. Teardown runs `down`, then stops any
+  records the shown notification in shared state, which `toShowNote` reads. herdr closes a notification after 5 s,
+  which would make screenshots depend on timing, so journey-toast holds each one open: when herdr closes it, it
+  posts it again with `timeout: null` (herdr's "keep until dismissed"). The step that asserts a note with
+  `toShowNote` releases it after its screenshot (`journey-toast.release-<id>`), so every screenshot shows the notes
+  posted and not yet asserted, whatever the timing; checked with a 7 s pause between posting and asserting.
+  `toShowNote` matches the visible text (the first line of title or body, which the stock toast shows; it cuts a
+  long line with "…", which only the screenshot shows) and needs one open journey-toast overlay per recorded note,
+  so a stale record does not count. Teardown runs `down`, then stops any
   process still carrying the sandbox's `HERDR_APP_HOME` or `HC_SESSION` (the core can outlive `hc server stop`) and
-  deletes the folder. Mod commands are retried until the mod has loaded. Matchers: `toShowNote`, `toShowOverlay`,
+  deletes the folder. If installing the mods fails, the half-made sandbox folder is deleted. The sandbox folder holds
+  `hv-owner`, the dev folder of the working tree that started it, so `dev-clean` stops only its own. Mod commands are retried until the mod has loaded. Matchers: `toShowNote`, `toShowOverlay`,
   `toReportNoErrors`; each records what it asserted on the step. A `check` or `outcome` step that asserts nothing
   fails. Starting Earful in test mode is left to `add-voice-dictation` (TODO in `journey.ts`).
 - Screenshots: `sandbox shot` (1100 px wide) repeated until two in a row are identical. herdr-app embeds its fonts:
   output was identical with an empty fontconfig, so no font pin is needed. Locally, reruns are pixel-identical.
-  Tolerance: a pixel differs when a channel differs by more than 10%; at most 0.01% of pixels may (a changed word
+  Tolerance: a pixel differs when a channel differs by more than 4% (about 10 of 255); at most 0.01% of pixels may (a changed word
   of 12 px text is about 230). Counted from raw RGB, not `magick compare -metric AE`, which in ImageMagick 7.1.2
   averages channels and undercounts.
 - Output per journey: `<journey>.json` (graph, checks), `<journey>.html`, `<journey>/<step>.png` (each step's shot
-  from the first path, by name, that takes it), `<journey>-<path>.gif` (ffmpeg, 1 s a frame, 880 px, bitexact,
+  from the first path, by name, that takes it; the reporter fails when another path's shot of that step is not
+  within tolerance of it), `<journey>-<path>.gif` (ffmpeg, 1 s a frame, 880 px, bitexact,
   built from the committed shots) and `index.html`; other files there are deleted. The reporter writes only when
   every test passed and `run.ts` asked (`JOURNEY_WRITE=1`). `journey-check` copies the committed output to
   `.dev/journey-check/`, runs the same writer there (which keeps shots within tolerance) and compares bytes, naming
   each differing file's journey. Verified: a changed step title, a changed mod message (the journey fails at that
-  step), a visual-only change and a missing file each fail; a dozen reruns all passed.
+  step), a visual-only change and a missing file each fail; a dozen reruns all passed, and ten in a row with every
+  CPU busy (stress-ng on all 8 cores).
 - `journey-check` is a step of `just check`, after `module-check`; it passed in CI on the ubuntu-24.04 runner
   (Weston headless, lavapipe) on this pull request.
 
@@ -258,11 +268,11 @@ As built (PR 1d, 2026-12-16):
 - As built (PR 1d): recipes run such programs through `node scripts/dev.ts env -- <cmd>`. `XDG_RUNTIME_DIR` is not
   under `.dev/` but `/tmp/hv-<sha256 of the dev folder, 12 hex>` (0700, checked to be ours and not a link): Unix
   socket paths are limited to 107 bytes, and herdr-core's socket under `.dev/` in this checkout was 112. Not
-  `$TMPDIR`, which `nix develop` changes on every start. `just dev-clean` stops leftover `hvj-*` sandboxes (checking
+  `$TMPDIR`, which `nix develop` changes on every start. `just dev-clean` stops this working tree's leftover `hvj-*` sandboxes (by `hv-owner`, checking
   that a stale `xpid` is really that sandbox's Weston before `down` kills it) and removes `.dev/` and the runtime
-  folder. Verified: a journey run with `HOME` set to an empty folder left it empty; the real herdr-core on the
+  folder. Verified for the journeys: a run with `HOME` set to an empty folder left it empty; the real herdr-core on the
   machine kept running throughout. `pnpm install` still uses pnpm's store in the person's data folder, like cargo's
-  registry: a package cache, not runtime files.
+  registry: a package cache, not runtime files. The `earful-run` check of task 3.1d waits for `earful-run`.
 
 ### 2j. CI workflows (PR 1c, 2026-12-16)
 - `ci.yml` on pull requests and pushes to `main`: `check` runs `nix develop -c just check`; `flake` runs `just

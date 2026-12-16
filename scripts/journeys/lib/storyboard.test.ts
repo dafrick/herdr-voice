@@ -44,3 +44,11 @@ test("the index links each storyboard and shows each path's GIF", () => {
 test("escapeHtml", () => {
   assert.equal(escapeHtml(`<a href="x">'&'</a>`), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
 });
+
+test("the step data is a script literal, not text read back from the page, and cannot close the script", () => {
+  const g = mergeGraph("sample", "Sample", [{ name: "A", steps: [step("a", { title: "</script><b>x</b>" })] }]);
+  const html = renderStoryboard(g);
+  assert.ok(html.includes("<script>const data = {"));
+  assert.ok(!html.includes("textContent);"));
+  assert.equal(html.split("</script>").length - 1, 1);
+});

@@ -6,7 +6,7 @@
 // caches. Each model is checked against its SHA-256 on every run: a download goes to `<name>.partial` and is renamed
 // only when its checksum matches; a cached file that no longer matches is downloaded again.
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -51,7 +51,7 @@ export async function fetchModels(models: TestModel[], dir: string, log: (s: str
   for (const m of models) {
     const file = join(dir, m.name);
     if (existsSync(file)) {
-      if ((await sha256(file)) === m.sha256) {
+      if (statSync(file).size === m.size && (await sha256(file)) === m.sha256) {
         done.push(`${m.name}: cached`);
         continue;
       }
@@ -64,6 +64,8 @@ export async function fetchModels(models: TestModel[], dir: string, log: (s: str
     if (!res.ok || !res.body) throw new Error(`${m.name}: download failed: HTTP ${res.status} from ${m.url}`);
     try {
       await pipeline(Readable.fromWeb(res.body as import("node:stream/web").ReadableStream), createWriteStream(partial));
+      const size = statSync(partial).size;
+      if (size !== m.size) throw new Error(`${m.name}: size mismatch: expected ${m.size} bytes, got ${size}; the download was deleted`);
       const got = await sha256(partial);
       if (got !== m.sha256) throw new Error(`${m.name}: checksum mismatch: expected ${m.sha256}, got ${got}; the download was deleted`);
       renameSync(partial, file);
