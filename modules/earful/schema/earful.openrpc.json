@@ -329,12 +329,77 @@
         "title": "Device",
         "type": "object"
       },
+      "DeviceLevel": {
+        "description": "One device's level during a device test.",
+        "properties": {
+          "detail": {
+            "description": "Why the device cannot be tested (not found, cannot be opened); left out when it can.",
+            "type": "string"
+          },
+          "levels": {
+            "description": "Eight levels between 0 and 1, oldest first, on the scale of `event.level`; all 0 when the device cannot\nbe tested.",
+            "items": {
+              "format": "float",
+              "type": "number"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "type": "array"
+          },
+          "name": {
+            "description": "The device name, as `devices.list` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "levels"
+        ],
+        "title": "DeviceLevel",
+        "type": "object"
+      },
+      "DeviceLevels": {
+        "description": "The levels of the devices under test, as `event.devices`.",
+        "properties": {
+          "devices": {
+            "description": "Each device under test, in the order asked for.",
+            "items": {
+              "$ref": "#/components/schemas/DeviceLevel"
+            },
+            "type": "array"
+          },
+          "ended": {
+            "description": "True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices\nare closed by then.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "devices",
+          "ended"
+        ],
+        "title": "DeviceLevels",
+        "type": "object"
+      },
       "DevicesListResult": {
         "items": {
           "$ref": "#/components/schemas/Device"
         },
         "title": "DevicesListResult",
         "type": "array"
+      },
+      "DevicesMonitorParams": {
+        "description": "Test input devices: their live levels come as `event.devices` to this connection only.",
+        "properties": {
+          "devices": {
+            "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "title": "DevicesMonitorParams",
+        "type": "object"
       },
       "DictationCancelParams": {
         "description": "Discard a dictation; nothing is delivered or kept.",
@@ -1267,6 +1332,11 @@
             "const": "models",
             "description": "`event.models`.",
             "type": "string"
+          },
+          {
+            "const": "devices",
+            "description": "`event.devices`, only for this connection's device test (`devices.monitor`).",
+            "type": "string"
           }
         ],
         "title": "Topic"
@@ -1799,6 +1869,53 @@
       "x-params": {
         "$ref": "#/components/schemas/ModelsCancelParams"
       }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/busy"
+        }
+      ],
+      "name": "devices.monitor",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out.",
+          "name": "devices",
+          "required": false,
+          "schema": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      ],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Test input devices: open them and send their live levels as `event.devices` to this connection only, until `devices.unmonitor`, the connection closes, a dictation starts or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Replaces a test already running; refused with `busy` while a dictation is active.",
+      "x-params": {
+        "$ref": "#/components/schemas/DevicesMonitorParams"
+      }
+    },
+    {
+      "name": "devices.unmonitor",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "Empty",
+        "schema": {
+          "$ref": "#/components/schemas/Empty"
+        }
+      },
+      "summary": "Stop this connection's device test, if any, and close its devices.",
+      "x-params": {
+        "$ref": "#/components/schemas/Empty"
+      }
     }
   ],
   "openrpc": "1.3.2",
@@ -1834,6 +1951,14 @@
         "$ref": "#/components/schemas/ModelProgress"
       },
       "x-topic": "models"
+    },
+    {
+      "name": "event.devices",
+      "summary": "Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`).",
+      "x-payload": {
+        "$ref": "#/components/schemas/DeviceLevels"
+      },
+      "x-topic": "devices"
     }
   ]
 }

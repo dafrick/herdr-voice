@@ -343,6 +343,46 @@ pub struct Device {
 pub type DevicesListResult = Vec<Device>;
 
 // ---------------------------------------------------------------------------------------------------------------
+// devices.monitor, devices.unmonitor
+
+/// The most devices one test opens at once.
+pub const MONITOR_MAX_DEVICES: usize = 8;
+/// How long a device test runs before the service ends it, in seconds; call `devices.monitor` again to go on.
+pub const MONITOR_MAX_S: u64 = 60;
+
+/// Test input devices: their live levels come as `event.devices` to this connection only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DevicesMonitorParams {
+    /// The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8
+    /// are opened; names past that are left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<String>>,
+}
+
+/// One device's level during a device test.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceLevel {
+    /// The device name, as `devices.list` gives it.
+    pub name: String,
+    /// Eight levels between 0 and 1, oldest first, on the scale of `event.level`; all 0 when the device cannot
+    /// be tested.
+    pub levels: [f32; 8],
+    /// Why the device cannot be tested (not found, cannot be opened); left out when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// The levels of the devices under test, as `event.devices`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DeviceLevels {
+    /// Each device under test, in the order asked for.
+    pub devices: Vec<DeviceLevel>,
+    /// True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices
+    /// are closed by then.
+    pub ended: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // events.subscribe
 
 /// A kind of event.
@@ -357,6 +397,8 @@ pub enum Topic {
     Result,
     /// `event.models`.
     Models,
+    /// `event.devices`, only for this connection's device test (`devices.monitor`).
+    Devices,
 }
 
 /// Subscribe this connection to events.

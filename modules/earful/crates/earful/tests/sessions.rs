@@ -950,3 +950,154 @@ fn a_service_the_cli_starts_reads_its_script_from_the_environment() {
     });
     let _ = env.command(&["service", "stop", "--now"]).output();
 }
+
+fn device_script() -> Value {
+    json!({"version": 1,
+        "devices": [
+            {"name": "Built-in Microphone", "default": true},
+            {"name": "USB Headset", "level": 0.6}
+        ],
+        "transcripts": [{"result": "text", "text": "heard", "delay_ms": 0}]})
+}
+
+/// The next `event.devices`, or `None` after `limit`.
+async fn device_levels(ws: &mut Ws, limit: Duration) -> Option<Value> {
+    until_event(ws, "event.devices", limit, |_| true).await
+}
+
+fn newest(levels: &Value, device: usize) -> f64 {
+    levels["devices"][device]["levels"][7].as_f64().unwrap()
+}
+
+#[test]
+fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
+    let (_env, info) = serve_script("devtest", device_script(), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let mut other = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["devices"])).await;
+        subscribe(&mut other, json!(["devices"])).await;
+        assert_eq!(
+            ok(&mut ws, "devices.list", json!({})).await,
+            json!([{"name": "Built-in Microphone", "default": true}, {"name": "USB Headset", "default": false}])
+        );
+        assert_eq!(ok(&mut ws, "devices.monitor", json!({})).await, json!({}));
+        // About ten a second, each device at its scripted level once its first 100 ms are in.
+        let from = Instant::now();
+        let mut events = 0;
+        let mut last = Value::Null;
+        while from.elapsed() < SECOND {
+            if let Some(levels) = device_levels(&mut ws, SECOND).await {
+                assert_eq!(levels["ended"], false);
+                events += 1;
+                last = levels;
+            }
+        }
+        assert!(events >= 8, "{events} device events in a second");
+        assert_eq!(last["devices"][0]["name"], "Built-in Microphone");
+        assert_eq!(last["devices"][1]["name"], "USB Headset");
+        assert!(newest(&last, 0) < 0.01, "{last}");
+        assert!((newest(&last, 1) - 0.6).abs() < 0.02, "{last}");
+        assert!(last["devices"][0].get("detail").is_none());
+        assert_eq!(
+            device_levels(&mut other, Duration::from_millis(300)).await,
+            None,
+            "another client gets none"
+        );
+
+        // A second call replaces the test; unknown names are reported, not opened.
+        ok(&mut ws, "devices.monitor", json!({"devices": ["USB Headset", "Gone", "USB Headset"]})).await;
+        // Events of the first test may still be on their way; the new test's come after them.
+        let levels = until_event(&mut ws, "event.devices", SECOND, |l| {
+            l["devices"][0]["name"] == "USB Headset"
+        })
+        .await
+        .expect("the new test's levels");
+        assert_eq!(levels["devices"].as_array().unwrap().len(), 2, "{levels}");
+        assert_eq!(levels["devices"][1]["name"], "Gone");
+        assert_eq!(levels["devices"][1]["detail"], "not found");
+
+        // Stopping it ends it with one last event; none come after.
+        ok(&mut ws, "devices.unmonitor", json!({})).await;
+        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true).await;
+        assert!(end.is_some(), "an ended event");
+        assert_eq!(device_levels(&mut ws, Duration::from_millis(300)).await, None);
+    });
+}
+
+#[test]
+fn a_dictation_ends_the_device_test_and_none_starts_while_it_records() {
+    let (_env, info) = serve_script(
+        "devbusy",
+        device_script(),
+        Some("device = \"USB Headset\"\n"),
+    );
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["devices", "level"])).await;
+        ok(&mut ws, "devices.monitor", json!({})).await;
+        device_levels(&mut ws, SECOND).await.expect("levels");
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true).await;
+        assert!(end.is_some(), "the test ends when the dictation starts");
+        // The dictation records from the configured device, at its level.
+        let level = until_event(&mut ws, "event.level", SECOND, |l| {
+            l["id"] == id.as_str() && l["levels"][7].as_f64().unwrap() > 0.0
+        })
+        .await
+        .expect("levels of the headset");
+        assert!(
+            (level["levels"][7].as_f64().unwrap() - 0.6).abs() < 0.02,
+            "{level}"
+        );
+        assert_eq!(
+            error_code(&mut ws, "devices.monitor", json!({})).await,
+            "busy"
+        );
+        ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
+        idle(&mut ws, SECOND).await;
+        ok(&mut ws, "devices.monitor", json!({})).await;
+        assert!(
+            device_levels(&mut ws, SECOND).await.is_some(),
+            "a test runs again once idle"
+        );
+    });
+}
+
+#[test]
+fn a_missing_configured_device_falls_back_to_the_default_and_says_so() {
+    let (_env, info) = serve_script(
+        "devfallback",
+        device_script(),
+        Some("device = \"Unplugged Mic\"\n"),
+    );
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state"])).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        until_state(&mut ws, SECOND, "recording").await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = ended(&mut ws, Duration::from_secs(3)).await;
+        assert_eq!(outcome["code"], "returned");
+        assert_eq!(outcome["notes"], json!([{"code": "device_fallback"}]));
+    });
+}
+
+#[test]
+fn a_slow_microphone_keeps_the_dictation_starting() {
+    let script = json!({"version": 1, "open_delay_ms": 800});
+    let (_env, info) = serve_script("slowmic", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state"])).await;
+        let started = Instant::now();
+        start(&mut ws, json!({"sink": "return"})).await;
+        until_state(&mut ws, Duration::from_secs(3), "recording").await;
+        assert!(
+            started.elapsed() >= Duration::from_millis(800),
+            "starting while the microphone opens"
+        );
+        let status = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(session_state(&status), Some("recording"));
+    });
+}

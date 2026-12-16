@@ -43,6 +43,10 @@ export interface Methods {
   "models.remove": { params: T.ModelsRemoveParams; result: T.Empty };
   /** Cancel a model download. */
   "models.cancel": { params: T.ModelsCancelParams; result: T.ModelsCancelResult };
+  /** Test input devices: open them and send their live levels as `event.devices` to this connection only, until `devices.unmonitor`, the connection closes, a dictation starts or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Replaces a test already running; refused with `busy` while a dictation is active. */
+  "devices.monitor": { params: T.DevicesMonitorParams; result: T.Empty };
+  /** Stop this connection's device test, if any, and close its devices. */
+  "devices.unmonitor": { params: T.Empty; result: T.Empty };
 }
 
 /** Every event: the payload of its notification. */
@@ -55,6 +59,8 @@ export interface Events {
   "event.result": T.DictationResult;
   /** Model download progress. */
   "event.models": T.ModelProgress;
+  /** Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`). */
+  "event.devices": T.DeviceLevels;
 }
 
 /** The topic to subscribe to for each event. */
@@ -63,6 +69,7 @@ export const EVENT_TOPICS = {
   "event.level": "level",
   "event.result": "result",
   "event.models": "models",
+  "event.devices": "devices",
 } as const satisfies Record<keyof Events, T.Topic>;
 
 /** The JSON-RPC error number of each protocol error. */

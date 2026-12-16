@@ -162,7 +162,55 @@ export interface Device {
   name: string;
 }
 
+/**
+ * One device's level during a device test.
+ */
+export interface DeviceLevel {
+  /**
+   * Why the device cannot be tested (not found, cannot be opened); left out when it can.
+   */
+  detail?: string;
+  /**
+   * Eight levels between 0 and 1, oldest first, on the scale of `event.level`; all 0 when the device cannot
+   * be tested.
+   *
+   * @minItems 8
+   * @maxItems 8
+   */
+  levels: [number, number, number, number, number, number, number, number];
+  /**
+   * The device name, as `devices.list` gives it.
+   */
+  name: string;
+}
+
+/**
+ * The levels of the devices under test, as `event.devices`.
+ */
+export interface DeviceLevels {
+  /**
+   * Each device under test, in the order asked for.
+   */
+  devices: DeviceLevel[];
+  /**
+   * True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices
+   * are closed by then.
+   */
+  ended: boolean;
+}
+
 export type DevicesListResult = Device[];
+
+/**
+ * Test input devices: their live levels come as `event.devices` to this connection only.
+ */
+export interface DevicesMonitorParams {
+  /**
+   * The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8
+   * are opened; names past that are left out.
+   */
+  devices?: string[];
+}
 
 /**
  * Discard a dictation; nothing is delivered or kept.
@@ -692,4 +740,4 @@ export interface Target {
 /**
  * A kind of event.
  */
-export type Topic = "state" | "level" | "result" | "models";
+export type Topic = "state" | "level" | "result" | "models" | "devices";

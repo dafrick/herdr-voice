@@ -687,3 +687,54 @@ fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
     let resolve = installed_model(Some(models), store.clone());
     assert_eq!(resolve(&store.get()), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_test_ends_with_its_connection() {
+    let counts = Arc::new(Counts::default());
+    let mic = Arc::new(CountingMic {
+        counts: Arc::clone(&counts),
+        // With a delay the fake opens as the device "slow" itself, not as a fallback.
+        delay: Duration::from_millis(1),
+        lose_after: None,
+    });
+    let (engine, _stop) = engine(mic, vec![]);
+    let me = ConnectionId::next();
+    let guard = engine.device_test_guard(me);
+    let other = engine.device_test_guard(ConnectionId::next());
+    engine
+        .test_devices(
+            me,
+            earful_proto::types::DevicesMonitorParams {
+                devices: Some(vec!["slow".into()]),
+            },
+        )
+        .await
+        .unwrap();
+    let opened = Instant::now();
+    while counts.opened.load(Ordering::SeqCst) == 0 && opened.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(engine.device_test_owner(), Some(me));
+    assert_eq!(
+        counts.released.load(Ordering::SeqCst),
+        0,
+        "the device stays open"
+    );
+    drop(other);
+    assert_eq!(
+        engine.device_test_owner(),
+        Some(me),
+        "another connection's guard leaves it"
+    );
+    drop(guard);
+    assert_eq!(engine.device_test_owner(), None);
+    let closed = Instant::now();
+    while counts.released.load(Ordering::SeqCst) == 0 && closed.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        counts.released.load(Ordering::SeqCst),
+        1,
+        "the device is closed"
+    );
+}
