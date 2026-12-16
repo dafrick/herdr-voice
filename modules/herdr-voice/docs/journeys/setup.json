@@ -694,11 +694,13 @@
     {
       "id": "model-failed",
       "kind": "outcome",
-      "title": "Setup says dictation is unavailable and offers Retry",
+      "title": "Setup says dictation is unavailable: the server refused the download; Retry, or pick another model",
       "checks": [
-        "herdr-voice/popup shows \"Dictation unavailable: the download of base failed (the server answered HTTP 404). Check your connection and retry.\"",
+        "herdr-voice/popup shows \"Dictation unavailable: the speech model base couldn't be downloaded. The download server refused it. Try again later or pick another model.\"",
         "herdr-voice/popup shows \"Retry\"",
-        "herdr-voice/popup shows \"step:model\""
+        "herdr-voice/popup shows \"step:model\"",
+        "herdr-voice/popup shows \"tiny · 120 kB\"",
+        "herdr-voice/popup shows \"small · 500 kB\""
       ],
       "column": 5,
       "row": 7,
@@ -711,8 +713,9 @@
       "kind": "outcome",
       "title": "After 4 seconds of silence setup says it can't hear you and lists the microphones with their live levels",
       "checks": [
-        "herdr-voice/popup shows \"We can't hear you. Pick the microphone you speak into:\"",
+        "herdr-voice/popup shows \"We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.\"",
         "herdr-voice/popup shows \"practice:flat\"",
+        "herdr-voice/popup shows \"session:none\"",
         "herdr-voice/popup shows \"System default (Built-in Microphone)\"",
         "herdr-voice/popup shows \"Built-in Microphone\"",
         "herdr-voice/popup shows \"heard:USB Headset\"",
@@ -727,9 +730,11 @@
     {
       "id": "setup-skipped",
       "kind": "outcome",
-      "title": "Setup is done without the practice",
+      "title": "Setup is done without the practice: “You're set”, the practice marked as skipped",
       "checks": [
-        "herdr-voice/popup shows \"step:done\""
+        "herdr-voice/popup shows \"You're set. Press Ctrl+Space in a terminal to dictate.\"",
+        "herdr-voice/popup shows \"Practice skipped\"",
+        "herdr-voice/popup does not show \"That's it\""
       ],
       "column": 5,
       "row": 9,
@@ -806,6 +811,19 @@
       ]
     },
     {
+      "id": "pick-other-model",
+      "kind": "you",
+      "title": "You press ↓ to pick another model",
+      "checks": [
+        "herdr-voice/popup shows \"Download tiny\""
+      ],
+      "column": 6,
+      "row": 3,
+      "paths": [
+        "model-download-fails"
+      ]
+    },
+    {
       "id": "pick-headset",
       "kind": "you",
       "title": "You press ↓ three times, to USB Headset",
@@ -813,7 +831,7 @@
         "herdr-voice/popup shows \"Use USB Headset\""
       ],
       "column": 6,
-      "row": 3,
+      "row": 4,
       "paths": [
         "practice-not-heard"
       ]
@@ -826,7 +844,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-the-practice"
       ]
@@ -839,7 +857,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 5,
+      "row": 6,
       "paths": [
         "skip-use-the-key"
       ]
@@ -850,7 +868,7 @@
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 6,
-      "row": 6,
+      "row": 7,
       "paths": [
         "text-looks-wrong"
       ]
@@ -885,6 +903,20 @@
       ]
     },
     {
+      "id": "other-model-offered",
+      "kind": "check",
+      "title": "Setup offers to download tiny instead",
+      "checks": [
+        "herdr-voice/popup shows \"Download tiny\"",
+        "herdr-voice/popup does not show \"Retry\""
+      ],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "model-download-fails"
+      ]
+    },
+    {
       "id": "use-headset",
       "kind": "you",
       "title": "You press Enter: “Use USB Headset”",
@@ -892,7 +924,7 @@
         "herdr-voice/popup shows \"practice:idle\""
       ],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "practice-not-heard"
       ]
@@ -905,7 +937,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 7,
-      "row": 3,
+      "row": 4,
       "paths": [
         "skip-the-practice"
       ]
@@ -916,7 +948,7 @@
       "title": "You read the sentence and press Ctrl+Space again",
       "checks": [],
       "column": 7,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-use-the-key"
       ]
@@ -931,7 +963,7 @@
         "herdr-voice/popup shows \"The text looks wrong\""
       ],
       "column": 7,
-      "row": 5,
+      "row": 6,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1042,7 +1074,7 @@
       "kind": "check",
       "title": "Setup offers the next model up, small, with its size, or to keep base",
       "checks": [
-        "herdr-voice/popup shows \"small (500 kB) hears more accurately than base, but takes longer. Download it and try again?\"",
+        "herdr-voice/popup shows \"A larger model, small (500 kB), understands speech better than base but is slower. Download it and try again?\"",
         "herdr-voice/popup shows \"Download small\"",
         "herdr-voice/popup shows \"Keep base\""
       ],
@@ -1081,7 +1113,7 @@
       "kind": "you",
       "title": "You press Enter: “Download small”",
       "checks": [
-        "herdr-voice/popup shows \"Speech model: small\""
+        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\""
       ],
       "column": 10,
       "row": 2,
@@ -1120,10 +1152,10 @@
     {
       "id": "small-installed",
       "kind": "outcome",
-      "title": "small is installed and selected; setup asks you to try again",
+      "title": "The larger model is installed and selected; setup asks you to try again",
       "checks": [
-        "herdr-voice/popup shows \"Speech model: small\"",
-        "herdr-voice/popup shows \"Speech model: small. Try it again. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\""
+        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"Speech model: small\""
       ],
       "column": 11,
       "row": 2,
@@ -1157,6 +1189,17 @@
       ]
     },
     {
+      "id": "practice-start-small",
+      "kind": "you",
+      "title": "You press Ctrl+Space and read the sentence aloud",
+      "checks": [],
+      "column": 12,
+      "row": 2,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
       "id": "set",
       "kind": "outcome",
       "title": "Setup is done: press Ctrl+Space in a terminal to dictate",
@@ -1167,6 +1210,45 @@
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "practice-recording-small",
+      "kind": "check",
+      "title": "Setup records with the larger model",
+      "checks": [
+        "herdr-voice/popup shows \"practice:recording\""
+      ],
+      "column": 13,
+      "row": 1,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "practice-finish-small",
+      "kind": "you",
+      "title": "You press Ctrl+Space again",
+      "checks": [],
+      "column": 14,
+      "row": 0,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "practice-heard-small",
+      "kind": "outcome",
+      "title": "Setup shows what you said with the larger model and “That's it”",
+      "checks": [
+        "herdr-voice/popup shows \"That's it\"",
+        "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"Speech model: small\""
+      ],
+      "column": 15,
+      "row": 0,
+      "paths": [
+        "text-looks-wrong"
       ]
     }
   ],
@@ -1501,6 +1583,20 @@
       ]
     },
     {
+      "from": "model-failed",
+      "to": "pick-other-model",
+      "paths": [
+        "model-download-fails"
+      ]
+    },
+    {
+      "from": "pick-other-model",
+      "to": "other-model-offered",
+      "paths": [
+        "model-download-fails"
+      ]
+    },
+    {
       "from": "start-placed",
       "to": "open-palette-placed",
       "paths": [
@@ -1784,6 +1880,34 @@
       "paths": [
         "text-looks-wrong"
       ]
+    },
+    {
+      "from": "small-installed",
+      "to": "practice-start-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "practice-start-small",
+      "to": "practice-recording-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "practice-recording-small",
+      "to": "practice-finish-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "practice-finish-small",
+      "to": "practice-heard-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
     }
   ],
   "paths": [
@@ -1892,7 +2016,9 @@
         "choose-setup-no-model",
         "model-offered",
         "download-model-fails",
-        "model-failed"
+        "model-failed",
+        "pick-other-model",
+        "other-model-offered"
       ]
     },
     {
@@ -1970,7 +2096,11 @@
         "text-wrong",
         "larger-offered",
         "download-small",
-        "small-installed"
+        "small-installed",
+        "practice-start-small",
+        "practice-recording-small",
+        "practice-finish-small",
+        "practice-heard-small"
       ]
     }
   ]

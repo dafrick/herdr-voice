@@ -192,9 +192,9 @@
     {
       "id": "unplugged",
       "kind": "service",
-      "title": "You unplug the USB mic while you speak",
+      "title": "You unplug the USB mic while you speak: Earful stops recording and transcribes what it heard",
       "checks": [
-        "herdr-voice shows \"inserted\""
+        "herdr-voice shows \"Transcribing\""
       ],
       "column": 4,
       "row": 0,
@@ -247,13 +247,11 @@
       ]
     },
     {
-      "id": "delivered-mic-lost",
-      "kind": "outcome",
-      "title": "Earful stops, transcribes what it heard and pastes it; the mic shows the check mark, no note",
+      "id": "transcribing-unplugged",
+      "kind": "check",
+      "title": "The mic shrinks to “Transcribing”",
       "checks": [
-        "the terminal shows \"> What it heard\"",
-        "herdr-voice shows \"inserted\"",
-        "no notification"
+        "herdr-voice shows \"Transcribing\""
       ],
       "column": 5,
       "row": 0,
@@ -319,12 +317,27 @@
       ]
     },
     {
+      "id": "delivered-mic-lost",
+      "kind": "outcome",
+      "title": "The text is pasted; the mic shows the check mark only, no note (the outcome notes the lost mic)",
+      "checks": [
+        "herdr-voice shows \"inserted\"",
+        "the terminal shows \"> What it heard\"",
+        "no notification"
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "microphone-unplugged-while-recording"
+      ]
+    },
+    {
       "id": "press-key-restart",
       "kind": "you",
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -449,6 +462,13 @@
     },
     {
       "from": "unplugged",
+      "to": "transcribing-unplugged",
+      "paths": [
+        "microphone-unplugged-while-recording"
+      ]
+    },
+    {
+      "from": "transcribing-unplugged",
       "to": "delivered-mic-lost",
       "paths": [
         "microphone-unplugged-while-recording"
@@ -590,6 +610,7 @@
         "press-key-unplug",
         "recording-usb",
         "unplugged",
+        "transcribing-unplugged",
         "delivered-mic-lost"
       ]
     },

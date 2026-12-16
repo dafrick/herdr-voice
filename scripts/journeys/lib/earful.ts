@@ -71,7 +71,7 @@ export interface Script {
   models?: ScriptModel[];
   audio?:
     | { source: "silence" }
-    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost" }
+    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string }
     | { source: "none" }
     | { source: "unavailable"; device: string };
   /** Several input devices, each a steady tone at `level` (0 silence, 1 full scale), in place of `audio`. */

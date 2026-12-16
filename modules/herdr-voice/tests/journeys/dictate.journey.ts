@@ -1,5 +1,5 @@
-// Journey J1.1 "Dictate into an agent" (add-voice-dictation task 10.1; herdr-app-ui spec "Inline mic control in
-// three sizes", "Keyboard toggle", "Palette entries", "Discarded and no-microphone states"): press the key, click
+// Journey J1.1 "Dictate into an agent" (add-voice-dictation tasks 10.1, 10.6; herdr-app-ui spec "Inline mic control
+// in three sizes", "Starting state", "Keyboard toggle", "Palette entries", "Discarded and no-microphone states"): press the key, click
 // the mic or use the palette, speak, finish, and the text lands in the agent's input without being sent. Earful
 // runs in test mode: a steady tone as the microphone, a scripted transcript.
 import { existsSync } from "node:fs";
@@ -125,7 +125,7 @@ test.describe("J1.1 Dictate into an agent", () => {
       expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(false);
       await herdr.key("space", "Control_L");
     });
-    await journey.check("starting", "The mic says “Starting” with a pulsing mic: Earful starts and opens the microphone; wait", async () => {
+    await journey.check("starting", "The mic says “Starting”: Earful starts and opens the microphone; wait", async () => {
       await expect(herdr).toShowInMod(mod, "Starting", { timeout: 10_000 });
     });
     await journey.check("recording-cold", "Once audio flows the mic grows into × · level meter · ■", async () => {

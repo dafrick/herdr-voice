@@ -67,6 +67,12 @@ impl FileSource {
         Ok(Self::new(format!("file:{}", path.display()), samples, rate))
     }
 
+    /// Gives the device a name (`devices.list`, `Session.device`) other than its file's.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
     /// Sets what happens after the last sample (default: silence).
     pub fn at_end(mut self, at_end: AtEnd) -> Self {
         self.at_end = at_end;

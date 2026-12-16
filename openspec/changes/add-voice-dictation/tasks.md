@@ -59,13 +59,14 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [x] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
   - 7.6 and 7.7: readings in design 21. Setup is in the popup (`setup.js`), opened from the palette with `mod.open`
     before anything is placed. Verified on a personal layout and on herdr-app's own "Herdr" (main) layout in
-    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Not done: live levels per microphone in
-    the "We can't hear you" list need a protocol addition (a device test), so the list has no levels yet (done
-    in 7.8); the key step changes keys.json only to add a free key, changing it later is by editing keys.json.
+    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Live levels per microphone in the "We
+    can't hear you" list needed a protocol addition (a device test), so they came later, in 7.8. The key step changes
+    keys.json only to add a free key; changing it later is by editing keys.json.
 - [x] 7.8 Setup's "We can't hear you" with live levels per microphone (`devices.monitor`, task 1.3), picking one and
   starting the practice over; "The text looks wrong" offering the next larger model; Retry after a failed model
   download; Busy for the key in another pane while our dictation transcribes; Starting and Transcribing held still
   in journeys (design 20, 21)
+- [ ] 7.9 Live levels in the popup's microphone picker (spec "Choosing a microphone": "The popup SHALL list the input devices with a live level to test each"), with the device test of task 1.3
 
 ## 8. Release
 

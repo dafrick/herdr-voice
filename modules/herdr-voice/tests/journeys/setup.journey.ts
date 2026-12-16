@@ -133,10 +133,21 @@ test.describe("J1.2 Install, first run and practice", () => {
         await herdr.key("Return");
         await expect(herdr).toShowInMod(popup, "Retry", { timeout: 30_000 });
       });
-      await journey.outcome("model-failed", "Setup says dictation is unavailable and offers Retry", async () => {
-        await expect(herdr).toShowInMod(popup, "Dictation unavailable: the download of base failed (the server answered HTTP 404). Check your connection and retry.");
+      await journey.outcome("model-failed", "Setup says dictation is unavailable: the server refused the download; Retry, or pick another model", async () => {
+        await expect(herdr).toShowInMod(popup, "Dictation unavailable: the speech model base couldn't be downloaded. The download server refused it. Try again later or pick another model.");
         await expect(herdr).toShowInMod(popup, "Retry");
         await expect(herdr).toShowInMod(popup, "step:model");
+        // The list stays, so another model can be picked.
+        await expect(herdr).toShowInMod(popup, "tiny · 120 kB");
+        await expect(herdr).toShowInMod(popup, "small · 500 kB");
+      });
+      await journey.you("pick-other-model", "You press ↓ to pick another model", async () => {
+        await herdr.key("Down");
+        await expect(herdr).toShowInMod(popup, "Download tiny");
+      });
+      await journey.check("other-model-offered", "Setup offers to download tiny instead", async () => {
+        await expect(herdr).toShowInMod(popup, "Download tiny");
+        await expect(herdr).not.toShowInMod(popup, "Retry");
       });
     });
   });
@@ -342,8 +353,10 @@ test.describe("J1.2 Install, first run and practice", () => {
       await practiceOffered(herdr, journey, "not practised");
       await journey.you("practice-silent", "You press Ctrl+Space and speak, but the default microphone hears nothing", () => herdr.key("space", "Control_L"));
       await journey.outcome("cant-hear", "After 4 seconds of silence setup says it can't hear you and lists the microphones with their live levels", async () => {
-        await expect(herdr).toShowInMod(popup, "We can't hear you. Pick the microphone you speak into:", { timeout: 15_000 });
+        await expect(herdr).toShowInMod(popup, "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.", { timeout: 15_000 });
         await expect(herdr).toShowInMod(popup, "practice:flat");
+        // The practice dictation has stopped: no session is left.
+        await expect(herdr).toShowInMod(popup, "session:none");
         await expect(herdr).toShowInMod(popup, "System default (Built-in Microphone)");
         await expect(herdr).toShowInMod(popup, "Built-in Microphone");
         // The headset's bars move as you speak; the built-in microphone's stay flat.
@@ -390,18 +403,29 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "Try a larger model");
       });
       await journey.check("larger-offered", "Setup offers the next model up, small, with its size, or to keep base", async () => {
-        await expect(herdr).toShowInMod(popup, "small (500 kB) hears more accurately than base, but takes longer. Download it and try again?");
+        await expect(herdr).toShowInMod(popup, "A larger model, small (500 kB), understands speech better than base but is slower. Download it and try again?");
         await expect(herdr).toShowInMod(popup, "Download small");
         await expect(herdr).toShowInMod(popup, "Keep base");
       });
+      const again = `Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “${sentence}”`;
       await journey.you("download-small", "You press Enter: “Download small”", async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "Speech model: small", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
       });
-      await journey.outcome("small-installed", "small is installed and selected; setup asks you to try again", async () => {
-        await expect(herdr).toShowInMod(popup, "Speech model: small", { timeout: 30_000 });
-        await expect(herdr).toShowInMod(popup, `Speech model: small. Try it again. Press Ctrl+Space and read the sentence aloud. “${sentence}”`);
+      await journey.outcome("small-installed", "The larger model is installed and selected; setup asks you to try again", async () => {
+        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Speech model: small");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/models/ggml-small.bin"))).toBe(true);
+      });
+      await journey.you("practice-start-small", "You press Ctrl+Space and read the sentence aloud", () => herdr.key("space", "Control_L"));
+      await journey.check("practice-recording-small", "Setup records with the larger model", async () => {
+        await expect(herdr).toShowInMod(popup, "practice:recording");
+      });
+      await journey.you("practice-finish-small", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.outcome("practice-heard-small", "Setup shows what you said with the larger model and “That's it”", async () => {
+        await expect(herdr).toShowInMod(popup, "That's it");
+        await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
+        await expect(herdr).toShowInMod(popup, "Speech model: small");
       });
     });
 
@@ -421,8 +445,10 @@ test.describe("J1.2 Install, first run and practice", () => {
         await herdr.key("s");
         await expect(herdr).toShowInMod(popup, "step:done");
       });
-      await journey.outcome("setup-skipped", "Setup is done without the practice", async () => {
-        await expect(herdr).toShowInMod(popup, "step:done");
+      await journey.outcome("setup-skipped", "Setup is done without the practice: “You're set”, the practice marked as skipped", async () => {
+        await expect(herdr).toShowInMod(popup, "You're set. Press Ctrl+Space in a terminal to dictate.");
+        await expect(herdr).toShowInMod(popup, "Practice skipped");
+        await expect(herdr).not.toShowInMod(popup, "That's it");
       });
       await journey.you("dictate-after-skip", "You close setup with Esc and press Ctrl+Space in the agent's pane", async () => {
         await herdr.key("Escape");

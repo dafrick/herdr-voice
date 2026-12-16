@@ -286,9 +286,10 @@ class Mic {
       const here = focused()?.terminal ?? null;
       const elsewhere = source !== "click" && here && here !== c.mine.terminal;
       if (!session || session.state !== STATE.recording) {
-        if (session?.state === STATE.starting && !elsewhere) await this.call("dictation.cancel", { id: c.mine.id });
-        // Key pressed in another pane while ours starts or transcribes: Busy too, nothing changes (design 20).
-        else if (session && elsewhere) this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}` }, cx);
+        // A press while still starting cancels, in any pane: nothing was said yet (design 20).
+        if (session?.state === STATE.starting) await this.call("dictation.cancel", { id: c.mine.id });
+        // In another pane while ours transcribes: Busy, and × there only closes it; the text is ours (design 20).
+        else if (session && elsewhere) this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}`, dismissOnly: true }, cx);
         return;
       }
       if (elsewhere) {
@@ -387,6 +388,12 @@ class Mic {
   /** × and the palette's cancel: our dictation, or in the busy state the one recording elsewhere. */
   async cancel(cx) {
     const c = this.control;
+    // × on "Busy" while our dictation only transcribes closes the message: the text already spoken is kept.
+    if (c.form?.kind === "busy" && c.form.dismissOnly && c.session()?.state !== STATE.recording) {
+      c.expire(c.form.id);
+      cx.notify();
+      return;
+    }
     const id = c.mine?.id ?? (c.form?.kind === "busy" ? c.other()?.id : null);
     if (c.form?.kind === "busy") c.expire(c.form.id);
     if (id) await this.call("dictation.cancel", { id });

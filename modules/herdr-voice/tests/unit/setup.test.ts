@@ -8,7 +8,7 @@ import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMi
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { FLAT_MS, FlatWatch, coach, deviceRows, largerModel } from "../../mod/lib/practice.js";
+import { FLAT_MS, FlatWatch, acceptDevices, coach, deviceRows, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
 
 const sha = "a".repeat(64);
 const lock = {
@@ -302,4 +302,60 @@ test("the microphone list shows each device's live level, and which hear somethi
   // Before the first levels arrive, and without a default device.
   const before = deviceRows([{ name: "USB Headset", default: false }], null);
   assert.deepEqual(before.map((r: { label: string; levels: unknown }) => [r.label, r.levels]), [["System default", null], ["USB Headset", null]]);
+});
+
+test("skipping setup while the microphones are listed means no device test ever starts", () => {
+  // "We can't hear you" is shown; the cancelled practice has not come back yet, so no test runs.
+  const p = { phase: "running", flat: true, test: null, testEnded: false, highlight: 1, offer: null };
+  assert.equal(mayTestDevices(p), true);
+  endPractice(p, "skipped");
+  assert.equal(p.phase, "skipped");
+  assert.equal(p.flat, false);
+  assert.equal(p.highlight, -1);
+  // The practice's end arrives afterwards: the test must not start, and late levels are ignored.
+  assert.equal(mayTestDevices(p), false);
+  assert.equal(acceptDevices(p, { devices: [{ name: "USB Headset", levels: [1, 1, 1, 1, 1, 1, 1, 1] }], ended: false }), false);
+  assert.equal(p.test, null);
+  // Done (not skipped) ends it the same way.
+  const q = { phase: "idle", flat: true, test: { devices: [], ended: false }, testEnded: false, highlight: 0, offer: null };
+  endPractice(q, "done");
+  assert.equal(mayTestDevices(q), false);
+  assert.equal(q.test, null);
+});
+
+test("device levels are taken while the list is shown, and the test's end is noted", () => {
+  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null };
+  const live = { devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0.6, 0.6, 0.6, 0.6] }], ended: false };
+  assert.equal(acceptDevices(p, live), true);
+  assert.equal(p.test, live);
+  assert.equal(acceptDevices(p, { ...live, ended: true }), true);
+  assert.equal(p.testEnded, true);
+});
+
+test("after the 60 s test the bars show as stopped, not as live", () => {
+  const devices = [{ name: "USB Headset", default: true }];
+  const rows = deviceRows(devices, { devices: [{ name: "USB Headset", levels: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6] }], ended: true });
+  for (const r of rows) {
+    assert.equal(r.stopped, true);
+    assert.equal(r.heard, false);
+    assert.deepEqual(r.levels, [0, 0, 0, 0, 0, 0, 0, 0]);
+  }
+  const live = deviceRows(devices, { devices: [{ name: "USB Headset", levels: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6] }], ended: false });
+  assert.equal(live[1].stopped, false);
+  assert.equal(live[1].heard, true);
+});
+
+test("a failed model download says what to do from its cause, never an HTTP code", () => {
+  const refused = downloadFailure("the download failed: the server answered HTTP 404");
+  assert.equal(refused.cause, "refused");
+  assert.equal(refused.advice, "The download server refused it. Try again later or pick another model.");
+  assert.equal(downloadFailure("the download failed: the server answered HTTP 503").cause, "refused");
+  assert.equal(downloadFailure("the download does not match its SHA-256 checksum, so it was deleted").cause, "refused");
+  // A proxy that cannot be used is a problem with the connection.
+  assert.equal(downloadFailure("cannot use the proxy that HTTPS_PROXY names").cause, "network");
+  const network = downloadFailure("the download failed: io: connection refused (os error 111)");
+  assert.equal(network.cause, "network");
+  assert.equal(network.advice, "Check your connection and retry.");
+  assert.equal(downloadFailure(null).cause, "network");
+  for (const f of [refused, network]) assert.doesNotMatch(f.advice, /HTTP|\d{3}/);
 });

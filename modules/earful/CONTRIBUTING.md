@@ -199,7 +199,8 @@ stops `serve` with exit 1 before it takes the lock. A test script is a JSON file
 ```
 
 - `version`: 1. Unknown fields are refused.
-- `audio`: `{"source": "silence"}` (the default) or `{"source": "wav", "path", "at_end"}`. Audio arrives in real
+- `audio`: `{"source": "silence"}` (the default) or `{"source": "wav", "path", "at_end", "device"?}` (`device`
+  names the microphone, as `devices.list` and `Session.device` show it; default `file:<path>`). Audio arrives in real
   time, as from a microphone. `path` is relative to the script's folder; any channel count, rate and integer or
   float format works. `at_end` says what happens after the file: `silence` (default), `stop` (no more audio,
   which capture reports as a lost microphone after 1 s) or `lost` (the microphone is unplugged at once). Both give

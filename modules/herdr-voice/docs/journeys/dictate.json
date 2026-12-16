@@ -135,7 +135,7 @@
     {
       "id": "starting",
       "kind": "check",
-      "title": "The mic says “Starting” with a pulsing mic: Earful starts and opens the microphone; wait",
+      "title": "The mic says “Starting”: Earful starts and opens the microphone; wait",
       "checks": [
         "herdr-voice shows \"Starting\""
       ],

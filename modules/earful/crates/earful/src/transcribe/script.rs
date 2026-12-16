@@ -124,6 +124,9 @@ pub enum ScriptAudio {
         /// What the microphone does after the file ends: `silence` (default), `stop` or `lost` (unplugged).
         #[serde(default = "default_at_end")]
         at_end: AtEnd,
+        /// The device's name, as `devices.list` and `Session.device` show it (default `file:<path>`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     /// No input device at all: a dictation ends with `error_no_mic`.
     None,
@@ -239,11 +242,18 @@ impl Script {
     fn audio_only(&self) -> Result<Box<dyn AudioSource>, String> {
         Ok(match &self.audio {
             ScriptAudio::Silence => Box::new(SilenceSource::new()),
-            ScriptAudio::Wav { path, at_end } => Box::new(
-                FileSource::from_wav(path)?
-                    .at_end(*at_end)
-                    .pace(Pace::RealTime),
-            ),
+            ScriptAudio::Wav {
+                path,
+                at_end,
+                device,
+            } => {
+                let source = FileSource::from_wav(path)?;
+                let source = match device {
+                    Some(name) => source.named(name.clone()),
+                    None => source,
+                };
+                Box::new(source.at_end(*at_end).pace(Pace::RealTime))
+            }
             ScriptAudio::None => Box::new(NoDeviceSource),
             ScriptAudio::Unavailable { device } => Box::new(UnavailableSource::new(device)),
         })
@@ -381,7 +391,8 @@ mod tests {
             s.audio,
             ScriptAudio::Wav {
                 path: "/scripts/hello.wav".into(),
-                at_end: AtEnd::Lost
+                at_end: AtEnd::Lost,
+                device: None
             }
         );
         assert_eq!(s.transcripts.len(), 3);
@@ -415,7 +426,8 @@ mod tests {
             abs.audio,
             ScriptAudio::Wav {
                 path: "/a.wav".into(),
-                at_end: AtEnd::Silence
+                at_end: AtEnd::Silence,
+                device: None
             }
         );
     }
@@ -463,6 +475,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_wav_microphone_can_have_a_name() {
+        let dir = std::env::temp_dir().join(format!("earful-script-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("tone.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for _ in 0..160 {
+            w.write_sample(0i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let s = Script::parse(
+            r#"{"version": 1, "audio": {"source": "wav", "path": "tone.wav", "at_end": "lost", "device": "USB Mic"}}"#,
+            &dir,
+        )
+        .unwrap();
+        let listed = s.audio_source().unwrap().devices().unwrap();
+        assert_eq!(listed[0].name, "USB Mic");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
