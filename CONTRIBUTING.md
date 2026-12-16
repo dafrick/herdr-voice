@@ -365,7 +365,9 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
 **Earful.**
 
 1. Set the version in `modules/earful/Cargo.toml` (`[workspace.package] version`), in a pull request with the
-   change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes.
+   change log, and merge it. The change log is [`modules/earful/CHANGELOG.md`](modules/earful/CHANGELOG.md): one
+   `## <version>` section per release (what it is, what it contains, platforms, supply-chain audits and any cargo-vet
+   exemptions the release ships with); the release notes are that section. `compat-check` makes sure the protocol version fits the schema changes.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64

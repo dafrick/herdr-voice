@@ -24,7 +24,7 @@ test-mode = ["dep:hound"]
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"
-earful-proto = { version = "0.0.0", path = "../earful-proto" }
+earful-proto = { version = "0.1.0-rc.1", path = "../earful-proto" }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
 hound = { version = "=3.5.1", optional = true }
