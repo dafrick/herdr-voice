@@ -85,11 +85,39 @@ pub enum Sink {
 /// The terminal a `herdr-terminal` delivery goes to, fixed when the dictation starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Target {
-    /// The herdr terminal id (for example `t7`).
+    /// The herdr terminal id (for example `t7`, `t1b`). Never a name: herdr reuses names, ids are fixed.
+    #[schemars(
+        regex(pattern = r"^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$"),
+        length(max = 16)
+    )]
     pub terminal: String,
-    /// The machine the terminal runs on, when it is not the local one.
+    /// The machine the terminal runs on, when it is not the local one: its name in herdr-core (`box`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = r"^[a-z0-9][a-z0-9._-]*$"), length(min = 1, max = 32))]
     pub machine: Option<String>,
+}
+
+impl Target {
+    /// Whether `terminal` is a herdr terminal id (`t`, a digit 1-9, then herdr's id symbols) of at most 16
+    /// characters, and `machine`, when given, 1-32 of `a-z 0-9 . _ -` starting with a letter or digit: the
+    /// schema's patterns.
+    pub fn is_valid(&self) -> bool {
+        const ID_SYMBOLS: &str = "0123456789bcdfghjkmnpqrstvwxyz";
+        let t = self.terminal.as_bytes();
+        let terminal = t.len() >= 2
+            && t.len() <= 16
+            && t[0] == b't'
+            && (b'1'..=b'9').contains(&t[1])
+            && t[2..].iter().all(|b| ID_SYMBOLS.as_bytes().contains(b));
+        let machine = self.machine.as_deref().is_none_or(|m| {
+            let starts = m.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
+            let allowed = m.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+            });
+            starts && allowed && m.len() <= 32
+        });
+        terminal && machine
+    }
 }
 
 /// Start a dictation.
@@ -229,6 +257,8 @@ pub enum NoteCode {
     MicLost,
     /// The configured device was missing, so the default was used.
     DeviceFallback,
+    /// The text was sent to the terminal, but herdr-core did not confirm it afterwards; it was not copied.
+    Unconfirmed,
     /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
     #[serde(other)]
     #[schemars(skip)]

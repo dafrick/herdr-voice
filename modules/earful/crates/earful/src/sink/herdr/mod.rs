@@ -149,15 +149,24 @@ impl<C: Connector> HerdrSink<C> {
             })
             .map_err(|_| InsertError::Failed)?;
         }
-        let (payload, notes) = if mode.on() {
+        // Right before the write, take what else the program printed: it may have just turned bracketed paste
+        // off (a command that reads a line). What it prints after this cannot be seen in time (design 7).
+        loop {
+            match conn.next_stream_frame(Instant::now()) {
+                Ok(frame) if frame.channel != channel => {}
+                Ok(frame) if frame.kind == wire::CLOSE => return Err(InsertError::Gone),
+                Ok(frame) if frame.kind == wire::DATA => mode.feed(&frame.payload),
+                Ok(_) => {}
+                Err(RecvError::Timeout) => break,
+                Err(RecvError::Closed) => return Err(InsertError::Gone),
+            }
+        }
+        let (payload, mut notes) = if mode.on() {
             (text::bracket(text), Vec::new())
         } else {
             let (line, joined) = text::join_lines(text);
             let notes = if joined {
-                vec![Note {
-                    code: NoteCode::JoinedLines,
-                    reason: None,
-                }]
+                vec![note(NoteCode::JoinedLines)]
             } else {
                 Vec::new()
             };
@@ -169,15 +178,20 @@ impl<C: Connector> HerdrSink<C> {
             payload: payload.into_bytes(),
         })
         .map_err(|_| InsertError::Failed)?;
-        // Confirm: the core answered a call sent after the text, and the terminal still runs.
-        let after = conn
+        // Confirm: the core answered a call sent after the text, and the terminal still runs. The text is in
+        // the terminal by now, so a failure here is a note, not a fallback: copying would not take it back.
+        let confirmed = conn
             .call("terminal.get", json!({"terminal": address}), t.call)
-            .map_err(|_| InsertError::Failed)?;
-        if after["state"] != "live" {
-            return Err(InsertError::Failed);
+            .is_ok_and(|after| after["state"] == "live");
+        if !confirmed {
+            notes.push(note(NoteCode::Unconfirmed));
         }
         Ok(notes)
     }
+}
+
+fn note(code: NoteCode) -> Note {
+    Note { code, reason: None }
 }
 
 /// Why an insert did not happen.
@@ -211,15 +225,15 @@ fn gone_or_failed(e: CallError) -> InsertError {
     }
 }
 
-/// herdr-core's address for a target: `t7`, or `box/t7` on another machine.
+/// herdr-core's address for a valid target (a terminal id, and a machine name when given, never a terminal
+/// name, which herdr reuses): `t7`, or `box/t7` on another machine.
 pub fn address(target: &Target) -> Option<String> {
-    let terminal = target.terminal.trim();
-    if terminal.is_empty() {
+    if !target.is_valid() {
         return None;
     }
-    match target.machine.as_deref().map(str::trim) {
-        Some(machine) if !machine.is_empty() => Some(format!("{machine}/{terminal}")),
-        _ => Some(terminal.to_owned()),
+    match &target.machine {
+        Some(machine) => Some(format!("{machine}/{}", target.terminal)),
+        None => Some(target.terminal.clone()),
     }
 }
 
@@ -230,7 +244,7 @@ impl<C: Connector> Sink for HerdrSink<C> {
 
     fn check(&self, target: Option<&Target>) -> Result<(), CheckError> {
         let address =
-            address(target.ok_or(CheckError::MissingTarget)?).ok_or(CheckError::MissingTarget)?;
+            address(target.ok_or(CheckError::MissingTarget)?).ok_or(CheckError::InvalidTarget)?;
         let mut conn = self.open().map_err(|e| match e {
             ConnectError::NoHc(_) => CheckError::SinkUnavailable,
             ConnectError::NoCore(_) => CheckError::TargetNotFound,

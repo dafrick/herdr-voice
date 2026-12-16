@@ -69,7 +69,7 @@ impl SystemClipboard {
         }
         let result = slot
             .as_mut()
-            .map(|c| c.set_text(text.to_owned()).map_err(|e| e.to_string()));
+            .map(|c| set_private(c, text).map_err(|e| e.to_string()));
         match result {
             Some(Ok(())) => Ok(()),
             Some(Err(e)) => {
@@ -79,6 +79,20 @@ impl SystemClipboard {
             None => Err("no clipboard".into()),
         }
     }
+}
+
+/// Set `text`, marked for clipboard managers to leave out of their history (`x-kde-passwordManagerHint`, the
+/// common Linux convention), as dictated text may hold anything (ADR 0013).
+#[cfg(target_os = "linux")]
+fn set_private(clipboard: &mut arboard::Clipboard, text: &str) -> Result<(), arboard::Error> {
+    use arboard::SetExtLinux;
+    clipboard.set().exclude_from_history().text(text.to_owned())
+}
+
+/// Set `text`; only Linux has a history hint arboard can set.
+#[cfg(not(target_os = "linux"))]
+fn set_private(clipboard: &mut arboard::Clipboard, text: &str) -> Result<(), arboard::Error> {
+    clipboard.set_text(text.to_owned())
 }
 
 impl Clipboard for SystemClipboard {

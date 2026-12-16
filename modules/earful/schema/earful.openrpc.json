@@ -868,6 +868,11 @@
             "const": "device_fallback",
             "description": "The configured device was missing, so the default was used.",
             "type": "string"
+          },
+          {
+            "const": "unconfirmed",
+            "description": "The text was sent to the terminal, but herdr-core did not confirm it afterwards; it was not copied.",
+            "type": "string"
           }
         ],
         "title": "NoteCode"
@@ -1221,11 +1226,16 @@
         "description": "The terminal a `herdr-terminal` delivery goes to, fixed when the dictation starts.",
         "properties": {
           "machine": {
-            "description": "The machine the terminal runs on, when it is not the local one.",
+            "description": "The machine the terminal runs on, when it is not the local one: its name in herdr-core (`box`).",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
             "type": "string"
           },
           "terminal": {
-            "description": "The herdr terminal id (for example `t7`).",
+            "description": "The herdr terminal id (for example `t7`, `t1b`). Never a name: herdr reuses names, ids are fixed.",
+            "maxLength": 16,
+            "pattern": "^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$",
             "type": "string"
           }
         },

@@ -27,6 +27,8 @@ pub use clipboard::{Clipboard, ClipboardError, ClipboardSink, SystemClipboard};
 pub enum CheckError {
     /// The sink needs a target and none was given (invalid params).
     MissingTarget,
+    /// The target is not a terminal id and machine name (`Target::is_valid`; invalid params).
+    InvalidTarget,
     /// The target does not exist, or cannot be reached (`target_not_found`).
     TargetNotFound,
     /// This build or machine cannot deliver to the sink (`sink_unavailable`): built without it, or its tools are
@@ -35,10 +37,10 @@ pub enum CheckError {
 }
 
 impl CheckError {
-    /// The protocol error for this failure; `None` for [`CheckError::MissingTarget`], which is invalid params.
+    /// The protocol error for this failure; `None` for a missing or invalid target, which is invalid params.
     pub fn code(&self) -> Option<ErrorCode> {
         match self {
-            CheckError::MissingTarget => None,
+            CheckError::MissingTarget | CheckError::InvalidTarget => None,
             CheckError::TargetNotFound => Some(ErrorCode::TargetNotFound),
             CheckError::SinkUnavailable => Some(ErrorCode::SinkUnavailable),
         }

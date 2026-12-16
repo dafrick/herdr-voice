@@ -226,3 +226,39 @@ fn errors() {
     assert!(!ErrorCode::ALL.contains(&ErrorCode::Unknown));
     assert_eq!(ErrorCode::Unknown.number(), None);
 }
+
+#[test]
+fn targets_are_terminal_ids_and_machine_names() {
+    let t = |terminal: &str, machine: Option<&str>| Target {
+        terminal: terminal.into(),
+        machine: machine.map(Into::into),
+    };
+    for good in [
+        t("t1", None),
+        t("t7", Some("box")),
+        t("t1b", None),
+        t("t9zz", Some("can-desktop")),
+        t("t10", Some("w_2.b")),
+    ] {
+        assert!(good.is_valid(), "{good:?}");
+    }
+    let long_machine = "a".repeat(33);
+    for bad in [
+        t("", None),
+        t("t", None),
+        t("t0", None),
+        t("t1a", None),
+        t("T7", None),
+        t("reviewer", None),
+        t("box/t7", None),
+        t("t7 ", None),
+        t(&format!("t1{}", "0".repeat(15)), None),
+        t("t7", Some("")),
+        t("t7", Some("Box")),
+        t("t7", Some("-x")),
+        t("t7", Some("a/b")),
+        t("t7", Some(&long_machine)),
+    ] {
+        assert!(!bad.is_valid(), "{bad:?}");
+    }
+}

@@ -70,6 +70,37 @@ fn interactive_bash() -> Option<PathBuf> {
     found
 }
 
+/// Where cores' folders go: the temp folder, or `/tmp` when the temp folder is so long that herdr-core's
+/// holder socket (`run/herdr-core/snk.holder.<8 hex>.sock` under a core's folder) would pass the 107-byte limit
+/// of a Unix socket path.
+fn scratch_base() -> PathBuf {
+    let temp = std::env::temp_dir();
+    let longest = temp.join("snk-hc-4294967295-4294967295/run/herdr-core/snk.holder.00000000.sock");
+    if longest.as_os_str().len() <= 100 {
+        return temp;
+    }
+    let tmp = PathBuf::from("/tmp");
+    assert!(
+        tmp.is_dir(),
+        "the temp folder {} is too long for socket paths and there is no /tmp",
+        temp.display()
+    );
+    tmp
+}
+
+/// Whether any process of ours has `needle` in its environment (a core started for that folder would).
+fn process_with_env(needle: &str) -> bool {
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    procs.flatten().any(|p| {
+        let me = std::process::id().to_string();
+        p.file_name() != me.as_str()
+            && std::fs::read(p.path().join("environ"))
+                .is_ok_and(|env| env.windows(needle.len()).any(|w| w == needle.as_bytes()))
+    })
+}
+
 fn find_hc() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -86,6 +117,13 @@ struct Core {
 impl Core {
     /// A new core, or `None` (skip) without `hc` outside CI.
     fn start() -> Option<Core> {
+        let core = Core::stopped()?;
+        core.json(&["server", "start"]);
+        Some(core)
+    }
+
+    /// The folders and scripts of a core that is not started.
+    fn stopped() -> Option<Core> {
         let Some(hc) = find_hc() else {
             assert!(
                 std::env::var_os("CI").is_none(),
@@ -100,16 +138,19 @@ impl Core {
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         );
-        let root = std::env::temp_dir().join(name);
+        let root = scratch_base().join(name);
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["run", "state", "config", "home"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         std::fs::write(root.join("agent.sh"), AGENT).unwrap();
         std::fs::write(root.join("shell.sh"), SHELL).unwrap();
-        let core = Core { root, hc };
-        core.json(&["server", "start"]);
-        Some(core)
+        Some(Core { root, hc })
+    }
+
+    /// The socket this core listens on.
+    fn socket(&self) -> PathBuf {
+        self.root.join("run/herdr-core/snk.sock")
     }
 
     /// The environment every `hc` of this core gets, and nothing else.
@@ -486,4 +527,87 @@ fn a_terminal_on_a_joined_machine_gets_the_paste() {
     let want = "\x1b[200~over\nthere\x1b[201~";
     assert_eq!(String::from_utf8_lossy(&recorded(&out, want.len())), want);
     assert!(!local.file("remote.bin.winch").exists());
+}
+
+#[test]
+fn without_a_running_core_none_is_started() {
+    let Some(core) = Core::stopped() else { return };
+    let (sink, clipboard) = sink(&core);
+    let t = target("t1");
+    assert_eq!(sink.check(Some(&t)), Err(CheckError::TargetNotFound));
+    let d = sink.deliver("hello", &DeliverOptions { target: Some(&t) });
+    assert_eq!(
+        d,
+        Delivery {
+            code: OutcomeCode::FallbackCopied,
+            reason: Some(Reason::TargetGone),
+            notes: vec![]
+        }
+    );
+    assert_eq!(*clipboard.copied.lock().unwrap(), vec!["hello"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!core.socket().exists(), "a core was started");
+    assert!(
+        !process_with_env(path(&core.root)),
+        "a process was started for this core"
+    );
+    // The check itself works: a core that is started is seen.
+    core.json(&["server", "start"]);
+    assert!(core.socket().exists() && process_with_env(path(&core.root)));
+}
+
+#[test]
+fn exactly_64_kib_is_one_paste_and_more_falls_back() {
+    let Some(core) = Core::start() else { return };
+    let (sink, clipboard) = sink(&core);
+    let (agent, out) = core.agent(None, "big.bin", true);
+    let limit = "a".repeat(64 * 1024);
+    assert_eq!(deliver(&sink, &agent, &limit), inserted(vec![]));
+    let want = format!("\x1b[200~{limit}\x1b[201~");
+    let got = recorded(&out, want.len());
+    assert!(
+        got == want.as_bytes(),
+        "got {} bytes, want {}",
+        got.len(),
+        want.len()
+    );
+
+    let over = "a".repeat(64 * 1024 + 1);
+    let d = deliver(&sink, &agent, &over);
+    assert_eq!(
+        d,
+        Delivery {
+            code: OutcomeCode::FallbackCopied,
+            reason: Some(Reason::TooLarge),
+            notes: vec![]
+        }
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        std::fs::read(&out).unwrap().len(),
+        want.len(),
+        "nothing more was typed"
+    );
+    assert_eq!(*clipboard.copied.lock().unwrap(), vec![over]);
+}
+
+#[test]
+fn names_are_refused_even_when_a_terminal_has_one() {
+    let Some(core) = Core::start() else { return };
+    let (sink, _) = sink(&core);
+    let named = core.json(&[
+        "run",
+        "--bg",
+        "--no-notify",
+        "--name",
+        "reviewer",
+        "sh",
+        "-c",
+        "sleep 30",
+    ]);
+    assert!(named["address"].is_string());
+    assert_eq!(
+        sink.check(Some(&target("reviewer"))),
+        Err(CheckError::InvalidTarget)
+    );
 }

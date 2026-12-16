@@ -111,7 +111,7 @@ empty list. A client that loses its connection during a session treats that sess
 
 Outcome codes: `inserted`, `sent` (change 6), `returned`, `copied`, `fallback_copied`, `kept`, `kept_paused_timeout`
 (change 2), `no_speech`, `cancelled`, `error_no_mic`, `error_mic`, `error_model`, `error_internal`. Notes (added
-freely): `joined_lines`, `mic_lost`, `device_fallback`, `cleanup_skipped` (change 3). Errors and notes MAY carry a
+freely): `joined_lines`, `unconfirmed`, `mic_lost`, `device_fallback`, `cleanup_skipped` (change 3). Errors and notes MAY carry a
 `reason` with more detail (`busy` with `queue_full`, `cleanup_skipped` with `timeout`). `fallback_copied` and `kept`
 always carry one: `target_gone`, `insert_failed`, `too_large` or `clipboard_unavailable`.
 

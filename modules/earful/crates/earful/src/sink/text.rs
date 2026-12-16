@@ -10,8 +10,9 @@ pub const PASTE_START: &str = "\x1b[200~";
 pub const PASTE_END: &str = "\x1b[201~";
 
 /// `text` without control characters other than newline and tab, so it can carry no escape sequence and cannot
-/// end a bracketed paste early. A carriage return (alone or before a newline) becomes a newline; every other
-/// control character (C0, DEL and C1) is dropped.
+/// end a bracketed paste early. A carriage return (alone or before a newline) and U+2028 and U+2029 become a
+/// newline; every other control character (C0, DEL and C1) and the bidirectional controls (U+202A-U+202E,
+/// U+2066-U+2069) are dropped.
 pub fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -23,6 +24,10 @@ pub fn sanitize(text: &str) -> String {
                 }
             }
             '\n' | '\t' => out.push(c),
+            // Unicode's line and paragraph separators are line breaks too.
+            '\u{2028}' | '\u{2029}' => out.push('\n'),
+            // Bidirectional embeddings, overrides and isolates can make text read differently from what it is.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -77,6 +82,23 @@ mod tests {
     fn sanitize_turns_carriage_returns_into_newlines() {
         assert_eq!(sanitize("a\r\nb\rc\r"), "a\nb\nc\n");
         assert!(!sanitize("\r\r\n\r").contains('\r'));
+    }
+
+    #[test]
+    fn sanitize_treats_unicode_separators_as_line_breaks() {
+        assert_eq!(sanitize("a\u{2028}b\u{2029}c"), "a\nb\nc");
+        assert_eq!(join_lines(&sanitize("a\u{2028}b")), ("a b".into(), true));
+    }
+
+    #[test]
+    fn sanitize_drops_bidirectional_controls() {
+        let trojan = "x\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}y";
+        assert_eq!(sanitize(trojan), "xy");
+        assert_eq!(
+            sanitize("\u{200f}\u{2070}"),
+            "\u{200f}\u{2070}",
+            "neighbours stay"
+        );
     }
 
     #[test]

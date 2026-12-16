@@ -16,6 +16,12 @@ use crate::sink::FakeClipboard;
 struct Fake {
     /// No `hc` to start.
     no_hc: bool,
+    /// No core runs.
+    no_core: bool,
+    /// Output the program prints just after the paint was credited, before the text goes out.
+    late_output: Option<&'static [u8]>,
+    /// The confirming `terminal.get` gets no answer.
+    unconfirmed: bool,
     /// The terminal: `None` when it does not exist.
     terminal: Option<FakeTerminal>,
     /// An error kind `terminal.attach` answers with.
@@ -109,7 +115,9 @@ impl Fake {
                 let method = request["method"].as_str().unwrap().to_owned();
                 self.calls.push((method.clone(), request["params"].clone()));
                 let id = request["id"].clone();
+                let typed = !self.typed().is_empty();
                 match method.as_str() {
+                    "terminal.get" if typed && self.unconfirmed => {}
                     "terminal.get" => {
                         let record = self.record();
                         self.reply(&id, record);
@@ -172,7 +180,15 @@ impl Fake {
                     payload: vec![],
                 });
             }
-            Outgoing::Credit { .. } => {}
+            Outgoing::Credit { channel, .. } => {
+                if let Some(late) = self.late_output.take() {
+                    self.inbox.push_back(Incoming {
+                        channel: *channel,
+                        kind: wire::DATA,
+                        payload: late.to_vec(),
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -218,6 +234,9 @@ impl Transport for FakeTransport {
 
 impl Connector for FakeConnector {
     fn connect(&self) -> Result<Box<dyn Transport>, ConnectError> {
+        if self.0.lock().unwrap().no_core {
+            return Err(ConnectError::NoCore("no core".into()));
+        }
         if self.0.lock().unwrap().no_hc {
             return Err(ConnectError::NoHc(io::Error::from(io::ErrorKind::NotFound)));
         }
@@ -446,10 +465,80 @@ fn address_forms() {
         machine: machine.map(Into::into),
     };
     assert_eq!(address(&t("t7", None)), Some("t7".into()));
-    assert_eq!(address(&t("t7", Some("box"))), Some("box/t7".into()));
-    assert_eq!(address(&t("box/t7", None)), Some("box/t7".into()));
-    assert_eq!(address(&t("t7", Some(""))), Some("t7".into()));
-    assert_eq!(address(&t(" ", None)), None);
+    assert_eq!(address(&t("t1b", Some("box"))), Some("box/t1b".into()));
+    for bad in [
+        t("box/t7", None),
+        t("reviewer", None),
+        t(" ", None),
+        t("t7", Some("")),
+        t("t7", Some("a/b")),
+    ] {
+        assert_eq!(address(&bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn names_and_smuggled_machines_are_refused() {
+    for bad in ["reviewer", "box/t7", "t7/../t8", "t7 "] {
+        let s = setup(Fake::bracketed());
+        let target = Target {
+            terminal: bad.into(),
+            machine: None,
+        };
+        assert_eq!(
+            s.sink.check(Some(&target)),
+            Err(CheckError::InvalidTarget),
+            "{bad}"
+        );
+        let d = s.sink.deliver(
+            "x",
+            &DeliverOptions {
+                target: Some(&target),
+            },
+        );
+        assert_eq!(d, fallback_copied(Reason::TargetGone), "{bad}");
+        assert!(
+            s.methods().is_empty(),
+            "herdr-core was not asked about {bad}"
+        );
+    }
+}
+
+#[test]
+fn without_a_running_core_nothing_is_started_and_the_text_is_copied() {
+    let s = setup(Fake {
+        no_core: true,
+        ..Fake::bracketed()
+    });
+    assert_eq!(s.sink.check(Some(&t7())), Err(CheckError::TargetNotFound));
+    assert_eq!(s.deliver("x"), fallback_copied(Reason::TargetGone));
+}
+
+#[test]
+fn the_mode_is_read_again_right_before_the_write() {
+    let s = setup(Fake {
+        late_output: Some(b"\x1b[?2004l"),
+        ..Fake::bracketed()
+    });
+    assert_eq!(s.deliver("a\nb"), inserted(vec![joined()]));
+    assert_eq!(
+        s.typed(),
+        "a b",
+        "typed as one line: the program turned bracketed paste off"
+    );
+}
+
+#[test]
+fn an_unconfirmed_paste_is_inserted_with_a_note() {
+    let s = setup(Fake {
+        unconfirmed: true,
+        ..Fake::bracketed()
+    });
+    assert_eq!(s.deliver("x"), inserted(vec![note(NoteCode::Unconfirmed)]));
+    assert!(
+        s.clipboard.copied().is_empty(),
+        "not copied: the text is in the terminal"
+    );
 }
 
 #[test]
@@ -552,12 +641,12 @@ fn a_failed_write_is_an_insert_failure() {
 }
 
 #[test]
-fn a_program_gone_before_the_confirmation_is_an_insert_failure() {
+fn a_program_gone_before_the_confirmation_is_unconfirmed() {
     let s = setup(Fake {
         exits_after_data: true,
         ..Fake::bracketed()
     });
-    assert_eq!(s.deliver("x"), fallback_copied(Reason::InsertFailed));
+    assert_eq!(s.deliver("x"), inserted(vec![note(NoteCode::Unconfirmed)]));
 }
 
 #[test]
@@ -621,7 +710,7 @@ fn check_needs_a_target_and_hc() {
         terminal: String::new(),
         machine: None,
     };
-    assert_eq!(s.sink.check(Some(&blank)), Err(CheckError::MissingTarget));
+    assert_eq!(s.sink.check(Some(&blank)), Err(CheckError::InvalidTarget));
     let s = setup(Fake {
         no_hc: true,
         ..Fake::bracketed()
