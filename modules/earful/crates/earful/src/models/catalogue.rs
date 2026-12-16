@@ -6,11 +6,19 @@
 //! that Hugging Face's API reports for that commit
 //! (`https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/<commit>`); the `tiny`, `tiny.en`, `base` and
 //! `base.en` files were also downloaded and hashed (2026-12-16) and matched.
+//!
+//! The catalogue also names the voice activity model the transcriber needs with every Whisper model (design 18):
+//! Silero VAD v6.2.0 in whisper.cpp's GGML format, from `ggml-org/whisper-vad` pinned to [`VAD_REVISION`], MIT
+//! licence (snakers4/silero-vad), size and SHA-256 from the same API and checked by download. It is not listed by
+//! `models.list`; it is installed with the first Whisper model and never removed.
 
 use std::sync::Arc;
 
 /// The `ggerganov/whisper.cpp` commit the URLs are pinned to.
 pub const HF_REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+
+/// The `ggml-org/whisper-vad` commit the voice activity model is pinned to.
+pub const VAD_REVISION: &str = "9ffd54a1e1ee413ddf265af9913beaf518d1639b";
 
 /// One model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +41,8 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalogue {
     entries: Arc<[Entry]>,
+    /// The voice activity model installed with every Whisper model, if this catalogue has one.
+    vad: Option<Arc<Entry>>,
 }
 
 /// `(id, size in bytes, SHA-256)` of each built-in model.
@@ -82,6 +92,16 @@ const BUILTIN: &[(&str, u64, &str)] = &[
 impl Catalogue {
     /// The built-in catalogue.
     pub fn builtin() -> Catalogue {
+        let vad = Entry {
+            id: "silero-v6.2.0".into(),
+            file: "ggml-silero-v6.2.0.bin".into(),
+            url: format!(
+                "https://huggingface.co/ggml-org/whisper-vad/resolve/{VAD_REVISION}/ggml-silero-v6.2.0.bin"
+            ),
+            sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987".into(),
+            size_bytes: 885_098,
+            english_only: false,
+        };
         Catalogue::new(
             BUILTIN
                 .iter()
@@ -100,12 +120,25 @@ impl Catalogue {
                 })
                 .collect(),
         )
+        .with_vad(vad)
+    }
+
+    /// The same catalogue with `vad` as its voice activity model.
+    pub fn with_vad(mut self, vad: Entry) -> Catalogue {
+        self.vad = Some(Arc::new(vad));
+        self
+    }
+
+    /// The voice activity model, if any.
+    pub fn vad(&self) -> Option<&Entry> {
+        self.vad.as_deref()
     }
 
     /// A catalogue of `entries` (tests use their own, served from a local fixture server).
     pub fn new(entries: Vec<Entry>) -> Catalogue {
         Catalogue {
             entries: entries.into(),
+            vad: None,
         }
     }
 
@@ -153,5 +186,15 @@ mod tests {
             assert!(!entry.file.contains('/'));
         }
         assert_eq!(catalogue.entries().len(), 8);
+        let vad = catalogue.vad().unwrap();
+        assert!(
+            vad.url
+                .starts_with("https://huggingface.co/ggml-org/whisper-vad/resolve/")
+        );
+        assert!(vad.url.ends_with(&vad.file));
+        assert!(
+            catalogue.get(&vad.id).is_none(),
+            "the VAD model is not a Whisper model"
+        );
     }
 }

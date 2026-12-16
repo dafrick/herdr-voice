@@ -57,6 +57,8 @@ pub struct Client {
     next_id: u64,
     /// Notifications (`event.*`) that arrived while waiting for a reply, oldest first.
     events: VecDeque<(String, Value)>,
+    /// The service closed the connection.
+    closed: bool,
     /// What `hello` returned.
     pub hello: HelloResult,
     /// The connection file it came from.
@@ -100,6 +102,7 @@ impl Client {
             ws,
             next_id: 1,
             events: VecDeque::new(),
+            closed: false,
             hello: HelloResult {
                 service_version: String::new(),
                 protocol: String::new(),
@@ -178,7 +181,10 @@ impl Client {
                 .ok()?;
             let text = match message {
                 Some(Ok(Message::Text(text))) => text,
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => {
+                    self.closed = true;
+                    return None;
+                }
                 Some(Ok(_)) => continue,
             };
             let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -189,6 +195,11 @@ impl Client {
                 return Some((method.to_string(), params));
             }
         }
+    }
+
+    /// Whether [`Client::next_event`] saw the connection close.
+    pub fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// Waits until the service closes the connection, up to `limit`; true if it did.

@@ -745,9 +745,42 @@
             "const": "failed",
             "description": "The download or check failed; the file was deleted.",
             "type": "string"
+          },
+          {
+            "const": "cancelled",
+            "description": "`models.cancel` stopped the download; the file was deleted.",
+            "type": "string"
           }
         ],
         "title": "ModelProgressState"
+      },
+      "ModelsCancelParams": {
+        "description": "Cancel a model download.",
+        "properties": {
+          "id": {
+            "description": "The model id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ModelsCancelParams",
+        "type": "object"
+      },
+      "ModelsCancelResult": {
+        "description": "Whether a download was cancelled.",
+        "properties": {
+          "cancelled": {
+            "description": "True when a download of the model was running and is now cancelled (`event.models` then sends state\n`cancelled`); false when none was running, or it had already finished verifying and is being installed.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "ModelsCancelResult",
+        "type": "object"
       },
       "ModelsInstallParams": {
         "description": "Download, verify and select a model. Returns at once; progress comes as `event.models`.",
@@ -771,7 +804,7 @@
         "type": "array"
       },
       "ModelsRemoveParams": {
-        "description": "Delete an installed model.",
+        "description": "Delete an installed model. Refused with `busy` while it downloads (cancel it first with `models.cancel`), or\nwhile it is selected and a dictation is active.",
         "properties": {
           "id": {
             "description": "The model id.",
@@ -1718,9 +1751,38 @@
           "$ref": "#/components/schemas/Empty"
         }
       },
-      "summary": "Delete an installed model.",
+      "summary": "Delete an installed model; refused while it downloads or is in use by a dictation.",
       "x-params": {
         "$ref": "#/components/schemas/ModelsRemoveParams"
+      }
+    },
+    {
+      "errors": [
+        {
+          "$ref": "#/components/errors/model_not_found"
+        }
+      ],
+      "name": "models.cancel",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The model id.",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "ModelsCancelResult",
+        "schema": {
+          "$ref": "#/components/schemas/ModelsCancelResult"
+        }
+      },
+      "summary": "Cancel a model download.",
+      "x-params": {
+        "$ref": "#/components/schemas/ModelsCancelParams"
       }
     }
   ],

@@ -1,12 +1,14 @@
 //! Whisper models (design 6, speech-transcription spec): the compiled-in [`catalogue`], the models folder
-//! (`$XDG_DATA_HOME/earful/models/`, files 0644), `models.list`, `models.install` and `models.remove`, and the
-//! `model` need in `State.needs`.
+//! (`$XDG_DATA_HOME/earful/models/`, files 0644), `models.list`, `models.install`, `models.cancel` and
+//! `models.remove`, and the `model` need in `State.needs`.
 //!
-//! An install runs on its own thread: it downloads to `<file>.partial` ([`download`]), checks the SHA-256,
-//! renames the file into place and then selects the model in the config (once no dictation is active). Progress
-//! goes out as `event.models` through the hub, at most every 250 ms; failures end with state `failed` and a
-//! `detail`, and the partial file is deleted. A file under its final name has passed the check, so listing only
-//! compares its size. `models.remove` of a model that is downloading cancels the download.
+//! An install runs on its own thread. It first makes sure the voice activity model is there, then downloads the
+//! Whisper model to `<file>.partial` and checks its SHA-256 ([`download`]). Then it commits, once no dictation is
+//! active: under the lock of the downloads in progress and the hub's state lock, it renames the file into place
+//! and selects the model. Until that commit `models.cancel` stops it (state `cancelled`, partial file deleted);
+//! after it, nothing can, and it ends `installed`. Progress goes out as `event.models` at most every 250 ms;
+//! failures end with `failed` and a `detail`. A file under its final name has passed the check, so listing only
+//! compares its size.
 
 pub mod catalogue;
 pub mod download;
@@ -17,13 +19,15 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use earful_proto::types::{ConfigPatch, ModelEntry, ModelProgress, ModelProgressState, Need};
+use earful_proto::types::{
+    ConfigPatch, ModelEntry, ModelProgress, ModelProgressState, Need, Session,
+};
 use tokio::sync::watch;
 
-use crate::config::Store;
+use crate::config::{ConfigError, Store};
 use crate::events::Hub;
 use catalogue::{Catalogue, Entry};
 use download::{DownloadError, Fetch};
@@ -33,8 +37,10 @@ use download::{DownloadError, Fetch};
 pub enum ModelError {
     /// The catalogue has no model with this id.
     NotFound(String),
-    /// The model is selected and a dictation is active.
-    Busy,
+    /// The model is selected and this dictation is active.
+    Busy(Box<Session>),
+    /// The model is downloading; cancel it first.
+    Downloading(String),
     /// The models folder cannot be used.
     Io(io::Error),
 }
@@ -43,10 +49,21 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::NotFound(id) => write!(f, "no model has the id `{id}`"),
-            ModelError::Busy => write!(f, "the selected model is in use by a dictation"),
+            ModelError::Busy(_) => write!(f, "the selected model is in use by a dictation"),
+            ModelError::Downloading(id) => {
+                write!(f, "{id} is downloading; cancel it first with models.cancel")
+            }
             ModelError::Io(err) => write!(f, "{err}"),
         }
     }
+}
+
+/// A download in progress.
+#[derive(Debug)]
+struct Running {
+    cancel: Arc<AtomicBool>,
+    /// Past the commit: the file is in place and the model selected; it can no longer be cancelled.
+    committed: bool,
 }
 
 /// The model manager. Cheap to clone.
@@ -61,10 +78,17 @@ struct Inner {
     fetch: Fetch,
     hub: Hub,
     config: Store,
-    /// Downloads in progress, by model id, with their cancel flags.
-    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// How many downloads run; the server does not idle out while any do.
+    /// Installs in progress, by model id. Taken before the hub's state lock, never after it.
+    running: Mutex<HashMap<String, Running>>,
+    /// How many installs run; the server does not idle out while any do.
     active: watch::Sender<usize>,
+}
+
+/// How an install ended.
+enum End {
+    Installed,
+    Cancelled(u64),
+    Failed(String, u64),
 }
 
 impl Models {
@@ -93,6 +117,13 @@ impl Models {
             .ok_or_else(|| ModelError::NotFound(id.into()))
     }
 
+    fn running(&self) -> Result<MutexGuard<'_, HashMap<String, Running>>, ModelError> {
+        self.inner
+            .running
+            .lock()
+            .map_err(|_| ModelError::Io(io::Error::other("the models lock is poisoned")))
+    }
+
     fn final_path(&self, entry: &Entry) -> PathBuf {
         self.inner.dir.join(&entry.file)
     }
@@ -118,6 +149,19 @@ impl Models {
         self.path(&self.inner.config.get().model)
     }
 
+    /// The installed voice activity model, if the catalogue has one and it is installed.
+    pub fn vad_path(&self) -> Option<PathBuf> {
+        let vad = self.catalogue().vad()?;
+        self.is_installed(vad).then(|| self.final_path(vad))
+    }
+
+    /// Whether everything a dictation needs is installed: the selected model and, when the catalogue has one, the
+    /// voice activity model.
+    fn ready(&self) -> bool {
+        self.selected_path().is_some()
+            && (self.catalogue().vad().is_none() || self.vad_path().is_some())
+    }
+
     /// The catalogue with what is installed and selected.
     pub fn list(&self) -> Vec<ModelEntry> {
         let selected = self.inner.config.get().model;
@@ -134,9 +178,10 @@ impl Models {
             .collect()
     }
 
-    /// Sets `State.needs` from whether the selected model is installed; subscribers hear only of a change.
+    /// Sets `State.needs` from whether the selected model (and the voice activity model) is installed;
+    /// subscribers hear only of a change.
     pub fn refresh_needs(&self) {
-        let missing = self.selected_path().is_none();
+        let missing = !self.ready();
         self.inner.hub.update_state(|state| {
             let has = state.needs.contains(&Need::Model);
             if missing && !has {
@@ -147,16 +192,16 @@ impl Models {
         });
     }
 
-    /// Watches how many downloads run.
+    /// Watches how many installs run.
     pub fn watch_active(&self) -> watch::Receiver<usize> {
         self.inner.active.subscribe()
     }
 
-    /// Cancels every download, as the service stops.
+    /// Cancels every install that has not committed, as the service stops.
     pub fn cancel_all(&self) {
         if let Ok(running) = self.inner.running.lock() {
-            for flag in running.values() {
-                flag.store(true, Ordering::Relaxed);
+            for job in running.values().filter(|j| !j.committed) {
+                job.cancel.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -183,24 +228,44 @@ impl Models {
         let entry = self.entry(id)?;
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut running = self
-                .inner
-                .running
-                .lock()
-                .map_err(|_| ModelError::Io(io::Error::other("the models lock is poisoned")))?;
+            let mut running = self.running()?;
             if running.contains_key(id) {
                 return Ok(());
             }
-            running.insert(id.into(), cancel.clone());
+            running.insert(
+                id.into(),
+                Running {
+                    cancel: cancel.clone(),
+                    committed: false,
+                },
+            );
             self.inner.active.send_modify(|n| *n += 1);
         }
         let models = self.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("earful-install-{id}"))
             .spawn(move || {
-                models.run_install(&entry, &cancel);
+                let end = models.run_install(&entry, &cancel);
                 if let Ok(mut running) = models.inner.running.lock() {
                     running.remove(&entry.id);
+                }
+                models.refresh_needs();
+                match end {
+                    End::Installed => models.publish(
+                        &entry,
+                        ModelProgressState::Installed,
+                        entry.size_bytes,
+                        None,
+                    ),
+                    End::Cancelled(received) => models.publish(
+                        &entry,
+                        ModelProgressState::Cancelled,
+                        received,
+                        Some(DownloadError::Cancelled.to_string()),
+                    ),
+                    End::Failed(detail, received) => {
+                        models.publish(&entry, ModelProgressState::Failed, received, Some(detail))
+                    }
                 }
                 models.inner.active.send_modify(|n| *n -= 1);
             });
@@ -214,88 +279,152 @@ impl Models {
         Ok(())
     }
 
-    fn run_install(&self, entry: &Entry, cancel: &AtomicBool) {
-        let fail = |detail: String, received: u64| {
-            self.publish(entry, ModelProgressState::Failed, received, Some(detail));
-        };
-        if !self.is_installed(entry)
-            && let Err(err) = self.fetch(entry, cancel)
-        {
-            let partial = self.partial_path(entry);
-            let received = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
-            let _ = fs::remove_file(&partial);
-            fail(err.to_string(), received);
-            return;
-        }
-        // Select it once no dictation is active, so a running dictation keeps the settings it started with.
-        while !self.inner.hub.state().sessions.is_empty() {
-            if cancel.load(Ordering::Relaxed) {
-                fail(DownloadError::Cancelled.to_string(), entry.size_bytes);
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let selected = self.inner.config.set(ConfigPatch {
-            model: Some(entry.id.clone()),
-            ..ConfigPatch::default()
-        });
-        self.refresh_needs();
-        match selected {
-            Ok(_) => self.publish(entry, ModelProgressState::Installed, entry.size_bytes, None),
-            Err(err) => fail(
-                format!("installed, but it could not be selected: {err}"),
-                entry.size_bytes,
-            ),
-        }
+    /// Deletes a partial file and says how much it held.
+    fn discard(&self, entry: &Entry) -> u64 {
+        let partial = self.partial_path(entry);
+        let received = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        let _ = fs::remove_file(&partial);
+        received
     }
 
-    /// Downloads, verifies and renames into place.
-    fn fetch(&self, entry: &Entry, cancel: &AtomicBool) -> Result<(), DownloadError> {
-        fs::create_dir_all(&self.inner.dir)?;
-        let partial = self.partial_path(entry);
-        self.publish(entry, ModelProgressState::Downloading, 0, None);
-        // The report with every byte in is when the checksum is computed.
-        download::download(
-            entry,
-            &partial,
-            &self.inner.fetch,
-            cancel,
-            &mut |received| {
+    fn run_install(&self, entry: &Entry, cancel: &AtomicBool) -> End {
+        let ended = |err: DownloadError, received: u64| match err {
+            DownloadError::Cancelled => End::Cancelled(received),
+            err => End::Failed(err.to_string(), received),
+        };
+        if let Some(vad) = self.catalogue().vad().cloned()
+            && !self.is_installed(&vad)
+        {
+            let fetched = self.fetch(&vad, cancel, &mut |_| {}).and_then(|()| {
+                place(&self.partial_path(&vad), &self.final_path(&vad)).map_err(DownloadError::Io)
+            });
+            if let Err(err) = fetched {
+                self.discard(&vad);
+                return match err {
+                    DownloadError::Cancelled => End::Cancelled(0),
+                    err => End::Failed(format!("the voice activity model: {err}"), 0),
+                };
+            }
+        }
+        let installed = self.is_installed(entry);
+        if !installed {
+            self.publish(entry, ModelProgressState::Downloading, 0, None);
+            let mut progress = |received: u64| {
                 let state = if received < entry.size_bytes {
                     ModelProgressState::Downloading
                 } else {
                     ModelProgressState::Verifying
                 };
                 self.publish(entry, state, received, None);
-            },
-        )?;
-        if cancel.load(Ordering::Relaxed) {
-            return Err(DownloadError::Cancelled);
-        }
-        place(&partial, &self.final_path(entry))?;
-        Ok(())
-    }
-
-    /// Deletes model `id`, or cancels its download. Removing a model that is not installed does nothing.
-    /// Refused with `Busy` for the selected model while a dictation is active.
-    pub fn remove(&self, id: &str) -> Result<(), ModelError> {
-        let entry = self.entry(id)?;
-        if let Ok(running) = self.inner.running.lock()
-            && let Some(flag) = running.get(id)
-        {
-            flag.store(true, Ordering::Relaxed);
-            return Ok(());
-        }
-        if self.inner.config.get().model == id && !self.inner.hub.state().sessions.is_empty() {
-            return Err(ModelError::Busy);
-        }
-        for path in [self.final_path(&entry), self.partial_path(&entry)] {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(ModelError::Io(err)),
+            };
+            if let Err(err) = self.fetch(entry, cancel, &mut progress) {
+                return ended(err, self.discard(entry));
             }
         }
+        // Commit once no dictation is active, so a running dictation keeps the settings it started with.
+        loop {
+            match self.commit(entry, cancel, installed) {
+                Ok(Some(Ok(()))) => return End::Installed,
+                Ok(Some(Err(err))) => {
+                    return End::Failed(
+                        format!("it could not be installed or selected: {err}"),
+                        entry.size_bytes,
+                    );
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(()) => return End::Cancelled(self.discard(entry)),
+            }
+        }
+    }
+
+    /// One try at the commit. `Err` when cancelled, `Ok(None)` while a dictation is active.
+    fn commit(
+        &self,
+        entry: &Entry,
+        cancel: &AtomicBool,
+        installed: bool,
+    ) -> Result<Option<Result<(), ConfigError>>, ()> {
+        let Ok(mut running) = self.inner.running.lock() else {
+            return Ok(Some(Err(
+                io::Error::other("the models lock is poisoned").into()
+            )));
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err(());
+        }
+        let done = self.inner.hub.while_idle(|| {
+            if !installed {
+                place(&self.partial_path(entry), &self.final_path(entry))?;
+            }
+            self.inner.config.set(ConfigPatch {
+                model: Some(entry.id.clone()),
+                ..ConfigPatch::default()
+            })?;
+            Ok(())
+        });
+        match done {
+            Ok(result) => {
+                if let Some(job) = running.get_mut(&entry.id) {
+                    job.committed = true;
+                }
+                Ok(Some(result))
+            }
+            Err(_session) => Ok(None),
+        }
+    }
+
+    /// Downloads and verifies into the partial file.
+    fn fetch(
+        &self,
+        entry: &Entry,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), DownloadError> {
+        fs::create_dir_all(&self.inner.dir)?;
+        download::download(
+            entry,
+            &self.partial_path(entry),
+            &self.inner.fetch,
+            cancel,
+            progress,
+        )
+    }
+
+    /// Cancels the install of model `id`. True when one was running and had not committed yet.
+    pub fn cancel(&self, id: &str) -> Result<bool, ModelError> {
+        self.entry(id)?;
+        let running = self.running()?;
+        Ok(match running.get(id) {
+            Some(job) if !job.committed => {
+                job.cancel.store(true, Ordering::Relaxed);
+                true
+            }
+            _ => false,
+        })
+    }
+
+    /// Deletes model `id`. Removing a model that is not installed does nothing. Refused while it downloads,
+    /// and for the selected model while a dictation is active.
+    pub fn remove(&self, id: &str) -> Result<(), ModelError> {
+        let entry = self.entry(id)?;
+        let running = self.running()?;
+        if running.contains_key(id) {
+            return Err(ModelError::Downloading(id.into()));
+        }
+        let delete = || match fs::remove_file(self.final_path(&entry)) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(ModelError::Io(err)),
+        };
+        if self.inner.config.get().model == id {
+            self.inner
+                .hub
+                .while_idle(delete)
+                .map_err(ModelError::Busy)??;
+        } else {
+            delete()?;
+        }
+        drop(running);
         self.refresh_needs();
         Ok(())
     }

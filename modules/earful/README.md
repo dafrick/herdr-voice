@@ -28,8 +28,9 @@ scripts). Text and TOON end with suggested next commands.
 | `earful config get [--json]` | The settings (`{model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients}`). |
 | `earful config set KEY=VALUE... [--dry-run] [--json]` | Change settings; a value is TOML (`limit_s=120`, `'vocabulary=["PostgreSQL"]'`, `'rules=[{from = "cloud code", to = "Claude Code"}]'`) or plain text (`language=de`). `--dry-run` checks and prints the result without writing or starting the service. Refused while a dictation is active (`busy`). |
 | `earful models list [--json]` | `{models: [{id, size_bytes, english_only, installed, selected}], total, installed, needs}`. |
-| `earful models install ID [--wait \| --dry-run] [--json]` | Download, check and select a model. Returns at once; `--wait` waits until it is installed or failed; `--dry-run` prints the URL, SHA-256, size and path without downloading or starting the service. Safe to repeat. |
-| `earful models remove ID [--json]` | Delete a model, or cancel its download. Refused for the selected model while a dictation is active. |
+| `earful models install ID [--wait [--timeout S] \| --dry-run] [--json]` | Download, check and select a model (with the voice activity model the first time). Returns at once; `--wait` waits until it is installed, cancelled or failed, however long that takes, or `--timeout` seconds; `--dry-run` prints the URL, SHA-256, size and path without downloading or starting the service. Safe to repeat. |
+| `earful models cancel ID [--json]` | Cancel a download: `{id, cancelled}`, false when none was running or it was already being installed. |
+| `earful models remove ID [--dry-run] [--json]` | Delete a model. Refused while it downloads (cancel it first) and for the selected model while a dictation is active. |
 | `earful serve [--detach]` | Run the service in the foreground. Clients start it themselves, with `--detach` (no controlling terminal); a second one exits at once. |
 
 A failure prints `{error: {code, message, hint}}` on stdout in the selected format and one line on stderr.
@@ -37,14 +38,14 @@ A failure prints `{error: {code, message, hint}}` on stdout in the selected form
 | Exit code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | An error, such as no runtime folder (`no_runtime_dir`), a runtime folder that is not yours or not 0700 (`runtime_dir_unsafe`), a running Earful of another protocol (`protocol_too_old`, `protocol_too_new`) or a service that did not start (`start_failed`), a setting that is not valid (`invalid_config`, naming it), an unknown model (`model_not_found`), a dictation in progress (`busy`) or a failed download (`install_failed`). |
+| 1 | An error, such as no runtime folder (`no_runtime_dir`), a runtime folder that is not yours or not 0700 (`runtime_dir_unsafe`), a running Earful of another protocol (`protocol_too_old`, `protocol_too_new`) or a service that did not start (`start_failed`), a setting that is not valid (`invalid_config`, naming it), an unknown model (`model_not_found`), a dictation in progress (`busy`) or a failed or cancelled download (`install_failed`, `install_cancelled`). |
 | 2 | Usage error, such as an unknown flag. |
 
 The service exits after `idle_exit_s` (default 600) without a dictation, even with clients connected, and closes
 their connections. Its files are in `$XDG_RUNTIME_DIR/earful/` (0700): `connection.json` (`{url, token, pid}`,
 0600) and `earful.lock`. Settings are in `$XDG_CONFIG_HOME/earful/config.toml` (0600), which Earful writes; change
-it with `earful config set` or `config.set`. An invalid file stops the service from starting, with a message naming
-the setting. Models are in `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`, 0644), downloaded only from the
+it with `earful config set` or `config.set`. An invalid file, or one with a key it may not hold, stops the service
+from starting, with a message naming the setting. Models are in `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`, 0644), downloaded only from the
 compiled-in catalogue (the official whisper.cpp files on Hugging Face, pinned to one commit) over HTTPS and checked
 against their SHA-256. `earful status` lists `needs: ["model"]` while the selected model is not installed.
 

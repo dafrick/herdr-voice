@@ -15,8 +15,8 @@ use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::rpc::{self, Event, Method};
 use earful_proto::types::{
     Backend, Config, ConfigSetParams, DictationResult, Empty, EventsSubscribeParams, HelloParams,
-    HelloResult, Level, ModelProgress, ModelsInstallParams, ModelsRemoveParams, ServiceStopParams,
-    Sink, Topic,
+    HelloResult, Level, ModelProgress, ModelsCancelParams, ModelsCancelResult, ModelsInstallParams,
+    ModelsRemoveParams, ServiceStopParams, Session, Sink, Topic,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -698,6 +698,15 @@ impl Connection {
                     Ok(Empty {})
                 })
             }
+            rpc::ModelsCancel::NAME => {
+                call::<rpc::ModelsCancel>(params, |p: ModelsCancelParams| {
+                    let cancelled = self
+                        .models()?
+                        .cancel(&p.id)
+                        .map_err(|e| self.model_error(e))?;
+                    Ok(ModelsCancelResult { cancelled })
+                })
+            }
             rpc::ServiceStop::NAME => call::<rpc::ServiceStop>(params, |p: ServiceStopParams| {
                 self.shared.handle.request_stop(p.now);
                 Ok(Empty {})
@@ -710,39 +719,39 @@ impl Connection {
         }
     }
 
-    /// `busy` naming the active dictation's owner and target, if one is active. The session engine drives this
-    /// through the hub's state: a dictation is active while `State.sessions` lists it.
-    fn busy(&self, detail: &str) -> Option<RpcError> {
-        let state = self.shared.hub.state();
-        let session = state.sessions.first()?;
+    /// `busy` naming the active dictation's owner and target. The session engine drives this through the hub's
+    /// state: a dictation is active while `State.sessions` lists it.
+    fn busy(session: &Session, detail: &str) -> RpcError {
         let mut data = ErrorData::new(ErrorCode::Busy);
         data.owner = Some(session.owner.clone());
         data.target_label = Some(session.target_label.clone());
         data.detail = Some(detail.into());
-        Some(RpcError::protocol(data))
+        RpcError::protocol(data)
     }
 
     fn config_set(&self, params: ConfigSetParams) -> Result<Config, RpcError> {
-        if let Some(busy) =
-            self.busy("settings cannot change while a dictation is active; try again once it ends")
-        {
-            return Err(busy);
-        }
-        let config = self
+        // Checked and written under the hub's state lock, so no dictation starts in between.
+        let set = self
             .shared
-            .config
-            .set(params.patch)
-            .map_err(|err| match err {
-                ConfigError::Invalid(invalid) => {
-                    let mut data = ErrorData::new(ErrorCode::InvalidConfig);
-                    data.detail = Some(invalid.to_string());
-                    RpcError::protocol(data)
-                }
-                ConfigError::Io(err) => RpcError::standard(
-                    jsonrpc::INTERNAL_ERROR,
-                    format!("The config could not be written: {err}"),
-                ),
+            .hub
+            .while_idle(|| self.shared.config.set(params.patch))
+            .map_err(|session| {
+                Self::busy(
+                    &session,
+                    "settings cannot change while a dictation is active; try again once it ends",
+                )
             })?;
+        let config = set.map_err(|err| match err {
+            ConfigError::Invalid(invalid) => {
+                let mut data = ErrorData::new(ErrorCode::InvalidConfig);
+                data.detail = Some(invalid.to_string());
+                RpcError::protocol(data)
+            }
+            ConfigError::Io(err) => RpcError::standard(
+                jsonrpc::INTERNAL_ERROR,
+                format!("The config could not be written: {err}"),
+            ),
+        })?;
         if let Some(models) = &self.shared.models {
             models.refresh_needs();
         }
@@ -764,9 +773,17 @@ impl Connection {
                 ));
                 RpcError::protocol(data)
             }
-            ModelError::Busy => self
-                .busy("the selected model cannot be removed while a dictation is active")
-                .unwrap_or_else(|| RpcError::code(ErrorCode::Busy)),
+            ModelError::Busy(session) => Self::busy(
+                &session,
+                "the selected model cannot be removed while a dictation is active",
+            ),
+            ModelError::Downloading(id) => {
+                let mut data = ErrorData::new(ErrorCode::Busy);
+                data.detail = Some(format!(
+                    "{id} is downloading; cancel it first with models.cancel"
+                ));
+                RpcError::protocol(data)
+            }
             ModelError::Io(err) => RpcError::standard(
                 jsonrpc::INTERNAL_ERROR,
                 format!("The models folder cannot be used: {err}"),

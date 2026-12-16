@@ -59,8 +59,8 @@ fn test_fetch() -> Fetch {
         attempts: 3,
         retry_delay: Duration::from_millis(10),
         progress_interval: Duration::from_millis(250),
-        allow_loopback_http: true,
         timeout: Duration::from_secs(5),
+        allow_loopback_http: true,
     }
 }
 
@@ -102,6 +102,10 @@ impl Drop for Svc {
 /// Starts a service whose catalogue has `base` (served as `base_body`) and `tiny` (served as `tiny_body`), both
 /// from `fixture`, and whose config selects `tiny` (`base` when `select_base`).
 async fn start(name: &str, entries: Vec<Entry>, model: &str) -> Svc {
+    start_with(name, Catalogue::new(entries), model).await
+}
+
+async fn start_with(name: &str, catalogue: Catalogue, model: &str) -> Svc {
     let root = std::env::temp_dir().join(format!("cfg-models-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut config = earful::config::defaults();
@@ -109,7 +113,7 @@ async fn start(name: &str, entries: Vec<Entry>, model: &str) -> Svc {
     let mut options = Options::new(config);
     options.config_file = Some(root.join("config").join("earful").join("config.toml"));
     options.models_dir = Some(root.join("data").join("earful").join("models"));
-    options.catalogue = Catalogue::new(entries);
+    options.catalogue = catalogue;
     options.fetch = test_fetch();
     let server = Server::bind(options).await.unwrap();
     let info = server.connection_info();
@@ -131,7 +135,7 @@ async fn subscribed(svc: &Svc, topics: Value) -> Ws {
     ws
 }
 
-/// Collects `event.models` for `id` until it reaches `installed` or `failed`.
+/// Collects `event.models` for `id` until it reaches `installed`, `failed` or `cancelled`.
 async fn progress_until_done(ws: &mut Ws, id: &str) -> Vec<(Instant, Value)> {
     let mut events = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -145,7 +149,7 @@ async fn progress_until_done(ws: &mut Ws, id: &str) -> Vec<(Instant, Value)> {
         }
         let state = msg["params"]["state"].as_str().unwrap().to_string();
         events.push((Instant::now(), msg["params"].clone()));
-        if state == "installed" || state == "failed" {
+        if state == "installed" || state == "failed" || state == "cancelled" {
             return events;
         }
     }
@@ -328,6 +332,7 @@ async fn interrupted_download_resumes_with_a_range_request() {
         ranges: true,
         cut_after: vec![Some(200 * 1024)],
         chunk: 16 * 1024,
+        etags: vec!["\"v1\"".into()],
         ..Behaviour::default()
     });
     let svc = start(
@@ -344,6 +349,7 @@ async fn interrupted_download_resumes_with_a_range_request() {
         fixture.requests(),
         [None, Some(format!("bytes={}-", 200 * 1024))]
     );
+    assert_eq!(fixture.seen()[1].if_range.as_deref(), Some("\"v1\""));
     let file = fs::read(svc.models_dir().join("ggml-base.bin")).unwrap();
     assert_eq!(sha256_hex(&file), sha256_hex(&served));
     assert_eq!(svc.model_files(), ["ggml-base.bin"]);
@@ -402,7 +408,7 @@ async fn download_that_keeps_failing_ends_failed_without_a_partial_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn removing_a_model_that_downloads_cancels_it() {
+async fn cancel_stops_a_download_and_remove_refuses_it() {
     let served = body(1024 * 1024);
     let fixture = fixture_http::serve(Behaviour {
         body: served.clone(),
@@ -423,16 +429,366 @@ async fn removing_a_model_that_downloads_cancels_it() {
     let mut ws = subscribed(&svc, json!(["models"])).await;
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // Remove only deletes: while the model downloads it is refused, and the download goes on.
     let reply = call(&mut ws, 3, "models.remove", json!({"id": "base"})).await;
-    assert_eq!(reply["result"], json!({}), "{reply}");
+    assert_eq!(reply["error"]["data"]["code"], "busy", "{reply}");
+    assert!(
+        reply["error"]["data"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("models.cancel")
+    );
+    let reply = call(&mut ws, 4, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": true}), "{reply}");
     let events = progress_until_done(&mut ws, "base").await;
     let last = &events.last().unwrap().1;
-    assert_eq!(last["state"], "failed");
+    assert_eq!(last["state"], "cancelled");
     assert_eq!(last["detail"], "the download was cancelled");
     assert!(last["received_bytes"].as_u64().unwrap() < served.len() as u64);
     assert_eq!(svc.model_files(), Vec::<String>::new());
+    let config = call(&mut ws, 5, "config.get", json!({})).await;
+    assert_eq!(config["result"]["model"], "tiny");
+    // Nothing runs any more, so there is nothing to cancel.
+    let reply = call(&mut ws, 6, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": false}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_the_install_committed_is_false_and_the_model_stays() {
+    let served = body(4096);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        chunk: 4096,
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "cancel-late",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    let reply = call(&mut ws, 3, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": false}));
+    assert_eq!(svc.model_files(), ["ggml-base.bin"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_waiting_for_a_dictation_leaves_nothing_installed() {
+    let served = body(4096);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        chunk: 4096,
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "cancel-wait",
+        vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ],
+        "tiny",
+    )
+    .await;
+    svc.hub.update_state(|s| s.sessions = vec![busy_session()]);
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    // It downloads and verifies, then waits for the dictation to end before it installs and selects.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msg = recv(&mut ws, SECOND).await.expect("progress");
+        if msg["params"]["state"] == "verifying" {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        svc.model_files(),
+        ["ggml-base.bin.partial"],
+        "not installed while busy"
+    );
+    let reply = call(&mut ws, 3, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": true}));
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "cancelled");
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+    svc.hub.update_state(|s| s.sessions.clear());
     let config = call(&mut ws, 4, "config.get", json!({})).await;
     assert_eq!(config["result"]["model"], "tiny");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn install_waits_for_the_dictation_then_selects() {
+    let served = body(4096);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        chunk: 4096,
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "wait-select",
+        vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ],
+        "tiny",
+    )
+    .await;
+    svc.hub.update_state(|s| s.sessions = vec![busy_session()]);
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let config = call(&mut ws, 3, "config.get", json!({})).await;
+    assert_eq!(
+        config["result"]["model"], "tiny",
+        "not selected during the dictation"
+    );
+    svc.hub.update_state(|s| s.sessions.clear());
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    let config = call(&mut ws, 4, "config.get", json!({})).await;
+    assert_eq!(config["result"]["model"], "base");
+}
+
+/// Installs `base` from a fixture with `behaviour` and returns the last progress event and the fixture.
+async fn install_from(
+    name: &str,
+    behaviour: Behaviour,
+    size: Option<usize>,
+) -> (Value, fixture_http::Fixture, Svc) {
+    let served = behaviour.body.clone();
+    let fixture = fixture_http::serve(behaviour);
+    let mut model = entry("base", &fixture.base, &served);
+    if let Some(size) = size {
+        model.size_bytes = size as u64;
+        model.sha256 = sha256_hex(&served[..size.min(served.len())]);
+    }
+    let svc = start(name, vec![model], "base").await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    (events.last().unwrap().1.clone(), fixture, svc)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_file_restarts_the_download_through_if_range() {
+    let served = body(256 * 1024);
+    let (last, fixture, svc) = install_from(
+        "if-range",
+        Behaviour {
+            body: served.clone(),
+            ranges: true,
+            cut_after: vec![Some(64 * 1024)],
+            chunk: 16 * 1024,
+            etags: vec!["\"v1\"".into(), "\"v2\"".into()],
+            ..Behaviour::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(last["state"], "installed", "{last}");
+    let seen = fixture.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].if_range.as_deref(), Some("\"v1\""));
+    let file = fs::read(svc.models_dir().join("ggml-base.bin")).unwrap();
+    assert_eq!(sha256_hex(&file), sha256_hex(&served));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_at_the_wrong_offset_starts_again() {
+    let served = body(256 * 1024);
+    let (last, fixture, svc) = install_from(
+        "wrong-offset",
+        Behaviour {
+            body: served.clone(),
+            ranges: true,
+            cut_after: vec![Some(64 * 1024), Some(16 * 1024)],
+            wrong_offset: vec![false, true],
+            chunk: 16 * 1024,
+            etags: vec!["\"v1\"".into()],
+            ..Behaviour::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(last["state"], "installed", "{last}");
+    assert_eq!(
+        fixture.requests(),
+        [None, Some(format!("bytes={}-", 64 * 1024)), None]
+    );
+    let file = fs::read(svc.models_dir().join("ggml-base.bin")).unwrap();
+    assert_eq!(sha256_hex(&file), sha256_hex(&served));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_naming_another_total_fails() {
+    let served = body(128 * 1024);
+    let (last, _, svc) = install_from(
+        "range-total",
+        Behaviour {
+            body: served,
+            ranges: true,
+            cut_after: vec![Some(16 * 1024)],
+            chunk: 16 * 1024,
+            etags: vec!["\"v1\"".into()],
+            range_total: Some(100 * 1024),
+            ..Behaviour::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(last["state"], "failed");
+    assert!(
+        last["detail"]
+            .as_str()
+            .unwrap()
+            .contains("has 102400 bytes"),
+        "{last}"
+    );
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_larger_than_the_model_is_refused() {
+    let served = body(64 * 1024);
+    for (name, no_length) in [("oversized-length", false), ("oversized-stream", true)] {
+        let (last, _, svc) = install_from(
+            name,
+            Behaviour {
+                body: served.clone(),
+                chunk: 8 * 1024,
+                no_length,
+                ..Behaviour::default()
+            },
+            Some(32 * 1024),
+        )
+        .await;
+        assert_eq!(last["state"], "failed", "{name}");
+        assert_eq!(
+            last["detail"], "the server sent more data than the model's size",
+            "{name}"
+        );
+        assert_eq!(svc.model_files(), Vec::<String>::new(), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn redirects_are_followed_only_to_allowed_hosts_over_https() {
+    let served = body(16 * 1024);
+    // A relative redirect on the same (allowed, test-only) origin is followed.
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunk: 16 * 1024,
+        redirect_to: Some("/ggml-base.bin".into()),
+        ..Behaviour::default()
+    });
+    let mut model = entry("base", &fixture.base, &served);
+    model.url = format!("{}/r/ggml-base.bin", fixture.base);
+    let svc = start("redirect-ok", vec![model], "base").await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    let paths: Vec<_> = fixture.seen().into_iter().map(|s| s.path).collect();
+    assert_eq!(paths, ["/r/ggml-base.bin", "/ggml-base.bin"]);
+
+    for (name, location, why) in [
+        (
+            "redirect-host",
+            "https://evil.example/ggml-base.bin",
+            "only Hugging Face's hosts",
+        ),
+        (
+            "redirect-http",
+            "http://huggingface.co/ggml-base.bin",
+            "only HTTPS",
+        ),
+        (
+            "redirect-port",
+            "https://huggingface.co:8443/x",
+            "default HTTPS port",
+        ),
+    ] {
+        let fixture = fixture_http::serve(Behaviour {
+            body: served.clone(),
+            redirect_to: Some(location.into()),
+            ..Behaviour::default()
+        });
+        let mut model = entry("base", &fixture.base, &served);
+        model.url = format!("{}/r/ggml-base.bin", fixture.base);
+        let svc = start(name, vec![model], "base").await;
+        let mut ws = subscribed(&svc, json!(["models"])).await;
+        call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+        let events = progress_until_done(&mut ws, "base").await;
+        let last = &events.last().unwrap().1;
+        assert_eq!(last["state"], "failed", "{name}");
+        let detail = last["detail"].as_str().unwrap();
+        assert!(
+            detail.contains(why) && detail.contains(location),
+            "{name}: {detail}"
+        );
+        assert_eq!(
+            fixture.seen().len(),
+            1,
+            "{name}: no request to the refused host"
+        );
+        assert_eq!(svc.model_files(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_voice_activity_model_comes_with_the_first_model() {
+    let vad_body = body(3000);
+    let vad_fixture = fixture_http::serve(Behaviour {
+        body: vad_body.clone(),
+        chunk: 3000,
+        ..Behaviour::default()
+    });
+    let base = body(8192);
+    let fixture = fixture_http::serve(Behaviour {
+        body: base.clone(),
+        chunk: 8192,
+        ..Behaviour::default()
+    });
+    let mut vad = entry("silero", &vad_fixture.base, &vad_body);
+    vad.file = "ggml-silero.bin".into();
+    let catalogue = Catalogue::new(vec![entry("base", &fixture.base, &base)]).with_vad(vad);
+    let svc = start_with("vad", catalogue, "base").await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    assert_eq!(svc.model_files(), ["ggml-base.bin", "ggml-silero.bin"]);
+    let list = call(&mut ws, 3, "models.list", json!({})).await;
+    assert_eq!(
+        list["result"].as_array().unwrap().len(),
+        1,
+        "the VAD model is not listed"
+    );
+    assert!(svc.hub.state().needs.is_empty());
+
+    // Without it the service needs a model again, and the next install brings it back.
+    fs::remove_file(svc.models_dir().join("ggml-silero.bin")).unwrap();
+    let status = call(&mut ws, 4, "dictation.status", json!({})).await;
+    assert_eq!(status["result"]["needs"], json!(["model"]));
+    call(&mut ws, 5, "models.install", json!({"id": "base"})).await;
+    progress_until_done(&mut ws, "base").await;
+    assert_eq!(svc.model_files(), ["ggml-base.bin", "ggml-silero.bin"]);
+    assert_eq!(
+        fixture.seen().len(),
+        1,
+        "the installed Whisper model is not downloaded again"
+    );
+    assert_eq!(vad_fixture.seen().len(), 2);
+    let status = call(&mut ws, 6, "dictation.status", json!({})).await;
+    assert!(status["result"].get("needs").is_none(), "{status}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -808,8 +1164,19 @@ fn cli_models_list_install_dry_run_and_remove() {
     assert_eq!(code, 1, "{value}");
     assert_eq!(value["error"]["code"], "model_not_found");
 
+    let (code, value) = env.run_json(&["models", "remove", "tiny", "--dry-run", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["dry_run"], true);
+    assert_eq!(value["installed"], false);
+
     let (code, value) = env.run_json(&["models", "remove", "tiny", "--json"]);
     assert_eq!(code, 0, "{value}");
     assert_eq!(value["removed"], "tiny");
+    let (code, value) = env.run_json(&["models", "cancel", "tiny", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value, json!({"id": "tiny", "cancelled": false}));
+    let (code, value) = env.run_json(&["models", "cancel", "huge", "--json"]);
+    assert_eq!(code, 1, "{value}");
+    assert_eq!(value["error"]["code"], "model_not_found");
     env.run(&["service", "stop", "--now"]);
 }

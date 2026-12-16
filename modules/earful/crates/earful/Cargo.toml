@@ -40,6 +40,11 @@ toon-format = { version = "=0.7.0", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 whisper-rs = "=0.16.0"
 
+# Config and models with downloads from a local fixture server, which only test mode lets the downloader reach.
+[[test]]
+name = "config_models"
+required-features = ["test-mode"]
+
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
 [[test]]
 name = "model-tiny"

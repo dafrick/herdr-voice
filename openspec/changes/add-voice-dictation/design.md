@@ -110,21 +110,43 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   API reports for that commit; `tiny`, `tiny.en`, `base` and `base.en` were also downloaded and hashed. A new
   commit or model is a code change.
 - **TLS.** rustls with the aws-lc-rs provider cut to its TLS 1.3 suites, so nothing older is negotiated, and
-  X25519MLKEM768 first (ADR 0005); Mozilla's roots from `webpki-roots`; `https_only`, so a redirect to plain HTTP
-  fails. ureq over reqwest for its small tree.
+  X25519MLKEM768 first (ADR 0005); Mozilla's roots from `webpki-roots`. ureq over reqwest for its small tree.
+- **Hosts.** Redirects are followed by hand (at most 5), and every URL, the first and each redirect, must be
+  `https://` on the default port to `huggingface.co`, `*.hf.co` or `cdn-lfs*.huggingface.co`, with no user name.
+  As of 2026-12 the pinned URLs answer 302 to `us.aws.cdn.hf.co` (signed, short-lived), so each attempt starts
+  again at `huggingface.co`. Plain HTTP to `127.0.0.1` exists only in `test-mode` builds, for the fixture server.
+- **Why aws-lc-rs.** ring has no X25519MLKEM768, which ADR 0005 asks for, and the Rust-only providers are young.
+  aws-lc-rs and aws-lc-sys are maintained by AWS's cryptography team (`aws/aws-lc-rs`), are rustls's default
+  provider, and are under ISC/Apache-2.0 with the OpenSSL-derived and MIT/BSD parts `deny.toml` allows. AWS-LC
+  is a BoringSSL fork that is fuzzed continuously (OSS-Fuzz), has parts formally verified (s2n-bignum, SAW proofs
+  of its AES-GCM, SHA-2 and other primitives), and has FIPS 140-3 validated releases. cargo-deny reports no open
+  advisory. On x86_64 and aarch64 Linux it builds through `cc` from pregenerated sources, with no CMake and no
+  bindgen (checked in the build output; the `cmake` crate is only its fallback builder, for FIPS and unusual
+  targets). The cost is about 2 million lines of C and assembly, and extra compile time on clean and CI builds.
 - **Install.** `models.install` returns at once; a thread per model downloads, hashing at the end. A cut transfer
-  is tried four times in all (1, 2, 4 s apart): with `Range: bytes=N-` when the partial file has data, starting
-  again when the server answers 200 or the wrong range. More bytes than the catalogue's size stop it. A complete
-  file whose SHA-256 differs is deleted. Any failure ends with `failed`, a `detail`, and no partial file. The file is
-  renamed into place (0644) and the model is then selected through `config.set`, waiting until no dictation is
-  active. Installing an installed model only selects it; installing one that is downloading does nothing more.
+  is tried four times in all (1, 2, 4 s apart). It resumes with `Range: bytes=N-` and `If-Range` set to the first
+  response's ETag (or Last-Modified), so a changed file comes back whole (200) and starts again. A 206 must start at
+  N and its `Content-Range` total, like a 200's `Content-Length`, must be the catalogue's size. A wrong start
+  starts again; a wrong total fails. More bytes than the catalogue's size stop it (`failed`). A partial file left by
+  an earlier run, whose source is unknown, is started again. A complete file whose SHA-256 differs is deleted. Any
+  failure ends with `failed`, a `detail`, and no partial file.
+- **Commit.** Once verified, the install waits until no dictation is active. Then, holding the lock of the
+  installs in progress and the hub's state lock, it renames the file into place (0644) and selects the model.
+  Installing an installed model only selects it; installing one that is downloading does nothing more.
+- **Voice activity model.** The catalogue also holds Silero VAD v6.2.0 (`ggml-org/whisper-vad` at `9ffd54a`,
+  MIT, 885 kB, design 18). Every install first fetches it if it is missing (no progress events of its own; a
+  failure fails the install). `models.list` does not show it and `models.remove` never deletes it.
+  `Models::vad_path()` is what the transcriber loads.
 - **Progress.** `downloading` with `received_bytes`, at most every 250 ms, then `verifying` with every byte in,
-  then `installed`.
-- **Cancel.** `models.remove` of a model that is downloading cancels it (`failed`, `detail` "the download was
-  cancelled"); stopping the service cancels every download. A download counts as activity, so the idle exit waits.
+  then `installed`, `cancelled` or `failed`.
+- **Cancel.** `models.cancel` stops an install up to its commit: `{cancelled: true}`, then state `cancelled` and
+  the partial file deleted, nothing selected. After the commit it answers `{cancelled: false}` and the install ends
+  `installed`, so the answer and the outcome always agree. `models.remove` only deletes. It is refused (`busy`)
+  while the model downloads, and for the selected model while a dictation is active. Stopping the service cancels
+  every install that has not committed. An install counts as activity, so the idle exit waits.
 - **Installed** means the file is under its final name with the catalogue's size; only verified files get that
   name, so listing does not hash.
-- **Needs.** `State.needs` holds `model` while the selected model is not installed. It is recomputed at start,
+- **Needs.** `State.needs` holds `model` while the selected model, or the voice activity model, is not installed. It is recomputed at start,
   after `config.set`, install and remove, and at each `dictation.status`, so a file deleted by hand is noticed.
 
 ### 7. herdr-terminal sink through `hc connect` and a framed attach
@@ -142,12 +164,19 @@ refused while a dictation is active.
   message): `model` in the catalogue; `language` `auto` or an ISO 639-1 code Whisper knows; `vocabulary` at most
   100 terms of 1–80 characters; `rules` at most 100, `from` 1–80 and `to` 0–200 characters; `limit_s` 1–1800;
   `idle_exit_s` 1–86400; `device` 1–200 characters; `clients.allowed_origins` at most 32 `http(s)://host[:port]`
-  origins. Text holds no control characters. Unknown keys in the file are ignored and dropped at the next write.
-  A file that fails validation stops `earful serve` with that message.
+  origins (`http` or `https`, a DNS name of non-empty labels, an IPv4 address or a bracketed IPv6 address, and an
+  optional port from 1 to 65535, nothing after it). Text holds no control characters. A key the file may not hold
+  (`limit = 60`, `[client]`, `rules[0].too`) is an error naming it, so a typo is not lost. `config.set` patches stay
+  lenient, as the protocol says clients may send fields a service does not know. A file that fails validation
+  stops `earful serve` with that message.
 - **Writing.** A temporary file in the same folder (0600, folder 0700), synced, renamed over `config.toml`, the
   folder synced.
 - **Busy.** A dictation is active while `State.sessions` lists it; the session engine drives that, so the config
-  and model code need no other hook. `busy` names the first session's owner and target label.
+  and model code need no other hook. `busy` names the first session's owner and target label. `config.set`, the
+  install's commit and removing the selected model check and act under the hub's state lock (`Hub::while_idle`), so
+  no session can be added between the check and the write. The remaining gap is on the session side: the session
+  engine must add its session and read the config it starts with in one `Hub::update_state`. Until it does (#13),
+  a dictation starting during a `config.set` may start with the old or the new settings, never a mix.
 - **Live.** The server, the installer and the session engine read the config from one store, so a change applies to
   the next dictation, the next handshake (`allowed_origins`) and the idle timer without a restart.
 - **CLI.** `earful config set KEY=VALUE...`: a value is TOML when it parses as one, otherwise text.
@@ -253,9 +282,10 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `{id}`), so adding a field to one does not rename the others in generated clients.
 - **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
   reconnect: the port and token change at every start, so the caller fetches them again.
-- **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
-  `event.models`. `models.remove` of a model that is still downloading cancels the download (there is no separate
-  cancel method), and removing a model that is not installed succeeds.
+- **Models.** `models.install` returns at once; progress and the end (`installed`, `cancelled`, or `failed` with
+  `detail`) come as `event.models`. `models.cancel {id}` → `{cancelled}` stops a download; `models.remove` only
+  deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. Both
+  were settled before 1.0.0 was released, so they are part of 1.0.0.
 
 ### 18. Engine readings (tasks 4.1–4.4, 9.0)
 Where decisions 4, 5 and 16 leave room, the engine reads them as follows:

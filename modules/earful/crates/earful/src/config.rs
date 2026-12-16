@@ -146,28 +146,109 @@ fn check_text(field: &str, value: &str, max: usize, empty_ok: bool) -> Result<()
     Ok(())
 }
 
-/// Checks a web origin: `http://` or `https://`, a host, an optional port, nothing else.
+/// Checks a web origin: `http://` or `https://`, a host (DNS name, IPv4 or bracketed IPv6), an optional port
+/// from 1 to 65535, nothing else.
 fn check_origin(field: &str, origin: &str) -> Result<(), Invalid> {
     check_text(field, origin, MAX_ORIGIN_CHARS, false)?;
-    let rest = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"));
-    let valid = rest.is_some_and(|host| {
-        !host.is_empty()
-            && host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
-    });
-    if valid {
-        Ok(())
-    } else {
-        Err(invalid(
+    let bad = || {
+        invalid(
             field,
             format!(
-                "`{origin}` is not an origin; write scheme, host and optional port, such as `https://app.example`"
+                "`{origin}` is not an origin; write http:// or https://, a host and an optional port from 1 to 65535, such as `https://app.example`"
             ),
-        ))
+        )
+    };
+    let rest = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .ok_or_else(bad)?;
+    let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
+        let (addr, after) = v6.split_once(']').ok_or_else(bad)?;
+        addr.parse::<std::net::Ipv6Addr>().map_err(|_| bad())?;
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':').ok_or_else(bad)?),
+        };
+        (None, port)
+    } else {
+        let (host, port) = match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        };
+        (Some(host), port)
+    };
+    if let Some(host) = host {
+        let labels_ok = !host.is_empty()
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
+        if !labels_ok {
+            return Err(bad());
+        }
     }
+    if let Some(port) = port {
+        let ok = !port.is_empty()
+            && port.chars().all(|c| c.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| p > 0);
+        if !ok {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
+/// The keys `config.toml` may hold, and those of its tables.
+const FILE_KEYS: &[&str] = &[
+    "model",
+    "language",
+    "vocabulary",
+    "rules",
+    "limit_s",
+    "device",
+    "idle_exit_s",
+    "clients",
+];
+const CLIENTS_KEYS: &[&str] = &["allowed_origins"];
+const RULE_KEYS: &[&str] = &["from", "to"];
+
+/// Refuses keys the file may not hold, so a typo (`limit = 60`, `[client]`) is reported instead of ignored.
+fn check_keys(table: &toml::Table) -> Result<(), Invalid> {
+    let unknown = |field: String, known: &[&str]| {
+        invalid(
+            field,
+            format!(
+                "is not a setting; the settings here are {}",
+                known.join(", ")
+            ),
+        )
+    };
+    for (key, value) in table {
+        if !FILE_KEYS.contains(&key.as_str()) {
+            return Err(unknown(key.clone(), FILE_KEYS));
+        }
+        if key == "clients"
+            && let toml::Value::Table(clients) = value
+            && let Some(inner) = clients.keys().find(|k| !CLIENTS_KEYS.contains(&k.as_str()))
+        {
+            return Err(unknown(format!("clients.{inner}"), CLIENTS_KEYS));
+        }
+        if key == "rules"
+            && let toml::Value::Array(rules) = value
+        {
+            for (i, rule) in rules.iter().enumerate() {
+                if let toml::Value::Table(rule) = rule
+                    && let Some(inner) = rule.keys().find(|k| !RULE_KEYS.contains(&k.as_str()))
+                {
+                    return Err(unknown(format!("rules[{i}].{inner}"), RULE_KEYS));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks every setting; the first problem found is returned.
@@ -298,12 +379,20 @@ pub fn load_with(path: &Path, catalogue: &Catalogue) -> Result<Config, ConfigErr
         return Err(io::Error::other(format!("{} is larger than 1 MiB", path.display())).into());
     }
     let text = fs::read_to_string(path)?;
-    let patch: ConfigPatch = toml::from_str(&text).map_err(|err| {
+    let parse_error = |err: toml::de::Error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}: {err}", path.display()),
         )
+    };
+    let table: toml::Table = toml::from_str(&text).map_err(parse_error)?;
+    check_keys(&table).map_err(|err| {
+        ConfigError::Invalid(Invalid {
+            field: err.field,
+            message: format!("{} (in {})", err.message, path.display()),
+        })
     })?;
+    let patch: ConfigPatch = toml::Value::Table(table).try_into().map_err(parse_error)?;
     apply(&mut config, patch);
     validate(&config, catalogue).map_err(|err| {
         ConfigError::Invalid(Invalid {
@@ -542,12 +631,43 @@ mod tests {
             "https://app.example/path",
             "null",
             "https://",
+            "http://:",
+            "http://..",
+            "http://a..b",
+            "http://a:99999",
+            "http://a:0",
+            "http://a:",
+            "http://a:80x",
+            "https://-a.example",
+            "https://[::1",
+            "https://[nope]:1",
+            "https://[::1]x",
+            "ftp://app.example",
         ] {
             c.clients.allowed_origins = vec!["https://ok.example:8443".into(), bad.into()];
             assert_eq!(field_of(&c), "clients.allowed_origins[1]", "{bad}");
         }
         c.clients.allowed_origins = vec!["http://127.0.0.1:3000".into(), "https://[::1]:1".into()];
         validate(&c, &Catalogue::builtin()).unwrap();
+    }
+
+    #[test]
+    fn unknown_keys_in_the_file_are_named() {
+        let dir = temp_dir("unknown-keys");
+        let path = dir.join("config.toml");
+        for (text, field) in [
+            ("limit = 60\n", "limit"),
+            ("[client]\nallowed_origins = []\n", "client"),
+            ("[clients]\nallowed_origin = []\n", "clients.allowed_origin"),
+            ("rules = [{from = \"a\", too = \"b\"}]\n", "rules[0].too"),
+        ] {
+            fs::write(&path, text).unwrap();
+            match load(&path) {
+                Err(ConfigError::Invalid(err)) => assert_eq!(err.field, field, "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

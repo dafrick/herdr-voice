@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use earful_proto::rpc::{
-    ConfigGet, ConfigSet, DictationStatus, EventsSubscribe, ModelsInstall, ModelsList, ModelsRemove,
+    ConfigGet, ConfigSet, DictationStatus, EventsSubscribe, ModelsCancel, ModelsInstall,
+    ModelsList, ModelsRemove,
 };
 use earful_proto::types::{
     Config, ConfigPatch, ConfigSetParams, Empty, EventsSubscribeParams, ModelEntry,
-    ModelsInstallParams, ModelsRemoveParams, Topic,
+    ModelsCancelParams, ModelsInstallParams, ModelsRemoveParams, Need, Topic,
 };
 use serde_json::{Value, json};
 
@@ -55,17 +56,31 @@ pub(super) enum ModelsCommand {
         /// Print what would be downloaded and where, without downloading or starting the service.
         #[arg(long)]
         dry_run: bool,
-        /// Wait until the model is installed or the download fails.
+        /// Wait until the model is installed, cancelled or failed, however long the download takes.
         #[arg(long, conflicts_with = "dry_run")]
         wait: bool,
+        /// With --wait, give up waiting after this many seconds (the download goes on in the service).
+        #[arg(long, value_name = "SECONDS", requires = "wait")]
+        timeout: Option<u64>,
     },
-    /// Delete an installed model, or cancel its download.
+    /// Cancel a model download; the partial file is deleted.
     #[command(
-        after_help = "Examples:\n  earful models remove tiny\n  earful models remove base --json"
+        after_help = "Examples:\n  earful models cancel base\n  earful models cancel small --json"
+    )]
+    Cancel {
+        /// The model id.
+        id: String,
+    },
+    /// Delete an installed model. Refused while it downloads (cancel it first) or while it is in use.
+    #[command(
+        after_help = "Examples:\n  earful models remove tiny\n  earful models remove base --dry-run\n  earful models remove base --json"
     )]
     Remove {
         /// The model id.
         id: String,
+        /// Print what would be deleted, without deleting it or starting the service.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -271,7 +286,7 @@ pub(super) fn models(command: ModelsCommand) -> Result<Output, Failure> {
                     .map_err(service_failure)?;
                 Ok((models, state))
             })?;
-            let needs_model = !state.needs.is_empty();
+            let needs_model = state.needs.contains(&Need::Model);
             let installed = models.iter().filter(|m| m.installed).count();
             let data = json!({
                 "models": models,
@@ -286,8 +301,29 @@ pub(super) fn models(command: ModelsCommand) -> Result<Output, Failure> {
         ModelsCommand::Install {
             id, dry_run: true, ..
         } => install_dry_run(&id),
-        ModelsCommand::Install { id, wait, .. } => install(id, wait),
-        ModelsCommand::Remove { id } => {
+        ModelsCommand::Install {
+            id, wait, timeout, ..
+        } => install(id, wait, timeout),
+        ModelsCommand::Cancel { id } => {
+            let params = ModelsCancelParams { id: id.clone() };
+            let result = with_service(|mut client| async move {
+                client
+                    .call::<ModelsCancel>(&params)
+                    .await
+                    .map_err(service_failure)
+            })?;
+            let text = if result.cancelled {
+                format!("Cancelled the download of {id}; its partial file is deleted.")
+            } else {
+                format!("No download of {id} was running (or it had already finished).")
+            };
+            Ok(
+                Output::new(json!({"id": id, "cancelled": result.cancelled}), text)
+                    .next(&["earful models list"]),
+            )
+        }
+        ModelsCommand::Remove { id, dry_run: true } => remove_dry_run(&id),
+        ModelsCommand::Remove { id, .. } => {
             let params = ModelsRemoveParams { id: id.clone() };
             with_service(|mut client| async move {
                 client
@@ -295,11 +331,10 @@ pub(super) fn models(command: ModelsCommand) -> Result<Output, Failure> {
                     .await
                     .map_err(service_failure)
             })?;
-            Ok(Output::new(
-                json!({"removed": id}),
-                format!("Removed {id} (or cancelled its download)."),
+            Ok(
+                Output::new(json!({"removed": id}), format!("Removed {id}."))
+                    .next(&["earful models list"]),
             )
-            .next(&["earful models list"]))
         }
     }
 }
@@ -344,10 +379,25 @@ fn install_dry_run(id: &str) -> Result<Output, Failure> {
     Ok(Output::new(data, text).next(&[&format!("earful models install {id}")]))
 }
 
-/// How long `--wait` waits for the next progress event before giving up.
-const EVENT_WAIT: Duration = Duration::from_secs(90);
+fn remove_dry_run(id: &str) -> Result<Output, Failure> {
+    let paths = paths()?;
+    let catalogue = Catalogue::builtin();
+    let entry = catalogue.get(id).ok_or_else(|| not_found(id))?;
+    let path = paths.models_dir.join(&entry.file);
+    let installed = std::fs::metadata(&path).is_ok_and(|m| m.is_file());
+    let data = json!({"dry_run": true, "id": entry.id, "path": path, "installed": installed});
+    let text = if installed {
+        format!("Would delete {id} ({}).", path.display())
+    } else {
+        format!("{id} is not installed; removing it would do nothing.")
+    };
+    Ok(Output::new(data, text).next(&[&format!("earful models remove {id}")]))
+}
 
-fn install(id: String, wait: bool) -> Result<Output, Failure> {
+/// How long one wait for an event lasts before the deadline (if any) is checked again.
+const EVENT_POLL: Duration = Duration::from_secs(1);
+
+fn install(id: String, wait: bool, timeout: Option<u64>) -> Result<Output, Failure> {
     let params = ModelsInstallParams { id: id.clone() };
     let show_progress = wait && std::io::stderr().is_terminal();
     let finished = with_service(|mut client| async move {
@@ -366,13 +416,24 @@ fn install(id: String, wait: bool) -> Result<Output, Failure> {
         if !wait {
             return Ok(None);
         }
+        let deadline = timeout.map(|s| tokio::time::Instant::now() + Duration::from_secs(s));
         loop {
-            let Some((method, event)) = client.next_event(EVENT_WAIT).await else {
+            if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
                 return Err(Failure::new(
-                    "install_stalled",
-                    "No progress from the service for 90 seconds",
-                    "The download goes on in the service; check `earful models list`.",
+                    "wait_timeout",
+                    format!("{} is not installed yet after the time given", params.id),
+                    "The download goes on in the service; check `earful models list`, or stop it with `earful models cancel`.",
                 ));
+            }
+            let Some((method, event)) = client.next_event(EVENT_POLL).await else {
+                if client.is_closed() {
+                    return Err(Failure::new(
+                        "connection_lost",
+                        "The service closed the connection before the install ended",
+                        "Run `earful models list` to see whether it was installed, then try again.",
+                    ));
+                }
+                continue;
             };
             if method != "event.models" || event["id"] != params.id {
                 continue;
@@ -385,6 +446,13 @@ fn install(id: String, wait: bool) -> Result<Output, Failure> {
             }
             match state.as_str() {
                 "installed" => return Ok(Some(event)),
+                "cancelled" => {
+                    return Err(Failure::new(
+                        "install_cancelled",
+                        format!("The download of {} was cancelled", params.id),
+                        "Run `earful models install` again to start it over.",
+                    ));
+                }
                 "failed" => {
                     let detail = event["detail"].as_str().unwrap_or("the install failed");
                     return Err(Failure::new(

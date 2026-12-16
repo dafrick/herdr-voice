@@ -36,5 +36,12 @@ args = ["models", "remove"]
 needs_args = true
 
 [[command]]
+args = ["models", "remove", "tiny", "--dry-run"]
+
+[[command]]
+args = ["models", "cancel"]
+needs_args = true
+
+[[command]]
 args = ["models", "install"]
 needs_args = true

@@ -54,8 +54,13 @@ Engines that must cancel on `service stop --now` watch `server::Handle::stopping
 each dictation, so a `config.set` applies to the next one. The transcriber loads `Models::selected_path()`
 (`Server::models()`); `None` means the start fails with `error_model`. A dictation is active while `State.sessions`
 lists it: that is what makes `config.set` and removing the selected model answer `busy`, so the session engine
-needs no other hook. Tests that download use `models::download::Fetch` with `allow_loopback_http` and a fixture
-server; release code never sets it, and only `https://` URLs are fetched otherwise.
+needs no other hook; `config.set` and the model commit check it with `Hub::while_idle`, so the session engine
+should add a session and read the config inside one `Hub::update_state`. The voice activity model is at
+`Models::vad_path()`.
+
+Tests that download use `models::download::Fetch::allow_loopback_http` and the fixture server. The field exists
+only with the `test-mode` feature, so `tests/config_models.rs` needs it (`required-features`; `just earful-test`
+runs it). Otherwise only `https://` URLs to Hugging Face's hosts are fetched.
 
 ## Building whisper.cpp
 

@@ -1,7 +1,9 @@
 //! Downloading one model file (design 6): HTTPS through `ureq` with `rustls` (TLS 1.3 only, X25519 + ML-KEM
-//! preferred, Mozilla's root store; ADR 0005) into `<file>.partial`, hashed while it arrives. A cut connection
-//! resumes with a `Range` request, or starts again when the server ignores it. The caller renames the file
-//! once [`download`] returns `Ok`. Blocking: run it on its own thread.
+//! preferred, Mozilla's root store; ADR 0005) into `<file>.partial`. Redirects are followed by hand and only to
+//! Hugging Face's hosts. A cut connection resumes with `Range` and `If-Range` (the validator of the first
+//! response), or starts again when the server sends the whole file; the `Content-Range` total and the
+//! `Content-Length` must match the catalogue's size. When every byte is in, the file is checked against its
+//! SHA-256. Blocking: run it on its own thread.
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -15,8 +17,10 @@ use sha2::{Digest, Sha256};
 
 use super::catalogue::Entry;
 
-/// How a download behaves. [`Fetch::default`] is what the service uses; tests shorten the waits and allow plain
-/// HTTP to a fixture server on the loopback address.
+/// The most redirects followed for one request.
+const MAX_REDIRECTS: usize = 5;
+
+/// How a download behaves. [`Fetch::default`] is what the service uses; tests shorten the waits.
 #[derive(Debug, Clone)]
 pub struct Fetch {
     /// How many times a cut or failed transfer is tried in all.
@@ -25,10 +29,12 @@ pub struct Fetch {
     pub retry_delay: Duration,
     /// The shortest gap between two progress reports.
     pub progress_interval: Duration,
-    /// Allows `http://127.0.0.1` URLs, for tests only. Every other plain HTTP URL is refused either way.
-    pub allow_loopback_http: bool,
     /// How long connecting, the response head and each read may take.
     pub timeout: Duration,
+    /// Allows `http://127.0.0.1:<port>` URLs as well as Hugging Face's hosts, for the fixture server of the tests.
+    /// Exists only in `test-mode` builds, never in a release.
+    #[cfg(feature = "test-mode")]
+    pub allow_loopback_http: bool,
 }
 
 impl Default for Fetch {
@@ -37,9 +43,22 @@ impl Default for Fetch {
             attempts: 4,
             retry_delay: Duration::from_secs(1),
             progress_interval: Duration::from_millis(250),
-            allow_loopback_http: false,
             timeout: Duration::from_secs(30),
+            #[cfg(feature = "test-mode")]
+            allow_loopback_http: false,
         }
+    }
+}
+
+impl Fetch {
+    #[cfg(feature = "test-mode")]
+    fn loopback_allowed(&self) -> bool {
+        self.allow_loopback_http
+    }
+
+    #[cfg(not(feature = "test-mode"))]
+    fn loopback_allowed(&self) -> bool {
+        false
     }
 }
 
@@ -50,11 +69,11 @@ pub enum DownloadError {
     Cancelled,
     /// The file arrived complete but its SHA-256 is not the catalogue's.
     Checksum,
-    /// The server sent more bytes than the catalogue's size.
+    /// The server sent, or announced, more bytes than the catalogue's size.
     TooLarge,
-    /// The URL is not one Earful may fetch.
+    /// The URL, or a redirect, is not one Earful may fetch.
     Refused(String),
-    /// The server or network failed on every attempt.
+    /// The server or network failed on every attempt, or the server's file is not the catalogue's.
     Network(String),
     /// Writing the file failed.
     Io(io::Error),
@@ -102,35 +121,83 @@ fn agent(fetch: &Fetch) -> ureq::Agent {
         .build();
     let mut config = ureq::Agent::config_builder()
         .tls_config(tls)
-        .https_only(!fetch.allow_loopback_http)
+        .https_only(!fetch.loopback_allowed())
         .http_status_as_error(false)
-        .max_redirects(5)
+        // Redirects are followed by `get`, which checks every host.
+        .max_redirects(0)
+        .max_redirects_will_error(false)
         .user_agent(concat!("earful/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(fetch.timeout))
         .timeout_recv_response(Some(fetch.timeout))
         .timeout_per_read(Some(fetch.timeout));
-    if fetch.allow_loopback_http {
+    if fetch.loopback_allowed() {
         config = config.proxy(None);
     }
     config.build().new_agent()
 }
 
-/// Refuses every URL but `https://…`, and `http://127.0.0.1…` when the fetch allows it.
-fn check_url(url: &str, fetch: &Fetch) -> Result<(), DownloadError> {
-    if url.starts_with("https://")
-        || (fetch.allow_loopback_http && url.starts_with("http://127.0.0.1:"))
-    {
-        Ok(())
-    } else {
-        Err(DownloadError::Refused(format!(
-            "refusing to download from {url}: only HTTPS is allowed"
-        )))
-    }
+/// Whether `host` is one of Hugging Face's: `huggingface.co`, its CDN (`*.hf.co`, where the pinned URLs redirect
+/// as of 2026-12, and the older `cdn-lfs*.huggingface.co`).
+fn hugging_face_host(host: &str) -> bool {
+    host == "huggingface.co"
+        || (host.ends_with(".hf.co") && host.len() > ".hf.co".len())
+        || (host.starts_with("cdn-lfs") && host.ends_with(".huggingface.co"))
 }
 
-/// Hex of a digest.
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// Refuses every URL but `https://` to a Hugging Face host on the default port (and `http://127.0.0.1:<port>` in
+/// tests). User names, other ports and other schemes are refused.
+pub(crate) fn check_url(url: &str, fetch: &Fetch) -> Result<(), DownloadError> {
+    let refused = |why: &str| {
+        Err(DownloadError::Refused(format!(
+            "refusing to download from {url}: {why}"
+        )))
+    };
+    let (scheme, rest) = match url.split_once("://") {
+        Some(parts) => parts,
+        None => return refused("not an absolute URL"),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return refused("a URL with a user name");
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let host = host.to_ascii_lowercase();
+    if fetch.loopback_allowed()
+        && scheme == "http"
+        && host == "127.0.0.1"
+        && port.is_some_and(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
+    {
+        return Ok(());
+    }
+    if scheme != "https" {
+        return refused("only HTTPS is allowed");
+    }
+    if port.is_some_and(|p| p != "443") {
+        return refused("only the default HTTPS port is allowed");
+    }
+    if !hugging_face_host(&host) {
+        return refused("only Hugging Face's hosts are allowed");
+    }
+    Ok(())
+}
+
+/// The target of a redirect from `from`: absolute, scheme-relative or a path on the same origin.
+fn resolve(from: &str, location: &str) -> Option<String> {
+    if location.starts_with("https://") || location.starts_with("http://") {
+        return Some(location.to_string());
+    }
+    let (scheme, rest) = from.split_once("://")?;
+    if let Some(rest) = location.strip_prefix("//") {
+        return Some(format!("{scheme}://{rest}"));
+    }
+    if location.starts_with('/') {
+        let authority = rest.split(['/', '?', '#']).next()?;
+        return Some(format!("{scheme}://{authority}{location}"));
+    }
+    None
 }
 
 /// What one attempt ended with.
@@ -141,9 +208,10 @@ enum Attempt {
     Retry(String),
 }
 
-/// Downloads `entry` into `partial`, resuming what is already there. Calls `progress` with the bytes held so far,
-/// at most once per `fetch.progress_interval` (and always at the end). On `Checksum` or `TooLarge` the partial
-/// file is deleted; on other errors it is left for the caller to delete or resume.
+/// Downloads `entry` into `partial` and checks its SHA-256. Calls `progress` with the bytes held so far, at most
+/// once per `fetch.progress_interval`, and always once every byte is in (before the check). A partial file is
+/// resumed only within one call, where the server's validator is known; one left by an earlier run is started
+/// again. On `Checksum` and `TooLarge` the partial file is deleted; on other errors the caller deletes it.
 pub fn download(
     entry: &Entry,
     partial: &Path,
@@ -155,12 +223,21 @@ pub fn download(
     let agent = agent(fetch);
     let mut delay = fetch.retry_delay;
     let mut last_error = String::from("no attempt was made");
+    let mut validator: Option<String> = None;
     for attempt in 0..fetch.attempts.max(1) {
         if attempt > 0 {
             sleep_unless_cancelled(delay, cancel)?;
             delay = delay.saturating_mul(2);
         }
-        match one_attempt(&agent, entry, partial, fetch, cancel, progress) {
+        match one_attempt(
+            &agent,
+            entry,
+            partial,
+            fetch,
+            cancel,
+            progress,
+            &mut validator,
+        ) {
             Ok(Attempt::Complete) => return finish(entry, partial, cancel),
             Ok(Attempt::Retry(why)) => last_error = why,
             Err(err) => {
@@ -198,7 +275,8 @@ fn finish(entry: &Entry, partial: &Path, cancel: &AtomicBool) -> Result<(), Down
     }
 }
 
-fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, DownloadError> {
+/// The SHA-256 of a file, as lowercase hex.
+pub(crate) fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, DownloadError> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
@@ -212,16 +290,67 @@ fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, DownloadError> 
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hex(&hasher.finalize()))
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
-/// Whether a `Content-Range` header (`bytes START-END/TOTAL`) starts at `start`.
-fn range_starts_at(header: Option<&str>, start: u64) -> bool {
-    header
-        .and_then(|v| v.strip_prefix("bytes "))
-        .and_then(|v| v.split_once('-'))
-        .and_then(|(from, _)| from.trim().parse::<u64>().ok())
-        == Some(start)
+/// The start and total of a `Content-Range` header (`bytes START-END/TOTAL`).
+fn content_range(header: Option<&str>) -> Option<(u64, u64)> {
+    let rest = header?.strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let (start, _) = range.split_once('-')?;
+    Some((start.trim().parse().ok()?, total.trim().parse().ok()?))
+}
+
+fn header<'a>(response: &'a ureq::http::Response<ureq::Body>, name: &str) -> Option<&'a str> {
+    response.headers().get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Sends the request, following redirects to allowed hosts only.
+fn get(
+    agent: &ureq::Agent,
+    entry: &Entry,
+    fetch: &Fetch,
+    range: Option<(u64, &str)>,
+) -> Result<Result<ureq::http::Response<ureq::Body>, String>, DownloadError> {
+    let mut url = entry.url.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        check_url(&url, fetch)?;
+        let mut request = agent.get(&url);
+        if let Some((have, validator)) = range {
+            request = request
+                .header("Range", &format!("bytes={have}-"))
+                .header("If-Range", validator);
+        }
+        let response = match request.call() {
+            Ok(response) => response,
+            Err(ureq::Error::RequireHttpsOnly(_)) => {
+                return Err(DownloadError::Refused(format!(
+                    "refusing to download from {url}: only HTTPS is allowed"
+                )));
+            }
+            Err(ureq::Error::Timeout(_)) => {
+                return Ok(Err("the server did not answer in time".into()));
+            }
+            Err(err) => return Ok(Err(err.to_string())),
+        };
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(Ok(response));
+        }
+        let Some(next) = header(&response, "location").and_then(|l| resolve(&url, l)) else {
+            return Err(DownloadError::Network(format!(
+                "{url} redirected without a usable Location"
+            )));
+        };
+        url = next;
+    }
+    Err(DownloadError::Network(format!(
+        "more than {MAX_REDIRECTS} redirects from {}",
+        entry.url
+    )))
 }
 
 fn one_attempt(
@@ -231,15 +360,17 @@ fn one_attempt(
     fetch: &Fetch,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
+    validator: &mut Option<String>,
 ) -> Result<Attempt, DownloadError> {
     let mut file = OpenOptions::new()
         .create(true)
-        .append(false)
         .write(true)
         .truncate(false)
         .open(partial)?;
     let mut have = file.metadata()?.len();
-    if have > entry.size_bytes {
+    // Resume only bytes whose source is known: a partial file from an earlier run, or one larger than the model,
+    // starts again.
+    if have > entry.size_bytes || validator.is_none() {
         file.set_len(0)?;
         have = 0;
     }
@@ -247,45 +378,58 @@ fn one_attempt(
         progress(have);
         return Ok(Attempt::Complete);
     }
-    let mut request = agent.get(&entry.url);
-    if have > 0 {
-        request = request.header("Range", &format!("bytes={have}-"));
-    }
-    let response = match request.call() {
+    let range = validator.as_deref().filter(|_| have > 0).map(|v| (have, v));
+    let response = match get(agent, entry, fetch, range)? {
         Ok(response) => response,
-        Err(ureq::Error::Timeout(_)) => {
-            return Ok(Attempt::Retry("the server did not answer in time".into()));
-        }
-        Err(ureq::Error::RequireHttpsOnly(_)) => {
-            return Err(DownloadError::Refused(
-                "the server redirected to a plain HTTP address".into(),
-            ));
-        }
-        Err(err) => return Ok(Attempt::Retry(err.to_string())),
+        Err(why) => return Ok(Attempt::Retry(why)),
     };
     let status = response.status().as_u16();
     match status {
-        206 if have > 0
-            && range_starts_at(
-                response
-                    .headers()
-                    .get("content-range")
-                    .and_then(|v| v.to_str().ok()),
-                have,
-            ) => {}
+        206 => {
+            let Some((start, total)) = content_range(header(&response, "content-range")) else {
+                file.set_len(0)?;
+                return Ok(Attempt::Retry(
+                    "the server sent a part without its range".into(),
+                ));
+            };
+            if total > entry.size_bytes {
+                return Err(DownloadError::TooLarge);
+            }
+            if total != entry.size_bytes {
+                return Err(DownloadError::Network(format!(
+                    "the server's file has {total} bytes; the model has {}",
+                    entry.size_bytes
+                )));
+            }
+            if start != have {
+                file.set_len(0)?;
+                *validator = None;
+                return Ok(Attempt::Retry(
+                    "the server sent the wrong part of the file".into(),
+                ));
+            }
+        }
         200 => {
-            // The server sends the whole file: start again.
+            if let Some(length) =
+                header(&response, "content-length").and_then(|l| l.parse::<u64>().ok())
+            {
+                if length > entry.size_bytes {
+                    return Err(DownloadError::TooLarge);
+                }
+                if length != entry.size_bytes {
+                    return Err(DownloadError::Network(format!(
+                        "the server's file has {length} bytes; the model has {}",
+                        entry.size_bytes
+                    )));
+                }
+            }
+            // The whole file, from the start: a first request, or a changed file (If-Range did not match).
             file.set_len(0)?;
             have = 0;
         }
-        206 => {
-            file.set_len(0)?;
-            return Ok(Attempt::Retry(
-                "the server sent the wrong part of the file".into(),
-            ));
-        }
         416 => {
             file.set_len(0)?;
+            *validator = None;
             return Ok(Attempt::Retry(
                 "the server refused to resume the download".into(),
             ));
@@ -298,6 +442,12 @@ fn one_attempt(
                 "the server answered HTTP {status}"
             )));
         }
+    }
+    if let Some(v) = header(&response, "etag")
+        .filter(|v| !v.starts_with("W/"))
+        .or_else(|| header(&response, "last-modified"))
+    {
+        *validator = Some(v.to_string());
     }
     file.seek(SeekFrom::Start(have))?;
     let mut body = response.into_body().into_reader();
@@ -348,18 +498,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_https_is_fetched() {
+    fn only_hugging_face_over_https_is_fetched() {
         let fetch = Fetch::default();
-        assert!(check_url("https://huggingface.co/x", &fetch).is_ok());
-        assert!(check_url("http://huggingface.co/x", &fetch).is_err());
-        assert!(check_url("http://127.0.0.1:80/x", &fetch).is_err());
+        for ok in [
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/x/ggml-tiny.bin",
+            "https://us.aws.cdn.hf.co/xet-bridge-us/abc?sig=1",
+            "https://cas-bridge.xethub.hf.co/x",
+            "https://cdn-lfs-us-1.huggingface.co/x",
+            "https://HuggingFace.co:443/x",
+        ] {
+            assert!(check_url(ok, &fetch).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://huggingface.co/x",
+            "https://huggingface.co.evil.example/x",
+            "https://evil.example/huggingface.co",
+            "https://hf.co.evil.example/x",
+            "https://.hf.co/x",
+            "https://user@huggingface.co/x",
+            "https://huggingface.co:8443/x",
+            "http://127.0.0.1:80/x",
+            "file:///etc/passwd",
+            "huggingface.co/x",
+        ] {
+            assert!(check_url(bad, &fetch).is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(feature = "test-mode")]
+    #[test]
+    fn loopback_http_only_when_a_test_allows_it() {
         let test = Fetch {
             allow_loopback_http: true,
             ..Fetch::default()
         };
-        assert!(check_url("http://127.0.0.1:80/x", &test).is_ok());
-        assert!(check_url("http://example.com/x", &test).is_err());
-        assert!(check_url("file:///etc/passwd", &test).is_err());
+        assert!(check_url("http://127.0.0.1:8080/x", &test).is_ok());
+        assert!(check_url("http://127.0.0.1/x", &test).is_err());
+        assert!(check_url("http://localhost:8080/x", &test).is_err());
+        assert!(check_url("http://example.com:8080/x", &test).is_err());
+        assert!(check_url("http://127.0.0.1:8080/x", &Fetch::default()).is_err());
+    }
+
+    #[test]
+    fn redirects_resolve() {
+        let from = "https://huggingface.co/a/b";
+        assert_eq!(
+            resolve(from, "/c?d").as_deref(),
+            Some("https://huggingface.co/c?d")
+        );
+        assert_eq!(
+            resolve(from, "//x.hf.co/c").as_deref(),
+            Some("https://x.hf.co/c")
+        );
+        assert_eq!(
+            resolve(from, "https://x.hf.co/c").as_deref(),
+            Some("https://x.hf.co/c")
+        );
+        assert_eq!(resolve(from, "c"), None);
     }
 
     #[test]
@@ -379,10 +574,10 @@ mod tests {
     }
 
     #[test]
-    fn content_range() {
-        assert!(range_starts_at(Some("bytes 100-199/200"), 100));
-        assert!(!range_starts_at(Some("bytes 0-199/200"), 100));
-        assert!(!range_starts_at(None, 100));
-        assert!(!range_starts_at(Some("items 100-199/200"), 100));
+    fn content_ranges() {
+        assert_eq!(content_range(Some("bytes 100-199/200")), Some((100, 200)));
+        assert_eq!(content_range(Some("bytes 0-199/*")), None);
+        assert_eq!(content_range(None), None);
+        assert_eq!(content_range(Some("items 100-199/200")), None);
     }
 }
