@@ -31,6 +31,7 @@
   uv,
   python3,
   mesa,
+  dejavu_fonts,
   cargo-zigbuild,
   zig,
   gh,
@@ -108,6 +109,8 @@ mkShell {
   // lib.optionalAttrs isLinux {
     # Recipes that run journeys set VK_ICD_FILENAMES to this; the shell itself leaves the real GPU driver alone.
     EARFUL_JOURNEY_VK_ICD = lvpIcd;
+    # The font of the captions on journey GIFs, pinned so the GIFs are the same on every machine.
+    EARFUL_JOURNEY_FONT = "${dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
     # The linux-hardware dev container sets EARFUL_VK_USE_NIX_MESA=1, because its Ubuntu base has no Vulkan driver;
     # the shell then points the loader at Mesa's hardware drivers from here (not lavapipe). Untested on real GPUs
     # (task 3.1b); NVIDIA's proprietary driver is not covered.

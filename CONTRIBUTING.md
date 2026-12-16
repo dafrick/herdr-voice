@@ -278,13 +278,17 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   `herdr.terminalText(id)` or `toShowInTerminal(id, text)`. Before the first step the fixture waits until each
   docked or floated mod accepts `<mod>.journey-ready`, so a mod's command loop must ignore commands it does not
   know.
-- **Options**: `test.use({ journeyOptions: { floating, earful } })` in a journey file. `floating` adds floating
+- **Options**: `test.use({ journeyOptions: { floating, earful, mergeKeys } })` in a journey file. `floating` adds floating
   blocks to the journey layout by node id (a mod with `"place": "none"`); `earful: true` puts Earful's test-mode
   build (`just earful-test-mode-build`, run by `journey-run` and `journey-check`) on the window's PATH and gives
   the sandbox its own XDG folders. A path then starts Earful with its test script through the `earful` fixture,
   `await earful.start({ audio, transcripts, clipboard })` ([Earful's test scripts](modules/earful/CONTRIBUTING.md#test-scripts));
   `earful.writeTone()` writes a synthetic tone to record, and `earful.clipboard()` reads a `{"to": "file"}`
-  clipboard. Mod keys suggested in a mod's `keys.json` are merged into the sandbox's keys.
+  clipboard. A script without `models` gets the fixture's model catalogue with `base` installed. `earful:
+  "installable"` keeps Earful off PATH for setup journeys: `earful.script(...)` writes the script that a service
+  the mod starts reads (`EARFUL_TEST_SCRIPT`), and `earful.serveRelease()` serves a release made of the test-mode
+  build and the model files on a local server, with a lock file naming it (never a real release).
+  `mergeKeys: false` leaves the mods' keys.json out of the sandbox's keys. Mod keys suggested in a mod's `keys.json` are merged into the sandbox's keys.
 - **What a mod shows**: `toShowInMod(mod, text)` reads the words a mod records in shared `journey.shown.<mod>`
   (`{shown: [...]}`, matched exactly; a part of a mod as `<mod>/<part>`) when it is in a journey: its layout props
   say so and the window has `HERDR_JOURNEY_SANDBOX=1`, which only the fixture sets. `toShowNoNotes()` checks that
@@ -293,6 +297,8 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   screenshot, as for notifications.
 - **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with
   `toShowNote` ends, so screenshots do not depend on timing. Assert every notification a path posts.
+- **GIFs** caption each frame with its step's number and title (in the font the dev shell pins,
+  `EARFUL_JOURNEY_FONT`), so what the person does shows even when the screen looks the same after it.
 - **Run**: `just journey-run` runs every journey, each path in a fresh headless herdr-app (the pinned release, the
   module's `mod/` installed, lavapipe) and writes `modules/<module>/docs/journeys/`: `<journey>.html` (the
   storyboard: click a step or branch to follow its paths, ▶ plays a path), `<journey>-<path>.gif`, `<journey>.json`

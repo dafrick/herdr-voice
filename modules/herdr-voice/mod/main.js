@@ -20,13 +20,16 @@ import {
   panes,
   props,
   setShared,
+  shared,
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
-import { ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
+import { BARS, Control, DURATION, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
+import { HEARTBEAT_MS, Leader, copyId, practicing } from "./lib/leader.js";
 import { Popup } from "./popup.js";
+import { SETUP_DONE_KEY } from "./setup.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
@@ -36,7 +39,10 @@ const JOURNEY_KEY = "journey.shown.herdr-voice";
 
 export default class HerdrVoice extends View {
   init(initProps, cx) {
-    this.part = props()?.view === "popup" ? new Popup() : new Mic();
+    // Copies in the layout are the mic (or the hidden key-only copy); an overlay (`mod.open`, the mic's popup) is
+    // the popup.
+    const p = props() ?? {};
+    this.part = p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
     this.part.init(initProps, cx);
   }
 
@@ -62,7 +68,19 @@ class Mic {
     // variable only the journey fixture sets, so neither alone changes how the mic behaves.
     this.journey = false;
     this.recorded = "";
+    // Every shown copy gets each command; one acts on it (design 11, lib/leader.js): the copy whose dictation is
+    // under way, else the copy in the focused window, else the leader.
+    this.leader = new Leader({
+      id: copyId(),
+      get: shared,
+      set: setShared,
+      active: () => appWindow()?.active === true,
+      busy: () => this.control.active(),
+    });
     if (checking()) return;
+    // The heartbeat keeps this copy's leases while it runs, and records whether its window has the focus.
+    this.leader.beat();
+    cx.timer.every(HEARTBEAT_MS, () => this.leader.beat());
     if (props()?.journey === true) {
       cx.spawn(async (cx) => {
         this.journey = await journeySandbox(exec);
@@ -84,6 +102,7 @@ class Mic {
   }
 
   async close() {
+    this.leader.release();
     this.client?.close();
   }
 
@@ -105,16 +124,26 @@ class Mic {
   }
 
   async command(command, cx) {
+    if (command === "toggle" || command === "cancel") {
+      // Setup's practice takes the toggle key; and one copy acts for all.
+      if (command === "toggle" && practicing(shared)) return;
+      if (!this.leader.claim()) return;
+    } else if (command === "popup" && !this.leader.claimIdle()) return;
     switch (command) {
       case "toggle":
-        return this.toggle(cx, "key");
+        await this.toggle(cx, "key");
+        if (!this.control.active()) this.leader.disown();
+        return;
       case "cancel":
         return this.cancel(cx);
       case "popup":
         return this.openPopup();
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
-        if (this.journey) this.control.expire();
+        if (this.journey) {
+          this.control.expire();
+          this.heldCountdown = null;
+        }
         return;
       default:
         // Unknown commands are ignored: the journey runner probes with `journey-ready`.
@@ -243,6 +272,8 @@ class Mic {
 
   applyState(state, cx) {
     const form = this.control.applyState(state);
+    // A dictation that ended gives up its ownership at once, not only at the next heartbeat.
+    if (!this.control.active()) this.leader.disown();
     if (form) this.show(form, cx);
   }
 
@@ -265,11 +296,12 @@ class Mic {
       await this.call("dictation.finish", { id: c.mine.id });
       return;
     }
-    if (c.setup) {
+    if (c.setup || c.needsModel) {
       this.openPopup("setup");
       return;
     }
     const other = c.other();
+    if (other && (await this.finishOrphan(other, cx))) return;
     if (other) {
       this.show({ kind: "busy", text: this.busyText(other) }, cx);
       return;
@@ -280,6 +312,8 @@ class Mic {
       return;
     }
     c.attempt(terminal);
+    // From here this copy owns the dictation: toggle and cancel come here until it ends (lib/leader.js).
+    this.leader.own();
     cx.notify();
     let client;
     try {
@@ -291,6 +325,10 @@ class Mic {
       return;
     }
     // The connection may show a dictation that started elsewhere meanwhile.
+    if (c.other() && (await this.finishOrphan(c.other(), cx))) {
+      c.startFailed(null);
+      return;
+    }
     if (c.other()) {
       c.startFailed(null);
       this.show({ kind: "busy", text: this.busyText(c.other()) }, cx);
@@ -311,6 +349,19 @@ class Mic {
       }
       this.show(this.startError(e), cx);
     }
+  }
+
+  /**
+   * A dictation another copy of this mod started, whose copy is gone (no fresh owner lease): this copy adopts it
+   * and finishes it, so the text is delivered to its own target and never lost. Returns true when it did.
+   */
+  async finishOrphan(session, cx) {
+    if (!orphaned(session, { client: CLIENT_NAME, ownerFresh: this.leader.ownerFresh() }) || !this.client) return false;
+    this.control.adopt(session);
+    this.leader.own();
+    await this.call("dictation.finish", { id: session.id });
+    cx.notify();
+    return true;
   }
 
   /** "Busy · in <pane>" for a dictation elsewhere (`target_label`, a terminal), else "Busy · <owner>". */
@@ -385,14 +436,16 @@ class Mic {
     }
   }
 
-  openPopup(section = "result") {
-    if (this.control.badge === "kept" && section === "result") this.control.badge = null;
+  /** The popup at `section` (`result`, `microphone`, `setup`); without one, setup until it has ended. */
+  openPopup(section) {
+    const at = section ?? (this.control.setup || shared(SETUP_DONE_KEY) !== true ? "setup" : "result");
+    if (this.control.badge === "kept" && at === "result") this.control.badge = null;
     openOverlay({
       mod: "herdr-voice",
-      kind: "popup",
-      width: 380,
+      kind: at === "setup" ? "dialog" : "popup",
+      width: at === "setup" ? 460 : 380,
       height: 560,
-      props: { view: "popup", section, setup: this.control.setup, journey: this.journey },
+      props: { view: "popup", section: at === "microphone" ? "result" : at, journey: this.journey },
     });
   }
 
@@ -419,7 +472,7 @@ class Mic {
   /** In journeys: what the control shows, as words a test can check (ADR 0018). */
   record(view) {
     if (!this.journey) return;
-    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
+    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
       .filter(Boolean);
     const value = { shown, held: Boolean(this.control.form) };
     const text = JSON.stringify(value);
@@ -430,7 +483,15 @@ class Mic {
 
   render(cx) {
     const t = theme();
+    // herdr renders when the focus moves: record it at once, so a key pressed right after reaches this window.
+    if (!checking()) this.leader.sync();
     const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered });
+    // In journeys the countdown holds still until released, as timed forms do: it changes every second, and a
+    // screenshot needs a still window.
+    if (this.journey) {
+      if (view.countdown == null) this.heldCountdown = null;
+      else view.countdown = this.heldCountdown ??= view.countdown;
+    }
     this.record(view);
     if (!this.onScreen()) return div();
     const iconButton = (id, icon, label, onClick, color) =>

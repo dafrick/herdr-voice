@@ -1,0 +1,129 @@
+// Which copy acts on a command (mod/lib/leader.js, design 11).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { HEARTBEAT_MS, LEADER_KEY, LEASE_MS, Leader, OWNER_KEY, practicing } from "../../mod/lib/leader.js";
+
+/** Shared state and a clock for several copies. */
+function world() {
+  const store = new Map<string, unknown>();
+  const clock = { t: 1_000 };
+  const copy = (id: string, state: { active?: boolean; busy?: boolean } = {}) => {
+    const leader = new Leader({
+      id,
+      get: (k: string) => store.get(k),
+      set: (k: string, v: unknown) => store.set(k, v),
+      now: () => clock.t,
+      active: () => Boolean(state.active),
+      busy: () => Boolean(state.busy),
+    });
+    return { leader, state };
+  };
+  /** Advances the clock by `ms`, beating every live copy on the way. */
+  const pass = (ms: number, live: { leader: InstanceType<typeof Leader> }[]) => {
+    for (let left = ms; left > 0; left -= HEARTBEAT_MS) {
+      clock.t += Math.min(HEARTBEAT_MS, left);
+      for (const c of live) c.leader.beat();
+    }
+  };
+  return { store, clock, copy, pass };
+}
+
+/** Delivers one command to the copies in order; returns the ids that acted. */
+const deliver = (copies: { leader: InstanceType<typeof Leader> }[]) => copies.filter((c) => c.leader.claim()).map((c) => c.leader.id);
+
+test("one copy acts on each command", () => {
+  const w = world();
+  const a = w.copy("a");
+  const b = w.copy("b");
+  assert.deepEqual(deliver([a, b]), ["a"]);
+  assert.deepEqual(deliver([b, a]), ["a"], "the leader keeps acting whichever copy herdr reaches first");
+});
+
+test("a dictation longer than the lease is finished by the copy that started it", () => {
+  const w = world();
+  const a = w.copy("a");
+  const b = w.copy("b");
+  assert.deepEqual(deliver([a, b]), ["a"]);
+  a.state.busy = true;
+  a.leader.own();
+  w.pass(LEASE_MS * 4, [a, b]);
+  assert.deepEqual(deliver([b, a]), ["a"], "after a minute of speaking the key still reaches a");
+  a.state.busy = false;
+  w.pass(HEARTBEAT_MS, [a, b]);
+  assert.equal(w.store.get(OWNER_KEY), null, "the session ended: a no longer owns one");
+});
+
+test("a copy that is gone loses its leases, and another takes over", () => {
+  const w = world();
+  const a = w.copy("a", { busy: true });
+  const b = w.copy("b");
+  deliver([a, b]);
+  a.leader.own();
+  w.pass(LEASE_MS + HEARTBEAT_MS, [b]); // a crashed: no more beats
+  assert.deepEqual(deliver([a, b].slice(1)), ["b"]);
+  const c = w.copy("c");
+  c.leader.claim();
+  c.leader.release();
+  assert.notEqual((w.store.get(LEADER_KEY) as { id: string } | null)?.id, "c");
+});
+
+test("with two windows the copy in the focused window acts while idle", () => {
+  const w = world();
+  const a = w.copy("a", { active: false });
+  const b = w.copy("b", { active: true });
+  w.pass(HEARTBEAT_MS, [a, b]);
+  assert.deepEqual(deliver([a, b]), ["b"], "b's window has the focus, though a is reached first");
+  a.state.active = true;
+  b.state.active = false;
+  w.pass(HEARTBEAT_MS, [a, b]);
+  assert.deepEqual(deliver([b, a]), ["a"], "the focus moved to a's window");
+});
+
+test("with no focused window the leader acts", () => {
+  const w = world();
+  const a = w.copy("a");
+  const b = w.copy("b");
+  w.pass(HEARTBEAT_MS, [a, b]);
+  deliver([a, b]);
+  w.pass(LEASE_MS * 2, [a, b]);
+  assert.deepEqual(deliver([b, a]), ["a"], "the heartbeat keeps a's lead while it runs");
+});
+
+test("the practice hold runs out unless renewed", () => {
+  const w = world();
+  w.store.set("herdr-voice.practice", { until: w.clock.t + 10 });
+  assert.equal(practicing((k: string) => w.store.get(k), w.clock.t), true);
+  assert.equal(practicing((k: string) => w.store.get(k), w.clock.t + 11), false);
+});
+
+test("several copies in the focused window: exactly one acts, every time", () => {
+  const w = world();
+  const a = w.copy("b-copy", { active: true });
+  const b = w.copy("a-copy", { active: true });
+  const c = w.copy("c-copy", { active: true });
+  w.pass(HEARTBEAT_MS, [a, b, c]);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(deliver([a, b, c]).length, 1, "one popup, one setup, one note");
+    assert.equal(deliver([c, b, a]).length, 1);
+  }
+  // Without beats, too: copies that have not recorded their focus yet still agree.
+  const v = world();
+  const x = v.copy("x", { active: true });
+  const y = v.copy("y", { active: true });
+  assert.equal(deliver([y, x]).length, 1);
+});
+
+test("a focus switch is never routed to the window that had it", () => {
+  const w = world();
+  const a = w.copy("a", { active: true });
+  const b = w.copy("b", { active: false });
+  w.pass(HEARTBEAT_MS, [a, b]);
+  assert.deepEqual(deliver([a, b]), ["a"]);
+  // The person clicks b's window and presses the key at once: herdr re-renders b (sync) before the key arrives,
+  // and a looks at its own focus when it claims.
+  a.state.active = false;
+  b.state.active = true;
+  b.leader.sync();
+  assert.deepEqual(deliver([a, b]), ["b"], "a holds the lease but its window lost the focus");
+});

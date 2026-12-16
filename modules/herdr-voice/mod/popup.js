@@ -3,13 +3,18 @@
 // Settings are saved on request through `config.set` and apply to the next dictation; while a dictation is active
 // the save button is disabled and says why. It has its own connection to Earful while it is open.
 //
-// The setup section is a placeholder until task 7.6 (one-click install, model download, practice).
+// Opened at "setup" (from the mic's setup badge, or from the palette before setup has ended) it shows setup instead
+// (setup.js): install, model, key, mic and practice. The palette opens it with `mod.open`, which needs no copy of
+// the mod in the layout, so setup can start before the mic is placed.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { checking, closeOverlay, exec, keys, props, setShared, theme } from "herdr";
+import { checking, closeOverlay, exec, keys, layout, nextCommand, props, run, setShared, shared, theme } from "herdr";
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
+import { isCopy, micIn, withoutMic } from "./lib/placement.js";
+import { SETUP_DONE_KEY, SetupFlow } from "./setup.js";
+import { HEARTBEAT_MS } from "./lib/leader.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -53,8 +58,9 @@ export function outcomeNote(outcome) {
 export class Popup {
   init(_props, cx) {
     const p = props() ?? {};
-    this.section = p.section ?? "result";
-    this.setup = p.setup ?? null;
+    // From `mod.open` (the palette) there is no section: setup until it has ended, then the result.
+    this.section = p.section ?? (shared(SETUP_DONE_KEY) === true ? "result" : "setup");
+    this.setupFlow = this.section === "setup" ? new SetupFlow(this) : null;
     this.client = null;
     this.result = null;
     this.config = null;
@@ -68,21 +74,65 @@ export class Popup {
     this.limit = InputState.new({ placeholder: "seconds" });
     this.journey = false;
     this.recorded = "";
+    this.handle = cx.focus_handle();
     if (checking()) return;
-    if (p.journey === true) {
+    // Setup answers keys (Enter, S, arrows), so the dialog takes the keyboard.
+    this.handle.focus();
+    cx.timer.after(300, () => this.handle.focus());
+    // The popup also opens through `mod.open`, which passes no props, so here the journey sandbox's variable
+    // alone turns recording on; it only records words and holds nothing.
+    cx.spawn(async (cx) => {
+      this.journey = await journeySandbox(exec);
+      cx.notify();
+    });
+    // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
+    cx.timer.every(HEARTBEAT_MS, () => this.setupFlow?.renewHold());
+    // While setup's practice runs, the toggle key comes here (the mic leaves it to the popup, lib/leader.js).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "toggle" && this.setupFlow?.practiceActive()) await this.setupFlow.togglePractice(cx);
+        cx.notify();
+      }
+    });
+    if (this.setupFlow) {
       cx.spawn(async (cx) => {
-        this.journey = await journeySandbox(exec);
+        await this.setupFlow.load(cx);
         cx.notify();
       });
+      return;
     }
-    if (this.setup) return;
     cx.spawn(async (cx) => {
       await this.load(cx);
       cx.notify();
     });
   }
 
+  /** Leaves setup for the result and settings (its Done, or "Settings" while it runs). */
+  showSettings(cx) {
+    this.setupFlow?.close();
+    this.setupFlow = null;
+    cx.spawn(async (cx) => {
+      await this.load(cx);
+      cx.notify();
+    });
+  }
+
+  /** "Remove the mic": out of the layout; our copy of a built-in layout switches back to the original. */
+  removeMic(cx) {
+    try {
+      const l = layout();
+      run("layout.set", { layout: withoutMic(l) });
+      const name = shared("layout");
+      if (isCopy(name) && l?.cloned_from?.name) run("layout.switch", { name: l.cloned_from.name });
+    } catch (e) {
+      this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
+    }
+    cx.notify();
+  }
+
   async close() {
+    this.setupFlow?.close();
     this.client?.close();
     for (const s of [this.vocabulary, this.rules, this.language, this.limit]) s.release();
   }
@@ -90,7 +140,8 @@ export class Popup {
   async load(cx) {
     const found = await resolveEarful(exec);
     if (!found.ok) {
-      this.setup = { need: found.need, message: "Earful, the dictation service, is not installed" };
+      this.setupFlow = new SetupFlow(this);
+      await this.setupFlow.load(cx);
       return;
     }
     try {
@@ -187,8 +238,8 @@ export class Popup {
   /** In journeys: the words the popup shows, as a test checks them (ADR 0018). */
   record() {
     if (!this.journey) return;
-    const shown = this.setup
-      ? ["setup", this.setup.message]
+    const shown = this.setupFlow
+      ? this.setupFlow.words()
       : [
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
@@ -245,21 +296,34 @@ export class Popup {
         .child(div().text_size(11).text_color(t.dim).child(values.length > 1 ? "Change" : ""));
     };
 
-    const root = v_flex().id("hv-popup").size_full().p(16).bg(t.popover).text_color(t.foreground).overflow_y_scrollbar();
+    const root = v_flex()
+      .id("hv-popup")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") {
+          closeOverlay(p.overlay);
+          cx.stop_propagation();
+        } else if (this.setupFlow?.key(e.key, cx)) cx.stop_propagation();
+      })
+      .size_full()
+      .p(16)
+      .bg(t.popover)
+      .text_color(t.foreground)
+      .overflow_y_scrollbar();
     root.child(
       h_flex()
         .items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Dictation"))
         .child(div().id("hv-close").text_size(11).text_color(t.dim).cursor_pointer().on_click(() => closeOverlay(p.overlay)).child("Esc")),
     );
-    if (this.setup) {
-      root.child(heading("Set up")).child(
-        v_flex()
-          .gap(6)
-          .text_size(12.5)
-          .child(div().font_medium().child("Install the dictation service"))
-          .child(div().text_color(t.muted).whitespace_normal().child(this.setup.message))
-          .child(div().text_color(t.muted).whitespace_normal().child("Install Earful so `earful` is on your PATH, then click the mic again.")),
+    if (this.setupFlow) {
+      root.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up dictation")).child(this.setupFlow.render(t));
+      root.child(
+        h_flex()
+          .pt(14)
+          .gap(8)
+          .justify_end()
+          .child(button("hv-settings", "Settings", (cx) => this.showSettings(cx))),
       );
       return root;
     }
@@ -299,6 +363,24 @@ export class Popup {
       .child(choice("hv-model", "Model", models, this.model, (v) => (this.model = v)))
       .child(heading("Language"))
       .child(field(Input.new(this.language).h(30)))
+      .child(heading("Mic"))
+      .child(
+        h_flex()
+          .gap(8)
+          .items_center()
+          .child(div().flex_1().text_size(12.5).child({ shown: "At the bottom right of the terminal area", hidden: "Hidden; the key dictates" }[micIn(layout())] ?? "Not in this layout"))
+          .child(
+            micIn(layout())
+              ? button("hv-remove-mic", "Remove the mic", (cx) => this.removeMic(cx))
+              : button("hv-setup", "Set up…", (cx) => {
+                  this.setupFlow = new SetupFlow(this);
+                  cx.spawn(async (cx) => {
+                    await this.setupFlow.load(cx);
+                    cx.notify();
+                  });
+                }),
+          ),
+      )
       .child(heading("Toggle key"))
       .child(div().text_size(12.5).child(toggleKey).child(div().text_size(11).text_color(t.dim).child("Change it in keys.json")))
       .child(heading("Vocabulary"))

@@ -298,8 +298,12 @@ mod runs `layout.clone {name, as: "<name>-mic"}` first, then `layout.set` on the
 Copies and commands (decided for task 7.7): herdr delivers `<mod>.<command>` only to shown copies, and to every
 one of them. So exactly one placed copy always exists: the visible mic, or, for "Skip, use the key", a hidden
 zero-size copy (rendering nothing, notifying through `notify()`). Of the copies that run (two windows, a mic and
-a popup), a single leader acts on commands: copies elect it through the mod's shared state with a lease the leader
-renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice.
+a popup), a single copy acts on each command: copies elect it through the mod's shared state with a lease the leader
+renews while it runs, and the others ignore `toggle`, `cancel` and `popup`, so no command starts twice. Leadership
+follows the work: while a dictation is under way, the copy that started it acts on its toggle and cancel; while
+idle, the copy in the window that has the focus acts (herdr's `window().active`; among several there, the one
+holding the leader lease, else the lowest id), else the leader. A dictation whose copy is gone (its lease ran out)
+is finished, not dropped, by the next copy that acts, so its text is still delivered to its own target.
 
 - *Rejected: editing `layouts/main.json` directly*: herdr-app restores built-in layouts and moves edits to
   `<name>-edited`.
@@ -629,6 +633,63 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
 - **Model needs.** `State.needs` (`model`) is not shown yet: test mode reports it from the models folder, where
   journeys have no model, and the model step is setup's (task 7.6). A start without a model gets `error_model`,
   shown as "No speech model installed" with "Set up".
+
+### 21. Setup and placement readings (tasks 7.6, 7.7)
+Where decisions 10, 11 and 15 leave room, setup reads them as follows:
+
+- **Where.** Setup is the popup's first view (`setup.js`): five steps in order, each a done line with a check mark
+  or, for the first step not done, its text and buttons: "Install the dictation service" (or "Update Earful"),
+  "Pick a speech model", "Choose the toggle key", "Add the mic", "Try it". The palette entry "Dictation: set up,
+  last result and settings" opens it with `mod.open`, which needs no copy of the mod in the layout, so setup can
+  start before the mic is placed; the mic opens it from its setup badge. After setup has ended (shared
+  `herdr-voice.setup-done`) the palette entry opens the last result and settings, whose "Mic" row has "Remove the
+  mic" or "Set up…". Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
+- **Install.** The lock file is read from the mod's folder; its URLs must be Earful's GitHub releases (journeys
+  also allow `http://127.0.0.1:<port>/`, and only with `HERDR_JOURNEY_SANDBOX=1`). `uname -m` picks the asset;
+  each install works in a new folder of its own (`mktemp -d bin/.install-XXXXXX`), so a crashed run's leftovers are
+  never reused and two installs at once never meet. `curl -fsSL --proto =https --proto-redir =https` downloads
+  into it ("The download failed"), `sha256sum` checks it ("The download failed verification; nothing was
+  installed"), `tar -tvzf` lists it and anything but plain files and folders with relative paths inside the
+  archive (a link, `/…`, `..`) is refused, `tar --strip-components=1` unpacks it, and its `earful version --json`
+  must report the lock's version and a fitting protocol. It then moves to `bin/<version>/` (a folder already there
+  is used only if `diff -r` finds it equal to this checked copy, else it is moved aside; two runs that meet there
+  both end with the release in place), and `bin/current`
+  is switched with one rename of a new link. Only then is anything deleted: the work folder, with a broken
+  folder moved aside. An update installs beside the old version, which stays, and asks the old copy's service
+  to stop once idle.
+- **Model.** The catalogue comes from `models.list`; the suggested model is `base`. "Download <id>" calls
+  `models.install`, which brings the voice activity model with it; `event.models` shows "Downloading <id> ·
+  N%". The step is done when `State.needs` no longer has `model`; until then the mic shows the setup badge.
+- **Key.** Done when a key runs `herdr-voice.toggle`. Else "Use Ctrl+Space" (when free), or, when Ctrl+Space is
+  taken, three free alternatives; the choice is added to the `global` section of keys.json as one new line
+  (or a new `global` section), keeping the person's formatting, with `writeTextFile` (only if the file did not
+  change meanwhile). An entry the file already has for that key, even one herdr did not load, is never replaced:
+  setup says so instead.
+- **Mic.** The mic floats over the layout's tab node (`content.tab`) at the bottom right (`herdr-voice-mic`). On
+  a personal layout "Add the mic" edits it with `layout.set`; on a built-in one (main, terminals, win98) setup
+  says why and "Make my copy with the mic" runs `layout.clone {name, as: "<name>-mic"}` (titled "Herdr + mic"),
+  then `layout.set` on the copy, but only once herdr shows the copy: if the switch does not come within 2 s, setup
+  stops and changes nothing. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
+  notifies through herdr-app. A float is a structural edit, which herdr-app refuses on its own layouts, so on a
+  built-in layout even the hidden copy needs a copy of the layout: it is named `<name>-key`, titled "Herdr + key",
+  since it shows no mic. Setup run again on one of our copies edits it in place and retitles it ("+ mic" or
+  "+ key"). "Remove the mic" takes it out and switches such a copy back to its original.
+- **Leader** (design 11). Every placed copy gets each command and one acts (`lib/leader.js`): a dictation's own
+  copy while it is under way (shared `herdr-voice.owner`), else the copy whose window has the focus
+  (`window().active`, recorded in shared `herdr-voice.copies` at once when it changes, from render and at every
+  claim; among several there, the one holding the leader lease, else the lowest copy id), else the leader (shared
+  `herdr-voice.leader`). An orphan (a dictation this mod started whose owner lease ran out) is adopted and
+  finished by the copy that acts on the next toggle; another app's dictation stays "Busy". The
+  leases last 15 s, and each copy renews its own on a 5 s heartbeat while it runs, so a long dictation keeps its
+  copy and a copy that is gone loses its leases within 15 s; a copy that closes gives them up at once. The start
+  target is always the acting copy's `focused().terminal`. While setup's practice runs, the popup holds shared
+  `herdr-voice.practice` (15 s, renewed on its own heartbeat, dropped when practice ends or the popup closes) and
+  takes the toggle key itself; the mic ignores it.
+- **Practice.** A dictation with sink `return` on the popup's own connection; the step coaches each state
+  ("Starting… wait for the bars before you speak", "Speak now…", "Transcribing…"), shows "You said: “…”" and
+  "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it says "We can't hear you. Pick the
+  microphone you speak into:" and lists "System default" and `devices.list`; picking one sets `device` and starts
+  over. Live levels per device are not in protocol 1.0.0, so the list has none yet. Skip ends setup too.
 
 ## Risks / Trade-offs
 

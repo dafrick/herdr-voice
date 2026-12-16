@@ -13,9 +13,18 @@
       "words": "dictate dictation voice discard stop"
     },
     {
-      "title": "Dictation: last result and settings",
-      "command": "herdr-voice.popup",
-      "words": "dictate dictation voice settings vocabulary microphone model"
+      "title": "Dictation: set up, last result and settings",
+      "command": "mod.open",
+      "args": {
+        "name": "herdr-voice"
+      },
+      "words": "dictate dictation voice setup install settings vocabulary microphone model mic"
     }
-  ]
+  ],
+  "title": "Dictation",
+  "overlay": {
+    "kind": "dialog",
+    "width": 460,
+    "height": 560
+  }
 }

@@ -1,0 +1,91 @@
+// Journey J1.4 "Microphone, model and service problems" (add-voice-dictation task 10.4; herdr-app-ui spec "Starting
+// state", "Discarded and no-microphone states", "Notifications in the control", "Mod uses only Earful's public
+// interface"). Earful's test mode scripts the machine: no input device, a device that fails to open, no installed
+// model, a model that fails, and a service that dies while recording.
+import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
+import { agentReady, clickMic, mod, options } from "./helpers.ts";
+
+test.use({ journeyOptions: options });
+
+async function press(herdr: Herdr, journey: Journey, id = "press-key") {
+  await journey.you(id, "You press Ctrl+Space in the agent's pane", () => herdr.key("space", "Control_L"));
+}
+
+async function tone(earful: Earful) {
+  return { source: "wav" as const, path: earful.writeTone() };
+}
+
+test.describe("J1.4 Microphone, model and service problems", () => {
+  test("No microphone", async ({ herdr, journey, earful }) => {
+    await earful.start({ audio: { source: "none" } });
+    await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-no-mic");
+    await journey.outcome("no-mic", "The mic is crossed out: there is no input device; nothing records", async () => {
+      await expect(herdr).toShowInMod(mod, "nomic");
+      await expect(herdr).toShowNoNotes();
+    });
+    await journey.you("click-no-mic", "You click the crossed-out mic", () => clickMic(herdr));
+    await journey.outcome("no-mic-note", "The mic says “No microphone found” with “Choose microphone”", async () => {
+      await expect(herdr).toShowInMod(mod, "No microphone found");
+      await expect(herdr).toShowInMod(mod, "Choose microphone");
+    });
+  });
+
+  test("Microphone fails to open", async ({ herdr, journey, earful }) => {
+    await earful.start({ audio: { source: "unavailable", device: "USB Mic" } });
+    await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-usb");
+    await journey.outcome("mic-failed", "The mic says it couldn't use USB Mic, with “Choose microphone”", async () => {
+      await expect(herdr).toShowInMod(mod, "Couldn't use USB Mic");
+      await expect(herdr).toShowInMod(mod, "Choose microphone");
+    });
+  });
+
+  test("No model", async ({ herdr, journey, earful }) => {
+    const release = await earful.serveRelease();
+    await earful.start({ audio: await tone(earful), models: release.models });
+    await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-no-model");
+    await journey.outcome("no-model", "Nothing records: the mic says no speech model is installed, with “Set up”", async () => {
+      await expect(herdr).toShowInMod(mod, "No speech model installed");
+      await expect(herdr).toShowInMod(mod, "Set up");
+    });
+  });
+
+  test("Transcription fails", async ({ herdr, journey, earful }) => {
+    await earful.start({ audio: await tone(earful), transcripts: [{ result: "error", detail: "model crashed", delay_ms: 300 }] });
+    await agentReady(herdr, journey);
+    await press(herdr, journey);
+    await journey.check("recording", "The mic grows into × · level meter · ■ and records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("press-key-again", "You speak, then press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.outcome("model-failed", "The mic says it couldn't transcribe, with Show", async () => {
+      await expect(herdr).toShowInMod(mod, "Couldn't transcribe");
+      await expect(herdr).toShowInMod(mod, "Show");
+    });
+  });
+
+  test("Service stops while recording", async ({ herdr, journey, earful }) => {
+    await earful.start({ audio: await tone(earful), transcripts: [{ result: "text", text: "Back again", delay_ms: 300 }] });
+    const terminal = await agentReady(herdr, journey);
+    await press(herdr, journey);
+    await journey.check("recording", "The mic grows into × · level meter · ■ and records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.service("service-dies", "Earful dies while you speak", { branch: "service dies" }, () => earful.kill());
+    await journey.outcome("lost", "The mic says the dictation was lost", async () => {
+      await expect(herdr).toShowInMod(mod, "Dictation lost · Earful stopped");
+    });
+    await journey.you("press-key-restart", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.check("recording-again", "The mod starts Earful again and records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording", { timeout: 20_000 });
+    });
+    await journey.you("finish-restarted", "You speak, then press Ctrl+Space", () => herdr.key("space", "Control_L"));
+    await journey.outcome("inserted-again", "The text is in the agent's input", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> Back again");
+      await expect(herdr).toShowInMod(mod, "inserted");
+    });
+  });
+});

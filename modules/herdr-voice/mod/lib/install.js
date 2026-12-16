@@ -1,0 +1,168 @@
+// One-click Earful install (spec "One-click Earful install", design 10, ADR 0016): the release named in the mod's
+// earful.lock.json, downloaded with curl, checked with sha256sum, unpacked into
+// `$XDG_DATA_HOME/earful/bin/<version>/`, confirmed with `earful version --json`, and only then made current by
+// pointing the `bin/current` link at it. No root, no PATH change, and a copy the mod did not install (on PATH) is
+// never touched. Every program runs through `exec` with an argument list, never a shell.
+//
+// `exec` comes in as an argument, so Node tests it with a fake (tests/unit/install.test.ts).
+import { protocolFit } from "./earful.js";
+
+/** Where Earful's releases are downloaded from (scripts/lib/release.ts). */
+export const RELEASES = "https://github.com/dafrick/herdr-voice/releases/download/";
+
+/** Why an install stopped, for the person. */
+export class InstallError extends Error {
+  constructor(kind, message, detail) {
+    super(message);
+    this.name = "InstallError";
+    /** `lock`, `platform`, `download`, `verify`, `unpack`, `check`. */
+    this.kind = kind;
+    this.detail = detail;
+  }
+}
+
+/**
+ * The lock file's content, checked: `{version, protocol, assets: {"linux-x86_64": {url, sha256}, ...}}`. URLs must
+ * be Earful's GitHub releases; `loopback` also allows `http://127.0.0.1:<port>/`, the journeys' fixture server.
+ */
+export function parseLock(text, { loopback = false } = {}) {
+  let lock;
+  try {
+    lock = JSON.parse(text);
+  } catch {
+    throw new InstallError("lock", "The mod's earful.lock.json is broken");
+  }
+  const semver = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+  if (!semver.test(lock?.version ?? "") || !semver.test(lock?.protocol ?? "") || typeof lock.assets !== "object") {
+    throw new InstallError("lock", "The mod's earful.lock.json is broken");
+  }
+  for (const [key, asset] of Object.entries(lock.assets)) {
+    const okUrl = typeof asset?.url === "string" && (asset.url.startsWith(RELEASES) || (loopback && /^http:\/\/127\.0\.0\.1:\d+\//.test(asset.url)));
+    if (!okUrl || !/^[0-9a-f]{64}$/.test(asset?.sha256 ?? "")) {
+      throw new InstallError("lock", `The mod's earful.lock.json has a bad entry for ${key}`);
+    }
+  }
+  return lock;
+}
+
+/** The lock's platform key for `uname -m`: `linux-x86_64`, `linux-aarch64`. */
+export function platformKey(machine) {
+  const arch = { x86_64: "x86_64", amd64: "x86_64", aarch64: "aarch64", arm64: "aarch64" }[String(machine).trim()];
+  return arch ? `linux-${arch}` : null;
+}
+
+async function run(exec, cmd, args, kind, message, timeout = 60_000) {
+  let r;
+  try {
+    r = await exec(cmd, args, { timeout });
+  } catch (e) {
+    throw new InstallError(kind, message, `${cmd}: ${e?.message ?? e}`);
+  }
+  if (r.code !== 0) throw new InstallError(kind, message, `${cmd}: ${(r.stderr || r.stdout).trim()}`);
+  return r;
+}
+
+/**
+ * Problems with an archive's listing (`tar -tvzf`): only regular files and folders, with relative paths that stay
+ * inside the archive, are unpacked. Returns the first problem, or null.
+ */
+export function archiveProblem(listing) {
+  for (const line of listing.split("\n")) {
+    if (!line.trim()) continue;
+    const type = line[0];
+    if (type !== "-" && type !== "d") return `the archive holds a link or special file: ${line.trim()}`;
+    // The name is the last field (tar prints no "->" for files and folders).
+    const name = line.trim().split(/\s+/).slice(5).join(" ");
+    if (!name || name.startsWith("/") || name.split("/").includes("..")) return `the archive holds an unsafe path: ${name}`;
+  }
+  return null;
+}
+
+/**
+ * Installs the locked release into `dataHome`/earful/bin. `step(name)` reports progress: `download`, `verify`,
+ * `unpack`, `check`, `done`. Resolves `{bin, version}`; rejects with an `InstallError`.
+ *
+ * Everything happens in a new folder of its own (`bin/.install-XXXXXX`, from `mktemp -d`), so a crashed run's
+ * leftovers are never reused and two installs at once cannot meet. The checked release then moves to
+ * `bin/<version>/` (if another install got there first with the same files, that copy is used), and `bin/current`
+ * is switched to it with one rename. Only after that is a broken folder that stood in the way deleted. A failure
+ * before the switch leaves the installed Earful as it was.
+ */
+export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
+  const machine = (await run(exec, "uname", ["-m"], "platform", "Couldn't tell this computer's platform")).stdout;
+  const key = platformKey(machine);
+  const asset = key && lock.assets[key];
+  if (!asset) throw new InstallError("platform", `No Earful release for ${String(machine).trim() || "this platform"}`);
+  const binDir = `${dataHome}/earful/bin`;
+  await run(exec, "mkdir", ["-p", binDir], "download", "Couldn't create Earful's folder");
+  const work = (await run(exec, "mktemp", ["-d", `${binDir}/.install-XXXXXX`], "download", "Couldn't create Earful's folder")).stdout.trim();
+  if (!work.startsWith(`${binDir}/.install-`)) throw new InstallError("download", "Couldn't create Earful's folder", work);
+  const tmp = `${work}/earful.tar.gz`;
+  const staging = `${work}/earful`;
+  const target = `${binDir}/${lock.version}`;
+  const aside = `${work}/old`;
+  try {
+    step("download");
+    const https = asset.url.startsWith("https://");
+    await run(
+      exec,
+      "curl",
+      ["-fsSL", "--retry", "2", ...(https ? ["--proto", "=https", "--proto-redir", "=https"] : []), "-o", tmp, asset.url],
+      "download",
+      "The download failed",
+      600_000,
+    );
+    step("verify");
+    const sum = (await run(exec, "sha256sum", [tmp], "verify", "Couldn't check the download")).stdout.split(/\s+/)[0];
+    if (sum !== asset.sha256) throw new InstallError("verify", "The download failed verification; nothing was installed");
+    step("unpack");
+    const listing = (await run(exec, "tar", ["-tvzf", tmp], "unpack", "Couldn't unpack Earful")).stdout;
+    const problem = archiveProblem(listing);
+    if (problem) throw new InstallError("unpack", "The download is not a valid Earful release; nothing was installed", problem);
+    await run(exec, "mkdir", [staging], "unpack", "Couldn't unpack Earful");
+    await run(exec, "tar", ["-xzf", tmp, "-C", staging, "--strip-components=1", "--no-same-owner", "--no-same-permissions"], "unpack", "Couldn't unpack Earful");
+    step("check");
+    const fits = async (dir) => {
+      const r = await exec(`${dir}/earful`, ["version", "--json"], { timeout: 30_000 }).catch(() => null);
+      let v = {};
+      try {
+        v = JSON.parse(r?.stdout ?? "");
+      } catch {
+        v = {};
+      }
+      return r?.code === 0 && v.version === lock.version && protocolFit(v.protocol, lock.protocol) === "ok";
+    };
+    if (!(await fits(staging))) throw new InstallError("check", "The installed Earful is not the expected release");
+    // Into place. `mv -T` refuses a folder that is there already: the same release from another run (the same
+    // files as this checked copy: used as it is), or something else (moved aside, deleted after the switch). Two
+    // runs that meet here both end with the release in place, whichever moves first.
+    const same = async () => (await exec("diff", ["-r", staging, target], { timeout: 60_000 }).catch(() => ({ code: 2 }))).code === 0;
+    for (let attempt = 0; ; attempt++) {
+      if ((await exec("mv", ["-T", staging, target], { timeout: 30_000 }).catch(() => ({ code: 1 }))).code === 0) break;
+      if (await same()) break;
+      if (attempt >= 2) throw new InstallError("unpack", "Couldn't install Earful", `${target} is in the way`);
+      // Moving it aside may fail because another run moved it first; then this run tries again.
+      await exec("mv", ["-T", target, `${aside}-${attempt}`], { timeout: 30_000 }).catch(() => {});
+    }
+    // The switch: a new link, renamed over `current` in one step.
+    await run(exec, "ln", ["-s", lock.version, `${work}/current`], "unpack", "Couldn't install Earful");
+    await run(exec, "mv", ["-T", `${work}/current`, `${binDir}/current`], "unpack", "Couldn't install Earful");
+    step("done");
+    return { bin: `${binDir}/current/earful`, version: lock.version };
+  } finally {
+    await exec("rm", ["-rf", work], { timeout: 60_000 }).catch(() => {});
+  }
+}
+
+/** What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. */
+export function earfulStep(found, lock) {
+  if (found?.ok) return { done: true, text: `Earful ${found.version} is ready` };
+  if (found?.need === "update" && found.found?.fit === "too_new") {
+    return { text: `Earful ${found.found.version} is newer than herdr-voice; update the mod` };
+  }
+  if (found?.need === "update") {
+    const want = lock ? ` ${lock.version}` : "";
+    return { action: "Update Earful", text: `Earful ${found.found?.version ?? ""} is too old; herdr-voice needs Earful${want}`.replace("  ", " ") };
+  }
+  return { action: lock ? "Install" : null, text: lock ? `Install the dictation service (Earful ${lock.version})` : "Install the dictation service: no Earful release is pinned yet; put `earful` on your PATH" };
+}

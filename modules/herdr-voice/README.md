@@ -6,7 +6,7 @@ if you ask. The mod uses [Earful](../earful/README.md) to record and transcribe,
 
 Status: in development; the plan is in
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/). The mic, the key, the
-palette entries and the popup work with an `earful` on PATH; one-click setup and placing the mic come next.
+palette entries, the popup and setup work; the one-click Earful install waits for the first Earful release.
 
 ## What it does
 
@@ -18,9 +18,12 @@ palette entries and the popup work with an `earful` on PATH; one-click setup and
 - A popup with the last result (copy, copy without replacements, insert again, clear) and the settings:
   microphone, model, language, vocabulary, replacement rules and recording limit.
 
-## What it will do
+## Setup
 
-- One-click setup that installs a pinned, verified Earful, a model and the mic (task 7.6, 7.7).
+Open the palette and run "Dictation: set up, last result and settings". Setup finds or installs Earful (a pinned,
+verified release, or the `earful` on your PATH), downloads a speech model, binds Ctrl+Space (or another key if that
+one is taken), adds the mic to your layout (on Herdr's own layout it makes your copy, "Herdr + mic"; "Skip, use the
+key" adds none), and lets you try it once. Enter runs each step's main button.
 
 ## More
 

@@ -1,0 +1,254 @@
+// Setup and placement helpers (mod/lib/install.js, placement.js, leader.js, keys.js, practice.js).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { InstallError, archiveProblem, earfulStep, installEarful, parseLock, platformKey } from "../../mod/lib/install.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMic, withoutMic } from "../../mod/lib/placement.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { FLAT_MS, FlatWatch, coach } from "../../mod/lib/practice.js";
+
+const sha = "a".repeat(64);
+const lock = {
+  version: "0.2.0",
+  protocol: "1.0.0",
+  assets: {
+    "linux-x86_64": { url: "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz", sha256: sha },
+    "linux-aarch64": { url: "https://github.com/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-aarch64.tar.gz", sha256: sha },
+  },
+};
+
+test("the lock file must name Earful's releases (loopback only when allowed)", () => {
+  assert.equal(parseLock(JSON.stringify(lock)).version, "0.2.0");
+  const local = { ...lock, assets: { "linux-x86_64": { url: "http://127.0.0.1:4100/e.tar.gz", sha256: sha } } };
+  assert.throws(() => parseLock(JSON.stringify(local)), /bad entry/);
+  assert.equal(parseLock(JSON.stringify(local), { loopback: true }).version, "0.2.0");
+  const evil = { ...lock, assets: { "linux-x86_64": { url: "https://example.com/e.tar.gz", sha256: sha } } };
+  assert.throws(() => parseLock(JSON.stringify(evil), { loopback: true }), /bad entry/);
+  assert.throws(() => parseLock("{"), /broken/);
+  assert.equal(platformKey("x86_64\n"), "linux-x86_64");
+  assert.equal(platformKey("riscv64"), null);
+});
+
+/** A fake `exec` that records commands; `answers(cmd, args)` gives the result. */
+function fakeExec(answers: (cmd: string, args: string[]) => { code?: number; stdout?: string } | undefined) {
+  const calls: string[][] = [];
+  const exec = async (cmd: string, args: string[]) => {
+    calls.push([cmd, ...args]);
+    const a = answers(cmd, args) ?? {};
+    return { code: a.code ?? 0, stdout: a.stdout ?? "", stderr: "" };
+  };
+  return { exec, calls };
+}
+
+const work = "/d/earful/bin/.install-abc123";
+const listing = [
+  "drwxr-xr-x 0/0         0 2026-12-16 00:00 earful-0.2.0-linux-x86_64/",
+  "-rwxr-xr-x 0/0  31000000 2026-12-16 00:00 earful-0.2.0-linux-x86_64/earful",
+  "drwxr-xr-x 0/0         0 2026-12-16 00:00 earful-0.2.0-linux-x86_64/libexec/",
+].join("\n");
+
+/** The answers of a good install; `over` changes some. */
+function machine(over: (cmd: string, args: string[]) => { code?: number; stdout?: string } | undefined = () => undefined) {
+  return fakeExec((cmd, args) => {
+    const o = over(cmd, args);
+    if (o) return o;
+    if (cmd === "uname") return { stdout: "x86_64\n" };
+    if (cmd === "mktemp") return { stdout: `${work}\n` };
+    if (cmd === "sha256sum") return { stdout: `${sha}  ${work}/earful.tar.gz\n` };
+    if (cmd === "tar" && args[0] === "-tvzf") return { stdout: listing };
+    if (cmd.endsWith("/earful")) return { stdout: JSON.stringify({ version: "0.2.0", protocol: "1.0.0" }) };
+  });
+}
+
+test("install: a fresh folder, download, verify, list, unpack, check, move, then the current link", async () => {
+  const steps: string[] = [];
+  const { exec, calls } = machine();
+  const r = await installEarful({ exec, lock, dataHome: "/d", step: (s: string) => steps.push(s) });
+  assert.deepEqual(r, { bin: "/d/earful/bin/current/earful", version: "0.2.0" });
+  assert.deepEqual(steps, ["download", "verify", "unpack", "check", "done"]);
+  const curl = calls.find((c) => c[0] === "curl")!;
+  assert.ok(curl.includes("--proto") && curl.includes("=https"), curl.join(" "));
+  const at = (pred: (c: string[]) => boolean) => calls.findIndex(pred);
+  assert.ok(at((c) => c[0] === "tar" && c[1] === "-tvzf") < at((c) => c[0] === "tar" && c[1] === "-xzf"), "listed before unpacking");
+  assert.ok(at((c) => c[0] === `${work}/earful/earful`) < at((c) => c[0] === "mv" && c[2] === `${work}/earful`), "checked before moving");
+  assert.deepEqual(calls.find((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"), ["mv", "-T", `${work}/current`, "/d/earful/bin/current"]);
+  assert.deepEqual(calls.at(-1), ["rm", "-rf", work], "only its own folder is removed");
+  assert.ok(!calls.some((c) => c[0] === "rm" && c.includes("/d/earful/bin/0.2.0")), "never deletes a release in place");
+});
+
+test("install: a checksum mismatch installs nothing and says so", async () => {
+  const { exec, calls } = machine((cmd) => (cmd === "sha256sum" ? { stdout: `${"b".repeat(64)}  x` } : undefined));
+  await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => e.kind === "verify" && /failed verification/.test(e.message));
+  assert.ok(!calls.some((c) => (c[0] === "tar" && c[1] === "-xzf") || c[0] === "ln"));
+});
+
+test("install: links, absolute paths and .. in the archive are refused before unpacking", async () => {
+  for (const bad of [
+    "lrwxrwxrwx 0/0 0 2026-12-16 00:00 earful-0.2.0/earful -> /bin/sh",
+    "hrwxr-xr-x 0/0 0 2026-12-16 00:00 earful-0.2.0/x link to earful-0.2.0/earful",
+    "-rwxr-xr-x 0/0 1 2026-12-16 00:00 /etc/passwd",
+    "-rwxr-xr-x 0/0 1 2026-12-16 00:00 earful-0.2.0/../../.bashrc",
+  ]) {
+    assert.ok(archiveProblem(bad), bad);
+    const { exec, calls } = machine((cmd, args) => (cmd === "tar" && args[0] === "-tvzf" ? { stdout: `${listing}\n${bad}` } : undefined));
+    await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => e.kind === "unpack");
+    assert.ok(!calls.some((c) => c[0] === "tar" && c[1] === "-xzf"), bad);
+  }
+  assert.equal(archiveProblem(listing), null);
+});
+
+test("install: a binary that reports another version is not made current", async () => {
+  const { exec, calls } = machine((cmd) => (cmd.endsWith("/earful") ? { stdout: JSON.stringify({ version: "0.1.0", protocol: "1.0.0" }) } : undefined));
+  await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => e.kind === "check");
+  assert.ok(!calls.some((c) => c[0] === "ln" || (c[0] === "mv" && c[2]?.endsWith("/earful"))));
+});
+
+test("install: the same release installed by another run at once is used, not replaced", async () => {
+  // Its own move fails (the folder is there) and the folder there has the same files as the checked copy.
+  const { exec, calls } = machine((cmd, args) => {
+    if (cmd === "mv" && args[1] === `${work}/earful`) return { code: 1 };
+    if (cmd === "diff") return { code: 0 };
+  });
+  await installEarful({ exec, lock, dataHome: "/d" });
+  assert.deepEqual(calls.find((c) => c[0] === "diff"), ["diff", "-r", `${work}/earful`, "/d/earful/bin/0.2.0"], "compared with the checked copy");
+  assert.ok(!calls.some((c) => c[0] === "mv" && c[2] === "/d/earful/bin/0.2.0"), "the other run's folder is not moved aside");
+  assert.ok(calls.some((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"));
+});
+
+test("install: a folder in the way that differs is moved aside, and deleted only after the switch", async () => {
+  let moves = 0;
+  const { exec, calls } = machine((cmd, args) => {
+    if (cmd === "mv" && args[1] === `${work}/earful` && moves++ === 0) return { code: 1 };
+    if (cmd === "diff") return { code: 1 };
+  });
+  await installEarful({ exec, lock, dataHome: "/d" });
+  const aside = calls.findIndex((c) => c[0] === "mv" && c[2] === "/d/earful/bin/0.2.0" && c[3].startsWith(`${work}/old`));
+  const link = calls.findIndex((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current");
+  const removed = calls.findIndex((c) => c[0] === "rm" && c[2] === work);
+  assert.ok(aside >= 0 && aside < link && link < removed, calls.map((c) => c.join(" ")).join("\n"));
+});
+
+test("install: two runs that both find a broken folder both succeed", async () => {
+  // This run loses every race: the other run moves the broken folder aside first (so this move-aside fails) and
+  // then puts the same release in place (so this run's second move fails, and the comparison then matches).
+  let moves = 0;
+  let diffs = 0;
+  const { exec, calls } = machine((cmd, args) => {
+    if (cmd === "mv" && args[1] === `${work}/earful`) return { code: moves++ < 2 ? 1 : 0 };
+    if (cmd === "mv" && args[1] === "/d/earful/bin/0.2.0") return { code: 1 };
+    if (cmd === "diff") return { code: diffs++ === 0 ? 1 : 0 };
+  });
+  const r = await installEarful({ exec, lock, dataHome: "/d" });
+  assert.equal(r.version, "0.2.0");
+  assert.ok(calls.some((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"));
+});
+
+test("the Earful step names install, update and newer", () => {
+  assert.equal(earfulStep({ ok: true, version: "0.2.0" }, lock).done, true);
+  assert.equal(earfulStep({ ok: false, need: "install" }, lock).action, "Install");
+  const old = earfulStep({ ok: false, need: "update", found: { version: "0.1.0", fit: "too_old" } }, lock);
+  assert.deepEqual([old.action, old.text], ["Update Earful", "Earful 0.1.0 is too old; herdr-voice needs Earful 0.2.0"]);
+  assert.equal(earfulStep({ ok: false, need: "update", found: { version: "9.0.0", fit: "too_new" } }, lock).action, undefined);
+  assert.equal(earfulStep({ ok: false, need: "install" }, null).action, null);
+});
+
+const layout = {
+  id: "root",
+  type: "row",
+  children: [{ id: "side", type: "block", content: { mod: "spaces" } }, { id: "main", type: "block", content: { tab: "active" }, floating: [{ id: "board", content: { mod: "board" } }] }],
+};
+
+test("placement: the mic floats over the tab node, bottom right, and comes out again", () => {
+  assert.equal(tabNode(layout).id, "main");
+  assert.equal(micIn(layout), null);
+  const shown = withMic(layout);
+  assert.equal(micIn(shown), "shown");
+  assert.deepEqual(tabNode(shown).floating.at(-1), { id: "herdr-voice-mic", content: { mod: "herdr-voice", props: {} }, edge: "bottom", align: "end" });
+  assert.equal(tabNode(shown).floating.length, 2, "other floats stay");
+  assert.equal(micIn(withMic(shown, { hidden: true })), "hidden");
+  assert.equal(tabNode(withMic(shown, { hidden: true })).floating.length, 2, "the mic is replaced, not added twice");
+  assert.deepEqual(withoutMic(shown), layout);
+  assert.equal(micIn(layout), null, "the original is not changed");
+  assert.throws(() => withMic({ id: "r", type: "block", content: { mod: "x" } }), /no terminals/);
+  assert.deepEqual([BUILT_IN.includes("main"), copyName("main"), copyTitle("main")], [true, "main-mic", "Herdr + mic"]);
+});
+
+test("keys: the default when free, alternatives when taken, the person's file kept", () => {
+  assert.deepEqual(keyStatus([{ section: "global", keys: "ctrl-space", action: "herdr-voice.toggle" }]), { bound: "ctrl-space" });
+  assert.equal(keyStatus([]).free[0], "ctrl-space");
+  const taken = keyStatus([{ section: "terminal", keys: "ctrl-space", action: "send:x" }]);
+  assert.deepEqual(taken.taken, { keys: "ctrl-space", action: "send:x" });
+  assert.equal(taken.free[0], "ctrl-alt-space");
+  const file = '{\n  "global": {\n    "ctrl-t": "tab.new"\n  },\n  "terminal": { "ctrl-c": "terminal" }\n}\n';
+  const text = withBinding(file, "ctrl-alt-space");
+  assert.deepEqual(JSON.parse(text), { global: { "ctrl-t": "tab.new", "ctrl-alt-space": "herdr-voice.toggle" }, terminal: { "ctrl-c": "terminal" } });
+  // One line added; every other line as the person wrote it.
+  assert.deepEqual(text.split("\n").filter((l) => !file.split("\n").includes(l)), ['    "ctrl-alt-space": "herdr-voice.toggle",']);
+  assert.throws(() => withBinding('{"global": {"ctrl-space": "send:x"}}', "ctrl-space"), /already binds ctrl-space/);
+  assert.equal(withBinding('{"global": {"ctrl-space": "herdr-voice.toggle"}}', "ctrl-space"), '{"global": {"ctrl-space": "herdr-voice.toggle"}}');
+  assert.deepEqual(JSON.parse(withBinding('{"terminal": {"ctrl-c": "terminal"}}', "f8")), { global: { f8: "herdr-voice.toggle" }, terminal: { "ctrl-c": "terminal" } });
+  assert.deepEqual(JSON.parse(withBinding("{}", "f8")), { global: { f8: "herdr-voice.toggle" } });
+  assert.deepEqual(JSON.parse(withBinding('{"global": {}}', "f8")), { global: { f8: "herdr-voice.toggle" } });
+  assert.deepEqual(JSON.parse(withBinding("", "f8")), { global: { f8: "herdr-voice.toggle" } });
+  assert.equal(keyLabel("ctrl-alt-space"), "Ctrl+Alt+Space");
+  assert.equal(keyLabel("f8"), "F8");
+});
+
+test("practice: flat for 4 s means it can't hear; any sound clears it", () => {
+  let t = 0;
+  const w = new FlatWatch(() => t);
+  assert.equal(w.level([0, 0, 0, 0, 0, 0, 0, 0]), false);
+  t = FLAT_MS;
+  assert.equal(w.level([0, 0, 0, 0, 0, 0, 0, 0.01]), true);
+  const heard = new FlatWatch(() => t);
+  heard.level([0.5]);
+  t += FLAT_MS * 2;
+  assert.equal(heard.level([0]), false);
+  assert.match(coach("recording", "Ctrl+Space"), /Speak now/);
+});
+
+test("placement on a built-in layout: a copy, then the edit; a switch that never comes changes nothing", async () => {
+  const runs: [string, unknown][] = [];
+  let shown = "main";
+  const herdr = (switches: boolean) => ({
+    run: (cmd: string, args: unknown) => {
+      runs.push([cmd, args]);
+      if (cmd === "layout.clone" && switches) shown = (args as { as: string }).as;
+    },
+    layout: () => layout,
+    shared: (k: string) => (k === "layout" ? shown : undefined),
+    sleep: async () => {},
+  });
+  assert.equal(await placeMic(herdr(true)), "main-mic");
+  const set = runs.find(([c]) => c === "layout.set")![1] as { layout: { title: string } };
+  assert.equal(set.layout.title, "Herdr + mic");
+  assert.equal(micIn(set.layout), "shown");
+
+  runs.length = 0;
+  shown = "main";
+  await assert.rejects(placeMic(herdr(false), { waitMs: 200 }), /did not switch/);
+  assert.ok(!runs.some(([c]) => c === "layout.set"), "the built-in layout is never edited");
+
+  runs.length = 0;
+  shown = "main";
+  assert.equal(await placeMic(herdr(true), { hidden: true }), "main-key");
+  const hidden = runs.find(([c]) => c === "layout.set")![1] as { layout: { title: string } };
+  assert.deepEqual([hidden.layout.title, micIn(hidden.layout)], ["Herdr + key", "hidden"]);
+  assert.ok(isCopy("main-key") && isCopy("main-mic") && !isCopy("mine-mic"));
+
+  // Setup again on our "Herdr + mic" copy, choosing Skip: the copy is edited in place and retitled.
+  runs.length = 0;
+  shown = "main-mic";
+  assert.equal(await placeMic(herdr(true), { hidden: true }), "main-mic");
+  assert.deepEqual(runs.map(([c]) => c), ["layout.set"]);
+  const retitled = runs[0][1] as { layout: { title: string } };
+  assert.deepEqual([retitled.layout.title, micIn(retitled.layout)], ["Herdr + key", "hidden"]);
+
+  runs.length = 0;
+  shown = "mine";
+  assert.equal(await placeMic(herdr(true)), "mine");
+  assert.deepEqual(runs.map(([c]) => c), ["layout.set"], "a personal layout is edited in place");
+});

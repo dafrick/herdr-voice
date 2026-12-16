@@ -1,11 +1,14 @@
 // Shared setup of the herdr-voice journeys: the mic floating where design 11 puts it (bottom right of the terminal
 // area; placing it is task 7.7's "Add the mic", so the journeys put it there themselves), Earful's test mode on
 // PATH, and a space with the fake agent.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
 
 export const mod = "herdr-voice";
+/** What the popup (and setup in it) shows, for `toShowInMod`. */
+export const popup = "herdr-voice/popup";
 
 /** The journey options of every herdr-voice journey. */
 export const options: JourneyOptions = {
@@ -48,8 +51,10 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
  * without bracketed paste. Returns the terminal's address.
  */
-export async function openAgent(herdr: Herdr, { paste = true } = {}): Promise<string> {
-  const opened = (await herdr.do("space.new", { name: "demo", argv: ["node", agent, ...(paste ? [] : ["--no-paste"])] })) as { terminal: string };
+export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "" } = {}): Promise<string> {
+  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : [])];
+  // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
+  const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
   await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), 10_000, "the agent's input line");
   return terminal;
@@ -68,4 +73,25 @@ export async function agentReady(herdr: Herdr, journey: Journey, { paste = true 
     await expect(herdr).toReportNoErrors();
   });
   return terminal;
+}
+
+/** Puts a lock file into the sandbox's copy of the mod, naming a release the journey serves (never a real one). */
+export function writeLock(herdr: Herdr, lock: unknown): void {
+  writeFileSync(join(herdr.home, "mods", mod, "earful.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+}
+
+/**
+ * Opens setup from the palette, as a person does before the mic is placed: two steps, typing (the palette shows)
+ * and choosing. `choose` is the id of the second step, whose screenshot is the setup dialog; `palette` the first's,
+ * which differs when the mic is on screen.
+ */
+export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string, palette = "open-palette"): Promise<void> {
+  await journey.you(palette, "You open the palette and type “Dictation”", branch ? { branch } : {}, async () => {
+    await herdr.key("p", "Control_L", "Shift_L");
+    await herdr.type("Dictation: set up");
+  });
+  await journey.you(choose, "You choose “Dictation: set up, last result and settings”", async () => {
+    await herdr.key("Return");
+    await expect(herdr).toShowOverlay(mod);
+  });
 }

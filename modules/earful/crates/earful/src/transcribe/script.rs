@@ -45,6 +45,31 @@ pub struct Script {
     /// Where the service's clipboard writes: the system clipboard (the default), a file, or nowhere.
     #[serde(default)]
     pub clipboard: ScriptClipboard,
+    /// The model catalogue in place of the built-in one, downloaded from a local fixture server
+    /// (`http://127.0.0.1:<port>` is allowed). With it, a model counts as installed only when its file is in the
+    /// models folder, as without a script; without it, any selected model counts.
+    #[serde(default)]
+    pub models: Option<Vec<ScriptModel>>,
+}
+
+/// One model of a script's catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptModel {
+    /// The id clients and the config use, such as `base`.
+    pub id: String,
+    /// Where it is downloaded from.
+    pub url: String,
+    /// Its SHA-256, 64 lowercase hex digits.
+    pub sha256: String,
+    /// Its size in bytes.
+    pub size_bytes: u64,
+    /// Whether it only knows English.
+    #[serde(default)]
+    pub english_only: bool,
+    /// Whether this is the voice activity model, which installs with every Whisper model (at most one).
+    #[serde(default)]
+    pub vad: bool,
 }
 
 /// The clipboard of a test-mode service.
@@ -161,6 +186,44 @@ impl Script {
             ScriptAudio::None => Box::new(NoDeviceSource),
             ScriptAudio::Unavailable { device } => Box::new(UnavailableSource::new(device)),
         })
+    }
+
+    /// The script's model catalogue, if it has one: its Whisper models, and its voice activity model if one is
+    /// marked `vad`. Files are named `ggml-<id>.bin`.
+    pub fn catalogue(&self) -> Result<Option<crate::models::catalogue::Catalogue>, String> {
+        use crate::models::catalogue::{Catalogue, Entry};
+        let Some(models) = &self.models else {
+            return Ok(None);
+        };
+        let entry = |m: &ScriptModel| Entry {
+            id: m.id.clone(),
+            file: format!("ggml-{}.bin", m.id),
+            url: m.url.clone(),
+            sha256: m.sha256.clone(),
+            size_bytes: m.size_bytes,
+            english_only: m.english_only,
+        };
+        let vads: Vec<&ScriptModel> = models.iter().filter(|m| m.vad).collect();
+        if vads.len() > 1 {
+            return Err("invalid test script: at most one model may be `vad`".into());
+        }
+        if let Some(m) = models.iter().find(|m| {
+            m.sha256.len() != 64
+                || !m
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        }) {
+            return Err(format!(
+                "invalid test script: model {} needs a 64-digit lowercase hex sha256",
+                m.id
+            ));
+        }
+        let catalogue = Catalogue::new(models.iter().filter(|m| !m.vad).map(entry).collect());
+        Ok(Some(match vads.first() {
+            Some(vad) => catalogue.with_vad(entry(vad)),
+            None => catalogue,
+        }))
     }
 
     /// The transcriber the script describes.
@@ -393,5 +456,37 @@ mod tests {
         token.cancel();
         assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_catalogue_needs_lowercase_hex_and_at_most_one_vad() {
+        let model = |id: &str, sha: &str, vad: bool| serde_json::json!({"id": id, "url": "http://127.0.0.1:1/x", "sha256": sha, "size_bytes": 3, "vad": vad});
+        let ok = "a".repeat(64);
+        let parse = |models: serde_json::Value| {
+            Script::parse(
+                &serde_json::json!({"version": 1, "models": models}).to_string(),
+                Path::new("/"),
+            )
+            .unwrap()
+            .catalogue()
+        };
+        let cat = parse(serde_json::json!([
+            model("base", &ok, false),
+            model("silero", &ok, true)
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(cat.ids(), ["base"]);
+        assert_eq!(cat.vad().unwrap().file, "ggml-silero.bin");
+        assert!(
+            parse(serde_json::json!([
+                model("a", &ok, true),
+                model("b", &ok, true)
+            ]))
+            .is_err()
+        );
+        assert!(parse(serde_json::json!([model("a", &"A".repeat(64), false)])).is_err());
+        let none = Script::parse(r#"{"version": 1}"#, Path::new("/")).unwrap();
+        assert!(none.catalogue().unwrap().is_none());
     }
 }
