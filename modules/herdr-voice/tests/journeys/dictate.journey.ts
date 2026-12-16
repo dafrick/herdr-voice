@@ -54,11 +54,12 @@ test.describe("J1.1 Dictate into an agent", () => {
   test("From the palette", async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey);
-    await journey.you("palette", "You open the palette and run “Dictate: start or finish”", { branch: "palette" }, async () => {
+    await journey.you("palette", "You open the palette and type “Dictate”", { branch: "palette" }, async () => {
       await herdr.key("p", "Control_L", "Shift_L");
       await herdr.type("Dictate: start");
-      await herdr.key("Return");
+      await expect.poll(async () => (await herdr.status()).overlays.length, { timeout: 10_000 }).toBeGreaterThan(0);
     });
+    await journey.you("palette-choose", "You choose “Dictate: start or finish”", () => herdr.key("Return"));
     await recording(herdr, journey);
     await journey.you("press-key-again", "You speak, then press Ctrl+Space again", { branch: "key" }, () => herdr.key("space", "Control_L"));
     await inserted(herdr, journey, terminal);

@@ -16,11 +16,20 @@ export const tolerance = {
   maxDifferentPixels: 0.0001,
 };
 
+/** One frame of a path's GIF. */
+export interface Frame {
+  file: string;
+  caption: string;
+}
+
 export interface Tools {
   /** True when two PNG files show the same picture within `tolerance`. */
   similar(a: string, b: string): boolean;
-  /** Writes an animated GIF of the frames, about one second each. */
-  gif(frames: string[], out: string): void;
+  /**
+   * Writes an animated GIF of the frames, about one second each, each with its caption below it (the step's number
+   * and title, so what the person does shows even when the screen looks the same after it).
+   */
+  gif(frames: Frame[], out: string): void;
 }
 
 function tool(cmd: string, args: string[]): { status: number; output: string } {
@@ -75,8 +84,18 @@ export const realTools: Tools = {
   gif(frames, out) {
     const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
     try {
+      // The caption band, in the dev shell's pinned font (nix/shell.nix), so every machine draws it the same.
+      const font = process.env.EARFUL_JOURNEY_FONT;
+      if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
+      const files = frames.map((f, i) => {
+        const file = join(dir, `frame-${i}.png`);
+        const r = tool("magick", [f.file, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+          "-splice", "0x40", "-annotate", "+0+11", f.caption, file]);
+        if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
+        return file;
+      });
       // The concat demuxer ignores the last duration, so the last frame is listed twice.
-      const list = [...frames, frames[frames.length - 1]].map((f) => `file '${f.replace(/'/g, "'\\''")}'\nduration 1\n`).join("");
+      const list = [...files, files[files.length - 1]].map((f) => `file '${f.replace(/'/g, "'\\''")}'\nduration 1\n`).join("");
       writeFileSync(join(dir, "frames.txt"), list);
       const filter = "fps=1,scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none";
       const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
@@ -140,7 +159,8 @@ export function writeJourneys(outDir: string, title: string, graphs: Graph[], sh
       expected.add(rel);
       const out = join(outDir, rel);
       if (existsSync(out) && !graphChanged && !p.steps.some((s) => newShots.has(s))) continue;
-      tools.gif(p.steps.map((s) => join(outDir, files.shot(g.journey, s))), out);
+      const title = (id: string) => g.nodes.find((n) => n.id === id)?.title ?? id;
+      tools.gif(p.steps.map((s, i) => ({ file: join(outDir, files.shot(g.journey, s)), caption: `${i + 1}/${p.steps.length} · ${title(s)}` })), out);
       changed.push(rel);
     }
   }

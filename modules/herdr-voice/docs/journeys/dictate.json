@@ -84,7 +84,7 @@
     {
       "id": "palette",
       "kind": "you",
-      "title": "You open the palette and run “Dictate: start or finish”",
+      "title": "You open the palette and type “Dictate”",
       "checks": [],
       "column": 2,
       "row": 2,
@@ -104,18 +104,13 @@
       ]
     },
     {
-      "id": "recording",
-      "kind": "check",
-      "title": "The mic grows into × · level meter · ■ and records",
-      "checks": [
-        "herdr-voice shows \"recording\""
-      ],
+      "id": "palette-choose",
+      "kind": "you",
+      "title": "You choose “Dictate: start or finish”",
+      "checks": [],
       "column": 3,
       "row": 0,
       "paths": [
-        "by-click",
-        "by-key",
-        "cancel",
         "from-the-palette"
       ]
     },
@@ -133,11 +128,27 @@
       ]
     },
     {
+      "id": "recording",
+      "kind": "check",
+      "title": "The mic grows into × · level meter · ■ and records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "cancel",
+        "from-the-palette"
+      ]
+    },
+    {
       "id": "click-finish",
       "kind": "you",
       "title": "You speak, then click ■",
       "checks": [],
-      "column": 4,
+      "column": 5,
       "row": 0,
       "paths": [
         "by-click"
@@ -148,7 +159,7 @@
       "kind": "you",
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
-      "column": 4,
+      "column": 5,
       "row": 1,
       "paths": [
         "by-key",
@@ -160,7 +171,7 @@
       "kind": "you",
       "title": "You click ×",
       "checks": [],
-      "column": 4,
+      "column": 5,
       "row": 2,
       "paths": [
         "cancel"
@@ -176,7 +187,7 @@
         "the terminal does not show \"sent:\"",
         "no notification"
       ],
-      "column": 5,
+      "column": 6,
       "row": 0,
       "paths": [
         "by-click",
@@ -193,7 +204,7 @@
         "the terminal does not show \"Add a test\"",
         "no notification"
       ],
-      "column": 5,
+      "column": 6,
       "row": 1,
       "paths": [
         "cancel"
@@ -206,7 +217,7 @@
       "checks": [
         "herdr-voice shows \"mic\""
       ],
-      "column": 6,
+      "column": 7,
       "row": 0,
       "paths": [
         "by-click",
@@ -221,7 +232,7 @@
       "checks": [
         "herdr-voice shows \"mic\""
       ],
-      "column": 6,
+      "column": 7,
       "row": 1,
       "paths": [
         "cancel"
@@ -344,6 +355,13 @@
     },
     {
       "from": "palette",
+      "to": "palette-choose",
+      "paths": [
+        "from-the-palette"
+      ]
+    },
+    {
+      "from": "palette-choose",
       "to": "recording",
       "paths": [
         "from-the-palette"
@@ -419,6 +437,7 @@
         "start",
         "idle",
         "palette",
+        "palette-choose",
         "recording",
         "press-key-again",
         "inserted",

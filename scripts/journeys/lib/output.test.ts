@@ -16,12 +16,14 @@ const paths = (lastTitle = "Shows Hello") => [
 ];
 
 /** Fake tools: "screenshots" are text files, similar when their first line matches; a GIF lists its frames' text. */
-const fake: Tools & { gifs: number } = {
+const fake: Tools & { gifs: number; captions: string[] } = {
   gifs: 0,
   similar: (a, b) => readFileSync(a, "utf8").split("\n")[0] === readFileSync(b, "utf8").split("\n")[0],
+  captions: [] as string[],
   gif(frames, out) {
     this.gifs++;
-    writeFileSync(out, frames.map((f) => readFileSync(f, "utf8")).join("|"));
+    this.captions.push(...frames.map((f) => f.caption));
+    writeFileSync(out, frames.map((f) => readFileSync(f.file, "utf8")).join("|"));
   },
 };
 
@@ -43,6 +45,8 @@ test("writes the graph, storyboard, one screenshot per step, a GIF per path and 
     "sample/hello.png", "sample/open.png", "sample/waved.png",
   ]);
   assert.equal(readFileSync(join(out, "sample-a-greets.gif"), "utf8"), "o|h");
+  // Each GIF frame is captioned with its step's number and title, so what the person does shows.
+  assert.ok(fake.captions.some((c) => /^1\/2 · /.test(c)), fake.captions.join(", "));
 });
 
 test("a rerun within tolerance changes nothing; a screenshot beyond it is replaced with its GIFs", () => {

@@ -6,7 +6,7 @@
 // at most one action). Timed forms (the check mark, "Discarded", notes, busy) carry `ms`; the mod schedules their
 // end with a timer, or, in journeys, holds them until the journey releases them.
 
-import { NOTE, OUTCOME, STATE } from "./known.js";
+import { NEED, NOTE, OUTCOME, STATE } from "./known.js";
 
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
 export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, hoverGrace: 2000 };
@@ -82,6 +82,14 @@ export function outcomeForm(outcome, device) {
   }
 }
 
+/**
+ * Whether `session` is an orphan this copy should finish: started by this mod (`client`, the hello name) in a copy
+ * that no longer owns it (no fresh owner lease, lib/leader.js). Another app's dictation is never one.
+ */
+export function orphaned(session, { client, ownerFresh }) {
+  return Boolean(session) && session.owner === client && !ownerFresh;
+}
+
 /** The mod's state of the control. Mutated by the methods below; `view()` reads it. */
 export class Control {
   constructor() {
@@ -101,6 +109,8 @@ export class Control {
     this.badge = null;
     /** The last start found no input device: show the crossed-out mic until the next attempt. */
     this.noMic = false;
+    /** Earful reported `needs: ["model"]`: the setup badge until a model is installed (spec "Earful setup"). */
+    this.needsModel = false;
     this.nextForm = 1;
     /** Outcome ids already shown, so a repeated `event.state` does not show one twice. */
     this.shownOutcome = null;
@@ -155,6 +165,16 @@ export class Control {
     this.mine = { id, terminal };
   }
 
+  /**
+   * Takes over a dictation another copy of this mod started and can no longer finish (its owner lease ran out:
+   * the copy crashed or closed). From here it is this copy's: its outcome shows here. The text still goes to the
+   * dictation's own target (ADR 0012).
+   */
+  adopt(session) {
+    this.starting = null;
+    this.mine = { id: session.id, terminal: session.target_label };
+  }
+
   /** `dictation.start` failed; `form` says why (or null to return to the mic). */
   startFailed(form) {
     this.starting = null;
@@ -167,6 +187,7 @@ export class Control {
    */
   applyState(state) {
     this.sessions = Array.isArray(state?.sessions) ? state.sessions : [];
+    this.needsModel = Array.isArray(state?.needs) && state.needs.includes(NEED.model);
     const last = state?.last_outcome ?? null;
     this.last = last;
     if (!this.mine) return null;
@@ -237,6 +258,7 @@ export class Control {
     if (form) return this.formView(form);
     if (this.setup) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     if (this.noMic) return { size: "minimal", kind: "nomic", width: SIZE.minimal };
+    if (this.needsModel) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false, width: SIZE.minimal };
   }
 

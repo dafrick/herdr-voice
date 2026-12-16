@@ -9,7 +9,10 @@
 // left with the sandbox's HC_SESSION.
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
 import { join } from "node:path";
 import { repoRoot } from "../../lib/repo.ts";
 import type { Herdr } from "./herdr.ts";
@@ -17,6 +20,44 @@ import type { Herdr } from "./herdr.ts";
 /** Where `just earful-test-mode-build` puts the test-mode binary; `EARFUL_JOURNEY_BIN` overrides it. */
 export function earfulBinDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.EARFUL_JOURNEY_BIN_DIR || join(repoRoot, "modules/earful/target/journey");
+}
+
+/** Where a sandbox's test script is: the window's `EARFUL_TEST_SCRIPT` names it, so a service it starts reads it. */
+export function scriptPath(root: string): string {
+  return join(root, "earful", "script.json");
+}
+
+/** A model of a script's own catalogue (Earful's CONTRIBUTING, "Test scripts"). */
+export interface ScriptModel {
+  id: string;
+  url: string;
+  sha256: string;
+  size_bytes: number;
+  english_only?: boolean;
+  vad?: boolean;
+}
+
+/** What `serveRelease` serves: an Earful release for the mod's installer, and model files. */
+export interface Release {
+  /** `http://127.0.0.1:<port>`. */
+  base: string;
+  /** The test-mode build's version and protocol. */
+  version: string;
+  protocol: string;
+  /** A lock file naming this release (`badChecksum` gives it a wrong SHA-256). */
+  lock: { version: string; protocol: string; assets: Record<string, { url: string; sha256: string }> };
+  /** A catalogue for the script's `models`: `base`, `tiny` and the voice activity model `silero`. */
+  models: ScriptModel[];
+}
+
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+/** A synthetic model file: `size` bytes that depend only on `id`. */
+function modelBody(id: string, size: number): Buffer {
+  const seed = createHash("sha256").update(id).digest();
+  const out = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) out[i] = seed[i % seed.length] ^ (i & 0xff);
+  return out;
 }
 
 /** A transcription result, as in the test script. */
@@ -27,6 +68,7 @@ export type Transcript =
 
 /** A test script without its `version`; paths are relative to the script's folder. */
 export interface Script {
+  models?: ScriptModel[];
   audio?:
     | { source: "silence" }
     | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost" }
@@ -63,6 +105,7 @@ export class Earful {
   private readonly herdr: Herdr;
   private readonly dir: string;
   private child: ChildProcess | null = null;
+  private server: Server | null = null;
   private log = "";
 
   constructor(herdr: Herdr) {
@@ -82,12 +125,84 @@ export class Earful {
     return "tone.wav";
   }
 
-  /** Starts `earful serve --test-script` with `script` and waits until it listens. */
+  /**
+   * Writes the path's test script without starting Earful: a service the mod starts (`earful service connect`, or
+   * an Earful the mod installed) reads it through `EARFUL_TEST_SCRIPT`.
+   */
+  script(script: Script): string {
+    mkdirSync(this.dir, { recursive: true });
+    const file = scriptPath(this.herdr.root);
+    writeFileSync(file, `${JSON.stringify({ version: 1, ...script }, null, 2)}\n`);
+    return file;
+  }
+
+  /**
+   * Serves, on a local fixture server, an Earful release made from the test-mode build (a tarball laid out as
+   * `just earful-pack` lays out a real one) and the model files of `release.models`. Never a real release: the
+   * lock it returns points only at this server.
+   */
+  async serveRelease({ badChecksum = false, tarball: withTarball = true }: { badChecksum?: boolean; tarball?: boolean } = {}): Promise<Release> {
+    const bin = join(earfulBinDir(), "earful");
+    const v = JSON.parse(spawnSync(bin, ["version", "--json"], { encoding: "utf8" }).stdout) as { version: string; protocol: string };
+    const files = new Map<string, Buffer>();
+    if (withTarball) {
+      const stage = join(this.dir, "release");
+      const top = `earful-${v.version}-linux-x86_64`;
+      mkdirSync(join(stage, top), { recursive: true });
+      copyFileSync(bin, join(stage, top, "earful"));
+      chmodSync(join(stage, top, "earful"), 0o755);
+      const tarball = join(this.dir, "earful.tar.gz");
+      const tar = spawnSync("tar", ["-czf", tarball, "-C", stage, top], { encoding: "utf8" });
+      if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);
+      files.set("/earful.tar.gz", readFileSync(tarball));
+    }
+    const sizes: [string, number, boolean][] = [["base", 300_000, false], ["tiny", 120_000, false], ["silero", 40_000, true]];
+    for (const [id, size] of sizes) files.set(`/models/${id}.bin`, modelBody(id, size));
+    const server = createServer((req, res) => {
+      const body = files.get(req.url ?? "");
+      if (!body) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { "content-length": body.length, "content-type": "application/octet-stream" }).end(body);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    this.server = server;
+    const address = server.address();
+    const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    const sum = badChecksum || !withTarball ? "0".repeat(64) : sha256(files.get("/earful.tar.gz")!);
+    const asset = { url: `${base}/earful.tar.gz`, sha256: sum };
+    return {
+      base,
+      version: v.version,
+      protocol: v.protocol,
+      lock: { version: v.version, protocol: v.protocol, assets: { "linux-x86_64": asset, "linux-aarch64": asset } },
+      models: sizes.map(([id, , vad]) => {
+        const body = files.get(`/models/${id}.bin`)!;
+        return { id, url: `${base}/models/${id}.bin`, sha256: sha256(body), size_bytes: body.length, ...(vad ? { vad: true } : {}) };
+      }),
+    };
+  }
+
+  /** Puts a script model's file into the sandbox's models folder, as if it had been installed. */
+  installModel(model: ScriptModel): void {
+    const dir = join(this.env().XDG_DATA_HOME!, "earful", "models");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `ggml-${model.id}.bin`), modelBody(model.id, model.size_bytes));
+  }
+
+  /**
+   * Starts `earful serve --test-script` with `script` and waits until it listens. A script without `models` gets
+   * the fixture's catalogue with `base` and the voice activity model installed: a machine where setup is done.
+   */
   async start(script: Script): Promise<void> {
     if (this.child) throw new Error("Earful is already running in this sandbox");
-    mkdirSync(this.dir, { recursive: true });
-    const file = join(this.dir, "script.json");
-    writeFileSync(file, `${JSON.stringify({ version: 1, ...script }, null, 2)}\n`);
+    if (!script.models) {
+      const release = await this.serveRelease({ tarball: false });
+      script = { ...script, models: release.models };
+      for (const m of release.models.filter((m) => m.id === "base" || m.vad)) this.installModel(m);
+    }
+    const file = this.script(script);
     const env = this.env();
     const bin = join(earfulBinDir(), "earful");
     if (!existsSync(bin)) throw new Error(`${bin} is missing; run journeys through \`just journey-run\`, which builds it`);
@@ -112,6 +227,19 @@ export class Earful {
     };
   }
 
+  /** Writes Earful's config.toml in the sandbox (before Earful starts), e.g. a short recording limit. */
+  writeConfig(toml: string): void {
+    const dir = join(this.env().XDG_CONFIG_HOME!, "earful");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.toml"), toml);
+  }
+
+  /** Kills the service this fixture started, as a crash would: no goodbye to its clients (ADR 0007). */
+  kill(): void {
+    this.child?.kill("SIGKILL");
+    this.child = null;
+  }
+
   /** What the scripted clipboard holds, or null when nothing was copied. */
   clipboard(): string | null {
     return existsSync(this.clipboardFile) ? readFileSync(this.clipboardFile, "utf8") : null;
@@ -124,10 +252,13 @@ export class Earful {
 
   /** Stops the service now (`earful service stop --now`), then the process if it is still there. */
   async stop(): Promise<void> {
+    this.server?.close();
+    this.server = null;
+    // A service the mod started (not this fixture) stops too.
+    if (this.herdr.runtime) spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: this.env(), timeout: 10_000 });
     const child = this.child;
     if (!child) return;
     this.child = null;
-    spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: this.env(), timeout: 10_000 });
     for (let i = 0; i < 30 && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
     if (child.exitCode === null) child.kill("SIGTERM");
   }

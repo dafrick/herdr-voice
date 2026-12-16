@@ -3,13 +3,15 @@
 // sandbox terminal: `node fake-agent.mjs [--no-paste]`. With bracketed paste on (the default) it asks the terminal
 // for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would.
 const paste = !process.argv.includes("--no-paste");
+const titleAt = process.argv.indexOf("--title");
+const title = titleAt > 0 ? process.argv[titleAt + 1] : "agent";
 let input = "";
 let sent = [];
 let pasting = false;
 
 function draw() {
   const lines = [
-    `\x1b]0;agent\x07\x1b[H\x1b[2JFake agent · bracketed paste ${paste ? "on" : "off"}`,
+    `\x1b]0;${title}\x07\x1b[H\x1b[2JFake agent · bracketed paste ${paste ? "on" : "off"}`,
     "",
     ...sent.map((s) => `sent: ${s}`),
     "",

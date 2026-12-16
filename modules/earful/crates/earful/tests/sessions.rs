@@ -5,6 +5,11 @@
 
 #[expect(dead_code, reason = "these tests use only part of the shared helpers")]
 mod common;
+#[expect(
+    dead_code,
+    reason = "the fixture server serves several test binaries; these tests only download"
+)]
+mod fixture_http;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -13,7 +18,9 @@ use std::time::Duration;
 
 use common::*;
 use earful::runtime::ConnectionInfo;
+use fixture_http::Behaviour;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -840,4 +847,106 @@ fn invalid_herdr_targets_are_invalid_params() {
         .await;
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
     });
+}
+
+/// A script model served by `base`, the fixture server's one body.
+fn script_model(id: &str, base: &str, body: &[u8], vad: bool) -> Value {
+    json!({"id": id, "url": format!("{base}/{id}.bin"), "sha256": Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect::<String>(),
+           "size_bytes": body.len(), "vad": vad})
+}
+
+#[test]
+fn a_scripts_catalogue_decides_what_is_installed_and_downloads_from_the_fixture() {
+    let body: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    let fixture = fixture_http::serve(Behaviour {
+        body: body.clone(),
+        chunk: 4096,
+        ..Behaviour::default()
+    });
+    let script = json!({"version": 1, "models": [
+        script_model("base", &fixture.base, &body, false),
+        script_model("tiny", &fixture.base, &body, false),
+        script_model("silero", &fixture.base, &body, true),
+    ]});
+    let (_env, info) = serve_script("catalogue", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "herdr-voice").await;
+        subscribe(&mut ws, json!(["state", "models"])).await;
+        let list = ok(&mut ws, "models.list", json!({})).await;
+        let ids: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["base", "tiny", "silero"]);
+        assert!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["installed"] == false),
+            "{list}"
+        );
+        let status = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(status["needs"], json!(["model"]));
+        assert_eq!(
+            error_code(&mut ws, "dictation.start", json!({"sink": "return"})).await,
+            "error_model"
+        );
+
+        ok(&mut ws, "models.install", json!({"id": "base"})).await;
+        until_event(&mut ws, "event.models", Duration::from_secs(10), |p| {
+            p["id"] == "base" && p["state"] == "installed"
+        })
+        .await
+        .expect("base installs from the fixture server");
+        let list = ok(&mut ws, "models.list", json!({})).await;
+        assert_eq!(list[0]["installed"], true, "{list}");
+        assert_eq!(
+            list[2]["installed"], true,
+            "the voice activity model comes with it: {list}"
+        );
+        let status = ok(&mut ws, "dictation.status", json!({})).await;
+        assert!(
+            status.get("needs").is_none_or(|n| n == &json!([])),
+            "{status}"
+        );
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
+    });
+}
+
+#[test]
+fn a_service_the_cli_starts_reads_its_script_from_the_environment() {
+    let env = TestEnv::new("ses-envscript");
+    let file = env.root.join("ses-script.json");
+    fs::write(
+        &file,
+        json!({"version": 1, "audio": {"source": "none"}}).to_string(),
+    )
+    .unwrap();
+    let out = env
+        .command(&["service", "connect", "--json"])
+        .env("EARFUL_TEST_SCRIPT", &file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let info = env
+        .connection()
+        .expect("the started service wrote its connection file");
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "herdr-voice").await;
+        subscribe(&mut ws, json!(["state"])).await;
+        start(&mut ws, json!({"sink": "return"})).await;
+        let outcome = ended(&mut ws, Duration::from_secs(5)).await;
+        assert_eq!(
+            outcome["code"], "error_no_mic",
+            "the scripted machine has no microphone: {outcome}"
+        );
+    });
+    let _ = env.command(&["service", "stop", "--now"]).output();
 }

@@ -54,8 +54,13 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
     J1.4 and J1.5. Left for setup (7.6): the setup section of the popup, the `needs: model` badge (test mode
     reports `needs` from the models folder, so journeys would need a way to say a model is installed) and
     changing the toggle key in the popup.
-- [ ] 7.6 Setup: one-click Earful install from `earful.lock.json` (curl, sha256sum, unpack, version check), update when too old, model pick and download progress
-- [ ] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
+- [x] 7.6 Setup: one-click Earful install from `earful.lock.json` (curl, sha256sum, unpack, version check), update when too old, model pick and download progress
+- [x] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
+  - 7.6 and 7.7: readings in design 21. Setup is in the popup (`setup.js`), opened from the palette with `mod.open`
+    before anything is placed. Verified on a personal layout and on herdr-app's own "Herdr" (main) layout in
+    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Not done: live levels per microphone in
+    the "We can't hear you" list need a protocol addition (a device test), so the list has no levels yet; the
+    key step changes keys.json only to add a free key, changing it later is by editing keys.json.
 
 ## 8. Release
 
@@ -78,15 +83,20 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 ## 10. Journeys (ADR 0018)
 
 - [x] 10.1 Journey J1.1 "Dictate into an agent" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
-- [ ] 10.2 Journey J1.2 "Install, first run and practice"; paths: PATH Earful reused, download and checksum failure, model pick, practice heard and not heard
+- [x] 10.2 Journey J1.2 "Install, first run and practice"; paths: PATH Earful reused, download and checksum failure, model pick, practice heard and not heard
 - [x] 10.3 Journey J1.3 "When it can't paste as is"; paths: pasted, no speech, pane closed with "Copied to clipboard", no clipboard with "Couldn't copy · text kept", line breaks joined
   - 10.1 and 10.3: `modules/herdr-voice/tests/journeys/` (`dictate.journey.ts`: by key, by click, from the
     palette, cancel, no terminal focused; `paste.journey.ts`), storyboards in `modules/herdr-voice/docs/journeys/`.
     The `herdr` fixture now takes `journeyOptions` (floating blocks, Earful's test-mode build on PATH with the
     sandbox's own XDG folders), merges a mod's `keys.json`, and the `earful` fixture starts `earful serve
     --test-script` per path (`just earful-test-mode-build`).
-- [ ] 10.4 Journey J1.4 "Microphone, model and service problems"
-- [ ] 10.5 Journey J1.5 "Time limit, key in another pane, settings"
+- [x] 10.4 Journey J1.4 "Microphone, model and service problems"
+- [x] 10.5 Journey J1.5 "Time limit, key in another pane, settings"
+  - 10.2, 10.4, 10.5: `setup.journey.ts` (Earful on PATH with practice heard, download and model pick, checksum
+    failure, practice not heard), `problems.journey.ts` (no microphone, microphone fails, no model, transcription
+    fails, service dies while recording), `limits.journey.ts` (time limit, key in another pane, settings locked
+    while recording). Earful's test mode gained a script model catalogue and `EARFUL_TEST_SCRIPT` for services the
+    CLI starts; the fixture serves a release made of the test-mode build on a local server.
 
 ## 11. End-to-end check
 

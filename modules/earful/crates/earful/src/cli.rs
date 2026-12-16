@@ -117,7 +117,7 @@ enum Command {
         #[arg(long)]
         detach: bool,
         /// Test mode: record and transcribe as this test script says, instead of the microphone and Whisper.
-        /// Only in builds with the `test-mode` feature.
+        /// Without it, `EARFUL_TEST_SCRIPT` names one. Only in builds with the `test-mode` feature.
         #[cfg(feature = "test-mode")]
         #[arg(long, value_name = "FILE")]
         test_script: Option<std::path::PathBuf>,
@@ -318,7 +318,10 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
             test_script,
         }) => run_serve(
             detach,
-            test_script.map_or(serve::Engine::System, serve::Engine::Script),
+            // A service the CLI starts for a client (journeys) gets its script from the environment.
+            test_script
+                .or_else(|| std::env::var_os("EARFUL_TEST_SCRIPT").map(std::path::PathBuf::from))
+                .map_or(serve::Engine::System, serve::Engine::Script),
         ),
         #[cfg(not(feature = "test-mode"))]
         Some(Command::Serve { detach }) => run_serve(detach, serve::Engine::System),

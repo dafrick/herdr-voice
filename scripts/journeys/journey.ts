@@ -15,12 +15,12 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { StepKind, StepRecord } from "./lib/graph.ts";
-import { Earful, earfulBinDir } from "./lib/earful.ts";
+import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
 import { Herdr } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
 
 export type { Herdr, Earful };
-export type { Script, Transcript } from "./lib/earful.ts";
+export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 
 /** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
 export interface JourneyProject {
@@ -48,11 +48,15 @@ export type Journey = Record<StepKind, StepFn>;
  * Per-journey settings, set with `test.use({ journeyOptions: {...} })` in a journey file.
  * - `floating`: blocks to float over nodes of the journey layout (a mod with `"place": "none"`).
  * - `earful`: put Earful's test-mode build on the window's PATH, with the sandbox's own XDG folders; the path
- *   then starts it with its script through the `earful` fixture.
+ *   then starts it with its script through the `earful` fixture. `"installable"`: the same XDG folders but no
+ *   Earful on PATH, for setup journeys that install it (`earful.serveRelease`). Either way a service the window
+ *   starts reads the path's script (`EARFUL_TEST_SCRIPT`, see `earful.script`).
+ * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
  */
 export interface JourneyOptions {
   floating?: StartOptions["floating"];
-  earful?: boolean;
+  earful?: boolean | "installable";
+  mergeKeys?: boolean;
 }
 
 export const annotationType = "journey-step";
@@ -115,7 +119,10 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     const project = testInfo.project.metadata as JourneyProject;
     const herdr = await Herdr.start(project.mods, process.env, {
       floating: journeyOptions.floating,
-      path: journeyOptions.earful ? earfulBinDir() : undefined,
+      path: journeyOptions.earful === true ? earfulBinDir() : undefined,
+      isolate: Boolean(journeyOptions.earful),
+      env: journeyOptions.earful ? { EARFUL_TEST_SCRIPT: scriptPath("{root}") } : {},
+      mergeKeys: journeyOptions.mergeKeys,
     });
     try {
       await use(herdr);
@@ -222,6 +229,41 @@ export const expect = baseExpect.extend({
       actual: notes,
       message: () => (this.isNot ? "expected a notification" : `expected no notification; open: ${list}`),
     };
+  },
+
+  /**
+   * A floating block with this id is in the shown layout (herdr-app status), e.g. a mic a mod placed. `hidden:
+   * true` asks that it draws nothing (zero size, as herdr-voice's key-only copy), `hidden: false` that it draws.
+   */
+  async toShowFloat(herdr: Herdr, id: string, options: { timeout?: number; hidden?: boolean } = {}) {
+    type Floats = Record<string, { bounds?: number[] }>;
+    const matches = (f: Floats) => {
+      const b = f[id]?.bounds;
+      if (!f[id]) return false;
+      if (options.hidden === undefined) return true;
+      const empty = !b || (b[2] === 0 && b[3] === 0);
+      return options.hidden ? empty : !empty;
+    };
+    const floats = await poll(async () => ((await herdr.status()).floats as Floats | undefined) ?? {}, (f) => matches(f) !== this.isNot, options.timeout ?? 10_000);
+    const ids = Object.keys(floats);
+    const pass = matches(floats);
+    const how = options.hidden === undefined ? "" : options.hidden ? ", drawing nothing" : ", drawn";
+    if (pass !== this.isNot) recordCheck(`${this.isNot ? "no" : "shows"} floating block "${id}"${how}`);
+    return {
+      pass,
+      name: "toShowFloat",
+      expected: id,
+      actual: ids,
+      message: () => `expected ${this.isNot ? "no" : "a"} floating block "${id}"; floats: ${ids.join(", ") || "none"}`,
+    };
+  },
+
+  /** herdr-app shows this layout (herdr-app status). */
+  async toShowLayout(herdr: Herdr, name: string, options: { timeout?: number } = {}) {
+    const status = await poll(() => herdr.status(), (s) => (s.layout === name) !== this.isNot, options.timeout ?? 10_000);
+    const pass = status.layout === name;
+    if (pass !== this.isNot) recordCheck(`${this.isNot ? "does not show" : "shows"} layout "${name}"`);
+    return { pass, name: "toShowLayout", expected: name, actual: status.layout, message: () => `expected layout ${name}; it shows ${status.layout}` };
   },
 
   /** A terminal's visible text contains `text` (waits for it, up to `timeout` ms; `hc read`). */

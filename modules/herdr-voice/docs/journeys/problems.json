@@ -1,0 +1,468 @@
+{
+  "journey": "problems",
+  "title": "J1.4 Microphone, model and service problems",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "note",
+      "title": "An agent runs; the mic sits at the bottom right",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "microphone-fails-to-open",
+        "no-microphone",
+        "no-model",
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "idle",
+      "kind": "check",
+      "title": "The mic is idle and the agent's input is empty",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "the terminal shows \"bracketed paste\"",
+        "herdr-app reports no error"
+      ],
+      "column": 1,
+      "row": 0,
+      "paths": [
+        "microphone-fails-to-open",
+        "no-microphone",
+        "no-model",
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "press-key-usb",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "microphone-fails-to-open"
+      ]
+    },
+    {
+      "id": "press-key-no-mic",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "id": "press-key-no-model",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 2,
+      "paths": [
+        "no-model"
+      ]
+    },
+    {
+      "id": "press-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 3,
+      "paths": [
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "mic-failed",
+      "kind": "outcome",
+      "title": "The mic says it couldn't use USB Mic, with “Choose microphone”",
+      "checks": [
+        "herdr-voice shows \"Couldn't use USB Mic\"",
+        "herdr-voice shows \"Choose microphone\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "microphone-fails-to-open"
+      ]
+    },
+    {
+      "id": "no-mic",
+      "kind": "outcome",
+      "title": "The mic is crossed out: there is no input device; nothing records",
+      "checks": [
+        "herdr-voice shows \"nomic\"",
+        "no notification"
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "id": "no-model",
+      "kind": "outcome",
+      "title": "Nothing records: the mic says no speech model is installed, with “Set up”",
+      "checks": [
+        "herdr-voice shows \"No speech model installed\"",
+        "herdr-voice shows \"Set up\""
+      ],
+      "column": 3,
+      "row": 2,
+      "paths": [
+        "no-model"
+      ]
+    },
+    {
+      "id": "recording",
+      "kind": "check",
+      "title": "The mic grows into × · level meter · ■ and records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 3,
+      "row": 3,
+      "paths": [
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "click-no-mic",
+      "kind": "you",
+      "title": "You click the crossed-out mic",
+      "checks": [],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "id": "service-dies",
+      "kind": "service",
+      "title": "Earful dies while you speak",
+      "checks": [],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "id": "press-key-again",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space again",
+      "checks": [],
+      "column": 4,
+      "row": 2,
+      "paths": [
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "no-mic-note",
+      "kind": "outcome",
+      "title": "The mic says “No microphone found” with “Choose microphone”",
+      "checks": [
+        "herdr-voice shows \"No microphone found\"",
+        "herdr-voice shows \"Choose microphone\""
+      ],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "id": "lost",
+      "kind": "outcome",
+      "title": "The mic says the dictation was lost",
+      "checks": [
+        "herdr-voice shows \"Dictation lost · Earful stopped\""
+      ],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "id": "model-failed",
+      "kind": "outcome",
+      "title": "The mic says it couldn't transcribe, with Show",
+      "checks": [
+        "herdr-voice shows \"Couldn't transcribe\"",
+        "herdr-voice shows \"Show\""
+      ],
+      "column": 5,
+      "row": 2,
+      "paths": [
+        "transcription-fails"
+      ]
+    },
+    {
+      "id": "press-key-restart",
+      "kind": "you",
+      "title": "You press Ctrl+Space again",
+      "checks": [],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "id": "recording-again",
+      "kind": "check",
+      "title": "The mod starts Earful again and records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 7,
+      "row": 0,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "id": "finish-restarted",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space",
+      "checks": [],
+      "column": 8,
+      "row": 0,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "id": "inserted-again",
+      "kind": "outcome",
+      "title": "The text is in the agent's input",
+      "checks": [
+        "the terminal shows \"> Back again\"",
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 9,
+      "row": 0,
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "idle",
+      "paths": [
+        "microphone-fails-to-open",
+        "no-microphone",
+        "no-model",
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-usb",
+      "paths": [
+        "microphone-fails-to-open"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-no-mic",
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-no-model",
+      "paths": [
+        "no-model"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key",
+      "paths": [
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "from": "press-key-usb",
+      "to": "mic-failed",
+      "paths": [
+        "microphone-fails-to-open"
+      ]
+    },
+    {
+      "from": "press-key-no-mic",
+      "to": "no-mic",
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "from": "no-mic",
+      "to": "click-no-mic",
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "from": "click-no-mic",
+      "to": "no-mic-note",
+      "paths": [
+        "no-microphone"
+      ]
+    },
+    {
+      "from": "press-key-no-model",
+      "to": "no-model",
+      "paths": [
+        "no-model"
+      ]
+    },
+    {
+      "from": "press-key",
+      "to": "recording",
+      "paths": [
+        "service-stops-while-recording",
+        "transcription-fails"
+      ]
+    },
+    {
+      "from": "recording",
+      "to": "service-dies",
+      "paths": [
+        "service-stops-while-recording"
+      ],
+      "branch": "service dies"
+    },
+    {
+      "from": "recording",
+      "to": "press-key-again",
+      "paths": [
+        "transcription-fails"
+      ]
+    },
+    {
+      "from": "service-dies",
+      "to": "lost",
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "from": "lost",
+      "to": "press-key-restart",
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "from": "press-key-restart",
+      "to": "recording-again",
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "from": "recording-again",
+      "to": "finish-restarted",
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "from": "finish-restarted",
+      "to": "inserted-again",
+      "paths": [
+        "service-stops-while-recording"
+      ]
+    },
+    {
+      "from": "press-key-again",
+      "to": "model-failed",
+      "paths": [
+        "transcription-fails"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "name": "Microphone fails to open",
+      "slug": "microphone-fails-to-open",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-usb",
+        "mic-failed"
+      ]
+    },
+    {
+      "name": "No microphone",
+      "slug": "no-microphone",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-no-mic",
+        "no-mic",
+        "click-no-mic",
+        "no-mic-note"
+      ]
+    },
+    {
+      "name": "No model",
+      "slug": "no-model",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-no-model",
+        "no-model"
+      ]
+    },
+    {
+      "name": "Service stops while recording",
+      "slug": "service-stops-while-recording",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "service-dies",
+        "lost",
+        "press-key-restart",
+        "recording-again",
+        "finish-restarted",
+        "inserted-again"
+      ]
+    },
+    {
+      "name": "Transcription fails",
+      "slug": "transcription-fails",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "press-key-again",
+        "model-failed"
+      ]
+    }
+  ]
+}

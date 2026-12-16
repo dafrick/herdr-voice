@@ -73,14 +73,20 @@ async function version(exec, bin) {
   }
 }
 
-/** Where the mod's own install puts Earful: `$XDG_DATA_HOME/earful/bin/current/earful` (design 10). */
-async function dataCopy(exec) {
+/** `$XDG_DATA_HOME` (or `~/.local/share`), read through `sh`, since a mod cannot read its environment. */
+export async function dataHome(exec) {
   try {
     const r = await exec("sh", ["-c", 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"'], { timeout: 5_000 });
-    return r.code === 0 && r.stdout ? `${r.stdout}/earful/bin/current/earful` : null;
+    return r.code === 0 && r.stdout ? r.stdout : null;
   } catch {
     return null;
   }
+}
+
+/** Where the mod's own install puts Earful: `$XDG_DATA_HOME/earful/bin/current/earful` (design 10). */
+async function dataCopy(exec) {
+  const home = await dataHome(exec);
+  return home ? `${home}/earful/bin/current/earful` : null;
 }
 
 /**
