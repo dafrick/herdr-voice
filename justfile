@@ -85,10 +85,17 @@ lint-check:
 lock-check:
     node scripts/check/lock.ts
 
-# Run clerical, our CLI checker, against our CLIs (ADR 0004); for now clerical itself, which must pass its own rules
+# Run clerical, our CLI checker, against our CLIs (ADR 0004): clerical itself, then earful with private XDG folders in .dev/
 [group('check')]
-cli-check: clerical-build
+cli-check: clerical-build earful-build
+    #!/usr/bin/env bash
+    set -euo pipefail
     modules/clerical/target/debug/clerical check --config modules/clerical/clerical.toml -- modules/clerical/target/debug/clerical
+    dev="$PWD/.dev/cli-check"
+    rm -rf "$dev" && mkdir -p "$dev/run" "$dev/home" "$dev/config" "$dev/data" && chmod 700 "$dev/run"
+    export HOME="$dev/home" XDG_RUNTIME_DIR="$dev/run" XDG_CONFIG_HOME="$dev/config" XDG_DATA_HOME="$dev/data"
+    export PATH="$PWD/modules/earful/target/debug:$PATH"
+    modules/clerical/target/debug/clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
 
 # Validate every OpenSpec spec and change
 [group('check')]
