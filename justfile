@@ -15,10 +15,10 @@ help:
 [group('dev')]
 test: earful-test clerical-test herdr-voice-test script-test
 
-# Run the tests of the repo scripts in scripts/
+# Run the tests of the repo scripts in scripts/ (git's hook variables are unset so fixture repos stay separate from this one)
 [group('dev')]
 script-test:
-    node --test 'scripts/**/*.test.ts'
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX node --test 'scripts/**/*.test.ts'
 
 # Run the user journeys (Linux) and write their storyboards and GIFs to each module's docs/journeys/ (ADR 0018)
 [group('dev')]
