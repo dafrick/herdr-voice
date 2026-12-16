@@ -49,6 +49,8 @@ struct Shared {
     vad_loads: AtomicU64,
     /// The VAD model, when not the one next to each request's Whisper model.
     vad_model: Option<PathBuf>,
+    /// Tests only: no VAD model; the energy gate alone decides.
+    gate_only: bool,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -63,25 +65,35 @@ pub struct WhisperTranscriber {
 impl WhisperTranscriber {
     /// Starts the worker thread. Loads nothing yet.
     ///
-    /// Each request first runs the energy gate, then Silero VAD with [`vad::VAD_MODEL_FILE`] from the folder of
-    /// its Whisper model (design 18): no speech ends there, without Whisper, and Whisper hears only the span the
-    /// VAD found. Without that file, the request goes to Whisper after the gate alone, which is logged once.
+    /// Each request first runs the energy gate, then Silero VAD (design 18): no speech ends there, without
+    /// Whisper, and Whisper hears only the span the VAD found. The VAD model is the catalogue's
+    /// [`VAD_FILE`](crate::models::catalogue::VAD_FILE) in the folder of the request's Whisper model, the models
+    /// folder, where `Models` installs it with every Whisper model (`Models::vad_path`). A request whose VAD
+    /// model is missing or damaged fails with [`TranscribeError::Load`] naming it, since a usable model is Whisper
+    /// and VAD (design 6).
     pub fn new() -> Result<Self, TranscribeError> {
-        Self::start(None)
+        Self::start(None, false)
     }
 
-    /// Like [`new`](Self::new), but with the VAD model at `vad_model` instead of [`vad::VAD_MODEL_FILE`] next to
-    /// each request's Whisper model.
+    /// Like [`new`](Self::new), but with the VAD model at `vad_model` (such as `Models::vad_path()`) instead of the
+    /// one next to each request's Whisper model.
     pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
-        Self::start(Some(vad_model))
+        Self::start(Some(vad_model), false)
     }
 
-    fn start(vad_model: Option<PathBuf>) -> Result<Self, TranscribeError> {
+    /// Tests only: without a VAD model, the energy gate alone decides before Whisper.
+    #[cfg(test)]
+    pub(crate) fn gate_only() -> Result<Self, TranscribeError> {
+        Self::start(None, true)
+    }
+
+    fn start(vad_model: Option<PathBuf>, gate_only: bool) -> Result<Self, TranscribeError> {
         // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
         // transcript, and nothing may log transcript text (speech-transcription spec).
         whisper_rs::install_logging_hooks();
         let shared = Arc::new(Shared {
             vad_model,
+            gate_only,
             ..Shared::default()
         });
         let (tx, worker) = spawn(&shared)?;
@@ -100,9 +112,9 @@ impl WhisperTranscriber {
             .unwrap_or_else(|| vad::model_path(model))
     }
 
-    /// The state of the VAD model for Whisper model `model`, for the service to report: with
-    /// [`vad::VadFile::Missing`] requests decide no speech with the energy gate alone, with
-    /// [`vad::VadFile::Damaged`] they fail until the file is installed again.
+    /// The state of the VAD model for Whisper model `model`: unless it is [`vad::VadFile::Ready`], requests fail
+    /// until a model install puts it back. (The service reports the installed state through `Models`, which also
+    /// checks its SHA-256: `models.list` and `State.needs`.)
     pub fn vad_status(&self, model: &Path) -> vad::VadFile {
         vad::check_file(&self.vad_model_path(model))
     }
@@ -144,7 +156,6 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
     let worker = Worker {
         loaded: None,
         vad: None,
-        vad_missing: None,
         failed: None,
         shared: Arc::clone(shared),
     };
@@ -203,8 +214,6 @@ struct Loaded {
 struct Worker {
     loaded: Option<Loaded>,
     vad: Option<vad::Detector>,
-    /// The missing VAD model last logged.
-    vad_missing: Option<PathBuf>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
     shared: Arc<Shared>,
@@ -270,8 +279,11 @@ impl Worker {
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))
     }
 
-    /// The VAD model for a request with Whisper model `model`, loaded if needed; `None` when its file is missing.
+    /// The VAD model for a request with Whisper model `model`, loaded if needed; `None` only in tests without one.
     fn ensure_vad(&mut self, model: &Path) -> Result<Option<&mut vad::Detector>, TranscribeError> {
+        if self.shared.gate_only {
+            return Ok(None);
+        }
         let path = self
             .shared
             .vad_model
@@ -280,22 +292,17 @@ impl Worker {
         if self.vad.as_ref().is_none_or(|d| d.path() != path) {
             self.vad = None;
             if vad::check_file(&path) == vad::VadFile::Missing {
-                // Logged once per missing path, and again if it goes missing after it was found.
-                if self.vad_missing.as_ref() != Some(&path) {
-                    eprintln!(
-                        "earful: no voice activity model at {}; deciding no speech with the energy gate alone",
-                        path.display()
-                    );
-                    self.vad_missing = Some(path);
-                }
-                return Ok(None);
+                return Err(TranscribeError::Load {
+                    model: path,
+                    message: "the voice activity model is not installed; install a model to add it"
+                        .into(),
+                });
             }
             let detector = vad::Detector::load(&path).map_err(|message| TranscribeError::Load {
                 model: path.clone(),
                 message,
             })?;
             self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
-            self.vad_missing = None;
             self.vad = Some(detector);
         }
         Ok(self.vad.as_mut())

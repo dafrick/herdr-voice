@@ -10,19 +10,9 @@ use std::path::{Path, PathBuf};
 
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 
-/// The Silero VAD model, ggml conversion for whisper.cpp (`ggml-org/whisper-vad` on Hugging Face). MIT licence
-/// (snakers4/silero-vad), 885 kB. It lives in the folder of the Whisper model it is used with.
-///
-/// Follow-up: move this into the model catalogue (`models::catalogue`) once that lands, so the installer
-/// downloads it with the first Whisper model.
-pub const VAD_MODEL_FILE: &str = "ggml-silero-v6.2.0.bin";
-/// Where [`VAD_MODEL_FILE`] is downloaded from, pinned to the repo's commit so the URL always names the same bytes.
-pub const VAD_MODEL_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin";
-/// Its SHA-256 (the Git LFS object id Hugging Face reports; downloaded and hashed 2026-12-16).
-pub const VAD_MODEL_SHA256: &str =
-    "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987";
-/// Its size in bytes.
-pub const VAD_MODEL_SIZE: u64 = 885_098;
+// The model itself (file, URL, SHA-256, size) is the catalogue's companion entry (design 6): Silero VAD v6.2.0,
+// MIT, 885 kB, installed into the models folder with every Whisper model.
+use crate::models::catalogue::{VAD_FILE, VAD_SIZE_BYTES};
 
 /// Samples per VAD frame: Silero's 512-sample window, 32 ms at 16 kHz.
 pub const VAD_FRAME: usize = 512;
@@ -106,9 +96,9 @@ fn chunk_plan(
 /// The state of a VAD model file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VadFile {
-    /// Present with the expected size (its SHA-256 is checked when it is installed).
+    /// Present with the expected size (`Models` checks its SHA-256).
     Ready,
-    /// Not there: requests fall back to the energy gate alone.
+    /// Not there: requests fail until a model install adds it.
     Missing,
     /// Present but not the expected file (truncated, or another file); it must be installed again.
     Damaged(String),
@@ -116,7 +106,7 @@ pub enum VadFile {
 
 /// Where the VAD model belongs for the Whisper model at `whisper_model`: next to it.
 pub fn model_path(whisper_model: &Path) -> PathBuf {
-    whisper_model.with_file_name(VAD_MODEL_FILE)
+    whisper_model.with_file_name(VAD_FILE)
 }
 
 /// `path` as whisper-rs needs it: UTF-8 without NUL.
@@ -134,8 +124,8 @@ pub fn check_file(path: &Path) -> VadFile {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => VadFile::Missing,
         Err(e) => VadFile::Damaged(format!("cannot read it: {e}")),
         Ok(m) if !m.is_file() => VadFile::Damaged("not a file".into()),
-        Ok(m) if m.len() != VAD_MODEL_SIZE => VadFile::Damaged(format!(
-            "{} bytes, expected {VAD_MODEL_SIZE}: truncated or another file",
+        Ok(m) if m.len() != VAD_SIZE_BYTES => VadFile::Damaged(format!(
+            "{} bytes, expected {VAD_SIZE_BYTES}: truncated or another file",
             m.len()
         )),
         Ok(_) => VadFile::Ready,
@@ -211,6 +201,7 @@ pub enum VadError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::catalogue;
 
     /// Probabilities from a pattern: one character per frame, `0`–`9` meaning 0.0–0.9 and `X` 1.0.
     fn probs(pattern: &str) -> Vec<f32> {

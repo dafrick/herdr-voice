@@ -398,14 +398,16 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   thread: about 4 s for a 5-minute recording, read in 30 s chunks so a cancel stops it between chunks. whisper.cpp
   restarts the model's state with each chunk, so each chunk rereads the last 512 ms of the one before and drops
   those probabilities: a word across the boundary is neither split nor lost (tested). It is looked for next to the
-  Whisper model. Its size is checked on load; a truncated or other file fails each request as a model load error
-  that names the file and says to install a model again, and the next request tries afresh, so replacing the file
-  repairs it. Its SHA-256 is checked when it is installed. Until the model catalogue lists it (design 6: a
-  companion of every Whisper model, installed and verified with it, so that a usable model means Whisper and VAD),
-  a missing file means the gate alone decides, logged once per path; `WhisperTranscriber::vad_status` gives the
-  service the state to report. Once the catalogue installs it, that fallback is for tests only. The file, URL,
-  SHA-256 and size are in `transcribe::vad` and, for `just model-test`, in `tests/models/models.json`; a test
-  keeps the two the same until the catalogue becomes the one source. Measured with synthetic
+  Whisper model, which is the models folder `Models` installs it into with every Whisper model (decision 6's
+  companion; `WhisperTranscriber::with_vad_model` takes `Models::vad_path()` instead). Its file, URL, SHA-256 and
+  size come from the catalogue; `tests/models/models.json` repeats them for `just model-test`, and a unit test
+  keeps the two the same. A usable model is Whisper and VAD, so a missing VAD file fails the request as a model
+  load error (`error_model`) naming it, never a silent fall back to the gate alone; that path exists only in unit
+  tests. Its size is checked on load: a truncated or other file fails the same way, saying to install a model
+  again, and the next request tries afresh, so the reinstall (which `Models` triggers for a missing or corrupt
+  companion, checking its SHA-256) repairs it. The service reports the companion's state through `Models`
+  (`models.list` `installed`, `State.needs`); `WhisperTranscriber::vad_status` gives the same from the
+  transcriber's side. Measured with synthetic
   signals and the LibriVox fixture (`tests/models/`): silence, hiss and 50 Hz hum stay below 0.07; noise
   bursts, fast typing and door knocks, which all pass the gate, stay below 0.26; speech reaches 1.0 also at 5 dB
   and 0 dB SNR in white noise. Not covered: real typing and room recordings, music, a TV or other people talking

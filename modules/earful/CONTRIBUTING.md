@@ -130,7 +130,8 @@ installed.
 
 `tests/models/` runs the real Whisper backend with real models (design 16). The tests are skipped unless
 `EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` and `EARFUL_VAD_MODEL` or download the `tiny` model and
-the Silero VAD model (`transcribe::vad::VAD_MODEL_URL`) once, checked against their SHA-256, into
+the Silero VAD model (the catalogue's companion; `tests/models/models.json` lists both, pinned, and a unit test
+keeps it equal to the catalogue) once, checked against their SHA-256, into
 `$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything. Fixtures are synthetic or
 public-domain/CC0 recordings; `tests/models/fixtures/SOURCES.md` records each one's source, licence and how it was
 cut.
