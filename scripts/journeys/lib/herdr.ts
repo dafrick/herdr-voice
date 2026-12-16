@@ -6,7 +6,7 @@
 // the runtime folder of scripts/dev.ts, and is always taken down at the end.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { ownerFile, reap, sandboxPrefix } from "../../dev.ts";
@@ -25,6 +25,20 @@ export interface Mod {
   dir: string;
 }
 
+/** How a journey's sandbox differs from the plain one. */
+export interface StartOptions {
+  /**
+   * Floating blocks to add to the journey layout, by the id of the node they float over (`main`, herdr's tab
+   * node). A mod with `"place": "none"`, such as herdr-voice's mic, shows only where a layout puts it.
+   */
+  floating?: Record<string, unknown[]>;
+  /**
+   * A folder put first on the window's PATH, so programs the mods run (`earful`) are found there. With it, the
+   * window also gets its own XDG folders, so whatever the mods start keeps its files in the sandbox.
+   */
+  path?: string;
+}
+
 /** A notification as journey-toast records it while it is shown. */
 export interface Note {
   id: string | null;
@@ -38,6 +52,22 @@ export interface Status {
   overlays: string[];
   errors: string[];
   [key: string]: unknown;
+}
+
+interface LayoutNode {
+  id?: string;
+  children?: LayoutNode[];
+  floating?: unknown[];
+  [key: string]: unknown;
+}
+
+function findNode(node: LayoutNode, id: string): LayoutNode | null {
+  if (node.id === id) return node;
+  for (const c of node.children ?? []) {
+    const found = findNode(c, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -58,8 +88,11 @@ export class Herdr {
   readonly name: string;
   readonly root: string;
   readonly home: string;
-  private readonly env: NodeJS.ProcessEnv;
+  /** The environment the window runs with; programs the fixture starts for it (Earful) use it too. */
+  readonly env: NodeJS.ProcessEnv;
   private started = false;
+  /** The sandbox's own runtime folder, when it has one (`isolate`). */
+  runtime: string | null = null;
 
   private constructor(name: string, env: NodeJS.ProcessEnv) {
     this.name = name;
@@ -69,7 +102,7 @@ export class Herdr {
   }
 
   /** Starts a fresh sandbox with `mods` installed and the journey layout shown. */
-  static async start(mods: Mod[], base: NodeJS.ProcessEnv = process.env): Promise<Herdr> {
+  static async start(mods: Mod[], base: NodeJS.ProcessEnv = process.env, options: StartOptions = {}): Promise<Herdr> {
     if (process.platform !== "linux") throw new Error("journeys run on Linux only (ADR 0018); on macOS and Windows use the dev container");
     required(base, "XDG_RUNTIME_DIR", "set by scripts/dev.ts, so the sandbox core has its own socket folder");
     const app = await which("herdr-app", base);
@@ -97,6 +130,7 @@ export class Herdr {
     if (existsSync(h.root)) throw new Error(`${h.root} exists already; run \`just dev-clean\``);
     try {
       await h.install(mods, app);
+      if (options.path) h.isolate(options.path);
     } catch (e) {
       rmSync(h.root, { recursive: true, force: true });
       throw e;
@@ -104,8 +138,9 @@ export class Herdr {
     h.started = true;
     try {
       await h.sandbox(["up"]);
-      await h.showJourneyLayout();
-      await h.waitForMods(mods);
+      await h.mergeKeys(mods);
+      await h.showJourneyLayout(options.floating ?? {});
+      await h.waitForMods(mods, options.floating ?? {});
     } catch (e) {
       // The sandbox folder goes with stop(), so read what explains the failure first.
       const why = h.diagnostics();
@@ -132,16 +167,60 @@ export class Herdr {
   }
 
   /**
+   * Puts `path` first on the window's PATH and gives the window its own XDG folders under the sandbox, so what the
+   * mods start (Earful) never sees the dev folder's or the person's files. The runtime folder holds sockets, whose
+   * paths are limited to 107 bytes, so it is a short folder beside the dev runtime folder instead.
+   */
+  private isolate(path: string): void {
+    const xdg = join(this.root, "xdg");
+    const run = join(required(this.env, "XDG_RUNTIME_DIR", "set by scripts/dev.ts"), this.name);
+    for (const d of ["config", "data", "cache"]) mkdirSync(join(xdg, d), { recursive: true });
+    mkdirSync(run, { recursive: true, mode: 0o700 });
+    chmodSync(run, 0o700);
+    this.runtime = run;
+    Object.assign(this.env, {
+      PATH: `${path}:${this.env.PATH ?? ""}`,
+      XDG_CONFIG_HOME: join(xdg, "config"),
+      XDG_DATA_HOME: join(xdg, "data"),
+      XDG_CACHE_HOME: join(xdg, "cache"),
+      XDG_RUNTIME_DIR: run,
+    });
+  }
+
+  /**
+   * Adds each mod's suggested keys (its `keys.json`) to the sandbox's keys, as a person installing it would. The
+   * window writes its default keys.json on start, so this runs after `up`; keys apply live.
+   */
+  private async mergeKeys(mods: Mod[]): Promise<void> {
+    const file = join(this.home, "keys.json");
+    const suggested = mods.map((m) => join(m.dir, "keys.json")).filter((f) => existsSync(f));
+    if (!suggested.length) return;
+    await this.waitFor(() => existsSync(file), 10_000, "herdr-app to write keys.json");
+    const keys = JSON.parse(readFileSync(file, "utf8")) as Record<string, Record<string, unknown>>;
+    for (const f of suggested) {
+      for (const [section, bindings] of Object.entries(JSON.parse(readFileSync(f, "utf8")) as Record<string, Record<string, unknown>>)) {
+        keys[section] = { ...(keys[section] ?? {}), ...bindings };
+      }
+    }
+    writeFileSync(file, `${JSON.stringify(keys, null, 2)}\n`);
+  }
+
+  /**
    * Switches to the journey layout: herdr's `main` with notifications drawn by journey-toast, herdr's own toast
    * plus a record of what is shown, so `toShowNote` can read it. Herdr writes `main` on start, so this runs after.
    */
-  private async showJourneyLayout(): Promise<void> {
+  private async showJourneyLayout(floating: Record<string, unknown[]>): Promise<void> {
     const toast = join(this.home, "mods/journey-toast");
     mkdirSync(toast, { recursive: true });
     cpSync(join(this.home, "mods/toast/main.js"), join(toast, "toast.js"));
     cpSync(join(here, "../herdr-mods/journey-toast/mod.json"), join(toast, "mod.json"));
     cpSync(join(here, "../herdr-mods/journey-toast/main.js"), join(toast, "main.js"));
-    const main = JSON.parse(readFileSync(join(this.home, "layouts/main.json"), "utf8"));
+    const main = JSON.parse(readFileSync(join(this.home, "layouts/main.json"), "utf8")) as LayoutNode;
+    for (const [id, blocks] of Object.entries(floating)) {
+      const node = findNode(main, id);
+      if (!node) throw new Error(`the journey layout has no node "${id}" to float blocks over`);
+      node.floating = [...(node.floating ?? []), ...blocks];
+    }
     writeFileSync(join(this.home, `layouts/${layoutName}.json`), `${JSON.stringify({ ...main, toast: "journey-toast" }, null, 2)}\n`);
     await this.do("layout.switch", { name: layoutName });
     await this.waitFor(async () => (await this.status()).layout === layoutName, 10_000, "the journey layout to show");
@@ -153,9 +232,10 @@ export class Herdr {
    * Waits until each installed mod that docks a view is shown. herdr docks it after the layout switch, and under
    * load that can take seconds; a screenshot taken before would miss it. A `<mod>.<command>` reaches shown copies
    * only, so the probe `<mod>.journey-ready` is accepted once the copy is shown (mods ignore commands they do not
-   * know). Mods with `"place": "none"` or no `main.js` are not waited for.
+   * know). Mods with no `main.js`, or with `"place": "none"` that the journey does not float, are not waited for.
    */
-  private async waitForMods(mods: Mod[]): Promise<void> {
+  private async waitForMods(mods: Mod[], floating: Record<string, unknown[]>): Promise<void> {
+    const floated = JSON.stringify(floating);
     for (const m of mods) {
       const dir = join(this.home, "mods", m.name);
       if (!existsSync(join(dir, "main.js"))) continue;
@@ -165,7 +245,7 @@ export class Herdr {
       } catch {
         // no mod.json: herdr docks it by default
       }
-      if (place === "none") continue;
+      if (place === "none" && !floated.includes(JSON.stringify(m.name))) continue;
       await this.waitFor(async () => {
         const r = await this.run(["do", `${m.name}.journey-ready`, "{}"]);
         return r.code === 0 && !r.stdout.includes('"error"');
@@ -217,6 +297,16 @@ export class Herdr {
     }
   }
 
+  /** Runs `hc` against the sandbox's core and returns what it printed. */
+  async hc(args: string[]): Promise<string> {
+    return this.sandbox(["hc", ...args]);
+  }
+
+  /** The visible text of a terminal (`hc read`), its lines trimmed at the end. */
+  async terminalText(terminal: string): Promise<string> {
+    return (await this.hc(["read", terminal])).split("\n").map((l) => l.trimEnd()).join("\n");
+  }
+
   async status(): Promise<Status> {
     return JSON.parse(await this.sandbox(["status"])) as Status;
   }
@@ -242,6 +332,15 @@ export class Herdr {
   async releaseNotes(which: (n: Note) => boolean): Promise<void> {
     for (const n of this.notes().filter(which)) if (n.id) await this.do(`journey-toast.release-${n.id}`);
     await this.waitFor(() => !this.notes().some(which), 10_000, "released notes to close");
+  }
+
+  /** A value from the sandbox's shared state (what mods share with `setShared`), or undefined. */
+  shared(key: string): unknown {
+    try {
+      return (JSON.parse(readFileSync(join(this.home, "shared.json"), "utf8")) as Record<string, unknown>)[key];
+    } catch {
+      return undefined;
+    }
   }
 
   /** The notifications shown now. */
@@ -329,6 +428,7 @@ export class Herdr {
     const down = await this.sandbox(["down"]).then(() => null, (e: Error) => e);
     for (let i = 0; i < 50 && reap(this.home, this.name) > 0; i++) await sleep(100);
     rmSync(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (this.runtime) rmSync(this.runtime, { recursive: true, force: true });
     if (existsSync(this.root)) throw down ?? new Error(`could not delete ${this.root}`);
   }
 }

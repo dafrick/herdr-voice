@@ -76,13 +76,23 @@ until the next attempt.
 ### Requirement: Notifications in the control
 The system SHALL show outcome messages as a notification form of the control itself: it widens to one line of
 text and at most one action, stays about 6 seconds (longer while hovered), and then returns to minimal. It SHALL
-fall back to a herdr-app notification only when the control is not on screen. A successful insert and a cancel
-SHALL NOT notify.
+fall back to a herdr-app notification only when the control is not on screen. A cancel SHALL NOT notify, nor
+SHALL a successful insert, unless its line breaks were joined into one line.
 
 #### Scenario: Target gone
 - **WHEN** a dictation finishes after its terminal exited
 - **THEN** the control widens to the warning "Copied to clipboard" with an "Insert" action that inserts into the focused
   terminal
+
+#### Scenario: Any clipboard fallback
+- **WHEN** a dictation ends with outcome `fallback_copied`, whatever its reason (target gone, insert failed, too
+  large)
+- **THEN** the control shows the same warning "Copied to clipboard" with "Insert", and the reason is shown only on
+  request, with the last result in the popup
+
+#### Scenario: Lines joined
+- **WHEN** text is inserted with its line breaks joined because the terminal had no bracketed paste
+- **THEN** the control shows the info note "Joined into one line" with no action and then returns to the mic
 
 #### Scenario: Fallback without a clipboard
 - **WHEN** a dictation ends with outcome `kept`
@@ -104,13 +114,14 @@ person tries to start while a dictation is recording elsewhere, and SHALL NOT fi
 #### Scenario: Key pressed in another pane
 - **GIVEN** the mod started a dictation in pane A and it is recording
 - **WHEN** the person presses the toggle key while pane B is focused
-- **THEN** the control shows "Busy · recording in A" with ×, the dictation keeps recording for pane A
+- **THEN** the control shows "Busy · in A" with ×, the dictation keeps recording for pane A
 - **AND** clicking × cancels it, and pressing the key while pane A is focused finishes it
 
 #### Scenario: Another app is dictating
 - **GIVEN** another app is dictating through Earful
 - **WHEN** the person presses the toggle key
-- **THEN** the control shows "Busy · <app name>" with × and starts nothing
+- **THEN** the control shows "Busy · in <pane>" (the pane it records for), or "Busy · <app name>" when it records
+  for no pane, with × and starts nothing
 
 ### Requirement: Input level meter
 The system SHALL show the microphone input level while recording, as a row of bars that follow the most

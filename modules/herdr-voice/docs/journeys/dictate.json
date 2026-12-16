@@ -1,0 +1,437 @@
+{
+  "journey": "dictate",
+  "title": "J1.1 Dictate into an agent",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "note",
+      "title": "An agent runs; the mic sits at the bottom right",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "cancel",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "start-empty",
+      "kind": "note",
+      "title": "No space is open; the mic sits at the bottom right, dimmed",
+      "checks": [],
+      "column": 0,
+      "row": 1,
+      "paths": [
+        "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "idle",
+      "kind": "check",
+      "title": "The mic is idle and the agent's input is empty",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "the terminal shows \"bracketed paste\"",
+        "herdr-app reports no error"
+      ],
+      "column": 1,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "cancel",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "dimmed",
+      "kind": "check",
+      "title": "The mic is dimmed: there is no terminal to dictate into",
+      "checks": [
+        "herdr-voice shows \"dimmed\""
+      ],
+      "column": 1,
+      "row": 1,
+      "paths": [
+        "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "click-mic",
+      "kind": "you",
+      "title": "You click the mic",
+      "checks": [],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "by-click"
+      ]
+    },
+    {
+      "id": "press-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "by-key",
+        "cancel"
+      ]
+    },
+    {
+      "id": "palette",
+      "kind": "you",
+      "title": "You open the palette and run “Dictate: start or finish”",
+      "checks": [],
+      "column": 2,
+      "row": 2,
+      "paths": [
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "press-key-empty",
+      "kind": "you",
+      "title": "You press Ctrl+Space",
+      "checks": [],
+      "column": 2,
+      "row": 3,
+      "paths": [
+        "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "recording",
+      "kind": "check",
+      "title": "The mic grows into × · level meter · ■ and records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "cancel",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "focus-a-terminal",
+      "kind": "outcome",
+      "title": "The mic says “Focus a terminal to dictate” and starts nothing",
+      "checks": [
+        "herdr-voice shows \"Focus a terminal to dictate\""
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "click-finish",
+      "kind": "you",
+      "title": "You speak, then click ■",
+      "checks": [],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "by-click"
+      ]
+    },
+    {
+      "id": "press-key-again",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space again",
+      "checks": [],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "by-key",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "click-cancel",
+      "kind": "you",
+      "title": "You click ×",
+      "checks": [],
+      "column": 4,
+      "row": 2,
+      "paths": [
+        "cancel"
+      ]
+    },
+    {
+      "id": "inserted",
+      "kind": "outcome",
+      "title": "The text is in the agent's input, not sent; the mic shows a check, no notification",
+      "checks": [
+        "herdr-voice shows \"inserted\"",
+        "the terminal shows \"> Add a test for the parser\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "discarded",
+      "kind": "outcome",
+      "title": "The mic says Discarded, nothing is typed and nothing is notified",
+      "checks": [
+        "herdr-voice shows \"Discarded\"",
+        "the terminal does not show \"Add a test\""
+      ],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "cancel"
+      ]
+    },
+    {
+      "id": "back-to-mic",
+      "kind": "check",
+      "title": "The mic is back, ready for the next dictation",
+      "checks": [
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "by-click",
+        "by-key",
+        "from-the-palette"
+      ]
+    },
+    {
+      "id": "back-to-mic-empty",
+      "kind": "check",
+      "title": "The mic is back and the agent's input is still empty",
+      "checks": [
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 6,
+      "row": 1,
+      "paths": [
+        "cancel"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "idle",
+      "paths": [
+        "by-click",
+        "by-key",
+        "cancel",
+        "from-the-palette"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "click-mic",
+      "paths": [
+        "by-click"
+      ],
+      "branch": "click"
+    },
+    {
+      "from": "idle",
+      "to": "press-key",
+      "paths": [
+        "by-key",
+        "cancel"
+      ],
+      "branch": "key"
+    },
+    {
+      "from": "idle",
+      "to": "palette",
+      "paths": [
+        "from-the-palette"
+      ],
+      "branch": "palette"
+    },
+    {
+      "from": "click-mic",
+      "to": "recording",
+      "paths": [
+        "by-click"
+      ]
+    },
+    {
+      "from": "recording",
+      "to": "click-finish",
+      "paths": [
+        "by-click"
+      ],
+      "branch": "click"
+    },
+    {
+      "from": "recording",
+      "to": "press-key-again",
+      "paths": [
+        "by-key",
+        "from-the-palette"
+      ],
+      "branch": "key"
+    },
+    {
+      "from": "recording",
+      "to": "click-cancel",
+      "paths": [
+        "cancel"
+      ],
+      "branch": "cancel"
+    },
+    {
+      "from": "click-finish",
+      "to": "inserted",
+      "paths": [
+        "by-click"
+      ]
+    },
+    {
+      "from": "inserted",
+      "to": "back-to-mic",
+      "paths": [
+        "by-click",
+        "by-key",
+        "from-the-palette"
+      ]
+    },
+    {
+      "from": "press-key",
+      "to": "recording",
+      "paths": [
+        "by-key",
+        "cancel"
+      ]
+    },
+    {
+      "from": "press-key-again",
+      "to": "inserted",
+      "paths": [
+        "by-key",
+        "from-the-palette"
+      ]
+    },
+    {
+      "from": "click-cancel",
+      "to": "discarded",
+      "paths": [
+        "cancel"
+      ]
+    },
+    {
+      "from": "discarded",
+      "to": "back-to-mic-empty",
+      "paths": [
+        "cancel"
+      ]
+    },
+    {
+      "from": "palette",
+      "to": "recording",
+      "paths": [
+        "from-the-palette"
+      ]
+    },
+    {
+      "from": "start-empty",
+      "to": "dimmed",
+      "paths": [
+        "no-terminal-focused"
+      ]
+    },
+    {
+      "from": "dimmed",
+      "to": "press-key-empty",
+      "paths": [
+        "no-terminal-focused"
+      ],
+      "branch": "no terminal"
+    },
+    {
+      "from": "press-key-empty",
+      "to": "focus-a-terminal",
+      "paths": [
+        "no-terminal-focused"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "name": "By click",
+      "slug": "by-click",
+      "steps": [
+        "start",
+        "idle",
+        "click-mic",
+        "recording",
+        "click-finish",
+        "inserted",
+        "back-to-mic"
+      ]
+    },
+    {
+      "name": "By key",
+      "slug": "by-key",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "press-key-again",
+        "inserted",
+        "back-to-mic"
+      ]
+    },
+    {
+      "name": "Cancel",
+      "slug": "cancel",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "click-cancel",
+        "discarded",
+        "back-to-mic-empty"
+      ]
+    },
+    {
+      "name": "From the palette",
+      "slug": "from-the-palette",
+      "steps": [
+        "start",
+        "idle",
+        "palette",
+        "recording",
+        "press-key-again",
+        "inserted",
+        "back-to-mic"
+      ]
+    },
+    {
+      "name": "No terminal focused",
+      "slug": "no-terminal-focused",
+      "steps": [
+        "start-empty",
+        "dimmed",
+        "press-key-empty",
+        "focus-a-terminal"
+      ]
+    }
+  ]
+}

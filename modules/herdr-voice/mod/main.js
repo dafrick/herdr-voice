@@ -1,9 +1,578 @@
-// The herdr-voice mod (placeholder, add-repo-foundation design 6): it renders nothing yet. The inline mic, setup
-// and the Earful client arrive with add-voice-dictation.
-import { View, div } from "gpui-kit";
+// herdr-voice: an inline mic for dictation into herdr-app's terminals, a client of Earful (ADR 0006, ADR 0009).
+//
+// One copy floats over the layout's terminal area as the mic (design 11); the same mod opened with
+// `props.view = "popup"` is the popup with the last result and the settings (popup.js). The mic keeps one
+// WebSocket to Earful while it is used and follows `event.state` and `event.level`; it opens no connection and runs
+// no program while idle (no idle polling), and connects again on the next press after the service exits.
+//
+// Commands (keys.json, the palette, `herdr-app do herdr-voice.<command>`): `toggle`, `cancel`, `popup`. Other
+// commands are ignored, as the journey runner's readiness probe (`journey-ready`) needs.
+import { View, div, svg } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { WebSocket } from "websocket";
+import {
+  checking,
+  exec,
+  focused,
+  nextCommand,
+  notify,
+  openOverlay,
+  panes,
+  props,
+  setShared,
+  theme,
+  window as appWindow,
+} from "herdr";
+import { BARS, Control, DURATION, outcomeForm, targetOf } from "./lib/control.js";
+import { ConnectError, connectEarful, protocolMessage, resolveEarful } from "./lib/earful.js";
+import { Popup } from "./popup.js";
+
+const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
+/** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
+const METER_MS = 83;
+/** In journeys the mod records what the control shows here, for `expect(herdr).toShowInMod` (ADR 0018). */
+const JOURNEY_KEY = "journey.shown.herdr-voice";
 
 export default class HerdrVoice extends View {
-  render() {
-    return div();
+  init(initProps, cx) {
+    this.part = props()?.view === "popup" ? new Popup() : new Mic();
+    this.part.init(initProps, cx);
   }
+
+  render(cx) {
+    return this.part.render(cx);
+  }
+
+  async close(cx) {
+    await this.part.close?.(cx);
+  }
+}
+
+class Mic {
+  init(_props, cx) {
+    this.control = new Control();
+    this.client = null;
+    this.connecting = null;
+    this.earful = null;
+    this.hovered = false;
+    this.lastMeter = 0;
+    this.journey = props()?.journey === true;
+    this.recorded = "";
+    if (checking()) return;
+    // Find Earful once (two short `earful version` runs), so the setup badge shows before the first press.
+    cx.spawn(async (cx) => {
+      await this.resolve();
+      cx.notify();
+    });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        await this.command(command, cx);
+        cx.notify();
+      }
+    });
+  }
+
+  async close() {
+    this.client?.close();
+  }
+
+  /** Finds the Earful binary; sets the setup state when there is none that fits. */
+  async resolve() {
+    const found = await resolveEarful(exec);
+    if (found.ok) {
+      this.earful = found;
+      this.control.setup = null;
+      if (this.control.badge === "setup") this.control.badge = null;
+      return true;
+    }
+    this.earful = null;
+    const message = found.need === "install"
+      ? "Earful, the dictation service, is not installed"
+      : protocolMessage(found.found?.fit === "too_new" ? "protocol_too_new" : "protocol_too_old", found.found?.protocol);
+    this.control.setup = { need: found.need, message };
+    return false;
+  }
+
+  async command(command, cx) {
+    switch (command) {
+      case "toggle":
+        return this.toggle(cx, "key");
+      case "cancel":
+        return this.cancel(cx);
+      case "popup":
+        return this.openPopup();
+      case "journey-release":
+        // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
+        this.control.expire();
+        return;
+      default:
+        // Unknown commands are ignored: the journey runner probes with `journey-ready`.
+        return;
+    }
+  }
+
+  /** A short name for a terminal, as its pane shows it. */
+  label(terminal) {
+    const pane = panes().find((p) => p.terminal === terminal);
+    return pane?.name || pane?.title || terminal;
+  }
+
+  /** Shows a timed form and schedules its end (in journeys: held until released). */
+  show(form, cx) {
+    const shown = form.id ? form : this.control.show(form);
+    if (!this.onScreen()) {
+      // Without the control on screen, messages go to herdr-app's notifications (spec "Control not shown").
+      if (shown.kind === "note" || shown.kind === "busy") notify({ title: shown.text, level: shown.level ?? "info" });
+      this.control.expire(shown.id);
+      return;
+    }
+    this.schedule(shown, cx);
+  }
+
+  schedule(form, cx) {
+    if (!form || this.journey) return;
+    cx.timer.after(form.ms, (cx) => this.expire(form.id, cx));
+  }
+
+  expire(id, cx) {
+    if (this.control.form?.id !== id) return;
+    // Notes stay while the pointer is on them (spec: "longer while hovered").
+    if (this.hovered && this.control.form.kind === "note") {
+      cx.timer.after(DURATION.hoverGrace, (cx) => this.expire(id, cx));
+      return;
+    }
+    this.control.expire(id);
+    cx.notify();
+  }
+
+  /** The control is drawn: a hook for "Skip, use the key" (task 7.7), which keeps a copy with `hidden`. */
+  onScreen() {
+    return props()?.hidden !== true;
+  }
+
+  /** The open connection, connecting (and starting the service) when there is none. */
+  async connection(cx) {
+    if (this.client && !this.client.closed) return this.client;
+    if (!this.connecting) {
+      this.connecting = this.connect(cx).finally(() => {
+        this.connecting = null;
+      });
+    }
+    return this.connecting;
+  }
+
+  async connect(cx) {
+    if (!this.earful && !(await this.resolve())) throw new ConnectError("setup", this.control.setup.message);
+    let client;
+    try {
+      ({ client } = await connectEarful({
+        exec,
+        connect: (url) => WebSocket.connect(url),
+        bin: this.earful.bin,
+        spawn: (c) => this.follow(c, cx),
+      }));
+    } catch (e) {
+      if (e instanceof ConnectError && e.kind.startsWith("protocol_")) {
+        this.control.setup = { need: "update", message: e.message };
+        this.earful = null;
+      } else if (e instanceof ConnectError && e.kind === "start") {
+        // The binary may have gone (uninstalled, PATH changed): look again next time.
+        this.earful = null;
+      }
+      throw e;
+    }
+    this.client = client;
+    const state = await client.call("dictation.status", {});
+    this.applyState(state, cx);
+    return client;
+  }
+
+  /** Reads the connection in a task of its own until it closes; events update the control. */
+  follow(client, cx) {
+    cx.spawn(async (cx) => {
+      client.on("event.state", (state) => {
+        this.applyState(state, cx);
+        cx.notify();
+      });
+      client.on("event.level", (level) => {
+        if (!this.control.applyLevel(level)) return;
+        // Paused while the window is hidden (spec "Window hidden"), and at most 12 redraws a second.
+        if (appWindow()?.visible === false) return;
+        const now = Date.now();
+        if (now - this.lastMeter < METER_MS) return;
+        this.lastMeter = now;
+        cx.notify();
+      });
+      await client.run();
+      if (this.client === client) this.client = null;
+      const lost = this.control.disconnected();
+      if (lost) this.show(lost, cx);
+      cx.notify();
+    });
+  }
+
+  applyState(state, cx) {
+    const form = this.control.applyState(state);
+    if (form) this.show(form, cx);
+  }
+
+  /** Key, click and palette: start in the focused terminal, or finish our dictation (spec "Keyboard toggle"). */
+  async toggle(cx, source) {
+    const c = this.control;
+    if (c.starting) return;
+    const session = c.session();
+    if (c.mine) {
+      if (!session || session.state !== "recording") {
+        if (session?.state === "starting") await this.call("dictation.cancel", { id: c.mine.id });
+        return;
+      }
+      const here = focused()?.terminal ?? null;
+      if (source !== "click" && here && here !== c.mine.terminal) {
+        // Key pressed in another pane: the dictation keeps recording for its own pane (spec "Busy states").
+        this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}` }, cx);
+        return;
+      }
+      await this.call("dictation.finish", { id: c.mine.id });
+      return;
+    }
+    if (c.setup) {
+      this.openPopup("setup");
+      return;
+    }
+    const other = c.other();
+    if (other) {
+      this.show({ kind: "busy", text: this.busyText(other) }, cx);
+      return;
+    }
+    const terminal = focused()?.terminal ?? null;
+    if (!terminal) {
+      this.show({ kind: "note", level: "info", text: "Focus a terminal to dictate" }, cx);
+      return;
+    }
+    c.attempt(terminal);
+    cx.notify();
+    let client;
+    try {
+      client = await this.connection(cx);
+    } catch (e) {
+      c.startFailed(null);
+      if (e instanceof ConnectError && (e.kind === "setup" || e.kind.startsWith("protocol_"))) this.openPopup("setup");
+      else this.show({ kind: "note", level: "error", text: e.message ?? "Couldn't start Earful", badge: "error" }, cx);
+      return;
+    }
+    // The connection may show a dictation that started elsewhere meanwhile.
+    if (c.other()) {
+      c.startFailed(null);
+      this.show({ kind: "busy", text: this.busyText(c.other()) }, cx);
+      return;
+    }
+    try {
+      const { id } = await client.call("dictation.start", { sink: "herdr-terminal", target: targetOf(terminal) });
+      c.started(id, terminal);
+      // The reply can come after the state events of the session, even after the one that ended it.
+      this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
+    } catch (e) {
+      this.show(this.startError(e), cx);
+      c.starting = null;
+    }
+  }
+
+  /** "Busy · in <pane>" for a dictation elsewhere (`target_label`, a terminal), else "Busy · <owner>". */
+  busyText(other) {
+    const where = other?.target_label;
+    if (where && /^([a-z0-9][a-z0-9._-]*\/)?t[0-9a-z]+$/.test(where)) return `Busy · in ${this.label(where)}`;
+    return `Busy · ${where || other?.owner || "another app"}`;
+  }
+
+  /** What a failed `dictation.start` shows. */
+  startError(e) {
+    const data = e?.data ?? {};
+    if (e?.is?.("busy")) return { kind: "busy", text: this.busyText(data) };
+    if (e?.is?.("target_not_found")) return { kind: "note", level: "info", text: "Focus a terminal to dictate" };
+    if (e?.is?.("error_model")) return { kind: "note", level: "error", text: "No speech model installed", action: { label: "Set up", command: "setup" }, badge: "error" };
+    if (e?.is?.("sink_unavailable")) return { kind: "note", level: "error", text: "This Earful can't type into herdr", badge: "error" };
+    return { kind: "note", level: "error", text: "Couldn't start dictation", action: { label: "Show", command: "show" }, badge: "error" };
+  }
+
+  /** × and the palette's cancel: our dictation, or in the busy state the one recording elsewhere. */
+  async cancel(cx) {
+    const c = this.control;
+    const id = c.mine?.id ?? (c.form?.kind === "busy" ? c.other()?.id : null);
+    if (c.form?.kind === "busy") c.expire(c.form.id);
+    if (id) await this.call("dictation.cancel", { id });
+    cx.notify();
+  }
+
+  async finish() {
+    const c = this.control;
+    if (c.mine) await this.call("dictation.finish", { id: c.mine.id });
+  }
+
+  /** Calls a method on the open connection; a session that ended meanwhile is not an error. */
+  async call(method, params) {
+    try {
+      return await this.client?.call(method, params);
+    } catch (e) {
+      if (e?.is?.("session_not_found")) return null;
+      console.error(`herdr-voice: ${method}: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** A note's action. */
+  async act(action, cx) {
+    const c = this.control;
+    if (c.form) c.expire(c.form.id);
+    switch (action?.command) {
+      case "insert": {
+        const terminal = focused()?.terminal ?? null;
+        if (!terminal) return this.show({ kind: "note", level: "info", text: "Focus a terminal to dictate" }, cx);
+        let delivery;
+        try {
+          const client = await this.connection(cx);
+          delivery = await client.call("result.deliver", { sink: "herdr-terminal", target: targetOf(terminal) });
+        } catch (e) {
+          return this.show({ kind: "note", level: "error", text: e?.is?.("no_result") ? "Nothing to insert" : "Couldn't insert", badge: "error" }, cx);
+        }
+        const form = outcomeForm(delivery);
+        if (form && form.kind !== "nomic") this.show(form, cx);
+        return;
+      }
+      case "show":
+        return this.openPopup("result");
+      case "microphone":
+        return this.openPopup("microphone");
+      case "setup":
+        return this.openPopup("setup");
+      default:
+        return;
+    }
+  }
+
+  openPopup(section = "result") {
+    if (this.control.badge === "kept" && section === "result") this.control.badge = null;
+    openOverlay({
+      mod: "herdr-voice",
+      kind: "popup",
+      width: 380,
+      height: 560,
+      props: { view: "popup", section, setup: this.control.setup },
+    });
+  }
+
+  /** The mic itself was clicked. */
+  click(cx) {
+    const c = this.control;
+    if (c.noMic && !c.active()) {
+      this.show({ kind: "note", level: "warning", text: "No microphone found", action: { label: "Choose microphone", command: "microphone" } }, cx);
+      return;
+    }
+    cx.spawn(async (cx) => {
+      await this.toggle(cx, "click");
+      cx.notify();
+    });
+  }
+
+  run(cx, body) {
+    cx.spawn(async (cx) => {
+      await body(cx);
+      cx.notify();
+    });
+  }
+
+  /** In journeys: what the control shows, as words a test can check (ADR 0018). */
+  record(view) {
+    if (!this.journey) return;
+    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
+      .filter(Boolean);
+    const value = { shown, held: Boolean(this.control.form) };
+    const text = JSON.stringify(value);
+    if (text === this.recorded) return;
+    this.recorded = text;
+    setShared(JOURNEY_KEY, value);
+  }
+
+  render(cx) {
+    const t = theme();
+    const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered });
+    this.record(view);
+    if (!this.onScreen()) return div();
+    const iconButton = (id, icon, label, onClick, color) =>
+      div()
+        .id(id)
+        .size(26)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(6)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .accessibility_label(label)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          onClick(cx);
+        })
+        .child(svg(ICON(icon)).size(16).text_color(color ?? t.foreground));
+    const cancel = iconButton("hv-cancel", "cancel", "Cancel dictation", (cx) => this.run(cx, (cx) => this.cancel(cx)), t.muted);
+    const word = (text, color) => div().flex_none().whitespace_nowrap().text_size(12).text_color(color ?? t.foreground).child(text);
+
+    let content;
+    switch (view.kind) {
+      case "recording":
+        content = h_flex()
+          .gap(4)
+          .items_center()
+          .child(cancel)
+          .child(this.meter(t, view.levels))
+          .when(view.countdown != null, (el) => el.child(word(`${view.countdown}s`, t.working).font_medium()))
+          .child(iconButton("hv-finish", "stop", "Finish dictation", (cx) => this.run(cx, () => this.finish()), t.blocked));
+        break;
+      case "starting":
+        content = h_flex()
+          .gap(6)
+          .items_center()
+          .child(svg(ICON("mic")).size(18).flex_none().text_color(t.foreground).loop("opacity", { from: 0.35, to: 1, period: 1000 }))
+          .child(word(view.text, t.muted))
+          .when(view.cancel, (el) => el.child(cancel));
+        break;
+      case "transcribing":
+        content = h_flex()
+          .gap(6)
+          .items_center()
+          .child(svg(ICON("ring")).size(18).flex_none().text_color(t.accent).spin(900))
+          .child(word(view.text, t.muted))
+          .when(view.cancel, (el) => el.child(cancel));
+        break;
+      case "busy":
+        content = h_flex().gap(6).items_center().child(svg(ICON("mic")).size(18).flex_none().text_color(t.working)).child(word(view.text)).child(cancel);
+        break;
+      case "discarded":
+        content = h_flex().gap(6).items_center().child(svg(ICON("cancel")).size(18).flex_none().text_color(t.muted)).child(word(view.text, t.muted));
+        break;
+      case "note": {
+        const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[view.level] ?? t.accent;
+        content = h_flex()
+          .gap(8)
+          .items_center()
+          .child(
+            view.level === "warning"
+              ? svg(ICON("warning")).size(16).flex_none().text_color(dot)
+              : div().size(8).rounded_full().flex_none().bg(dot),
+          )
+          .child(word(view.text))
+          .when(Boolean(view.action), (el) =>
+            el.child(
+              div()
+                .id("hv-action")
+                .flex_none()
+                .px(8)
+                .py(2)
+                .rounded(6)
+                .bg(t.raised)
+                .text_size(12)
+                .font_medium()
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  this.run(cx, (cx) => this.act(view.action, cx));
+                })
+                .child(view.action.label),
+            ),
+          );
+        break;
+      }
+      case "inserted":
+        content = svg(ICON("check")).size(18).text_color(t.done);
+        break;
+      case "nomic":
+        content = svg(ICON("mic-off")).size(18).text_color(t.muted);
+        break;
+      default:
+        content = div()
+          .relative()
+          .size(18)
+          .child(svg(ICON("mic")).size(18).text_color(t.foreground))
+          .when(Boolean(view.badge), (el) =>
+            el.child(
+              div()
+                .absolute()
+                .top(-2)
+                .right(-3)
+                .size(7)
+                .rounded_full()
+                .bg({ setup: t.accent, kept: t.working, error: t.blocked }[view.badge] ?? t.accent),
+            ),
+          );
+    }
+    const clickable = view.size === "minimal";
+    // A note with an action runs it wherever it is clicked, as herdr's notifications do.
+    const noteAction = view.kind === "note" && view.action ? view.action : null;
+    return h_flex()
+      .id("hv-mic")
+      .h(32)
+      .w(view.width)
+      .transition("width", { duration: 200, easing: "ease-out" })
+      .overflow_hidden()
+      .items_center()
+      .justify_center()
+      .px(view.size === "minimal" ? 0 : 6)
+      .when(Boolean(view.dim), (el) => el.opacity(0.45))
+      .accessibility_label(view.text ?? "Dictate")
+      .on_hover((hovered, cx) => {
+        if (this.hovered === hovered) return;
+        this.hovered = hovered;
+        cx.notify();
+      })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.openPopup("microphone");
+      })
+      .when(clickable, (el) =>
+        el
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => this.click(cx)),
+      )
+      .when(Boolean(noteAction), (el) =>
+        el
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => this.run(cx, (cx) => this.act(noteAction, cx))),
+      )
+      .child(content);
+  }
+
+  /** The level meter: bars that follow the latest levels Earful sent, flat at their minimum in silence. */
+  meter(t, levels) {
+    return h_flex()
+      .h(18)
+      .w(128)
+      .px(6)
+      .gap(4)
+      .items_center()
+      .justify_center()
+      .children(
+        levels.map((level, i) =>
+          div()
+            .id(`hv-bar-${i}`)
+            .w(4)
+            .h(barHeight(level))
+            .rounded(2)
+            .bg(t.foreground)
+            .transition("height", { duration: 90, easing: "ease-out" }),
+        ),
+      );
+  }
+}
+
+/** A level as Earful sends it (0..1 on a decibel scale from -60 dBFS) as a bar height: 3 px in silence, 16 px at full. */
+export function barHeight(level) {
+  const v = Math.max(0, Math.min(1, Number(level) || 0));
+  return Math.round(3 + 13 * v);
 }

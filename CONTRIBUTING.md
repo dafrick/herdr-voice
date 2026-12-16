@@ -125,8 +125,9 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
-`spec-check`, `adr-check`, `docs-check`, `module-check`, `mod-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
-`suppress-check`, `actions-check` and `release-features-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `mod-protocol-check`, `mod-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
+`suppress-check`, `actions-check` and `release-features-check`. `mod-protocol-check` comes from the herdr-voice mod (its
+[CONTRIBUTING](modules/herdr-voice/CONTRIBUTING.md#commands)); `mod-check` runs `herdr-app check` on every module's `mod/`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
 tool the manual setup lacks) is a note locally and a failure in CI (`CI` set), so nothing passes in CI without
@@ -250,9 +251,21 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   title, and they must look the same on every path (the reporter compares their screenshots). A `check` or
   `outcome` step must assert what the person sees through `expect(herdr)`: `toShowNote(text)` (an open
   notification whose first line of title or body contains the text), `toShowOverlay(name)`, `toReportNoErrors()`.
-  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`. Before the first step the fixture waits
-  until each docked mod accepts `<mod>.journey-ready`, so a mod's command loop must ignore commands it does not
+  Drive the app with `herdr.do(command, args)`, `click`, `type`, `key`, and read a terminal with
+  `herdr.terminalText(id)` or `toShowInTerminal(id, text)`. Before the first step the fixture waits until each
+  docked or floated mod accepts `<mod>.journey-ready`, so a mod's command loop must ignore commands it does not
   know.
+- **Options**: `test.use({ journeyOptions: { floating, earful } })` in a journey file. `floating` adds floating
+  blocks to the journey layout by node id (a mod with `"place": "none"`); `earful: true` puts Earful's test-mode
+  build (`just earful-test-mode-build`, run by `journey-run` and `journey-check`) on the window's PATH and gives
+  the sandbox its own XDG folders. A path then starts Earful with its test script through the `earful` fixture,
+  `await earful.start({ audio, transcripts, clipboard })` ([Earful's test scripts](modules/earful/CONTRIBUTING.md#test-scripts));
+  `earful.writeTone()` writes a synthetic tone to record, and `earful.clipboard()` reads a `{"to": "file"}`
+  clipboard. Mod keys suggested in a mod's `keys.json` are merged into the sandbox's keys.
+- **What a mod shows**: `toShowInMod(mod, text)` reads the words a mod records in shared `journey.shown.<mod>`
+  (`{shown: [...]}`) when its layout props say it is in a journey. Such a mod holds its timed forms (a check mark,
+  a note in the control) until it gets `<mod>.journey-release`, which the step that asserted them sends after its
+  screenshot, as for notifications.
 - **Notifications**: herdr closes one after 5 s; in journeys it stays open until the step that asserts it with
   `toShowNote` ends, so screenshots do not depend on timing. Assert every notification a path posts.
 - **Run**: `just journey-run` runs every journey, each path in a fresh headless herdr-app (the pinned release, the

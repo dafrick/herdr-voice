@@ -13,7 +13,7 @@ help:
 
 # Run every test: each module's and the repo scripts'
 [group('dev')]
-test: earful-test clerical-test script-test
+test: earful-test clerical-test herdr-voice-test script-test
 
 # Run the tests of the repo scripts in scripts/
 [group('dev')]
@@ -22,7 +22,7 @@ script-test:
 
 # Run the user journeys (Linux) and write their storyboards and GIFs to each module's docs/journeys/ (ADR 0018)
 [group('dev')]
-journey-run:
+journey-run: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts run
 
@@ -76,7 +76,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check"
+check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -157,7 +157,7 @@ mod-check:
 
 # Run the user journeys (Linux) and fail when a journey fails or its committed storyboard is out of date (ADR 0018)
 [group('check')]
-journey-check:
+journey-check: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts check
 
