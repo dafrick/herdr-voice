@@ -30,6 +30,23 @@ verification SHALL NOT be used.
 - **GIVEN** a downloaded model does not match its checksum
 - **THEN** the file is deleted, the install request fails with the reason and no model is selected
 
+### Requirement: Model downloads through a proxy
+Model downloads SHALL go through the first HTTP CONNECT proxy the environment names (`ALL_PROXY`, then
+`HTTPS_PROXY`, then `HTTP_PROXY`, minus `NO_PROXY`), with the same HTTPS and host checks for every URL and redirect.
+A SOCKS proxy SHALL be skipped, and SHALL fail the download when it is the only one, never bypassed. The service
+SHALL log the proxy's host and port when it uses one, never its credentials.
+
+#### Scenario: Download through a proxy
+- **GIVEN** `HTTPS_PROXY` names an HTTP proxy with a user name and password
+- **WHEN** a client asks to install a model
+- **THEN** the download goes through that proxy, the service logs the proxy's host and port without the
+  credentials, and a redirect to a host other than Hugging Face's, or to plain HTTP, still fails the install
+
+#### Scenario: Only a SOCKS proxy
+- **GIVEN** `ALL_PROXY` names a SOCKS proxy and no other proxy variable is set
+- **WHEN** a client asks to install a model
+- **THEN** the install fails, naming `ALL_PROXY` and SOCKS, and nothing is downloaded directly
+
 ### Requirement: Model choice
 The system SHALL offer at least the `tiny`, `base`, `small` and `medium` Whisper sizes in multilingual and
 English-only variants where they exist, list each one's download size, and default to `base`.

@@ -10,6 +10,7 @@
 )]
 mod common;
 mod fixture_http;
+mod fixture_proxy;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -63,6 +64,7 @@ fn test_fetch() -> Fetch {
         progress_interval: Duration::from_millis(250),
         timeout: Duration::from_secs(5),
         allow_loopback_http: true,
+        proxy: None,
     }
 }
 
@@ -108,6 +110,10 @@ async fn start(name: &str, entries: Vec<Entry>, model: &str) -> Svc {
 }
 
 async fn start_with(name: &str, catalogue: Catalogue, model: &str) -> Svc {
+    start_fetching(name, catalogue, model, test_fetch()).await
+}
+
+async fn start_fetching(name: &str, catalogue: Catalogue, model: &str, fetch: Fetch) -> Svc {
     let root = std::env::temp_dir().join(format!("cfg-models-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut config = earful::config::defaults();
@@ -116,7 +122,7 @@ async fn start_with(name: &str, catalogue: Catalogue, model: &str) -> Svc {
     options.config_file = Some(root.join("config").join("earful").join("config.toml"));
     options.models_dir = Some(root.join("data").join("earful").join("models"));
     options.catalogue = catalogue;
-    options.fetch = test_fetch();
+    options.fetch = fetch;
     let server = Server::bind(options).await.unwrap();
     let info = server.connection_info();
     let hub = server.hub();
@@ -740,6 +746,83 @@ async fn redirects_are_followed_only_to_allowed_hosts_over_https() {
             fixture.seen().len(),
             1,
             "{name}: no request to the refused host"
+        );
+        assert_eq!(svc.model_files(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_through_a_proxy_keep_the_host_rules() {
+    // Design 6, "Proxies": a proxy only carries the connection; every URL, the first and each redirect, is still
+    // checked before anything is sent, so a redirect cannot reach another host through the proxy either.
+    let served = body(16 * 1024);
+    let proxy = fixture_proxy::serve();
+    let fetch = || Fetch {
+        proxy: Some(format!("http://someone:secret@{}", proxy.addr)),
+        ..test_fetch()
+    };
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunk: 16 * 1024,
+        redirect_to: Some("/ggml-base.bin".into()),
+        ..Behaviour::default()
+    });
+    let mut model = entry("base", &fixture.base, &served);
+    model.url = format!("{}/r/ggml-base.bin", fixture.base);
+    let svc = start_fetching("proxy-ok", Catalogue::new(vec![model]), "base", fetch()).await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    let fixture_addr = fixture.base.trim_start_matches("http://").to_string();
+    let seen = proxy.seen();
+    assert!(
+        !seen.is_empty(),
+        "the download did not go through the proxy"
+    );
+    assert!(seen.iter().all(|c| c.target == fixture_addr), "{seen:?}");
+    // The proxy's credentials reach the proxy (and only it: the fixture logs no such header).
+    assert!(seen.iter().all(|c| c.authorization.is_some()), "{seen:?}");
+    let paths: Vec<_> = fixture.seen().into_iter().map(|s| s.path).collect();
+    assert_eq!(paths, ["/r/ggml-base.bin", "/ggml-base.bin"]);
+
+    for (name, location, why) in [
+        (
+            "proxy-redirect-host",
+            "https://evil.example/ggml-base.bin",
+            "only Hugging Face's hosts",
+        ),
+        (
+            "proxy-redirect-http",
+            "http://huggingface.co/ggml-base.bin",
+            "only HTTPS",
+        ),
+    ] {
+        let proxy_before = proxy.seen().len();
+        let fixture = fixture_http::serve(Behaviour {
+            body: served.clone(),
+            redirect_to: Some(location.into()),
+            ..Behaviour::default()
+        });
+        let mut model = entry("base", &fixture.base, &served);
+        model.url = format!("{}/r/ggml-base.bin", fixture.base);
+        let svc = start_fetching(name, Catalogue::new(vec![model]), "base", fetch()).await;
+        let mut ws = subscribed(&svc, json!(["models"])).await;
+        call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+        let events = progress_until_done(&mut ws, "base").await;
+        let last = &events.last().unwrap().1;
+        assert_eq!(last["state"], "failed", "{name}");
+        let detail = last["detail"].as_str().unwrap();
+        assert!(
+            detail.contains(why) && detail.contains(location),
+            "{name}: {detail}"
+        );
+        let targets: Vec<String> = proxy.targets()[proxy_before..].to_vec();
+        let fixture_addr = fixture.base.trim_start_matches("http://").to_string();
+        assert_eq!(
+            targets,
+            [fixture_addr],
+            "{name}: the proxy was asked only for the first, allowed URL"
         );
         assert_eq!(svc.model_files(), Vec::<String>::new());
     }

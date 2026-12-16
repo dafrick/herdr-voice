@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
+  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -40,6 +40,31 @@ test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and Op
   assert.equal(base.CARGO_TARGET_DIR, "/t/x");
   assert.equal(base.RUSTFLAGS, undefined);
   assert.equal(buildEnv("x86_64", "vulkan", "/t/x", "/nix/vk/lib").RUSTFLAGS, "-L native=/nix/vk/lib");
+});
+
+test("a release build sees no GGML_*, WHISPER_*, CMAKE* or compiler-flag variable but the ones the build sets", () => {
+  // whisper-rs-sys hands every GGML_*, WHISPER_* and CMAKE_* variable to CMake, and the cmake crate reads CMAKE
+  // (the program), CMAKE_* and their TARGET_/HOST_ forms: a stray one would change the release binary.
+  const stray = {
+    PATH: "/bin", HOME: "/home/x", GIT_DIR: "/elsewhere/.git",
+    GGML_CUDA: "ON", GGML_AVX512: "ON", GGML_NATIVE: "ON", WHISPER_DONT_GENERATE_BINDINGS: "1", WHISPER_DEBUG: "1",
+    CMAKE: "/tmp/cmake", CMAKE_TOOLCHAIN_FILE: "/tmp/t.cmake", CMAKE_C_FLAGS: "-O0", TARGET_CMAKE_GENERATOR: "Ninja",
+    HOST_CMAKE_TOOLCHAIN_FILE: "/tmp/h.cmake", CMAKEFILES: "kept: not a CMake variable",
+    // The cc and cmake crates read the compiler flags in these forms too.
+    CFLAGS: "-march=native", CXXFLAGS: "-march=native", CPPFLAGS: "-DX", LDFLAGS: "-lfoo",
+    TARGET_CFLAGS: "-O0", HOST_CXXFLAGS: "-O0", TARGET_LDFLAGS: "-lfoo",
+    "CFLAGS_x86_64-unknown-linux-gnu": "-mavx512f", CXXFLAGS_x86_64_unknown_linux_gnu: "-mavx512f",
+    "CXXFLAGS_x86_64-unknown-linux-gnu.2.35": "-mavx512f", "LDFLAGS_aarch64-unknown-linux-gnu": "-lfoo",
+    NIX_CFLAGS_COMPILE: "-isystem /nix/x",
+  };
+  const env: Record<string, string> = buildProcessEnv("x86_64", "baseline", "/t/x", "", stray);
+  assert.equal(env.GGML_NATIVE, "OFF");
+  assert.deepEqual(env, {
+    PATH: "/bin", HOME: "/home/x", CMAKEFILES: "kept: not a CMake variable", NIX_CFLAGS_COMPILE: "-isystem /nix/x",
+    ...buildEnv("x86_64", "baseline", "/t/x"),
+  });
+  const arm = buildProcessEnv("aarch64", "vulkan", "/t/y", "/vk", stray);
+  assert.deepEqual(Object.keys(arm).filter((k) => /GGML|WHISPER|CMAKE/.test(k) && k !== "CMAKEFILES").sort(), ["GGML_NATIVE", "GGML_OPENMP"]);
 });
 
 test("links against glibc 2.35 through zig, with the vulkan feature only for the Vulkan build", () => {
