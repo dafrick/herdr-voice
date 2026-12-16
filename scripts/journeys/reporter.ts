@@ -1,0 +1,104 @@
+// The journey reporter (design 2g): collects each passing test's steps and screenshots, merges each journey's tests
+// into its graph and writes the module's docs/journeys/ (lib/output.ts). It writes only when every journey passed and
+// run.ts asked for it (JOURNEY_WRITE=1), so a filtered or failing run never leaves half a storyboard.
+import { basename, relative } from "node:path";
+import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
+import { repoRoot } from "../lib/repo.ts";
+import type { JourneyProject } from "./journey.ts";
+import { annotationType, shotPrefix } from "./journey.ts";
+import { mergeGraph } from "./lib/graph.ts";
+import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
+import { sharedStepDifferences, writeJourneys } from "./lib/output.ts";
+
+interface Collected {
+  title: string;
+  paths: PathRecord[];
+  /** Per path name: step id → screenshot file. */
+  shots: Map<string, Map<string, string>>;
+}
+
+/** The journey's name: its file name without `.journey.ts`. */
+export function journeyName(file: string): string {
+  return basename(file).replace(/\.journey\.ts$/, "");
+}
+
+/** The journey's title: the outermost `test.describe` around the test, else its name. */
+function journeyTitle(test: TestCase): string {
+  let s: Suite | undefined = test.parent;
+  let title = "";
+  while (s && s.type === "describe") {
+    title = s.title;
+    s = s.parent;
+  }
+  return title || journeyName(test.location.file);
+}
+
+export default class JourneyReporter implements Reporter {
+  private readonly projects = new Map<string, { docs: string; journeys: Map<string, Collected> }>();
+  private failed: string[] = [];
+
+  onTestEnd(test: TestCase, result: TestResult): void {
+    if (result.status !== "passed") {
+      this.failed.push(test.titlePath().filter(Boolean).join(" › "));
+      return;
+    }
+    const project = test.parent.project();
+    if (!project) return;
+    const meta = project.metadata as JourneyProject;
+    const entry = this.projects.get(project.name) ?? { docs: meta.docs, journeys: new Map<string, Collected>() };
+    this.projects.set(project.name, entry);
+    const name = journeyName(test.location.file);
+    const j: Collected = entry.journeys.get(name) ?? { title: journeyTitle(test), paths: [], shots: new Map() };
+    entry.journeys.set(name, j);
+    const annotations = (result as TestResult & { annotations?: TestCase["annotations"] }).annotations ?? test.annotations;
+    const steps = annotations.filter((a) => a.type === annotationType).map((a) => JSON.parse(a.description!) as StepRecord);
+    j.paths.push({ name: test.title, steps });
+    j.shots.set(test.title, new Map(
+      result.attachments.filter((a) => a.name.startsWith(shotPrefix) && a.path).map((a) => [a.name.slice(shotPrefix.length), a.path!]),
+    ));
+  }
+
+  async onEnd(result: FullResult): Promise<{ status?: FullResult["status"] } | undefined> {
+    if (this.failed.length || result.status !== "passed") {
+      console.log(`\njourneys: ${this.failed.length || "some"} failed; storyboards not written`);
+      return undefined;
+    }
+    if (process.env.JOURNEY_WRITE !== "1") {
+      console.log("\njourneys: passed; storyboards are written only by `just journey-run`");
+      return undefined;
+    }
+    const problems: string[] = [];
+    for (const [projectName, p] of [...this.projects].sort()) {
+      const graphs: Graph[] = [];
+      const shots = new Map<string, Map<string, string>>();
+      for (const [name, j] of [...p.journeys].sort()) {
+        try {
+          const g = mergeGraph(name, j.title, j.paths);
+          graphs.push(g);
+          // Each step's screenshot comes from the first path (by name) that takes it.
+          const byStep = new Map<string, string>();
+          for (const path of g.paths) {
+            for (const [id, file] of j.shots.get(path.name) ?? []) if (!byStep.has(id)) byStep.set(id, file);
+          }
+          shots.set(name, byStep);
+          for (const d of sharedStepDifferences(g, j.shots)) problems.push(`journey ${name}: ${d}`);
+        } catch (e) {
+          problems.push(`journey ${name}: ${(e as Error).message}`);
+        }
+      }
+      if (problems.length) continue;
+      const changed = writeJourneys(p.docs, `${projectName} journeys`, graphs, shots);
+      const shown = relative(repoRoot, p.docs);
+      console.log(changed.length ? `journeys: ${shown}: ${changed.length} files changed\n${changed.map((f) => `  ${f}`).join("\n")}` : `journeys: ${shown}: up to date`);
+    }
+    if (problems.length) {
+      console.error(problems.join("\n"));
+      return { status: "failed" };
+    }
+    return undefined;
+  }
+
+  printsToStdio(): boolean {
+    return false;
+  }
+}

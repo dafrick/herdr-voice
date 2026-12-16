@@ -1,0 +1,192 @@
+// Writes a module's docs/journeys/ from the journey graphs and the screenshots of a run (design 2g), and compares two
+// such folders for `journey-check`. Output is deterministic: no timestamps, sorted keys and lists, and a screenshot
+// within the tolerance of the one already there is kept as it is, so a rerun on another machine changes nothing.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Graph } from "./graph.ts";
+import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
+
+/** How far two screenshots of the same step may differ and still count as the same. */
+export const tolerance = {
+  /** Per channel, the difference (in percent of 255) up to which two pixels count as equal: anti-aliasing noise. */
+  fuzzPercent: 4,
+  /** The share of pixels that may differ beyond that: about 75 of a 1100 x 705 shot, less than one changed word. */
+  maxDifferentPixels: 0.0001,
+};
+
+export interface Tools {
+  /** True when two PNG files show the same picture within `tolerance`. */
+  similar(a: string, b: string): boolean;
+  /** Writes an animated GIF of the frames, about one second each. */
+  gif(frames: string[], out: string): void;
+}
+
+function tool(cmd: string, args: string[]): { status: number; output: string } {
+  const r = spawnSync(cmd, args, { encoding: "utf8" });
+  if (r.error) throw new Error(`${cmd} could not run (${r.error.message}); run journeys in the dev shell (nix develop)`);
+  return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
+}
+
+/** The pixels of a picture as 8-bit RGB, decoded by ImageMagick, with its size. */
+function rgb(file: string): { width: number; height: number; data: Buffer } {
+  const [width, height] = tool("magick", ["identify", "-format", "%w %h", file]).output.trim().split(" ").map(Number);
+  const r = spawnSync("magick", [file, "-alpha", "off", "-depth", "8", "rgb:-"], { maxBuffer: 256 * 1024 * 1024 });
+  if (r.error || r.status !== 0) throw new Error(`magick could not read ${file}: ${r.error?.message ?? r.stderr}`);
+  return { width, height, data: r.stdout };
+}
+
+/**
+ * How many pixels differ between two pictures of the same size by more than `fuzzPercent` in any channel, or null
+ * when their sizes differ. Counted here rather than with `magick compare -metric AE`, whose count averages channels.
+ */
+export function differentPixels(a: string, b: string, fuzzPercent = tolerance.fuzzPercent): { different: number; total: number } | null {
+  const pa = rgb(a);
+  const pb = rgb(b);
+  if (pa.width !== pb.width || pa.height !== pb.height) return null;
+  const limit = (fuzzPercent / 100) * 255;
+  let n = 0;
+  for (let i = 0; i < pa.data.length; i += 3) {
+    if (Math.abs(pa.data[i] - pb.data[i]) > limit || Math.abs(pa.data[i + 1] - pb.data[i + 1]) > limit || Math.abs(pa.data[i + 2] - pb.data[i + 2]) > limit) n++;
+  }
+  return { different: n, total: pa.width * pa.height };
+}
+
+/** The real tools: ImageMagick to decode and compare, ffmpeg to animate (both from the dev shell). */
+export const realTools: Tools = {
+  similar(a, b) {
+    const d = differentPixels(a, b);
+    return d !== null && d.different <= tolerance.maxDifferentPixels * d.total;
+  },
+  gif(frames, out) {
+    const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
+    try {
+      // The concat demuxer ignores the last duration, so the last frame is listed twice.
+      const list = [...frames, frames[frames.length - 1]].map((f) => `file '${f.replace(/'/g, "'\\''")}'\nduration 1\n`).join("");
+      writeFileSync(join(dir, "frames.txt"), list);
+      const filter = "fps=1,scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none";
+      const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
+        "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
+      if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+/** JSON with a newline at the end: the graph file, which `journey-check` compares exactly. */
+export function graphJson(g: Graph): string {
+  return `${JSON.stringify(g, null, 2)}\n`;
+}
+
+function listFiles(dir: string, rel = ""): string[] {
+  if (!existsSync(join(dir, rel))) return [];
+  return readdirSync(join(dir, rel), { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((e) => (e.isDirectory() ? listFiles(dir, join(rel, e.name)) : [join(rel, e.name)]));
+}
+
+function writeIfChanged(file: string, text: string, changed: string[], rel: string): boolean {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return false;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  changed.push(rel);
+  return true;
+}
+
+/**
+ * Writes the journeys' graphs, storyboards, screenshots, GIFs and the index into `outDir`, and removes every other
+ * file there. `shots` maps each journey to the screenshot file of each of its steps. Returns the files it wrote or
+ * removed, relative to `outDir`.
+ */
+export function writeJourneys(outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools): string[] {
+  const changed: string[] = [];
+  const expected = new Set<string>([files.index]);
+  for (const g of graphs) {
+    const graphChanged = writeIfChanged(join(outDir, files.graph(g.journey)), graphJson(g), changed, files.graph(g.journey));
+    expected.add(files.graph(g.journey));
+    writeIfChanged(join(outDir, files.storyboard(g.journey)), renderStoryboard(g), changed, files.storyboard(g.journey));
+    expected.add(files.storyboard(g.journey));
+
+    const newShots = new Set<string>();
+    for (const n of g.nodes) {
+      const rel = files.shot(g.journey, n.id);
+      expected.add(rel);
+      const src = shots.get(g.journey)?.get(n.id);
+      if (!src) throw new Error(`journey ${g.journey}: no screenshot for step "${n.id}"`);
+      const dest = join(outDir, rel);
+      if (existsSync(dest) && tools.similar(src, dest)) continue;
+      mkdirSync(dirname(dest), { recursive: true });
+      copyFileSync(src, dest);
+      changed.push(rel);
+      newShots.add(n.id);
+    }
+    for (const p of g.paths) {
+      const rel = files.gif(g.journey, p.slug);
+      expected.add(rel);
+      const out = join(outDir, rel);
+      if (existsSync(out) && !graphChanged && !p.steps.some((s) => newShots.has(s))) continue;
+      tools.gif(p.steps.map((s) => join(outDir, files.shot(g.journey, s))), out);
+      changed.push(rel);
+    }
+  }
+  writeIfChanged(join(outDir, files.index), renderIndex(title, graphs), changed, files.index);
+
+  for (const rel of listFiles(outDir)) {
+    if (expected.has(rel)) continue;
+    rmSync(join(outDir, rel));
+    changed.push(rel);
+  }
+  removeEmptyDirs(outDir);
+  return changed.sort();
+}
+
+function removeEmptyDirs(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const sub = join(dir, e.name);
+    removeEmptyDirs(sub);
+    if (readdirSync(sub).length === 0) rmdirSync(sub);
+  }
+}
+
+/** The files that differ between two docs/journeys/ folders: missing, extra or with other bytes. */
+export function differences(expectedDir: string, actualDir: string): { file: string; problem: "missing" | "extra" | "changed" }[] {
+  const exp = listFiles(expectedDir);
+  const act = new Set(listFiles(actualDir));
+  const out: { file: string; problem: "missing" | "extra" | "changed" }[] = [];
+  for (const f of exp) {
+    if (!act.has(f)) out.push({ file: f, problem: "extra" });
+    else if (!readFileSync(join(expectedDir, f)).equals(readFileSync(join(actualDir, f)))) out.push({ file: f, problem: "changed" });
+    act.delete(f);
+  }
+  for (const f of act) out.push({ file: f, problem: "missing" });
+  return out.sort((a, b) => (a.file < b.file ? -1 : 1));
+}
+
+/** The journey a generated file belongs to: the longest journey name it starts with, or null (the index). */
+export function journeyOf(file: string, journeys: string[]): string | null {
+  const hits = journeys.filter((j) => file === `${j}.json` || file === `${j}.html` || file.startsWith(`${j}/`) || file.startsWith(`${j}-`));
+  return hits.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+/**
+ * Steps that several paths share must look the same on each: the storyboard shows one screenshot for them (from the
+ * first path by name), so a difference on another path would go unseen. Returns one message per step that differs.
+ */
+export function sharedStepDifferences(g: Graph, shotsByPath: Map<string, Map<string, string>>, tools: Tools = realTools): string[] {
+  const out: string[] = [];
+  for (const n of g.nodes) {
+    const paths = g.paths.filter((p) => p.steps.includes(n.id));
+    const first = paths[0];
+    const firstShot = first && shotsByPath.get(first.name)?.get(n.id);
+    if (!firstShot) continue;
+    for (const p of paths.slice(1)) {
+      const shot = shotsByPath.get(p.name)?.get(n.id);
+      if (shot && !tools.similar(firstShot, shot)) out.push(`step "${n.id}" looks different in path "${p.name}" than in "${first.name}"`);
+    }
+  }
+  return out;
+}

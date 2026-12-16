@@ -1,13 +1,14 @@
 {
   "name": "herdr-voice-repo",
   "private": true,
-  "description": "Development tools for the repo scripts in scripts/ (type checking only; the scripts have no npm dependencies)",
+  "description": "Development tools for the repo scripts in scripts/: type checking, and Playwright Test for the user journeys (never its browsers)",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/node": "26.6.12",
     "typescript": "7.0.2"
   }

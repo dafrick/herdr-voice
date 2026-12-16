@@ -53,7 +53,7 @@ root; module recipes use `source_directory()` so they also work from the module'
 | Group | Recipes |
 |---|---|
 | `help` | `help` |
-| `dev` | `fmt`, `test`, `hook-install` (the pre-commit hook, 2c), `schema-gen` (schema and TS client), `journey-run`, `model-test` |
+| `dev` | `fmt`, `test`, `hook-install` (the pre-commit hook, 2c), `schema-gen` (schema and TS client), `journey-run`, `model-test`, `dev-clean` (2i) |
 | `adr` | `adr-new`, `adr-list`, `adr-check` |
 | `check` | `check` (all below, in this order), `fmt-check`, `lint-check` (clippy `-D warnings`), `test`, `schema-check`, `client-check`, `compat-check`, `cli-check` (our CLI checker, 2d), `mod-check` (`herdr-app check modules/herdr-voice/mod`), `lock-check`, `spec-check` (`openspec validate --all --strict`), `adr-check`, `docs-check`, `module-check`, `journey-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`, `actions-check`, `suppress-check` |
 | `release` | `release-dry-run` |
@@ -193,9 +193,64 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 - `journey-check`: runs the journeys and compares the graph and assertions exactly, and screenshots within a small
   per-pixel tolerance, with the checked-in output.
 
+As built (PR 1d, 2026-12-16):
+- Playwright Test 1.65.2 from a root `package.json` and `pnpm-lock.yaml` (`pnpm-workspace.yaml` sets
+  `ignoreScripts`); `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, no browser is ever installed. Config, helper, fixture and
+  reporter are `scripts/journeys/{playwright.config.ts,journey.ts,lib/herdr.ts,reporter.ts}`; pure parts (graph
+  merge and layout, storyboard HTML, output writer) are in `scripts/journeys/lib/` with `node --test` tests. One
+  Playwright project per module with `tests/journeys/` (its mod is `modules/<module>/mod/`, installed under the
+  module's name), plus the runner's sample in `scripts/journeys/sample/` (a mod with a label, a journey with two
+  paths that differ by a `do` command; its output is committed and checked like a module's). Journey files are
+  `*.journey.ts`, so `script-test` does not pick them up.
+- Sandbox: `scripts/sandbox` and `sandbox-input.py` from herdr-app tag v0.1.21 (commit 4e6c8b3), Apache-2.0 notice
+  kept, with two marked patches recorded in `scripts/journeys/sandbox/UPSTREAM.md`: skip `cargo build` when
+  `HERDR_APP_BIN` is set, and fix `ours`, where `grep -q` under `pipefail` let SIGPIPE report a live window as dead
+  (about one start in three under Playwright, and `down` then leaked it). `uv-constraints.txt` pins python-xlib.
+- Fixture: each test gets a fresh sandbox (not one per worker: paths must start from the same state), named
+  `hvj-<random>`, with `HERDR_APP_BIN`/`HERDR_CORE_DIRS` from the flake, `HERDR_RELEASES_URL` dead,
+  `HERDR_APP_NO_UPDATE=1`, `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `VK_ICD_FILENAMES=$EARFUL_JOURNEY_VK_ICD` and its
+  own `HERDR_APP_SANDBOX_USER_HOME`. Before `up` it copies the mods into the sandbox home and seeds `shared.json`
+  (welcome done), `settings.json` (light, updates and sounds off) and `update-notes.json`; after `up` it switches to
+  a `journey` layout, herdr's `main` with `"toast": "journey-toast"`: herdr's own toast, drawn unchanged, that also
+  records the shown notification in shared state, which `toShowNote` reads. herdr closes a notification after 5 s,
+  which would make screenshots depend on timing, so journey-toast holds each one open: when herdr closes it, it
+  posts it again with `timeout: null` (herdr's "keep until dismissed"). The step that asserts a note with
+  `toShowNote` releases it after its screenshot (`journey-toast.release-<id>`), so every screenshot shows the notes
+  posted and not yet asserted, whatever the timing; checked with a 7 s pause between posting and asserting.
+  `toShowNote` matches the visible text (the first line of title or body, which the stock toast shows; it cuts a
+  long line with "…", which only the screenshot shows) and needs one open journey-toast overlay per recorded note,
+  so a stale record does not count. Teardown runs `down`, then stops any
+  process still carrying the sandbox's `HERDR_APP_HOME` or `HC_SESSION` (the core can outlive `hc server stop`) and
+  deletes the folder. If installing the mods fails, the half-made sandbox folder is deleted. The sandbox folder holds
+  `hv-owner`, the dev folder of the working tree that started it, so `dev-clean` stops only its own. Mod commands are retried until the mod has loaded. Matchers: `toShowNote`, `toShowOverlay`,
+  `toReportNoErrors`; each records what it asserted on the step. A `check` or `outcome` step that asserts nothing
+  fails. Starting Earful in test mode is left to `add-voice-dictation` (TODO in `journey.ts`).
+- Screenshots: `sandbox shot` (1100 px wide) repeated until two in a row are identical. herdr-app embeds its fonts:
+  output was identical with an empty fontconfig, so no font pin is needed. Locally, reruns are pixel-identical.
+  Tolerance: a pixel differs when a channel differs by more than 4% (about 10 of 255); at most 0.01% of pixels may (a changed word
+  of 12 px text is about 230). Counted from raw RGB, not `magick compare -metric AE`, which in ImageMagick 7.1.2
+  averages channels and undercounts.
+- Output per journey: `<journey>.json` (graph, checks), `<journey>.html`, `<journey>/<step>.png` (each step's shot
+  from the first path, by name, that takes it; the reporter fails when another path's shot of that step is not
+  within tolerance of it), `<journey>-<path>.gif` (ffmpeg, 1 s a frame, 880 px, bitexact,
+  built from the committed shots) and `index.html`; other files there are deleted. The reporter writes only when
+  every test passed and `run.ts` asked (`JOURNEY_WRITE=1`). `journey-check` copies the committed output to
+  `.dev/journey-check/`, runs the same writer there (which keeps shots within tolerance) and compares bytes, naming
+  each differing file's journey. Verified: a changed step title, a changed mod message (the journey fails at that
+  step), a visual-only change and a missing file each fail; a dozen reruns all passed, and ten in a row with every
+  CPU busy (stress-ng on all 8 cores).
+- `journey-check` is a step of `just check`, after `module-check`; it passed in CI on the ubuntu-24.04 runner
+  (Weston headless, lavapipe) on this pull request.
+
 ### 2h. Model tests (`add-voice-dictation` design 16)
 - `just model-test` builds Earful with the real backend and runs `modules/earful/tests/models/`. Models come from
   the catalogue with their checksums into `$XDG_CACHE_HOME/earful-test-models`, which CI caches.
+- As built (PR 1d): `just model-test` runs `scripts/model-cache.ts fetch modules/earful/tests/models/models.json`
+  (name, immutable Hugging Face URL at a pinned revision, SHA-256, size; `ggml-tiny.en.bin` for now) through
+  `dev.ts`, so the cache is `.dev/cache/earful-test-models`. A download goes to `.partial` and is renamed only when
+  its checksum matches; a mismatch fails, naming both checksums, and deletes it; a cached file that no longer
+  matches is fetched again. Building Earful with the real backend and running the tests is a TODO for
+  `add-voice-dictation`. `modules/earful/tests/models/PATHS` holds the path filter for the workflow.
 - Workflow `model-test.yml`: nightly on `main`, on pull requests touching the paths listed in
   `modules/earful/tests/models/PATHS`, and `workflow_dispatch`. A nightly failure opens or updates one issue
   labelled `model-test`.
@@ -210,6 +265,14 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 - Host use: recipes that start Earful or herdr-app (`earful-run`, journeys, model tests) set `XDG_CONFIG_HOME`,
   `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to folders under `.dev/` in the
   working tree (git-ignored), so nothing lands in the person's real folders; `just dev-clean` removes them.
+- As built (PR 1d): recipes run such programs through `node scripts/dev.ts env -- <cmd>`. `XDG_RUNTIME_DIR` is not
+  under `.dev/` but `/tmp/hv-<sha256 of the dev folder, 12 hex>` (0700, checked to be ours and not a link): Unix
+  socket paths are limited to 107 bytes, and herdr-core's socket under `.dev/` in this checkout was 112. Not
+  `$TMPDIR`, which `nix develop` changes on every start. `just dev-clean` stops this working tree's leftover `hvj-*` sandboxes (by `hv-owner`, checking
+  that a stale `xpid` is really that sandbox's Weston before `down` kills it) and removes `.dev/` and the runtime
+  folder. Verified for the journeys: a run with `HOME` set to an empty folder left it empty; the real herdr-core on the
+  machine kept running throughout. `pnpm install` still uses pnpm's store in the person's data folder, like cargo's
+  registry: a package cache, not runtime files. The `earful-run` check of task 3.1d waits for `earful-run`.
 
 ### 2j. CI workflows (PR 1c, 2026-12-16)
 - `ci.yml` on pull requests and pushes to `main`: `check` runs `nix develop -c just check`; `flake` runs `just
