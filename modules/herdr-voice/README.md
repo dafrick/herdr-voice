@@ -4,28 +4,114 @@ herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voic
 press a key, speak, and the text lands in the agent's input box in the pane you started in. It is only submitted
 if you ask. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
-Status: in development; the plan is in
-[`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/). The mic, the key, the
-palette entries, the popup and setup work; the one-click Earful install waits for the first Earful release.
+Status: in development, and not released yet. The first release is pending, so there is no mod version, zip,
+Earful release or herdr.dev/mods page to point at. The mic, the key, the palette entries, the popup, and first-run
+setup (install, model, key, mic placement, practice) work. The one step that waits for the first Earful release is
+the one-click Earful install: the mod has no `earful.lock.json` to install from until then. Plan:
+[`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
-## What it does
+## Install
 
-- An inline mic at the bottom right of the terminal area. Click it or press Ctrl+Space in a terminal to start;
-  it grows into × / level meter / ■ while you dictate. Press the key again or click ■ to finish, × to discard.
-- The text goes into the terminal you started in, without Enter. When it cannot (the pane closed), it goes to
-  the clipboard and the mic says so ("Copied to clipboard", with Insert to put it into the focused terminal).
-- Palette entries: "Dictate: start or finish", "Dictate: cancel", "Dictation: last result and settings".
-- A popup with the last result (copy, copy without replacements, insert again, clear) and the settings:
-  microphone, model, language, vocabulary, replacement rules and recording limit.
+After the first release, the mod will be listed at herdr.dev/mods. To add it, ask the agent in Herdr: "add the mod at
+herdr.dev/mods/dafrick/herdr-voice". It reads `RECIPE.md`, copies the mod's files into `mods/herdr-voice/` in your
+Herdr home (the name matters: the mod loads its icons from that path) and runs `herdr-app check` on it. Setup then
+binds the key for you; the `keys.json` in the folder is only a suggestion and is not copied. The release zip holds
+the mod's files at its top, next to `RECIPE.md` and `preview.png`. Whether herdr.dev/mods lists a mod that sits in
+`modules/herdr-voice/` of a larger repo is not confirmed yet; that is checked at the first release.
 
-## Setup
+Without a release, copy `modules/herdr-voice/mod/` from this repo to `mods/herdr-voice/` in your Herdr home and run
+`herdr-app check` on it.
 
-Open the palette and run "Dictation: set up, last result and settings". Setup finds or installs Earful (a pinned,
-verified release, or the `earful` on your PATH), downloads a speech model, binds Ctrl+Space (or another key if that
-one is taken), adds the mic to your layout (on Herdr's own layout it makes your copy, "Herdr + mic"; "Skip, use the
-key" adds none), and lets you try it once. Enter runs each step's main button.
+The mod needs Earful (protocol 1). Setup installs a pinned release of it, or uses an `earful` on PATH when its
+protocol fits. Until there is a release, install Earful yourself first (see
+[Earful's README](../earful/README.md#install)).
+
+## First run
+
+Open the palette and run "Dictation: set up, last result and settings". Setup is five steps in order; Enter runs
+the active step's main button.
+
+1. **Dictation service.** Uses the `earful` on your PATH when it fits ("Earful ... is ready"). Otherwise it offers
+   Install: it downloads the release the mod pins, checks its SHA-256, and puts it in
+   `~/.local/share/earful/` without root and without touching PATH. A failed download or checksum installs nothing
+   and offers Install again. With no release pinned yet it says "no Earful release is pinned yet; put `earful` on
+   your PATH".
+2. **Speech model.** Suggests `base` (about 150 MB), downloads it with a progress bar and selects it. Other
+   sizes are in the popup's settings later.
+3. **Toggle key.** Binds Ctrl+Space in your `keys.json`, adding one line and never replacing a key you use. If
+   Ctrl+Space is taken it offers others.
+4. **The mic.** "Add the mic" puts it at the bottom right of your layout. On Herdr's own layout it makes your copy,
+   "Herdr + mic", and leaves the original alone. "Skip, use the key" adds no mic; the key still works
+   (on Herdr's own layout that makes "Herdr + key").
+5. **Try it.** Setup shows a sentence to read aloud and coaches you as it goes. Click Start (or press the key), read
+   the sentence, then click Finish (or press the key again). It shows what it heard ("You said: ...", "That's it")
+   and types nothing. After 4 seconds of silence it says it can't hear you and lists the microphones to pick
+   from. Done ends setup; Skip ends it without a practice.
+
+Earful records from the system's default microphone; pick another in the setup's practice step or later in the
+popup. Run setup again any time from the palette.
+
+## The key and the palette
+
+Ctrl+Space (in `keys.json`, section `global`) starts a dictation in the focused terminal and, pressed again,
+finishes it. Change the key by editing your own `keys.json`; the mod's commands are `herdr-voice.toggle`,
+`herdr-voice.cancel` and `herdr-voice.popup`. The same three are in the palette as "Dictate: start or finish",
+"Dictate: cancel" and "Dictation: set up, last result and settings".
+
+The mic is a small button at the bottom right of the terminal area, placed there by setup's "Add the mic" ("Remove
+the mic" in the popup takes it out). The key and the palette work without it. It is dimmed when no terminal is
+focused.
+
+| You see | It means |
+|---|---|
+| Mic icon | Ready. Click it, or press the key. |
+| × · bars · ■ | Recording. The bars follow your voice. ■ or the key finishes; × discards. |
+| Seconds in the warning color before ■ | The last 30 seconds before the recording limit (300 s by default). |
+| Spinning ring, "Transcribing" | Turning your speech into text. × is shown when you hover. |
+| Check mark | The text is in the terminal. Nothing is sent. |
+| "Discarded" | You cancelled. Nothing was typed. |
+
+## What the notes mean
+
+A note is one line on the mic that goes away after about six seconds. The same line is a notification in Herdr when
+the mic is off screen. Success and cancel never notify.
+
+| Note | What happened | What to do |
+|---|---|---|
+| Focus a terminal to dictate | No terminal is focused. | Click a terminal, try again. |
+| Didn't hear anything | The recording had no speech. | Speak closer or louder; check the microphone. |
+| Copied to clipboard (Insert) | The pane you started in closed, or the paste failed. The text is on the clipboard. | Focus a terminal and click Insert, or paste it yourself. |
+| Couldn't copy · text kept (Show) | The text could not be inserted or copied. It is kept in the popup. | Click Show; copy from the popup. |
+| Joined into one line | The text had line breaks; they became spaces so no line is sent. | Nothing. |
+| Using <microphone> (Change) | The microphone you picked is gone; Earful used another. The text was still inserted. | Click Change to pick another. |
+| No microphone found / Couldn't use ... (Choose microphone) | Earful could not open the microphone. | Pick one, or check the system's sound settings. |
+| No speech model installed (Set up) | The chosen model is not downloaded. | Click Set up, or `earful models install base --wait`. |
+| Couldn't transcribe / Dictation failed (Show) | The engine failed. | Click Show; try again. |
+| Couldn't start dictation (Show) | Earful refused to start for a reason the mod has no words for. | Click Show; `earful status` in a terminal. |
+| This Earful can't type into herdr | The Earful in use is too old or built without the herdr terminal sink. | Update Earful (run setup again; it offers "Update Earful" when the one in use is too old). |
+| Nothing to insert / Couldn't insert | In the popup, Insert again found no kept result, or the paste failed. | Dictate again, or copy the text from the popup. |
+| Couldn't start Earful | The service did not start in 10 seconds. | `earful status` in a terminal shows why. |
+| Dictation lost · Earful stopped | The service exited during a recording. | Dictate again. |
+| Busy · in <pane> / Busy · <app> | A dictation is already running, in that pane or for that app. | Finish it there (or press the key in that pane), then start yours. |
+
+A small dot on the mic: the accent dot means setup is not finished (no Earful or no model), the warning dot means a
+result was kept (open the popup), the error dot means the last attempt failed (it clears on the next one). Notes
+carry the same three levels as a dot or, for warnings, a warning icon.
+
+## The popup
+
+After setup, the palette entry opens it at the last result; so does a note's Show button, and a right-click on the mic opens it for the microphone. It shows the last result with Copy, Copy
+without replacements, Insert again and Clear, and the settings Earful keeps: microphone, model, language,
+vocabulary (terms Whisper should know), replacement rules (`from = to`, one per line) and the recording limit.
+Changes apply to the next dictation; Save is off while one is active.
+
+## Privacy
+
+Audio is recorded, transcribed on your machine and dropped; it is never stored or sent. The mod talks only to
+Earful on `127.0.0.1`. Setup downloads Earful (from this project's GitHub release) and a model (from Hugging Face), once. See
+[Earful's privacy notes](../earful/README.md#privacy).
 
 ## More
 
-- How the mod and Earful fit: [`docs/architecture.md`](../../docs/architecture.md).
+- Fit and design: [`docs/architecture.md`](../../docs/architecture.md); changing the mod: [CONTRIBUTING.md](CONTRIBUTING.md).
 - The whole project: the [root README](../../README.md).

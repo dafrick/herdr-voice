@@ -4,15 +4,85 @@ Earful is a local dictation service with no UI of its own. It records from your 
 machine with Whisper, and delivers the text where the client asks: a herdr terminal, the clipboard, or the client
 itself. Any app can use it through its local WebSocket protocol or its `earful` command.
 
-Status: in development. The service shell runs (start on demand, connection, events, stop, idle exit), and so do
-settings and model downloads, and dictations: recording, transcription, the replacement rules, delivery through
-the sinks and the last result. The plan is in
+Status: in development, and not released yet. There is no release tarball and no Nix output of a released version
+to point at; the first release is pending. Until then, build it from this repo (see Install). The service shell,
+settings, model downloads and dictations (recording, transcription, the replacement rules, delivery through the sinks
+and the last result) work. The plan is in
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
 ## What it is for
 
 - Dictating into herdr-app through the [herdr-voice mod](../herdr-voice/README.md), its first UI.
 - Dictating from any other tool that speaks its protocol or runs its CLI.
+
+## Install
+
+Earful runs on Linux, x86_64 and aarch64, with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
+PulseAudio provide). macOS and Windows follow later. No release exists yet, so the first two ways below work only
+after the first release; the third works today.
+
+**From the release tarball.** Each release on [GitHub](https://github.com/dafrick/herdr-voice/releases) (tags
+`earful-v<version>`) has `earful-<version>-linux-<arch>.tar.gz` and `SHA256SUMS`. Put the files in one folder, then:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf earful-<version>-linux-<arch>.tar.gz
+mkdir -p ~/.local/share/earful-install ~/.local/bin
+mv earful-<version>-linux-<arch> ~/.local/share/earful-install/
+ln -sf ~/.local/share/earful-install/earful-<version>-linux-<arch>/earful ~/.local/bin/earful
+earful version
+```
+
+The folder holds the `earful` entry point and a `libexec/` folder with the faster builds (x86-64-v3, Vulkan) it picks
+from your CPU and GPU. Keep them together; a symlink to `earful` is fine. `<version>` and `<arch>` (`x86_64` or
+`aarch64`, as `uname -m` prints) are the release's own; look them up on the release page.
+
+**With Nix.** `nix profile install github:dafrick/herdr-voice#earful` builds Earful from this repo's source for the
+CPU baseline, with no GPU support. It builds from `main`, so it works now, but it is not a pinned release. For one
+run without installing: `nix run github:dafrick/herdr-voice#earful -- version`.
+
+**From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful`. The binary is
+`target/release/earful`. Development builds have no `libexec/`, so they run the one build they are.
+
+## Models
+
+Earful transcribes with OpenAI's Whisper models, run by whisper.cpp on your machine. No model comes with Earful;
+the first one is downloaded once, over HTTPS, from the official whisper.cpp files on Hugging Face, and checked
+against a SHA-256 that is built into Earful.
+
+| Model | Size | Notes |
+|---|---|---|
+| `tiny`, `tiny.en` | 78 MB | Fastest, least accurate. |
+| `base`, `base.en` | 148 MB | The default. |
+| `small`, `small.en` | 488 MB | A good step up in accuracy. |
+| `medium`, `medium.en` | 1.5 GB | Most accurate, slowest. |
+
+`.en` models know English only and are a little better at it. A small voice activity model (Silero, 0.9 MB) comes with
+the first download; it finds where speech is. Installing a model also selects it.
+
+```sh
+earful models list                         # what is installed and selected
+earful models install base --dry-run       # the URL, checksum, size and path; downloads nothing
+earful models install base --wait          # download, check and select it
+```
+
+Models are in `$XDG_DATA_HOME/earful/models/` (usually `~/.local/share/earful/models/`). Delete one with
+`earful models remove ID`.
+
+## Try it
+
+```sh
+earful models install base --wait
+earful start --sink clipboard     # records from the default microphone; prints an id
+# speak
+earful finish                     # transcribes; the text is on the clipboard
+earful last                       # the text again
+earful service stop               # optional; Earful exits on its own after 10 minutes idle
+```
+
+`--sink clipboard` puts the text on the clipboard, `--sink return` hands it back to the client that asked,
+and `herdr-terminal` types it into a herdr-app terminal (`--terminal ID`). Nothing is ever submitted with Enter.
+Without a model, `earful start` fails with `error_model` and tells you the command to run.
 
 ## Commands
 
@@ -75,8 +145,10 @@ exits it closes the connection; fetch `url` and `token` again before reconnectin
 
 ## Privacy
 
-Audio never leaves your machine and is never stored. Text leaves your machine only if you turn on a remote cleanup
-provider yourself.
+Audio never leaves your machine and is never stored: it is transcribed in memory and dropped. Earful listens only
+on `127.0.0.1`, and a client needs the token in `connection.json` (0600, in a 0700 folder only you can open). The
+last result's text is kept in `last.json` until you log out or clear it (`result.clear`). Text leaves your machine
+only if you turn on a remote cleanup provider yourself; none is built yet.
 
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
 other host, also after a redirect). If your network needs a proxy, Earful uses the one your environment names, in
@@ -84,9 +156,10 @@ this order: `ALL_PROXY`, `HTTPS_PROXY`, then `HTTP_PROXY` (each before its lower
 `NO_PROXY`. Unlike curl, which uses `HTTP_PROXY` only for plain-HTTP URLs, Earful also uses it for its HTTPS
 downloads when the other two are unset. Only HTTP CONNECT proxies (`http://` or `https://`) work. A SOCKS proxy is
 skipped in favour of the next variable, and when only SOCKS proxies are set the download fails and says so; Earful
-never quietly connects directly instead. Set these where the service starts, as it reads its own environment. The proxy sees which host Earful connects to, but not the
-files' paths or contents, since TLS runs through it to Hugging Face. When a download uses a proxy, the service logs its host and
-port (never a user name or password) on stderr, which `earful serve` shows.
+never quietly connects directly instead. Set these where the service starts, as it reads its own environment. The
+proxy sees which host Earful connects to, but not the files' paths or contents, since TLS runs through it to
+Hugging Face. When a download uses a proxy, the service logs its host and port (never a user name or password) on
+stderr, which `earful serve` shows.
 
 ## More
 
