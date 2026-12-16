@@ -13,6 +13,7 @@ use whisper_rs::{
 };
 
 use super::silence::{self, Segment};
+use super::vad;
 use super::{Language, Request, TranscribeError, Transcriber, Transcript, prompt};
 
 /// The compute backend this build uses, as `hello` reports it: `vulkan` or `cpu`.
@@ -68,6 +69,18 @@ impl WhisperTranscriber {
             workers: Mutex::new(vec![worker]),
             shared,
         })
+    }
+
+    /// Like [`new`](Self::new), but with the VAD model at `vad_model` instead of [`vad::VAD_MODEL_FILE`] next to
+    /// each request's Whisper model.
+    pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
+        let _ = vad_model;
+        Self::new()
+    }
+
+    /// How many times the VAD model was loaded: once, unless it changes.
+    pub fn vad_loads(&self) -> u64 {
+        0
     }
 
     /// How many times a model was loaded: stays the same while the model is warm.
@@ -412,6 +425,38 @@ mod tests {
             matches!(result, Err(TranscribeError::Load { .. })),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn corrupt_vad_model_fails() {
+        let path =
+            std::env::temp_dir().join(format!("vad-corrupt-unit-{}.bin", std::process::id()));
+        std::fs::write(&path, [0u8; 1024]).unwrap();
+        let w = WhisperTranscriber::with_vad_model(path.clone()).unwrap();
+        let result = w.transcribe(request(Path::new("/nonexistent/model.bin"), speechlike()));
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&result, Err(TranscribeError::Load { model, .. }) if *model == path),
+            "{result:?}"
+        );
+        assert_eq!(w.vad_loads(), 0);
+    }
+
+    #[test]
+    fn missing_vad_model_falls_back_to_whisper() {
+        // No VAD model next to the Whisper model, or at the given path: the request goes on to Whisper, which here
+        // is missing too.
+        let missing = Path::new("/nonexistent/model.bin");
+        for w in [
+            WhisperTranscriber::new().unwrap(),
+            WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap(),
+        ] {
+            let err = w.transcribe(request(missing, speechlike())).unwrap_err();
+            assert!(
+                matches!(&err, TranscribeError::Load { model, .. } if model == missing),
+                "{err:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! Real Whisper with the `tiny` model on a recorded speech fixture (add-voice-dictation design 16, tasks 4.2 and
-//! 4.3). Needs the model, so it is skipped unless `EARFUL_MODEL_TEST=1`; then it uses `EARFUL_TINY_MODEL` or
-//! `$XDG_CACHE_HOME/earful-test-models/ggml-tiny.bin`, downloading and checking it with curl and sha256sum when
-//! it is missing. `just test` never sets the flag, so it never downloads anything.
+//! Real Whisper with the `tiny` model and the Silero VAD model, on a recorded speech fixture and synthetic noise
+//! (add-voice-dictation design 16 and 18, tasks 4.2 and 4.3). Needs the models, so it is skipped unless
+//! `EARFUL_MODEL_TEST=1`; then it uses `EARFUL_TINY_MODEL` and `EARFUL_VAD_MODEL`, or the files in
+//! `$XDG_CACHE_HOME/earful-test-models/`, downloading and checking them with curl and sha256sum when they are
+//! missing. `just test` never sets the flag, so it never downloads anything.
 //!
 //! ```sh
 //! EARFUL_MODEL_TEST=1 cargo test --locked --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use earful::transcribe::{
     CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber,
-    silence,
+    silence, vad,
 };
 
 const TINY_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
@@ -23,44 +24,73 @@ const TINY_SHA256: &str = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
 const FIXTURE_WORD: &str = "recording";
 
-/// The tiny model, or `None` when model tests are off. Tests run in parallel; the download happens once per
-/// process, into a file only this process writes, which is renamed into place when its checksum matches.
+/// The tiny model, or `None` when model tests are off.
 fn tiny() -> Option<PathBuf> {
+    models().map(|(tiny, _)| tiny)
+}
+
+/// The tiny model and the Silero VAD model, or `None` when model tests are off. Tests run in parallel; each
+/// download happens once per process, into a file only this process writes, which is renamed into place when its
+/// checksum matches.
+fn models() -> Option<(PathBuf, PathBuf)> {
     if std::env::var_os("EARFUL_MODEL_TEST").is_none_or(|v| v != "1") {
         eprintln!("skipped: set EARFUL_MODEL_TEST=1 to run the real-model tests");
         return None;
     }
-    static MODEL: OnceLock<PathBuf> = OnceLock::new();
-    Some(MODEL.get_or_init(fetch).clone())
+    static MODELS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    Some(
+        MODELS
+            .get_or_init(|| {
+                let tiny = std::env::var_os("EARFUL_TINY_MODEL").map_or_else(
+                    || fetch("ggml-tiny.bin", TINY_URL, TINY_SHA256),
+                    PathBuf::from,
+                );
+                let vad = std::env::var_os("EARFUL_VAD_MODEL").map_or_else(
+                    || {
+                        fetch(
+                            vad::VAD_MODEL_FILE,
+                            vad::VAD_MODEL_URL,
+                            vad::VAD_MODEL_SHA256,
+                        )
+                    },
+                    PathBuf::from,
+                );
+                (tiny, vad)
+            })
+            .clone(),
+    )
 }
 
-fn fetch() -> PathBuf {
-    if let Some(p) = std::env::var_os("EARFUL_TINY_MODEL") {
-        return PathBuf::from(p);
-    }
+/// A transcriber that uses the VAD model, and the tiny model; `None` when model tests are off.
+fn transcriber() -> Option<(WhisperTranscriber, PathBuf)> {
+    let (tiny, vad) = models()?;
+    Some((WhisperTranscriber::with_vad_model(vad).unwrap(), tiny))
+}
+
+fn fetch(file: &str, url: &str, sha256: &str) -> PathBuf {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .expect("XDG_CACHE_HOME or HOME")
         .join("earful-test-models");
-    let model = cache.join("ggml-tiny.bin");
+    let model = cache.join(file);
     if model.is_file() {
         return model;
     }
     std::fs::create_dir_all(&cache).unwrap();
     // Another process may download at the same time: each writes its own file, and a rename is atomic.
-    let partial = cache.join(format!("ggml-tiny.bin.partial-{}", std::process::id()));
+    let partial = cache.join(format!("{file}.partial-{}", std::process::id()));
     let ok = Command::new("curl")
         .arg("-fsSL")
         .arg("-o")
         .arg(&partial)
-        .arg(TINY_URL)
+        .arg(url)
         .status()
         .unwrap();
     assert!(ok.success(), "download failed");
     let out = Command::new("sha256sum").arg(&partial).output().unwrap();
     let sum = String::from_utf8_lossy(&out.stdout);
-    if !sum.starts_with(TINY_SHA256) {
+    if !sum.starts_with(sha256) {
         let _ = std::fs::remove_file(&partial);
         panic!("checksum mismatch: {sum}");
     }
@@ -110,8 +140,9 @@ fn hiss(amplitude: f32, n: usize) -> Vec<f32> {
 
 #[test]
 fn speech_is_transcribed_and_the_model_stays_warm() {
-    let Some(model) = tiny() else { return };
-    let w = WhisperTranscriber::new().unwrap();
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
     w.preload(&model);
     let first = words(
         &w.transcribe(request(&model, fixture("speech.wav")))
@@ -129,9 +160,10 @@ fn speech_is_transcribed_and_the_model_stays_warm() {
 }
 
 #[test]
-fn silence_and_noise_are_no_speech() {
-    let Some(model) = tiny() else { return };
-    let w = WhisperTranscriber::new().unwrap();
+fn silence_and_steady_noise_stop_at_the_energy_gate() {
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
     let hum: Vec<f32> = (0..16_000 * 3)
         .map(|i| 0.1 * (i as f32 * std::f32::consts::TAU * 50.0 / 16_000.0).sin())
         .collect();
@@ -150,41 +182,141 @@ fn silence_and_noise_are_no_speech() {
             "{name}"
         );
     }
-    assert_eq!(w.loads(), 0, "the gate never needed the model");
+    assert_eq!(w.loads(), 0, "the gate never needed Whisper");
+    assert_eq!(w.vad_loads(), 0, "nor the VAD");
 }
 
-#[test]
-#[ignore = "known gap (design 18): whisper.cpp's no-speech probability is near 0 here and tiny says \"Thank you.\""]
-fn noise_bursts_pass_the_gate_and_whisper_finds_no_speech() {
-    let Some(model) = tiny() else { return };
-    let w = WhisperTranscriber::new().unwrap();
-    // Hiss switched on and off every 300 ms: not steady, so the energy gate lets it through to Whisper, whose
-    // no-speech probability must then decide.
-    let mut audio = hiss(0.05, 16_000 * 4);
+/// Hiss switched on and off every 300 ms: not steady, so it passes the energy gate. Without the VAD, tiny turns
+/// it into "Thank you." (design 18).
+fn noise_bursts(n: usize) -> Vec<f32> {
+    let mut audio = hiss(0.05, n);
     audio
         .iter_mut()
         .enumerate()
         .filter(|(i, _)| (i / 4800) % 2 == 0)
         .for_each(|(_, x)| *x *= 0.02);
-    assert!(silence::has_sound(&audio));
-    assert_eq!(
-        w.transcribe(request(&model, audio)).unwrap(),
-        Transcript::NoSpeech
-    );
-    assert_eq!(w.loads(), 1);
+    audio
+}
+
+/// Key presses over a quiet room: each a sharp click and a rattle of the key's spring (a few ms of decaying
+/// 2–4 kHz ringing), 8 to 14 a second, as fast typing. Loud and dense enough to pass the energy gate.
+fn typing(n: usize) -> Vec<f32> {
+    let mut audio = hiss(0.001, n);
+    let mut seed = 11u32;
+    let mut at = 800;
+    while at + 1600 < n {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let freq = 2000.0 + (seed >> 22) as f32 * 2.0;
+        for (i, x) in audio[at..at + 1600].iter_mut().enumerate() {
+            let t = i as f32 / 16_000.0;
+            *x += 0.4 * (-t / 0.012).exp() * (std::f32::consts::TAU * freq * t).sin();
+        }
+        at += 1150 + (seed >> 24) as usize * 3; // 72 to about 120 ms apart
+    }
+    audio
+}
+
+/// Three knocks on a door: low thuds that ring for a few hundred ms.
+fn knocks(n: usize) -> Vec<f32> {
+    let mut audio = hiss(0.001, n);
+    for k in 0..3 {
+        let at = 8000 + k * 4800;
+        for (i, x) in audio[at..(at + 8000).min(n)].iter_mut().enumerate() {
+            let t = i as f32 / 16_000.0;
+            *x += 0.8 * (-t / 0.06).exp() * (std::f32::consts::TAU * 180.0 * t).sin();
+        }
+    }
+    audio
+}
+
+#[test]
+fn noise_that_passes_the_gate_is_no_speech() {
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
+    for (name, audio) in [
+        ("noise bursts", noise_bursts(16_000 * 4)),
+        ("typing", typing(16_000 * 5)),
+        ("knocks", knocks(16_000 * 3)),
+    ] {
+        assert!(silence::has_sound(&audio), "{name} passes the energy gate");
+        assert_eq!(
+            w.transcribe(request(&model, audio)).unwrap(),
+            Transcript::NoSpeech,
+            "{name}"
+        );
+    }
+    // The VAD decided; Whisper was never needed.
+    assert_eq!(w.vad_loads(), 1);
+    assert_eq!(w.loads(), 0);
+}
+
+/// `speech` with white noise added at `snr_db` (RMS of the speech over RMS of the noise).
+fn in_noise(speech: &[f32], snr_db: f32) -> Vec<f32> {
+    let rms = (speech.iter().map(|s| s * s).sum::<f32>() / speech.len() as f32).sqrt();
+    let noise_rms = rms / 10f32.powf(snr_db / 20.0);
+    // White noise of peak a has RMS a / sqrt(3).
+    let noise = hiss(noise_rms * 3f32.sqrt(), speech.len());
+    speech.iter().zip(noise).map(|(s, n)| s + n).collect()
 }
 
 #[test]
 fn speech_in_noise_is_transcribed() {
-    let Some(model) = tiny() else { return };
-    let w = WhisperTranscriber::new().unwrap();
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
     let speech = fixture("speech.wav");
+    // Quiet room hiss around the speech.
     let mut audio = hiss(0.01, 16_000);
     let n = speech.len();
     audio.extend(speech.iter().zip(hiss(0.01, n)).map(|(s, x)| s + x));
     audio.extend(hiss(0.01, 16_000));
     let text = words(&w.transcribe(request(&model, audio)).unwrap());
     assert!(text.contains(FIXTURE_WORD), "{text}");
+    // A café or a car: steady noise only 5 dB below the speech.
+    let mut audio = vec![0.0; 16_000];
+    audio.extend(&speech);
+    audio.extend(vec![0.0; 16_000]);
+    let text = words(
+        &w.transcribe(request(&model, in_noise(&audio, 5.0)))
+            .unwrap(),
+    );
+    eprintln!("at 5 dB SNR: {text}");
+    assert!(text.contains(FIXTURE_WORD), "{text}");
+    assert_eq!(w.vad_loads(), 1);
+}
+
+#[test]
+fn noise_around_speech_is_trimmed_away() {
+    let Some((w, model)) = transcriber() else {
+        return;
+    };
+    // Typing before and noise bursts after the speech: only the speech is transcribed.
+    let mut audio = typing(16_000 * 3);
+    audio.extend(vec![0.0; 8000]);
+    audio.extend(fixture("speech.wav"));
+    audio.extend(vec![0.0; 8000]);
+    audio.extend(noise_bursts(16_000 * 3));
+    let text = words(&w.transcribe(request(&model, audio)).unwrap());
+    eprintln!("trimmed: {text}");
+    assert!(text.contains(FIXTURE_WORD), "{text}");
+    assert!(!text.contains("thank"), "{text}");
+}
+
+#[test]
+fn without_the_vad_model_the_energy_gate_still_works() {
+    let Some(model) = tiny() else { return };
+    let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+    assert_eq!(
+        w.transcribe(request(&model, vec![0.0; 16_000])).unwrap(),
+        Transcript::NoSpeech
+    );
+    let text = words(
+        &w.transcribe(request(&model, fixture("speech.wav")))
+            .unwrap(),
+    );
+    assert!(text.contains(FIXTURE_WORD), "{text}");
+    assert_eq!(w.vad_loads(), 0);
 }
 
 #[test]

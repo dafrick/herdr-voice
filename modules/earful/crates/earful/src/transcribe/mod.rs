@@ -6,6 +6,7 @@ mod prompt;
 #[cfg(any(test, feature = "test-mode"))]
 pub mod script;
 pub mod silence;
+pub mod vad;
 mod whisper;
 
 use std::path::{Path, PathBuf};
