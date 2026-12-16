@@ -518,6 +518,10 @@ pub struct ModelEntry {
     pub installed: bool,
     /// Whether the config selects it.
     pub selected: bool,
+    /// Whether it is a companion model (the voice activity model) that every Whisper model needs. A companion is
+    /// installed with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds
+    /// `model`.
+    pub companion: bool,
 }
 
 /// The model catalogue.

@@ -374,6 +374,12 @@ export interface Level {
  */
 export interface ModelEntry {
   /**
+   * Whether it is a companion model (the voice activity model) that every Whisper model needs. A companion is
+   * installed with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds
+   * `model`.
+   */
+  companion: boolean;
+  /**
    * Whether the model only knows English.
    */
   english_only: boolean;

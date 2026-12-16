@@ -272,8 +272,8 @@ async fn install_downloads_verifies_and_selects_with_throttled_progress() {
     assert_eq!(
         list["result"],
         json!([
-            {"id": "tiny", "size_bytes": 1000, "english_only": false, "installed": false, "selected": false},
-            {"id": "base", "size_bytes": base.len(), "english_only": false, "installed": true, "selected": true},
+            {"id": "tiny", "size_bytes": 1000, "english_only": false, "installed": false, "selected": false, "companion": false},
+            {"id": "base", "size_bytes": base.len(), "english_only": false, "installed": true, "selected": true, "companion": false},
         ])
     );
     assert_eq!(fixture.requests(), [None]);
@@ -768,27 +768,59 @@ async fn the_voice_activity_model_comes_with_the_first_model() {
     assert_eq!(svc.model_files(), ["ggml-base.bin", "ggml-silero.bin"]);
     let list = call(&mut ws, 3, "models.list", json!({})).await;
     assert_eq!(
-        list["result"].as_array().unwrap().len(),
-        1,
-        "the VAD model is not listed"
+        list["result"][1],
+        json!({"id": "silero", "size_bytes": 3000, "english_only": false, "installed": true,
+               "selected": false, "companion": true})
     );
     assert!(svc.hub.state().needs.is_empty());
+    // The companion cannot be selected.
+    let reply = call(
+        &mut ws,
+        4,
+        "config.set",
+        json!({"patch": {"model": "silero"}}),
+    )
+    .await;
+    assert_eq!(reply["error"]["data"]["code"], "invalid_config", "{reply}");
 
-    // Without it the service needs a model again, and the next install brings it back.
-    fs::remove_file(svc.models_dir().join("ggml-silero.bin")).unwrap();
-    let status = call(&mut ws, 4, "dictation.status", json!({})).await;
+    // A corrupt companion (right size, wrong bytes) counts as missing; the next install replaces it.
+    let vad_path = svc.models_dir().join("ggml-silero.bin");
+    let mut corrupt = vad_body.clone();
+    corrupt[10] ^= 0xff;
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&vad_path, &corrupt).unwrap();
+    let status = call(&mut ws, 5, "dictation.status", json!({})).await;
     assert_eq!(status["result"]["needs"], json!(["model"]));
-    call(&mut ws, 5, "models.install", json!({"id": "base"})).await;
+    let list = call(&mut ws, 6, "models.list", json!({})).await;
+    assert_eq!(list["result"][1]["installed"], false);
+    call(&mut ws, 7, "models.install", json!({"id": "base"})).await;
     progress_until_done(&mut ws, "base").await;
-    assert_eq!(svc.model_files(), ["ggml-base.bin", "ggml-silero.bin"]);
+    assert_eq!(fs::read(&vad_path).unwrap(), vad_body);
     assert_eq!(
         fixture.seen().len(),
         1,
         "the installed Whisper model is not downloaded again"
     );
     assert_eq!(vad_fixture.seen().len(), 2);
-    let status = call(&mut ws, 6, "dictation.status", json!({})).await;
+    let status = call(&mut ws, 8, "dictation.status", json!({})).await;
     assert!(status["result"].get("needs").is_none(), "{status}");
+
+    // It can be removed (not during a dictation) and installed on its own, which selects nothing.
+    svc.hub.update_state(|s| s.sessions = vec![busy_session()]);
+    let reply = call(&mut ws, 9, "models.remove", json!({"id": "silero"})).await;
+    assert_eq!(reply["error"]["data"]["code"], "busy", "{reply}");
+    svc.hub.update_state(|s| s.sessions.clear());
+    let reply = call(&mut ws, 10, "models.remove", json!({"id": "silero"})).await;
+    assert_eq!(reply["result"], json!({}));
+    let status = call(&mut ws, 11, "dictation.status", json!({})).await;
+    assert_eq!(status["result"]["needs"], json!(["model"]));
+    call(&mut ws, 12, "models.install", json!({"id": "silero"})).await;
+    let events = progress_until_done(&mut ws, "silero").await;
+    assert_eq!(states(&events), ["downloading", "verifying", "installed"]);
+    assert_eq!(svc.model_files(), ["ggml-base.bin", "ggml-silero.bin"]);
+    let config = call(&mut ws, 13, "config.get", json!({})).await;
+    assert_eq!(config["result"]["model"], "base");
+    assert!(svc.hub.state().needs.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1126,7 +1158,16 @@ fn cli_models_list_install_dry_run_and_remove() {
     let env = TestEnv::new("cli-models");
     let (code, value) = env.run_json(&["models", "list", "--json"]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["total"], 8);
+    assert_eq!(value["total"], 9);
+    let companion = value["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["companion"] == true)
+        .expect("the voice activity model is listed");
+    assert_eq!(companion["id"], "silero-v6.2.0");
+    assert_eq!(companion["size_bytes"], 885_098);
+    assert_eq!(companion["selected"], false);
     assert_eq!(value["needs"], json!(["model"]));
     let base = value["models"]
         .as_array()

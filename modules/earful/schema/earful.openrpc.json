@@ -653,6 +653,10 @@
       "ModelEntry": {
         "description": "A Whisper model in the catalogue.",
         "properties": {
+          "companion": {
+            "description": "Whether it is a companion model (the voice activity model) that every Whisper model needs. A companion is\ninstalled with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds\n`model`.",
+            "type": "boolean"
+          },
           "english_only": {
             "description": "Whether the model only knows English.",
             "type": "boolean"
@@ -681,7 +685,8 @@
           "size_bytes",
           "english_only",
           "installed",
-          "selected"
+          "selected",
+          "companion"
         ],
         "title": "ModelEntry",
         "type": "object"

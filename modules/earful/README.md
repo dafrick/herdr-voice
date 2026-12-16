@@ -27,7 +27,7 @@ scripts). Text and TOON end with suggested next commands.
 | `earful service stop [--now] [--json]` | Stop once active dictations finish; `--now` cancels them first. Succeeds when none runs. |
 | `earful config get [--json]` | The settings (`{model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients}`). |
 | `earful config set KEY=VALUE... [--dry-run] [--json]` | Change settings; a value is TOML (`limit_s=120`, `'vocabulary=["PostgreSQL"]'`, `'rules=[{from = "cloud code", to = "Claude Code"}]'`) or plain text (`language=de`). `--dry-run` checks and prints the result without writing or starting the service. Refused while a dictation is active (`busy`). |
-| `earful models list [--json]` | `{models: [{id, size_bytes, english_only, installed, selected}], total, installed, needs}`. |
+| `earful models list [--json]` | `{models: [{id, size_bytes, english_only, installed, selected, companion}], total, installed, needs}`. The voice activity model is listed last as a companion: installed with any model, never selected. |
 | `earful models install ID [--wait [--timeout S] \| --dry-run] [--json]` | Download, check and select a model (with the voice activity model the first time). Returns at once; `--wait` waits until it is installed, cancelled or failed, however long that takes, or `--timeout` seconds; `--dry-run` prints the URL, SHA-256, size and path without downloading or starting the service. Safe to repeat. |
 | `earful models cancel ID [--json]` | Cancel a download: `{id, cancelled}`, false when none was running or it was already being installed. |
 | `earful models remove ID [--dry-run] [--json]` | Delete a model. Refused while it downloads (cancel it first) and for the selected model while a dictation is active. |

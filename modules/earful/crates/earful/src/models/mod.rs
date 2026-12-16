@@ -20,7 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use earful_proto::types::{
     ConfigPatch, ModelEntry, ModelProgress, ModelProgressState, Need, Session,
@@ -82,6 +82,10 @@ struct Inner {
     running: Mutex<HashMap<String, Running>>,
     /// How many installs run; the server does not idle out while any do.
     active: watch::Sender<usize>,
+    /// The last SHA-256 check of the voice activity file: its size and modification time, and whether it matched.
+    vad_check: Mutex<Option<(u64, SystemTime, bool)>>,
+    /// Held while the companion downloads, so two installs never write its partial file at once.
+    vad_fetch: Mutex<()>,
 }
 
 /// How an install ended.
@@ -102,6 +106,8 @@ impl Models {
                 config,
                 running: Mutex::new(HashMap::new()),
                 active: watch::Sender::new(0),
+                vad_check: Mutex::new(None),
+                vad_fetch: Mutex::new(()),
             }),
         }
     }
@@ -110,11 +116,43 @@ impl Models {
         self.inner.config.catalogue()
     }
 
-    fn entry(&self, id: &str) -> Result<Entry, ModelError> {
-        self.catalogue()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| ModelError::NotFound(id.into()))
+    /// The Whisper model or companion with this id, and whether it is the companion.
+    fn entry(&self, id: &str) -> Result<(Entry, bool), ModelError> {
+        if let Some(entry) = self.catalogue().get(id) {
+            return Ok((entry.clone(), false));
+        }
+        match self.catalogue().vad() {
+            Some(vad) if vad.id == id => Ok((vad.clone(), true)),
+            _ => Err(ModelError::NotFound(id.into())),
+        }
+    }
+
+    /// Whether the voice activity file is there and matches its SHA-256. It is small (885 kB), so it is hashed,
+    /// once per change of its size or modification time; a corrupt one counts as missing and is reinstalled.
+    fn vad_verified(&self, vad: &Entry) -> bool {
+        let path = self.final_path(vad);
+        let Ok(meta) = fs::metadata(&path) else {
+            return false;
+        };
+        if !meta.is_file() || meta.len() != vad.size_bytes {
+            return false;
+        }
+        let Ok(modified) = meta.modified() else {
+            return false;
+        };
+        let Ok(mut cache) = self.inner.vad_check.lock() else {
+            return false;
+        };
+        if let Some((len, at, ok)) = *cache
+            && len == meta.len()
+            && at == modified
+        {
+            return ok;
+        }
+        let ok = download::hash_file(&path, &AtomicBool::new(false))
+            .is_ok_and(|digest| digest.eq_ignore_ascii_case(&vad.sha256));
+        *cache = Some((meta.len(), modified, ok));
+        ok
     }
 
     fn running(&self) -> Result<MutexGuard<'_, HashMap<String, Running>>, ModelError> {
@@ -152,7 +190,7 @@ impl Models {
     /// The installed voice activity model, if the catalogue has one and it is installed.
     pub fn vad_path(&self) -> Option<PathBuf> {
         let vad = self.catalogue().vad()?;
-        self.is_installed(vad).then(|| self.final_path(vad))
+        self.vad_verified(vad).then(|| self.final_path(vad))
     }
 
     /// Whether everything a dictation needs is installed: the selected model and, when the catalogue has one, the
@@ -162,10 +200,11 @@ impl Models {
             && (self.catalogue().vad().is_none() || self.vad_path().is_some())
     }
 
-    /// The catalogue with what is installed and selected.
+    /// The catalogue with what is installed and selected, the companion (voice activity) model last.
     pub fn list(&self) -> Vec<ModelEntry> {
         let selected = self.inner.config.get().model;
-        self.catalogue()
+        let mut list: Vec<ModelEntry> = self
+            .catalogue()
             .entries()
             .iter()
             .map(|entry| ModelEntry {
@@ -174,8 +213,20 @@ impl Models {
                 english_only: entry.english_only,
                 installed: self.is_installed(entry),
                 selected: entry.id == selected,
+                companion: false,
             })
-            .collect()
+            .collect();
+        if let Some(vad) = self.catalogue().vad() {
+            list.push(ModelEntry {
+                id: vad.id.clone(),
+                size_bytes: vad.size_bytes,
+                english_only: false,
+                installed: self.vad_verified(vad),
+                selected: false,
+                companion: true,
+            });
+        }
+        list
     }
 
     /// Sets `State.needs` from whether the selected model (and the voice activity model) is installed;
@@ -225,7 +276,7 @@ impl Models {
     /// Starts installing model `id` and returns at once. Installing a model that is installed selects it;
     /// installing one that is downloading does nothing more.
     pub fn install(&self, id: &str) -> Result<(), ModelError> {
-        let entry = self.entry(id)?;
+        let (entry, companion) = self.entry(id)?;
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut running = self.running()?;
@@ -245,7 +296,11 @@ impl Models {
         let spawned = std::thread::Builder::new()
             .name(format!("earful-install-{id}"))
             .spawn(move || {
-                let end = models.run_install(&entry, &cancel);
+                let end = if companion {
+                    models.run_companion(&entry, &cancel)
+                } else {
+                    models.run_install(&entry, &cancel)
+                };
                 if let Ok(mut running) = models.inner.running.lock() {
                     running.remove(&entry.id);
                 }
@@ -287,13 +342,57 @@ impl Models {
         received
     }
 
+    /// Installs the companion alone (`models.install` of its id): download, verify, rename; nothing is selected.
+    fn run_companion(&self, entry: &Entry, cancel: &AtomicBool) -> End {
+        let _one_at_a_time = self.inner.vad_fetch.lock();
+        self.publish(entry, ModelProgressState::Downloading, 0, None);
+        let mut progress = |received: u64| {
+            let state = if received < entry.size_bytes {
+                ModelProgressState::Downloading
+            } else {
+                ModelProgressState::Verifying
+            };
+            self.publish(entry, state, received, None);
+        };
+        if let Err(err) = self.fetch(entry, cancel, &mut progress) {
+            let received = self.discard(entry);
+            return match err {
+                DownloadError::Cancelled => End::Cancelled(received),
+                err => End::Failed(err.to_string(), received),
+            };
+        }
+        match self.commit_companion(entry, cancel) {
+            Ok(Ok(())) => End::Installed,
+            Ok(Err(err)) => End::Failed(
+                format!("it could not be installed: {err}"),
+                entry.size_bytes,
+            ),
+            Err(()) => End::Cancelled(self.discard(entry)),
+        }
+    }
+
+    /// Renames a verified companion into place unless cancelled, under the installs lock.
+    fn commit_companion(&self, entry: &Entry, cancel: &AtomicBool) -> Result<io::Result<()>, ()> {
+        let Ok(mut running) = self.inner.running.lock() else {
+            return Ok(Err(io::Error::other("the models lock is poisoned")));
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err(());
+        }
+        if let Some(job) = running.get_mut(&entry.id) {
+            job.committed = true;
+        }
+        Ok(place(&self.partial_path(entry), &self.final_path(entry)))
+    }
+
     fn run_install(&self, entry: &Entry, cancel: &AtomicBool) -> End {
         let ended = |err: DownloadError, received: u64| match err {
             DownloadError::Cancelled => End::Cancelled(received),
             err => End::Failed(err.to_string(), received),
         };
+        let one_at_a_time = self.inner.vad_fetch.lock();
         if let Some(vad) = self.catalogue().vad().cloned()
-            && !self.is_installed(&vad)
+            && !self.vad_verified(&vad)
         {
             let fetched = self.fetch(&vad, cancel, &mut |_| {}).and_then(|()| {
                 place(&self.partial_path(&vad), &self.final_path(&vad)).map_err(DownloadError::Io)
@@ -306,6 +405,7 @@ impl Models {
                 };
             }
         }
+        drop(one_at_a_time);
         let installed = self.is_installed(entry);
         if !installed {
             self.publish(entry, ModelProgressState::Downloading, 0, None);
@@ -406,7 +506,7 @@ impl Models {
     /// Deletes model `id`. Removing a model that is not installed does nothing. Refused while it downloads,
     /// and for the selected model while a dictation is active.
     pub fn remove(&self, id: &str) -> Result<(), ModelError> {
-        let entry = self.entry(id)?;
+        let (entry, companion) = self.entry(id)?;
         let running = self.running()?;
         if running.contains_key(id) {
             return Err(ModelError::Downloading(id.into()));
@@ -416,7 +516,8 @@ impl Models {
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(ModelError::Io(err)),
         };
-        if self.inner.config.get().model == id {
+        // The selected model and the companion are what a dictation uses.
+        if companion || self.inner.config.get().model == id {
             self.inner
                 .hub
                 .while_idle(delete)

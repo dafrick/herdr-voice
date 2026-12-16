@@ -133,10 +133,15 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
 - **Commit.** Once verified, the install waits until no dictation is active. Then, holding the lock of the
   installs in progress and the hub's state lock, it renames the file into place (0644) and selects the model.
   Installing an installed model only selects it; installing one that is downloading does nothing more.
-- **Voice activity model.** The catalogue also holds Silero VAD v6.2.0 (`ggml-org/whisper-vad` at `9ffd54a`,
-  MIT, 885 kB, design 18). Every install first fetches it if it is missing (no progress events of its own; a
-  failure fails the install). `models.list` does not show it and `models.remove` never deletes it.
-  `Models::vad_path()` is what the transcriber loads.
+- **Voice activity model.** The catalogue also holds a companion: Silero VAD v6.2.0 (`ggml-org/whisper-vad` at
+  `9ffd54a`, MIT, 885 kB, design 18), whose URL, SHA-256 and size are public constants in `models::catalogue`
+  for the transcriber. Every Whisper install first fetches it the same way (`.partial`, SHA-256, rename) when it
+  is missing or corrupt; it sends no progress of its own, and its failure fails the install. Being small, the
+  file is hashed whenever its size or modification time changes, so a corrupt one counts as missing.
+  `models.list` shows it last with `companion: true`; it cannot be selected. `models.install` of its id installs
+  it alone; `models.remove` deletes it (not during a dictation). `Models::vad_path()` is what the transcriber
+  loads. A usable model, for `State.needs` and the start check (`error_model`), is the selected Whisper model
+  plus this file.
 - **Progress.** `downloading` with `received_bytes`, at most every 250 ms, then `verifying` with every byte in,
   then `installed`, `cancelled` or `failed`.
 - **Cancel.** `models.cancel` stops an install up to its commit: `{cancelled: true}`, then state `cancelled` and
@@ -146,7 +151,8 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   every install that has not committed. An install counts as activity, so the idle exit waits.
 - **Installed** means the file is under its final name with the catalogue's size; only verified files get that
   name, so listing does not hash.
-- **Needs.** `State.needs` holds `model` while the selected model, or the voice activity model, is not installed. It is recomputed at start,
+- **Needs.** `State.needs` holds `model` while the selected model, or the voice activity model, is missing or
+  (for the latter) corrupt. It is recomputed at start,
   after `config.set`, install and remove, and at each `dictation.status`, so a file deleted by hand is noticed.
 
 ### 7. herdr-terminal sink through `hc connect` and a framed attach
@@ -284,8 +290,8 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   reconnect: the port and token change at every start, so the caller fetches them again.
 - **Models.** `models.install` returns at once; progress and the end (`installed`, `cancelled`, or `failed` with
   `detail`) come as `event.models`. `models.cancel {id}` → `{cancelled}` stops a download; `models.remove` only
-  deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. Both
-  were settled before 1.0.0 was released, so they are part of 1.0.0.
+  deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. `ModelEntry.companion` marks
+  the voice activity model. All three were settled before 1.0.0 was released, so they are part of 1.0.0.
 
 ### 18. Engine readings (tasks 4.1–4.4, 9.0)
 Where decisions 4, 5 and 16 leave room, the engine reads them as follows:

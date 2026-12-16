@@ -247,7 +247,9 @@ fn models_text(models: &[ModelEntry], needs_model: bool) -> String {
             "  {:<10} {:>7}  {:<12} {:<13}{}\n",
             m.id,
             size(m.size_bytes),
-            if m.english_only {
+            if m.companion {
+                "voice activity"
+            } else if m.english_only {
                 "English only"
             } else {
                 "multilingual"
@@ -257,7 +259,13 @@ fn models_text(models: &[ModelEntry], needs_model: bool) -> String {
             } else {
                 "not installed"
             },
-            if m.selected { "  selected" } else { "" },
+            if m.selected {
+                "  selected"
+            } else if m.companion {
+                "  (installed with any model)"
+            } else {
+                ""
+            },
         ));
     }
     if needs_model {

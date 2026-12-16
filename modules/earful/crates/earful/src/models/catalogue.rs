@@ -19,6 +19,16 @@ pub const HF_REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 
 /// The `ggml-org/whisper-vad` commit the voice activity model is pinned to.
 pub const VAD_REVISION: &str = "9ffd54a1e1ee413ddf265af9913beaf518d1639b";
+/// The voice activity model's id in `models.list`.
+pub const VAD_ID: &str = "silero-v6.2.0";
+/// Its file name in the models folder.
+pub const VAD_FILE: &str = "ggml-silero-v6.2.0.bin";
+/// Where it is downloaded from.
+pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin";
+/// Its SHA-256 (the Git LFS id Hugging Face reports; downloaded and hashed 2026-12-16).
+pub const VAD_SHA256: &str = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987";
+/// Its size in bytes.
+pub const VAD_SIZE_BYTES: u64 = 885_098;
 
 /// One model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,13 +103,11 @@ impl Catalogue {
     /// The built-in catalogue.
     pub fn builtin() -> Catalogue {
         let vad = Entry {
-            id: "silero-v6.2.0".into(),
-            file: "ggml-silero-v6.2.0.bin".into(),
-            url: format!(
-                "https://huggingface.co/ggml-org/whisper-vad/resolve/{VAD_REVISION}/ggml-silero-v6.2.0.bin"
-            ),
-            sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987".into(),
-            size_bytes: 885_098,
+            id: VAD_ID.into(),
+            file: VAD_FILE.into(),
+            url: VAD_URL.into(),
+            sha256: VAD_SHA256.into(),
+            size_bytes: VAD_SIZE_BYTES,
             english_only: false,
         };
         Catalogue::new(
@@ -192,6 +200,7 @@ mod tests {
                 .starts_with("https://huggingface.co/ggml-org/whisper-vad/resolve/")
         );
         assert!(vad.url.ends_with(&vad.file));
+        assert!(vad.url.contains(VAD_REVISION));
         assert!(
             catalogue.get(&vad.id).is_none(),
             "the VAD model is not a Whisper model"
