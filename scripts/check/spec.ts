@@ -5,6 +5,23 @@ import { join } from "node:path";
 import { report, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
 
+/** The text without fenced code blocks, whose `- [ ]` lines are examples, not tasks. */
+function withoutFences(text: string): string {
+  let fence: string | null = null;
+  return text
+    .split("\n")
+    .filter((line) => {
+      const m = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fence === null) {
+        if (m) fence = m[1][0];
+        return !m;
+      }
+      if (m && m[1][0] === fence) fence = null;
+      return false;
+    })
+    .join("\n");
+}
+
 /** Open changes (not `archive/`) whose tasks.md has at least one task and every task ticked. */
 export function checkArchive(root: string): Problem[] {
   const dir = join(root, "openspec", "changes");
@@ -17,7 +34,7 @@ export function checkArchive(root: string): Problem[] {
   for (const name of names) {
     const file = join(dir, name, "tasks.md");
     if (!existsSync(file)) continue;
-    const tasks = [...readFileSync(file, "utf8").matchAll(/^\s*[-*]\s+\[([ xX])\]/gm)].map((m) => m[1]);
+    const tasks = [...withoutFences(readFileSync(file, "utf8")).matchAll(/^\s*[-*]\s+\[([ xX])\]/gm)].map((m) => m[1]);
     if (tasks.length === 0 || tasks.some((t) => t === " ")) continue;
     problems.push({
       file: `openspec/changes/${name}/tasks.md`,

@@ -33,7 +33,4 @@ export function writeTree(root: string, files: Record<string, string | null>): v
   }
 }
 
-/** `process.env` without the GIT_* variables git exports to hooks, so a fixture's git runs can never reach the outer repo. */
-export function cleanGitEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
-}
+export { cleanGitEnv } from "./tools.ts";

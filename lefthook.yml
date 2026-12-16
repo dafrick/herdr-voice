@@ -1,25 +1,25 @@
 # Git hooks (ADR 0002, design 2c), through the same `just` recipes CI runs. Install once per clone with
 # `just hook-install`. pre-push runs the full `just check`, so nothing is pushed untested; pre-commit runs the
-# fast checks. Git exports GIT_DIR and friends to hooks; every command unsets them, so no recipe (a fixture
+# fast checks. Git exports GIT_DIR and friends to hooks; every command runs through scripts/hook-env, which unsets every GIT_* variable,, so no recipe (a fixture
 # `git init` in a test, herdr in a journey) can reach this repository through them (design 2c).
 pre-push:
   commands:
     check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just check
+      run: scripts/hook-env just check
 pre-commit:
   parallel: true
   commands:
     fmt-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just fmt-check
+      run: scripts/hook-env just fmt-check
     secrets-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just secrets-check
+      run: scripts/hook-env just secrets-check
     adr-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just adr-check
+      run: scripts/hook-env just adr-check
     docs-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just docs-check
+      run: scripts/hook-env just docs-check
     module-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just module-check
+      run: scripts/hook-env just module-check
     just-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just just-check
+      run: scripts/hook-env just just-check
     spec-check:
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_QUARANTINE_PATH just spec-check
+      run: scripts/hook-env just spec-check

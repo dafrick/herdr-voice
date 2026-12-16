@@ -46,3 +46,17 @@ test("reports each fully ticked change", () => {
     "openspec/changes/c/tasks.md",
   ]);
 });
+
+test("counts indented subtasks and an upper-case [X]", () => {
+  const nested = "# Tasks\n\n- [x] 1 Parent\n  - [X] 1.1 Child\n  - [ ] 1.2 Open child\n";
+  assert.deepEqual(checkArchive(makeTree({ "openspec/changes/a/tasks.md": nested })), []);
+  const allNested = "# Tasks\n\n- [X] 1 Parent\n    - [x] 1.1 Child\n";
+  assert.equal(checkArchive(makeTree({ "openspec/changes/a/tasks.md": allNested })).length, 1);
+});
+
+test("ignores checkboxes inside fenced code blocks", () => {
+  const fenced = "# Tasks\n\nWrite them like this:\n\n```md\n- [ ] 1.1 Example\n```\n\n- [x] 1.1 Real\n";
+  assert.equal(checkArchive(makeTree({ "openspec/changes/a/tasks.md": fenced })).length, 1);
+  const onlyExample = "# Tasks\n\n~~~\n- [x] Example\n~~~\n";
+  assert.deepEqual(checkArchive(makeTree({ "openspec/changes/a/tasks.md": onlyExample })), []);
+});

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkSecrets } from "./secrets.ts";
-import { makeTree, writeTree } from "../lib/fixture.ts";
+import { makeTree, writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
 
 // A synthetic GitHub token in the right shape, built at run time so that no token is ever in the repo.
@@ -14,6 +14,7 @@ function git(root: string, ...args: string[]): void {
   execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
     cwd: root,
     stdio: "ignore",
+    env: cleanGitEnv(),
   });
 }
 

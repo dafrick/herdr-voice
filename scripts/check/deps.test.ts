@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { checkDeps } from "./deps.ts";
-import { writeTree } from "../lib/fixture.ts";
+import { writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
 
@@ -52,6 +52,7 @@ function policyTree(extraDeps: string, files: Record<string, string> = {}): stri
     execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
       cwd: db,
       stdio: "ignore",
+      env: cleanGitEnv(),
     });
   git("init", "-q", "-b", "main");
   git("add", ".");

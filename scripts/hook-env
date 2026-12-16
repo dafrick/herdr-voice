@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs its arguments with every GIT_* variable unset. Git exports GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_PARAMETERS and
+# more to hooks, and a process that inherits them works on this repository instead of its own folder (design 2c).
+# Every lefthook command starts with it.
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$name"
+done
+exec "$@"
