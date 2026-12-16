@@ -55,6 +55,8 @@ rustPlatform.buildRustPackage {
       ../modules/earful/Cargo.lock
       ../modules/earful/crates
       ../modules/earful/tests
+      ../modules/earful/THIRD-PARTY-NOTICES
+      ../LICENSE
     ];
   };
   cargoRoot = "modules/earful";
@@ -89,19 +91,58 @@ rustPlatform.buildRustPackage {
   dontCargoUseSystemLibs = true;
 
   env = {
+    # Panic messages name the standard library's source files; without this they are /nix/store paths into the
+    # toolchain (rust-src), which would make rustc, cargo and the C compiler runtime dependencies.
+    RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rustc";
     GGML_NATIVE = "OFF";
     # ggml's own thread pool, as in the release builds (design 5).
     GGML_OPENMP = "OFF";
   }
   // lib.genAttrs ggmlX86 (_: if ggmlV3 then "ON" else "OFF");
 
+  # The same for the build folder (the vendored crates and whisper.cpp's sources); it is no store path, but the
+  # binary should not name where it was built.
+  preBuild = ''
+    export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$NIX_BUILD_TOP=/build"
+  '';
+  # The runtime closure is glibc, the C++ runtime and alsa-lib (and the Vulkan loader), about 70 MiB; a path into the
+  # toolchain or the compiler would bring in over a GiB.
+  disallowedReferences = [
+    rustToolchain
+    stdenv.cc
+    stdenv.cc.cc
+    stdenv.cc.bintools
+  ];
+
   # The tests need a loopback network, herdr-core and test mode; `just check` runs them in the dev shell.
   doCheck = false;
+
+  # Anyone who passes the binary on (a binary cache, say) passes on these too. THIRD-PARTY-NOTICES is written for the
+  # release build: this one links the C++ runtime of Nix's compiler dynamically instead of zig's libc++, and needs
+  # the Vulkan headers only with `vulkan = true`; the rest is the same code.
+  postInstall = ''
+    install -Dm644 LICENSE "$out/share/doc/earful/LICENSE"
+    install -Dm644 modules/earful/THIRD-PARTY-NOTICES "$out/share/doc/earful/THIRD-PARTY-NOTICES"
+  '';
 
   meta = {
     description = "Earful, the local dictation service behind herdr-voice";
     homepage = "https://github.com/dafrick/herdr-voice";
-    license = lib.licenses.asl20;
+    # Earful's own licence first, then those of what is compiled in (THIRD-PARTY-NOTICES lists which is whose).
+    # Not in nixpkgs' list: CDLA-Permissive-2.0 (webpki-roots' data).
+    license = with lib.licenses; [
+      asl20
+      llvm-exception
+      mit
+      isc
+      bsd0
+      bsd2
+      bsd3
+      ncsa
+      unicode-30
+      unlicense
+      zlib
+    ];
     mainProgram = "earful";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
