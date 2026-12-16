@@ -27,7 +27,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   const run = `${server}/${repo}/actions/runs/${runId}`;
-  const body = `The scheduled run failed: ${run}\n\nRun \`just model-test\` to reproduce it (CONTRIBUTING.md, "Model tests"). Close this issue when it passes again.`;
+  const body = `The scheduled run failed: ${run}\n\nRun \`just model-test\` to reproduce it (modules/earful/CONTRIBUTING.md, "Real-model tests"). Close this issue when it passes again.`;
   gh(["label", "create", label, "--force", "--description", "Failed scheduled tests", "--color", "B60205"]);
   const open = gh(["issue", "list", "--label", label, "--state", "open", "--json", "number", "--jq", ".[0].number"]).trim();
   if (open) {

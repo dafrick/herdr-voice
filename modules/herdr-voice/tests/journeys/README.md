@@ -1,0 +1,29 @@
+# herdr-voice's user journeys
+
+Each `*.journey.ts` here is one user journey (ADR 0018), and each test in it one path. `helpers.ts` holds the shared
+setup; `fake-agent.mjs` is a stand-in agent with an input line.
+
+## Run and update
+
+From the repo root, in the dev shell, on Linux (or in the dev container):
+
+- `just journey-run` runs every journey and rewrites the storyboards, GIFs and screenshots in `../../docs/journeys/`.
+  Commit them with the change; never edit them by hand.
+- `just journey-check` (part of `just check`) fails when a journey fails or its committed storyboard is out of date.
+
+When you write a journey that still has a board on the design canvas (see the root `AGENTS.md`), compare its
+storyboard with the board, raise any difference, and then remove the board.
+
+How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../../../scripts/journeys/README.md).
+
+## Traps specific to the mod
+
+- The journeys float the mic over herdr's tab node with `props.journey`, and run Earful's test-mode build with a
+  test script per path ([Earful's test scripts](../../../earful/CONTRIBUTING.md#test-scripts)).
+- In a journey the mic records what it shows in shared `journey.shown.herdr-voice`, and the popup in
+  `journey.shown.herdr-voice/popup`. The pulsing "Starting" mic and the "Transcribing" spinner hold still, because
+  a screenshot waits for a still window.
+- A script's `open_delay_ms` keeps a dictation starting; `devices` gives named microphones at steady levels for the
+  device test.
+- Outside a journey (no `props.journey`, or no `HERDR_JOURNEY_SANDBOX=1`) none of this happens, and
+  `journey-release` is ignored.
