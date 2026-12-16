@@ -159,7 +159,7 @@ impl WhisperTranscriber {
 fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), TranscribeError> {
     let (tx, rx) = mpsc::channel();
     let shared = Arc::clone(shared);
-    // Built on the thread: the cached decoding settings hold raw pointers, so the worker is not `Send`.
+    // Built on the thread that owns it for its whole life, with its cached decoding settings.
     let handle = std::thread::Builder::new()
         .name("earful-whisper".into())
         .spawn(move || {

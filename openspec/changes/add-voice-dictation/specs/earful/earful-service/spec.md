@@ -54,12 +54,12 @@ close the connection.
 - **THEN** the reply is error `protocol_too_new` naming 2.0.0 and 1.3
 
 ### Requirement: Clients that do not read
-The system SHALL disconnect a client that reads nothing for 10 s while a message to it waits, so no client can make
-the service hold messages for it without limit.
+The system SHALL disconnect a client that has not read the whole of a message 10 s after the service began sending
+it, so no client can make the service hold messages for it without limit.
 
 #### Scenario: Client that never reads
 - **GIVEN** a client subscribed to events and stopped reading
-- **WHEN** messages to it wait unread for 10 s
+- **WHEN** a message to it is not fully read 10 s after its send began
 - **THEN** the service drops that connection and what it buffered for it, and keeps serving other clients
 
 ### Requirement: Access to the WebSocket

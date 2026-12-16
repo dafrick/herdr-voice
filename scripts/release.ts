@@ -101,9 +101,14 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
 /**
  * The variables a stray environment could change a release build through: whisper-rs-sys passes every `GGML_*`,
  * `WHISPER_*` and `CMAKE_*` variable to CMake as a definition, and the cmake crate also reads `CMAKE` (the program)
- * and the `TARGET_`/`HOST_` forms.
+ * and the `TARGET_`/`HOST_` forms. The cc and cmake crates add `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (and
+ * `TARGET_`/`HOST_`/`<VAR>_<target>` forms) to every C and C++ compile, so a `-march=native` left in a shell would
+ * reach the release. None of these is needed: the build sets its own (`buildEnv`), and zig needs no flags.
  */
-const buildSteering = /^((TARGET|HOST)_)?(CMAKE|GGML|WHISPER)(_|$)/;
+const buildSteering = [
+  /^((TARGET|HOST)_)?(CMAKE|GGML|WHISPER)(_|$)/,
+  /^((TARGET|HOST)_)?(C|CXX|CPP|LD)FLAGS(_.+)?$/,
+];
 
 /**
  * The whole environment of a variant's build: `base` (this process's, without GIT_*) with every variable matching
@@ -112,7 +117,7 @@ const buildSteering = /^((TARGET|HOST)_)?(CMAKE|GGML|WHISPER)(_|$)/;
  */
 export function buildProcessEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = "", base: NodeJS.ProcessEnv = cleanGitEnv()): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("GIT_") && !buildSteering.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("GIT_") && !buildSteering.some((re) => re.test(k))) env[k] = v;
   return { ...env, ...buildEnv(arch, variant, targetDir, vulkanLibDir) };
 }
 

@@ -118,20 +118,75 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(provider)
 }
 
-/// The proxy downloads go through (design 6, "Proxies"): the first of `ALL_PROXY`, `HTTPS_PROXY` and `HTTP_PROXY`
-/// (or their lowercase forms) that parses, as ureq reads them, with `NO_PROXY`. Only HTTP CONNECT proxies (`http://`
-/// or `https://`): this build has no SOCKS. A proxy only carries the connection: TLS still runs to the model's host
-/// and every URL is checked by [`check_url`] first. Test builds use [`Fetch::proxy`] instead, and no proxy for the
-/// loopback fixture server.
-fn proxy(fetch: &Fetch) -> Option<ureq::Proxy> {
+/// The variables a proxy is read from, in ureq's order (`Proxy::try_from_env`).
+const PROXY_VARS: [&str; 6] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+];
+
+/// The proxy downloads go through (design 6, "Proxies"), from the environment. Test builds use [`Fetch::proxy`]
+/// instead, and no proxy for the loopback fixture server.
+fn proxy(fetch: &Fetch) -> Result<Option<ureq::Proxy>, DownloadError> {
     #[cfg(feature = "test-mode")]
     if let Some(proxy) = &fetch.proxy {
-        return ureq::Proxy::new(proxy).ok();
+        return proxy_from(|name| (name == "HTTPS_PROXY").then(|| proxy.clone()));
     }
     if fetch.loopback_allowed() {
-        return None;
+        return Ok(None);
     }
-    ureq::Proxy::try_from_env()
+    proxy_from(|name| std::env::var(name).ok())
+}
+
+/// The first HTTP CONNECT proxy (`http://` or `https://`) in [`PROXY_VARS`] whose value parses, with the hosts of
+/// `NO_PROXY` (or `no_proxy`) exempt: ureq's own choice, except that SOCKS proxies are skipped. This build has no
+/// SOCKS, and ureq would pick one and then connect directly. When only SOCKS proxies are set, the download fails
+/// and says so rather than bypass the proxy. A proxy only carries the connection: TLS still runs to the model's
+/// host and every URL is checked by [`check_url`] first.
+fn proxy_from(var: impl Fn(&str) -> Option<String>) -> Result<Option<ureq::Proxy>, DownloadError> {
+    use ureq::ProxyProtocol;
+    let mut socks = Vec::new();
+    for name in PROXY_VARS {
+        let Some(parsed) = var(name).and_then(|value| ureq::Proxy::new(&value).ok()) else {
+            continue;
+        };
+        let protocol = parsed.protocol();
+        if !matches!(protocol, ProxyProtocol::Http | ProxyProtocol::Https) {
+            socks.push(name);
+            continue;
+        }
+        let mut builder = ureq::Proxy::builder(protocol)
+            .host(parsed.host())
+            .port(parsed.port());
+        if let Some(user) = parsed.username() {
+            builder = builder.username(user);
+        }
+        if let Some(password) = parsed.password() {
+            builder = builder.password(password);
+        }
+        if let Some(exempt) = var("NO_PROXY").or_else(|| var("no_proxy")) {
+            for entry in exempt.split(',') {
+                builder = builder.no_proxy(entry.trim());
+            }
+        }
+        // The value is not repeated: it may hold a password.
+        return builder.build().map(Some).map_err(|_| {
+            DownloadError::Refused(format!("cannot use the proxy that {name} names"))
+        });
+    }
+    if socks.is_empty() {
+        Ok(None)
+    } else {
+        Err(DownloadError::Refused(format!(
+            "{vars} {verb} a SOCKS proxy, which Earful cannot use; set HTTPS_PROXY to an HTTP proxy, or unset \
+             {vars} to download directly",
+            vars = socks.join(" and "),
+            verb = if socks.len() == 1 { "names" } else { "name" },
+        )))
+    }
 }
 
 /// How the log names a proxy: its host and port, never the user name or password it may carry.
@@ -250,7 +305,7 @@ pub fn download(
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
     check_url(&entry.url, fetch)?;
-    let proxy = proxy(fetch);
+    let proxy = proxy(fetch)?;
     if let Some(proxy) = proxy_for(proxy.as_ref(), &entry.url) {
         eprintln!(
             "earful: info: downloading {} through the proxy {}",
@@ -575,6 +630,96 @@ mod tests {
         assert!(check_url("http://localhost:8080/x", &test).is_err());
         assert!(check_url("http://example.com:8080/x", &test).is_err());
         assert!(check_url("http://127.0.0.1:8080/x", &Fetch::default()).is_err());
+    }
+
+    fn select(vars: &[(&str, &str)]) -> Result<Option<ureq::Proxy>, DownloadError> {
+        proxy_from(|name| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| (*v).to_string())
+        })
+    }
+
+    fn selected(vars: &[(&str, &str)]) -> Option<String> {
+        select(vars).unwrap().map(|p| proxy_name(&p))
+    }
+
+    #[test]
+    fn proxies_follow_ureqs_order_among_http_connect_proxies() {
+        assert_eq!(selected(&[]), None);
+        // ALL_PROXY, then HTTPS_PROXY, then HTTP_PROXY, each before its lowercase form; HTTP_PROXY serves https too.
+        let all = [
+            ("ALL_PROXY", "http://all:1"),
+            ("HTTPS_PROXY", "http://https:2"),
+            ("HTTP_PROXY", "http://http:3"),
+        ];
+        assert_eq!(selected(&all).as_deref(), Some("all:1"));
+        assert_eq!(selected(&all[1..]).as_deref(), Some("https:2"));
+        assert_eq!(selected(&all[2..]).as_deref(), Some("http:3"));
+        assert_eq!(
+            selected(&[
+                ("https_proxy", "http://lower:4"),
+                ("HTTP_PROXY", "http://http:3")
+            ])
+            .as_deref(),
+            Some("lower:4")
+        );
+        assert_eq!(
+            selected(&[("HTTPS_PROXY", "https://tls.example")]).as_deref(),
+            Some("tls.example:443")
+        );
+        // A value that does not parse is skipped, as ureq does.
+        assert_eq!(
+            selected(&[("ALL_PROXY", "::"), ("HTTPS_PROXY", "http://https:2")]).as_deref(),
+            Some("https:2")
+        );
+    }
+
+    #[test]
+    fn socks_proxies_are_skipped_and_never_bypassed_silently() {
+        // A common setup: SOCKS in ALL_PROXY for other tools, an HTTP proxy in HTTPS_PROXY. This build has no
+        // SOCKS, and ureq would pick ALL_PROXY and then connect directly; the HTTP proxy is used instead.
+        let proxy = select(&[
+            ("ALL_PROXY", "socks5://127.0.0.1:1080"),
+            ("HTTPS_PROXY", "http://someone:secret@proxy.example:3128"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(proxy_name(&proxy), "proxy.example:3128");
+        assert_eq!(proxy.username(), Some("someone"));
+        assert_eq!(proxy.password(), Some("secret"));
+        // Only SOCKS: the download fails and says why, rather than going direct.
+        for socks in ["socks5://127.0.0.1:1080", "socks5h://h:1", "socks4://h:1"] {
+            let Err(DownloadError::Refused(why)) = select(&[("ALL_PROXY", socks)]) else {
+                panic!("{socks} was not refused");
+            };
+            assert!(why.contains("ALL_PROXY") && why.contains("SOCKS"), "{why}");
+            assert!(
+                !why.contains("127.0.0.1"),
+                "the refusal does not repeat the value: {why}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_proxy_still_applies() {
+        let proxy = select(&[
+            ("HTTPS_PROXY", "http://proxy.example:3128"),
+            ("NO_PROXY", "localhost, .hf.co"),
+        ])
+        .unwrap()
+        .unwrap();
+        let cdn = "https://us.aws.cdn.hf.co/x";
+        let hub = "https://huggingface.co/x";
+        assert!(proxy_for(Some(&proxy), cdn).is_none());
+        assert!(proxy_for(Some(&proxy), hub).is_some());
+        let lower = select(&[
+            ("HTTPS_PROXY", "http://proxy.example:3128"),
+            ("no_proxy", "huggingface.co"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(proxy_for(Some(&lower), hub).is_none());
     }
 
     #[test]

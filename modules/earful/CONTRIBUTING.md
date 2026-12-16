@@ -88,10 +88,12 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
   slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
   CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
 - **Your environment reaches CMake.** whisper-rs-sys passes every `GGML_*`, `WHISPER_*` and `CMAKE_*` variable in
-  your environment to CMake, and the cmake crate also reads `CMAKE` and `TARGET_CMAKE_*`/`HOST_CMAKE_*`. In
+  your environment to CMake, and the cmake crate also reads `CMAKE` and `TARGET_CMAKE_*`/`HOST_CMAKE_*`; the cc and
+  cmake crates add `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (and their `TARGET_`, `HOST_` and `_<target>`
+  forms) to every C and C++ compile. In
   development and CI builds nothing removes them: one left exported in your shell (say `GGML_CUDA` or
   `CMAKE_BUILD_TYPE` from another project) silently changes your whisper.cpp, and the `[env]` defaults in
-  `.cargo/config.toml` apply only where you have not set the variable. Check with `env | grep -E 'GGML|WHISPER|CMAKE'`
+  `.cargo/config.toml` apply only where you have not set the variable. Check with `env | grep -E 'GGML|WHISPER|CMAKE|FLAGS'`
   when a build behaves oddly, then `cargo clean -p whisper-rs-sys`. Release builds (`just earful-release-build`)
   remove all of them and set only their own (`buildProcessEnv` in `scripts/release.ts`).
 - **Nix package.** `nix build .#earful` builds `earful` from this source (`nix/earful.nix`: `buildRustPackage`

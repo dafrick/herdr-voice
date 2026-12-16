@@ -293,6 +293,8 @@ fn downloads_use_the_proxy_from_the_environment_and_log_it_without_credentials()
             "HTTPS_PROXY",
             format!("http://someone:secret@{}", proxy.addr),
         )
+        // SOCKS, which this build cannot use, is skipped for the HTTP proxy rather than bypassed.
+        .env("ALL_PROXY", "socks5://127.0.0.1:9")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -324,6 +326,51 @@ fn downloads_use_the_proxy_from_the_environment_and_log_it_without_credentials()
         !stderr.contains("secret") && !stderr.contains("someone"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_socks_proxy_alone_fails_the_download_instead_of_going_direct() {
+    let env = TestEnv::new("proxy-socks");
+    let child = env
+        .command(&["serve"])
+        .env("ALL_PROXY", "socks5h://someone:secret@127.0.0.1:9")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    let detail = runtime_rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["models"]}),
+        )
+        .await;
+        let reply = call(&mut ws, 3, "models.install", json!({"id": "tiny"})).await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        loop {
+            let event = recv(&mut ws, 10 * SECOND).await.expect("no failed event");
+            if event["method"] == "event.models" && event["params"]["state"] == "failed" {
+                return event["params"]["detail"].as_str().unwrap().to_string();
+            }
+        }
+    });
+    assert!(
+        detail.contains("ALL_PROXY") && detail.contains("SOCKS"),
+        "{detail}"
+    );
+    assert!(!detail.contains("secret"), "{detail}");
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("through the proxy"), "{stderr}");
+    assert!(!stderr.contains("secret"), "{stderr}");
 }
 
 #[test]

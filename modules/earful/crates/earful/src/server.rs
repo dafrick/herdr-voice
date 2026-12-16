@@ -68,9 +68,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_PENDING: usize = 16;
 /// The most connections past `hello`; another `hello` is answered by closing.
 pub const MAX_CLIENTS: usize = 64;
-/// How long one message to a client may wait for the client to read it (once the socket's buffers are full); a
-/// client that reads nothing for this long is disconnected, so a client that never reads cannot hold its slot or
-/// make the service buffer events for it without end.
+/// How long the whole send of one message to a client may take; a client that has not taken in all of it by then
+/// (one that stopped reading, or reads too slowly) is disconnected, so it cannot hold its slot or make the service
+/// buffer events for it without end.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the service offers, as `hello` reports it, and where it keeps its settings and models.
@@ -92,8 +92,8 @@ pub struct Options {
     pub backend: Backend,
     /// What dictations record from, transcribe with and deliver to; `hello` reports its sinks.
     pub engine: Deps,
-    /// How long one message to a client may wait for the client to read ([`WRITE_TIMEOUT`]); a client that reads
-    /// nothing for longer is disconnected. Tests shorten it.
+    /// How long the whole send of one message to a client may take ([`WRITE_TIMEOUT`]); a client that has not
+    /// taken it in by then is disconnected. Tests shorten it.
     pub write_timeout: Duration,
 }
 
@@ -479,8 +479,8 @@ pub fn ws_config() -> WebSocketConfig {
         .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
 }
 
-/// Sends one message and waits until it is written to the socket, for at most `limit`. False when it failed or
-/// the client read nothing for that long; the caller then drops the connection with whatever it buffered.
+/// Sends one message and waits until it is written to the socket, for at most `limit` in all. False when it failed
+/// or did not finish in time; the caller then drops the connection with whatever it buffered.
 async fn send(ws: &mut WebSocketStream<TcpStream>, text: String, limit: Duration) -> bool {
     matches!(
         timeout(limit, ws.send(Message::text(text))).await,
