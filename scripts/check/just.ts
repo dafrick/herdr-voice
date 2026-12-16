@@ -14,14 +14,6 @@ const standardNames = new Set(["help", "check", "test", "fmt"]);
  */
 export const verbs = ["check", "test", "new", "list", "gen", "build", "run", "clean", "dry-run", "install"];
 
-/**
- * Checks not yet in `check_steps`, each with the reason. Remove an entry when its check joins `just check`; one
- * that is in `check_steps` as well fails, so the list cannot go stale.
- */
-export const notYetInCheck: Record<string, string> = {
-  "journey-check": "add-repo-foundation 2.11: joins just check once CI runs it on the runner (Weston, lavapipe), after the CI workflow lands",
-};
-
 /** The variable that lists, in order, the steps `just check` runs. */
 const stepsVariable = "check_steps";
 
@@ -87,10 +79,6 @@ export function checkJustfile(root: string): Problem[] {
   const names = new Set(recipes.map((x) => x.name));
   for (const rec of recipes) {
     const isCheck = groups(rec).includes("check") || rec.name.endsWith("-check");
-    if (rec.name in notYetInCheck) {
-      if (steps.includes(rec.name)) add(rec.name, "just.check-step", `recipe ${rec.name} is in ${stepsVariable}; remove it from notYetInCheck in scripts/check/just.ts`);
-      continue;
-    }
     if (rec.name !== "check" && isCheck && !steps.includes(rec.name)) {
       add(rec.name, "just.check-step", `recipe ${rec.name} is not in ${stepsVariable}, so just check does not run it`);
     }

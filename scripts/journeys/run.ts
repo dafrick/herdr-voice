@@ -50,11 +50,25 @@ function listJourneys(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
 }
 
+/** Why journeys cannot run here, or null when they can: Linux, in the dev shell (herdr-app and lavapipe). */
+export function cannotRun(env: NodeJS.ProcessEnv, platform: string = process.platform): string | null {
+  if (platform !== "linux") return "journeys run on Linux only (ADR 0018); run them in the dev container";
+  if (!env.EARFUL_JOURNEY_VK_ICD) return "EARFUL_JOURNEY_VK_ICD is not set; enter the dev shell (nix develop)";
+  const found = spawnSync("sh", ["-c", "command -v herdr-app"], { env }).status === 0;
+  return found ? null : "herdr-app not found; enter the dev shell (nix develop)";
+}
+
 function main(mode: string | undefined): number {
   if (mode === "run") return playwright({ JOURNEY_WRITE: "1" });
   if (mode !== "check") {
     console.error("usage: node scripts/journeys/run.ts run | check");
     return 2;
+  }
+  const why = cannotRun(process.env);
+  if (why) {
+    // As for every check that cannot run here: a note locally, a failure in CI (CONTRIBUTING.md, Commands).
+    console.log(`journey-check: ${process.env.CI ? "cannot run" : "skipped"}: ${why}`);
+    return process.env.CI ? 1 : 0;
   }
   const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
   const out = join(dev, "journey-check");

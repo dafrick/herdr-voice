@@ -229,9 +229,8 @@ As built (PR 1d, 2026-12-16):
   `.dev/journey-check/`, runs the same writer there (which keeps shots within tolerance) and compares bytes, naming
   each differing file's journey. Verified: a changed step title, a changed mod message (the journey fails at that
   step), a visual-only change and a missing file each fail; a dozen reruns all passed.
-- `journey-check` is not yet in `check_steps`: `notYetInCheck` in `scripts/check/just.ts` exempts it, with the
-  reason, until CI runs it on the runner (Weston headless, lavapipe), which needs the CI workflow (PR 1c). Not yet
-  verified on the ubuntu runner.
+- `journey-check` is a step of `just check`, after `module-check`; it passed in CI on the ubuntu-24.04 runner
+  (Weston headless, lavapipe) on this pull request.
 
 ### 2h. Model tests (`add-voice-dictation` design 16)
 - `just model-test` builds Earful with the real backend and runs `modules/earful/tests/models/`. Models come from

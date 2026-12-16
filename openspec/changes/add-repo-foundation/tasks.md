@@ -32,7 +32,7 @@
 - [x] 2.10 Journey runner per design 2g: Playwright config, `journey` helper, `herdr` fixture on the pinned herdr-app sandbox, reporter (graph, HTML storyboard, GIFs, index); verify with a sample journey of two paths against the placeholder mod
   - Done in PR 1d with the runner's own sample mod (`scripts/journeys/sample/`), since the herdr-voice mod is still empty; starting Earful in test mode waits for `add-voice-dictation`.
 - [x] 2.11 `just journey-run` and `journey-check`; verify a changed step and a stale storyboard both fail
-  - Done in PR 1d. `journey-check` is kept out of `just check` (`notYetInCheck`) until CI runs it on the runner; adding it to `check_steps` follows the CI workflow (PR 1c).
+  - Done in PR 1d. `journey-check` is in `just check`, and passed in CI on the ubuntu runner.
 - [x] 2.12 `just model-test` skeleton and model cache per design 2h; verify a checksum mismatch fails
   - Done in PR 1d: the model cache and the recipe; the tests themselves come with `add-voice-dictation`. The workflow is 3.1c.
 

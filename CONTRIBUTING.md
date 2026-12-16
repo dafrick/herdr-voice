@@ -124,7 +124,7 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
-`spec-check`, `adr-check`, `docs-check`, `module-check`, `just-check`, `deps-check`, `vet-check`, `secrets-check`,
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
 `suppress-check` and `actions-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
@@ -237,8 +237,7 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
 - **Check**: `just journey-check` runs the journeys into a copy of that output and fails, naming the journey, when
   a journey fails or a file differs: the graph and assertions exactly, screenshots beyond a small per-pixel
   tolerance (`scripts/journeys/lib/output.ts`). journey-run keeps a screenshot within the tolerance as it is, so
-  reruns change nothing. It is not yet part of `just check` (`notYetInCheck` in `scripts/check/just.ts`); it joins
-  once CI runs it.
+  reruns change nothing. It is a step of `just check`, so CI runs it.
 - The runner's own sample, a mod with a label and a journey with two paths, is in `scripts/journeys/sample/`.
 - The herdr-app sandbox script is vendored from the pinned release with two small fixes
   (`scripts/journeys/sandbox/UPSTREAM.md`); only the `herdr` fixture (`scripts/journeys/lib/herdr.ts`) uses it.
