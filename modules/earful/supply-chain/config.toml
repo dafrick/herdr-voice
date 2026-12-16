@@ -702,7 +702,7 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 [[exemptions.whisper-rs]]
 version = "0.16.0"
 criteria = "safe-to-deploy"
-notes = "Rust bindings to whisper.cpp, Earful's speech model runtime (ADR 0014); pinned with =. Thin safe wrappers over whisper-rs-sys; the unsafe code is FFI. Earful also uses its VAD wrapper (WhisperVadContext, design 18): its new() leaks the path CString (into_raw, never freed; Earful loads the VAD model once) and panics on a NUL in the path (Earful refuses such paths first, with its own message). Critical dependency: audit before the first earful release (add-voice-dictation task 8.4)."
+notes = "Rust bindings to whisper.cpp, Earful's speech model runtime (ADR 0014); pinned with =. Thin safe wrappers over whisper-rs-sys; the unsafe code is FFI. Earful also uses its VAD wrapper (WhisperVadContext, design 18): its new() leaks the path CString (into_raw, never freed; Earful loads the VAD model once) and panics on a NUL in the path (Earful refuses such paths first, with its own message). FullParams::set_abort_callback_safe is unsound for any closure type except Box<dyn FnMut() -> bool> (the trampoline reads the stored Box<Box<dyn FnMut>> as F) and leaks it; Earful passes exactly that type (design 18). Critical dependency: audit before the first earful release (add-voice-dictation task 8.4)."
 
 [[exemptions.whisper-rs-sys]]
 version = "0.15.0"

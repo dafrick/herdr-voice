@@ -47,6 +47,10 @@ struct Shared {
     loads: AtomicU64,
     /// VAD models loaded successfully so far.
     vad_loads: AtomicU64,
+    /// Whisper inferences started so far.
+    inferences: AtomicU64,
+    /// Whisper inferences stopped by the abort callback.
+    aborts: AtomicU64,
     /// The VAD model, when not the one next to each request's Whisper model.
     vad_model: Option<PathBuf>,
     /// Tests only: no VAD model; the energy gate alone decides.
@@ -117,6 +121,17 @@ impl WhisperTranscriber {
     /// checks its SHA-256: `models.list` and `State.needs`.)
     pub fn vad_status(&self, model: &Path) -> vad::VadFile {
         vad::check_file(&self.vad_model_path(model))
+    }
+
+    /// How many Whisper inferences have started (requests that got past the gate and the VAD).
+    pub fn inferences(&self) -> u64 {
+        self.shared.inferences.load(Ordering::Relaxed)
+    }
+
+    /// How many Whisper inferences a cancel stopped through whisper's abort callback (rather than letting them run
+    /// to the end).
+    pub fn aborts(&self) -> u64 {
+        self.shared.aborts.load(Ordering::Relaxed)
     }
 
     /// How many times a VAD model was loaded: stays the same while it is warm.
@@ -279,16 +294,20 @@ impl Worker {
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))
     }
 
-    /// The VAD model for a request with Whisper model `model`, loaded if needed; `None` only in tests without one.
-    fn ensure_vad(&mut self, model: &Path) -> Result<Option<&mut vad::Detector>, TranscribeError> {
+    /// The VAD model for `request`, loaded if needed: the request's, else the transcriber's, else the one next to
+    /// its Whisper model. `None` only in tests without one.
+    fn ensure_vad(
+        &mut self,
+        request: &Request,
+    ) -> Result<Option<&mut vad::Detector>, TranscribeError> {
         if self.shared.gate_only {
             return Ok(None);
         }
-        let path = self
-            .shared
+        let path = request
             .vad_model
             .clone()
-            .unwrap_or_else(|| vad::model_path(model));
+            .or_else(|| self.shared.vad_model.clone())
+            .unwrap_or_else(|| vad::model_path(&request.model));
         if self.vad.as_ref().is_none_or(|d| d.path() != path) {
             self.vad = None;
             if vad::check_file(&path) == vad::VadFile::Missing {
@@ -310,15 +329,18 @@ impl Worker {
 
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
         let shared = Arc::clone(&self.shared);
-        let token = request.cancel.clone();
-        let cancelled = move || request_cancelled(&shared, &token);
+        let cancelled = {
+            let shared = Arc::clone(&shared);
+            let token = request.cancel.clone();
+            move || request_cancelled(&shared, &token)
+        };
         if cancelled() {
             return Err(TranscribeError::Cancelled);
         }
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
-        let audio: &[f32] = match self.ensure_vad(&request.model)? {
+        let audio: &[f32] = match self.ensure_vad(request)? {
             Some(detector) => match detector.speech_span(&request.audio, &cancelled) {
                 Ok(None) => return Ok(Transcript::NoSpeech),
                 Ok(Some(span)) => &request.audio[span],
@@ -363,10 +385,32 @@ impl Worker {
         if let Some(p) = &prompt {
             params.set_initial_prompt(p);
         }
-        loaded
-            .state
-            .full(params, audio)
-            .map_err(|e| TranscribeError::Inference(e.to_string()))?;
+        // Cancel through whisper's abort callback, which whisper.cpp polls after each encoder and decoder step
+        // (from one thread at a time). whisper-rs 0.16's `set_abort_callback_safe` is sound only for one closure
+        // type: it stores a `Box<Box<dyn FnMut() -> bool>>` as the user data and its trampoline reads it back as
+        // the closure type `F`, so `F` must itself be `Box<dyn FnMut() -> bool>` (any other `F` would be read as
+        // the wrong type). It also never frees that box: each request leaks the two small boxes and one count of
+        // `Arc<Shared>`, a few dozen bytes per dictation, accepted until whisper-rs fixes it.
+        let abort: Box<dyn FnMut() -> bool> = {
+            let shared = Arc::clone(&shared);
+            let token = request.cancel.clone();
+            let mut counted = false;
+            Box::new(move || {
+                let stop = request_cancelled(&shared, &token);
+                if stop && !counted {
+                    counted = true;
+                    shared.aborts.fetch_add(1, Ordering::Relaxed);
+                }
+                stop
+            })
+        };
+        params.set_abort_callback_safe::<_, Box<dyn FnMut() -> bool>>(Some(abort));
+        shared.inferences.fetch_add(1, Ordering::Relaxed);
+        let result = loaded.state.full(params, audio);
+        if cancelled() {
+            return Err(TranscribeError::Cancelled);
+        }
+        result.map_err(|e| TranscribeError::Inference(e.to_string()))?;
         let eot = loaded.state_eot();
         let segments: Vec<Segment> = loaded
             .state

@@ -422,7 +422,14 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
 - **Whisper.** One worker thread owns the context and its state and keeps the last model loaded; jobs run in
   order. A panic in a job is caught, the model dropped and loaded again by the next request; a worker that dies
   anyway is replaced. Each request carries a cancel token, checked through whisper's abort callback, so a cancel
-  (or dropping the transcriber) stops inference within a step and returns "cancelled". Greedy decoding with
+  (or dropping the transcriber) stops inference within a step and returns "cancelled". whisper.cpp 1.8 polls the
+  callback after each encoder and decoder step, not inside the encoder's graph, so a cancel waits for the running
+  step: at most one encoder pass, with tiny about 0.1-0.3 s on an idle 8-core machine but seconds on a loaded one
+  (tested: the callback stops a 5-minute recording at its first step; the time is only logged). Larger models on
+  the CPU take longer per pass. whisper-rs 0.16's `set_abort_callback_safe` reads its stored box back as the
+  closure's own type, so it is sound only with a `Box<dyn FnMut() -> bool>` closure, which is what Earful passes;
+  it also leaks that box, a few dozen bytes per request, until whisper-rs fixes it. The VAD model comes with the
+  request (`vad_model`, `Models::vad_path()` from the session), else from the transcriber. Greedy decoding with
   `best_of` 5 for temperature fallback, up to 8 threads, no context carried between windows, non-speech tokens
   suppressed. English-only models always get `en`. whisper.cpp's logging is routed away, since it can print
   transcript fragments. Tuning (beam search, audio context) waits for the model tests.

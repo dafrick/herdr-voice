@@ -71,6 +71,9 @@ pub struct Request {
     pub language: Language,
     /// Terms to bias recognition toward (the config's `vocabulary`).
     pub vocabulary: Vec<String>,
+    /// The voice activity model to use (`Models::vad_path()`, the catalogue's companion in the models folder).
+    /// `None` uses the transcriber's own: the one it was made with, or the one next to `model`.
+    pub vad_model: Option<PathBuf>,
     /// Cancels this request (the session was cancelled, or the service is stopping).
     pub cancel: CancelToken,
 }

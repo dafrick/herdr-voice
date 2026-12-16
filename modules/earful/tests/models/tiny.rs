@@ -410,7 +410,10 @@ fn cancel_stops_inference() {
     });
     let waiting = Instant::now();
     while w.inferences() == 0 {
-        assert!(waiting.elapsed() < Duration::from_secs(120), "Whisper never started");
+        assert!(
+            waiting.elapsed() < Duration::from_secs(120),
+            "Whisper never started"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(300));
@@ -419,7 +422,13 @@ fn cancel_stops_inference() {
     assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
     let took = cancelled.elapsed();
     eprintln!("inference stopped {took:?} after the cancel");
-    assert!(took < Duration::from_millis(1000), "cancel took {took:?}");
+    // whisper.cpp 1.8 checks the abort callback after each encoder and decoder step, not inside the encoder's
+    // graph: a cancel waits for the step that is running, at most one encoder pass. With tiny that is about
+    // 0.1-0.3 s on an idle 8-core machine and seconds on a loaded one, so the time is only logged and bounded
+    // loosely; that the callback stopped it is what `aborts` shows. Without it this request would run on for
+    // every 30 s window of the five minutes.
+    assert_eq!(w.aborts(), 1, "the abort callback stopped the inference");
+    assert!(took < Duration::from_secs(60), "cancel took {took:?}");
     // The transcriber still works afterwards, with the model still loaded.
     let text = words(
         &w.transcribe(request(&model, fixture("speech.wav")))
