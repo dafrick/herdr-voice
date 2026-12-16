@@ -4,10 +4,11 @@ Earful is a local dictation service with no UI of its own. It records from your 
 machine with Whisper, and delivers the text where the client asks: a herdr terminal, the clipboard, or the client
 itself. Any app can use it through its local WebSocket protocol or its `earful` command.
 
-Status: in development, and not released yet. There is no release tarball and no Nix output of a released version
-to point at; the first release is pending. Until then, build it from this repo (see Install). The service shell,
-settings, model downloads and dictations (recording, transcription, the replacement rules, delivery through the sinks
-and the last result) work. The plan is in
+Status: pre-release 0.1.0-rc.1, the first release candidate. Install it from the
+[GitHub release page](https://github.com/dafrick/herdr-voice/releases) (see Install) and read its
+[change log](CHANGELOG.md) first: it lists what is in it and which dependency audits are still open. Expect rough
+edges. The service shell, settings, model downloads and dictations (recording, transcription, the replacement rules,
+delivery through the sinks and the last result) work. The plan is in
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
 ## What it is for
@@ -18,8 +19,8 @@ and the last result) work. The plan is in
 ## Install
 
 Earful runs on Linux, x86_64 and aarch64, with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
-PulseAudio provide). macOS and Windows follow later. No release exists yet, so the first two ways below work only
-after the first release; the third works today.
+PulseAudio provide). macOS and Windows follow later. The release tarball is the way to install the pre-release; the Nix and
+source builds follow `main`.
 
 **From the release tarball.** Each release on [GitHub](https://github.com/dafrick/herdr-voice/releases) (tags
 `earful-v<version>`) has `earful-<version>-linux-<arch>.tar.gz` and `SHA256SUMS`. Put the files in one folder, then:

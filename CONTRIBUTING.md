@@ -193,7 +193,9 @@ running.
   and the defaults with `vulkan`) and fails when the `test-mode` feature or `hound`, its WAV reader, is in the tree
   (ADR 0018): a release build must refuse a test script. A new release feature set (a new Cargo feature that a
   release build turns on) must be added to `releaseFeatureSets` in `scripts/check/release.ts`, or the check
-  does not see it.
+  does not see it. It also fails when a module's version (Earful's `Cargo.toml`, the mod's `mod.json`) is not
+  `0.0.0` and its `CHANGELOG.md` has no non-empty `## <version>` section, the release notes that `release-publish`
+  needs.
 - `notices-check`: `modules/earful/THIRD-PARTY-NOTICES`, which every Earful tarball carries, is what `just
   notices-gen` writes from `Cargo.lock` and the pinned build tools (cargo-about for the crates, plus whisper.cpp,
   ggml and the runtimes linked in; [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds)). It
@@ -365,7 +367,14 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
 **Earful.**
 
 1. Set the version in `modules/earful/Cargo.toml` (`[workspace.package] version`), in a pull request with the
-   change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes.
+   change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes. The change log
+   is [`modules/earful/CHANGELOG.md`](modules/earful/CHANGELOG.md): one `## <version>` section per release (what it
+   is, what it contains, platforms, supply-chain audits and any cargo-vet exemptions the release ships with). That
+   section is the release's notes: `release-publish` uses it as the text of the GitHub release (the heading must be
+   exactly `## <version>`, the text runs to the next `## `), and refuses a real release when the section is
+   missing or empty (`release-features-check` in `just check` fails earlier, once the version is not `0.0.0`). It passes
+   them to `gh` as a file, `dist/<module>/NOTES.md`; a dry run shows the path. Put the verification steps
+   (`sha256sum -c`, `gh attestation verify`) in the section, since the notes are all the release page says.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64
@@ -384,7 +393,9 @@ are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
 1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for
    `linux-x86_64` and `linux-aarch64`, the tarball's release URL and its SHA-256 from `SHA256SUMS`. `lock-check`
    fails until all of it matches the published release. Set `version` in `mod/mod.json`; `RECIPE.md` and
-   `preview.png` sit in `modules/herdr-voice/`.
+   `preview.png` sit in `modules/herdr-voice/`. Write the release's `## <version>` section in
+   [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful: the same rule applies, and the
+   file starts with no section, so a mod release is refused until it has one.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`.
 3. `herdr-voice-release.yml` runs `just earful-lock-verify` and `just herdr-voice-release-pack` (`mod-check`, then the
    zip), and `just release-publish herdr-voice --publish`, which refuses a mod without `earful.lock.json`,

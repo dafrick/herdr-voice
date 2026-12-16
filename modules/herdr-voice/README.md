@@ -4,10 +4,10 @@ herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voic
 press a key, speak, and the text lands in the agent's input box in the pane you started in. It is only submitted
 if you ask. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
-Status: in development, and not released yet. The first release is pending, so there is no mod version, zip,
-Earful release or herdr.dev/mods page to point at. The mic, the key, the palette entries, the popup, and first-run
-setup (install, model, key, mic placement, practice) work. The one step that waits for the first Earful release is
-the one-click Earful install: the mod has no `earful.lock.json` to install from until then. Plan:
+Status: in development, and not released yet. The mod has no version, zip or herdr.dev/mods page to point at.
+Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases). The mic, the key, the palette entries, the popup, and first-run
+setup (install, model, key, mic placement, practice) work. The one step that waits for the mod's release is
+the one-click Earful install: the mod has no `earful.lock.json` naming an Earful release to install until then. Plan:
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
 ## Install
@@ -23,7 +23,7 @@ Without a release, copy `modules/herdr-voice/mod/` from this repo to `mods/herdr
 `herdr-app check` on it.
 
 The mod needs Earful (protocol 1). Setup installs a pinned release of it, or uses an `earful` on PATH when its
-protocol fits. Until there is a release, install Earful yourself first (see
+protocol fits. Until the mod is released, install Earful yourself first (the pre-release tarball works; see
 [Earful's README](../earful/README.md#install)).
 
 ## First run

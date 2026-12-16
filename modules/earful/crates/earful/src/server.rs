@@ -107,7 +107,7 @@ impl Options {
             models_dir: None,
             catalogue: Catalogue::builtin(),
             fetch: Fetch::default(),
-            service_version: env!("CARGO_PKG_VERSION").into(),
+            service_version: crate::version::reported(),
             backend: crate::variant::backend(),
             engine: Deps::system(None),
             write_timeout: WRITE_TIMEOUT,

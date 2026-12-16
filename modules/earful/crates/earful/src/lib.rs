@@ -20,3 +20,4 @@ pub mod sink;
 pub mod text;
 pub mod transcribe;
 pub mod variant;
+pub mod version;
