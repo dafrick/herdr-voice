@@ -93,7 +93,9 @@
       "id": "press-key-first-slow",
       "kind": "you",
       "title": "You press Ctrl+Space in the first agent's pane",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
       "column": 3,
       "row": 1,
       "paths": [

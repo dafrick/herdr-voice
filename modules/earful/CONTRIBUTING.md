@@ -213,6 +213,10 @@ stops `serve` with exit 1 before it takes the lock. A test script is a JSON file
   listed; `devices.monitor` hears each at its level. An empty list is a machine without an input device.
 - `open_delay_ms` (optional, default 0): how long opening the microphone takes, so a dictation stays `starting`
   that long (a slow device, a cold sound server).
+- Gates, so a test decides when a state ends instead of racing a delay: `open_until` (top level) makes opening the
+  microphone also wait until that file exists, and `until` on a `text` result makes its transcription wait for its
+  file. Paths are relative to the script's folder; a gate holds at most 120 s, and a cancel ends a held
+  transcription.
 - `transcripts`: what each dictation's transcription returns, in order; after the last one the last repeats, and
   an empty list returns no speech every time. `text` is the recognised text before the replacement rules (outcome
   as for real speech), `no_speech` gives outcome `no_speech`, `error` gives `error_model` with `detail`.

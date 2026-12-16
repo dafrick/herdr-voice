@@ -92,7 +92,9 @@
       "id": "press-key-cold",
       "kind": "you",
       "title": "You press Ctrl+Space; Earful is not running yet",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
       "column": 2,
       "row": 2,
       "paths": [
@@ -199,8 +201,8 @@
     },
     {
       "id": "recording-cold",
-      "kind": "check",
-      "title": "Once audio flows the mic grows into × · level meter · ■",
+      "kind": "service",
+      "title": "The microphone is open and audio flows: the mic grows into × · level meter · ■",
       "checks": [
         "herdr-voice shows \"recording\""
       ],
@@ -388,7 +390,9 @@
       "id": "focus-api-transcribing",
       "kind": "you",
       "title": "You click into “api” while it transcribes",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
       "column": 7,
       "row": 3,
       "paths": [

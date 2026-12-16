@@ -62,7 +62,7 @@ function modelBody(id: string, size: number): Buffer {
 
 /** A transcription result, as in the test script. */
 export type Transcript =
-  | { result: "text"; text: string; delay_ms?: number }
+  | { result: "text"; text: string; delay_ms?: number; until?: string }
   | { result: "no_speech"; delay_ms?: number }
   | { result: "error"; detail: string; delay_ms?: number };
 
@@ -78,6 +78,8 @@ export interface Script {
   devices?: { name: string; default?: boolean; level?: number }[];
   /** How long opening the microphone takes, in ms: a dictation shows `starting` that long. */
   open_delay_ms?: number;
+  /** A gate: opening the microphone waits until this file (in the script's folder) exists; see `release`. */
+  open_until?: string;
   transcripts?: Transcript[];
   clipboard?: { to: "system" } | { to: "file"; path: string } | { to: "unavailable" };
 }
@@ -115,6 +117,15 @@ export class Earful {
   constructor(herdr: Herdr) {
     this.herdr = herdr;
     this.dir = join(herdr.root, "earful");
+  }
+
+  /**
+   * Opens a script's gate (`open_until`, a transcript's `until`): the state it holds ends. A journey takes the
+   * step's screenshot while the gate is shut, then releases it, so the screenshot never races a delay.
+   */
+  release(gate: string): void {
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(join(this.dir, gate), "");
   }
 
   /** The file the script's `{"to": "file"}` clipboard writes, for `clipboard()`. */

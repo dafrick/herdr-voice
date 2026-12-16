@@ -7,8 +7,16 @@ import { agentReady, clickMic, floatBounds, mod, openAgent, options, popup } fro
 
 test.use({ journeyOptions: options });
 
-async function start(earful: Earful, text: string, delay_ms = 300, open_delay_ms = 0) {
-  await earful.start({ audio: { source: "wav", path: earful.writeTone(120) }, open_delay_ms, transcripts: [{ result: "text", text, delay_ms }] });
+/**
+ * Earful with a tone as the microphone. `gated` holds states for the path to release (`earful.release`): the
+ * transcription until "transcribed", the microphone's opening until "mic-open".
+ */
+async function start(earful: Earful, text: string, gated: { transcribing?: boolean; opening?: boolean } = {}) {
+  await earful.start({
+    audio: { source: "wav", path: earful.writeTone(120) },
+    ...(gated.opening ? { open_until: "mic-open" } : {}),
+    transcripts: [{ result: "text", text, delay_ms: 300, ...(gated.transcribing ? { until: "transcribed" } : {}) }],
+  });
 }
 
 /** Two agents side by side, the first focused; returns their terminals. */
@@ -88,8 +96,8 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
   });
 
   test("Key in another pane while transcribing", async ({ herdr, journey, earful }) => {
-    // Transcription takes 15 s, so the key can be pressed in api, and Busy closed, meanwhile.
-    await start(earful, "Only for the first pane", 15_000);
+    // Transcription ends only when the path releases it, so the key can be pressed in api, and Busy closed, meanwhile.
+    await start(earful, "Only for the first pane", { transcribing: true });
     const [first, second] = await twoAgents(herdr, journey);
     await journey.you("press-key-first", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
     await journey.check("recording-first", "The mic records for the first agent", async () => {
@@ -114,7 +122,8 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInMod(mod, "Transcribing");
     });
     await journey.outcome("first-inserted-late", "The text lands in the first agent; api's input stays empty", async () => {
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 25_000 });
+      earful.release("transcribed");
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
       await expect(herdr).toShowInTerminal(first, "> Only for the first pane");
       await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
     });
@@ -122,9 +131,13 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
 
   test("Key in another pane while starting", async ({ herdr, journey, earful }) => {
     // Opening the microphone takes 4 s, so the key can be pressed in api while the mic still says Starting.
-    await start(earful, "Only for the first pane", 300, 4000);
+    // The microphone opens only when the path releases it, so the key can be pressed in api while it says Starting.
+    await start(earful, "Only for the first pane", { opening: true });
     const [first, second] = await twoAgents(herdr, journey);
-    await journey.you("press-key-first-slow", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
+    await journey.you("press-key-first-slow", "You press Ctrl+Space in the first agent's pane", async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "Starting", { keep: true });
+    });
     await journey.check("starting-first", "The mic says “Starting”: the microphone is still opening", async () => {
       await expect(herdr).toShowInMod(mod, "Starting");
     });
@@ -132,6 +145,7 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await herdr.do("pane.focus", { terminal: second });
       await herdr.key("space", "Control_L");
       // The cancel takes effect once the microphone has opened; the screenshot waits for it.
+      earful.release("mic-open");
       await expect(herdr).toShowInMod(mod, "Discarded", { timeout: 15_000, keep: true });
     });
     await journey.outcome("starting-cancelled", "Nothing was said yet, so the dictation is cancelled: Discarded, nothing typed anywhere", async () => {

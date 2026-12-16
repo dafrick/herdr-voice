@@ -27,6 +27,21 @@ use crate::audio::{
     SilenceSource, SlowSource, UnavailableSource,
 };
 
+/// The longest a gate (`until`, `open_until`) holds, so a test that never opens it cannot hang the service.
+pub const GATE_MAX: Duration = Duration::from_secs(120);
+
+/// Waits until `file` exists, at most [`GATE_MAX`]; returns false when `cancelled` says to stop first.
+pub(crate) fn wait_for_gate(file: &Path, cancelled: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + GATE_MAX;
+    while !file.exists() && std::time::Instant::now() < deadline {
+        if cancelled() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
 /// The script format version this build reads.
 pub const SCRIPT_VERSION: u32 = 1;
 
@@ -46,6 +61,10 @@ pub struct Script {
     /// How long opening the microphone takes, in milliseconds (default 0): a dictation stays `starting` that long.
     #[serde(default)]
     pub open_delay_ms: u64,
+    /// A gate: opening the microphone also waits until this file exists (relative to the script's folder; at most
+    /// [`GATE_MAX`]), so a test decides when a dictation leaves `starting`.
+    #[serde(default)]
+    pub open_until: Option<PathBuf>,
     /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
     /// transcription returns no speech.
     #[serde(default)]
@@ -152,6 +171,10 @@ pub enum ScriptedResult {
         /// How long transcription takes, in milliseconds.
         #[serde(default)]
         delay_ms: u64,
+        /// A gate: transcription also waits until this file exists (relative to the script's folder; at most
+        /// [`GATE_MAX`]), so a test decides when it ends. A cancel cuts the wait short.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<PathBuf>,
     },
     /// No speech (outcome `no_speech`).
     NoSpeech {
@@ -199,6 +222,20 @@ impl Script {
                 }
             }
         }
+        if let Some(gate) = &mut script.open_until
+            && gate.is_relative()
+        {
+            *gate = base.join(&*gate);
+        }
+        for result in &mut script.transcripts {
+            if let ScriptedResult::Text {
+                until: Some(gate), ..
+            } = result
+                && gate.is_relative()
+            {
+                *gate = base.join(&*gate);
+            }
+        }
         if let ScriptAudio::Wav { path, .. } = &mut script.audio
             && path.is_relative()
         {
@@ -233,9 +270,11 @@ impl Script {
             )),
             None => self.audio_only()?,
         };
-        Ok(match self.open_delay_ms {
-            0 => source,
-            ms => Box::new(SlowSource::new(source, Duration::from_millis(ms))),
+        Ok(match (self.open_delay_ms, &self.open_until) {
+            (0, None) => source,
+            (ms, gate) => {
+                Box::new(SlowSource::new(source, Duration::from_millis(ms)).gated(gate.clone()))
+            }
         })
     }
 
@@ -336,8 +375,16 @@ impl Transcriber for ScriptedTranscriber {
         let Some(result) = result else {
             return Ok(Transcript::NoSpeech);
         };
+        let mut gate = None;
         let (delay, outcome) = match result {
-            ScriptedResult::Text { text, delay_ms } => (delay_ms, Ok(Transcript::Text(text))),
+            ScriptedResult::Text {
+                text,
+                delay_ms,
+                until,
+            } => {
+                gate = until;
+                (delay_ms, Ok(Transcript::Text(text)))
+            }
             ScriptedResult::NoSpeech { delay_ms } => (delay_ms, Ok(Transcript::NoSpeech)),
             ScriptedResult::Error { detail, delay_ms } => {
                 (delay_ms, Err(TranscribeError::Inference(detail)))
@@ -350,6 +397,11 @@ impl Transcriber for ScriptedTranscriber {
                 return Err(TranscribeError::Cancelled);
             }
             std::thread::sleep(Duration::from_millis(5).min(until - std::time::Instant::now()));
+        }
+        if let Some(gate) = gate
+            && !wait_for_gate(&gate, || request.cancel.is_cancelled())
+        {
+            return Err(TranscribeError::Cancelled);
         }
         if request.cancel.is_cancelled() {
             return Err(TranscribeError::Cancelled);
@@ -545,6 +597,7 @@ mod tests {
             ScriptedResult::Text {
                 text: "one".into(),
                 delay_ms: 0,
+                until: None,
             },
             ScriptedResult::Error {
                 detail: "boom".into(),
@@ -575,10 +628,41 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_holds_the_result_until_its_file_exists() {
+        let dir = std::env::temp_dir().join(format!("earful-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Script::parse(
+            r#"{"version": 1, "open_until": "opened", "transcripts": [{"result": "text", "text": "held", "until": "release"}]}"#,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(s.open_until.as_deref(), Some(dir.join("opened").as_path()));
+        let t = std::sync::Arc::new(s.transcriber());
+        let worker = std::thread::spawn({
+            let t = std::sync::Arc::clone(&t);
+            move || t.transcribe(request())
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!worker.is_finished(), "held while the gate is shut");
+        std::fs::write(dir.join("release"), "").unwrap();
+        assert_eq!(worker.join().unwrap(), Ok(Transcript::Text("held".into())));
+        // A cancel ends a held transcription.
+        std::fs::remove_file(dir.join("release")).unwrap();
+        let r = request();
+        let token = r.cancel.clone();
+        let worker = std::thread::spawn(move || t.transcribe(r));
+        std::thread::sleep(Duration::from_millis(50));
+        token.cancel();
+        assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn cancel_ends_the_delay() {
         let t = std::sync::Arc::new(ScriptedTranscriber::new(vec![ScriptedResult::Text {
             text: "late".into(),
             delay_ms: 5000,
+            until: None,
         }]));
         let r = request();
         let token = r.cancel.clone();

@@ -113,10 +113,11 @@ test.describe("J1.4 Microphone, model and service problems", () => {
   });
 
   test("Microphone unplugged while recording", async ({ herdr, journey, earful }) => {
-    // Twelve seconds of speech from "USB Mic", then it is unplugged; transcription takes 3 s, so that moment shows.
+    // Twelve seconds of speech from "USB Mic", then it is unplugged; transcription ends only when the path releases
+    // the gate "transcribed", so that moment shows.
     await earful.start({
       audio: { source: "wav", path: earful.writeTone(12), at_end: "lost", device: "USB Mic" },
-      transcripts: [{ result: "text", text: "What it heard", delay_ms: 3000 }],
+      transcripts: [{ result: "text", text: "What it heard", until: "transcribed" }],
     });
     const terminal = await agentReady(herdr, journey);
     await press(herdr, journey, "press-key-unplug");
@@ -130,6 +131,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
       await expect(herdr).toShowInMod(mod, "Transcribing");
     });
     await journey.outcome("delivered-mic-lost", "The text is pasted; the mic shows the check mark only, no note (the outcome notes the lost mic)", async () => {
+      earful.release("transcribed");
       await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
       await expect(herdr).toShowInTerminal(terminal, "> What it heard");
       await expect(herdr).toShowNoNotes();

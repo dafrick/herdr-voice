@@ -20,13 +20,13 @@ async function startEarful(earful: Earful) {
 async function setUpNotRunning(earful: Earful) {
   const release = await earful.serveRelease({ tarball: false });
   for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
-  // Opening the microphone takes 3 s, so the Starting state stays long enough to be seen.
-  earful.script({ models: release.models, open_delay_ms: 3000, audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 400 }] });
+  // The microphone opens only when the path releases the gate "mic-open", so Starting holds for its screenshot.
+  earful.script({ models: release.models, open_until: "mic-open", audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 400 }] });
 }
 
-/** A transcription that takes 8 s, so the person can act while the mic says Transcribing. */
+/** A transcription that ends only when the path releases the gate "transcribed", so the person can act meanwhile. */
 async function startSlowEarful(earful: Earful) {
-  await earful.start({ audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 8000 }] });
+  await earful.start({ audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, until: "transcribed" }] });
 }
 
 async function transcribing(herdr: Herdr, journey: Journey, id = "press-key-finish-slow", check = "transcribing") {
@@ -124,11 +124,13 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.you("press-key-cold", "You press Ctrl+Space; Earful is not running yet", { branch: "not running" }, async () => {
       expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(false);
       await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "Starting", { timeout: 15_000, keep: true });
     });
     await journey.check("starting", "The mic says “Starting”: Earful starts and opens the microphone; wait", async () => {
-      await expect(herdr).toShowInMod(mod, "Starting", { timeout: 10_000 });
+      await expect(herdr).toShowInMod(mod, "Starting");
     });
-    await journey.check("recording-cold", "Once audio flows the mic grows into × · level meter · ■", async () => {
+    await journey.service("recording-cold", "The microphone is open and audio flows: the mic grows into × · level meter · ■", async () => {
+      earful.release("mic-open");
       await expect(herdr).toShowInMod(mod, "recording", { timeout: 15_000 });
       expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(true);
     });
@@ -163,8 +165,12 @@ test.describe("J1.1 Dictate into an agent", () => {
       await expect(herdr).toShowInMod(mod, "recording");
     });
     await transcribing(herdr, journey, "press-key-finish-first", "transcribing-first");
-    await journey.you("focus-api-transcribing", "You click into “api” while it transcribes", { branch: "meanwhile" }, () => herdr.do("pane.focus", { terminal: second }));
+    await journey.you("focus-api-transcribing", "You click into “api” while it transcribes", { branch: "meanwhile" }, async () => {
+      await herdr.do("pane.focus", { terminal: second });
+      await expect(herdr).toShowInMod(mod, "Transcribing", { keep: true });
+    });
     await journey.outcome("start-pane-inserted", "The text lands in the first agent, where you started; api's input stays empty", async () => {
+      earful.release("transcribed");
       await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
       await expect(herdr).toShowInTerminal(first, `> ${text}`);
       await expect(herdr).not.toShowInTerminal(second, text);
