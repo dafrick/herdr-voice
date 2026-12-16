@@ -47,7 +47,7 @@ dev-clean:
 fmt:
     node scripts/check/rust.ts fmt
 
-# Install the pre-commit hook (lefthook.yml) in this clone; it runs the fast checks before each commit
+# Install the git hooks (lefthook.yml) in this clone: `just check` before each push, the fast checks before each commit
 [group('dev')]
 hook-install:
     lefthook install

@@ -189,7 +189,15 @@ running.
 - Not in `just check`: `flake-build` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
   `ci.yml` change.
 
-**Pre-commit hook.** Run `just hook-install` once per clone. Before each commit, lefthook
+**Test locally, not in CI.** Run `just check` and see it pass before every push, including pushes to draft pull
+requests. CI is the gate that confirms a change, not the place to find out whether tests pass: a red CI run means
+the change was pushed untested, costs everyone a rerun and hides real flakes. When CI fails on something that
+passed locally, treat it as a bug to fix (an environment difference or a flaky test), not something to rerun
+until green. Model tests (`just model-test`) run locally before a push that touches the paths in
+`modules/earful/tests/models/PATHS`.
+
+**Git hooks.** Run `just hook-install` once per clone. Before each push, lefthook runs `just check`, the same
+command CI runs, and stops the push if it fails. Before each commit, lefthook
 ([`lefthook.yml`](lefthook.yml)) runs the fast checks through the same recipes: `fmt-check`, `secrets-check`,
 `adr-check`, `docs-check`, `module-check`, `just-check` and `spec-check`. CI runs every check. The hook checks the
 working tree, not only what is staged: an unformatted or secret-holding file you have not staged also stops the
