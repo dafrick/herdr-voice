@@ -242,9 +242,9 @@ refused while a dictation is active.
 - **Busy.** A dictation is active while `State.sessions` lists it; the session engine drives that, so the config
   and model code need no other hook. `busy` names the first session's owner and target label. `config.set`, the
   install's commit and removing the selected model check and act under the hub's state lock (`Hub::while_idle`), so
-  no session can be added between the check and the write. The remaining gap is on the session side: the session
-  engine must add its session and read the config it starts with in one `Hub::update_state`. Until it does (#13),
-  a dictation starting during a `config.set` may start with the old or the new settings, never a mix.
+  no session can be added between the check and the write; the session engine adds its session and reads the
+  config it starts with in one `Hub::update_state` (decision 19), so a dictation starts with the old settings or
+  the new, never a mix.
 - **Live.** The server, the installer and the session engine read the config from one store, so a change applies to
   the next dictation, the next handshake (`allowed_origins`) and the idle timer without a restart.
 - **CLI.** `earful config set KEY=VALUE...`: a value is TOML when it parses as one, otherwise text.
@@ -422,6 +422,63 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
 - **Real-model tests.** `tests/models/` is a Cargo test target of the `earful` crate, skipped unless
   `EARFUL_MODEL_TEST=1`. The model is downloaded once per process into a file of its own and renamed into the
   cache. The speech fixture is a CC0 LibriVox recording (`fixtures/SOURCES.md`).
+
+### 19. Session readings (tasks 5.1–5.4, 9.0)
+Where decisions 3, 8, 13 and 16 leave room, the session engine (`crates/earful/src/session/`) reads them as
+follows:
+
+- **One task per session.** `dictation.start` checks, registers the session as `starting` and returns its id at
+  once; a task then opens the microphone, records, transcribes, applies the rules and delivers, each stage on a
+  blocking thread, and ends with one state change that removes the session and sets `last_outcome`. Clients reach
+  the task through a command channel (finish, cancel), so a stage swap (chunking, a queue) does not touch the
+  server. The engine owns `active` and the hub's `sessions`; config's `busy` (task 3.1) reads the latter.
+- **Start checks, in order.** A `limit_s` outside 1–1800 is invalid params, and the config's limit is clamped to
+  that range, so a recording never keeps more than 30 minutes of audio (about 58 MB of i16, decision 4's memory
+  cap; task 3.1 validates the same range); the config is read at every start, so a change applies to the next
+  dictation; a session already active is `busy` (owner = the
+  `hello` client name, `target_label` = the terminal, `machine/terminal`, `clipboard`, or the client for
+  `return`); the sink and target (`sink_unavailable`, `target_not_found`, invalid params without a target); no
+  installed model is `error_model`. Nothing records when a check fails. Microphone errors come after the reply:
+  the session ends at once with `error_no_mic`, or `error_mic` with the device name as `detail`.
+- **States.** `starting` until the capture's first audio, then `recording`; the model's preload starts with the
+  session, so loading overlaps with speech. `finish` from any client sets `transcribing` before the capture is
+  stopped; the microphone is released before transcription runs. `delivering` while the sink runs. A finish while
+  transcribing changes nothing; a cancel while delivering is too late and changes nothing, and both calls succeed
+  (the protocol reply is `{}`); `earful cancel` waits for the session to end and says when it was too late.
+  A session id that is not active (ended, or never started) is `session_not_found`.
+- **Limit and countdown.** The engine checks the recorded time every 50 ms and finishes at the limit, as a manual
+  finish would; capture's own cap (limit + 5 s, `Full`) is a backstop that finishes too. In the last 30 seconds
+  `Session.recorded_ms` in `event.state` advances once a second (whole seconds), so a client shows the remaining
+  `limit_ms − recorded_ms` without a timer; before that it changes only with the state, and
+  `dictation.status` returns the live value.
+- **Outcomes.** Cancel (also `service.stop --now`) → `cancelled`, nothing kept; no speech → `no_speech`;
+  transcription errors → `error_model` with the error as `detail` (never transcript text); a capture failure
+  during recording → `error_mic` with the device; a lost microphone finishes the session with note `mic_lost`; a
+  named device missing → note `device_fallback`. Delivered outcomes are the sink's `Delivery` with these notes.
+- **Last result.** Every dictation that produced text (any delivered outcome, `kept` included) replaces
+  `last.json`: the `DictationResult`, written 0600 to a temporary file, synced and renamed, before `event.result`
+  goes to the owning connection and the session ends. Cancelled, no-speech and failed dictations leave the
+  previous result. `result.copy`, `result.deliver` and `result.clear` work on it; an `id` other than its own is
+  `no_result`. `result.deliver` with the dictation's own sink and no target uses its original target; it does not
+  change `last.json`. `earful last` reads the file directly when no service runs, so it never starts one.
+- **Stopping.** `service.stop --now` and SIGTERM, SIGINT or SIGHUP cancel the active session and wait up to 2 s
+  for it to end before connections close; a session task that is dropped anyway (the runtime going) cancels its
+  transcription, so inference stops at its next step instead of holding up the exit. A connection that closes
+  because the service stops first sends its pending `event.state` and the `event.result` already published for
+  it, so clients see the `cancelled` outcome, and `service.stop` waiting for a `return` dictation still hands the
+  text over.
+- **Model.** A start needs a usable model: the selected Whisper model and, when the catalogue has one, the voice
+  activity model installed (`Models::selected_path`, `Models::vad_path`; the same rule as `needs: model`),
+  else `error_model`. The session is added and its config read in one `Hub::update_state`, the lock `config.set`
+  checks and writes under (decision 8, "Busy"), so a dictation never starts with a mix of old and new settings.
+  Test mode's scripted transcriber needs no model, so any selected model counts; `needs` still reflects the
+  models folder.
+- **Sinks.** The engine uses `sink::Sinks` (decision 7): the start check and every delivery run on a blocking
+  thread; `hello` reports `Sinks::available()`; `result.copy` uses the same clipboard.
+- **Test mode.** `earful serve --test-script <file>` exists only with the `test-mode` feature; without it clap
+  rejects the flag (exit 2). The script also gives a microphone that is missing or fails to open, and a clipboard
+  that writes a file or is unavailable (Earful's CONTRIBUTING.md, "Test scripts"). `just release-features-check`
+  runs `cargo tree` on the release feature sets and fails when `test-mode` or `hound` is in one.
 
 ## Risks / Trade-offs
 

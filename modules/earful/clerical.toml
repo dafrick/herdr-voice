@@ -45,3 +45,6 @@ needs_args = true
 [[command]]
 args = ["models", "install"]
 needs_args = true
+
+[[command]]
+args = ["last"]

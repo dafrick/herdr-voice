@@ -26,7 +26,9 @@ pub use capture::{Capture, CaptureEvent, CaptureOptions, Recording, start};
 pub use cpal_source::CpalSource;
 pub use level::{LEVELS, LevelMeter};
 #[cfg(any(test, feature = "test-mode"))]
-pub use test_source::{AtEnd, FileSource, Pace, SilenceSource, read_wav};
+pub use test_source::{
+    AtEnd, FileSource, NoDeviceSource, Pace, SilenceSource, UnavailableSource, read_wav,
+};
 
 /// The sample rate of everything after capture: what Whisper takes.
 pub const SAMPLE_RATE: u32 = 16_000;

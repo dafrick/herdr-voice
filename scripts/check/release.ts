@@ -1,0 +1,60 @@
+// `just release-features-check`: release builds of Earful leave out test mode (ADR 0018, add-voice-dictation task
+// 9.0). Test mode replaces the microphone and Whisper with a script, so a release build that had it would accept a
+// test script. `cargo tree` resolves the `earful` package with each feature set a release builds (the defaults, and
+// the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature or
+// `hound` (its WAV reader) is in it.
+import { dirname, join } from "node:path";
+import { repoRoot } from "../lib/repo.ts";
+import { reportTool, run } from "../lib/tools.ts";
+import type { ToolProblem } from "../lib/tools.ts";
+
+/** The feature sets release builds use, on top of the defaults. */
+export const releaseFeatureSets: string[][] = [[], ["vulkan"]];
+
+/** What must not be in a release build: the feature itself, and the crate only it pulls in. */
+const testOnly = [/ feature "test-mode"/, /^hound v/];
+
+/** The lines of `cargo tree --prefix none` output that show test mode. */
+export function testOnlyLines(tree: string): string[] {
+  return tree.split("\n").filter((line) => testOnly.some((re) => re.test(line)));
+}
+
+export interface ReleaseOptions {
+  /** The Cargo workspace, relative to the repo root. */
+  manifest?: string;
+  /** The package a release builds. */
+  pkg?: string;
+  /** The feature sets to check. */
+  featureSets?: string[][];
+}
+
+/** Problems for every release feature set whose resolved tree has test mode in it. */
+export function checkRelease(root: string, opts: ReleaseOptions = {}): ToolProblem[] {
+  const manifest = opts.manifest ?? "modules/earful/Cargo.toml";
+  const pkg = opts.pkg ?? "earful";
+  const cwd = join(root, dirname(manifest));
+  return (opts.featureSets ?? releaseFeatureSets).flatMap((features): ToolProblem[] => {
+    const base = ["tree", "--locked", "--manifest-path", join(root, manifest), "-p", pkg];
+    const edges = ["-e", "normal,build,features", "--target", "all", "--prefix", "none"];
+    const flags = features.length ? ["--features", features.join(",")] : [];
+    const name = features.length ? `default + ${features.join(", ")}` : "default";
+    // The package's own features show only in the inverted tree; its dependencies in the normal one.
+    const trees = [run("cargo", [...base, ...edges, ...flags], { cwd }), run("cargo", [...base, ...edges, ...flags, "-i", pkg], { cwd })];
+    const failed = trees.find((r) => r.status !== 0);
+    if (failed) {
+      return [{ file: manifest, rule: "release.tree", message: `cargo tree failed for the ${name} features`, output: failed.output }];
+    }
+    const lines = [...new Set(trees.flatMap((r) => testOnlyLines(r.output)))];
+    return lines.length === 0
+      ? []
+      : [
+          {
+            file: manifest,
+            rule: "release.test-mode",
+            message: `a release build (${name} features) includes test mode: ${lines.join("; ")}; keep test-mode out of default and release features`,
+          },
+        ];
+  });
+}
+
+if (import.meta.main) reportTool("release-features-check", checkRelease(repoRoot));

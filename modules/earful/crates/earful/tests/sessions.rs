@@ -1,0 +1,772 @@
+//! Dictation sessions end to end (tasks 5.1–5.4, 9.0): a test-mode `earful serve --test-script` over the real
+//! WebSocket, with scripted audio, transcription and clipboard. No microphone or model is used.
+
+#[expect(dead_code, reason = "these tests use only part of the shared helpers")]
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use common::*;
+use earful::runtime::ConnectionInfo;
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A test-mode service running `script`, with `config.toml` when given.
+fn serve_script(name: &str, script: Value, config: Option<&str>) -> (TestEnv, ConnectionInfo) {
+    let mut env = TestEnv::new(&format!("ses-{name}"));
+    if let Some(config) = config {
+        env.write_config(config);
+    }
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script.to_string()).unwrap();
+    let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    (env, info)
+}
+
+fn clipboard_file(env: &TestEnv) -> PathBuf {
+    env.root.join("ses-clipboard.txt")
+}
+
+fn text_script(text: &str, delay_ms: u64) -> Value {
+    json!({"version": 1, "transcripts": [{"result": "text", "text": text, "delay_ms": delay_ms}],
+           "clipboard": {"to": "file", "path": "ses-clipboard.txt"}})
+}
+
+async fn subscribe(ws: &mut Ws, topics: Value) {
+    let reply = call(ws, 100, "events.subscribe", json!({ "topics": topics })).await;
+    assert!(reply.get("result").is_some(), "{reply}");
+}
+
+/// The result of a call, failing the test on an error.
+async fn ok(ws: &mut Ws, method: &str, params: Value) -> Value {
+    let reply = call(ws, 7, method, params).await;
+    reply
+        .get("result")
+        .cloned()
+        .unwrap_or_else(|| panic!("{method} failed: {reply}"))
+}
+
+/// The error data code of a failed call.
+async fn error_code(ws: &mut Ws, method: &str, params: Value) -> Value {
+    let reply = call(ws, 8, method, params).await;
+    reply["error"]["data"]["code"].clone()
+}
+
+async fn start(ws: &mut Ws, params: Value) -> String {
+    ok(ws, "dictation.start", params).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Notifications until one of `method` satisfies `pred`; `None` after `limit`.
+async fn until_event(
+    ws: &mut Ws,
+    method: &str,
+    limit: Duration,
+    mut pred: impl FnMut(&Value) -> bool,
+) -> Option<Value> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let msg = recv(ws, left).await?;
+        if msg["method"] == method && pred(&msg["params"]) {
+            return Some(msg["params"].clone());
+        }
+    }
+}
+
+fn session_state(state: &Value) -> Option<&str> {
+    state["sessions"][0]["state"].as_str()
+}
+
+async fn until_state(ws: &mut Ws, limit: Duration, want: &str) -> Value {
+    until_event(ws, "event.state", limit, |s| session_state(s) == Some(want))
+        .await
+        .unwrap_or_else(|| panic!("no state event with a {want} session"))
+}
+
+/// Waits for the session to end and returns the last outcome.
+async fn ended(ws: &mut Ws, limit: Duration) -> Value {
+    let state = until_event(ws, "event.state", limit, |s| {
+        s["sessions"] == json!([]) && !s["last_outcome"].is_null()
+    })
+    .await
+    .expect("the session did not end");
+    state["last_outcome"].clone()
+}
+
+/// Polls `dictation.status` until no session is listed; returns the last outcome.
+async fn idle(ws: &mut Ws, limit: Duration) -> Value {
+    let deadline = Instant::now() + limit;
+    loop {
+        let state = ok(ws, "dictation.status", json!({})).await;
+        if state["sessions"] == json!([]) {
+            return state["last_outcome"].clone();
+        }
+        assert!(Instant::now() < deadline, "still active: {state}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn dictation_runs_through_its_states() {
+    let (env, info) = serve_script("states", text_script("hello world", 300), None);
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "t3-code").await;
+        subscribe(&mut ws, json!(["state", "level", "result"])).await;
+        let started = Instant::now();
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        assert!(id.starts_with("d-"), "{id}");
+        let first = until_event(&mut ws, "event.state", SECOND, |_| true)
+            .await
+            .unwrap();
+        let session = &first["sessions"][0];
+        assert_eq!(session["id"], id.as_str());
+        assert_eq!(session["owner"], "t3-code");
+        assert_eq!(session["target_label"], "t3-code");
+        assert_eq!(session["limit_ms"], 300_000);
+        assert!(matches!(
+            session_state(&first),
+            Some("starting" | "recording")
+        ));
+        until_state(&mut ws, SECOND, "recording").await;
+        assert!(
+            started.elapsed() < Duration::from_millis(750),
+            "recording within 500 ms (plus one event interval)"
+        );
+        // Levels while recording: at least 8 a second, eight values each.
+        let from = Instant::now();
+        let mut levels = 0;
+        while from.elapsed() < SECOND {
+            if let Some(level) =
+                until_event(&mut ws, "event.level", SECOND, |l| l["id"] == id.as_str()).await
+            {
+                assert_eq!(level["levels"].as_array().unwrap().len(), 8);
+                levels += 1;
+            }
+        }
+        assert!(levels >= 8, "{levels} level events in a second");
+
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let transcribing = until_state(&mut ws, SECOND, "transcribing").await;
+        assert!(transcribing["sessions"][0]["recorded_ms"].as_u64().unwrap() >= 900);
+        let stopped = Instant::now();
+        let mut result = None;
+        let mut late_levels = 0;
+        let outcome = loop {
+            let msg = recv(&mut ws, Duration::from_secs(3)).await.expect("events");
+            match msg["method"].as_str() {
+                Some("event.level") if stopped.elapsed() > Duration::from_millis(250) => {
+                    late_levels += 1;
+                }
+                Some("event.result") => result = Some(msg["params"].clone()),
+                Some("event.state") if msg["params"]["sessions"] == json!([]) => {
+                    break msg["params"]["last_outcome"].clone();
+                }
+                _ => {}
+            }
+        };
+        assert_eq!(late_levels, 0, "level events stop within 250 ms");
+        assert_eq!(outcome["code"], "returned");
+        assert_eq!(outcome["id"], id.as_str());
+        assert!(outcome["at"].as_str().unwrap().ends_with('Z'));
+        let result = match result {
+            Some(r) => r,
+            None => until_event(&mut ws, "event.result", SECOND, |_| true)
+                .await
+                .expect("a result event for the owner"),
+        };
+        assert_eq!(result["text"], "hello world");
+        assert_eq!(result["raw"], "hello world");
+        assert_eq!(result["sink"], "return");
+        assert_eq!(result["outcome"]["code"], "returned");
+        let last = ok(&mut ws, "result.last", json!({})).await;
+        assert_eq!(last, result);
+    });
+    let last = env.runtime_dir().join("last.json");
+    assert_eq!(
+        fs::metadata(&last).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        env.runtime_files(),
+        vec!["connection.json", "earful.lock", "last.json"],
+        "no state files"
+    );
+}
+
+#[test]
+fn busy_names_the_owner_and_any_client_can_finish() {
+    let (env, info) = serve_script("busy", text_script("hello world", 800), None);
+    rt().block_on(async {
+        let mut owner = connect_hello_as(&info, "t3-code").await;
+        let mut other = connect_hello_as(&info, "herdr-voice").await;
+        subscribe(&mut owner, json!(["result"])).await;
+        subscribe(&mut other, json!(["state", "result"])).await;
+        let id = start(&mut owner, json!({"sink": "clipboard"})).await;
+        let busy = call(&mut other, 2, "dictation.start", json!({"sink": "return"})).await;
+        assert_eq!(busy["error"]["code"], 1003);
+        let data = &busy["error"]["data"];
+        assert_eq!(data["code"], "busy");
+        assert_eq!(data["owner"], "t3-code");
+        assert_eq!(data["target_label"], "clipboard");
+
+        // Another client finishes it; a start while it transcribes is still busy.
+        ok(&mut other, "dictation.finish", json!({ "id": id })).await;
+        until_state(&mut other, SECOND, "transcribing").await;
+        assert_eq!(
+            error_code(&mut other, "dictation.start", json!({"sink": "return"})).await,
+            "busy"
+        );
+        let outcome = ended(&mut other, Duration::from_secs(3)).await;
+        assert_eq!(outcome["code"], "copied");
+
+        // The result goes to the owner's connection alone.
+        let result = until_event(&mut owner, "event.result", SECOND, |_| true)
+            .await
+            .expect("the owner gets the result");
+        assert_eq!(result["text"], "hello world");
+        assert!(
+            until_event(
+                &mut other,
+                "event.result",
+                Duration::from_millis(300),
+                |_| true
+            )
+            .await
+            .is_none(),
+            "another client gets no result event"
+        );
+        // Asking is the other way to get the text.
+        assert_eq!(
+            ok(&mut other, "result.last", json!({})).await["text"],
+            "hello world"
+        );
+    });
+    assert_eq!(
+        fs::read_to_string(clipboard_file(&env)).unwrap(),
+        "hello world"
+    );
+}
+
+#[test]
+fn cancel_discards_while_recording_and_while_transcribing() {
+    let (_env, info) = serve_script("cancel", text_script("never", 3000), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state", "result"])).await;
+        let id = start(&mut ws, json!({"sink": "clipboard"})).await;
+        until_state(&mut ws, SECOND, "recording").await;
+        ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
+        assert_eq!(ended(&mut ws, SECOND).await["code"], "cancelled");
+
+        // The microphone was released: the next dictation records again.
+        let id = start(&mut ws, json!({"sink": "clipboard"})).await;
+        until_state(&mut ws, SECOND, "recording").await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        until_state(&mut ws, SECOND, "transcribing").await;
+        let cancelled = Instant::now();
+        ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
+        let outcome = ended(&mut ws, SECOND).await;
+        assert_eq!(outcome["code"], "cancelled");
+        assert!(cancelled.elapsed() < Duration::from_millis(500));
+        assert!(
+            until_event(&mut ws, "event.result", Duration::from_millis(300), |_| {
+                true
+            })
+            .await
+            .is_none()
+        );
+        assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
+        // A finished session is gone.
+        assert_eq!(
+            error_code(&mut ws, "dictation.cancel", json!({ "id": id })).await,
+            "session_not_found"
+        );
+    });
+}
+
+#[test]
+fn silence_and_model_errors_keep_nothing() {
+    let script = json!({"version": 1, "transcripts": [
+        {"result": "no_speech"},
+        {"result": "error", "detail": "model crashed", "delay_ms": 50}
+    ]});
+    let (env, info) = serve_script("nospeech", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        assert_eq!(outcome["code"], "no_speech");
+        assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
+
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        assert_eq!(outcome["code"], "error_model");
+        assert!(
+            outcome["detail"]
+                .as_str()
+                .unwrap()
+                .contains("model crashed")
+        );
+        assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
+        assert_eq!(
+            error_code(&mut ws, "result.copy", json!({})).await,
+            "no_result"
+        );
+    });
+    assert!(!env.runtime_dir().join("last.json").exists());
+}
+
+#[test]
+fn missing_microphone_ends_with_error_no_mic() {
+    let script = json!({"version": 1, "audio": {"source": "none"}});
+    let (_env, info) = serve_script("nomic", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        for _ in 0..2 {
+            start(&mut ws, json!({"sink": "return"})).await;
+            let outcome = idle(&mut ws, SECOND).await;
+            assert_eq!(outcome["code"], "error_no_mic");
+        }
+        assert_eq!(ok(&mut ws, "devices.list", json!({})).await, json!([]));
+    });
+}
+
+#[test]
+fn microphone_that_fails_to_open_ends_with_error_mic() {
+    let script = json!({"version": 1, "audio": {"source": "unavailable", "device": "USB Mic"}});
+    let (_env, info) = serve_script("badmic", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        start(&mut ws, json!({"sink": "return"})).await;
+        let outcome = idle(&mut ws, SECOND).await;
+        assert_eq!(outcome["code"], "error_mic");
+        assert_eq!(outcome["detail"], "USB Mic");
+        assert_eq!(
+            ok(&mut ws, "devices.list", json!({})).await,
+            json!([{"name": "USB Mic", "default": true}])
+        );
+    });
+}
+
+/// Half a second of a 440 Hz tone at 16 kHz.
+fn write_tone(path: &std::path::Path) {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for i in 0..8000 {
+        let x = (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin();
+        w.write_sample((x * 8000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+#[test]
+fn lost_microphone_delivers_what_was_captured() {
+    let mut env = TestEnv::new("ses-lost");
+    write_tone(&env.root.join("ses-tone.wav"));
+    let script = json!({"version": 1,
+        "audio": {"source": "wav", "path": "ses-tone.wav", "at_end": "lost"},
+        "transcripts": [{"result": "text", "text": "short"}]});
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script.to_string()).unwrap();
+    let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state"])).await;
+        start(&mut ws, json!({"sink": "return"})).await;
+        let outcome = ended(&mut ws, Duration::from_secs(3)).await;
+        assert_eq!(outcome["code"], "returned");
+        assert_eq!(outcome["notes"], json!([{"code": "mic_lost"}]));
+        let last = ok(&mut ws, "result.last", json!({})).await;
+        assert_eq!(last["text"], "short");
+    });
+}
+
+#[test]
+fn limit_stops_recording_and_counts_down() {
+    let (_env, info) = serve_script("limit", text_script("long talk", 0), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state"])).await;
+        let started = Instant::now();
+        start(&mut ws, json!({"sink": "return", "limit_s": 2})).await;
+        // In the last 30 seconds the state carries the recorded time once a second.
+        let warning = until_event(&mut ws, "event.state", Duration::from_secs(2), |s| {
+            session_state(s) == Some("recording") && s["sessions"][0]["recorded_ms"] == 1000
+        })
+        .await
+        .expect("a countdown state");
+        assert_eq!(warning["sessions"][0]["limit_ms"], 2000);
+        // No finish: the limit stops it, and it is transcribed and delivered as usual.
+        until_state(&mut ws, Duration::from_secs(2), "transcribing").await;
+        assert!(started.elapsed() >= Duration::from_millis(1900));
+        assert_eq!(ended(&mut ws, SECOND).await["code"], "returned");
+        assert_eq!(
+            ok(&mut ws, "result.last", json!({})).await["text"],
+            "long talk"
+        );
+    });
+}
+
+#[test]
+fn no_clipboard_keeps_the_text() {
+    let script = json!({"version": 1, "transcripts": [{"result": "text", "text": "kept text"}],
+        "clipboard": {"to": "unavailable"}});
+    let (_env, info) = serve_script("noclip", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "clipboard"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        assert_eq!(outcome["code"], "kept");
+        assert_eq!(outcome["reason"], "clipboard_unavailable");
+        assert_eq!(
+            ok(&mut ws, "result.last", json!({})).await["text"],
+            "kept text"
+        );
+        assert_eq!(
+            error_code(&mut ws, "result.copy", json!({})).await,
+            "clipboard_unavailable"
+        );
+    });
+}
+
+#[test]
+fn kept_result_can_be_copied_delivered_and_cleared() {
+    let config = "[[rules]]\nfrom = \"world\"\nto = \"World\"\n";
+    let (env, info) = serve_script("result", text_script("hello world", 0), Some(config));
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        assert_eq!(
+            idle(&mut ws, Duration::from_secs(2)).await["code"],
+            "returned"
+        );
+        let last = ok(&mut ws, "result.last", json!({})).await;
+        assert_eq!(last["text"], "hello World");
+        assert_eq!(last["raw"], "hello world");
+
+        ok(&mut ws, "result.copy", json!({"variant": "raw"})).await;
+        assert_eq!(
+            fs::read_to_string(clipboard_file(&env)).unwrap(),
+            "hello world"
+        );
+        ok(&mut ws, "result.copy", json!({ "id": id })).await;
+        assert_eq!(
+            fs::read_to_string(clipboard_file(&env)).unwrap(),
+            "hello World"
+        );
+        fs::remove_file(clipboard_file(&env)).unwrap();
+        let delivery = ok(&mut ws, "result.deliver", json!({"sink": "clipboard"})).await;
+        assert_eq!(delivery, json!({"code": "copied", "notes": []}));
+        assert_eq!(
+            fs::read_to_string(clipboard_file(&env)).unwrap(),
+            "hello World"
+        );
+        let again = ok(
+            &mut ws,
+            "result.deliver",
+            json!({ "id": id, "sink": "return" }),
+        )
+        .await;
+        assert_eq!(again["code"], "returned");
+        let no_target = call(
+            &mut ws,
+            9,
+            "result.deliver",
+            json!({"sink": "herdr-terminal"}),
+        )
+        .await;
+        assert_eq!(no_target["error"]["code"], -32602, "{no_target}");
+        assert_eq!(
+            error_code(&mut ws, "result.copy", json!({"id": "d-other"})).await,
+            "no_result"
+        );
+
+        ok(&mut ws, "result.clear", json!({})).await;
+        assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
+        assert_eq!(
+            error_code(&mut ws, "result.copy", json!({})).await,
+            "no_result"
+        );
+        assert_eq!(
+            error_code(&mut ws, "result.deliver", json!({"sink": "clipboard"})).await,
+            "no_result"
+        );
+        ok(&mut ws, "result.clear", json!({})).await;
+    });
+    assert!(!env.runtime_dir().join("last.json").exists());
+}
+
+#[test]
+fn bad_starts_and_unknown_sessions_are_refused() {
+    let (_env, info) = serve_script("refused", text_script("x", 0), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let state = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(state["sessions"], json!([]));
+        assert_eq!(state["last_outcome"], Value::Null);
+        assert_eq!(
+            error_code(&mut ws, "dictation.finish", json!({"id": "d-nope"})).await,
+            "session_not_found"
+        );
+        let zero = call(
+            &mut ws,
+            3,
+            "dictation.start",
+            json!({"sink": "return", "limit_s": 0}),
+        )
+        .await;
+        assert_eq!(zero["error"]["code"], -32602);
+        let no_target = call(
+            &mut ws,
+            9,
+            "dictation.start",
+            json!({"sink": "herdr-terminal"}),
+        )
+        .await;
+        assert_eq!(no_target["error"]["code"], -32602, "{no_target}");
+        assert_eq!(
+            error_code(
+                &mut ws,
+                "dictation.start",
+                json!({"sink": "carrier-pigeon"})
+            )
+            .await,
+            "sink_unavailable"
+        );
+        // Nothing started.
+        assert_eq!(
+            ok(&mut ws, "dictation.status", json!({})).await["sessions"],
+            json!([])
+        );
+    });
+}
+
+#[test]
+fn stop_waits_for_the_dictation_and_now_cancels_it() {
+    let (mut env, info) = serve_script("stop", text_script("before exit", 100), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state", "result"])).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "service.stop", json!({})).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(pid_alive(info.pid), "a stop waits for the dictation");
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let result = until_event(&mut ws, "event.result", Duration::from_secs(2), |_| true)
+            .await
+            .expect("delivered before the service exits");
+        assert_eq!(result["text"], "before exit");
+        assert!(closes(&mut ws, Duration::from_secs(2)).await);
+    });
+    assert_eq!(env.wait_exit(Duration::from_secs(2)), Some(0));
+
+    let file = env.root.join("ses-script.json");
+    let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "service.stop", json!({"now": true})).await;
+        assert!(closes(&mut ws, Duration::from_secs(2)).await);
+    });
+    assert_eq!(env.wait_exit(Duration::from_secs(2)), Some(0));
+    assert!(env.runtime_files().iter().all(|f| f == "last.json"));
+}
+
+#[test]
+fn crash_while_recording_closes_connections_and_leaves_no_session() {
+    let (mut env, info) = serve_script("crash", text_script("lost", 0), None);
+    let file = env.root.join("ses-script.json");
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        subscribe(&mut ws, json!(["state"])).await;
+        start(&mut ws, json!({"sink": "return"})).await;
+        until_state(&mut ws, SECOND, "recording").await;
+        std::process::Command::new("kill")
+            .args(["-KILL", &info.pid.to_string()])
+            .status()
+            .unwrap();
+        assert!(
+            closes(&mut ws, Duration::from_secs(2)).await,
+            "the client sees the connection close"
+        );
+    });
+    let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let state = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(state["sessions"], json!([]));
+        assert_eq!(state["last_outcome"], Value::Null);
+    });
+}
+
+#[test]
+fn cli_starts_finishes_cancels_and_shows_the_last_result() {
+    let (mut env, info) = serve_script("cli", text_script("from the cli", 0), None);
+    let (code, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 0, "{started}");
+    let id = started["id"].as_str().unwrap().to_string();
+    let (_, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(status["state"]["sessions"][0]["owner"], "cli");
+    let (code, busy) = env.run_json(&["start", "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(busy["error"]["code"], "busy");
+    let (code, finished) = env.run_json(&["finish", "--json"]);
+    assert_eq!((code, finished), (0, json!({})));
+    let last = wait_for(Duration::from_secs(2), || {
+        let (_, last) = env.run_json(&["last", "--json"]);
+        (!last.is_null()).then_some(last)
+    })
+    .expect("a last result");
+    assert_eq!(last["id"], id.as_str());
+    assert_eq!(last["text"], "from the cli");
+    let (code, none) = env.run_json(&["cancel", "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(none["error"]["code"], "session_not_found");
+    let text = env.run(&["last"]);
+    assert!(String::from_utf8_lossy(&text.stdout).contains("from the cli"));
+
+    // A start and a cancel by id.
+    let (_, started) = env.run_json(&["start", "--sink", "clipboard", "--json"]);
+    let id = started["id"].as_str().unwrap();
+    let (code, _) = env.run_json(&["cancel", id, "--json"]);
+    assert_eq!(code, 0);
+
+    // With the service gone, `earful last` reads the kept result and starts nothing.
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let _ = env.wait_exit(Duration::from_secs(2));
+    let (code, last) = env.run_json(&["last", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(last["text"], "from the cli");
+    assert!(env.connection().is_none(), "earful last started no service");
+    let (code, none) = env.run_json(&["finish", "--json"]);
+    assert_eq!(code, 1);
+    assert_eq!(none["error"]["code"], "session_not_found");
+    assert!(env.connection().is_none());
+    let _ = info;
+}
+
+#[test]
+fn unreadable_script_stops_serve() {
+    let env = TestEnv::new("ses-badscript");
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, r#"{"version": 9}"#).unwrap();
+    let output = env.run(&["serve", "--test-script", file.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("version 9"));
+    assert!(env.connection().is_none());
+}
+
+/// Starts a dictation whose transcription takes 10 s and waits until it is transcribing.
+async fn long_transcription(info: &ConnectionInfo) -> Ws {
+    let mut ws = connect_hello(info).await;
+    subscribe(&mut ws, json!(["state"])).await;
+    let id = start(&mut ws, json!({"sink": "return"})).await;
+    ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+    until_state(&mut ws, SECOND, "transcribing").await;
+    ws
+}
+
+#[test]
+fn signal_during_transcription_cancels_and_exits_at_once() {
+    for signal in ["-TERM", "-INT"] {
+        let (mut env, info) = serve_script("signal", text_script("slow", 10_000), None);
+        rt().block_on(async {
+            let _ws = long_transcription(&info).await;
+            let sent = std::time::Instant::now();
+            std::process::Command::new("kill")
+                .args([signal, &info.pid.to_string()])
+                .status()
+                .unwrap();
+            assert_eq!(env.wait_exit(Duration::from_secs(5)), Some(0), "{signal}");
+            assert!(
+                sent.elapsed() < SECOND,
+                "{signal}: exited after {:?}",
+                sent.elapsed()
+            );
+        });
+        assert!(env.connection().is_none());
+    }
+}
+
+#[test]
+fn stop_now_during_transcription_cancels_and_exits_at_once() {
+    let (mut env, info) = serve_script("stopnow", text_script("slow", 10_000), None);
+    rt().block_on(async {
+        let mut ws = long_transcription(&info).await;
+        let sent = std::time::Instant::now();
+        ok(&mut ws, "service.stop", json!({"now": true})).await;
+        // The cancel lands before the connections close.
+        let outcome = ended(&mut ws, SECOND).await;
+        assert_eq!(outcome["code"], "cancelled");
+        assert_eq!(env.wait_exit(Duration::from_secs(5)), Some(0));
+        assert!(sent.elapsed() < SECOND, "exited after {:?}", sent.elapsed());
+    });
+}
+
+#[test]
+fn limit_is_capped() {
+    let (_env, info) = serve_script("cap", text_script("x", 0), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let over = call(
+            &mut ws,
+            3,
+            "dictation.start",
+            json!({"sink": "return", "limit_s": 1801}),
+        )
+        .await;
+        assert_eq!(over["error"]["code"], -32602, "{over}");
+        // Without limit_s, the config's: a valid config holds at most 1800, and the engine clamps anyway.
+        start(&mut ws, json!({"sink": "return"})).await;
+        let state = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(state["sessions"][0]["limit_ms"], 300_000);
+    });
+}
+
+#[test]
+fn cli_cancel_says_when_it_was_too_late() {
+    let script = json!({"version": 1, "transcripts": [{"result": "text", "text": "x"}],
+        "clipboard": {"to": "file", "path": "ses-clipboard.txt"}});
+    let (env, _info) = serve_script("latecancel", script, None);
+    let (_, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    let id = started["id"].as_str().unwrap().to_string();
+    let (code, _) = env.run_json(&["finish", &id, "--json"]);
+    assert_eq!(code, 0);
+    std::thread::sleep(Duration::from_millis(300));
+    // The dictation already ended: nothing to cancel.
+    let out = env.run(&["cancel", &id]);
+    assert_eq!(out.status.code(), Some(1));
+    let (_, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    let id = started["id"].as_str().unwrap().to_string();
+    let out = env.run(&["cancel", &id]);
+    assert_eq!(out.status.code(), Some(0));
+    // It returns once the session has ended, so it can say how.
+    let (_, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(status["state"]["sessions"], json!([]));
+    assert_eq!(status["state"]["last_outcome"]["code"], "cancelled");
+}

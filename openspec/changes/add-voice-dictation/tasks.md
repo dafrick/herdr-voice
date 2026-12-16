@@ -29,10 +29,10 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 5. Sessions
 
-- [ ] 5.1 Session state machine with start/finish/cancel, `busy` naming the owner, finish/cancel from any client; test transitions
-- [ ] 5.2 Recording limit with 30 s warning state; test with a short limit
-- [ ] 5.3 Last result in `last.json` (0600), `result.last`, `result.copy`, `result.deliver`, clear; test permissions and `no_result`
-- [ ] 5.4 Failure handling: microphone errors → `error_mic`, inference errors → `error_model`; test that the mic is released
+- [x] 5.1 Session state machine with start/finish/cancel, `busy` naming the owner, finish/cancel from any client; test transitions
+- [x] 5.2 Recording limit with 30 s warning state; test with a short limit
+- [x] 5.3 Last result in `last.json` (0600), `result.last`, `result.copy`, `result.deliver`, clear; test permissions and `no_result`
+- [x] 5.4 Failure handling: microphone errors → `error_mic`, inference errors → `error_model`; test that the mic is released
 
 ## 6. Sinks
 
@@ -61,7 +61,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 9. Test mode and real-model tests
 
-- [ ] 9.0 Earful `test-mode` build feature (ADR 0018): audio from a WAV file or silence, scripted transcription (text, no speech, error) with delays, script format in Earful's `CONTRIBUTING.md`; off in release builds (a `cargo tree -e features` check in the release workflow that fails when `test-mode` or `hound` is in a release build); the engine half (test sources, `ScriptedTranscriber`, script format) is done, the service half (`earful serve` taking a script, refusing it without the feature) is not; test that scripted and real input reach the same outcomes for no speech, error and success
+- [ ] 9.0 Earful `test-mode` build feature (ADR 0018): audio from a WAV file or silence, scripted transcription (text, no speech, error) with delays, script format in Earful's `CONTRIBUTING.md`; off in release builds (a `cargo tree -e features` check in the release workflow that fails when `test-mode` or `hound` is in a release build); the engine half (test sources, `ScriptedTranscriber`, script format) and the service half (`earful serve --test-script`, absent without the feature, `just release-features-check` in place of the release-workflow check until that workflow exists) are done; left: test that scripted and real input reach the same outcomes for no speech, error and success (with the real-model suite, 9.0a)
 - [ ] 9.0a Real-model tests in `modules/earful/tests/models/` per design 16: English and German fixtures with word error rate limits for `tiny` and `base`, vocabulary hints, silence, a recording longer than one chunk, missing/corrupt/wrong-checksum model, a cut and resumed download, microphone lost mid-recording (fake device), cancel during transcription, service killed during transcription; fill `PATHS`
 
 ## 10. Journeys (ADR 0018)

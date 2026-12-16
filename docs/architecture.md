@@ -107,7 +107,8 @@ Methods (protocol 1.0.0; later changes add minor versions):
 `State`: `{sessions: [Session], last_outcome: {code, notes, at, id} | null, needs: ["model"]?}` with
 `Session = {id, state: "starting"|"recording"|"paused"|"transcribing"|"cleaning"|"delivering", owner (the client
 name from `hello`, or `cli`), started_at, recorded_ms, limit_ms, target_label, device, send}`. No text. Idle is an
-empty list. A client that loses its connection during a session treats that session as lost (ADR 0007).
+empty list. In the last 30 seconds before the limit, `recorded_ms` advances once a second, so clients count down
+without a timer (`add-voice-dictation` design 19). A client that loses its connection during a session treats that session as lost (ADR 0007).
 
 Outcome codes: `inserted`, `sent` (change 6), `returned`, `copied`, `fallback_copied`, `kept`, `kept_paused_timeout`
 (change 2), `no_speech`, `cancelled`, `error_no_mic`, `error_mic`, `error_model`, `error_internal`. Notes (added
@@ -121,7 +122,7 @@ always carry one: `target_gone`, `insert_failed`, `too_large` or `clipboard_unav
 --terminal t7`, `earful finish`, `earful cancel`, `earful status --json`, `earful last --json`, `earful models
 install base`, `earful config set …`, `earful version --json` → `{version, protocol}`, `earful service connect --json` → `{url, token}`,
 `earful service stop [--now]`. The CLI is a WebSocket client: if no service is running, commands that need one start `earful serve` detached and wait up to 2 s; commands
-that only read report that it is not running. Every command returns within
+that only read report that it is not running (`earful last` reads `last.json` itself). Every command returns within
 about 1 s; long work (model download) reports progress through events.
 
 ### 4.3 Events (no state files)

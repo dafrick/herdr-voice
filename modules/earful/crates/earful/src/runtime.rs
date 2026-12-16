@@ -1,5 +1,5 @@
 //! The runtime folder (`$XDG_RUNTIME_DIR/earful`, 0700): the single-instance lock and `connection.json`
-//! (ADR 0007, ADR 0009). Nothing here holds session state or text.
+//! (ADR 0007, ADR 0009), and the private file writer `last.json` also uses. Nothing here holds session state.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write};
@@ -164,7 +164,17 @@ impl InstanceLock {
 /// Writes `connection.json` (0600) atomically: a temporary file in the same folder, then a rename over any file
 /// a crashed service left.
 pub fn write_connection(dir: &Path, info: &ConnectionInfo) -> io::Result<()> {
-    let tmp = dir.join(format!(".{CONNECTION_FILE}.{}", std::process::id()));
+    write_private(
+        dir,
+        CONNECTION_FILE,
+        &serde_json::to_vec(info).map_err(io::Error::other)?,
+    )
+}
+
+/// Writes `dir/name` (0600) atomically: a new temporary file in the same folder, synced, then renamed over the
+/// old one, so a reader sees the old file or the new one, never a part.
+pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let result = (|| {
         let mut file = OpenOptions::new()
@@ -172,9 +182,9 @@ pub fn write_connection(dir: &Path, info: &ConnectionInfo) -> io::Result<()> {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        file.write_all(&serde_json::to_vec(info).map_err(io::Error::other)?)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&tmp, dir.join(CONNECTION_FILE))
+        fs::rename(&tmp, dir.join(name))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);

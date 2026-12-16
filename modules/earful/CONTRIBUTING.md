@@ -10,9 +10,10 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The session engine: `src/session/` (state machine, `last.json`, test mode's parts). The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
 | `crates/earful/tests/config_models.rs` | Config and models: the server in process with models from `tests/fixture_http/`, a local HTTP server (no test needs the internet), and the `config` and `models` commands. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
+| `crates/earful/tests/sessions.rs` | Dictation sessions end to end over the WebSocket, against `earful serve --test-script` (needs `--features test-mode`; `just earful-test` runs it). |
 | `crates/earful/src/sink/` | Delivery sinks (ADR 0011, ADR 0012): the `Sink` trait, `return`, `clipboard.rs` (arboard, then the command-line tools), `text.rs` (sanitising, size limit, joined lines), and `herdr/` behind the `sink-herdr` feature (`wire.rs` framing, `conn.rs` the `hc connect` transport, `paste.rs` bracketed-paste detection). |
 | `crates/earful/tests/herdr_sink.rs` | The herdr-terminal sink against isolated real herdr-cores, including a joined machine. |
 | `clerical.toml` | The config `just cli-check` checks the `earful` CLI with. |
@@ -87,7 +88,10 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
 ## Test scripts
 
 A build with the `test-mode` feature (ADR 0018) records from a WAV file or silence instead of the microphone and
-returns scripted transcription results instead of running a model. A test script is a JSON file:
+returns scripted transcription results instead of running a model: `earful serve --test-script <file>`. Builds
+without the feature have no such flag, so a release build given one exits with a usage error (2);
+`just release-features-check` fails when a release feature set turns test mode on. A script that cannot be read
+stops `serve` with exit 1 before it takes the lock. A test script is a JSON file:
 
 ```json
 {
@@ -97,7 +101,8 @@ returns scripted transcription results instead of running a model. A test script
     { "result": "text", "text": "hello world", "delay_ms": 500 },
     { "result": "no_speech" },
     { "result": "error", "detail": "model crashed", "delay_ms": 100 }
-  ]
+  ],
+  "clipboard": { "to": "file", "path": "clipboard.txt" }
 }
 ```
 
@@ -106,13 +111,20 @@ returns scripted transcription results instead of running a model. A test script
   time, as from a microphone. `path` is relative to the script's folder; any channel count, rate and integer or
   float format works. `at_end` says what happens after the file: `silence` (default), `stop` (no more audio,
   which capture reports as a lost microphone after 1 s) or `lost` (the microphone is unplugged at once). Both give
-  note `mic_lost`.
+  note `mic_lost`. `{"source": "none"}` is a machine without an input device (outcome `error_no_mic`), and
+  `{"source": "unavailable", "device": "USB Mic"}` a device that fails to open (`error_mic`, detail `USB Mic`).
 - `transcripts`: what each dictation's transcription returns, in order; after the last one the last repeats, and
   an empty list returns no speech every time. `text` is the recognised text before the replacement rules (outcome
   as for real speech), `no_speech` gives outcome `no_speech`, `error` gives `error_model` with `detail`.
   `delay_ms` (default 0) is how long transcription takes; cancelling the dictation ends it early.
 
-The energy gate and model are skipped: scripted results do not depend on the audio.
+- `clipboard`: where the service's clipboard (the `clipboard` sink, `result.copy` and fallbacks) writes:
+  `{"to": "system"}` (the default, as without a script), `{"to": "file", "path"}` (each copy replaces the file,
+  0600; `path` is relative to the script's folder) or `{"to": "unavailable"}` (every copy fails, as on a desktop
+  without clipboard access).
+
+The energy gate and model are skipped: scripted results do not depend on the audio, and any model counts as
+installed.
 
 ## Real-model tests
 

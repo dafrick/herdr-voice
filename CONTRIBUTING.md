@@ -125,7 +125,7 @@ repo root: inside a module folder it finds only that module's `justfile`.
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
 `spec-check`, `adr-check`, `docs-check`, `module-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
-`suppress-check` and `actions-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
+`suppress-check`, `actions-check` and `release-features-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
 tool the manual setup lacks) is a note locally and a failure in CI (`CI` set), so nothing passes in CI without
@@ -175,6 +175,9 @@ running.
   version as a comment (`owner/action@<40 hex> # v1.2.3`), and local actions, images and reusable workflows are
   refused; top-level `permissions:` are read-only. Write workflows in plain block-style YAML (no anchors or
   flow-style steps).
+- `release-features-check`: `cargo tree` resolves `earful` with each feature set a release builds (the defaults,
+  and the defaults with `vulkan`) and fails when the `test-mode` feature or `hound`, its WAV reader, is in the tree
+  (ADR 0018): a release build must refuse a test script.
 - After changing a module's `CODEOWNERS`, run `just codeowners-gen`.
 - Not in `just check`: `flake-build` (`nix flake check`), which CI runs when Nix files, Earful, the `justfile` or
   `ci.yml` change.

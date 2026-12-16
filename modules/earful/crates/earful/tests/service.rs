@@ -44,7 +44,12 @@ fn serve_writes_private_files_and_answers_hello() {
         assert_eq!(result["protocol"], "1.0.0");
         assert_eq!(result["service_version"], env!("CARGO_PKG_VERSION"));
         assert!(result["features"].is_array());
-        assert!(result["sinks"].is_array());
+        // `hello` reports the sinks this build delivers to.
+        let mut want = vec!["return", "clipboard"];
+        if cfg!(feature = "sink-herdr") {
+            want.push("herdr-terminal");
+        }
+        assert_eq!(result["sinks"], json!(want));
         assert_eq!(result["backend"], "cpu");
         // No model is installed in a fresh data folder (task 3.3).
         let status = call(&mut ws, 2, "dictation.status", json!({})).await;
@@ -213,14 +218,11 @@ fn dispatch_answers_every_method() {
         let config = call(&mut ws, 2, "config.get", json!({})).await;
         assert_eq!(config["result"]["idle_exit_s"], 600);
         assert_eq!(config["result"]["clients"]["allowed_origins"], json!([]));
+        // Without a model installed, a start fails before anything records.
         let start = call(&mut ws, 3, "dictation.start", json!({"sink": "return"})).await;
-        assert_eq!(start["error"]["code"], -32601);
-        assert!(
-            start["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("not implemented")
-        );
+        assert_eq!(start["error"]["data"]["code"], "error_model");
+        let last = call(&mut ws, 10, "result.last", json!({})).await;
+        assert_eq!(last["result"], Value::Null);
         let unknown = call(&mut ws, 4, "dictation.dance", json!({})).await;
         assert_eq!(
             unknown["error"],
@@ -254,6 +256,23 @@ fn dispatch_answers_every_method() {
         let status = call(&mut ws, 7, "dictation.status", json!({})).await;
         assert!(status.get("result").is_some());
     });
+}
+
+/// Release builds have no test mode: the flag does not exist, which is a usage error (exit 2).
+#[cfg(not(feature = "test-mode"))]
+#[test]
+fn release_build_refuses_a_test_script() {
+    let env = TestEnv::new("noscript");
+    let output = env.run(&[
+        "serve",
+        "--test-script",
+        "/nonexistent/script.json",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["error"]["code"], "usage");
+    assert!(env.connection().is_none());
 }
 
 #[test]
