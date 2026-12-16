@@ -40,7 +40,9 @@ function checkPnpm(root: string): ToolProblem[] {
     message: "has no pnpm-lock.yaml in its folder or above; run `pnpm install` there and commit the lock file",
   }));
   for (const lock of locks) {
-    const r = run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--offline", "--ignore-scripts"], {
+    // --prefer-offline: the package metadata cache is used when it is there, and fetched when it is not (a fresh CI
+    // runner before any `pnpm install`).
+    const r = run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--prefer-offline", "--ignore-scripts"], {
       cwd: join(root, dirname(lock)),
     });
     if (r.status !== 0) {
