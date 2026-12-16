@@ -479,7 +479,9 @@ follows:
 - **Sinks.** The engine uses `sink::Sinks` (decision 7): the start check and every delivery run on a blocking
   thread; `hello` reports `Sinks::available()`; `result.copy` uses the same clipboard. A sink that is missing or fails outright
   at delivery ends the dictation `error_internal` with the sink named in `detail`, and the text is kept as the last
-  result, as for every ending without delivery (ADR 0012).
+  result, as for every ending without delivery (ADR 0012). A panic in code that holds the text (a sink
+  delivering, the clipboard) is caught and logged only as "sink X panicked", never with its message, which could
+  hold the text (ADR 0013).
 - **Test mode.** `earful serve --test-script <file>` exists only with the `test-mode` feature; without it clap
   rejects the flag (exit 2). The script also gives a microphone that is missing or fails to open, and a clipboard
   that writes a file or is unavailable (Earful's CONTRIBUTING.md, "Test scripts"). `just release-features-check`

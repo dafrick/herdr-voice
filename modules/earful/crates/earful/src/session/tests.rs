@@ -425,8 +425,9 @@ impl crate::sink::Sink for PanicSink {
         Ok(())
     }
 
-    fn deliver(&self, _text: &str, _opts: &DeliverOptions<'_>) -> Delivery {
-        panic!("injected sink failure");
+    fn deliver(&self, text: &str, _opts: &DeliverOptions<'_>) -> Delivery {
+        // As an `expect` on a formatted value would: the message holds the text.
+        panic!("cannot paste {text}");
     }
 }
 
@@ -437,7 +438,7 @@ async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
     let (engine, _stop) = engine_full(
         mic,
         vec![ScriptedResult::Text {
-            text: "not lost".into(),
+            text: "not lost 41c9".into(),
             delay_ms: 0,
         }],
         Arc::new(crate::config::defaults),
@@ -458,7 +459,16 @@ async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
         "{ended:?}"
     );
     let kept = engine.last().expect("the text is kept");
-    assert_eq!(kept.text, "not lost");
+    assert_eq!(kept.text, "not lost 41c9");
+    // The panic was reported by sink name, never with its message.
+    let reported = quiet::REPORTED.lock().unwrap().clone();
+    assert!(
+        reported
+            .iter()
+            .any(|l| l.contains("sink clipboard panicked")),
+        "{reported:?}"
+    );
+    assert!(reported.iter().all(|l| !l.contains("41c9")), "{reported:?}");
     assert_eq!(kept.outcome.code, OutcomeCode::ErrorInternal);
 }
 
@@ -500,7 +510,7 @@ async fn the_model_is_resolved_once_outside_the_state_lock() {
 
 /// A models folder with a test catalogue: Whisper model `w` (4 bytes) and, when `vad`, a 3-byte voice activity
 /// model `v`.
-fn models_with(vad: bool) -> (PathBuf, Models, crate::config::Store) {
+fn models_with(vad: bool) -> (tempfile::TempDir, Models, crate::config::Store) {
     use crate::models::catalogue::{Catalogue, Entry};
     use sha2::{Digest, Sha256};
     let hex = |b: &[u8]| -> String {
@@ -521,13 +531,12 @@ fn models_with(vad: bool) -> (PathBuf, Models, crate::config::Store) {
     if vad {
         catalogue = catalogue.with_vad(entry("v", b"vvv"));
     }
-    let dir = std::env::temp_dir().join(format!(
-        "ses-models-{}-{}",
-        std::process::id(),
-        if vad { "vad" } else { "novad" }
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    // Removed when the guard drops, also when an assertion fails.
+    let tmp = tempfile::Builder::new()
+        .prefix("ses-models-")
+        .tempdir()
+        .unwrap();
+    let dir = tmp.path().to_path_buf();
     let mut config = crate::config::defaults();
     config.model = "w".into();
     let store = crate::config::Store::new(config, None, catalogue);
@@ -537,12 +546,13 @@ fn models_with(vad: bool) -> (PathBuf, Models, crate::config::Store) {
         Hub::default(),
         store.clone(),
     );
-    (dir, models, store)
+    (tmp, models, store)
 }
 
 #[test]
 fn installed_model_needs_whisper_and_the_voice_activity_model() {
-    let (dir, models, store) = models_with(true);
+    let (tmp, models, store) = models_with(true);
+    let dir = tmp.path();
     let resolve = installed_model(Some(models), store.clone());
     let config = store.get();
     assert_eq!(resolve(&config), None, "nothing installed");
@@ -554,13 +564,12 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     assert_eq!(resolve(&config), Some(dir.join("ggml-w.bin")));
     std::fs::write(dir.join("ggml-w.bin"), b"ww").unwrap();
     assert_eq!(resolve(&config), None, "a Whisper file of the wrong size");
-    std::fs::remove_dir_all(&dir).unwrap();
 
     // A catalogue without a voice activity model needs only Whisper; no models folder means no model.
-    let (dir, models, store) = models_with(false);
+    let (tmp, models, store) = models_with(false);
+    let dir = tmp.path();
     std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
     let resolve = installed_model(Some(models), store.clone());
     assert_eq!(resolve(&store.get()), Some(dir.join("ggml-w.bin")));
     assert_eq!(installed_model(None, store.clone())(&store.get()), None);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

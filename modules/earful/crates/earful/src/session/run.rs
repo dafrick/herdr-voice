@@ -375,27 +375,31 @@ pub(super) async fn run(
     update(&inner, &id, |s| s.state = SessionState::Delivering);
     let sinks = Arc::clone(&inner.deps.sinks);
     let (kind, target, text) = (spec.sink, spec.target.clone(), replaced.text.clone());
+    let name = super::sink_name(spec.sink);
+    let guard_name = format!("sink {name}");
+    // A panic in the sink is caught and logged without its message, which may hold the text.
     let delivered = tokio::task::spawn_blocking(move || {
-        sinks.get(kind).ok().map(|sink| {
-            sink.deliver(
-                &text,
-                &DeliverOptions {
-                    target: target.as_ref(),
-                },
-            )
+        super::quiet::guarded(&guard_name, || {
+            sinks.get(kind).ok().map(|sink| {
+                sink.deliver(
+                    &text,
+                    &DeliverOptions {
+                        target: target.as_ref(),
+                    },
+                )
+            })
         })
     })
     .await;
     // A sink missing from this build (it was there at start) or one that failed outright keeps the text, as
     // every ending without delivery must (ADR 0012), and says which sink.
-    let name = super::sink_name(spec.sink);
     let (delivery, detail) = match delivered {
-        Ok(Some(delivery)) => (delivery, None),
-        Ok(None) => (
+        Ok(Some(Some(delivery))) => (delivery, None),
+        Ok(Some(None)) => (
             crate::sink::delivery(OutcomeCode::ErrorInternal),
             Some(format!("sink {name} is not available in this build")),
         ),
-        Err(_) => (
+        Ok(None) | Err(_) => (
             crate::sink::delivery(OutcomeCode::ErrorInternal),
             Some(format!("sink {name} failed while delivering")),
         ),

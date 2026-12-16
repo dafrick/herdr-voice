@@ -14,6 +14,7 @@
 //! the only file is `last.json` ([`last`]).
 
 pub mod last;
+mod quiet;
 mod run;
 #[cfg(feature = "test-mode")]
 pub mod testmode;
@@ -93,9 +94,11 @@ impl Deps {
 /// The model a dictation uses: the selected Whisper model, when it and the voice activity model the catalogue
 /// names are installed (the same rule as `State.needs`); `None` without a models folder.
 pub fn installed_model(models: Option<Models>, store: crate::config::Store) -> ModelResolver {
-    Arc::new(move |_config: &Config| {
+    Arc::new(move |config: &Config| {
         let models = models.as_ref()?;
-        let whisper = models.selected_path()?;
+        // The setting passed in, not a second read of the store, so the file belongs to the model the caller
+        // compares against.
+        let whisper = models.path(&config.model)?;
         let needs_vad = store.catalogue().vad().is_some();
         (!needs_vad || models.vad_path().is_some()).then_some(whisper)
     })
@@ -361,6 +364,8 @@ impl Engine {
                     return;
                 }
                 let config = (self.inner.config)();
+                // Only the setting is compared here, not the file: one removed or replaced since the lookup fails
+                // at transcription with `error_model`, as any unreadable model does.
                 if config.model != early.model {
                     started = Err(protocol_error(
                         ErrorCode::ErrorModel,
@@ -509,8 +514,9 @@ impl Engine {
             CopyVariant::Raw => kept.raw,
         };
         let clipboard = Arc::clone(&self.inner.deps.clipboard);
-        blocking(move || clipboard.set_text(&text))
+        blocking(move || quiet::guarded("the clipboard", || clipboard.set_text(&text)))
             .await?
+            .ok_or_else(|| internal("the clipboard failed"))?
             .map_err(|e| protocol_error(ErrorCode::ClipboardUnavailable, e.to_string()))?;
         Ok(Empty {})
     }
@@ -525,17 +531,21 @@ impl Engine {
         };
         let sinks = Arc::clone(&self.inner.deps.sinks);
         let kind = params.sink;
+        let name = format!("sink {}", sink_name(kind));
         blocking(move || {
-            let sink = sinks.get(kind)?;
-            sink.check(target.as_ref())?;
-            Ok(sink.deliver(
-                &kept.text,
-                &DeliverOptions {
-                    target: target.as_ref(),
-                },
-            ))
+            quiet::guarded(&name, || {
+                let sink = sinks.get(kind)?;
+                sink.check(target.as_ref())?;
+                Ok(sink.deliver(
+                    &kept.text,
+                    &DeliverOptions {
+                        target: target.as_ref(),
+                    },
+                ))
+            })
         })
         .await?
+        .ok_or_else(|| internal(format!("sink {} failed while delivering", sink_name(kind))))?
         .map_err(|e| check_error(e, kind))
     }
 
