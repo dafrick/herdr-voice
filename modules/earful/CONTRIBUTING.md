@@ -10,7 +10,8 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `config.rs`, `jsonrpc.rs`; the CLI: `cli.rs`, `client.rs`, `output.rs`. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
+| `crates/earful/tests/config_models.rs` | Config and models: the server in process with models from `tests/fixture_http/`, a local HTTP server (no test needs the internet), and the `config` and `models` commands. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
 | `clerical.toml` | The config `just cli-check` checks the `earful` CLI with. |
 | `crates/earful-client/` | Rust client for the protocol. |
@@ -48,6 +49,13 @@ scratch folder to keep your real Earful out of it, for example
 decode its params with `call::<M>`. Methods not matched there answer "not implemented in this Earful build yet".
 Engines publish state, levels, model progress and results through `events::Hub`; they never write state files.
 Engines that must cancel on `service stop --now` watch `server::Handle::stopping`.
+
+**Settings and models for engines.** Read the config from `Server::config()` (a `config::Store`) at the start of
+each dictation, so a `config.set` applies to the next one. The transcriber loads `Models::selected_path()`
+(`Server::models()`); `None` means the start fails with `error_model`. A dictation is active while `State.sessions`
+lists it: that is what makes `config.set` and removing the selected model answer `busy`, so the session engine
+needs no other hook. Tests that download use `models::download::Fetch` with `allow_loopback_http` and a fixture
+server; release code never sets it, and only `https://` URLs are fetched otherwise.
 
 ## Building whisper.cpp
 
