@@ -10,12 +10,13 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `config.rs`, `jsonrpc.rs`; the CLI: `cli.rs`, `client.rs`, `output.rs`. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `config.rs`, `jsonrpc.rs`; the CLI: `cli.rs`, `client.rs`, `output.rs`. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
 | `clerical.toml` | The config `just cli-check` checks the `earful` CLI with. |
 | `crates/earful-client/` | Rust client for the protocol. |
 | `clients/ts/` | `@earful/client`, the TypeScript client: `src/generated/` comes from the schema, `src/client.ts` is written by hand. |
 | `schema/` | `earful.openrpc.json`, the protocol schema, generated and checked in. |
+| `tests/models/` | Real-model tests and recorded speech fixtures (`add-voice-dictation` design 16); `fixtures/SOURCES.md` says where each fixture comes from. |
 
 `earful-client` is a placeholder for now.
 
@@ -26,6 +27,9 @@ list.
 
 - `schema/`
 - `clients/ts/`
+
+The test-mode script format ([Test scripts](#test-scripts)) is part of the interface too: journeys in other modules
+write such files. A change to it that old scripts cannot follow needs a new `version`.
 
 ## Commands
 
@@ -44,6 +48,61 @@ scratch folder to keep your real Earful out of it, for example
 decode its params with `call::<M>`. Methods not matched there answer "not implemented in this Earful build yet".
 Engines publish state, levels, model progress and results through `events::Hub`; they never write state files.
 Engines that must cancel on `service stop --now` watch `server::Handle::stopping`.
+
+## Building whisper.cpp
+
+`whisper-rs-sys` builds whisper.cpp with CMake, clang (bindgen) and a C++ compiler; the dev shell has them. A clean
+debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores (whisper.cpp alone about one); the
+`vulkan` feature also generates and compiles its shaders, about 7 minutes. `lint-check` runs clippy with every feature, so it builds the Vulkan backend too.
+
+- The default build is CPU only. `--features vulkan` adds whisper.cpp's Vulkan backend (design 5) and links
+  `libvulkan.so.1`.
+- On x86_64, development and CI builds of ggml target x86-64-v3 (AVX2, FMA, F16C) through the `GGML_*` variables
+  in the root `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times
+  slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
+  CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
+
+## Test scripts
+
+A build with the `test-mode` feature (ADR 0018) records from a WAV file or silence instead of the microphone and
+returns scripted transcription results instead of running a model. A test script is a JSON file:
+
+```json
+{
+  "version": 1,
+  "audio": { "source": "wav", "path": "hello.wav", "at_end": "silence" },
+  "transcripts": [
+    { "result": "text", "text": "hello world", "delay_ms": 500 },
+    { "result": "no_speech" },
+    { "result": "error", "detail": "model crashed", "delay_ms": 100 }
+  ]
+}
+```
+
+- `version`: 1. Unknown fields are refused.
+- `audio`: `{"source": "silence"}` (the default) or `{"source": "wav", "path", "at_end"}`. Audio arrives in real
+  time, as from a microphone. `path` is relative to the script's folder; any channel count, rate and integer or
+  float format works. `at_end` says what happens after the file: `silence` (default), `stop` (no more audio,
+  which capture reports as a lost microphone after 1 s) or `lost` (the microphone is unplugged at once). Both give
+  note `mic_lost`.
+- `transcripts`: what each dictation's transcription returns, in order; after the last one the last repeats, and
+  an empty list returns no speech every time. `text` is the recognised text before the replacement rules (outcome
+  as for real speech), `no_speech` gives outcome `no_speech`, `error` gives `error_model` with `detail`.
+  `delay_ms` (default 0) is how long transcription takes; cancelling the dictation ends it early.
+
+The energy gate and model are skipped: scripted results do not depend on the audio.
+
+## Real-model tests
+
+`tests/models/` runs the real Whisper backend with real models (design 16). The tests are skipped unless
+`EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` or download the `tiny` model once, checked against its
+SHA-256, into `$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything. Fixtures are synthetic or
+public-domain/CC0 recordings; `tests/models/fixtures/SOURCES.md` records each one's source, licence and how it was
+cut.
+
+```sh
+EARFUL_MODEL_TEST=1 cargo test --locked --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny
+```
 
 ## Changing the protocol
 

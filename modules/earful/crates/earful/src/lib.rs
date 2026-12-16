@@ -1,7 +1,8 @@
 //! Earful: the dictation service and its CLI in one crate (design 1). The service shell (server, runtime
-//! folder, events, CLI) lives here; the engines (audio, transcription, sessions, sinks) join as their own modules.
+//! folder, events, CLI) and the engine's stages (audio capture, transcription, text rules) are its modules.
 #![forbid(unsafe_code)]
 
+pub mod audio;
 pub mod cli;
 pub mod client;
 pub mod config;
@@ -12,3 +13,5 @@ pub mod paths;
 pub mod runtime;
 pub mod serve;
 pub mod server;
+pub mod text;
+pub mod transcribe;
