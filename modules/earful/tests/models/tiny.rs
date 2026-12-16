@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use earful::models::catalogue;
 use earful::transcribe::{
-    CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber,
+    CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, Vad, WhisperTranscriber,
     silence, vad,
 };
 
@@ -118,7 +118,7 @@ fn request(model: &Path, audio: Vec<f32>) -> Request {
         audio,
         language: Language::Code("en".into()),
         vocabulary: vec![],
-        vad_model: None,
+        vad: Vad::Own,
         cancel: CancelToken::new(),
     }
 }
@@ -448,7 +448,7 @@ fn the_request_names_the_vad_model() {
     // `Models::vad_path()` with each request.
     let w = WhisperTranscriber::new().unwrap();
     let mut r = request(&tiny, noise_bursts(16_000 * 3));
-    r.vad_model = Some(vad_model);
+    r.vad = Vad::File(vad_model);
     assert_eq!(w.transcribe(r).unwrap(), Transcript::NoSpeech);
     assert_eq!(w.vad_loads(), 1);
 }

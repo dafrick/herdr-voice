@@ -495,7 +495,7 @@ mod tests {
             audio,
             language: Language::Auto,
             vocabulary: vec![],
-            vad_model: None,
+            vad: Vad::Own,
             cancel: super::super::CancelToken::new(),
         }
     }
@@ -532,11 +532,11 @@ mod tests {
 
     #[test]
     fn missing_model_fails_and_is_retried() {
-        let w = WhisperTranscriber::gate_only().unwrap();
+        let w = WhisperTranscriber::new().unwrap();
         let missing = Path::new("/nonexistent/model.bin");
         w.preload(missing);
         for _ in 0..2 {
-            let err = w.transcribe(request(missing, speechlike())).unwrap_err();
+            let err = w.transcribe(gate_only(missing, speechlike())).unwrap_err();
             assert!(
                 matches!(&err, TranscribeError::Load { model, .. } if model == missing),
                 "{err:?}"
@@ -549,8 +549,8 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("eng-corrupt-unit-{}.bin", std::process::id()));
         std::fs::write(&path, [0u8; 1024]).unwrap();
-        let w = WhisperTranscriber::gate_only().unwrap();
-        let result = w.transcribe(request(&path, speechlike()));
+        let w = WhisperTranscriber::new().unwrap();
+        let result = w.transcribe(gate_only(&path, speechlike()));
         std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(result, Err(TranscribeError::Load { .. })),
@@ -593,11 +593,10 @@ mod tests {
             assert_eq!(m, &vad_path);
             assert!(message.contains("install"), "{message}");
         }
-        // ... and once it is replaced, the next request no longer fails on it (here: a test transcriber without
-        // a VAD model goes on to Whisper, which is missing).
+        // ... and once it is replaced, the next request no longer fails on it (here: a request without a VAD
+        // model goes on to Whisper, which is missing).
         std::fs::remove_file(&vad_path).unwrap();
-        let w = WhisperTranscriber::gate_only().unwrap();
-        let err = w.transcribe(request(&model, speechlike())).unwrap_err();
+        let err = w.transcribe(gate_only(&model, speechlike())).unwrap_err();
         std::fs::remove_dir(&dir).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model: m, .. } if *m == model),
@@ -617,13 +616,38 @@ mod tests {
         std::fs::write(&path, [0u8; 10]).unwrap();
         let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
         let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
-        r.vad_model = Some(path.clone());
+        r.vad = Vad::File(path.clone());
         let err = w.transcribe(r).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model, .. } if *model == path),
             "{err:?}"
         );
+    }
+
+    /// A request with no voice activity model: the energy gate alone decides before Whisper.
+    fn gate_only(model: &Path, audio: Vec<f32>) -> Request {
+        Request {
+            vad: Vad::Off,
+            ..request(model, audio)
+        }
+    }
+
+    #[test]
+    fn without_a_vad_model_the_gate_alone_decides() {
+        // `Vad::Off` (a catalogue without a VAD entry): no VAD file is looked for, not even the transcriber's own.
+        let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+        let missing = Path::new("/nonexistent/model.bin");
+        assert_eq!(
+            w.transcribe(gate_only(missing, vec![0.0; 16_000])),
+            Ok(Transcript::NoSpeech)
+        );
+        let err = w.transcribe(gate_only(missing, speechlike())).unwrap_err();
+        assert!(
+            matches!(&err, TranscribeError::Load { model, .. } if model == missing),
+            "{err:?}"
+        );
+        assert_eq!(w.vad_loads(), 0);
     }
 
     #[test]

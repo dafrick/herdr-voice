@@ -585,7 +585,7 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
 
 /// Records what each request asked for, and finds no speech.
 #[derive(Default)]
-struct Recording(std::sync::Mutex<Vec<(PathBuf, Option<PathBuf>)>>);
+struct Recording(std::sync::Mutex<Vec<(PathBuf, crate::transcribe::Vad)>>);
 
 impl Transcriber for Recording {
     fn preload(&self, _: &std::path::Path) {}
@@ -594,13 +594,27 @@ impl Transcriber for Recording {
         self.0
             .lock()
             .unwrap()
-            .push((request.model, request.vad_model));
+            .push((request.model, request.vad));
         Ok(Transcript::NoSpeech)
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_models_vad_file_reaches_the_transcriber() {
+    use crate::transcribe::Vad;
+    // With the catalogue's VAD file, and with a catalogue that has none (`vad: None`): then the gate alone.
+    for (vad, want) in [
+        (
+            Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+            Vad::File(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+        ),
+        (None, Vad::Off),
+    ] {
+        dictate_with_vad(vad, want).await;
+    }
+}
+
+async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
     let (_counts, mic) = counting(Duration::ZERO);
     let recording = Arc::new(Recording::default());
     let deps = Deps {
@@ -612,10 +626,10 @@ async fn the_models_vad_file_reaches_the_transcriber() {
         runtime_dir: None,
     };
     let (_stop, stopping) = watch::channel(Stop::None);
-    let model: ModelResolver = Arc::new(|_| {
+    let model: ModelResolver = Arc::new(move |_| {
         Some(ModelFiles {
             whisper: PathBuf::from("/models/ggml-base.bin"),
-            vad: Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+            vad: vad.clone(),
         })
     });
     let engine = Engine::new(
@@ -630,9 +644,6 @@ async fn the_models_vad_file_reaches_the_transcriber() {
     assert_eq!(outcome(&engine).await, OutcomeCode::NoSpeech);
     assert_eq!(
         *recording.0.lock().unwrap(),
-        vec![(
-            PathBuf::from("/models/ggml-base.bin"),
-            Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin"))
-        )]
+        vec![(PathBuf::from("/models/ggml-base.bin"), want)]
     );
 }
