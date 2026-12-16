@@ -129,13 +129,24 @@ fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
             ..Options::for_paths(config, paths)
         })
         .await?;
+        // Before the connection file is written: a client may stop the service as soon as it sees it.
+        let mut term = signal(SignalKind::terminate())?;
+        let mut int = signal(SignalKind::interrupt())?;
+        let mut hup = signal(SignalKind::hangup())?;
+        let build = crate::variant::this_build();
+        let backend = match server.backend() {
+            earful_proto::types::Backend::Vulkan => "Vulkan",
+            _ => "the CPU",
+        };
+        eprintln!(
+            "earful: info: whisper runs on {backend} ({} build, CPU code for {})",
+            build.name(),
+            crate::variant::cpu_level()
+        );
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;
         eprintln!("earful: listening on {} (pid {})", info.url, info.pid);
-        let mut term = signal(SignalKind::terminate())?;
-        let mut int = signal(SignalKind::interrupt())?;
-        let mut hup = signal(SignalKind::hangup())?;
         let shutdown = async move {
             tokio::select! {
                 _ = term.recv() => {}

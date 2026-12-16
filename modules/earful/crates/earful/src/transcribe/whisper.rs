@@ -16,15 +16,6 @@ use super::silence::{self, Segment};
 use super::vad;
 use super::{Language, Request, TranscribeError, Transcriber, Transcript, Vad, prompt};
 
-/// The compute backend this build uses, as `hello` reports it: `vulkan` or `cpu`.
-pub fn backend() -> &'static str {
-    if cfg!(feature = "vulkan") {
-        "vulkan"
-    } else {
-        "cpu"
-    }
-}
-
 /// Whether whisper.cpp knows `code` as a language (for config validation).
 pub fn known_language(code: &str) -> bool {
     !code.contains('\0') && whisper_rs::get_lang_id(code).is_some()
@@ -501,14 +492,6 @@ mod tests {
         assert!(known_language("de"));
         assert!(!known_language("xx"));
         assert!(!known_language("e\0n"));
-        assert_eq!(
-            backend(),
-            if cfg!(feature = "vulkan") {
-                "vulkan"
-            } else {
-                "cpu"
-            }
-        );
     }
 
     #[test]

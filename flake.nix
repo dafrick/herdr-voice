@@ -45,9 +45,11 @@
         lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           inherit (pkgs.callPackage ./nix/herdr.nix { }) herdr-app herdr-core;
         }
-        # TODO(add-repo-foundation 4.3, PR 1e): add `earful`, built from modules/earful/ with the toolchain from
-        # rust-toolchain.toml (rustPlatform.buildRustPackage with that rustc/cargo), e.g.
-        #   // { earful = pkgs.callPackage ./nix/earful.nix { rustToolchain = rustToolchainFor pkgs; }; }
+        // {
+          # Earful from this repo's source, CPU only, for the architecture's baseline (nix/earful.nix has the
+          # overrides); `nix flake check` builds it.
+          earful = pkgs.callPackage ./nix/earful.nix { rustToolchain = rustToolchainFor pkgs; };
+        }
       );
 
       devShells = forAllSystems (pkgs: {
@@ -57,12 +59,22 @@
         };
       });
 
-      # `nix flake check` builds the pinned binaries and the shell, so a broken pin fails there.
+      # `nix flake check` builds Earful, the pinned binaries and the shell, so a broken build or pin fails there.
       checks = forAllSystems (
         pkgs:
         self.packages.${pkgs.stdenv.hostPlatform.system}
         // {
           devShell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
+          # The package runs and is the workspace's version, with ggml's CPU backend linked in.
+          earful-version =
+            let
+              earful = self.packages.${pkgs.stdenv.hostPlatform.system}.earful;
+            in
+            pkgs.runCommand "earful-version" { nativeBuildInputs = [ pkgs.jq ]; } ''
+              ${lib.getExe earful} version --json > version.json
+              jq -e '.version == "${earful.version}" and (.cpu_features | type == "array")' version.json
+              touch $out
+            '';
         }
       );
 

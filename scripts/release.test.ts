@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, variantPath,
+  archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
 } from "./release.ts";
 import { makeTree } from "./lib/fixture.ts";
 import { earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -19,6 +19,11 @@ test("builds three variants on x86_64 and two on aarch64", () => {
   assert.equal(hostArch("x64"), "x86_64");
   assert.equal(hostArch("arm64"), "aarch64");
   assert.throws(() => hostArch("riscv64"));
+});
+
+test("every tarball holds the licence, the third-party notices and the README next to its builds", () => {
+  assert.deepEqual(tarballFiles("x86_64"), ["LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful", "libexec/earful-v3", "libexec/earful-vulkan"]);
+  assert.deepEqual(tarballFiles("aarch64"), ["LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful", "libexec/earful-vulkan"]);
 });
 
 test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and OpenMP is always off", () => {

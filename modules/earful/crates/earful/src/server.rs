@@ -75,7 +75,7 @@ pub struct Options {
     pub fetch: Fetch,
     /// Earful's own version.
     pub service_version: String,
-    /// The Whisper backend.
+    /// The Whisper backend: what this build runs the model on here ([`crate::variant::backend`]).
     pub backend: Backend,
     /// What dictations record from, transcribe with and deliver to; `hello` reports its sinks.
     pub engine: Deps,
@@ -92,7 +92,7 @@ impl Options {
             catalogue: Catalogue::builtin(),
             fetch: Fetch::default(),
             service_version: env!("CARGO_PKG_VERSION").into(),
-            backend: Backend::Cpu,
+            backend: crate::variant::backend(),
             engine: Deps::system(None),
         }
     }
@@ -326,6 +326,11 @@ impl Server {
             shared: Arc::new(shared),
             closing: closing_tx,
         })
+    }
+
+    /// The Whisper backend `hello` reports.
+    pub fn backend(&self) -> Backend {
+        self.shared.hello.backend
     }
 
     /// What `connection.json` holds for this server.

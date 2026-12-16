@@ -22,6 +22,8 @@ import { basename, join } from "node:path";
 import { run } from "./lib/tools.ts";
 import type { RunResult } from "./lib/tools.ts";
 import { checkEarfulLock } from "./check/earful-lock.ts";
+import { checkNotices, noticesPath } from "./notices.ts";
+import { formatProblem } from "./lib/repo.ts";
 import {
   earfulArches, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseTag, schemaAsset, schemaPath, sumsAsset,
 } from "./lib/release.ts";
@@ -42,6 +44,14 @@ export function archVariants(arch: Arch): Variant[] {
 /** Where a variant sits in the tarball; the baseline is the entry point (crates/earful/src/variant.rs). */
 export function variantPath(variant: Variant): string {
   return variant === "baseline" ? "earful" : `libexec/earful-${variant}`;
+}
+
+/** The documents next to the binaries in every tarball: Earful's licence, the third-party notices (task 4.5), the README. */
+export const tarballDocs = ["LICENSE", "THIRD-PARTY-NOTICES", "README.md"];
+
+/** Every file of this arch's tarball, below its top folder, sorted. */
+export function tarballFiles(arch: Arch): string[] {
+  return [...tarballDocs, ...archVariants(arch).map(variantPath)].sort();
 }
 
 /** This machine's architecture, as releases name it. */
@@ -216,6 +226,9 @@ export function earfulPack(root: string): void {
   const arch = hostArch();
   const version = earfulVersion(root);
   const top = earfulTarballDir(version, arch);
+  // The notices must match what is packed: the same crates and build tools (scripts/notices.ts).
+  const notices = checkNotices(root);
+  if (notices.length) fail(`${noticesPath} is not current:\n  ${notices.map(formatProblem).join("\n  ")}`);
   const stage = join(dist(root, "earful"), "stage");
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(join(stage, top, "libexec"), { recursive: true });
@@ -229,6 +242,7 @@ export function earfulPack(root: string): void {
     chmodSync(dest, 0o755);
   }
   copyFileSync(join(root, "LICENSE"), join(stage, top, "LICENSE"));
+  copyFileSync(join(root, noticesPath), join(stage, top, "THIRD-PARTY-NOTICES"));
   copyFileSync(join(root, "modules/earful/README.md"), join(stage, top, "README.md"));
   const tarball = join(dist(root, "earful"), earfulTarball(version, arch));
   const tar = tarball.replace(/\.gz$/, "");
@@ -272,7 +286,7 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     must(run("tar", ["-xzf", tarball, "-C", dir], { cwd: dir }), "unpacking the tarball");
     const top = join(dir, earfulTarballDir(version, arch));
     const files = [...listTree(top)].sort();
-    const want = ["LICENSE", "README.md", ...archVariants(arch).map(variantPath)].sort();
+    const want = tarballFiles(arch);
     if (files.join() !== want.join()) fail(`the tarball holds ${files.join(", ")}, not ${want.join(", ")}`);
     const host = hostRunner(join(top, "earful"), arch, dir);
     const versionOf = (variant: Variant) => {
