@@ -58,8 +58,8 @@ mod tests {
 
     #[test]
     fn a_guarded_panic_is_reported_without_its_message() {
-        let secret = "the dictated text 7f3a";
-        let out = guarded("sink test", || -> u32 { panic!("cannot paste {secret}") });
+        let dictated = "synthetic words 7f3a";
+        let out = guarded("sink test", || -> u32 { panic!("cannot paste {dictated}") });
         assert_eq!(out, None);
         assert_eq!(guarded("sink test", || 7), Some(7));
         let reported = REPORTED.lock().unwrap().clone();
@@ -67,7 +67,10 @@ mod tests {
             reported.iter().any(|l| l.contains("sink test panicked")),
             "{reported:?}"
         );
-        assert!(reported.iter().all(|l| !l.contains(secret)), "{reported:?}");
+        assert!(
+            reported.iter().all(|l| !l.contains(dictated)),
+            "{reported:?}"
+        );
         // The guard is cleared afterwards.
         assert_eq!(QUIET.with(|q| q.borrow().clone()), None);
     }
