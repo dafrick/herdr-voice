@@ -162,6 +162,41 @@ history, read the first paint for the latest `CSI ?2004h/l`, send the sanitised 
 Behind cargo feature `sink-herdr`, on in release builds. We ask upstream for `terminal.paste`; if it lands it
 replaces this path.
 
+As built (`crates/earful/src/sink/`):
+
+- **Interface.** `Sink::check(target)` at start returns `target_not_found`, `sink_unavailable` (no `hc` to run)
+  or invalid params (no target); `Sink::deliver(text, opts)` always returns a `Delivery`, never an error. Sinks
+  block on other processes with timeouts of a few seconds, so the session runs them on a blocking thread.
+  `Sinks` lists this build's sinks for `hello` and answers `sink_unavailable` for the rest.
+- **No `send` yet.** Protocol 1.0.0 has no "send" (decision 17), so `DeliverOptions` has no send flag:
+  `add-send-immediately` adds it with its protocol field. Until then no code path can press Enter, and a
+  fallback never could (it only copies).
+- **Text.** Sanitising turns each carriage return (alone or before a newline) into a newline and drops every
+  other control character but newline and tab (C0, DEL, C1). The 64 KiB limit counts the sanitised UTF-8.
+  Typed (no bracketed paste) text also turns tabs into spaces, as a typed tab would complete in a shell.
+  Text is never typed in pieces: one DATA frame.
+- **Paste mode.** The last `CSI ? … 2004 h/l` (also inside combined modes such as `?1049;2004h`) in the first
+  paint and what follows within 50 ms; a terminal that never set it counts as off. The first paint of
+  herdr-core 0.1.23 resets modes (`?2004l`) before restoring them, so only the last one counts.
+- **Reasons.** No `hc`, no core, a terminal not found, finished or on an unknown machine, and a stream that
+  closes before its first paint are `target_gone`; an attach refused for another reason, no first paint within
+  3 s, a failed write and a terminal gone before the confirming `terminal.get` are `insert_failed`. Every one
+  falls back to the clipboard (`fallback_copied`), or `kept` when that fails too.
+- **Remote terminals.** `{terminal: "t7", machine: "box"}` is herdr-core's address `box/t7`; the same steps run
+  through the local core.
+- **`hc`.** `hc` from PATH with Earful's environment, so it reaches the core of the herdr session that started
+  Earful, plus `HERDR_TELEMETRY=0` and `DO_NOT_TRACK=1`. Like every `hc` command, `hc connect` starts a core
+  when none runs.
+- **Clipboard.** `arboard` (Wayland data-control, else X11), kept for the service's life because a Linux
+  clipboard is served by the program that set it; then `wl-copy` (Wayland) or `xclip` / `xsel` (X11) if
+  installed, which serve from their own process; else `clipboard_unavailable`. What `arboard` set is gone when
+  the service exits (idle exit), unless a clipboard manager took it. Copied text is sanitised like inserted text.
+- **Tests.** Unit tests use a fake clipboard and a fake terminal transport. `tests/herdr_sink.rs` runs isolated
+  real herdr-cores (own `HC_SESSION`, `HOME` and XDG folders, cleared environment): a fake agent with and
+  without bracketed paste (exact bytes, no CR, no SIGWINCH, same size), bash with and without it (nothing runs),
+  a killed terminal, unknown targets, and a second core joined as machine `box`. They need `hc` and a bash with
+  readline; they skip without them, except in CI.
+
 ### 8. Configuration and last result
 Earful is the only writer of `config.toml`; clients use `config.set`, which validates and writes atomically and is
 refused while a dictation is active.
