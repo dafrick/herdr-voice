@@ -24,7 +24,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 - [x] 4.1 cpal capture to memory, 16 kHz resample, RMS levels at 10 Hz as `event.level`; test with a fake input stream
 - [x] 4.2 whisper-rs transcription with vocabulary prompt and language; model warm across sessions; test with a short WAV fixture
-- [x] 4.3 Silence detection (energy gate + no-speech probability) → `no_speech`; test with silence and speech fixtures
+- [x] 4.3 Silence detection (energy gate, Silero VAD with trimming, no-speech probability) → `no_speech`; test with silence, noise and speech fixtures
 - [x] 4.4 Replacement rules (single pass, whole words, raw kept); test the cascading case
 
 ## 5. Sessions

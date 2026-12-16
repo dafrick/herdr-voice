@@ -10,7 +10,7 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The session engine: `src/session/` (state machine, `last.json`, test mode's parts). The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, silence, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The session engine: `src/session/` (state machine, `last.json`, test mode's parts). The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, the energy gate and Silero VAD, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
 | `crates/earful/tests/config_models.rs` | Config and models: the server in process with models from `tests/fixture_http/`, a local HTTP server (no test needs the internet), and the `config` and `models` commands. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
 | `crates/earful/tests/sessions.rs` | Dictation sessions end to end over the WebSocket, against `earful serve --test-script` (needs `--features test-mode`; `just earful-test` runs it). |
@@ -129,8 +129,9 @@ installed.
 ## Real-model tests
 
 `tests/models/` runs the real Whisper backend with real models (design 16). The tests are skipped unless
-`EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` or download the `tiny` model once, checked against its
-SHA-256, into `$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything. Fixtures are synthetic or
+`EARFUL_MODEL_TEST=1`; then they use `EARFUL_TINY_MODEL` and `EARFUL_VAD_MODEL` or download the `tiny` model and
+the Silero VAD model (`transcribe::vad::VAD_MODEL_URL`) once, checked against their SHA-256, into
+`$XDG_CACHE_HOME/earful-test-models`. `just test` never downloads anything. Fixtures are synthetic or
 public-domain/CC0 recordings; `tests/models/fixtures/SOURCES.md` records each one's source, licence and how it was
 cut.
 

@@ -6,6 +6,9 @@
 //! probabilities; `tests/models/` tests it with the real model.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 
 /// The Silero VAD model, ggml conversion for whisper.cpp (`ggml-org/whisper-vad` on Hugging Face). MIT licence
 /// (snakers4/silero-vad), 885 kB. It lives in the folder of the Whisper model it is used with.
@@ -29,10 +32,11 @@ pub const SPEECH_ON: f32 = 0.5;
 pub const SPEECH_OFF: f32 = 0.35;
 /// A stretch of speech must last this many frames (192 ms, a short "yes") to count; shorter ones are clicks.
 pub const MIN_SPEECH_FRAMES: usize = 6;
-/// Audio kept before the first speech, so its onset is not cut (in samples: 200 ms).
-pub const PAD_BEFORE: usize = 3_200;
-/// Audio kept after the last speech, so its trailing sounds are not cut (in samples: 300 ms).
-pub const PAD_AFTER: usize = 4_800;
+/// Audio kept before the first speech (in samples: 1 s). Whisper needs a lead-in: with less, `tiny` misheard the
+/// first words of speech in noise more often.
+pub const PAD_BEFORE: usize = 16_000;
+/// Audio kept after the last speech, so its trailing sounds are not cut (in samples: 500 ms).
+pub const PAD_AFTER: usize = 8_000;
 
 /// The part of a recording of `n_samples` samples to transcribe, from its VAD probabilities (one per
 /// [`VAD_FRAME`], the last frame possibly short), or `None` when it holds no speech.
@@ -41,22 +45,92 @@ pub const PAD_AFTER: usize = 4_800;
 /// least [`MIN_SPEECH_FRAMES`]. The span reaches from [`PAD_BEFORE`] before the first such run to [`PAD_AFTER`]
 /// after the last one; what lies between runs, the pauses between words, is kept.
 pub fn speech_span(probs: &[f32], n_samples: usize) -> Option<Range<usize>> {
-    let _ = probs;
-    let _ = n_samples;
-    todo!("speech_span")
-}
-
-#[cfg(any())]
-fn rest(
-    probs: &[f32],
-    n_samples: usize,
-    first: Option<usize>,
-    last: usize,
-) -> Option<Range<usize>> {
-    let first = first?;
-    let from = (first * VAD_FRAME).saturating_sub(PAD_BEFORE);
+    let (mut first, mut last) = (None, 0);
+    let mut i = 0;
+    while i < probs.len() {
+        if probs[i] < SPEECH_OFF {
+            i += 1;
+            continue;
+        }
+        let (start, mut loud) = (i, false);
+        while i < probs.len() && probs[i] >= SPEECH_OFF {
+            loud |= probs[i] >= SPEECH_ON;
+            i += 1;
+        }
+        if loud && i - start >= MIN_SPEECH_FRAMES {
+            first.get_or_insert(start);
+            last = i;
+        }
+    }
+    let from = (first? * VAD_FRAME).saturating_sub(PAD_BEFORE);
     let to = (last * VAD_FRAME + PAD_AFTER).min(n_samples);
     (from < to).then_some(from..to)
+}
+
+/// Samples the detector reads at a time (about 30 s, whole frames). Cancelling is checked between chunks, and the
+/// model's state starts afresh with each, which costs a frame or two of accuracy at the boundary.
+const CHUNK: usize = VAD_FRAME * 937;
+
+/// A loaded Silero VAD model.
+pub struct Detector {
+    path: PathBuf,
+    ctx: WhisperVadContext,
+}
+
+impl Detector {
+    /// Loads the model at `path` on the CPU (it is small: about 1 ms per second of audio on one core).
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.is_file() {
+            return Err("the file does not exist".into());
+        }
+        let utf8 = path
+            .to_str()
+            .filter(|p| !p.contains('\0'))
+            .ok_or("the path is not valid UTF-8")?;
+        let mut params = WhisperVadContextParams::new();
+        params.set_n_threads(1);
+        params.set_use_gpu(false);
+        let ctx =
+            WhisperVadContext::new(utf8, params).map_err(|e| format!("not a VAD model ({e})"))?;
+        Ok(Self {
+            path: path.to_owned(),
+            ctx,
+        })
+    }
+
+    /// The file this model was loaded from.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The part of `audio` (16 kHz mono) that holds speech, as [`speech_span`] decides; `Ok(None)` for no
+    /// speech. Stops early with `Err(Cancelled)` when `cancelled` turns true.
+    pub fn speech_span(
+        &mut self,
+        audio: &[f32],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<Range<usize>>, VadError> {
+        let mut probs = Vec::with_capacity(audio.len().div_ceil(VAD_FRAME));
+        for chunk in audio.chunks(CHUNK) {
+            if cancelled() {
+                return Err(VadError::Cancelled);
+            }
+            self.ctx
+                .detect_speech(chunk)
+                .map_err(|e| VadError::Failed(e.to_string()))?;
+            probs.extend_from_slice(self.ctx.probabilities());
+        }
+        Ok(speech_span(&probs, audio.len()))
+    }
+}
+
+/// Why [`Detector::speech_span`] gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VadError {
+    /// The request was cancelled.
+    Cancelled,
+    /// whisper.cpp could not run the model.
+    Failed(String),
 }
 
 #[cfg(test)]
@@ -96,12 +170,12 @@ mod tests {
 
     #[test]
     fn a_word_is_speech_with_padding() {
-        // Six frames from frame 20: 192 ms, a short "yes".
-        let p = probs(&format!("{}XXXXXX{}", "0".repeat(20), "0".repeat(30)));
+        // Six frames from frame 50: 192 ms, a short "yes".
+        let p = probs(&format!("{}XXXXXX{}", "0".repeat(50), "0".repeat(30)));
         let n = p.len() * VAD_FRAME;
         assert_eq!(
             speech_span(&p, n),
-            Some(20 * VAD_FRAME - PAD_BEFORE..26 * VAD_FRAME + PAD_AFTER)
+            Some(50 * VAD_FRAME - PAD_BEFORE..56 * VAD_FRAME + PAD_AFTER)
         );
     }
 
@@ -109,8 +183,8 @@ mod tests {
     fn speech_continues_through_the_lower_threshold() {
         // One loud frame starts it; frames at 0.4 carry it to six frames long.
         assert_eq!(
-            span(&format!("{}44X444{}", "0".repeat(10), "0".repeat(20))),
-            Some(10 * VAD_FRAME - PAD_BEFORE..16 * VAD_FRAME + PAD_AFTER)
+            span(&format!("{}44X444{}", "0".repeat(40), "0".repeat(20))),
+            Some(40 * VAD_FRAME - PAD_BEFORE..46 * VAD_FRAME + PAD_AFTER)
         );
         // Without a frame at 0.5 the same run is not speech.
         assert_eq!(

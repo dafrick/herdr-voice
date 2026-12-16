@@ -45,6 +45,12 @@ struct Shared {
     shutdown: AtomicBool,
     /// Models loaded successfully so far.
     loads: AtomicU64,
+    /// VAD models loaded successfully so far.
+    vad_loads: AtomicU64,
+    /// The VAD model, when not the one next to each request's Whisper model.
+    vad_model: Option<PathBuf>,
+    /// Whether a missing VAD model was already logged.
+    vad_missing_logged: AtomicBool,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -58,11 +64,28 @@ pub struct WhisperTranscriber {
 
 impl WhisperTranscriber {
     /// Starts the worker thread. Loads nothing yet.
+    ///
+    /// Each request first runs the energy gate, then Silero VAD with [`vad::VAD_MODEL_FILE`] from the folder of
+    /// its Whisper model (design 18): no speech ends there, without Whisper, and Whisper hears only the span the
+    /// VAD found. Without that file, the request goes to Whisper after the gate alone, which is logged once.
     pub fn new() -> Result<Self, TranscribeError> {
+        Self::start(None)
+    }
+
+    /// Like [`new`](Self::new), but with the VAD model at `vad_model` instead of [`vad::VAD_MODEL_FILE`] next to
+    /// each request's Whisper model.
+    pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
+        Self::start(Some(vad_model))
+    }
+
+    fn start(vad_model: Option<PathBuf>) -> Result<Self, TranscribeError> {
         // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
         // transcript, and nothing may log transcript text (speech-transcription spec).
         whisper_rs::install_logging_hooks();
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            vad_model,
+            ..Shared::default()
+        });
         let (tx, worker) = spawn(&shared)?;
         Ok(Self {
             jobs: Mutex::new(Some(tx)),
@@ -71,16 +94,9 @@ impl WhisperTranscriber {
         })
     }
 
-    /// Like [`new`](Self::new), but with the VAD model at `vad_model` instead of [`vad::VAD_MODEL_FILE`] next to
-    /// each request's Whisper model.
-    pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
-        let _ = vad_model;
-        Self::new()
-    }
-
-    /// How many times the VAD model was loaded: once, unless it changes.
+    /// How many times a VAD model was loaded: stays the same while it is warm.
     pub fn vad_loads(&self) -> u64 {
-        0
+        self.shared.vad_loads.load(Ordering::Relaxed)
     }
 
     /// How many times a model was loaded: stays the same while the model is warm.
@@ -114,6 +130,7 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
     let (tx, rx) = mpsc::channel();
     let worker = Worker {
         loaded: None,
+        vad: None,
         failed: None,
         shared: Arc::clone(shared),
     };
@@ -171,6 +188,7 @@ struct Loaded {
 
 struct Worker {
     loaded: Option<Loaded>,
+    vad: Option<vad::Detector>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
     shared: Arc<Shared>,
@@ -188,6 +206,7 @@ impl Worker {
                         .unwrap_or_else(|_| {
                             // The model's state may be half-written: drop it, so the next request loads afresh.
                             self.loaded = None;
+                            self.vad = None;
                             Err(TranscribeError::Inference(
                                 "the Whisper worker failed".into(),
                             ))
@@ -235,6 +254,34 @@ impl Worker {
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))
     }
 
+    /// The VAD model for a request with Whisper model `model`, loaded if needed; `None` when its file is missing.
+    fn ensure_vad(&mut self, model: &Path) -> Result<Option<&mut vad::Detector>, TranscribeError> {
+        let path = self
+            .shared
+            .vad_model
+            .clone()
+            .unwrap_or_else(|| model.with_file_name(vad::VAD_MODEL_FILE));
+        if self.vad.as_ref().is_none_or(|d| d.path() != path) {
+            self.vad = None;
+            if !path.is_file() {
+                if !self.shared.vad_missing_logged.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "earful: no voice activity model at {}; deciding no speech with the energy gate alone",
+                        path.display()
+                    );
+                }
+                return Ok(None);
+            }
+            let detector = vad::Detector::load(&path).map_err(|message| TranscribeError::Load {
+                model: path.clone(),
+                message,
+            })?;
+            self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
+            self.vad = Some(detector);
+        }
+        Ok(self.vad.as_mut())
+    }
+
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
         let shared = Arc::clone(&self.shared);
         let token = request.cancel.clone();
@@ -245,6 +292,19 @@ impl Worker {
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
+        let audio: &[f32] = match self.ensure_vad(&request.model)? {
+            Some(detector) => match detector.speech_span(&request.audio, &cancelled) {
+                Ok(None) => return Ok(Transcript::NoSpeech),
+                Ok(Some(span)) => &request.audio[span],
+                Err(vad::VadError::Cancelled) => return Err(TranscribeError::Cancelled),
+                Err(vad::VadError::Failed(message)) => {
+                    return Err(TranscribeError::Inference(format!(
+                        "voice detection failed: {message}"
+                    )));
+                }
+            },
+            None => &request.audio,
+        };
         let loaded = self.ensure(&request.model)?;
         // An English-only model always transcribes English (speech-transcription spec, "Language").
         let language = match (&request.language, loaded.multilingual) {
@@ -279,7 +339,7 @@ impl Worker {
         }
         loaded
             .state
-            .full(params, &request.audio)
+            .full(params, audio)
             .map_err(|e| TranscribeError::Inference(e.to_string()))?;
         let eot = loaded.state_eot();
         let segments: Vec<Segment> = loaded
