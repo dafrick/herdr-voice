@@ -236,7 +236,7 @@ mod tests {
             audio: vec![],
             language: Language::Auto,
             vocabulary: vec![],
-            vad_model: None,
+            vad: crate::transcribe::Vad::Own,
             cancel: CancelToken::new(),
         }
     }
