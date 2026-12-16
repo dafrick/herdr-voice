@@ -150,6 +150,49 @@ impl AudioSource for SilenceSource {
     }
 }
 
+/// A machine without any input device: opening fails as `error_no_mic`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoDeviceSource;
+
+impl AudioSource for NoDeviceSource {
+    fn devices(&self) -> Result<Vec<Device>, AudioError> {
+        Ok(Vec::new())
+    }
+
+    fn open(&self, _choice: &DeviceChoice, _sink: FrameSink) -> Result<OpenInput, AudioError> {
+        Err(AudioError::NoDevice)
+    }
+}
+
+/// An input device that exists but cannot be opened (busy, no permission): opening fails as `error_mic`.
+#[derive(Debug, Clone)]
+pub struct UnavailableSource {
+    name: String,
+}
+
+impl UnavailableSource {
+    /// A device called `name` that fails to open.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+impl AudioSource for UnavailableSource {
+    fn devices(&self) -> Result<Vec<Device>, AudioError> {
+        Ok(vec![Device {
+            name: self.name.clone(),
+            default: true,
+        }])
+    }
+
+    fn open(&self, _choice: &DeviceChoice, _sink: FrameSink) -> Result<OpenInput, AudioError> {
+        Err(AudioError::Open {
+            device: self.name.clone(),
+            message: "the device is busy".into(),
+        })
+    }
+}
+
 struct StopOnDrop {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,

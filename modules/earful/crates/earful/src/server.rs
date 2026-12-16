@@ -14,9 +14,10 @@ use earful_proto::PROTOCOL_VERSION;
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::rpc::{self, Event, Method};
 use earful_proto::types::{
-    Backend, Config, ConfigSetParams, DictationResult, Empty, EventsSubscribeParams, HelloParams,
-    HelloResult, Level, ModelProgress, ModelsCancelParams, ModelsCancelResult, ModelsInstallParams,
-    ModelsRemoveParams, ServiceStopParams, Session, Sink, Topic,
+    Backend, Config, ConfigSetParams, DictationCancelParams, DictationFinishParams,
+    DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult, Level, ModelProgress,
+    ModelsCancelParams, ModelsCancelResult, ModelsInstallParams, ModelsRemoveParams,
+    ResultCopyParams, ResultDeliverParams, ServiceStopParams, Session, Topic,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -42,12 +43,15 @@ use crate::models::download::Fetch;
 use crate::models::{ModelError, Models};
 use crate::paths::Paths;
 use crate::runtime::ConnectionInfo;
+use crate::session::{self, Deps, Engine};
 
 /// The largest message (and frame) a client may send.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// How long a new connection has to complete the WebSocket handshake and send `hello`. A real client does both
 /// in milliseconds; a short limit keeps idle sockets from holding the pre-hello slots.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long stopping at once waits for a cancelled session to end.
+const SESSION_END_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long stopping waits for connections to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The most connections that have not sent `hello` yet; more are closed straight away. Anyone on the machine can
@@ -71,15 +75,15 @@ pub struct Options {
     pub fetch: Fetch,
     /// Earful's own version.
     pub service_version: String,
-    /// The sinks this build can deliver to.
-    pub sinks: Vec<Sink>,
     /// The Whisper backend.
     pub backend: Backend,
+    /// What dictations record from, transcribe with and deliver to; `hello` reports its sinks.
+    pub engine: Deps,
 }
 
 impl Options {
-    /// The options for this build with `config`, kept in memory and without models. No sink can deliver until
-    /// the sinks land (task 6), so the list is empty.
+    /// The options for this build with `config`: kept in memory and without models (so a start fails with
+    /// `error_model`), the real microphone, Whisper and sinks, and the last result in memory.
     pub fn new(config: Config) -> Options {
         Options {
             config,
@@ -88,8 +92,8 @@ impl Options {
             catalogue: Catalogue::builtin(),
             fetch: Fetch::default(),
             service_version: env!("CARGO_PKG_VERSION").into(),
-            sinks: Vec::new(),
             backend: Backend::Cpu,
+            engine: Deps::system(None),
         }
     }
 
@@ -156,6 +160,7 @@ impl Handle {
 struct Shared {
     hub: Hub,
     handle: Handle,
+    engine: Engine,
     hello: HelloResult,
     config: config::Store,
     models: Option<Models>,
@@ -274,6 +279,9 @@ impl Server {
         let port = listener.local_addr()?.port();
         let (closing_tx, closing_rx) = watch::channel(false);
         let hub = Hub::default();
+        let handle = Handle {
+            stop: watch::Sender::new(Stop::None),
+        };
         let store = config::Store::new(options.config, options.config_file, options.catalogue);
         let models = options
             .models_dir
@@ -281,18 +289,30 @@ impl Server {
         if let Some(models) = &models {
             models.refresh_needs();
         }
+        let live = store.clone();
+        let mut deps = options.engine;
+        let resolver = deps
+            .model
+            .take()
+            .unwrap_or_else(|| session::installed_model(models.clone(), store.clone()));
+        let engine = Engine::new(
+            hub.clone(),
+            deps,
+            resolver,
+            Arc::new(move || live.get()),
+            handle.stopping(),
+        );
         let shared = Shared {
             hub,
-            handle: Handle {
-                stop: watch::Sender::new(Stop::None),
-            },
+            handle,
             hello: HelloResult {
                 service_version: options.service_version,
                 protocol: PROTOCOL_VERSION.into(),
                 features: Vec::new(),
-                sinks: options.sinks,
+                sinks: engine.sinks(),
                 backend: options.backend,
             },
+            engine,
             config: store,
             models,
             token: new_token()?,
@@ -395,6 +415,16 @@ impl Server {
         if let Some(models) = &shared.models {
             models.cancel_all();
         }
+        // A signal is a stop with `--now`: cancel the session and give it a moment to end, so its outcome is
+        // published and its inference stopped before the runtime goes.
+        if !state.borrow().sessions.is_empty() {
+            shared.engine.cancel_all();
+            let _ = timeout(
+                SESSION_END_TIMEOUT,
+                state.wait_for(|s| s.sessions.is_empty()),
+            )
+            .await;
+        }
         before_close();
         let _ = closing.send(true);
         let _ = timeout(CLOSE_TIMEOUT, async {
@@ -431,9 +461,12 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, pending: Owned
     let Ok(Some((ws, client, slot))) = accepted else {
         return;
     };
-    let id = ConnectionId::next();
-    let _listed = shared.hub.register(ClientConnection { id, client });
-    Connection::new(id, shared).run(ws).await;
+    let me = ClientConnection {
+        id: ConnectionId::next(),
+        client,
+    };
+    let _listed = shared.hub.register(me.clone());
+    Connection::new(me, shared).run(ws).await;
     drop(slot);
 }
 
@@ -554,7 +587,7 @@ async fn next_event<T: Clone>(rx: &mut Option<broadcast::Receiver<T>>) -> Option
 }
 
 struct Connection {
-    id: ConnectionId,
+    me: ClientConnection,
     shared: Arc<Shared>,
     state: Option<watch::Receiver<earful_proto::types::State>>,
     level: Option<broadcast::Receiver<Level>>,
@@ -567,9 +600,9 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(id: ConnectionId, shared: Arc<Shared>) -> Connection {
+    fn new(me: ClientConnection, shared: Arc<Shared>) -> Connection {
         Connection {
-            id,
+            me,
             shared,
             state: None,
             level: None,
@@ -587,12 +620,24 @@ impl Connection {
             tokio::select! {
                 biased;
                 () = async { drop(closing.wait_for(|c| *c).await) } => {
+                    // The last state (a session cancelled by the stop) and a result that ended just before it
+                    // still reach the client.
+                    let changed = self.state_pending
+                        || self.state.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(false));
+                    if changed && let Some(state) = self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) {
+                        let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state)).await;
+                    }
+                    while let Some(Ok((to, result))) = self.results.as_mut().map(|rx| rx.try_recv()) {
+                        if to == self.me.id {
+                            let _ = send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result)).await;
+                        }
+                    }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
                     return;
                 }
                 message = ws.next() => match message {
                     Some(Ok(Message::Text(text))) => {
-                        if let Some(reply) = self.handle(&text) && !send(&mut ws, reply.to_text()).await {
+                        if let Some(reply) = self.handle(&text).await && !send(&mut ws, reply.to_text()).await {
                             return;
                         }
                     }
@@ -635,7 +680,7 @@ impl Connection {
                     }
                 }
                 Some((to, result)) = next_event(&mut self.results) => {
-                    if to == self.id
+                    if to == self.me.id
                         && !send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result)).await
                     {
                         return;
@@ -646,21 +691,23 @@ impl Connection {
     }
 
     /// Handles one message; returns the reply, or `None` for a notification.
-    fn handle(&mut self, text: &str) -> Option<Response> {
+    async fn handle(&mut self, text: &str) -> Option<Response> {
         let request = match jsonrpc::parse_request(text) {
             Ok(request) => request,
             Err(response) => return Some(*response),
         };
         let id = request.id?;
-        Some(match self.dispatch(&request.method, request.params) {
+        Some(match self.dispatch(&request.method, request.params).await {
             Ok(result) => Response::ok(id, result),
             Err(error) => Response::err(id, error),
         })
     }
 
     /// The dispatch table. Methods whose engines are not built yet fail with the standard "method not found"
-    /// code and a message that says so; no protocol error code fits "not in this build".
-    fn dispatch(&mut self, method: &str, params: Option<Value>) -> Result<Value, RpcError> {
+    /// code and a message that says so; no protocol error code fits "not in this build". Calls that wait on
+    /// the microphone, a sink or the clipboard hold only this connection's loop.
+    async fn dispatch(&mut self, method: &str, params: Option<Value>) -> Result<Value, RpcError> {
+        let engine = self.shared.engine.clone();
         match method {
             rpc::Hello::NAME => Err(RpcError::standard(
                 INVALID_REQUEST,
@@ -673,8 +720,36 @@ impl Connection {
                 if let Some(models) = &self.shared.models {
                     models.refresh_needs();
                 }
-                Ok(self.shared.hub.state())
+                Ok(engine.status())
             }),
+            rpc::DictationStart::NAME => {
+                let params = decode::<rpc::DictationStart>(params)?;
+                encode::<rpc::DictationStart>(engine.start(&self.me, params).await?)
+            }
+            rpc::DictationFinish::NAME => {
+                call::<rpc::DictationFinish>(params, |p: DictationFinishParams| {
+                    engine.finish(&p.id)
+                })
+            }
+            rpc::DictationCancel::NAME => {
+                call::<rpc::DictationCancel>(params, |p: DictationCancelParams| {
+                    engine.cancel(&p.id)
+                })
+            }
+            rpc::DevicesList::NAME => {
+                decode::<rpc::DevicesList>(params)?;
+                encode::<rpc::DevicesList>(engine.devices().await?)
+            }
+            rpc::ResultLast::NAME => call::<rpc::ResultLast>(params, |_| Ok(engine.last())),
+            rpc::ResultCopy::NAME => {
+                let params: ResultCopyParams = decode::<rpc::ResultCopy>(params)?;
+                encode::<rpc::ResultCopy>(engine.copy(params).await?)
+            }
+            rpc::ResultDeliver::NAME => {
+                let params: ResultDeliverParams = decode::<rpc::ResultDeliver>(params)?;
+                encode::<rpc::ResultDeliver>(engine.deliver(params).await?)
+            }
+            rpc::ResultClear::NAME => call::<rpc::ResultClear>(params, |_| engine.clear()),
             rpc::ConfigGet::NAME => {
                 call::<rpc::ConfigGet>(params, |_| Ok(self.shared.config.get()))
             }
@@ -822,10 +897,18 @@ fn call<M: Method>(
     params: Option<Value>,
     f: impl FnOnce(M::Params) -> Result<M::Result, RpcError>,
 ) -> Result<Value, RpcError> {
+    encode::<M>(f(decode::<M>(params)?)?)
+}
+
+/// Decodes the params of `M`; absent params count as `{}`.
+fn decode<M: Method>(params: Option<Value>) -> Result<M::Params, RpcError> {
     let params = params.unwrap_or_else(|| Value::Object(Default::default()));
-    let params = serde_json::from_value(params)
-        .map_err(|err| RpcError::standard(INVALID_PARAMS, format!("Invalid params: {err}")))?;
-    let result = f(params)?;
+    serde_json::from_value(params)
+        .map_err(|err| RpcError::standard(INVALID_PARAMS, format!("Invalid params: {err}")))
+}
+
+/// Encodes the result of `M`.
+fn encode<M: Method>(result: M::Result) -> Result<Value, RpcError> {
     serde_json::to_value(result)
         .map_err(|_| RpcError::standard(jsonrpc::INTERNAL_ERROR, "Internal error"))
 }

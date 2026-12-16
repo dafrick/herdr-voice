@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use prompt::initial_prompt;
 #[cfg(any(test, feature = "test-mode"))]
-pub use script::{Script, ScriptedTranscriber};
+pub use script::{Script, ScriptClipboard, ScriptedTranscriber};
 pub use whisper::{WhisperTranscriber, backend, known_language};
 
 /// The language to transcribe.

@@ -5,7 +5,8 @@ machine with Whisper, and delivers the text where the client asks: a herdr termi
 itself. Any app can use it through its local WebSocket protocol or its `earful` command.
 
 Status: in development. The service shell runs (start on demand, connection, events, stop, idle exit), and so do
-settings and model downloads; recording, transcription and delivery are not built yet and answer "not implemented". The plan is in
+settings and model downloads, and dictations: recording, transcription, the replacement rules, delivery through
+the sinks and the last result. The plan is in
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
 ## What it is for
@@ -21,6 +22,10 @@ scripts). Text and TOON end with suggested next commands.
 | Command | What it does |
 |---|---|
 | `earful` | Home view: whether the service runs, and what to run next. Never starts it. |
+| `earful start [--sink clipboard\|return\|herdr-terminal] [--terminal ID [--machine NAME]] [--limit S] [--json]` | Start a dictation; prints `{id}` at once. Starts the service. |
+| `earful finish [ID] [--json]` | Stop recording (the active dictation without an id); the text is transcribed and delivered. |
+| `earful cancel [ID] [--json]` | Discard a dictation while it records or transcribes; nothing is delivered or kept. Once it is delivering it is too late: the text is delivered and kept as usual, and the command says so. |
+| `earful last [--json]` | The last result with its text (`DictationResult`), or null. Never starts the service. |
 | `earful status [--json]` | `{running, pid, service_version, protocol, state}`, or `{running: false}`. Never starts it. |
 | `earful version [--json]` | `{version, protocol}`. Never starts the service. |
 | `earful service connect [--json]` | `{url, token}` for a WebSocket client, starting the service if none runs. |
@@ -43,7 +48,8 @@ A failure prints `{error: {code, message, hint}}` on stdout in the selected form
 
 The service exits after `idle_exit_s` (default 600) without a dictation, even with clients connected, and closes
 their connections. Its files are in `$XDG_RUNTIME_DIR/earful/` (0700): `connection.json` (`{url, token, pid}`,
-0600) and `earful.lock`. Settings are in `$XDG_CONFIG_HOME/earful/config.toml` (0600), which Earful writes; change
+0600), `earful.lock` and, after a dictation with text, `last.json` (0600), which stays until logout or
+`result.clear`. Settings are in `$XDG_CONFIG_HOME/earful/config.toml` (0600), which Earful writes; change
 it with `earful config set` or `config.set`. An invalid file, or one with a key it may not hold, stops the service
 from starting, with a message naming the setting. Models are in `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`, 0644), downloaded only from the
 compiled-in catalogue (the official whisper.cpp files on Hugging Face, pinned to one commit) over HTTPS and checked

@@ -49,6 +49,11 @@ whisper-rs = "=0.16.0"
 name = "config_models"
 required-features = ["test-mode"]
 
+# Dictation sessions end to end over the WebSocket, with a test-mode service (tasks 5.1–5.4, 9.0).
+[[test]]
+name = "sessions"
+required-features = ["test-mode"]
+
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
 [[test]]
 name = "model-tiny"

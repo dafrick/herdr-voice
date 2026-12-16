@@ -10,7 +10,8 @@
 //!     { "result": "text", "text": "hello world", "delay_ms": 500 },
 //!     { "result": "no_speech" },
 //!     { "result": "error", "detail": "model crashed", "delay_ms": 100 }
-//!   ]
+//!   ],
+//!   "clipboard": { "to": "file", "path": "clipboard.txt" }
 //! }
 //! ```
 
@@ -21,7 +22,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::{Request, TranscribeError, Transcriber, Transcript};
-use crate::audio::{AtEnd, AudioSource, FileSource, Pace, SilenceSource};
+use crate::audio::{
+    AtEnd, AudioSource, FileSource, NoDeviceSource, Pace, SilenceSource, UnavailableSource,
+};
 
 /// The script format version this build reads.
 pub const SCRIPT_VERSION: u32 = 1;
@@ -39,6 +42,25 @@ pub struct Script {
     /// transcription returns no speech.
     #[serde(default)]
     pub transcripts: Vec<ScriptedResult>,
+    /// Where the service's clipboard writes: the system clipboard (the default), a file, or nowhere.
+    #[serde(default)]
+    pub clipboard: ScriptClipboard,
+}
+
+/// The clipboard of a test-mode service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScriptClipboard {
+    /// The desktop's clipboard, as without a script (the default).
+    #[default]
+    System,
+    /// A file that each copy replaces (0600); `path` is relative to the script's folder.
+    File {
+        /// The file.
+        path: PathBuf,
+    },
+    /// No clipboard: every copy fails, as on a desktop without clipboard access.
+    Unavailable,
 }
 
 /// The audio a test-mode service records.
@@ -55,6 +77,13 @@ pub enum ScriptAudio {
         /// What the microphone does after the file ends: `silence` (default), `stop` or `lost` (unplugged).
         #[serde(default = "default_at_end")]
         at_end: AtEnd,
+    },
+    /// No input device at all: a dictation ends with `error_no_mic`.
+    None,
+    /// An input device called `device` that cannot be opened: a dictation ends with `error_mic`.
+    Unavailable {
+        /// The device name.
+        device: String,
     },
 }
 
@@ -106,6 +135,11 @@ impl Script {
         {
             *path = base.join(&*path);
         }
+        if let ScriptClipboard::File { path } = &mut script.clipboard
+            && path.is_relative()
+        {
+            *path = base.join(&*path);
+        }
         Ok(script)
     }
 
@@ -124,6 +158,8 @@ impl Script {
                     .at_end(*at_end)
                     .pace(Pace::RealTime),
             ),
+            ScriptAudio::None => Box::new(NoDeviceSource),
+            ScriptAudio::Unavailable { device } => Box::new(UnavailableSource::new(device)),
         })
     }
 
@@ -256,6 +292,51 @@ mod tests {
                 path: "/a.wav".into(),
                 at_end: AtEnd::Silence
             }
+        );
+    }
+
+    #[test]
+    fn failing_microphones_and_clipboards() {
+        let s = Script::parse(
+            r#"{"version": 1, "audio": {"source": "none"}, "clipboard": {"to": "file", "path": "clip.txt"}}"#,
+            Path::new("/x"),
+        )
+        .unwrap();
+        assert_eq!(s.audio, ScriptAudio::None);
+        assert_eq!(
+            s.clipboard,
+            ScriptClipboard::File {
+                path: "/x/clip.txt".into()
+            }
+        );
+        assert!(matches!(
+            s.audio_source().unwrap().devices().as_deref(),
+            Ok([])
+        ));
+        let s = Script::parse(
+            r#"{"version": 1, "audio": {"source": "unavailable", "device": "USB Mic"}, "clipboard": {"to": "unavailable"}}"#,
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(
+            s.audio,
+            ScriptAudio::Unavailable {
+                device: "USB Mic".into()
+            }
+        );
+        assert_eq!(s.clipboard, ScriptClipboard::Unavailable);
+        assert_eq!(
+            Script::parse(r#"{"version": 1}"#, Path::new("."))
+                .unwrap()
+                .clipboard,
+            ScriptClipboard::System
+        );
+        assert!(
+            Script::parse(
+                r#"{"version": 1, "clipboard": {"to": "file"}}"#,
+                Path::new(".")
+            )
+            .is_err()
         );
     }
 

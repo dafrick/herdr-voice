@@ -10,8 +10,13 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use earful_proto::PROTOCOL_VERSION;
 use earful_proto::errors::ErrorCode;
-use earful_proto::rpc::{DictationStatus, ServiceStop};
-use earful_proto::types::{Empty, ServiceStopParams, State};
+use earful_proto::rpc::{
+    DictationCancel, DictationFinish, DictationStart, DictationStatus, ResultLast, ServiceStop,
+};
+use earful_proto::types::{
+    DictationCancelParams, DictationFinishParams, DictationResult, DictationStartParams, Empty,
+    OutcomeCode, ServiceStopParams, Sink, State, Target,
+};
 use serde_json::json;
 
 use crate::client::{self, Client, ClientError, StartError};
@@ -27,7 +32,15 @@ use crate::serve;
 #[command(
     name = "earful",
     version,
-    after_help = "Examples:\n  earful status\n  earful models install base\n  earful config set language=de\n  earful service connect --json\n  earful version --json\n\nExit codes: 0 success, 1 error, 2 usage error."
+    after_help = "Examples:
+  earful start --sink clipboard
+  earful finish
+  earful last --json
+  earful models install base
+  earful config set language=de
+  earful status
+
+Exit codes: 0 success, 1 error, 2 usage error."
 )]
 struct Cli {
     /// Print JSON (the stable format for scripts).
@@ -39,6 +52,39 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Start a dictation and print its id; the text goes to the sink once you finish. Starts the service.
+    #[command(
+        after_help = "Examples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
+    )]
+    Start {
+        /// Where the text goes: `clipboard`, `return` (kept for `earful last`) or `herdr-terminal`.
+        #[arg(long, value_enum, default_value = "clipboard")]
+        sink: SinkArg,
+        /// The herdr terminal, for sink `herdr-terminal` (for example `t7`).
+        #[arg(long, value_name = "ID")]
+        terminal: Option<String>,
+        /// The machine the terminal runs on, when it is not this one.
+        #[arg(long, value_name = "NAME", requires = "terminal")]
+        machine: Option<String>,
+        /// Stop recording after this many seconds; the config's limit when left out.
+        #[arg(long, value_name = "SECONDS")]
+        limit: Option<u32>,
+    },
+    /// Stop recording, then transcribe and deliver. Without an id, the active dictation.
+    #[command(after_help = "Examples:\n  earful finish\n  earful finish d-1a2b3c4d5e6f7a8b --json")]
+    Finish {
+        /// The dictation's id, from `earful start` or `earful status`.
+        id: Option<String>,
+    },
+    /// Discard a dictation; nothing is delivered or kept. Without an id, the active dictation.
+    #[command(after_help = "Examples:\n  earful cancel\n  earful cancel d-1a2b3c4d5e6f7a8b --json")]
+    Cancel {
+        /// The dictation's id, from `earful start` or `earful status`.
+        id: Option<String>,
+    },
+    /// Print the last result with its text, or nothing; never starts the service.
+    #[command(after_help = "Examples:\n  earful last\n  earful last --json")]
+    Last,
     /// Show whether the service runs and its active dictations; never starts it.
     #[command(after_help = "Examples:\n  earful status\n  earful status --json")]
     Status,
@@ -70,7 +116,33 @@ enum Command {
         /// the service pass it.
         #[arg(long)]
         detach: bool,
+        /// Test mode: record and transcribe as this test script says, instead of the microphone and Whisper.
+        /// Only in builds with the `test-mode` feature.
+        #[cfg(feature = "test-mode")]
+        #[arg(long, value_name = "FILE")]
+        test_script: Option<std::path::PathBuf>,
     },
+}
+
+/// The sinks the CLI can name.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum SinkArg {
+    /// The system clipboard.
+    Clipboard,
+    /// Kept for `earful last`; nothing is inserted anywhere.
+    Return,
+    /// A herdr terminal, pasted without pressing Enter.
+    HerdrTerminal,
+}
+
+impl From<SinkArg> for Sink {
+    fn from(sink: SinkArg) -> Sink {
+        match sink {
+            SinkArg::Clipboard => Sink::Clipboard,
+            SinkArg::Return => Sink::Return,
+            SinkArg::HerdrTerminal => Sink::HerdrTerminal,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -227,7 +299,29 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
         None => home(),
         Some(Command::Version) => Ok(version()),
         Some(Command::Status) => status(),
-        Some(Command::Serve { detach }) => run_serve(detach),
+        Some(Command::Start {
+            sink,
+            terminal,
+            machine,
+            limit,
+        }) => start(DictationStartParams {
+            sink: sink.into(),
+            target: terminal.map(|terminal| Target { terminal, machine }),
+            limit_s: limit,
+        }),
+        Some(Command::Finish { id }) => finish(id),
+        Some(Command::Cancel { id }) => cancel(id),
+        Some(Command::Last) => last(),
+        #[cfg(feature = "test-mode")]
+        Some(Command::Serve {
+            detach,
+            test_script,
+        }) => run_serve(
+            detach,
+            test_script.map_or(serve::Engine::System, serve::Engine::Script),
+        ),
+        #[cfg(not(feature = "test-mode"))]
+        Some(Command::Serve { detach }) => run_serve(detach, serve::Engine::System),
         Some(Command::Service(ServiceCommand::Connect)) => connect(),
         Some(Command::Service(ServiceCommand::Stop { now })) => stop(now),
         Some(Command::Config(command)) => settings::config(command),
@@ -371,12 +465,150 @@ fn stop(now: bool) -> Result<Output, Failure> {
     })
 }
 
-fn run_serve(detach: bool) -> Result<Output, Failure> {
+fn sink_name(sink: Sink) -> String {
+    serde_json::to_value(sink)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+fn start(params: DictationStartParams) -> Result<Output, Failure> {
+    let paths = paths()?;
+    let sink = sink_name(params.sink);
+    runtime()?.block_on(async {
+        let mut client = client::connect_or_start(&paths)
+            .await
+            .map_err(start_failure)?;
+        let started = client
+            .call::<DictationStart>(&params)
+            .await
+            .map_err(service_failure)?;
+        Ok(Output::new(
+            json!({"id": started.id}),
+            format!(
+                "Dictating ({}), text to {sink}. Speak, then run `earful finish`.",
+                started.id
+            ),
+        )
+        .next(&["earful finish", "earful cancel", "earful status"]))
+    })
+}
+
+fn no_session(why: &str) -> Failure {
+    Failure::new(
+        "session_not_found",
+        format!("No active dictation: {why}"),
+        "Start one with `earful start`.",
+    )
+}
+
+/// Connects to the running service and names the session: `id`, or the active one. Never starts the service.
+async fn active_session(paths: &Paths, id: Option<String>) -> Result<(Client, String), Failure> {
+    let Some(mut client) = client::connect_running(paths).await.map_err(rpc_failure)? else {
+        return Err(no_session("Earful is not running"));
+    };
+    let id = match id {
+        Some(id) => id,
+        None => {
+            let state = client
+                .call::<DictationStatus>(&Empty {})
+                .await
+                .map_err(service_failure)?;
+            let session = state.sessions.into_iter().next();
+            session
+                .map(|s| s.id)
+                .ok_or_else(|| no_session("nothing is recording"))?
+        }
+    };
+    Ok((client, id))
+}
+
+fn finish(id: Option<String>) -> Result<Output, Failure> {
+    let paths = paths()?;
+    runtime()?.block_on(async {
+        let (mut client, id) = active_session(&paths, id).await?;
+        client
+            .call::<DictationFinish>(&DictationFinishParams { id: id.clone() })
+            .await
+            .map_err(service_failure)?;
+        Ok(Output::new(
+            json!({}),
+            format!("Finishing {id}: transcribing, then delivering."),
+        )
+        .next(&["earful status", "earful last"]))
+    })
+}
+
+fn cancel(id: Option<String>) -> Result<Output, Failure> {
+    let paths = paths()?;
+    runtime()?.block_on(async {
+        let (mut client, id) = active_session(&paths, id).await?;
+        client
+            .call::<DictationCancel>(&DictationCancelParams { id: id.clone() })
+            .await
+            .map_err(service_failure)?;
+        // A dictation that is already delivering cannot be cancelled; say how it really ended.
+        let mut ended = None;
+        for _ in 0..40 {
+            let state = client
+                .call::<DictationStatus>(&Empty {})
+                .await
+                .map_err(service_failure)?;
+            if !state.sessions.iter().any(|s| s.id == id) {
+                ended = state.last_outcome.filter(|o| o.id == id).map(|o| o.code);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let text = match ended {
+            None | Some(OutcomeCode::Cancelled) => format!("Cancelled {id}; nothing is kept."),
+            Some(code) => format!(
+                "Too late to cancel {id}: it was already delivering, and ended {}. The text is kept; see `earful last`.",
+                serde_json::to_value(code)
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default()
+            ),
+        };
+        Ok(Output::new(json!({}), text).next(&["earful last", "earful start", "earful status"]))
+    })
+}
+
+/// The last result: from the service when it runs, else from `last.json`, which outlives it until logout.
+fn last() -> Result<Output, Failure> {
+    let paths = paths()?;
+    let result: Option<DictationResult> = runtime()?.block_on(async {
+        match client::connect_running(&paths).await.map_err(rpc_failure)? {
+            Some(mut client) => client
+                .call::<ResultLast>(&Empty {})
+                .await
+                .map_err(service_failure),
+            None => Ok(crate::session::last::read(&paths.runtime_dir)),
+        }
+    })?;
+    let Some(result) = result else {
+        return Ok(Output::new(json!(null), "No result is kept.").next(&["earful start"]));
+    };
+    let code = serde_json::to_value(result.outcome.code)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let text = format!(
+        "{}\n\n{} ({code}, sink {})",
+        result.text,
+        result.id,
+        sink_name(result.sink)
+    );
+    let data = serde_json::to_value(&result).unwrap_or_default();
+    Ok(Output::new(data, text).next(&["earful start", "earful status"]))
+}
+
+fn run_serve(detach: bool, engine: serve::Engine) -> Result<Output, Failure> {
     let paths = paths()?;
     if detach && let Err(err) = serve::detach() {
         eprintln!("earful: cannot leave the terminal's session ({err}); serving in this one");
     }
-    match serve::run(&paths) {
+    match serve::run(&paths, &engine) {
         Ok(serve::Outcome::AlreadyRunning) => Ok(Output::new(
             json!({"running": true, "started": false}),
             "Earful is already running; this one exits.",
