@@ -67,6 +67,12 @@ impl FileSource {
         Ok(Self::new(format!("file:{}", path.display()), samples, rate))
     }
 
+    /// Gives the device a name (`devices.list`, `Session.device`) other than its file's.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
     /// Sets what happens after the last sample (default: silence).
     pub fn at_end(mut self, at_end: AtEnd) -> Self {
         self.at_end = at_end;
@@ -206,12 +212,23 @@ impl AudioSource for UnavailableSource {
 pub struct SlowSource {
     inner: Box<dyn AudioSource>,
     delay: Duration,
+    gate: Option<std::path::PathBuf>,
 }
 
 impl SlowSource {
     /// `inner`, opening only after `delay`.
     pub fn new(inner: Box<dyn AudioSource>, delay: Duration) -> Self {
-        Self { inner, delay }
+        Self {
+            inner,
+            delay,
+            gate: None,
+        }
+    }
+
+    /// Also waits, after the delay, until `gate` exists (test scripts' `open_until`).
+    pub fn gated(mut self, gate: Option<std::path::PathBuf>) -> Self {
+        self.gate = gate;
+        self
     }
 }
 
@@ -222,6 +239,9 @@ impl AudioSource for SlowSource {
 
     fn open(&self, choice: &DeviceChoice, sink: FrameSink) -> Result<OpenInput, AudioError> {
         std::thread::sleep(self.delay);
+        if let Some(gate) = &self.gate {
+            crate::transcribe::script::wait_for_gate(gate, || false);
+        }
         self.inner.open(choice, sink)
     }
 }

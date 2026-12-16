@@ -7,6 +7,9 @@ import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Script } from "../../../../scripts/journeys/journey.ts";
 import { agentReady, clickMic, mod, openAgent, options } from "./helpers.ts";
 
+/** The hidden copy "Skip, use the key" places: it draws nothing, so messages come as herdr notifications. */
+const keyOnly = { ...options, floating: { main: [{ id: "herdr-voice-mic", content: { mod, props: { journey: true, hidden: true } }, edge: "bottom", align: "end" }] } };
+
 test.use({ journeyOptions: options });
 
 const lines = "Rename the config loader\nthen run the tests";
@@ -126,6 +129,32 @@ test.describe("J1.3 When it can't paste as is", () => {
       await expect(herdr).toShowNoNotes();
       await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader then run the tests");
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+    });
+  });
+
+  test.describe("without the mic on screen", () => {
+    test.use({ journeyOptions: keyOnly });
+
+    test("Mic not on screen", async ({ herdr, journey, earful }) => {
+      await startEarful(earful);
+      let terminal = "";
+      await journey.note("start-key-only", "An agent runs; you skipped the mic, so only the key dictates", async () => {
+        terminal = await openAgent(herdr);
+      });
+      await journey.check("no-mic-shown", "No mic is drawn; a hidden copy answers the key", async () => {
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+        await expect(herdr).toShowInMod(mod, "mic");
+      });
+      await journey.you("press-key-key-only", "You press Ctrl+Space in the agent's pane", () => herdr.key("space", "Control_L"));
+      await journey.check("recording-key-only", "It records, with nothing drawn", async () => {
+        await expect(herdr).toShowInMod(mod, "recording");
+      });
+      await journey.you("close-pane-key-only", "The agent's pane closes while you speak", { branch: "mic not on screen" }, () => herdr.do("terminal.kill", { terminal }));
+      await journey.you("finish-key-only", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
+      await journey.outcome("copied-note", "A herdr notification says “Copied to clipboard”; the text is on the clipboard", async () => {
+        await expect(herdr).toShowNote("Copied to clipboard");
+        expect(earful.clipboard()).toBe(lines);
+      });
     });
   });
 });

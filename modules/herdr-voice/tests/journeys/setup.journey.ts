@@ -3,20 +3,33 @@
 // is installed but not placed; setup opens from the palette. Earful runs in test mode: on PATH, or installed by
 // setup from a release made of the test-mode build and served by a local fixture server (never a real release),
 // with a model catalogue served the same way (Earful's CONTRIBUTING, "Test scripts").
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
-import type { Earful, Release } from "../../../../scripts/journeys/journey.ts";
-import { mod, openAgent, openSetup, options, popup, writeLock } from "./helpers.ts";
+import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
+import { clickMic, mod, openAgent, openSetup, options, popup, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 
-/** The script of a path: the release's models (`installed` already in the models folder), and what is said. */
-async function prepare(earful: Earful, { installed = true, silent = false, badChecksum = false } = {}): Promise<Release> {
+/** Two microphones: the default hears nothing (muted, or not the one in use), the headset hears you. */
+const twoMics = [
+  { name: "Built-in Microphone", default: true, level: 0 },
+  { name: "USB Headset", level: 0.6 },
+];
+
+/**
+ * The script of a path: the release's models (`installed` already in the models folder), and what is said.
+ * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail.
+ */
+async function prepare(
+  earful: Earful,
+  { installed = true, silent = false, badChecksum = false, devices, brokenModel = false }: { installed?: boolean; silent?: boolean; badChecksum?: boolean; devices?: Script["devices"]; brokenModel?: boolean } = {},
+): Promise<Release> {
   const release = await earful.serveRelease({ badChecksum });
+  const models = brokenModel ? release.models.map((m) => (m.id === "base" ? { ...m, url: `${release.base}/models/missing.bin` } : m)) : release.models;
   earful.script({
-    models: release.models,
-    audio: silent ? { source: "silence" } : { source: "wav", path: earful.writeTone() },
+    models,
+    ...(devices ? { devices } : { audio: silent ? { source: "silence" as const } : { source: "wav" as const, path: earful.writeTone() } }),
     transcripts: [{ result: "text", text: sentence, delay_ms: 300 }],
   });
   if (installed) for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
@@ -69,11 +82,72 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "That's it");
         await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
         await expect(herdr).not.toShowInTerminal(terminal, "Open the settings");
+        await expect(herdr).toShowInMod(popup, "The text looks wrong");
         await expect(herdr).toShowNoNotes();
       });
       await journey.you("done", "You press Enter: “Done”", () => herdr.key("Return"));
       await journey.outcome("set", "Setup is done: press Ctrl+Space in a terminal to dictate", async () => {
         await expect(herdr).toShowInMod(popup, "step:done");
+      });
+    });
+  });
+
+  test.describe("with Earful on PATH, problems", () => {
+    test.use({ journeyOptions: { earful: true, mergeKeys: false } });
+
+    test("Ctrl+Space already taken", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      let action = "";
+      await journey.note("start-key-taken", "Earful and a model are there; your keys.json already binds Ctrl+Space", async () => {
+        action = takeCtrlSpace(herdr);
+      });
+      await openSetup(herdr, journey, "choose-setup-key-taken", "Ctrl+Space taken");
+      await journey.check("key-taken", "Setup says Ctrl+Space is taken and offers three other keys", async () => {
+        await expect(herdr).toShowInMod(popup, `Ctrl+Space already runs ${action}; pick another key.`);
+        await expect(herdr).toShowInMod(popup, "Use Ctrl+Alt+Space");
+        await expect(herdr).toShowInMod(popup, "Use Alt+Shift+Space");
+        await expect(herdr).toShowInMod(popup, "Use F8");
+      });
+      await journey.you("use-other-key", "You press Enter: “Use Ctrl+Alt+Space”", { branch: "taken" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Alt+Space");
+      });
+      await journey.outcome("other-key-set", "Ctrl+Alt+Space toggles dictation; your Ctrl+Space binding is kept", async () => {
+        await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Alt+Space");
+        await expect(herdr).toShowInMod(popup, "step:mic");
+        const keys = JSON.parse(readFileSync(join(herdr.home, "keys.json"), "utf8")) as { global: Record<string, string> };
+        expect(keys.global["ctrl-space"]).toBe(action);
+        expect(keys.global["ctrl-alt-space"]).toBe("herdr-voice.toggle");
+      });
+    });
+
+    test("Model download fails", async ({ herdr, journey, earful }) => {
+      await prepare(earful, { installed: false, brokenModel: true });
+      await journey.note("start-no-model", "Earful is on PATH; no speech model is installed yet", () => {});
+      await openSetup(herdr, journey, "choose-setup-no-model", "no model");
+      await journey.check("model-offered", "Setup asks for a speech model and suggests base", async () => {
+        await expect(herdr).toShowInMod(popup, "Pick a speech model");
+        await expect(herdr).toShowInMod(popup, "Download base");
+      });
+      await journey.you("download-model-fails", "You press Enter: “Download base”; the download fails", { branch: "download fails" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "Retry", { timeout: 30_000 });
+      });
+      await journey.outcome("model-failed", "Setup says dictation is unavailable: the server refused the download; Retry, or pick another model", async () => {
+        await expect(herdr).toShowInMod(popup, "Dictation unavailable: the speech model base couldn't be downloaded. The download server refused it. Try again later or pick another model.");
+        await expect(herdr).toShowInMod(popup, "Retry");
+        await expect(herdr).toShowInMod(popup, "step:model");
+        // The list stays, so another model can be picked.
+        await expect(herdr).toShowInMod(popup, "tiny · 120 kB");
+        await expect(herdr).toShowInMod(popup, "small · 500 kB");
+      });
+      await journey.you("pick-other-model", "You press ↓ to pick another model", async () => {
+        await herdr.key("Down");
+        await expect(herdr).toShowInMod(popup, "Download tiny");
+      });
+      await journey.check("other-model-offered", "Setup offers to download tiny instead", async () => {
+        await expect(herdr).toShowInMod(popup, "Download tiny");
+        await expect(herdr).not.toShowInMod(popup, "Retry");
       });
     });
   });
@@ -128,6 +202,26 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
+      });
+    });
+  });
+
+  test.describe("installing Earful from the mic", () => {
+    test.use({ journeyOptions: { ...options, earful: "installable" } });
+
+    test("Setup from the mic's badge", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful, { installed: false });
+      writeLock(herdr, release.lock);
+      await journey.note("start-badge", "The mic is placed, but there is no Earful yet", () => {});
+      await journey.check("badge", "The mic shows a blue dot: dictation needs setting up", async () => {
+        await expect(herdr).toShowInMod(mod, "badge:setup");
+      });
+      await journey.you("click-badge", "You click the mic", { branch: "from the mic" }, () => clickMic(herdr));
+      await journey.outcome("setup-from-badge", "Setup opens at “Install the dictation service”", async () => {
+        await expect(herdr).toShowOverlay(mod);
+        await expect(herdr).toShowInMod(popup, "step:earful");
+        await expect(herdr).toShowInMod(popup, "Install the dictation service");
+        await expect(herdr).toShowInMod(popup, "Install");
       });
     });
   });
@@ -251,23 +345,148 @@ test.describe("J1.2 Install, first run and practice", () => {
     });
   });
 
-  test.describe("practice without sound", () => {
+  test.describe("practice", () => {
     test.use({ journeyOptions: { ...options } });
 
     test("Practice not heard", async ({ herdr, journey, earful }) => {
-      await prepare(earful, { silent: true });
-      await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
+      await prepare(earful, { devices: twoMics });
+      await practiceOffered(herdr, journey, "not practised");
+      await journey.you("practice-silent", "You press Ctrl+Space and speak, but the default microphone hears nothing", () => herdr.key("space", "Control_L"));
+      await journey.outcome("cant-hear", "After 4 seconds of silence setup says it can't hear you and lists the microphones with their live levels", async () => {
+        await expect(herdr).toShowInMod(popup, "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.", { timeout: 15_000 });
+        await expect(herdr).toShowInMod(popup, "practice:flat");
+        // The practice dictation has stopped: no session is left.
+        await expect(herdr).toShowInMod(popup, "session:none");
+        await expect(herdr).toShowInMod(popup, "System default (Built-in Microphone)");
+        await expect(herdr).toShowInMod(popup, "Built-in Microphone");
+        // The headset's bars move as you speak; the built-in microphone's stay flat.
+        await expect(herdr).toShowInMod(popup, "heard:USB Headset", { timeout: 5_000 });
+        await expect(herdr).not.toShowInMod(popup, "heard:Built-in Microphone");
+      });
+      await journey.you("pick-headset", "You press ↓ three times, to USB Headset", { branch: "not heard" }, async () => {
+        for (let i = 0; i < 3; i++) await herdr.key("Down");
+        await expect(herdr).toShowInMod(popup, "Use USB Headset");
+      });
+      await journey.you("use-headset", "You press Enter: “Use USB Headset”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "practice:idle");
+      });
+      await journey.check("headset-picked", "Setup uses the headset and asks you to try again", async () => {
+        await expect(herdr).toShowInMod(popup, `Microphone: USB Headset. Press Ctrl+Space and read the sentence aloud. “${sentence}”`);
+      });
+      await journey.you("practice-retry", "You press Ctrl+Space and read the sentence aloud", () => herdr.key("space", "Control_L"));
+      await journey.check("practice-recording-headset", "Setup coaches you while it records from the headset", async () => {
+        await expect(herdr).toShowInMod(popup, "practice:recording");
+      });
+      await journey.you("practice-retry-finish", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.outcome("practice-heard-headset", "Setup heard you: it shows what you said and “That's it”", async () => {
+        await expect(herdr).toShowInMod(popup, "That's it");
+        await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
+      });
+    });
+
+    test("Text looks wrong", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await practiceOffered(herdr, journey, "not practised");
+      await journey.you("practice-start-placed", "You press Ctrl+Space and read the sentence aloud", { branch: "heard" }, () => herdr.key("space", "Control_L"));
+      await journey.check("practice-recording-placed", "Setup coaches you while it records", async () => {
+        await expect(herdr).toShowInMod(popup, "practice:recording");
+      });
+      await journey.you("practice-finish-placed", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.outcome("practice-heard-placed", "Setup shows what you said and “That's it”", async () => {
+        await expect(herdr).toShowInMod(popup, "That's it");
+        await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
+        await expect(herdr).toShowInMod(popup, "The text looks wrong");
+      });
+      await journey.you("text-wrong", "The text is not what you said: you press W, “The text looks wrong”", { branch: "text looks wrong" }, async () => {
+        await herdr.key("w");
+        await expect(herdr).toShowInMod(popup, "Try a larger model");
+      });
+      await journey.check("larger-offered", "Setup offers the next model up, small, with its size, or to keep base", async () => {
+        await expect(herdr).toShowInMod(popup, "A larger model, small (500 kB), understands speech better than base but is slower. Download it and try again?");
+        await expect(herdr).toShowInMod(popup, "Download small");
+        await expect(herdr).toShowInMod(popup, "Keep base");
+      });
+      const again = `Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “${sentence}”`;
+      await journey.you("download-small", "You press Enter: “Download small”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
+      });
+      await journey.outcome("small-installed", "The larger model is installed and selected; setup asks you to try again", async () => {
+        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Speech model: small");
+        expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/models/ggml-small.bin"))).toBe(true);
+      });
+      await journey.you("practice-start-small", "You press Ctrl+Space and read the sentence aloud", () => herdr.key("space", "Control_L"));
+      await journey.check("practice-recording-small", "Setup records with the larger model", async () => {
+        await expect(herdr).toShowInMod(popup, "practice:recording");
+      });
+      await journey.you("practice-finish-small", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.outcome("practice-heard-small", "Setup shows what you said with the larger model and “That's it”", async () => {
+        await expect(herdr).toShowInMod(popup, "That's it");
+        await expect(herdr).toShowInMod(popup, `You said: “${sentence}”`);
+        await expect(herdr).toShowInMod(popup, "Speech model: small");
+      });
+    });
+
+    test("Skip the practice", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      let terminal = "";
+      await journey.note("start-placed-agent", "An agent runs; Earful, a model, the key and the mic are there; only the practice is left", async () => {
+        terminal = await openAgent(herdr);
         await expect(herdr).toShowInMod(mod, "mic");
       });
-      await openSetup(herdr, journey, "choose-setup-practice", "not practised", "open-palette-placed");
-      await journey.check("practice-offered", "Setup asks you to try it", async () => {
+      await openSetup(herdr, journey, "choose-setup-practice-agent", "skip practice", "open-palette-placed-agent");
+      await journey.check("practice-offered-agent", "Setup asks you to try it", async () => {
         await expect(herdr).toShowInMod(popup, "step:practice");
+        await expect(herdr).toShowInMod(popup, "Skip");
       });
-      await journey.you("practice-silent", "You press Ctrl+Space and say nothing", () => herdr.key("space", "Control_L"));
-      await journey.outcome("cant-hear", "After 4 seconds of silence setup says it can't hear you and lists the microphones", async () => {
-        await expect(herdr).toShowInMod(popup, "We can't hear you. Pick the microphone you speak into:", { timeout: 15_000 });
-        await expect(herdr).toShowInMod(popup, "practice:flat");
+      await journey.you("skip-practice", "You press S: “Skip”", { branch: "skip" }, async () => {
+        await herdr.key("s");
+        await expect(herdr).toShowInMod(popup, "step:done");
+      });
+      await journey.outcome("setup-skipped", "Setup is done without the practice: “You're set”, the practice marked as skipped", async () => {
+        await expect(herdr).toShowInMod(popup, "You're set. Press Ctrl+Space in a terminal to dictate.");
+        await expect(herdr).toShowInMod(popup, "Practice skipped");
+        await expect(herdr).not.toShowInMod(popup, "That's it");
+      });
+      await journey.you("dictate-after-skip", "You close setup with Esc and press Ctrl+Space in the agent's pane", async () => {
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+        await herdr.do("pane.focus", { terminal });
+        await herdr.key("space", "Control_L");
+      });
+      await journey.check("recording-after-skip", "The mic records as normal", async () => {
+        await expect(herdr).toShowInMod(mod, "recording");
+      });
+      await journey.you("finish-after-skip", "You read the sentence and press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.outcome("inserted-after-skip", "The text is in the agent's input, not sent", async () => {
+        await expect(herdr).toShowInTerminal(terminal, `> ${sentence}`);
+        await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+        await expect(herdr).toShowInMod(mod, "inserted");
       });
     });
   });
 });
+
+/** The first steps of a path where only the practice is left: setup opened from the palette at "Try it". */
+async function practiceOffered(herdr: Herdr, journey: Journey, branch: string) {
+  await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
+    await expect(herdr).toShowInMod(mod, "mic");
+  });
+  await openSetup(herdr, journey, "choose-setup-practice", branch, "open-palette-placed");
+  await journey.check("practice-offered", "Setup asks you to try it", async () => {
+    await expect(herdr).toShowInMod(popup, "step:practice");
+  });
+}
+
+/** Binds Ctrl+Space in the sandbox's keys.json to one of herdr's own actions, as a person may have; returns it. */
+function takeCtrlSpace(herdr: Herdr): string {
+  const file = join(herdr.home, "keys.json");
+  const keys = JSON.parse(readFileSync(file, "utf8")) as Record<string, Record<string, unknown>>;
+  const action = Object.values(keys).flatMap((section) => Object.values(section ?? {})).find((a): a is string => typeof a === "string" && !a.startsWith("herdr-voice."));
+  if (!action) throw new Error(`no action to bind in ${file}`);
+  keys.global = { ...(keys.global ?? {}), "ctrl-space": action };
+  writeFileSync(file, `${JSON.stringify(keys, null, 2)}\n`);
+  return action;
+}

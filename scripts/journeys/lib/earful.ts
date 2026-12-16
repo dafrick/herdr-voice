@@ -46,7 +46,7 @@ export interface Release {
   protocol: string;
   /** A lock file naming this release (`badChecksum` gives it a wrong SHA-256). */
   lock: { version: string; protocol: string; assets: Record<string, { url: string; sha256: string }> };
-  /** A catalogue for the script's `models`: `base`, `tiny` and the voice activity model `silero`. */
+  /** A catalogue for the script's `models`: `base`, `tiny`, `small` and the voice activity model `silero`. */
   models: ScriptModel[];
 }
 
@@ -62,7 +62,7 @@ function modelBody(id: string, size: number): Buffer {
 
 /** A transcription result, as in the test script. */
 export type Transcript =
-  | { result: "text"; text: string; delay_ms?: number }
+  | { result: "text"; text: string; delay_ms?: number; until?: string }
   | { result: "no_speech"; delay_ms?: number }
   | { result: "error"; detail: string; delay_ms?: number };
 
@@ -71,9 +71,15 @@ export interface Script {
   models?: ScriptModel[];
   audio?:
     | { source: "silence" }
-    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost" }
+    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string }
     | { source: "none" }
     | { source: "unavailable"; device: string };
+  /** Several input devices, each a steady tone at `level` (0 silence, 1 full scale), in place of `audio`. */
+  devices?: { name: string; default?: boolean; level?: number }[];
+  /** How long opening the microphone takes, in ms: a dictation shows `starting` that long. */
+  open_delay_ms?: number;
+  /** A gate: opening the microphone waits until this file (in the script's folder) exists; see `release`. */
+  open_until?: string;
   transcripts?: Transcript[];
   clipboard?: { to: "system" } | { to: "file"; path: string } | { to: "unavailable" };
 }
@@ -111,6 +117,15 @@ export class Earful {
   constructor(herdr: Herdr) {
     this.herdr = herdr;
     this.dir = join(herdr.root, "earful");
+  }
+
+  /**
+   * Opens a script's gate (`open_until`, a transcript's `until`): the state it holds ends. A journey takes the
+   * step's screenshot while the gate is shut, then releases it, so the screenshot never races a delay.
+   */
+  release(gate: string): void {
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(join(this.dir, gate), "");
   }
 
   /** The file the script's `{"to": "file"}` clipboard writes, for `clipboard()`. */
@@ -156,7 +171,7 @@ export class Earful {
       if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);
       files.set("/earful.tar.gz", readFileSync(tarball));
     }
-    const sizes: [string, number, boolean][] = [["base", 300_000, false], ["tiny", 120_000, false], ["silero", 40_000, true]];
+    const sizes: [string, number, boolean][] = [["base", 300_000, false], ["tiny", 120_000, false], ["small", 500_000, false], ["silero", 40_000, true]];
     for (const [id, size] of sizes) files.set(`/models/${id}.bin`, modelBody(id, size));
     const server = createServer((req, res) => {
       const body = files.get(req.url ?? "");

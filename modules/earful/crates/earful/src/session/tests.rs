@@ -230,6 +230,7 @@ async fn every_ending_releases_the_mic() {
         ScriptedResult::Text {
             text: "hi".into(),
             delay_ms: 300,
+            until: None,
         },
     ];
     let (counts, mic) = counting(Duration::ZERO);
@@ -361,6 +362,7 @@ async fn failed_and_lost_microphones_are_released() {
         vec![ScriptedResult::Text {
             text: "kept".into(),
             delay_ms: 0,
+            until: None,
         }],
     );
     lost.start(&owner(), start_params(None)).await.unwrap();
@@ -444,6 +446,7 @@ async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
         vec![ScriptedResult::Text {
             text: "not lost 41c9".into(),
             delay_ms: 0,
+            until: None,
         }],
         Arc::new(crate::config::defaults),
         Sinks::from_list(vec![Box::new(PanicSink)]),

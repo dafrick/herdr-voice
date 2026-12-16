@@ -59,9 +59,14 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [x] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
   - 7.6 and 7.7: readings in design 21. Setup is in the popup (`setup.js`), opened from the palette with `mod.open`
     before anything is placed. Verified on a personal layout and on herdr-app's own "Herdr" (main) layout in
-    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Not done: live levels per microphone in
-    the "We can't hear you" list need a protocol addition (a device test), so the list has no levels yet; the
-    key step changes keys.json only to add a free key, changing it later is by editing keys.json.
+    journey J1.2 ("Herdr's own layout": the copy "Herdr + mic" is made and shown with the mic). Live levels per microphone in the "We
+    can't hear you" list needed a protocol addition (a device test), so they came later, in 7.8. The key step changes
+    keys.json only to add a free key; changing it later is by editing keys.json.
+- [x] 7.8 Setup's "We can't hear you" with live levels per microphone (`devices.monitor`, task 1.3), picking one and
+  starting the practice over; "The text looks wrong" offering the next larger model; Retry after a failed model
+  download; Busy for the key in another pane while our dictation transcribes; Starting and Transcribing held still
+  in journeys (design 20, 21)
+- [ ] 7.9 Live levels in the popup's microphone picker (spec "Choosing a microphone": "The popup SHALL list the input devices with a live level to test each"), with the device test of task 1.3
 
 ## 8. Release
 
@@ -99,6 +104,12 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
     fails, service dies while recording), `limits.journey.ts` (time limit, key in another pane, settings locked
     while recording). Earful's test mode gained a script model catalogue and `EARFUL_TEST_SCRIPT` for services the
     CLI starts; the fixture serves a release made of the test-mode build on a local server.
+
+- [x] 10.6 The J1 paths the boards show that were not yet tests: J1.1 cold start (Starting), × while transcribing,
+  switching panes while transcribing; J1.2 Ctrl+Space taken, model download fails, practice not heard with live
+  levels and another microphone, text looks wrong, skip the practice, setup from the mic's badge; J1.3 the mic not
+  on screen (a herdr notification); J1.4 picked microphone missing, microphone unplugged while recording; J1.5 ×
+  on Busy, the key in another pane while transcribing
 
 ## 11. End-to-end check
 
