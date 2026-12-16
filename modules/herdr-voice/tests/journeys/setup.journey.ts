@@ -93,7 +93,8 @@ test.describe("J1.2 Install, first run and practice", () => {
       // Each press waits until setup has moved on, so the screenshot never catches the work in between.
       await journey.you("install", "You press Enter: “Install”", { branch: "checksum matches" }, async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "Pick a speech model", { timeout: 30_000 });
+        // The model row is listed all along; the step moving on is what says the install is done.
+        await expect(herdr).toShowInMod(popup, "step:model", { timeout: 30_000 });
       });
       await journey.outcome("installed", "Earful is downloaded, verified and installed; setup asks for a model", async () => {
         await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`, { timeout: 30_000 });

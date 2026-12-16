@@ -271,7 +271,7 @@
       "kind": "you",
       "title": "You press Enter: “Install”",
       "checks": [
-        "herdr-voice/popup shows \"Pick a speech model\""
+        "herdr-voice/popup shows \"step:model\""
       ],
       "column": 4,
       "row": 1,
