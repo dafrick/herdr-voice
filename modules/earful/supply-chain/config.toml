@@ -64,6 +64,16 @@ version = "1.5.2"
 criteria = "safe-to-deploy"
 notes = "Build-time only on Linux: used by whisper-rs-sys's build script (bindgen/cmake/cc) or a proc macro; never linked into earful. Widely used build tooling. Audit before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.aws-lc-rs]]
+version = "1.20.0"
+criteria = "safe-to-deploy"
+notes = "The crypto provider under rustls for model downloads (TLS 1.3, X25519MLKEM768 first; ADR 0005). Due diligence (design 6, 'Why aws-lc-rs'): maintained by AWS's cryptography team (aws/aws-lc-rs), rustls's default provider, ISC AND (Apache-2.0 OR ISC); chosen over ring, which has no X25519MLKEM768. No open RustSec advisory (cargo-deny). A line-by-line cargo vet audit is still due with task 8.4 of add-voice-dictation."
+
+[[exemptions.aws-lc-sys]]
+version = "0.48.0"
+criteria = "safe-to-deploy"
+notes = "AWS-LC (a BoringSSL fork) for aws-lc-rs. Due diligence (design 6): maintained by AWS's cryptography team; fuzzed continuously in OSS-Fuzz; parts formally verified (s2n-bignum, SAW proofs); FIPS 140-3 validated releases; licences ISC, Apache-2.0, MIT, BSD-3-Clause and the OpenSSL-derived terms deny.toml allows. On our Linux targets it builds through cc from pregenerated sources, with no CMake, no bindgen and no network (checked in the build output); cmake is only its fallback builder. About 2M lines of C/asm: we rely on AWS's review, fuzzing and proofs rather than our own reading; record the cargo vet entry with task 8.4 of add-voice-dictation."
+
 [[exemptions.bindgen]]
 version = "0.72.1"
 criteria = "safe-to-deploy"
@@ -159,6 +169,11 @@ version = "1.0.3"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.fastrand]]
+version = "2.5.0"
+criteria = "safe-to-deploy"
+notes = "Non-cryptographic random names for tempfile's temporary files (config.toml is written through one); smol-rs, published by taiki-e; imported audits cover 2.3.0. Not used for anything secret. Audit the diff with task 8.4 of add-voice-dictation."
+
 [[exemptions.find-msvc-tools]]
 version = "0.1.18"
 criteria = "safe-to-deploy"
@@ -178,6 +193,11 @@ notes = "Part of futures-util, same team and release; no imported audit for this
 version = "0.3.34"
 criteria = "safe-to-deploy"
 notes = "Stream and Sink helpers for the WebSocket (default features off, only `sink` and `std`), from the rust-lang futures team (taiki-e publishes). No imported audit for this version; audit before the first earful release (add-voice-dictation task 8.4). Tracked as task 8.4 of add-voice-dictation."
+
+[[exemptions.getrandom]]
+version = "0.2.17"
+criteria = "safe-to-deploy"
+notes = "Pulled in by ring, which cargo vet sees for targets where rustls-webpki uses it; our Linux build uses aws-lc-rs, not ring. Same rust-random crate as the 0.4 exemption. Audit with task 8.4 of add-voice-dictation."
 
 [[exemptions.getrandom]]
 version = "0.4.4"
@@ -319,6 +339,11 @@ version = "0.3.2"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
 
+[[exemptions.once_cell]]
+version = "1.21.4"
+criteria = "safe-to-deploy"
+notes = "Lazy statics in rustls and tempfile; widely used, by matklad (its design is in std as OnceLock). Imported audits cover older versions. Audit the diff with task 8.4 of add-voice-dictation."
+
 [[exemptions.pin-project-lite]]
 version = "0.2.19"
 criteria = "safe-to-deploy"
@@ -394,6 +419,11 @@ version = "6.4.1"
 criteria = "safe-to-deploy"
 notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
 
+[[exemptions.rustls-webpki]]
+version = "0.103.17"
+criteria = "safe-to-deploy"
+notes = "Certificate verification for rustls (model downloads); rustls project, published by Daniel McCarney (cpu), co-maintainer with ctz whom Mozilla and the Bytecode Alliance trust. Critical: audit or trust before the first earful release, task 8.4 of add-voice-dictation."
+
 [[exemptions.rustversion]]
 version = "1.0.23"
 criteria = "safe-to-deploy"
@@ -413,6 +443,11 @@ notes = "Proc macro of schemars, same author and release; it only generates Json
 version = "0.11.0"
 criteria = "safe-to-deploy"
 notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Imported audits cover 0.10.6; audit the diff with the next update."
+
+[[exemptions.sha2]]
+version = "0.11.3"
+criteria = "safe-to-deploy"
+notes = "SHA-256 of downloaded models against the compiled-in catalogue (ADR 0013, ADR 0014); RustCrypto, the standard Rust implementation, same release line as digest 0.11 already exempted for tungstenite. Imported audits cover 0.10.9. Critical (model integrity rests on it): audit the diff before the first earful release, task 8.4 of add-voice-dictation."
 
 [[exemptions.signal-hook-registry]]
 version = "1.4.9"
@@ -438,6 +473,11 @@ notes = "Pulled in by tokio for socket setup. Published by the rust-lang/socket2
 version = "0.2.4"
 criteria = "safe-to-deploy"
 notes = "Pure Rust DSP or numeric helper pulled in by rubato (FFT resampling to 16 kHz, design 4); no I/O. Audit with rubato before the first earful release (add-voice-dictation task 8.4)."
+
+[[exemptions.tempfile]]
+version = "3.27.0"
+criteria = "safe-to-deploy"
+notes = "Atomic writes of config.toml: a 0600 temporary file in the same folder, then a rename (design 8). Stebalien's crate, the standard choice; imported audits cover 3.3.0. Audit the diff with task 8.4 of add-voice-dictation."
 
 [[exemptions.thiserror]]
 version = "2.0.21"
@@ -488,6 +528,21 @@ notes = "The WebSocket protocol implementation under tokio-tungstenite; parses e
 version = "1.20.1"
 criteria = "safe-to-deploy"
 notes = "RustCrypto, used by tungstenite only to compute the WebSocket handshake's Sec-WebSocket-Accept (SHA-1, which RFC 6455 requires; it protects nothing in our design). Type-level numbers under hybrid-array, compile-time only; no imported audit for this version."
+
+[[exemptions.ureq]]
+version = "3.6.0"
+criteria = "safe-to-deploy"
+notes = "The HTTPS client for model downloads (design 6): blocking, rustls only (default features off, no gzip, no cookies), https_only. Chosen over reqwest/hyper for its small tree. Published by algesten (Martin Algesten), its long-time maintainer; imported audits cover 2.9.1. Critical (networking): audit before the first earful release, task 8.4 of add-voice-dictation."
+
+[[exemptions.ureq-proto]]
+version = "0.7.2"
+criteria = "safe-to-deploy"
+notes = "ureq's HTTP/1.1 protocol state machine (parsing responses from the model server); same author as ureq. Critical (parses network input): audit with ureq before the first earful release, task 8.4 of add-voice-dictation."
+
+[[exemptions.utf8-zero]]
+version = "0.8.1"
+criteria = "safe-to-deploy"
+notes = "UTF-8 decoding helper in ureq (header and error text); same author as ureq, no unsafe I/O. Audit with ureq, task 8.4 of add-voice-dictation."
 
 [[exemptions.visibility]]
 version = "0.1.1"
@@ -598,3 +653,8 @@ notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS
 version = "1.0.5"
 criteria = "safe-to-deploy"
 notes = "Not compiled on Linux, earful's only release target (ADR 0017): a macOS, Windows, Android or wasm dependency of cpal (or of a crate only those hosts use). Audit before Earful ships on that platform, in the change that adds it."
+
+[[exemptions.zeroize]]
+version = "1.9.2"
+criteria = "safe-to-deploy"
+notes = "Clears key material in rustls and aws-lc-rs; RustCrypto. Imported audits cover 1.9.1. Audit the diff with task 8.4 of add-voice-dictation."

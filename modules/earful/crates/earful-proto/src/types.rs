@@ -518,6 +518,10 @@ pub struct ModelEntry {
     pub installed: bool,
     /// Whether the config selects it.
     pub selected: bool,
+    /// Whether it is a companion model (the voice activity model) that every Whisper model needs. A companion is
+    /// installed with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds
+    /// `model`.
+    pub companion: bool,
 }
 
 /// The model catalogue.
@@ -530,11 +534,27 @@ pub struct ModelsInstallParams {
     pub id: String,
 }
 
-/// Delete an installed model.
+/// Delete an installed model. Refused with `busy` while it downloads (cancel it first with `models.cancel`), or
+/// while it is selected and a dictation is active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelsRemoveParams {
     /// The model id.
     pub id: String,
+}
+
+/// Cancel a model download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelsCancelParams {
+    /// The model id.
+    pub id: String,
+}
+
+/// Whether a download was cancelled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelsCancelResult {
+    /// True when a download of the model was running and is now cancelled (`event.models` then sends state
+    /// `cancelled`); false when none was running, or it had already finished verifying and is being installed.
+    pub cancelled: bool,
 }
 
 /// Where a model download is.
@@ -549,6 +569,8 @@ pub enum ModelProgressState {
     Installed,
     /// The download or check failed; the file was deleted.
     Failed,
+    /// `models.cancel` stopped the download; the file was deleted.
+    Cancelled,
     /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
     #[serde(other)]
     #[schemars(skip)]
