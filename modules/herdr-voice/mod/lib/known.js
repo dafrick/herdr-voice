@@ -50,11 +50,12 @@ export const ERROR = known("ErrorCode", [
   "no_result",
   "clipboard_unavailable",
 ]);
-export const EVENT = knownEvents(["event.state", "event.level", "event.result", "event.models"]);
+export const EVENT = knownEvents(["event.state", "event.level", "event.result", "event.models", "event.devices"]);
 /** The topic of each event the mod follows, from the schema. */
 export const TOPIC = {
   state: EVENT_TOPICS[EVENT["event.state"]],
   level: EVENT_TOPICS[EVENT["event.level"]],
   result: EVENT_TOPICS[EVENT["event.result"]],
   models: EVENT_TOPICS[EVENT["event.models"]],
+  devices: EVENT_TOPICS[EVENT["event.devices"]],
 };

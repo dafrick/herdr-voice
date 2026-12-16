@@ -13,7 +13,10 @@
         "by-click",
         "by-key",
         "cancel",
-        "from-the-palette"
+        "cancel-while-transcribing",
+        "cold-start",
+        "from-the-palette",
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -42,7 +45,10 @@
         "by-click",
         "by-key",
         "cancel",
-        "from-the-palette"
+        "cancel-while-transcribing",
+        "cold-start",
+        "from-the-palette",
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -78,7 +84,21 @@
       "row": 1,
       "paths": [
         "by-key",
-        "cancel"
+        "cancel",
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "id": "press-key-cold",
+      "kind": "you",
+      "title": "You press Ctrl+Space; Earful is not running yet",
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
+      "column": 2,
+      "row": 2,
+      "paths": [
+        "cold-start"
       ]
     },
     {
@@ -87,7 +107,7 @@
       "title": "You open the palette and type “Dictate”",
       "checks": [],
       "column": 2,
-      "row": 2,
+      "row": 3,
       "paths": [
         "from-the-palette"
       ]
@@ -98,9 +118,33 @@
       "title": "You press Ctrl+Space",
       "checks": [],
       "column": 2,
-      "row": 3,
+      "row": 4,
       "paths": [
         "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "second-pane",
+      "kind": "note",
+      "title": "A second agent, “api”, runs beside it",
+      "checks": [],
+      "column": 2,
+      "row": 5,
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "id": "starting",
+      "kind": "check",
+      "title": "The mic says “Starting”: Earful starts and opens the microphone; wait",
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "cold-start"
       ]
     },
     {
@@ -109,7 +153,7 @@
       "title": "You choose “Dictate: start or finish”",
       "checks": [],
       "column": 3,
-      "row": 0,
+      "row": 1,
       "paths": [
         "from-the-palette"
       ]
@@ -122,9 +166,20 @@
         "herdr-voice shows \"Focus a terminal to dictate\""
       ],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-terminal-focused"
+      ]
+    },
+    {
+      "id": "press-key-first",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the first agent's pane",
+      "checks": [],
+      "column": 3,
+      "row": 3,
+      "paths": [
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -140,7 +195,34 @@
         "by-click",
         "by-key",
         "cancel",
+        "cancel-while-transcribing",
         "from-the-palette"
+      ]
+    },
+    {
+      "id": "recording-cold",
+      "kind": "service",
+      "title": "The microphone is open and audio flows: the mic grows into × · level meter · ■",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "cold-start"
+      ]
+    },
+    {
+      "id": "recording-first",
+      "kind": "check",
+      "title": "The mic records for the first agent",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 4,
+      "row": 2,
+      "paths": [
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -163,6 +245,7 @@
       "row": 1,
       "paths": [
         "by-key",
+        "cold-start",
         "from-the-palette"
       ]
     },
@@ -175,6 +258,32 @@
       "row": 2,
       "paths": [
         "cancel"
+      ]
+    },
+    {
+      "id": "press-key-finish-slow",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space again",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 5,
+      "row": 3,
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "id": "press-key-finish-first",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space again",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 5,
+      "row": 4,
+      "paths": [
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -192,6 +301,7 @@
       "paths": [
         "by-click",
         "by-key",
+        "cold-start",
         "from-the-palette"
       ]
     },
@@ -211,6 +321,32 @@
       ]
     },
     {
+      "id": "transcribing",
+      "kind": "check",
+      "title": "The mic shrinks to a spinner and “Transcribing”",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 6,
+      "row": 2,
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "id": "transcribing-first",
+      "kind": "check",
+      "title": "The mic shrinks to a spinner and “Transcribing”",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 6,
+      "row": 3,
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
       "id": "back-to-mic",
       "kind": "check",
       "title": "The mic is back, ready for the next dictation",
@@ -222,6 +358,7 @@
       "paths": [
         "by-click",
         "by-key",
+        "cold-start",
         "from-the-palette"
       ]
     },
@@ -237,6 +374,61 @@
       "paths": [
         "cancel"
       ]
+    },
+    {
+      "id": "click-cancel-transcribing",
+      "kind": "you",
+      "title": "You point at the mic and click ×",
+      "checks": [],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "id": "focus-api-transcribing",
+      "kind": "you",
+      "title": "You click into “api” while it transcribes",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 7,
+      "row": 3,
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "id": "discarded-transcribing",
+      "kind": "outcome",
+      "title": "The mic says Discarded; nothing is typed and nothing is notified",
+      "checks": [
+        "herdr-voice shows \"Discarded\"",
+        "the terminal does not show \"Add a test\"",
+        "no notification"
+      ],
+      "column": 8,
+      "row": 0,
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "id": "start-pane-inserted",
+      "kind": "outcome",
+      "title": "The text lands in the first agent, where you started; api's input stays empty",
+      "checks": [
+        "herdr-voice shows \"inserted\"",
+        "the terminal shows \"> Add a test for the parser\"",
+        "the terminal does not show \"Add a test for the parser\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 8,
+      "row": 1,
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
     }
   ],
   "edges": [
@@ -247,7 +439,10 @@
         "by-click",
         "by-key",
         "cancel",
-        "from-the-palette"
+        "cancel-while-transcribing",
+        "cold-start",
+        "from-the-palette",
+        "switch-panes-while-transcribing"
       ]
     },
     {
@@ -263,9 +458,18 @@
       "to": "press-key",
       "paths": [
         "by-key",
-        "cancel"
+        "cancel",
+        "cancel-while-transcribing"
       ],
       "branch": "key"
+    },
+    {
+      "from": "idle",
+      "to": "press-key-cold",
+      "paths": [
+        "cold-start"
+      ],
+      "branch": "not running"
     },
     {
       "from": "idle",
@@ -274,6 +478,13 @@
         "from-the-palette"
       ],
       "branch": "palette"
+    },
+    {
+      "from": "idle",
+      "to": "second-pane",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
     },
     {
       "from": "click-mic",
@@ -308,6 +519,14 @@
       "branch": "cancel"
     },
     {
+      "from": "recording",
+      "to": "press-key-finish-slow",
+      "paths": [
+        "cancel-while-transcribing"
+      ],
+      "branch": "slow"
+    },
+    {
       "from": "click-finish",
       "to": "inserted",
       "paths": [
@@ -320,6 +539,7 @@
       "paths": [
         "by-click",
         "by-key",
+        "cold-start",
         "from-the-palette"
       ]
     },
@@ -328,7 +548,8 @@
       "to": "recording",
       "paths": [
         "by-key",
-        "cancel"
+        "cancel",
+        "cancel-while-transcribing"
       ]
     },
     {
@@ -336,6 +557,7 @@
       "to": "inserted",
       "paths": [
         "by-key",
+        "cold-start",
         "from-the-palette"
       ]
     },
@@ -352,6 +574,50 @@
       "paths": [
         "cancel"
       ]
+    },
+    {
+      "from": "press-key-finish-slow",
+      "to": "transcribing",
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "from": "transcribing",
+      "to": "click-cancel-transcribing",
+      "paths": [
+        "cancel-while-transcribing"
+      ],
+      "branch": "changed mind"
+    },
+    {
+      "from": "click-cancel-transcribing",
+      "to": "discarded-transcribing",
+      "paths": [
+        "cancel-while-transcribing"
+      ]
+    },
+    {
+      "from": "press-key-cold",
+      "to": "starting",
+      "paths": [
+        "cold-start"
+      ]
+    },
+    {
+      "from": "starting",
+      "to": "recording-cold",
+      "paths": [
+        "cold-start"
+      ]
+    },
+    {
+      "from": "recording-cold",
+      "to": "press-key-again",
+      "paths": [
+        "cold-start"
+      ],
+      "branch": "key"
     },
     {
       "from": "palette",
@@ -387,6 +653,50 @@
       "to": "focus-a-terminal",
       "paths": [
         "no-terminal-focused"
+      ]
+    },
+    {
+      "from": "second-pane",
+      "to": "press-key-first",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "from": "press-key-first",
+      "to": "recording-first",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "from": "recording-first",
+      "to": "press-key-finish-first",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ],
+      "branch": "slow"
+    },
+    {
+      "from": "press-key-finish-first",
+      "to": "transcribing-first",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "from": "transcribing-first",
+      "to": "focus-api-transcribing",
+      "paths": [
+        "switch-panes-while-transcribing"
+      ],
+      "branch": "meanwhile"
+    },
+    {
+      "from": "focus-api-transcribing",
+      "to": "start-pane-inserted",
+      "paths": [
+        "switch-panes-while-transcribing"
       ]
     }
   ],
@@ -431,6 +741,34 @@
       ]
     },
     {
+      "name": "Cancel while transcribing",
+      "slug": "cancel-while-transcribing",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "press-key-finish-slow",
+        "transcribing",
+        "click-cancel-transcribing",
+        "discarded-transcribing"
+      ]
+    },
+    {
+      "name": "Cold start",
+      "slug": "cold-start",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-cold",
+        "starting",
+        "recording-cold",
+        "press-key-again",
+        "inserted",
+        "back-to-mic"
+      ]
+    },
+    {
       "name": "From the palette",
       "slug": "from-the-palette",
       "steps": [
@@ -452,6 +790,21 @@
         "dimmed",
         "press-key-empty",
         "focus-a-terminal"
+      ]
+    },
+    {
+      "name": "Switch panes while transcribing",
+      "slug": "switch-panes-while-transcribing",
+      "steps": [
+        "start",
+        "idle",
+        "second-pane",
+        "press-key-first",
+        "recording-first",
+        "press-key-finish-first",
+        "transcribing-first",
+        "focus-api-transcribing",
+        "start-pane-inserted"
       ]
     }
   ]

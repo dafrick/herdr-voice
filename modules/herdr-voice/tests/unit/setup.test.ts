@@ -8,7 +8,7 @@ import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMi
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { FLAT_MS, FlatWatch, coach } from "../../mod/lib/practice.js";
+import { FLAT_MS, FlatWatch, acceptDevices, coach, deviceRows, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
 
 const sha = "a".repeat(64);
 const lock = {
@@ -251,4 +251,122 @@ test("placement on a built-in layout: a copy, then the edit; a switch that never
   shown = "mine";
   assert.equal(await placeMic(herdr(true)), "mine");
   assert.deepEqual(runs.map(([c]) => c), ["layout.set"], "a personal layout is edited in place");
+});
+
+test("a larger model is the next one up of the same kind", () => {
+  const models = [
+    { id: "tiny", size_bytes: 75, english_only: false },
+    { id: "base", size_bytes: 142, english_only: false, selected: true },
+    { id: "base.en", size_bytes: 142, english_only: true },
+    { id: "medium", size_bytes: 1500, english_only: false },
+    { id: "small", size_bytes: 466, english_only: false },
+    { id: "small.en", size_bytes: 466, english_only: true },
+    { id: "silero", size_bytes: 1, english_only: false, companion: true },
+  ];
+  assert.equal(largerModel(models, "base").id, "small");
+  assert.equal(largerModel(models, "base.en").id, "small.en");
+  assert.equal(largerModel(models, "small").id, "medium");
+  assert.equal(largerModel(models, "medium"), null);
+  assert.equal(largerModel(models, "small.en"), null);
+  assert.equal(largerModel(models, "nope"), null);
+  assert.equal(largerModel(null, "base"), null);
+});
+
+test("the microphone list shows each device's live level, and which hear something", () => {
+  const devices = [
+    { name: "Built-in Microphone", default: true },
+    { name: "USB Headset", default: false },
+    { name: "Gone", default: false },
+  ];
+  const quiet = [0, 0, 0, 0, 0, 0, 0, 0.01];
+  const loud = [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6];
+  const rows = deviceRows(devices, {
+    devices: [
+      { name: "Built-in Microphone", levels: quiet },
+      { name: "USB Headset", levels: loud },
+      { name: "Gone", levels: [0, 0, 0, 0, 0, 0, 0, 0], detail: "not found" },
+    ],
+    ended: false,
+  });
+  assert.deepEqual(
+    rows.map((r: { id: string; label: string; heard: boolean; detail: string | null }) => [r.id, r.label, r.heard, r.detail]),
+    [
+      ["system", "System default (Built-in Microphone)", false, null],
+      ["Built-in Microphone", "Built-in Microphone", false, null],
+      ["USB Headset", "USB Headset", true, null],
+      ["Gone", "Gone", false, "not found"],
+    ],
+  );
+  assert.deepEqual(rows[2].levels, loud);
+  assert.equal(rows[3].levels, null);
+  // Before the first levels arrive, and without a default device.
+  const before = deviceRows([{ name: "USB Headset", default: false }], null);
+  assert.deepEqual(before.map((r: { label: string; levels: unknown }) => [r.label, r.levels]), [["System default", null], ["USB Headset", null]]);
+});
+
+test("skipping setup while the microphones are listed means no device test ever starts", () => {
+  // "We can't hear you" is shown; the cancelled practice has not come back yet, so no test runs.
+  const p = { phase: "running", flat: true, test: null, testEnded: false, highlight: 1, offer: null };
+  assert.equal(mayTestDevices(p), true);
+  endPractice(p, "skipped");
+  assert.equal(p.phase, "skipped");
+  assert.equal(p.flat, false);
+  assert.equal(p.highlight, -1);
+  // The practice's end arrives afterwards: the test must not start, and late levels are ignored.
+  assert.equal(mayTestDevices(p), false);
+  assert.equal(acceptDevices(p, { devices: [{ name: "USB Headset", levels: [1, 1, 1, 1, 1, 1, 1, 1] }], ended: false }), false);
+  assert.equal(p.test, null);
+  // Done (not skipped) ends it the same way.
+  const q = { phase: "idle", flat: true, test: { devices: [], ended: false }, testEnded: false, highlight: 0, offer: null };
+  endPractice(q, "done");
+  assert.equal(mayTestDevices(q), false);
+  assert.equal(q.test, null);
+});
+
+test("device levels are taken while the list is shown, and the test's end is noted", () => {
+  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: "t-2" };
+  const live = { test_id: "t-2", devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0.6, 0.6, 0.6, 0.6] }], ended: false };
+  assert.equal(acceptDevices(p, live), true);
+  assert.equal(p.test, live);
+  assert.equal(acceptDevices(p, { ...live, ended: true }), true);
+  assert.equal(p.testEnded, true);
+});
+
+test("events of another device test (one this one replaced) are ignored", () => {
+  const p = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: "t-2" };
+  // The replaced test's last event comes after the new test has started: it must not stop the new one.
+  assert.equal(acceptDevices(p, { test_id: "t-1", devices: [], ended: true }), false);
+  assert.equal(p.testEnded, false);
+  assert.equal(p.test, null);
+  // Before `devices.monitor` has answered, no test is ours yet.
+  const q = { phase: "idle", flat: true, test: null, testEnded: false, highlight: -1, offer: null, testId: null };
+  assert.equal(acceptDevices(q, { test_id: "t-3", devices: [], ended: false }), false);
+});
+
+test("after the 60 s test the bars show as stopped, not as live", () => {
+  const devices = [{ name: "USB Headset", default: true }];
+  const rows = deviceRows(devices, { devices: [{ name: "USB Headset", levels: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6] }], ended: true });
+  for (const r of rows) {
+    assert.equal(r.stopped, true);
+    assert.equal(r.heard, false);
+    assert.deepEqual(r.levels, [0, 0, 0, 0, 0, 0, 0, 0]);
+  }
+  const live = deviceRows(devices, { devices: [{ name: "USB Headset", levels: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6] }], ended: false });
+  assert.equal(live[1].stopped, false);
+  assert.equal(live[1].heard, true);
+});
+
+test("a failed model download says what to do from its cause, never an HTTP code", () => {
+  const refused = downloadFailure("the download failed: the server answered HTTP 404");
+  assert.equal(refused.cause, "refused");
+  assert.equal(refused.advice, "The download server refused it. Try again later or pick another model.");
+  assert.equal(downloadFailure("the download failed: the server answered HTTP 503").cause, "refused");
+  assert.equal(downloadFailure("the download does not match its SHA-256 checksum, so it was deleted").cause, "refused");
+  // A proxy that cannot be used is a problem with the connection.
+  assert.equal(downloadFailure("cannot use the proxy that HTTPS_PROXY names").cause, "network");
+  const network = downloadFailure("the download failed: io: connection refused (os error 111)");
+  assert.equal(network.cause, "network");
+  assert.equal(network.advice, "Check your connection and retry.");
+  assert.equal(downloadFailure(null).cause, "network");
+  for (const f of [refused, network]) assert.doesNotMatch(f.advice, /HTTP|\d{3}/);
 });

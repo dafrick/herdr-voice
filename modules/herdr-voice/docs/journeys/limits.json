@@ -10,7 +10,10 @@
       "column": 0,
       "row": 0,
       "paths": [
+        "busy-then",
         "key-in-another-pane",
+        "key-in-another-pane-while-starting",
+        "key-in-another-pane-while-transcribing",
         "settings-locked-while-recording",
         "time-limit"
       ]
@@ -27,7 +30,10 @@
       "column": 1,
       "row": 0,
       "paths": [
+        "busy-then",
         "key-in-another-pane",
+        "key-in-another-pane-while-starting",
+        "key-in-another-pane-while-transcribing",
         "settings-locked-while-recording",
         "time-limit"
       ]
@@ -40,7 +46,10 @@
       "column": 2,
       "row": 0,
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-starting",
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
@@ -75,7 +84,22 @@
       "column": 3,
       "row": 0,
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "press-key-first-slow",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the first agent's pane",
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "key-in-another-pane-while-starting"
       ]
     },
     {
@@ -84,7 +108,7 @@
       "title": "You right-click the mic",
       "checks": [],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -97,7 +121,7 @@
         "herdr-voice shows \"countdown\""
       ],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "time-limit"
       ]
@@ -112,7 +136,22 @@
       "column": 4,
       "row": 0,
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "starting-first",
+      "kind": "check",
+      "title": "The mic says “Starting”: the microphone is still opening",
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "key-in-another-pane-while-starting"
       ]
     },
     {
@@ -124,7 +163,7 @@
         "herdr-voice/popup shows \"Save disabled\""
       ],
       "column": 4,
-      "row": 1,
+      "row": 2,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -137,7 +176,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "time-limit"
       ]
@@ -150,7 +189,34 @@
       "column": 5,
       "row": 0,
       "paths": [
+        "busy-then",
         "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "focus-api-starting",
+      "kind": "you",
+      "title": "You click into “api” and press Ctrl+Space",
+      "checks": [
+        "herdr-voice shows \"Discarded\""
+      ],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "key-in-another-pane-while-starting"
+      ]
+    },
+    {
+      "id": "finish-first",
+      "kind": "you",
+      "title": "You speak, then press Ctrl+Space again",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 5,
+      "row": 2,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
@@ -159,7 +225,7 @@
       "title": "You press Ctrl+Space to finish",
       "checks": [],
       "column": 5,
-      "row": 1,
+      "row": 3,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -173,7 +239,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 5,
-      "row": 2,
+      "row": 4,
       "paths": [
         "time-limit"
       ]
@@ -188,7 +254,36 @@
       "column": 6,
       "row": 0,
       "paths": [
+        "busy-then",
         "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "starting-cancelled",
+      "kind": "outcome",
+      "title": "Nothing was said yet, so the dictation is cancelled: Discarded, nothing typed anywhere",
+      "checks": [
+        "herdr-voice shows \"Discarded\"",
+        "the terminal does not show \"Only for the first pane\"",
+        "the terminal does not show \"Only for the first pane\""
+      ],
+      "column": 6,
+      "row": 1,
+      "paths": [
+        "key-in-another-pane-while-starting"
+      ]
+    },
+    {
+      "id": "transcribing-first",
+      "kind": "check",
+      "title": "The mic shrinks to a spinner and “Transcribing”",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 6,
+      "row": 2,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
@@ -199,9 +294,20 @@
         "herdr-voice/popup shows \"Save\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 3,
       "paths": [
         "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "click-cancel-busy",
+      "kind": "you",
+      "title": "You click × on “Busy · in agent”",
+      "checks": [],
+      "column": 7,
+      "row": 0,
+      "paths": [
+        "busy-then"
       ]
     },
     {
@@ -210,9 +316,36 @@
       "title": "You go back to the first agent and press Ctrl+Space",
       "checks": [],
       "column": 7,
-      "row": 0,
+      "row": 1,
       "paths": [
         "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "focus-api-transcribing",
+      "kind": "you",
+      "title": "You click into “api” and press Ctrl+Space",
+      "checks": [],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "busy-discarded",
+      "kind": "outcome",
+      "title": "The first agent's dictation is discarded: the mic says Discarded, nothing is typed anywhere",
+      "checks": [
+        "herdr-voice shows \"Discarded\"",
+        "the terminal does not show \"Only for the first pane\"",
+        "the terminal does not show \"Only for the first pane\"",
+        "no notification"
+      ],
+      "column": 8,
+      "row": 0,
+      "paths": [
+        "busy-then"
       ]
     },
     {
@@ -225,9 +358,61 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 8,
-      "row": 0,
+      "row": 1,
       "paths": [
         "key-in-another-pane"
+      ]
+    },
+    {
+      "id": "busy-transcribing",
+      "kind": "outcome",
+      "title": "The mic says “Busy · in agent”: nothing starts in api while the first one transcribes",
+      "checks": [
+        "herdr-voice shows \"Busy · in agent\""
+      ],
+      "column": 8,
+      "row": 2,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "dismiss-busy",
+      "kind": "you",
+      "title": "You click × on “Busy · in agent”",
+      "checks": [],
+      "column": 9,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "busy-dismissed",
+      "kind": "check",
+      "title": "× only closes the message: the first agent's text is still being transcribed",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 10,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "first-inserted-late",
+      "kind": "outcome",
+      "title": "The text lands in the first agent; api's input stays empty",
+      "checks": [
+        "herdr-voice shows \"inserted\"",
+        "the terminal shows \"> Only for the first pane\"",
+        "the terminal does not show \"Only for the first pane\""
+      ],
+      "column": 11,
+      "row": 0,
+      "paths": [
+        "key-in-another-pane-while-transcribing"
       ]
     }
   ],
@@ -236,7 +421,10 @@
       "from": "start",
       "to": "idle",
       "paths": [
+        "busy-then",
         "key-in-another-pane",
+        "key-in-another-pane-while-starting",
+        "key-in-another-pane-while-transcribing",
         "settings-locked-while-recording",
         "time-limit"
       ]
@@ -245,7 +433,10 @@
       "from": "idle",
       "to": "second-pane",
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-starting",
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
@@ -266,30 +457,59 @@
       "from": "second-pane",
       "to": "press-key-first",
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "second-pane",
+      "to": "press-key-first-slow",
+      "paths": [
+        "key-in-another-pane-while-starting"
       ]
     },
     {
       "from": "press-key-first",
       "to": "recording-first",
       "paths": [
-        "key-in-another-pane"
+        "busy-then",
+        "key-in-another-pane",
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
       "from": "recording-first",
       "to": "focus-api",
       "paths": [
+        "busy-then",
         "key-in-another-pane"
       ],
       "branch": "other pane"
     },
     {
+      "from": "recording-first",
+      "to": "finish-first",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ],
+      "branch": "only transcribing"
+    },
+    {
       "from": "focus-api",
       "to": "busy",
       "paths": [
+        "busy-then",
         "key-in-another-pane"
       ]
+    },
+    {
+      "from": "busy",
+      "to": "click-cancel-busy",
+      "paths": [
+        "busy-then"
+      ],
+      "branch": "×"
     },
     {
       "from": "busy",
@@ -299,10 +519,81 @@
       ]
     },
     {
+      "from": "click-cancel-busy",
+      "to": "busy-discarded",
+      "paths": [
+        "busy-then"
+      ]
+    },
+    {
       "from": "back-to-first",
       "to": "first-inserted",
       "paths": [
         "key-in-another-pane"
+      ]
+    },
+    {
+      "from": "press-key-first-slow",
+      "to": "starting-first",
+      "paths": [
+        "key-in-another-pane-while-starting"
+      ]
+    },
+    {
+      "from": "starting-first",
+      "to": "focus-api-starting",
+      "paths": [
+        "key-in-another-pane-while-starting"
+      ],
+      "branch": "still starting"
+    },
+    {
+      "from": "focus-api-starting",
+      "to": "starting-cancelled",
+      "paths": [
+        "key-in-another-pane-while-starting"
+      ]
+    },
+    {
+      "from": "finish-first",
+      "to": "transcribing-first",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "transcribing-first",
+      "to": "focus-api-transcribing",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "focus-api-transcribing",
+      "to": "busy-transcribing",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "busy-transcribing",
+      "to": "dismiss-busy",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "dismiss-busy",
+      "to": "busy-dismissed",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "from": "busy-dismissed",
+      "to": "first-inserted-late",
+      "paths": [
+        "key-in-another-pane-while-transcribing"
       ]
     },
     {
@@ -359,6 +650,21 @@
   ],
   "paths": [
     {
+      "name": "Busy, then ×",
+      "slug": "busy-then",
+      "steps": [
+        "start",
+        "idle",
+        "second-pane",
+        "press-key-first",
+        "recording-first",
+        "focus-api",
+        "busy",
+        "click-cancel-busy",
+        "busy-discarded"
+      ]
+    },
+    {
       "name": "Key in another pane",
       "slug": "key-in-another-pane",
       "steps": [
@@ -371,6 +677,37 @@
         "busy",
         "back-to-first",
         "first-inserted"
+      ]
+    },
+    {
+      "name": "Key in another pane while starting",
+      "slug": "key-in-another-pane-while-starting",
+      "steps": [
+        "start",
+        "idle",
+        "second-pane",
+        "press-key-first-slow",
+        "starting-first",
+        "focus-api-starting",
+        "starting-cancelled"
+      ]
+    },
+    {
+      "name": "Key in another pane while transcribing",
+      "slug": "key-in-another-pane-while-transcribing",
+      "steps": [
+        "start",
+        "idle",
+        "second-pane",
+        "press-key-first",
+        "recording-first",
+        "finish-first",
+        "transcribing-first",
+        "focus-api-transcribing",
+        "busy-transcribing",
+        "dismiss-busy",
+        "busy-dismissed",
+        "first-inserted-late"
       ]
     },
     {
