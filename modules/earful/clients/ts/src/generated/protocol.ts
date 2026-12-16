@@ -43,8 +43,8 @@ export interface Methods {
   "models.remove": { params: T.ModelsRemoveParams; result: T.Empty };
   /** Cancel a model download. */
   "models.cancel": { params: T.ModelsCancelParams; result: T.ModelsCancelResult };
-  /** Test input devices: open them and send their live levels as `event.devices` to this connection only, until `devices.unmonitor`, the connection closes, a dictation starts or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Replaces a test already running; refused with `busy` while a dictation is active. */
-  "devices.monitor": { params: T.DevicesMonitorParams; result: T.Empty };
+  /** Test input devices: open them and send their live levels as `event.devices`, carrying the returned `test_id`, to this connection only; subscribe to topic `devices` first (`events.subscribe`), or the test holds the devices open for nothing. It runs until `devices.unmonitor`, the connection closes, a dictation starts, another `devices.monitor` (from any client) replaces it, or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Refused with `busy` while a dictation is active. */
+  "devices.monitor": { params: T.DevicesMonitorParams; result: T.DevicesMonitorResult };
   /** Stop this connection's device test, if any, and close its devices. */
   "devices.unmonitor": { params: T.Empty; result: T.Empty };
 }
@@ -59,7 +59,7 @@ export interface Events {
   "event.result": T.DictationResult;
   /** Model download progress. */
   "event.models": T.ModelProgress;
-  /** Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`). */
+  /** Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`), with its `test_id`. */
   "event.devices": T.DeviceLevels;
 }
 

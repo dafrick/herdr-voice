@@ -54,6 +54,10 @@ name = "config_models"
 [[test]]
 name = "sessions"
 
+# Device tests over the WebSocket with the server in process and counted test-mode microphones (design 17).
+[[test]]
+name = "device_tests"
+
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
 [[test]]
 name = "model-tiny"

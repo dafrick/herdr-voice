@@ -354,9 +354,17 @@ pub const MONITOR_MAX_S: u64 = 60;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DevicesMonitorParams {
     /// The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8
-    /// are opened; names past that are left out.
+    /// are opened; names past that are left out. A name `devices.list` does not give is reported as not found and
+    /// never opened. An empty list is invalid params.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub devices: Option<Vec<String>>,
+}
+
+/// The device test that `devices.monitor` started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DevicesMonitorResult {
+    /// Names this test in its `event.devices`; events with another id belong to a test this one replaced.
+    pub test_id: String,
 }
 
 /// One device's level during a device test.
@@ -375,10 +383,13 @@ pub struct DeviceLevel {
 /// The levels of the devices under test, as `event.devices`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DeviceLevels {
+    /// The test these levels belong to (`devices.monitor`'s `test_id`). All events of a test come before those of
+    /// a test that replaces it.
+    pub test_id: String,
     /// Each device under test, in the order asked for.
     pub devices: Vec<DeviceLevel>,
-    /// True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices
-    /// are closed by then.
+    /// True on the last event of a test: it was stopped or replaced, its connection closed, a dictation started, or
+    /// 60 seconds passed. The devices are closed by then, so its levels are all 0.
     pub ended: bool,
 }
 

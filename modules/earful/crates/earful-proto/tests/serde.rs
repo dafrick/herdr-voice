@@ -198,7 +198,9 @@ fn device_tests() {
     let all: DevicesMonitorParams = serde_json::from_value(json!({})).expect("defaults");
     assert_eq!(all.devices, None);
     round_trip::<DevicesMonitorParams>(json!({"devices": ["USB mic"]}));
+    round_trip::<DevicesMonitorResult>(json!({"test_id": "t-1a2b"}));
     round_trip::<DeviceLevels>(json!({
+        "test_id": "t-1a2b",
         "devices": [
             {"name": "USB mic", "levels": [0.0, 0.125, 0.25, 0.5, 0.75, 1.0, 0.5, 0.0]},
             {"name": "Gone", "levels": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "detail": "not found"}

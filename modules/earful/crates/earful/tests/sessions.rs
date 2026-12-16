@@ -981,7 +981,10 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
             ok(&mut ws, "devices.list", json!({})).await,
             json!([{"name": "Built-in Microphone", "default": true}, {"name": "USB Headset", "default": false}])
         );
-        assert_eq!(ok(&mut ws, "devices.monitor", json!({})).await, json!({}));
+        let first = ok(&mut ws, "devices.monitor", json!({})).await["test_id"]
+            .as_str()
+            .expect("a test id")
+            .to_string();
         // About ten a second, each device at its scripted level once its first 100 ms are in.
         let from = Instant::now();
         let mut events = 0;
@@ -989,6 +992,7 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
         while from.elapsed() < SECOND {
             if let Some(levels) = device_levels(&mut ws, SECOND).await {
                 assert_eq!(levels["ended"], false);
+                assert_eq!(levels["test_id"], first.as_str());
                 events += 1;
                 last = levels;
             }
@@ -1005,23 +1009,48 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
             "another client gets none"
         );
 
-        // A second call replaces the test; unknown names are reported, not opened.
-        ok(&mut ws, "devices.monitor", json!({"devices": ["USB Headset", "Gone", "USB Headset"]})).await;
-        // Events of the first test may still be on their way; the new test's come after them.
-        let levels = until_event(&mut ws, "event.devices", SECOND, |l| {
-            l["devices"][0]["name"] == "USB Headset"
-        })
-        .await
-        .expect("the new test's levels");
+        // A second call replaces the test; unknown names are reported, not opened. Every event names its test:
+        // the first test's events (its `ended` last) all come before the second's, and none after.
+        let second = ok(&mut ws, "devices.monitor", json!({"devices": ["USB Headset", "Gone", "USB Headset"]}))
+            .await["test_id"]
+            .as_str()
+            .expect("a test id")
+            .to_string();
+        assert_ne!(first, second);
+        let mut order = Vec::new();
+        let levels = loop {
+            let l = device_levels(&mut ws, SECOND).await.expect("the new test's levels");
+            order.push((l["test_id"].as_str().unwrap().to_string(), l["ended"] == true));
+            if l["test_id"] == second.as_str() {
+                break l;
+            }
+        };
+        let (old, new) = order.split_at(order.len() - 1);
+        assert!(old.iter().all(|(id, _)| *id == first), "{order:?}");
+        assert_eq!(old.last(), Some(&(first.clone(), true)), "the first test ended first: {order:?}");
+        assert_eq!(new, [(second.clone(), false)]);
+        let from = Instant::now();
+        while from.elapsed() < Duration::from_millis(500) {
+            if let Some(l) = device_levels(&mut ws, Duration::from_millis(500)).await {
+                assert_eq!(l["test_id"], second.as_str(), "nothing of the first test after the second's start");
+            }
+        }
         assert_eq!(levels["devices"].as_array().unwrap().len(), 2, "{levels}");
         assert_eq!(levels["devices"][1]["name"], "Gone");
         assert_eq!(levels["devices"][1]["detail"], "not found");
 
         // Stopping it ends it with one last event; none come after.
         ok(&mut ws, "devices.unmonitor", json!({})).await;
-        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true).await;
-        assert!(end.is_some(), "an ended event");
+        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true)
+            .await
+            .expect("an ended event");
+        assert_eq!(end["test_id"], second.as_str());
+        // The devices are closed: the last event's levels are all 0.
+        assert_eq!(end["devices"][0]["levels"], json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
         assert_eq!(device_levels(&mut ws, Duration::from_millis(300)).await, None);
+        // An empty list is refused rather than testing nothing for 60 s.
+        let reply = call(&mut ws, 9, "devices.monitor", json!({"devices": []})).await;
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
     });
 }
 
@@ -1092,6 +1121,13 @@ fn a_slow_microphone_keeps_the_dictation_starting() {
         subscribe(&mut ws, json!(["state"])).await;
         let started = Instant::now();
         start(&mut ws, json!({"sink": "return"})).await;
+        // Still starting while the microphone opens: the first state event says so, and so does the status.
+        let first = until_event(&mut ws, "event.state", SECOND, |_| true)
+            .await
+            .expect("a state event");
+        assert_eq!(session_state(&first), Some("starting"), "{first}");
+        let status = ok(&mut ws, "dictation.status", json!({})).await;
+        assert_eq!(session_state(&status), Some("starting"), "{status}");
         until_state(&mut ws, Duration::from_secs(3), "recording").await;
         assert!(
             started.elapsed() >= Duration::from_millis(800),

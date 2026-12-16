@@ -51,11 +51,14 @@ scratch folder to keep your real Earful out of it, for example
 `XDG_RUNTIME_DIR=$PWD/.dev/run XDG_CONFIG_HOME=$PWD/.dev/config earful service connect`. Tests must do the same
 (`tests/common/mod.rs` does); they never touch the real `$HOME`.
 
-**Device tests.** `devices.monitor` (`Engine::test_devices`, `audio/monitor.rs`) opens the devices side by side
-on a thread of its own and sends each one's levels, ten times a second, to the connection that asked
-(`event.devices`). Samples go only into a level meter and are dropped at once (ADR 0013). One test runs at a time;
-it ends on `devices.unmonitor`, when its connection closes (`DeviceTestGuard`), when a dictation starts (it needs
-the microphone; a start ends the test before it opens one) or after 60 s, and its last event has `ended`.
+**Device tests.** `devices.monitor` (`Engine::test_devices`, `audio/monitor.rs`) opens the devices on a thread of
+its own, one after another, and sends each one's levels, ten times a second, to the connection that asked
+(`event.devices`, with the test's `test_id`). Samples go only into a level meter and are dropped at once (ADR
+0013). A name the source does not list is reported as not found and never opened. One test runs at a time, and
+calls are serialized, so a device is never opened by two tests; a new call, from any client, replaces the test. It
+ends on `devices.unmonitor`, when its connection closes (`DeviceTestGuard`), when a dictation starts (it needs the
+microphone; a start ends the test before it opens one, and a failure while closing never fails the start) or
+after 60 s, when it also leaves the engine's slot; its last event has `ended` and all levels 0.
 
 **Adding a method.** The dispatch table is `Connection::dispatch` in `server.rs`: match the method's `NAME` and
 decode its params with `call::<M>`. Methods not matched there answer "not implemented in this Earful build yet".

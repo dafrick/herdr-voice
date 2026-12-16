@@ -156,7 +156,8 @@ recording, transcribe what it captured and deliver it as usual, with a note that
 ### Requirement: Device test
 The system SHALL test input devices on request: send each one's live level, about ten times a second, to the
 client that asked and no other, while no dictation is active, and stop when that client stops it or disconnects,
-when a dictation starts, or after 60 seconds. A test SHALL keep no audio; only levels leave it.
+when any client starts another test or a dictation, or after 60 seconds. Each test SHALL carry an id in its level
+events. A test SHALL keep no audio; only levels leave it.
 
 #### Scenario: Test the devices
 - **GIVEN** no dictation is active
@@ -166,8 +167,9 @@ when a dictation starts, or after 60 seconds. A test SHALL keep no audio; only l
 
 #### Scenario: Test ends
 - **GIVEN** a client is testing the devices
-- **WHEN** it stops the test, disconnects, or any client starts a dictation, or 60 seconds pass
-- **THEN** the devices are closed and the client gets a last level event that says the test ended
+- **WHEN** it stops the test, disconnects, any client starts another test or a dictation, or 60 seconds pass
+- **THEN** the devices are closed and the client gets a last level event, with its test's id, that says the test
+  ended; no event of that test comes after the first event of a test that replaced it
 
 #### Scenario: Test while dictating
 - **GIVEN** a dictation is active

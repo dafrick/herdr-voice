@@ -43,10 +43,12 @@ struct Probe {
     shared: Arc<SinkShared>,
     meter: LevelMeter,
     detail: Option<String>,
+    /// The device is closed: its levels are 0 from then on.
+    closed: bool,
 }
 
 impl Probe {
-    fn open(source: &dyn AudioSource, name: &str) -> Probe {
+    fn open(source: &dyn AudioSource, name: &str, listed: Option<&[String]>) -> Probe {
         let (producer, consumer) = HeapRb::<f32>::new(RING).split();
         let shared = Arc::new(SinkShared::default());
         let failed = |detail: String| Probe {
@@ -56,7 +58,12 @@ impl Probe {
             shared: Arc::default(),
             meter: LevelMeter::default(),
             detail: Some(detail),
+            closed: true,
         };
+        // A name the source does not list is never opened: a source would fall back to the default microphone.
+        if listed.is_some_and(|l| !l.iter().any(|n| n == name)) {
+            return failed("not found".into());
+        }
         match source.open(
             &DeviceChoice::Named(name.to_owned()),
             FrameSink::new(producer, Arc::clone(&shared)),
@@ -70,6 +77,7 @@ impl Probe {
                 shared,
                 meter: LevelMeter::at_rate(opened.info.sample_rate),
                 detail: None,
+                closed: false,
             },
             Err(AudioError::NoDevice) => failed("not found".into()),
             Err(AudioError::Open { message, .. }) => failed(message),
@@ -97,12 +105,13 @@ impl Probe {
     fn close(&mut self) {
         drop(self.guard.take());
         self.consumer = None;
+        self.closed = true;
     }
 
     fn level(&self) -> DeviceLevel {
         DeviceLevel {
             name: self.name.clone(),
-            levels: if self.detail.is_some() {
+            levels: if self.detail.is_some() || self.closed {
                 [0.0; LEVELS]
             } else {
                 self.meter.series()
@@ -115,10 +124,13 @@ impl Probe {
 impl DeviceTest {
     /// Opens `names` on `source` on a thread of its own and calls `emit` with their levels every
     /// [`INTERVAL`], until the test is dropped or `limit` has passed. The last call has `ended` set, after every
-    /// device is closed.
+    /// device is closed, and all levels 0. With `listed`, a name not in it is reported as not found and never
+    /// opened. Every call carries `test_id`.
     pub fn start(
         source: Arc<dyn AudioSource>,
+        test_id: String,
         names: Vec<String>,
+        listed: Option<Vec<String>>,
         limit: Duration,
         mut emit: impl FnMut(DeviceLevels) + Send + 'static,
     ) -> std::io::Result<DeviceTest> {
@@ -133,7 +145,7 @@ impl DeviceTest {
                     if flag.load(Ordering::Acquire) {
                         break;
                     }
-                    probes.push(Probe::open(&*source, name));
+                    probes.push(Probe::open(&*source, name, listed.as_deref()));
                 }
                 let mut buf = vec![0.0f32; 4096];
                 let mut next = Instant::now() + INTERVAL;
@@ -144,6 +156,7 @@ impl DeviceTest {
                     if Instant::now() >= next {
                         next += INTERVAL;
                         emit(DeviceLevels {
+                            test_id: test_id.clone(),
                             devices: probes.iter().map(Probe::level).collect(),
                             ended: false,
                         });
@@ -154,6 +167,7 @@ impl DeviceTest {
                     p.close();
                 }
                 emit(DeviceLevels {
+                    test_id,
                     devices: probes.iter().map(Probe::level).collect(),
                     ended: true,
                 });
@@ -258,7 +272,9 @@ mod tests {
         let out = Arc::clone(&seen);
         let test = DeviceTest::start(
             source,
+            "t-1".into(),
             names(&["quiet", "loud", "gone", "busy"]),
+            None,
             Duration::from_secs(10),
             move |l| out.lock().unwrap().push(l),
         )
@@ -271,6 +287,9 @@ mod tests {
         assert!(seen.len() >= 4, "about ten a second: {}", seen.len());
         let last = seen.last().unwrap();
         assert!(last.ended);
+        assert!(seen.iter().all(|l| l.test_id == "t-1"));
+        // Closed devices read 0 in the last event.
+        assert!(last.devices.iter().all(|d| d.levels == [0.0; LEVELS]));
         assert!(seen[..seen.len() - 1].iter().all(|l| !l.ended));
         let before = &seen[seen.len() - 2].devices;
         let names: Vec<&str> = before.iter().map(|d| d.name.as_str()).collect();
@@ -289,7 +308,9 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let _test = DeviceTest::start(
             source,
+            "t-2".into(),
             names(&["loud"]),
+            None,
             Duration::from_millis(250),
             move |l| {
                 let _ = tx.send(l);
@@ -304,5 +325,32 @@ mod tests {
         };
         assert_eq!(ended.devices.len(), 1);
         assert_eq!(open.load(Ordering::SeqCst), 0, "closed at the limit");
+    }
+
+    #[test]
+    fn a_name_the_source_does_not_list_is_never_opened() {
+        let source = Arc::new(Two::default());
+        let open = Arc::clone(&source.open);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let out = Arc::clone(&seen);
+        let test = DeviceTest::start(
+            source,
+            "t-3".into(),
+            names(&["loud", "quiet"]),
+            Some(names(&["quiet"])),
+            Duration::from_secs(10),
+            move |l| out.lock().unwrap().push(l),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            open.load(Ordering::SeqCst),
+            1,
+            "only the listed device is open"
+        );
+        drop(test);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].devices[0].detail.as_deref(), Some("not found"));
+        assert_eq!(seen[0].devices[1].detail, None);
     }
 }

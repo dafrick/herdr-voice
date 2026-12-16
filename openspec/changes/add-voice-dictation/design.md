@@ -384,14 +384,20 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `{id}`), so adding a field to one does not rename the others in generated clients.
 - **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
   reconnect: the port and token change at every start, so the caller fetches them again.
-- **Device tests.** `devices.monitor {devices?}` → `{}` tests input devices, for setup's "We can't hear you"
+- **Device tests.** `devices.monitor {devices?}` → `{test_id}` tests input devices, for setup's "We can't hear you"
   (spec "Guided first dictation") and any client's microphone picker (decision 14): Earful opens them (every listed device
-  when `devices` is left out, at most 8) and sends `event.devices` (topic `devices`) `{devices: [{name, levels,
-  detail?}], ended}` ten times a second, only to the connection that asked. `levels` are eight, as in
+  when `devices` is left out, at most 8; an empty list is invalid params; a name it does not list is reported
+  `not found` and never opened, as the audio backend would fall back to the default) and sends `event.devices`
+  (topic `devices`, which the client subscribes to first) `{test_id, devices: [{name, levels, detail?}], ended}`
+  ten times a second, only to the connection that asked. The id tells a replaced test's last events from the new
+  test's; all of a test's events come before those of the test that replaces it. `levels` are eight, as in
   `event.level`; `detail` says why a device cannot be tested (`not found`, or the open error). One test runs at a
-  time and a new call replaces it. It ends on `devices.unmonitor` (`{}` → `{}`), when its connection closes, when
-  a dictation starts (the start ends it before opening the microphone) or after 60 s, closing every device; the
-  last event has `ended: true`. While a dictation is active it is refused with `busy`. Samples go only into the
+  time, calls are serialized (no device is opened by two tests) and a new call, from any client, replaces it. It
+  ends on `devices.unmonitor` (`{}` → `{}`), when its connection closes, when a dictation starts (the start ends
+  it before opening the microphone, and ignores a failure while closing it, so the engine is never left busy) or
+  after 60 s, closing every device and leaving the engine's slot; the last event has `ended: true` and all levels
+  0. Devices open one after another, so a dictation that starts during a test waits for the device being opened
+  (follow-up: open them side by side). `event.state` does not show a running test. While a dictation is active it is refused with `busy`. Samples go only into the
   level meter and are dropped (ADR 0013): no audio is kept or sent. Added to 1.0.0 before its first release, so
   the version stays 1.0.0, like the targets and note `unconfirmed` above.
 - **Models.** `models.install` returns at once; progress and the end (`installed`, `cancelled`, or `failed` with

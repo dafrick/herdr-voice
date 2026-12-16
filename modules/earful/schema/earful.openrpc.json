@@ -369,11 +369,16 @@
             "type": "array"
           },
           "ended": {
-            "description": "True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices\nare closed by then.",
+            "description": "True on the last event of a test: it was stopped or replaced, its connection closed, a dictation started, or\n60 seconds passed. The devices are closed by then, so its levels are all 0.",
             "type": "boolean"
+          },
+          "test_id": {
+            "description": "The test these levels belong to (`devices.monitor`'s `test_id`). All events of a test come before those of\na test that replaces it.",
+            "type": "string"
           }
         },
         "required": [
+          "test_id",
           "devices",
           "ended"
         ],
@@ -391,7 +396,7 @@
         "description": "Test input devices: their live levels come as `event.devices` to this connection only.",
         "properties": {
           "devices": {
-            "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out.",
+            "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out. A name `devices.list` does not give is reported as not found and\nnever opened. An empty list is invalid params.",
             "items": {
               "type": "string"
             },
@@ -399,6 +404,20 @@
           }
         },
         "title": "DevicesMonitorParams",
+        "type": "object"
+      },
+      "DevicesMonitorResult": {
+        "description": "The device test that `devices.monitor` started.",
+        "properties": {
+          "test_id": {
+            "description": "Names this test in its `event.devices`; events with another id belong to a test this one replaced.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test_id"
+        ],
+        "title": "DevicesMonitorResult",
         "type": "object"
       },
       "DictationCancelParams": {
@@ -1880,7 +1899,7 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out.",
+          "description": "The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8\nare opened; names past that are left out. A name `devices.list` does not give is reported as not found and\nnever opened. An empty list is invalid params.",
           "name": "devices",
           "required": false,
           "schema": {
@@ -1892,12 +1911,12 @@
         }
       ],
       "result": {
-        "name": "Empty",
+        "name": "DevicesMonitorResult",
         "schema": {
-          "$ref": "#/components/schemas/Empty"
+          "$ref": "#/components/schemas/DevicesMonitorResult"
         }
       },
-      "summary": "Test input devices: open them and send their live levels as `event.devices` to this connection only, until `devices.unmonitor`, the connection closes, a dictation starts or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Replaces a test already running; refused with `busy` while a dictation is active.",
+      "summary": "Test input devices: open them and send their live levels as `event.devices`, carrying the returned `test_id`, to this connection only; subscribe to topic `devices` first (`events.subscribe`), or the test holds the devices open for nothing. It runs until `devices.unmonitor`, the connection closes, a dictation starts, another `devices.monitor` (from any client) replaces it, or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Refused with `busy` while a dictation is active.",
       "x-params": {
         "$ref": "#/components/schemas/DevicesMonitorParams"
       }
@@ -1954,7 +1973,7 @@
     },
     {
       "name": "event.devices",
-      "summary": "Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`).",
+      "summary": "Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`), with its `test_id`.",
       "x-payload": {
         "$ref": "#/components/schemas/DeviceLevels"
       },

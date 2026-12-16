@@ -193,10 +193,15 @@ export interface DeviceLevels {
    */
   devices: DeviceLevel[];
   /**
-   * True on the last event of a test: it was stopped, a dictation started, or 60 seconds passed. The devices
-   * are closed by then.
+   * True on the last event of a test: it was stopped or replaced, its connection closed, a dictation started, or
+   * 60 seconds passed. The devices are closed by then, so its levels are all 0.
    */
   ended: boolean;
+  /**
+   * The test these levels belong to (`devices.monitor`'s `test_id`). All events of a test come before those of
+   * a test that replaces it.
+   */
+  test_id: string;
 }
 
 export type DevicesListResult = Device[];
@@ -207,9 +212,20 @@ export type DevicesListResult = Device[];
 export interface DevicesMonitorParams {
   /**
    * The devices to test, by name as `devices.list` gives them; every listed device when left out. At most 8
-   * are opened; names past that are left out.
+   * are opened; names past that are left out. A name `devices.list` does not give is reported as not found and
+   * never opened. An empty list is invalid params.
    */
   devices?: string[];
+}
+
+/**
+ * The device test that `devices.monitor` started.
+ */
+export interface DevicesMonitorResult {
+  /**
+   * Names this test in its `event.devices`; events with another id belong to a test this one replaced.
+   */
+  test_id: string;
 }
 
 /**
