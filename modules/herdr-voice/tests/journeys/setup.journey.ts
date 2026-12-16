@@ -42,13 +42,19 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "step:key");
         await expect(herdr).toShowInMod(popup, "Use Ctrl+Space");
       });
-      await journey.you("use-key", "You press Enter: “Use Ctrl+Space”", () => herdr.key("Return"));
+      await journey.you("use-key", "You press Enter: “Use Ctrl+Space”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
+      });
       await journey.check("key-set", "Ctrl+Space toggles dictation; setup offers to add the mic", async () => {
         await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
         await expect(herdr).toShowInMod(popup, "Add the mic");
         await expect(herdr).toShowInMod(popup, "Skip, use the key");
       });
-      await journey.you("add-mic", "You press Enter: “Add the mic”", () => herdr.key("Return"));
+      await journey.you("add-mic", "You press Enter: “Add the mic”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
+      });
       await journey.outcome("mic-added", "The mic is at the bottom right; setup asks you to try it", async () => {
         await expect(herdr).toShowFloat("herdr-voice-mic");
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
@@ -84,14 +90,21 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
         await expect(herdr).toShowInMod(popup, "Install");
       });
-      await journey.you("install", "You press Enter: “Install”", { branch: "checksum matches" }, () => herdr.key("Return"));
+      // Each press waits until setup has moved on, so the screenshot never catches the work in between.
+      await journey.you("install", "You press Enter: “Install”", { branch: "checksum matches" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "Pick a speech model", { timeout: 30_000 });
+      });
       await journey.outcome("installed", "Earful is downloaded, verified and installed; setup asks for a model", async () => {
         await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`, { timeout: 30_000 });
         await expect(herdr).toShowInMod(popup, "Pick a speech model");
         await expect(herdr).toShowInMod(popup, "Download base");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current/earful"))).toBe(true);
       });
-      await journey.you("download-model", "You press Enter: “Download base”", () => herdr.key("Return"));
+      await journey.you("download-model", "You press Enter: “Download base”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "Speech model: base", { timeout: 30_000 });
+      });
       await journey.outcome("model-installed", "The model and its voice activity model are installed; setup moves on", async () => {
         await expect(herdr).toShowInMod(popup, "Speech model: base", { timeout: 30_000 });
         await expect(herdr).toShowInMod(popup, "step:mic");
@@ -107,7 +120,10 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
         await expect(herdr).toShowInMod(popup, "Install");
       });
-      await journey.you("install-bad", "You press Enter: “Install”", { branch: "checksum differs" }, () => herdr.key("Return"));
+      await journey.you("install-bad", "You press Enter: “Install”", { branch: "checksum differs" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
+      });
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
@@ -129,7 +145,10 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
         await expect(herdr).toShowInMod(popup, "Install");
       });
-      await journey.you("install-unreachable", "You press Enter: “Install”", { branch: "download fails" }, () => herdr.key("Return"));
+      await journey.you("install-unreachable", "You press Enter: “Install”", { branch: "download fails" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "The download failed", { timeout: 30_000 });
+      });
       await journey.outcome("download-failed", "The download fails; nothing is installed and Install is offered again", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed", { timeout: 30_000 });
         await expect(herdr).toShowInMod(popup, "Install");
@@ -152,7 +171,10 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "Add the mic");
         await expect(herdr).toShowInMod(popup, "Skip, use the key");
       });
-      await journey.you("skip-mic", "You press S: “Skip, use the key”", { branch: "skip" }, () => herdr.key("s"));
+      await journey.you("skip-mic", "You press S: “Skip, use the key”", { branch: "skip" }, async () => {
+        await herdr.key("s");
+        await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
+      });
       await journey.outcome("key-only", "No mic shows; a hidden copy answers the key", async () => {
         await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
         await expect(herdr).toShowFloat("herdr-voice-mic");
@@ -184,7 +206,10 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.check("copy-offered", "Setup explains it makes a copy of Herdr's layout", async () => {
         await expect(herdr).toShowInMod(popup, "Make my copy with the mic");
       });
-      await journey.you("make-copy", "You press Enter: “Make my copy with the mic”", { branch: "built-in" }, () => herdr.key("Return"));
+      await journey.you("make-copy", "You press Enter: “Make my copy with the mic”", { branch: "built-in" }, async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
+      });
       await journey.outcome("copy-made", "herdr shows the copy, “Herdr + mic”, with the mic; “Herdr” is unchanged", async () => {
         await expect(herdr).toShowLayout("main-mic");
         await expect(herdr).toShowFloat("herdr-voice-mic");

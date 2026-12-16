@@ -253,7 +253,9 @@
       "id": "install-bad",
       "kind": "you",
       "title": "You press Enter: “Install”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"The download failed verification; nothing was installed\""
+      ],
       "column": 4,
       "row": 0,
       "paths": [
@@ -264,7 +266,9 @@
       "id": "install",
       "kind": "you",
       "title": "You press Enter: “Install”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Pick a speech model\""
+      ],
       "column": 4,
       "row": 1,
       "paths": [
@@ -275,7 +279,9 @@
       "id": "install-unreachable",
       "kind": "you",
       "title": "You press Enter: “Install”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"The download failed\""
+      ],
       "column": 4,
       "row": 2,
       "paths": [
@@ -286,7 +292,9 @@
       "id": "use-key",
       "kind": "you",
       "title": "You press Enter: “Use Ctrl+Space”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
+      ],
       "column": 4,
       "row": 3,
       "paths": [
@@ -297,7 +305,9 @@
       "id": "make-copy",
       "kind": "you",
       "title": "You press Enter: “Make my copy with the mic”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"The mic is at the bottom right\""
+      ],
       "column": 4,
       "row": 4,
       "paths": [
@@ -319,7 +329,9 @@
       "id": "skip-mic",
       "kind": "you",
       "title": "You press S: “Skip, use the key”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"No mic: the key dictates\""
+      ],
       "column": 4,
       "row": 6,
       "paths": [
@@ -430,7 +442,9 @@
       "id": "download-model",
       "kind": "you",
       "title": "You press Enter: “Download base”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Speech model: base\""
+      ],
       "column": 6,
       "row": 0,
       "paths": [
@@ -441,7 +455,9 @@
       "id": "add-mic",
       "kind": "you",
       "title": "You press Enter: “Add the mic”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"The mic is at the bottom right\""
+      ],
       "column": 6,
       "row": 1,
       "paths": [
