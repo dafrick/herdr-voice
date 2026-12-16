@@ -38,8 +38,8 @@ pub(super) struct Spec {
     pub limit_ms: u64,
     pub choice: DeviceChoice,
     pub model: PathBuf,
-    /// The voice activity model, from the models folder; `None` when the catalogue has none (the gate alone).
-    pub vad_model: Option<PathBuf>,
+    /// The voice activity model, from the models folder (`Vad::Off` only in test builds, see `request_vad`).
+    pub vad: crate::transcribe::Vad,
     pub language: Language,
     pub vocabulary: Vec<String>,
     pub rules: Vec<earful_proto::types::Rule>,
@@ -326,10 +326,7 @@ pub(super) async fn run(
         audio: recording.to_f32(),
         language: spec.language.clone(),
         vocabulary: spec.vocabulary.clone(),
-        vad: spec
-            .vad_model
-            .clone()
-            .map_or(crate::transcribe::Vad::Off, crate::transcribe::Vad::File),
+        vad: spec.vad.clone(),
         cancel: cancel.clone(),
     };
     drop(recording);

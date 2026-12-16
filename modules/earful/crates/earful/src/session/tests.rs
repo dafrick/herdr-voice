@@ -649,12 +649,14 @@ async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
 fn without_a_vad_model_only_test_builds_dictate() {
     use crate::transcribe::Vad;
     let file = PathBuf::from("/m/ggml-silero-v6.2.0.bin");
-    assert_eq!(request_vad(Some(file.clone()), false), Some(Vad::File(file.clone())));
+    assert_eq!(
+        request_vad(Some(file.clone()), false),
+        Some(Vad::File(file.clone()))
+    );
     assert_eq!(request_vad(Some(file.clone()), true), Some(Vad::File(file)));
     // A release build refuses to start (error_model) rather than dictate with the gate alone.
     assert_eq!(request_vad(None, false), None);
     assert_eq!(request_vad(None, true), Some(Vad::Off));
-    assert!(VAD_OFF_ALLOWED, "unit tests are a test build");
 }
 
 #[test]

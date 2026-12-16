@@ -383,9 +383,9 @@ impl Worker {
         // the closure type `F`, so `F` must itself be `Box<dyn FnMut() -> bool>` (any other `F` would be read as
         // the wrong type). It also never frees it: each inference that reaches `full` leaks three allocations (the
         // outer box, the `Box<dyn FnMut>` in it and the closure) and one strong count each of `Arc<Shared>` and of
-        // the cancel token's `Arc`, so neither is freed after the transcriber is dropped. About 60-80 bytes per
-        // dictation, bounded by one per inference; the gate's and the VAD's "no speech" leak nothing. Accepted
-        // until whisper-rs frees it.
+        // the cancel token's `Arc`, so neither is freed after the transcriber is dropped. An estimated (not
+        // measured) 60-80 bytes per dictation, bounded by one per inference; the gate's and the VAD's "no speech"
+        // leak nothing. Accepted until whisper-rs frees it.
         let abort: Box<dyn FnMut() -> bool> = {
             let shared = Arc::clone(&shared);
             let token = request.cancel.clone();

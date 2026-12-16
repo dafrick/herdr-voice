@@ -388,32 +388,32 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   around it is lost, and noise that changes as fast as speech passes the gate. The gate is the cheap first stage:
   what it stops needs no model at all.
 - **Voice activity.** What passes the gate goes to Silero VAD, run by whisper.cpp's own VAD (whisper-rs 0.16
-  `WhisperVadContext`, so no new crate and no ONNX runtime; ADR 0014). It gives a speech probability per 32 ms
-  frame. Speech is a run of frames at or above 0.35 that has one at or above 0.5 (Silero's hysteresis) and lasts
-  at least 192 ms (a short "yes"). No such run is `no_speech`, decided without loading Whisper. Otherwise Whisper
-  hears only the span from 1 s before the first run to 0.5 s after the last: leading and trailing noise, where
-  Whisper invents most words, is cut, while pauses between words stay. A shorter lead-in (200 ms) made `tiny`
-  mishear the first words of speech in noise more often. The model is `ggml-silero-v6.2.0.bin` (MIT, 885 kB,
-  from `ggml-org/whisper-vad` pinned to a commit, SHA-256 checked), kept loaded with the Whisper model, on one CPU
-  thread: about 4 s for a 5-minute recording, read in 30 s chunks so a cancel stops it between chunks. whisper.cpp
-  restarts the model's state with each chunk, so each chunk rereads the last 512 ms of the one before and drops
-  those probabilities: a word across the boundary is neither split nor lost (tested). It is looked for next to the
-  Whisper model, which is the models folder `Models` installs it into with every Whisper model (decision 6's
-  companion; `WhisperTranscriber::with_vad_model` takes `Models::vad_path()` instead). Its file, URL, SHA-256 and
-  size come from the catalogue; `tests/models/models.json` repeats them for `just model-test`, and a unit test
-  keeps the two the same. A usable model is Whisper and VAD, so a missing VAD file fails the request as a model
-  load error (`error_model`) naming it, never a silent fall back to the gate alone. The gate alone decides only when
-  a request asks for no VAD model (`Vad::Off`), which the session does only for a catalogue without a VAD entry
-  (`ModelFiles.vad` is `None`; only test catalogues are built so). Its size is checked on load: a truncated or other file fails the same way, saying to install a model
-  again, and the next request tries afresh, so the reinstall (which `Models` triggers for a missing or corrupt
+  `WhisperVadContext`, so no new crate and no ONNX runtime; ADR 0014). It gives a speech probability per 32 ms frame.
+  Speech is a run of frames at or above 0.35 that has one at or above 0.5 (Silero's hysteresis) and lasts at least 192
+  ms (a short "yes"). No such run is `no_speech`, decided without loading Whisper. Otherwise Whisper hears only the
+  span from 1 s before the first run to 0.5 s after the last: leading and trailing noise, where Whisper invents most
+  words, is cut, while pauses between words stay. A shorter lead-in (200 ms) made `tiny` mishear the first words of
+  speech in noise more often. The model is `ggml-silero-v6.2.0.bin` (MIT, 885 kB, from `ggml-org/whisper-vad` pinned
+  to a commit, SHA-256 checked), kept loaded with the Whisper model, on one CPU thread: about 4 s for a 5-minute
+  recording, read in 30 s chunks so a cancel stops it between chunks. whisper.cpp restarts the model's state with each
+  chunk, so each chunk rereads the last 512 ms of the one before and drops those probabilities: a word across the
+  boundary is neither split nor lost (tested). It is looked for next to the Whisper model, which is the models folder
+  `Models` installs it into with every Whisper model (decision 6's companion; `WhisperTranscriber::with_vad_model`
+  takes `Models::vad_path()` instead). Its file, URL, SHA-256 and size come from the catalogue;
+  `tests/models/models.json` repeats them for `just model-test`, and a unit test keeps the two the same. A usable
+  model is Whisper and VAD, so a missing VAD file fails the request as a model load error (`error_model`) naming it,
+  never a silent fall back to the gate alone. The gate alone decides only when a request asks for no VAD model
+  (`Vad::Off`), which only a test build does, for a catalogue without a VAD entry (`ModelFiles.vad` is `None`); a
+  release build refuses such a start with `error_model`, and a test checks that `Catalogue::builtin` never resolves
+  without its VAD file. Its size is checked on load: a truncated or other file fails the same way, saying to install a
+  model again, and the next request tries afresh, so the reinstall (which `Models` triggers for a missing or corrupt
   companion, checking its SHA-256) repairs it. The service reports the companion's state through `Models`
-  (`models.list` `installed`, `State.needs`); `WhisperTranscriber::vad_status` gives the same from the
-  transcriber's side. Measured with synthetic
-  signals and the LibriVox fixture (`tests/models/`): silence, hiss and 50 Hz hum stay below 0.07; noise
-  bursts, fast typing and door knocks, which all pass the gate, stay below 0.26; speech reaches 1.0 also at 5 dB
-  and 0 dB SNR in white noise. Not covered: real typing and room recordings, music, a TV or other people talking
-  (which is speech, and is transcribed), whispered speech, and words shorter than 192 ms on their own, which are
-  lost.
+  (`models.list` `installed`, `State.needs`); `WhisperTranscriber::vad_status` gives the same from the transcriber's
+  side. Measured with synthetic signals and the LibriVox fixture (`tests/models/`): silence, hiss and 50 Hz hum stay
+  below 0.07; noise bursts, fast typing and door knocks, which all pass the gate, stay below 0.26; speech reaches 1.0
+  also at 5 dB and 0 dB SNR in white noise. Not covered: real typing and room recordings, music, a TV or other people
+  talking (which is speech, and is transcribed), whispered speech, and words shorter than 192 ms on their own, which
+  are lost.
 - **No-speech probability.** A segment is dropped when its no-speech probability is above 0.6 and its mean token
   log probability below −1 (OpenAI's rule, which whisper.cpp also applies per window), or when its text is only
   an annotation (`[BLANK_AUDIO]`, `(music)`, `*…*`) or punctuation. No text left is `no_speech`. This is the
@@ -428,13 +428,13 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   step: at most one encoder pass, with tiny about 0.1-0.3 s on an idle 8-core machine but seconds on a loaded one
   (tested: the callback stops a 5-minute recording at its first step; the time is only logged). Larger models on
   the CPU take longer per pass. whisper-rs 0.16's `set_abort_callback_safe` reads its stored box back as the
-  closure's own type, so it is sound only with a `Box<dyn FnMut() -> bool>` closure, which is what Earful passes;
-  it also never frees it. Each inference that reaches Whisper leaks three allocations (two boxes and the closure)
-  and one count each of two `Arc`s, so the transcriber's shared state is never freed: about 60–80 bytes per
+  closure's own type, so it is sound only with a `Box<dyn FnMut() -> bool>` closure, which is what Earful passes; it
+  also never frees it. Each inference that reaches Whisper leaks three allocations (two boxes and the closure) and
+  one count each of two `Arc`s, so the transcriber's shared state is never freed: an estimated 60–80 bytes per
   dictation, one per inference, nothing for recordings the gate or VAD ends. The VAD model comes with the request
-  (`Vad::File` with `Models::vad_path()` from the session, `Vad::Off` for a catalogue without one), else from the
-  transcriber (`Vad::Own`). Greedy decoding with
-  `best_of` 5 for temperature fallback, up to 8 threads, no context carried between windows, non-speech tokens
+  (`Vad::File` with `Models::vad_path()` from the session, `Vad::Off` in test builds for a catalogue without one),
+  else from the transcriber (`Vad::Own`). Greedy decoding with `best_of` 5 for temperature fallback, up to 8
+  threads, no context carried between windows, non-speech tokens
   suppressed. English-only models always get `en`. whisper.cpp's logging is routed away, since it can print
   transcript fragments. Tuning (beam search, audio context) waits for the model tests.
 - **Vocabulary prompt.** The terms, with control characters (NUL included) turned into spaces, blanks and repeats
