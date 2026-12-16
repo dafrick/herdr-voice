@@ -129,10 +129,11 @@ cli-check: clerical-build earful-build
 release-features-check:
     node scripts/check/release.ts
 
-# Validate every OpenSpec spec and change
+# Validate every OpenSpec spec and change, and fail on an open change whose tasks are all ticked (archive it)
 [group('check')]
 spec-check:
     openspec validate --all --strict
+    node scripts/check/spec.ts
 
 # Check every ADR against ADR 0000 and the repo-foundation spec
 [group('adr')]

@@ -108,9 +108,11 @@ is pointed at that release, and CI refuses it if the release or a checksum does 
 3. **Review.** The change is reviewed before work starts. Every review, of a change or a pull request, checks it
    against the Accepted ADRs that apply to the changed files (`just adr-list <path>`), and every finding cites the
    rule it relies on (ADR 0002).
-4. **Build.** One pull request carries the code and ticks the tasks. `just check` must pass, the change gets a
-   security review (ADR 0005), and a code owner approves.
-5. **Archive.** When the change ships, its spec changes are folded into `openspec/specs/`.
+4. **Apply.** The pull requests that implement the change tick its tasks (`- [x]`) as they do them; a change may
+   take several. `just check` must pass, the change gets a security review (ADR 0005), and a code owner approves.
+5. **Archive.** Once the last task is ticked, `spec-check` fails for that change and names it. A pull request of its
+   own then runs `openspec archive <change> --yes`, which moves the change to `openspec/changes/archive/` and folds
+   its spec changes into `openspec/specs/`. Do not mix it with other work.
 
 Specs are grouped by module, one folder per module (`openspec/specs/earful/…`, `openspec/specs/herdr-voice/…`,
 `openspec/specs/clerical/…`), and `openspec/specs/repo/…` for the whole repo (ADR 0001). OpenSpec is the only planning package; do not add others.

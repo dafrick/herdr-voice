@@ -7,6 +7,8 @@
   never push to find out whether CI passes.
 - Decisions: before changing a file, run `just adr-list <path>` and read the summaries of the records that apply
   ([`docs/adrs/`](docs/adrs/)). Read the rest of a record only when you need it.
+- Finishing a change: tick its tasks in the pull requests that do them; once the last is ticked, `just check` fails
+  until a pull request of its own runs `openspec archive <change> --yes` (see "How a change is made" in CONTRIBUTING).
 - Planned work: [`openspec/changes/`](openspec/changes/); current behaviour: [`openspec/specs/`](openspec/specs/).
 - Modules: every folder in `modules/` is one (`ls modules`). Each has its own README, CONTRIBUTING and AGENTS.md;
   read them when you work there.

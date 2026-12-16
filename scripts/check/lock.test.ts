@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { checkLock } from "./lock.ts";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { makeTree, writeTree } from "../lib/fixture.ts";
+import { makeTree, writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
 const rules = (problems: { file: string; rule: string }[]) => problems.map((p) => `${p.file}: ${p.rule}`);
@@ -95,6 +95,7 @@ test("lock-check fails on a lock file git does not track", () => {
     execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {
       cwd: root,
       stdio: "ignore",
+      env: cleanGitEnv(),
     });
   git("init", "-q", "-b", "main");
   git("add", "modules/demo/Cargo.toml", "modules/demo/src");

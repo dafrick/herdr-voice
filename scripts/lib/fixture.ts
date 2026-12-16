@@ -32,3 +32,5 @@ export function writeTree(root: string, files: Record<string, string | null>): v
     writeFileSync(abs, content);
   }
 }
+
+export { cleanGitEnv } from "./tools.ts";
