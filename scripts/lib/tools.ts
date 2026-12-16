@@ -20,12 +20,13 @@ export interface RunResult {
 
 /**
  * Runs `cmd` with an argument list (never a shell string, ADR 0005) and returns its status and combined output.
- * A missing program is reported as status 127 with a message that says which one.
+ * `env` is added to this process's environment. A missing program is reported as status 127 with a message that says which one.
  */
-export function run(cmd: string, args: string[], opts: { cwd: string; env?: Record<string, string> }): RunResult {
+export function run(cmd: string, args: string[], opts: { cwd: string; env?: Record<string, string>; exactEnv?: boolean }): RunResult {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd,
-    env: { ...process.env, ...opts.env },
+    // With `exactEnv`, the command gets only `env`, so variables left out of it are unset.
+    env: opts.exactEnv ? opts.env : { ...process.env, ...opts.env },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });

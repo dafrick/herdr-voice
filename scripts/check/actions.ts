@@ -3,8 +3,8 @@
 // - every `run:` step is exactly `nix develop -c just <recipe>` (arguments allowed), so CI installs no tools and
 //   holds no test logic of its own. The one exception is the `required` job, which only collects the other jobs'
 //   results: its steps may run `exit 1` and nothing else, so it needs no checkout and no Nix.
-// - a `run:` step sets no `env:` (none is needed yet; add a key to `allowedRunEnv` with a reason when one is) and
-//   no `working-directory:`, either of which could point just or the shell somewhere else;
+// - a `run:` step sets no `env:` but the keys in `allowedRunEnv`, each only to the values allowed there (GH_TOKEN to
+//   the job's own token), and no `working-directory:`, either of which could point just or the shell somewhere else;
 // - no `env:` of the workflow or a job sets a variable that changes what the shell, just or the loader runs
 //   (`BASH_ENV`, `ENV`, `PATH`, `JUST_*`, `LD_*`, `NIX_CONFIG`, ...);
 // - no step and no `defaults.run` sets `shell:` or `working-directory:`;
@@ -12,6 +12,7 @@
 //   (`@<40 hex> # v1.2.3`). Local `./` actions, reusable workflows and `docker://` images are refused, because this
 //   check cannot see the commands inside them; allow one here only with a reason.
 // - the workflow sets `permissions:` at the top, and only to `read` or `none`; a job that needs more asks for it.
+// - model-test.yml runs on pull requests that touch exactly the paths in modules/earful/tests/models/PATHS (design 2h).
 // zizmor (run by the same recipe with the pedantic persona) covers everything else.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,10 +36,28 @@ export const allowedActions = new Set([
   "github/codeql-action/analyze",
   "github/codeql-action/upload-sarif",
   "ossf/scorecard-action",
+  // Cargo's build output in CI and the model cache (design 2h, 2j); restore and save are the same action, split.
+  "actions/cache",
+  "actions/cache/restore",
+  "actions/cache/save",
+  // Release files between the build, pack and publish jobs (design 5).
+  "actions/upload-artifact",
+  "actions/download-artifact",
+  // Signed build provenance for release files (ADR 0005).
+  "actions/attest-build-provenance",
 ]);
 
-/** Environment variables a `run:` step may set. None is needed yet. */
-export const allowedRunEnv = new Set<string>([]);
+/**
+ * Environment variables a `run:` step may set, with the values each may have. GH_TOKEN lets `gh` in a recipe use
+ * the job's own token, whose rights the job's `permissions:` limit (releases, the model-test issue); never another
+ * secret.
+ */
+export const allowedRunEnv = new Map<string, RegExp>([["GH_TOKEN", /^\$\{\{ github\.token \}\}$/]]);
+const allowedRunEnvText: Record<string, string> = { GH_TOKEN: "`${{ github.token }}`" };
+
+/** The workflow whose pull-request paths must equal `modelPathsFile`. */
+export const modelWorkflow = `${workflowDir}/model-test.yml`;
+export const modelPathsFile = "modules/earful/tests/models/PATHS";
 
 /** Variables that change what the shell, just, Nix or the dynamic loader run, refused in any `env:`. */
 const dangerousEnv = /^(BASH_ENV|ENV|PATH|SHELLOPTS|BASHOPTS|PS4|IFS|PROMPT_COMMAND|NIX_CONFIG|NIX_PATH|NIX_USER_CONF_FILES|JUST_.*|LD_.*|DYLD_.*|NODE_OPTIONS|GIT_.*)$/;
@@ -100,15 +119,21 @@ function checkShell(file: string, where: string, node: Node | undefined): Proble
   return out;
 }
 
-/** An `env:` mapping: `allowed` (if given) lists the only keys it may have; otherwise dangerous keys are refused. */
-function checkEnv(file: string, where: string, env: Node | undefined, allowed?: Set<string>): Problem[] {
+/** An `env:` mapping: `allowed` (if given) lists the only keys and values it may have; otherwise dangerous keys are refused. */
+function checkEnv(file: string, where: string, env: Node | undefined, allowed?: Map<string, RegExp>): Problem[] {
   if (!env) return [];
   if (env.kind !== "map") {
     return [{ file, line: env.line, rule: "actions.env", message: `${where}: write \`env:\` as a block mapping` }];
   }
   return env.entries.flatMap((e) => {
     if (allowed && !allowed.has(e.key)) {
-      return [{ file, line: e.line, rule: "actions.env", message: `${where} sets \`${e.key}\`; a run step may set no environment (allowed: ${[...allowed].join(", ") || "none"})` }];
+      return [{ file, line: e.line, rule: "actions.env", message: `${where} sets \`${e.key}\`; a run step may set only ${[...allowed.keys()].join(", ") || "nothing"}` }];
+    }
+    if (allowed) {
+      const value = e.value.kind === "scalar" ? e.value.value.trim() : "";
+      if (!allowed.get(e.key)!.test(value)) {
+        return [{ file, line: e.line, rule: "actions.env", message: `${where}: ${e.key} may only be ${allowedRunEnvText[e.key] ?? "an allowed value"}` }];
+      }
     }
     if (!allowed && dangerousEnv.test(e.key)) {
       return [{ file, line: e.line, rule: "actions.env", message: `${where} sets \`${e.key}\`, which changes what the shell, just or Nix runs` }];
@@ -161,6 +186,7 @@ export function checkWorkflow(root: string, file: string): Problem[] {
 
   const problems: Problem[] = [
     ...checkPermissions(file, doc),
+    ...checkModelPaths(root, file, doc),
     ...checkShell(file, "`defaults.run`", get(get(doc, "defaults"), "run")),
     ...checkEnv(file, "the workflow `env:`", get(doc, "env")),
   ];
@@ -202,6 +228,27 @@ export function checkWorkflow(root: string, file: string): Problem[] {
     });
   }
   return problems;
+}
+
+/** The globs in a PATHS file: one per line, `#` starts a comment. */
+export function readPaths(text: string): string[] {
+  return text.split("\n").map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
+}
+
+/** model-test.yml's `on.pull_request.paths` must be the globs in PATHS, so the file is the one place to change. */
+function checkModelPaths(root: string, file: string, doc: Node): Problem[] {
+  if (file !== modelWorkflow || !existsSync(join(root, modelPathsFile))) return [];
+  const want = readPaths(readFileSync(join(root, modelPathsFile), "utf8"));
+  const pr = get(get(doc, "on"), "pull_request");
+  const paths = get(pr, "paths");
+  const have = paths?.kind === "seq" ? paths.items.map((i) => (i.kind === "scalar" ? i.value : "")) : [];
+  if (have.join("\n") === want.join("\n")) return [];
+  return [{
+    file,
+    line: (paths ?? pr)?.line ?? 1,
+    rule: "actions.model-paths",
+    message: `\`on.pull_request.paths\` must list the globs in ${modelPathsFile}, in order: ${want.join(", ")}`,
+  }];
 }
 
 /** Every workflow file, relative to `root`. */

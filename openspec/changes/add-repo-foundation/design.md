@@ -263,6 +263,13 @@ As built (PR 1d, 2026-12-16):
 - Workflow `model-test.yml`: nightly on `main`, on pull requests touching the paths listed in
   `modules/earful/tests/models/PATHS`, and `workflow_dispatch`. A nightly failure opens or updates one issue
   labelled `model-test`.
+- As built (PR 1e): `just model-test` now also runs the model tests (`EARFUL_MODEL_TEST=1 cargo test --release
+  --test model-tiny`, through `dev.ts`), so the model lands in `.dev/cache/earful-test-models`, which the workflow
+  caches (`actions/cache`, keyed on `models.json` and the test files). The workflow's `on.pull_request.paths`
+  repeats `PATHS`, since GitHub reads no file there; `actions-check` fails when they differ. The schedule is
+  03:17 UTC. Job `report` runs only when a scheduled run failed, with `issues: write`, and runs `just
+  model-failure-report` (`scripts/ci-issue.ts`): it creates the `model-test` label if needed and comments on the
+  open issue with that label, or opens one, linking the run.
 
 ### 2i. One environment (ADR 0019)
 - Every workflow job: checkout, install Nix (pinned action), restore the Nix store and model caches, then one
@@ -312,6 +319,15 @@ As built (PR 1d, 2026-12-16):
   v4.39.5 (the newest older than a week), scorecard-action v2.6.0.
 - Not yet: the dev container check (3.1b), `model-test.yml` (3.1c), host isolation (3.1d), herdr-app in CI (3.2),
   aarch64 and macOS runners.
+- Cargo cache (PR 1e): after whisper.cpp landed, `check` grew from about 2 to over 6 minutes, most of it building
+  whisper.cpp twice (with and without Vulkan shaders). `check` restores `~/.cargo/registry/{index,cache}` and
+  `modules/*/target` (without `*/incremental`) with `actions/cache/restore`, keyed on `modules/*/Cargo.lock`,
+  `rust-toolchain.toml`, `flake.lock` and `.cargo/config.toml`, falling back to the newest cache with the same
+  prefix, and saves with `actions/cache/save` after a passing run only when the exact key missed. Swatinem's
+  rust-cache was not taken: it runs the runner's own `cargo`/`rustc` (rustup would install the toolchain outside
+  Nix). `actions-check` allows `actions/cache` (also for the model cache), its `restore` and `save` parts, the
+  artifact actions and `attest-build-provenance`, and a `run:` step may set `GH_TOKEN`, only to `${{ github.token
+  }}`, for `gh` in release and report recipes.
 
 ### 2b. Security tooling (ADR 0005)
 - Builds use lock files unchanged: `cargo --locked`, `pnpm install --frozen-lockfile`, `flake.lock`.
@@ -361,7 +377,11 @@ headless. If headless checking turns out to be
 impossible, fall back to type-checking `main.js` against the pinned `herdr.d.ts` / `gpui-kit.d.ts` with `tsc
 --checkJs` and run `herdr-app check` locally before release. [TO VERIFY in task 3.2] Locally verified 2026-12-16: the
 flake's herdr-app 0.1.21 passes `env -u DISPLAY -u WAYLAND_DISPLAY herdr-app check <mod>` on a minimal mod and fails a
-broken one (exit 1); still to confirm on the CI runner.
+broken one (exit 1); still to confirm on the CI runner. As built (PR 1e): `just mod-check` (`scripts/check/mod.ts`, in
+`just check` after `module-check`) runs `herdr-app check` on every `modules/<module>/mod/` with `DISPLAY` and
+`WAYLAND_DISPLAY` unset and `HOME` and the XDG folders under `.dev/mod-check/`; a mod that throws while it renders
+fails, naming the folder. The placeholder mod (`main.js` that renders an empty `div`, `mod.json` with its version)
+passes. Without herdr-app it is a note locally and a failure in CI. The `tsc --checkJs` fallback is not needed.
 
 ### 3a. Repository settings (applied 2026-12-15)
 The `main` ruleset requires a pull request with one approving code owner review, linear history, squash or rebase
@@ -400,6 +420,71 @@ branches are deleted.
 - `herdr-voice-v*` tags: `lock-check`, then a zip of the mod folder plus `RECIPE.md` and `preview.png`.
 - Nix: `packages.earful` builds from the same source; CI builds it on pull requests that touch `modules/earful/` or
   `flake.nix`.
+
+As built (PR 1e, 2026-12-16):
+- **glibc 2.35 inside Nix.** The dev shell's compiler links against Nix's glibc (2.42) and writes a `/nix/store`
+  interpreter, so release builds link with zig instead: `cargo zigbuild --target <arch>-unknown-linux-gnu.2.35`
+  (cargo-zigbuild 0.23.4 and zig 0.17.1 from the shell). zig carries glibc stubs for any version and the C++
+  runtime (libc++, static), so the binaries need only glibc and `libasound.so.2` (plus `libvulkan.so.1` for the
+  Vulkan build), whatever the runner's glibc. OpenMP is off (`GGML_OPENMP=OFF`): zig has no libgomp and ggml's
+  own thread pool needs none. whisper-rs-sys asks for `-lvulkan` without a search path, so the Vulkan build passes
+  the shell's loader folder (`pkg-config --variable=libdir vulkan`) in `RUSTFLAGS`; only the name is recorded. So
+  every build runs in the flake environment through a recipe and ADR 0019 needs no exception. Verified locally
+  (x86_64): the zig-built model tests (`tests/models/`, baseline CPU) pass against the real `tiny` model.
+- **Checks on every binary** (`scripts/release.ts`, `elfCheck`): it needs only `libc`, `libm`, `libdl`,
+  `libpthread`, `librt`, `libgcc_s`, the loader and `libasound.so.2`, and `libvulkan.so.1` only in the Vulkan
+  build; its interpreter is `/lib64/ld-linux-x86-64.so.2` or `/lib/ld-linux-aarch64.so.1`; no RUNPATH; no
+  `GLIBC_` symbol newer than 2.35. A build that breaks a rule fails.
+- **Variants and layout.** x86_64: `baseline` (ggml for the x86-64 baseline: `GGML_AVX`, `AVX2`, `FMA`, `F16C`,
+  `BMI2` off), `v3` (those on) and `vulkan` (baseline CPU code, so it runs on any CPU with a Vulkan GPU); aarch64:
+  `baseline` and `vulkan`. Each variant has its own target folder (`target/earful-release/<arch>-<variant>`),
+  since whisper-rs-sys does not rerun CMake when the `GGML_*` variables change. The tarball
+  `earful-<version>-linux-<arch>.tar.gz` holds one folder `earful-<version>-linux-<arch>/` with `earful` (the
+  baseline, the entry point), `libexec/earful-v3` (x86_64), `libexec/earful-vulkan`, `LICENSE` and Earful's
+  `README.md`; the mod's installer unpacks it with `--strip-components=1`. Archives are reproducible for a commit
+  (sorted, owner 0, the commit's time, `gzip -n`).
+- **Start-up choice** (`crates/earful/src/variant.rs`, `add-voice-dictation` task 8.5): only `earful serve` hands
+  over, before any model loads, and only when `libexec/` sits next to the running binary (so development builds
+  and the variants themselves never do). It runs `libexec/earful-vulkan` with `EARFUL_PROBE_VULKAN=1` in a child
+  with no input or output; the child exits 0 when whisper.cpp's Vulkan backend lists a device. A missing loader
+  stops the child before `main` (exit 127), a broken driver crashes only the child, and a probe that takes over 5 s
+  is killed. If it passed, `earful` execs `earful-vulkan` with the same arguments; else, on a CPU with AVX, AVX2,
+  FMA, F16C and BMI2, `earful-v3`; else it goes on itself. Reporting the backend in `hello` is left to the
+  service.
+- **Smoke test** on each architecture's own Ubuntu 22.04 runner (glibc 2.35), in `earful-release-pack`: unpack the
+  tarball, check its file list, run `earful version --json` (and `earful-v3`'s when the CPU has AVX2) and compare
+  the version, run the Vulkan probe and say what `serve` would pick, run `earful serve --help` through the choice.
+  The entry point has no `libvulkan.so.1` in its NEEDED list (`elfCheck`), so it starts without a loader; the
+  probe's failure without one is a unit test.
+- **Workflow** `earful-release.yml`: `build` is a matrix of the five (arch, variant) jobs (ubuntu-22.04 and
+  ubuntu-22.04-arm), one fixed `just earful-release-build <variant>` step per variant, selected with `if:`
+  (a `run:` built from `${{ matrix.* }}` is a template expansion that zizmor flags); `pack` per arch runs
+  `just earful-release-pack`; `publish` (tag pushes only) needs `pack`, so it runs only when every build and pack
+  passed, attests the tarballs (`actions/attest-build-provenance`, Sigstore) and runs `just release-publish earful
+  --publish`, which checks that HEAD carries `earful-v<Cargo version>`, writes `SHA256SUMS` over the tarballs and
+  the schema (`earful.openrpc.json`), creates the release as a draft with every file and then publishes it; a
+  failure leaves a draft, which the next attempt replaces. A version with a pre-release part (`0.1.0-rc.1`) is
+  marked as a pre-release. `workflow_dispatch` runs the same builds and packs and then `dry-run`, the same check
+  without `--publish`, with a read-only token. The release workflows restore no cache (zizmor's cache-poisoning
+  audit): Nix fetches from cache.nixos.org and builds start clean. `publish` uses the `release` environment, where
+  the owner can require an approval.
+- **The mod** (`herdr-voice-release.yml`): `pack` runs `just lock-check` and `just herdr-voice-release-pack`
+  (`mod-check`, then a zip of `mod/` without the files `herdr-app check` writes, plus `RECIPE.md` and
+  `preview.png` from `modules/herdr-voice/`); `publish` attests the zip and runs `just release-publish herdr-voice
+  --publish`, which refuses a mod without `earful.lock.json`, `RECIPE.md` or `preview.png`; a dry run lists what is
+  missing. The mod's version is `version` in `mod/mod.json`.
+- **`lock-check` and `earful.lock.json`** (ADR 0016, `scripts/check/earful-lock.ts`): the lock must name a version,
+  a protocol and exactly `linux-x86_64` and `linux-aarch64`, each with the release's own asset URL and a SHA-256.
+  The check downloads the release's `SHA256SUMS` (a missing or draft release has none), compares each checksum,
+  checks that each tarball downloads (`HEAD`), and that the released schema's `info.version` is the lock's
+  protocol. Without a network it is a note locally and a failure in CI. Before task 8.1 there is no lock file,
+  which is a note. `lock-check` is in `just check`, so pull requests that change the lock are checked too.
+- **Dry run** (ADR 0004): `just release-dry-run` runs `mod-check`, every variant for this machine's architecture,
+  the pack and its smoke test, the mod's zip and both publish checks without `--publish` (only this architecture
+  is expected). Publishing needs `--publish` and a tag; nothing else in the repo can create a release.
+- Not yet: `packages.earful` (task 2.1), third-party licence notices in the tarball (whisper.cpp and the crates),
+  `cargo binstall` metadata (architecture §7), and a verified first release (tasks 4.1 to 4.4 are verified with
+  dry runs only, since no tag may be pushed yet).
 
 ### 6. Placeholders
 `earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has the

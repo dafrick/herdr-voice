@@ -1,0 +1,412 @@
+// Release builds, packs and publishing for Earful and the mod (add-repo-foundation design 5, tasks 4.1-4.4; ADR
+// 0003, 0004, 0005, 0016, 0017). The just recipes in the root justfile run it; the release workflows run those.
+//
+//   node scripts/release.ts earful-build <baseline|v3|vulkan>   build one Earful variant for this machine's arch
+//   node scripts/release.ts earful-pack                         pack this arch's variants into one tarball, test it
+//   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md and preview.png
+//   node scripts/release.ts publish <earful|herdr-voice> [--publish] [--host-only]
+//   node scripts/release.ts dry-run                             all of the above for this arch, without publishing
+//
+// `publish` without `--publish` is a dry run: it writes SHA256SUMS and prints what it would publish (ADR 0004).
+// It works on the current folder, the repo root. Everything goes to dist/<module>/ (git-ignored); builds use
+// target/earful-release/.
+//
+// Earful's release binaries must run on glibc 2.35 and need no system library but libasound.so.2 (ADR 0017). The
+// dev shell's own compiler links against Nix's newer glibc, so release builds link with zig through
+// cargo-zigbuild, which targets glibc 2.35 (`<triple>.2.35`) and links its own C++ runtime statically. `elfCheck`
+// verifies the result.
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { run } from "./lib/tools.ts";
+import type { RunResult } from "./lib/tools.ts";
+import { checkEarfulLock } from "./check/earful-lock.ts";
+import {
+  earfulArches, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseTag, schemaAsset, schemaPath, sumsAsset,
+} from "./lib/release.ts";
+import type { Arch } from "./lib/release.ts";
+
+/** The glibc release binaries are built against (ADR 0017). */
+export const glibc = "2.35";
+
+/** The variants of Earful in a release tarball (add-voice-dictation design 5 and 18). */
+export const variants = ["baseline", "v3", "vulkan"] as const;
+export type Variant = (typeof variants)[number];
+
+/** The variants built for an architecture: x86-64-v3 exists only on x86_64. */
+export function archVariants(arch: Arch): Variant[] {
+  return arch === "x86_64" ? ["baseline", "v3", "vulkan"] : ["baseline", "vulkan"];
+}
+
+/** Where a variant sits in the tarball; the baseline is the entry point (crates/earful/src/variant.rs). */
+export function variantPath(variant: Variant): string {
+  return variant === "baseline" ? "earful" : `libexec/earful-${variant}`;
+}
+
+/** This machine's architecture, as releases name it. */
+export function hostArch(nodeArch = process.arch): Arch {
+  if (nodeArch === "x64") return "x86_64";
+  if (nodeArch === "arm64") return "aarch64";
+  throw new Error(`Earful is released for x86_64 and aarch64 only, not ${nodeArch}`);
+}
+
+/** ggml's CPU level for x86_64 (add-voice-dictation design 18): v3 is AVX2, FMA, F16C; the others the baseline. */
+const ggmlV3 = ["GGML_AVX", "GGML_AVX2", "GGML_FMA", "GGML_F16C", "GGML_BMI2"];
+
+/**
+ * The environment of a variant's build. [env] in .cargo/config.toml sets the v3 flags only where they are unset, so
+ * every flag is set here. OpenMP is off: zig has no libgomp, and ggml's own thread pool needs no extra library.
+ */
+export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = ""): Record<string, string> {
+  const env: Record<string, string> = { CARGO_TARGET_DIR: targetDir, GGML_NATIVE: "OFF", GGML_OPENMP: "OFF" };
+  // whisper-rs-sys asks for -lvulkan without a search path; in the dev shell Nix's compiler wrapper supplies it,
+  // zig does not. Linking only records libvulkan.so.1; at run time the system's loader is used.
+  if (variant === "vulkan") env.RUSTFLAGS = `-L native=${vulkanLibDir}`;
+  // cargo-zigbuild and zig keep their caches in XDG_CACHE_HOME; keep them beside the build.
+  env.XDG_CACHE_HOME = join(targetDir, "..", "cache");
+  if (arch === "x86_64") for (const k of ggmlV3) env[k] = variant === "v3" ? "ON" : "OFF";
+  return env;
+}
+
+/** The cargo-zigbuild arguments of a variant's build. */
+export function buildArgs(arch: Arch, variant: Variant): string[] {
+  const args = ["zigbuild", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--bin", "earful"];
+  args.push("--target", `${arch}-unknown-linux-gnu.${glibc}`);
+  if (variant === "vulkan") args.push("--features", "vulkan");
+  return args;
+}
+
+function fail(message: string): never {
+  console.error(`release: ${message}`);
+  process.exit(1);
+}
+
+function must(r: RunResult, what: string): RunResult {
+  if (r.status !== 0) {
+    console.error(r.output.trimEnd());
+    fail(`${what} failed`);
+  }
+  return r;
+}
+
+// ---- ELF checks -------------------------------------------------------------------------------------------------
+
+/** What a release binary may need from the system: glibc's libraries, libasound, and libvulkan for that variant. */
+export function allowedLibraries(arch: Arch, variant: Variant): Set<string> {
+  const loader = arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1";
+  const libs = ["libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libgcc_s.so.1", loader, "libasound.so.2"];
+  if (variant === "vulkan") libs.push("libvulkan.so.1");
+  return new Set(libs);
+}
+
+export interface ElfInfo {
+  needed: string[];
+  interpreter: string | undefined;
+  runpath: string[];
+  glibcVersions: string[];
+}
+
+/** Reads `readelf -W -d -l -V` output. */
+export function parseReadelf(text: string): ElfInfo {
+  const needed = [...text.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map((m) => m[1]);
+  const interpreter = text.match(/\[Requesting program interpreter: ([^\]]+)\]/)?.[1];
+  const runpath = [...text.matchAll(/\((?:RUNPATH|RPATH)\)\s+Library r(?:un)?path: \[([^\]]*)\]/g)].map((m) => m[1]);
+  const glibcVersions = [...new Set([...text.matchAll(/Name: GLIBC_(\d+(?:\.\d+)+)/g)].map((m) => m[1]))];
+  return { needed, interpreter, runpath, glibcVersions };
+}
+
+const versionKey = (v: string) => v.split(".").map(Number);
+function newer(a: string, b: string): boolean {
+  const [x, y] = [versionKey(a), versionKey(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  }
+  return false;
+}
+
+/** What is wrong with a release binary for `arch` and `variant`: libraries, loader, RUNPATH, glibc symbols. */
+export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string[] {
+  const out: string[] = [];
+  const allowed = allowedLibraries(arch, variant);
+  for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0017: only glibc and libasound.so.2${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
+  const loader = arch === "x86_64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
+  if (info.interpreter !== loader) out.push(`its interpreter is ${info.interpreter ?? "missing"}, not ${loader}`);
+  for (const p of info.runpath) out.push(`has a RUNPATH or RPATH (${p}); release binaries use the system's library paths`);
+  for (const v of info.glibcVersions) if (newer(v, glibc)) out.push(`uses GLIBC_${v} symbols, newer than glibc ${glibc}`);
+  return out;
+}
+
+/** Fails unless `file` is a valid release binary for `arch` and `variant`. */
+export function elfCheck(file: string, arch: Arch, variant: Variant): void {
+  const r = must(run("readelf", ["-W", "-d", "-l", "-V", file], { cwd: "/" }), `readelf ${file}`);
+  const info = parseReadelf(r.stdout);
+  const problems = elfProblems(info, arch, variant);
+  if (problems.length) fail(`${file}:\n  ${problems.join("\n  ")}`);
+  const newest = info.glibcVersions.reduce((a, b) => (newer(b, a) ? b : a), "0");
+  console.log(`release: ${file}: ok (needs ${info.needed.join(", ")}; newest glibc symbol ${newest})`);
+}
+
+// ---- Earful -----------------------------------------------------------------------------------------------------
+
+const dist = (root: string, module: string) => join(root, "dist", module);
+const builtBinary = (root: string, arch: Arch, variant: Variant) => join(dist(root, "earful"), "build", arch, variant, "earful");
+
+/** Builds one variant for this machine and copies it to dist/earful/build/<arch>/<variant>/earful. */
+export function earfulBuild(root: string, variant: Variant): void {
+  const arch = hostArch();
+  if (!archVariants(arch).includes(variant)) fail(`there is no ${variant} variant on ${arch}`);
+  const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
+  console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
+  const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
+  const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildEnv(arch, variant, targetDir, vulkanLibDir) });
+  process.stdout.write(r.output);
+  if (r.status !== 0) fail(`the ${variant} build failed`);
+  const out = builtBinary(root, arch, variant);
+  mkdirSync(join(out, ".."), { recursive: true });
+  copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
+  elfCheck(out, arch, variant);
+}
+
+/** The commit time, so archives are the same for the same commit. */
+function sourceDate(root: string): number {
+  const r = run("git", ["log", "-1", "--format=%ct"], { cwd: root });
+  return r.status === 0 ? Number(r.stdout.trim()) : 0;
+}
+
+/** Whether this CPU has what the v3 build needs (as `earful::variant::cpu_has_v3` checks). */
+export function cpuHasV3(cpuinfo: string): boolean {
+  const flags = new Set(cpuinfo.match(/^flags\s*:(.*)$/m)?.[1].trim().split(/\s+/) ?? []);
+  return ["avx", "avx2", "fma", "f16c", "bmi2"].every((f) => flags.has(f));
+}
+
+/** Packs this arch's variants into dist/earful/<tarball>, then unpacks and runs it. */
+export function earfulPack(root: string): void {
+  const arch = hostArch();
+  const version = earfulVersion(root);
+  const top = earfulTarballDir(version, arch);
+  const stage = join(dist(root, "earful"), "stage");
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(join(stage, top, "libexec"), { recursive: true });
+  for (const variant of archVariants(arch)) {
+    const src = builtBinary(root, arch, variant);
+    if (!existsSync(src)) fail(`${src} is missing; run \`just earful-release-build ${variant}\` first`);
+    // Artifacts lose the executable bit between workflow jobs; checking again catches a binary from elsewhere.
+    elfCheck(src, arch, variant);
+    const dest = join(stage, top, variantPath(variant));
+    copyFileSync(src, dest);
+    chmodSync(dest, 0o755);
+  }
+  copyFileSync(join(root, "LICENSE"), join(stage, top, "LICENSE"));
+  copyFileSync(join(root, "modules/earful/README.md"), join(stage, top, "README.md"));
+  const tarball = join(dist(root, "earful"), earfulTarball(version, arch));
+  const tar = tarball.replace(/\.gz$/, "");
+  rmSync(tarball, { force: true });
+  must(run("tar", ["--sort=name", "--format=gnu", "--owner=0", "--group=0", "--numeric-owner", `--mtime=@${sourceDate(root)}`, "-C", stage, "-cf", tar, top], { cwd: root }), "tar");
+  must(run("gzip", ["-n", "-9", tar], { cwd: root }), "gzip");
+  rmSync(stage, { recursive: true, force: true });
+  console.log(`release: wrote ${tarball}`);
+  smokeTest(tarball, arch, version);
+}
+
+/** Unpacks a tarball and runs its entry point and the variants this machine can run (task 4.3, 4.4). */
+export function smokeTest(tarball: string, arch: Arch, version: string): void {
+  const dir = mkdtempSync(join(tmpdir(), "rel-smoke-"));
+  try {
+    must(run("tar", ["-xzf", tarball, "-C", dir], { cwd: dir }), "unpacking the tarball");
+    const top = join(dir, earfulTarballDir(version, arch));
+    const files = [...listTree(top)].sort();
+    const want = ["LICENSE", "README.md", ...archVariants(arch).map(variantPath)].sort();
+    if (files.join() !== want.join()) fail(`the tarball holds ${files.join(", ")}, not ${want.join(", ")}`);
+    const versionOf = (exe: string) => {
+      const r = must(run(join(top, exe), ["version", "--json"], { cwd: dir }), `${exe} version --json`);
+      const v = (JSON.parse(r.stdout) as { version: string }).version;
+      if (v !== version) fail(`${exe} prints version ${v}, not ${version}`);
+      console.log(`release: smoke: ${exe} version --json: ${r.stdout.trim()}`);
+    };
+    versionOf("earful");
+    if (arch === "x86_64") {
+      if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) versionOf(variantPath("v3"));
+      else console.log("release: smoke: this CPU has no AVX2, so earful-v3 was not run");
+    }
+    const vk = run(join(top, variantPath("vulkan")), [], { cwd: dir, env: { EARFUL_PROBE_VULKAN: "1" } });
+    const why = vk.status === 0 ? "found a Vulkan device" : vk.status === 127 || /libvulkan/.test(vk.output) ? "no Vulkan loader here" : `no Vulkan device (exit ${vk.status})`;
+    console.log(`release: smoke: Vulkan probe: ${why}; \`earful serve\` ${vk.status === 0 ? "would run earful-vulkan" : "stays on the CPU"}`);
+    must(run(join(top, "earful"), ["serve", "--help"], { cwd: dir }), "earful serve --help (through the variant choice)");
+    console.log("release: smoke: earful serve --help: ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function* listTree(dir: string, prefix = ""): Generator<string> {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    if (e.isDirectory()) yield* listTree(join(dir, e.name), rel);
+    else yield rel;
+  }
+}
+
+// ---- The mod ----------------------------------------------------------------------------------------------------
+
+/** Files of the mod folder that `herdr-app check` writes and that are not part of the mod (design 1). */
+const generated = new Set(["gpui-kit.d.ts", "jsconfig.json"]);
+/** herdr.dev/mods wants these next to the mod (design 5, add-voice-dictation task 8.2). */
+export const modExtras = ["RECIPE.md", "preview.png"];
+
+/** Zips the mod folder, RECIPE.md and preview.png into dist/herdr-voice/herdr-voice-<version>.zip. */
+export function modPack(root: string): void {
+  const version = modVersion(root);
+  const out = dist(root, "herdr-voice");
+  const stage = join(out, "stage");
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
+  const files: string[] = [];
+  for (const f of listTree(join(root, "modules/herdr-voice/mod"))) {
+    if (generated.has(f)) continue;
+    mkdirSync(join(stage, f, ".."), { recursive: true });
+    copyFileSync(join(root, "modules/herdr-voice/mod", f), join(stage, f));
+    files.push(f);
+  }
+  for (const f of modExtras) {
+    const src = join(root, "modules/herdr-voice", f);
+    if (existsSync(src)) {
+      copyFileSync(src, join(stage, f));
+      files.push(f);
+    } else {
+      console.log(`release: note: modules/herdr-voice/${f} is missing; \`release-publish herdr-voice --publish\` refuses a zip without it`);
+    }
+  }
+  const date = new Date(sourceDate(root) * 1000);
+  for (const f of files) utimesSync(join(stage, f), date, date);
+  const zip = join(out, `herdr-voice-${version}.zip`);
+  rmSync(zip, { force: true });
+  must(run("zip", ["-X", "-D", "-q", zip, ...files.sort()], { cwd: stage }), "zip");
+  rmSync(stage, { recursive: true, force: true });
+  console.log(`release: wrote ${zip} (${files.join(", ")})`);
+}
+
+// ---- Publishing -------------------------------------------------------------------------------------------------
+
+export type ReleaseModule = "earful" | "herdr-voice";
+
+/** The files a module's release attaches, besides SHA256SUMS. */
+export function expectedAssets(module: ReleaseModule, version: string, arches: readonly Arch[] = earfulArches): string[] {
+  if (module === "earful") return [...arches.map((a) => earfulTarball(version, a)), schemaAsset];
+  return [`herdr-voice-${version}.zip`];
+}
+
+/** The tags at HEAD that belong to `module`. */
+function tagsAtHead(root: string, module: string): string[] {
+  const r = run("git", ["tag", "--points-at", "HEAD", "--list", `${module}-v*`], { cwd: root });
+  return r.status === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+}
+
+function sha256(file: string): string {
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
+/**
+ * Checks a module's release in dist/<module>/, writes SHA256SUMS and, with `publish`, creates the GitHub release:
+ * first as a draft with every file, then published, so a failure leaves at most a draft (all or nothing).
+ */
+export async function publish(root: string, module: ReleaseModule, opts: { publish: boolean; hostOnly: boolean }): Promise<void> {
+  const version = module === "earful" ? earfulVersion(root) : modVersion(root);
+  const tag = releaseTag(module, version);
+  const dir = dist(root, module);
+  mkdirSync(dir, { recursive: true });
+  const dry = !opts.publish;
+  const problems: string[] = [];
+  if (opts.publish && opts.hostOnly) fail("--host-only is for local dry runs; a release has every architecture");
+
+  const tags = tagsAtHead(root, module);
+  if (!tags.includes(tag)) {
+    const msg = tags.length ? `HEAD is tagged ${tags.join(", ")}, but the version is ${version}: tag ${tag}` : `HEAD has no tag ${tag}`;
+    if (dry) console.log(`release: dry run: ${msg} (a release needs it)`);
+    else problems.push(msg);
+  }
+
+  if (module === "earful") copyFileSync(join(root, schemaPath), join(dir, schemaAsset));
+  const arches = opts.hostOnly ? [hostArch()] : earfulArches;
+  const assets = expectedAssets(module, version, arches);
+  for (const a of assets) if (!existsSync(join(dir, a))) problems.push(`dist/${module}/${a} is missing`);
+  const unexpected = readdirSync(dir).filter((f) => statSync(join(dir, f)).isFile() && f !== sumsAsset && !assets.includes(f));
+  if (unexpected.length) problems.push(`dist/${module}/ also holds ${unexpected.join(", ")}; remove them`);
+
+  if (module === "herdr-voice") {
+    // A mod that pins no Earful yet, or lacks what herdr.dev/mods needs, is packed and listed in a dry run, but
+    // not released.
+    const soft = (m: string) => (dry ? console.log(`release: dry run: ${m}`) : problems.push(m));
+    const lock = await checkEarfulLock(root);
+    for (const n of lock.notes) soft(n);
+    for (const p of lock.problems) problems.push(`${p.file}: ${p.rule}: ${p.message}`);
+    const zip = join(dir, `herdr-voice-${version}.zip`);
+    if (existsSync(zip)) {
+      const listing = must(run("unzip", ["-Z1", zip], { cwd: dir }), "unzip -Z1").stdout.split("\n");
+      for (const f of [...modExtras, "earful.lock.json"]) if (!listing.includes(f)) soft(`the zip has no ${f}`);
+    }
+  }
+  if (problems.length) fail(`cannot release ${tag}:\n  ${problems.join("\n  ")}`);
+
+  const sums = new Map(assets.map((a) => [a, sha256(join(dir, a))]));
+  writeFileSync(join(dir, sumsAsset), formatSums(sums));
+  const files = [...assets, sumsAsset].map((a) => join(dir, a));
+  console.log(`release: ${tag}${version.includes("-") ? " (pre-release)" : ""}:`);
+  for (const f of files) console.log(`  ${basename(f)}  ${statSync(f).size} bytes  sha256 ${sha256(f)}`);
+
+  const notes = module === "earful"
+    ? `Earful ${version}. One tarball per architecture with the CPU and Vulkan builds; \`earful\` picks one at start. Check downloads against SHA256SUMS; build provenance: \`gh attestation verify <file> -R dafrick/herdr-voice\`.`
+    : `herdr-voice ${version}, the herdr-app mod. It installs the Earful release named in earful.lock.json.`;
+  const create = ["release", "create", tag, "--draft", "--verify-tag", "--title", `${module} ${version}`, "--notes", notes];
+  if (version.includes("-")) create.push("--prerelease");
+  create.push(...files);
+  const undraft = ["release", "edit", tag, "--draft=false"];
+  if (dry) {
+    console.log("release: dry run: would run");
+    console.log(`  gh ${create.map((a) => (a.includes(" ") ? JSON.stringify(a) : a)).join(" ")}`);
+    console.log(`  gh ${undraft.join(" ")}`);
+    console.log("release: dry run: nothing was published");
+    return;
+  }
+  const existing = run("gh", ["release", "view", tag, "--json", "isDraft", "--jq", ".isDraft"], { cwd: root });
+  if (existing.status === 0) {
+    if (existing.stdout.trim() !== "true") fail(`release ${tag} is already published`);
+    console.log(`release: removing the draft of ${tag} left by an earlier attempt`);
+    must(run("gh", ["release", "delete", tag, "--yes"], { cwd: root }), "gh release delete");
+  }
+  must(run("gh", create, { cwd: root }), "gh release create");
+  must(run("gh", undraft, { cwd: root }), "gh release edit --draft=false");
+  console.log(`release: published ${tag}`);
+}
+
+/** Everything a release does on this machine except publishing: every variant for this arch, both packs, both
+ * publish checks as dry runs (ADR 0004). `mod-check` runs first, from the recipe. */
+export async function dryRun(root: string): Promise<void> {
+  const arch = hostArch();
+  for (const variant of archVariants(arch)) earfulBuild(root, variant);
+  earfulPack(root);
+  await publish(root, "earful", { publish: false, hostOnly: true });
+  modPack(root);
+  await publish(root, "herdr-voice", { publish: false, hostOnly: true });
+  console.log(`release: dry run done for ${arch}; the other architecture is built by the release workflow`);
+}
+
+// ---- CLI --------------------------------------------------------------------------------------------------------
+
+const usage = "usage: node scripts/release.ts earful-build <baseline|v3|vulkan> | earful-pack | mod-pack | dry-run | publish <earful|herdr-voice> [--publish] [--host-only]";
+
+if (import.meta.main) {
+  // Recipes run from the repo root; tests run it in a fixture tree.
+  const root = process.cwd();
+  const [cmd, ...args] = process.argv.slice(2);
+  if (cmd === "earful-build" && args.length === 1 && (variants as readonly string[]).includes(args[0])) earfulBuild(root, args[0] as Variant);
+  else if (cmd === "earful-pack" && args.length === 0) earfulPack(root);
+  else if (cmd === "mod-pack" && args.length === 0) modPack(root);
+  else if (cmd === "dry-run" && args.length === 0) await dryRun(root);
+  else if (cmd === "publish" && (args[0] === "earful" || args[0] === "herdr-voice") && args.slice(1).every((a) => a === "--publish" || a === "--host-only")) {
+    await publish(root, args[0], { publish: args.includes("--publish"), hostOnly: args.includes("--host-only") });
+  } else {
+    console.error(usage);
+    process.exit(2);
+  }
+}

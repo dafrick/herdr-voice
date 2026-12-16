@@ -10,8 +10,10 @@ needs.
 |---|---|
 | `Cargo.toml`, `Cargo.lock` | The Cargo workspace for the three crates below. |
 | `crates/earful-proto/` | Protocol types, the method and event tables, schema generation (`earful-schema`) and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The session engine: `src/session/` (state machine, `last.json`, test mode's parts). The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, the energy gate and Silero VAD, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. |
+| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. The session engine: `src/session/` (state machine, `last.json`, test mode's parts). The engine's stages: `src/audio/` (capture), `src/transcribe/` (Whisper, the energy gate and Silero VAD, test-mode scripts), `src/text/` (replacement rules). The service shell: `serve.rs` (lock, connection file, run), `server.rs` (handshake, `hello`, dispatch table, stop and idle exit), `events.rs` (the hub engines publish to), `runtime.rs` and `paths.rs` (runtime folder, XDG paths), `jsonrpc.rs`; settings: `config.rs` (validation, atomic writes, the `config::Store` engines read); models: `models/` (`catalogue.rs`, the compiled-in list; `download.rs`, HTTPS download with resume; `mod.rs`, install, remove, `State.needs`); the CLI: `cli.rs`, `cli/settings.rs` (`config`, `models`), `client.rs`, `output.rs`. `variant.rs` picks the release build that runs ([Release builds](#release-builds)). |
+| `crates/earful/tests/variant.rs` | That choice, with fake builds next to a copy of the binary. |
 | `crates/earful/tests/config_models.rs` | Config and models: the server in process with models from `tests/fixture_http/`, a local HTTP server (no test needs the internet), and the `config` and `models` commands. |
+| `crates/earful/tests/variant.rs` | That choice, with fake builds next to a copy of the binary. |
 | `crates/earful/tests/service.rs` | The service shell end to end, running the binary with private XDG folders. |
 | `crates/earful/tests/sessions.rs` | Dictation sessions end to end over the WebSocket, against `earful serve --test-script` (needs `--features test-mode`; `just earful-test` runs it). |
 | `crates/earful/src/sink/` | Delivery sinks (ADR 0011, ADR 0012): the `Sink` trait, `return`, `clipboard.rs` (arboard, then the command-line tools), `text.rs` (sanitising, size limit, joined lines), and `herdr/` behind the `sink-herdr` feature (`wire.rs` framing, `conn.rs` the `hc connect` transport, `paste.rs` bracketed-paste detection). |
@@ -84,6 +86,29 @@ debug build of `earful` with every dependency takes about 1.5 minutes on 8 cores
   in the root `.cargo/config.toml`; whisper-rs-sys passes them to CMake. Without them inference is about ten times
   slower. Releases also ship a baseline build, chosen at start on CPUs without AVX2 (design 18, task 8.5).
   CMake does not rerun when they change: `cargo clean -p whisper-rs-sys` after editing them.
+
+## Release builds
+
+A release tarball holds `earful`, built for the baseline CPU without Vulkan, and next to it
+`libexec/earful-v3` (x86_64 only: ggml for x86-64-v3) and `libexec/earful-vulkan` (whisper.cpp's Vulkan backend,
+baseline CPU code). `earful` is the entry point. When `earful serve` starts and finds `libexec/` next to itself,
+it picks a build before any model loads (`src/variant.rs`, design 5 and 18):
+
+1. `earful-vulkan`, if it exits 0 when started with `EARFUL_PROBE_VULKAN=1`: it does so when whisper.cpp lists a
+   Vulkan device. Without a Vulkan loader the child does not start; a hanging driver is killed after 5 s.
+2. `earful-v3`, on a CPU with AVX, AVX2, FMA, F16C and BMI2.
+3. Otherwise `earful` itself.
+
+It execs the chosen build with the same arguments. Other commands, development builds (no `libexec/`) and the
+variants themselves never hand over. To try the choice by hand, build the release for your machine with `just
+release-dry-run` and unpack `dist/earful/*.tar.gz`, or put scripts in a `libexec/` next to a copy of the binary,
+as `tests/variant.rs` does.
+
+Release builds run in the dev shell, linked with zig for glibc 2.35 (`just earful-release-build <variant>`, from
+the repo root); [Releases](../../CONTRIBUTING.md#releases) in the root CONTRIBUTING says how a release is made.
+Each binary may need only glibc, `libasound.so.2` and, for the Vulkan build, `libvulkan.so.1`; the build fails
+otherwise. So a new dependency that links another system library (or needs OpenMP or `libstdc++.so`) breaks the
+release: link it statically, load it at run time, or raise it in review first (ADR 0017).
 
 ## Test scripts
 
@@ -177,5 +202,6 @@ reconnect: after `closed`, fetch the port and token again (`earful service conne
 
 ## Releases
 
-Earful is released on its own with tags `earful-vX.Y.Z` (ADR 0003). The release workflow arrives with
-`add-repo-foundation`.
+Earful is released on its own with tags `earful-vX.Y.Z` (ADR 0003), from the version in `Cargo.toml`
+(`[workspace.package]`), which `earful version` prints. How: [Releases](../../CONTRIBUTING.md#releases) in the root
+CONTRIBUTING.

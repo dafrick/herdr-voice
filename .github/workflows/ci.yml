@@ -58,8 +58,33 @@ jobs:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           gc-max-store-size-linux: 8G
+      # Cargo's registry and build output, so whisper.cpp (with its Vulkan shaders) is not rebuilt on every run
+      # (design 2j). Keyed on what changes the build: the lock files, the toolchain, the flake (compilers and
+      # libraries) and .cargo/config.toml (ggml's CPU level). On a miss the newest cache with the same prefix is
+      # restored; incremental files of our own crates are left out, since they are rebuilt anyway.
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            modules/*/target
+            !modules/*/target/*/incremental
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Run every check
         run: nix develop -c just check
+      # Saved only when the exact key missed, so a run with unchanged inputs uploads nothing.
+      - if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            modules/*/target
+            !modules/*/target/*/incremental
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   flake:
     name: flake

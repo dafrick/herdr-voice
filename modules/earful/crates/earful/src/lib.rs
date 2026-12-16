@@ -19,3 +19,4 @@ pub mod session;
 pub mod sink;
 pub mod text;
 pub mod transcribe;
+pub mod variant;

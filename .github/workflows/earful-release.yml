@@ -1,0 +1,154 @@
+# Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0017). On an `earful-vX.Y.Z` tag: each
+# variant is built on its architecture's runner (`build`), packed into one tarball per architecture and run there
+# (`pack`), and `publish` creates the release, with SHA256SUMS, the protocol schema and build attestations, only
+# when every other job passed: as a draft first, published once every file is up. Run by hand
+# (workflow_dispatch) it is a dry run: the same builds and packs, then `dry-run` checks the release and lists what
+# would be published, with a read-only token, so it can never create one.
+#
+# Builds run on Ubuntu 22.04 runners, whose glibc is 2.35, so `pack` runs the tarball on the oldest glibc we
+# support. The binaries themselves are linked for glibc 2.35 by zig inside the Nix shell (scripts/release.ts), not
+# by the runner's compiler. No cache of any kind: a release restores nothing another run could have written
+# (zizmor's cache-poisoning audit), so Nix fetches the shell from cache.nixos.org and builds start clean.
+name: Earful release
+
+on:
+  push:
+    tags:
+      - 'earful-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }} ${{ matrix.variant }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: baseline
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: v3
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: vulkan
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            variant: baseline
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            variant: vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # One step per variant: a step runs a fixed recipe, never one built from an expression (actions-check).
+      - name: Build the baseline variant
+        if: matrix.variant == 'baseline'
+        run: nix develop -c just earful-release-build baseline
+      - name: Build the x86-64-v3 variant
+        if: matrix.variant == 'v3'
+        run: nix develop -c just earful-release-build v3
+      - name: Build the Vulkan variant
+        if: matrix.variant == 'vulkan'
+        run: nix develop -c just earful-release-build vulkan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earful-build-${{ matrix.arch }}-${{ matrix.variant }}
+          path: dist/earful/build/
+          if-no-files-found: error
+          retention-days: 7
+
+  pack:
+    name: pack ${{ matrix.arch }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: earful-build-${{ matrix.arch }}-*
+          path: dist/earful/build/
+          merge-multiple: true
+      - name: Pack the tarball and run it
+        run: nix develop -c just earful-release-pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earful-tarball-${{ matrix.arch }}
+          path: dist/earful/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # A dry run (workflow_dispatch): check the release and list what would be published. Read-only token.
+  dry-run:
+    name: dry run
+    if: github.event_name == 'workflow_dispatch'
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: earful-tarball-*
+          path: dist/earful/
+          merge-multiple: true
+      - name: Check the release without publishing it
+        run: nix develop -c just release-publish earful
+
+  publish:
+    name: publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/earful-v')
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # sign the build attestations (Sigstore, ADR 0005)
+      attestations: write # store the build attestations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release check reads the tag at HEAD.
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: earful-tarball-*
+          path: dist/earful/
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/earful/*.tar.gz
+      - name: Publish the release
+        run: nix develop -c just release-publish earful --publish
+        env:
+          GH_TOKEN: ${{ github.token }}
