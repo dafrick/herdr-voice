@@ -14,12 +14,23 @@
       ]
     },
     {
+      "id": "start-key-only",
+      "kind": "note",
+      "title": "An agent runs; you skipped the mic, so only the key dictates",
+      "checks": [],
+      "column": 0,
+      "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
       "id": "start",
       "kind": "note",
       "title": "An agent runs; the mic sits at the bottom right",
       "checks": [],
       "column": 0,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard",
         "no-speech",
@@ -43,6 +54,20 @@
       ]
     },
     {
+      "id": "no-mic-shown",
+      "kind": "check",
+      "title": "No mic is drawn; a hidden copy answers the key",
+      "checks": [
+        "shows floating block \"herdr-voice-mic\", drawing nothing",
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 1,
+      "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
       "id": "idle",
       "kind": "check",
       "title": "The mic is idle and the agent's input is empty",
@@ -52,7 +77,7 @@
         "herdr-app reports no error"
       ],
       "column": 1,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard",
         "no-speech",
@@ -72,12 +97,23 @@
       ]
     },
     {
-      "id": "press-key",
+      "id": "press-key-key-only",
       "kind": "you",
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
       "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "id": "press-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 2,
       "paths": [
         "no-clipboard",
         "pane-closed",
@@ -90,7 +126,7 @@
       "title": "You press Ctrl+Space in the agent's pane and say nothing",
       "checks": [],
       "column": 2,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-speech"
       ]
@@ -109,6 +145,19 @@
       ]
     },
     {
+      "id": "recording-key-only",
+      "kind": "check",
+      "title": "It records, with nothing drawn",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
       "id": "recording",
       "kind": "check",
       "title": "The mic grows into × · level meter · ■ and records",
@@ -116,7 +165,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard",
         "pane-closed",
@@ -131,7 +180,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-speech"
       ]
@@ -148,12 +197,23 @@
       ]
     },
     {
-      "id": "close-pane",
+      "id": "close-pane-key-only",
       "kind": "you",
       "title": "The agent's pane closes while you speak",
       "checks": [],
       "column": 4,
       "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "id": "close-pane",
+      "kind": "you",
+      "title": "The agent's pane closes while you speak",
+      "checks": [],
+      "column": 4,
+      "row": 2,
       "paths": [
         "no-clipboard",
         "pane-closed"
@@ -165,7 +225,7 @@
       "title": "You say nothing, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-speech"
       ]
@@ -176,7 +236,7 @@
       "title": "You speak two sentences, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 3,
+      "row": 4,
       "paths": [
         "pasted"
       ]
@@ -198,12 +258,23 @@
       ]
     },
     {
+      "id": "finish-key-only",
+      "kind": "you",
+      "title": "You press Ctrl+Space to finish",
+      "checks": [],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
       "id": "finish-no-clipboard",
       "kind": "you",
       "title": "You press Ctrl+Space to finish, on a desktop without a clipboard",
       "checks": [],
       "column": 5,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard"
       ]
@@ -217,7 +288,7 @@
         "the terminal does not show \"Rename\""
       ],
       "column": 5,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-speech"
       ]
@@ -228,7 +299,7 @@
       "title": "You press Ctrl+Space to finish",
       "checks": [],
       "column": 5,
-      "row": 3,
+      "row": 4,
       "paths": [
         "pane-closed"
       ]
@@ -245,9 +316,22 @@
         "no notification"
       ],
       "column": 5,
-      "row": 4,
+      "row": 5,
       "paths": [
         "pasted"
+      ]
+    },
+    {
+      "id": "copied-note",
+      "kind": "outcome",
+      "title": "A herdr notification says “Copied to clipboard”; the text is on the clipboard",
+      "checks": [
+        "shows note \"Copied to clipboard\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "mic-not-on-screen"
       ]
     },
     {
@@ -259,7 +343,7 @@
         "herdr-voice shows \"Show\""
       ],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "no-clipboard"
       ]
@@ -273,7 +357,7 @@
         "herdr-voice shows \"Insert\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "pane-closed"
       ]
@@ -378,6 +462,49 @@
       "to": "joined",
       "paths": [
         "line-breaks-joined"
+      ]
+    },
+    {
+      "from": "start-key-only",
+      "to": "no-mic-shown",
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "from": "no-mic-shown",
+      "to": "press-key-key-only",
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "from": "press-key-key-only",
+      "to": "recording-key-only",
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "from": "recording-key-only",
+      "to": "close-pane-key-only",
+      "paths": [
+        "mic-not-on-screen"
+      ],
+      "branch": "mic not on screen"
+    },
+    {
+      "from": "close-pane-key-only",
+      "to": "finish-key-only",
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "from": "finish-key-only",
+      "to": "copied-note",
+      "paths": [
+        "mic-not-on-screen"
       ]
     },
     {
@@ -540,6 +667,19 @@
         "recording-no-paste",
         "finish-no-paste",
         "joined"
+      ]
+    },
+    {
+      "name": "Mic not on screen",
+      "slug": "mic-not-on-screen",
+      "steps": [
+        "start-key-only",
+        "no-mic-shown",
+        "press-key-key-only",
+        "recording-key-only",
+        "close-pane-key-only",
+        "finish-key-only",
+        "copied-note"
       ]
     },
     {

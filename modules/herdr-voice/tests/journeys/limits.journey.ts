@@ -2,12 +2,39 @@
 // 30 seconds", "Busy states", "Result and settings popup"). Earful in test mode with a tone as the microphone.
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
+import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
+import { agentReady, clickMic, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
 
 test.use({ journeyOptions: options });
 
-async function start(earful: Earful, text: string) {
-  await earful.start({ audio: { source: "wav", path: earful.writeTone(120) }, transcripts: [{ result: "text", text, delay_ms: 300 }] });
+async function start(earful: Earful, text: string, delay_ms = 300) {
+  await earful.start({ audio: { source: "wav", path: earful.writeTone(120) }, transcripts: [{ result: "text", text, delay_ms }] });
+}
+
+/** Two agents side by side, the first focused; returns their terminals. */
+async function twoAgents(herdr: Herdr, journey: Journey): Promise<[string, string]> {
+  const first = await agentReady(herdr, journey);
+  let second = "";
+  await journey.note("second-pane", "A second agent, “api”, runs beside it", async () => {
+    second = await openAgent(herdr, { title: "api", place: "right" });
+    await herdr.do("pane.focus", { terminal: first });
+  });
+  return [first, second];
+}
+
+/** Records for the first agent, then presses the key in api: Busy. */
+async function busyInApi(herdr: Herdr, journey: Journey, second: string) {
+  await journey.you("press-key-first", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
+  await journey.check("recording-first", "The mic records for the first agent", async () => {
+    await expect(herdr).toShowInMod(mod, "recording");
+  });
+  await journey.you("focus-api", "You click into “api” and press Ctrl+Space", { branch: "other pane" }, async () => {
+    await herdr.do("pane.focus", { terminal: second });
+    await herdr.key("space", "Control_L");
+  });
+  await journey.outcome("busy", "The mic says “Busy · in agent” with ×, and keeps recording for the first agent", async () => {
+    await expect(herdr).toShowInMod(mod, "Busy · in agent", { keep: true });
+  });
 }
 
 test.describe("J1.5 Time limit, key in another pane, settings", () => {
@@ -34,23 +61,8 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
 
   test("Key in another pane", async ({ herdr, journey, earful }) => {
     await start(earful, "Only for the first pane");
-    const first = await agentReady(herdr, journey);
-    let second = "";
-    await journey.note("second-pane", "A second agent, “api”, runs beside it", async () => {
-      second = await openAgent(herdr, { title: "api", place: "right" });
-      await herdr.do("pane.focus", { terminal: first });
-    });
-    await journey.you("press-key-first", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
-    await journey.check("recording-first", "The mic records for the first agent", async () => {
-      await expect(herdr).toShowInMod(mod, "recording");
-    });
-    await journey.you("focus-api", "You click into “api” and press Ctrl+Space", { branch: "other pane" }, async () => {
-      await herdr.do("pane.focus", { terminal: second });
-      await herdr.key("space", "Control_L");
-    });
-    await journey.outcome("busy", "The mic says “Busy · in agent” with ×, and keeps recording for the first agent", async () => {
-      await expect(herdr).toShowInMod(mod, "Busy · in agent");
-    });
+    const [first, second] = await twoAgents(herdr, journey);
+    await busyInApi(herdr, journey, second);
     await journey.you("back-to-first", "You go back to the first agent and press Ctrl+Space", async () => {
       await herdr.do("pane.focus", { terminal: first });
       await herdr.key("space", "Control_L");
@@ -59,6 +71,48 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInTerminal(first, "> Only for the first pane");
       await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
       await expect(herdr).toShowInMod(mod, "inserted");
+    });
+  });
+
+  test("Busy, then ×", async ({ herdr, journey, earful }) => {
+    await start(earful, "Only for the first pane");
+    const [first, second] = await twoAgents(herdr, journey);
+    await busyInApi(herdr, journey, second);
+    await journey.you("click-cancel-busy", "You click × on “Busy · in agent”", { branch: "×" }, () => clickMic(herdr, "right"));
+    await journey.outcome("busy-discarded", "The first agent's dictation is discarded: the mic says Discarded, nothing is typed anywhere", async () => {
+      await expect(herdr).toShowInMod(mod, "Discarded");
+      await expect(herdr).not.toShowInTerminal(first, "Only for the first pane");
+      await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
+      await expect(herdr).toShowNoNotes();
+    });
+  });
+
+  test("Key in another pane while transcribing", async ({ herdr, journey, earful }) => {
+    // Transcription takes 8 s, so the key can be pressed in api meanwhile.
+    await start(earful, "Only for the first pane", 8000);
+    const [first, second] = await twoAgents(herdr, journey);
+    await journey.you("press-key-first", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
+    await journey.check("recording-first", "The mic records for the first agent", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("finish-first", "You speak, then press Ctrl+Space again", { branch: "only transcribing" }, async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "Transcribing", { keep: true });
+    });
+    await journey.check("transcribing-first", "The mic shrinks to a spinner and “Transcribing”", async () => {
+      await expect(herdr).toShowInMod(mod, "Transcribing");
+    });
+    await journey.you("focus-api-transcribing", "You click into “api” and press Ctrl+Space", async () => {
+      await herdr.do("pane.focus", { terminal: second });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.outcome("busy-transcribing", "The mic says “Busy · in agent”: nothing starts in api while the first one transcribes", async () => {
+      await expect(herdr).toShowInMod(mod, "Busy · in agent");
+    });
+    await journey.outcome("first-inserted-late", "The text lands in the first agent; api's input stays empty", async () => {
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
+      await expect(herdr).toShowInTerminal(first, "> Only for the first pane");
+      await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
     });
   });
 

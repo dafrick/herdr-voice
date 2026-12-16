@@ -2,9 +2,11 @@
 // three sizes", "Keyboard toggle", "Palette entries", "Discarded and no-microphone states"): press the key, click
 // the mic or use the palette, speak, finish, and the text lands in the agent's input without being sent. Earful
 // runs in test mode: a steady tone as the microphone, a scripted transcript.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, clickMic, mod, options } from "./helpers.ts";
+import { agentReady, clickHoverCancel, clickMic, mod, openAgent, options } from "./helpers.ts";
 
 test.use({ journeyOptions: options });
 
@@ -12,6 +14,29 @@ const text = "Add a test for the parser";
 
 async function startEarful(earful: Earful) {
   await earful.start({ audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 400 }] });
+}
+
+/** Earful set up but not running: the mod's first press starts it (`earful service connect`), as after a login. */
+async function setUpNotRunning(earful: Earful) {
+  const release = await earful.serveRelease({ tarball: false });
+  for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
+  // Opening the microphone takes 3 s, so the Starting state stays long enough to be seen.
+  earful.script({ models: release.models, open_delay_ms: 3000, audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 400 }] });
+}
+
+/** A transcription that takes 8 s, so the person can act while the mic says Transcribing. */
+async function startSlowEarful(earful: Earful) {
+  await earful.start({ audio: { source: "wav", path: earful.writeTone() }, transcripts: [{ result: "text", text, delay_ms: 8000 }] });
+}
+
+async function transcribing(herdr: Herdr, journey: Journey, id = "press-key-finish-slow", check = "transcribing") {
+  await journey.you(id, "You speak, then press Ctrl+Space again", { branch: "slow" }, async () => {
+    await herdr.key("space", "Control_L");
+    await expect(herdr).toShowInMod(mod, "Transcribing", { keep: true });
+  });
+  await journey.check(check, "The mic shrinks to a spinner and “Transcribing”", async () => {
+    await expect(herdr).toShowInMod(mod, "Transcribing");
+  });
 }
 
 async function recording(herdr: Herdr, journey: Journey) {
@@ -90,6 +115,60 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.you("press-key-empty", "You press Ctrl+Space", { branch: "no terminal" }, () => herdr.key("space", "Control_L"));
     await journey.outcome("focus-a-terminal", "The mic says “Focus a terminal to dictate” and starts nothing", async () => {
       await expect(herdr).toShowInMod(mod, "Focus a terminal to dictate");
+    });
+  });
+
+  test("Cold start", async ({ herdr, journey, earful }) => {
+    await setUpNotRunning(earful);
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("press-key-cold", "You press Ctrl+Space; Earful is not running yet", { branch: "not running" }, async () => {
+      expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(false);
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("starting", "The mic says “Starting” with a pulsing mic: Earful starts and opens the microphone; wait", async () => {
+      await expect(herdr).toShowInMod(mod, "Starting", { timeout: 10_000 });
+    });
+    await journey.check("recording-cold", "Once audio flows the mic grows into × · level meter · ■", async () => {
+      await expect(herdr).toShowInMod(mod, "recording", { timeout: 15_000 });
+      expect(existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"))).toBe(true);
+    });
+    await journey.you("press-key-again", "You speak, then press Ctrl+Space again", { branch: "key" }, () => herdr.key("space", "Control_L"));
+    await inserted(herdr, journey, terminal);
+  });
+
+  test("Cancel while transcribing", async ({ herdr, journey, earful }) => {
+    await startSlowEarful(earful);
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("press-key", "You press Ctrl+Space in the agent's pane", { branch: "key" }, () => herdr.key("space", "Control_L"));
+    await recording(herdr, journey);
+    await transcribing(herdr, journey);
+    await journey.you("click-cancel-transcribing", "You point at the mic and click ×", { branch: "changed mind" }, () => clickHoverCancel(herdr));
+    await journey.outcome("discarded-transcribing", "The mic says Discarded; nothing is typed and nothing is notified", async () => {
+      await expect(herdr).toShowInMod(mod, "Discarded");
+      await expect(herdr).not.toShowInTerminal(terminal, "Add a test");
+      await expect(herdr).toShowNoNotes();
+    });
+  });
+
+  test("Switch panes while transcribing", async ({ herdr, journey, earful }) => {
+    await startSlowEarful(earful);
+    const first = await agentReady(herdr, journey);
+    let second = "";
+    await journey.note("second-pane", "A second agent, “api”, runs beside it", async () => {
+      second = await openAgent(herdr, { title: "api", place: "right" });
+      await herdr.do("pane.focus", { terminal: first });
+    });
+    await journey.you("press-key-first", "You press Ctrl+Space in the first agent's pane", () => herdr.key("space", "Control_L"));
+    await journey.check("recording-first", "The mic records for the first agent", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await transcribing(herdr, journey, "press-key-finish-first", "transcribing-first");
+    await journey.you("focus-api-transcribing", "You click into “api” while it transcribes", { branch: "meanwhile" }, () => herdr.do("pane.focus", { terminal: second }));
+    await journey.outcome("start-pane-inserted", "The text lands in the first agent, where you started; api's input stays empty", async () => {
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
+      await expect(herdr).toShowInTerminal(first, `> ${text}`);
+      await expect(herdr).not.toShowInTerminal(second, text);
+      await expect(herdr).not.toShowInTerminal(second, "sent:");
     });
   });
 });

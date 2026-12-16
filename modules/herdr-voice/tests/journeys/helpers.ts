@@ -48,6 +48,27 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
 }
 
 /**
+ * Clicks the × that appears while the pointer is on the small control (Starting, Transcribing): moves the pointer
+ * onto the mic, waits until it has grown to show ×, clicks ×, and moves the pointer away.
+ */
+export async function clickHoverCancel(herdr: Herdr): Promise<void> {
+  const [x, y, w, h] = await floatBounds(herdr);
+  const cy = Math.round(y + h / 2);
+  await herdr.sandbox(["move", "700", "450", String(Math.round(x + w / 2)), String(cy)]);
+  let bounds = await floatBounds(herdr);
+  await herdr.waitFor(async () => {
+    const next = await floatBounds(herdr);
+    const settled = next[2] > w && next.every((v, i) => v === bounds[i]);
+    bounds = next;
+    return settled;
+  }, 5_000, "× to appear on the mic");
+  const [nx, , nw] = bounds;
+  const at = Math.round(nx + nw - 19);
+  await herdr.click(at, cy);
+  await herdr.sandbox(["move", String(at), String(cy), "700", "450"]);
+}
+
+/**
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
  * without bracketed paste. Returns the terminal's address.
  */

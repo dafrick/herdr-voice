@@ -88,4 +88,40 @@ test.describe("J1.4 Microphone, model and service problems", () => {
       await expect(herdr).toShowInMod(mod, "inserted");
     });
   });
+
+  test("Picked microphone missing", async ({ herdr, journey, earful }) => {
+    // The setting names a USB mic that is not plugged in; the machine has only its built-in microphone.
+    earful.writeConfig('device = "USB Mic"\n');
+    await earful.start({ devices: [{ name: "Built-in Microphone", default: true, level: 0.4 }], transcripts: [{ result: "text", text: "From the built-in one", delay_ms: 300 }] });
+    const terminal = await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-missing");
+    await journey.check("recording-default", "The mic records, from the system default", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("press-key-again-missing", "You speak, then press Ctrl+Space again", { branch: "picked mic missing" }, () => herdr.key("space", "Control_L"));
+    await journey.outcome("using-default", "The text is in the agent's input; the mic notes “Using Built-in Microphone” with Change", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> From the built-in one");
+      await expect(herdr).toShowInMod(mod, "Using Built-in Microphone");
+      await expect(herdr).toShowInMod(mod, "Change");
+      await expect(herdr).toShowNoNotes();
+    });
+  });
+
+  test("Microphone unplugged while recording", async ({ herdr, journey, earful }) => {
+    // Twelve seconds of speech, then the USB mic is unplugged.
+    await earful.start({ audio: { source: "wav", path: earful.writeTone(12), at_end: "lost" }, transcripts: [{ result: "text", text: "What it heard", delay_ms: 300 }] });
+    const terminal = await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-unplug");
+    await journey.check("recording-usb", "The mic records from the USB mic", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.service("unplugged", "You unplug the USB mic while you speak", { branch: "mic unplugged" }, async () => {
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000, keep: true });
+    });
+    await journey.outcome("delivered-mic-lost", "Earful stops, transcribes what it heard and pastes it; the mic shows the check mark, no note", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> What it heard");
+      await expect(herdr).toShowInMod(mod, "inserted");
+      await expect(herdr).toShowNoNotes();
+    });
+  });
 });
