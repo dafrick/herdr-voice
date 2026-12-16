@@ -133,6 +133,16 @@ fn serve_locked(paths: &Paths, deps: Deps) -> io::Result<Exit> {
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;
         eprintln!("earful: listening on {} (pid {})", info.url, info.pid);
+        let build = crate::variant::this_build();
+        let backend = match server.backend() {
+            earful_proto::types::Backend::Vulkan => "Vulkan",
+            _ => "the CPU",
+        };
+        eprintln!(
+            "earful: info: whisper runs on {backend} ({} build, CPU code for {})",
+            build.name(),
+            build.level()
+        );
         let mut term = signal(SignalKind::terminate())?;
         let mut int = signal(SignalKind::interrupt())?;
         let mut hup = signal(SignalKind::hangup())?;

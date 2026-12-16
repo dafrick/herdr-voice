@@ -460,8 +460,11 @@ As built (PR 1e, 2026-12-16):
   FMA, F16C and BMI2, `earful-v3`; else it goes on itself. Only `EARFUL_PROBE_VULKAN=1` makes a build a probe (a
   stray `0` or empty export does nothing). `EARFUL_VARIANT=cpu|v3|vulkan` forces a build, for support cases such
   as a GPU that lists fine but fails in inference; a build the release lacks falls back to `cpu`. `serve` logs the
-  choice and its reason on stderr (`earful: info: running the v3 build: ...`). Reporting the backend in `hello` is
-  left to the service.
+  choice and its reason on stderr (`earful: info: running the v3 build: ...`). The service reports the backend in
+  `hello` (`variant::backend`): `vulkan` only in the Vulkan build when whisper.cpp lists a device (so a forced
+  `EARFUL_VARIANT=vulkan` without one says `cpu`), else `cpu`. The protocol's `backend` has no CPU level, so the
+  build and its level (`baseline` or `v3`, read from ggml's compile-time CPU features) are only logged when `serve`
+  starts (`earful: info: whisper runs on the CPU (v3 build, CPU code for v3)`).
 - **Smoke test** on each architecture's own Ubuntu 22.04 runner (glibc 2.35), in `earful-release-pack`: unpack the
   tarball, check its file list, run `version --json` of every variant this machine can start (`earful-v3` needs
   AVX2, `earful-vulkan` a Vulkan loader; a variant that cannot start is named) and compare the version and the

@@ -16,11 +16,17 @@
 //!
 //! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
 //! and the variants themselves) never hands over.
+//!
+//! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
+//! Vulkan build and whisper.cpp lists a device, else `cpu`. `serve` also logs the build and its CPU level
+//! ([`this_build`]: `baseline` or `v3`), which the protocol does not carry.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
+
+use earful_proto::types::Backend;
 
 /// The variable that makes a build only check for a Vulkan device and exit: 0 when it found one.
 pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
@@ -55,6 +61,14 @@ impl Variant {
         [Variant::Baseline, Variant::V3, Variant::Vulkan]
             .into_iter()
             .find(|v| v.name() == name)
+    }
+
+    /// The CPU level its ggml is built for: `v3` (x86-64-v3) or `baseline` (also the Vulkan build's CPU code).
+    pub fn level(self) -> &'static str {
+        match self {
+            Variant::V3 => "v3",
+            Variant::Baseline | Variant::Vulkan => "baseline",
+        }
     }
 
     /// The file in `libexec/`, or `None` for the entry point.
@@ -156,6 +170,50 @@ pub fn parse_cpu_features(info: &str) -> Option<Vec<String>> {
     found.then_some(out)
 }
 
+/// The build this is: the Vulkan build, else the CPU level of its ggml (`AVX2` among its CPU features is the
+/// x86-64-v3 build, which development and CI builds are too).
+pub fn this_build() -> Variant {
+    build_of(cfg!(feature = "vulkan"), cpu_features().as_deref())
+}
+
+/// The build with whisper.cpp's Vulkan backend (`vulkan`) or ggml's compile-time CPU `features`.
+pub fn build_of(vulkan: bool, features: Option<&[String]>) -> Variant {
+    if vulkan {
+        Variant::Vulkan
+    } else if features.is_some_and(|f| f.iter().any(|n| n == "AVX2")) {
+        Variant::V3
+    } else {
+        Variant::Baseline
+    }
+}
+
+/// The backend whisper.cpp runs the model on here, as `hello` reports it (add-voice-dictation design 5).
+pub fn backend() -> Backend {
+    backend_of(cfg!(feature = "vulkan"), vulkan_devices())
+}
+
+/// Vulkan when the build has whisper.cpp's Vulkan backend and it lists `devices`: models then load onto the first
+/// one (`use_gpu`). Without a device whisper.cpp runs on the CPU, also in the Vulkan build.
+pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
+    if vulkan_build && devices > 0 {
+        Backend::Vulkan
+    } else {
+        Backend::Cpu
+    }
+}
+
+/// The Vulkan devices whisper.cpp sees; 0 in a build without its Vulkan backend.
+fn vulkan_devices() -> usize {
+    #[cfg(feature = "vulkan")]
+    {
+        whisper_rs::vulkan::list_devices().len()
+    }
+    #[cfg(not(feature = "vulkan"))]
+    {
+        0
+    }
+}
+
 /// Runs `exe` with [`PROBE_ENV`] set and no input or output; true when it exits 0 within `timeout`. A child that
 /// does not finish in time is killed.
 pub fn probe(exe: &Path, timeout: Duration) -> bool {
@@ -218,7 +276,7 @@ pub fn is_serve(args: &[OsString]) -> bool {
 fn probe_main() -> ExitCode {
     #[cfg(feature = "vulkan")]
     {
-        if whisper_rs::vulkan::list_devices().is_empty() {
+        if vulkan_devices() == 0 {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
@@ -331,6 +389,44 @@ mod tests {
             "{}",
             whisper_rs::print_system_info()
         );
+    }
+
+    #[test]
+    fn names_this_build_from_its_features() {
+        let f = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let v3 = f(&[
+            "SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK",
+        ]);
+        assert_eq!(build_of(false, Some(&v3)), Variant::V3);
+        assert_eq!(build_of(false, Some(&f(&["REPACK"]))), Variant::Baseline);
+        assert_eq!(
+            build_of(false, Some(&f(&["NEON", "ARM_FMA"]))),
+            Variant::Baseline
+        );
+        assert_eq!(build_of(false, None), Variant::Baseline);
+        // The Vulkan build has baseline CPU code; it is named for its GPU backend.
+        assert_eq!(build_of(true, Some(&f(&["REPACK"]))), Variant::Vulkan);
+        assert_eq!(Variant::Baseline.level(), "baseline");
+        assert_eq!(Variant::V3.level(), "v3");
+    }
+
+    #[test]
+    fn reports_vulkan_only_when_whisper_runs_on_a_device() {
+        assert_eq!(backend_of(false, 0), Backend::Cpu);
+        assert_eq!(backend_of(false, 2), Backend::Cpu);
+        // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): whisper.cpp runs on the CPU.
+        assert_eq!(backend_of(true, 0), Backend::Cpu);
+        assert_eq!(backend_of(true, 1), Backend::Vulkan);
+    }
+
+    #[test]
+    fn this_build_reports_its_backend() {
+        if cfg!(feature = "vulkan") {
+            assert_eq!(this_build(), Variant::Vulkan);
+        } else {
+            assert_ne!(this_build(), Variant::Vulkan);
+            assert_eq!(backend(), Backend::Cpu);
+        }
     }
 
     fn choose0(host: &Fake) -> Variant {
