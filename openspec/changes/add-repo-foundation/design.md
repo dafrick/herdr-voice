@@ -203,9 +203,12 @@ As built (PR 1d, 2026-12-16):
   paths that differ by a `do` command; its output is committed and checked like a module's). Journey files are
   `*.journey.ts`, so `script-test` does not pick them up.
 - Sandbox: `scripts/sandbox` and `sandbox-input.py` from herdr-app tag v0.1.21 (commit 4e6c8b3), Apache-2.0 notice
-  kept, with two marked patches recorded in `scripts/journeys/sandbox/UPSTREAM.md`: skip `cargo build` when
-  `HERDR_APP_BIN` is set, and fix `ours`, where `grep -q` under `pipefail` let SIGPIPE report a live window as dead
-  (about one start in three under Playwright, and `down` then leaked it). `uv-constraints.txt` pins python-xlib.
+  kept, with three marked patches recorded in `scripts/journeys/sandbox/UPSTREAM.md`: skip `cargo build` when
+  `HERDR_APP_BIN` is set; fix `ours`, where `grep -q` under `pipefail` let SIGPIPE report a live window as dead
+  (about one start in three under Playwright, and `down` then leaked it); and decide that a starting window died
+  from whether its pid still runs, not from `ours`, whose `/proc/<pid>/environ` lacks `HERDR_APP_HOME` until the
+  child has exec'd (the first start on a fresh CI runner failed this way in two CI runs soon after the merge). A failed start
+  or path prints the window's state and the end of its and Weston's logs to the CI log. `uv-constraints.txt` pins python-xlib.
 - Fixture: each test gets a fresh sandbox (not one per worker: paths must start from the same state), named
   `hvj-<random>`, with `HERDR_APP_BIN`/`HERDR_CORE_DIRS` from the flake, `HERDR_RELEASES_URL` dead,
   `HERDR_APP_NO_UPDATE=1`, `DO_NOT_TRACK=1`, `HERDR_TELEMETRY=0`, `VK_ICD_FILENAMES=$EARFUL_JOURNEY_VK_ICD` and its

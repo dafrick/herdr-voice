@@ -106,8 +106,10 @@ export class Herdr {
       await h.sandbox(["up"]);
       await h.showJourneyLayout();
     } catch (e) {
+      // The sandbox folder goes with stop(), so read what explains the failure first.
+      const why = h.diagnostics();
       await h.stop().catch(() => {});
-      throw e;
+      throw new Error(`${(e as Error).message}\n${why}`);
     }
     return h;
   }
@@ -246,6 +248,40 @@ export class Herdr {
       if (Date.now() > deadline) throw new Error(`the window did not settle within ${timeoutMs} ms`);
     }
     await exec("rm", ["-f", next]);
+  }
+
+  /**
+   * What explains a failure, for the CI log: the window's process, and the end of the window's and Weston's logs.
+   * Read it before stop(), which deletes the sandbox folder.
+   */
+  diagnostics(lines = 40): string {
+    const tail = (file: string) => {
+      try {
+        const text = readFileSync(join(this.root, file), "utf8").trimEnd();
+        return text ? text.split("\n").slice(-lines).join("\n") : "(empty)";
+      } catch {
+        return "(missing)";
+      }
+    };
+    let window = "no pid file";
+    if (existsSync(join(this.root, "pid"))) {
+      const pid = readFileSync(join(this.root, "pid"), "utf8").trim();
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        window = `pid ${pid}, state ${stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]}`;
+      } catch {
+        window = `pid ${pid}, not running`;
+      }
+    }
+    return [
+      `--- herdr sandbox ${this.name} diagnostics`,
+      `window: ${window}`,
+      `--- app.log (last ${lines} lines)`,
+      tail("app.log"),
+      `--- weston.log (last ${lines} lines)`,
+      tail("weston.log"),
+      "--- end of diagnostics",
+    ].join("\n");
   }
 
   /** Polls `ok` until it returns true; fails after `timeoutMs` naming what it waited for. */
