@@ -433,6 +433,11 @@ branches are deleted.
   The default is the baseline CPU build without Vulkan (portable, like the tarball's entry point; `GGML_*` set
   in the derivation win over `[env]`); `ggmlV3` and `vulkan` are overrides. Tests are off in the sandbox (they
   need herdr-core and test mode); `checks.earful-version` runs `earful version --json` and checks the version.
+  `--remap-path-prefix` maps the toolchain (std's panic locations) to `/rustc` and the build folder to `/build`;
+  without it the runtime closure was 1.3 GiB (rustc, cargo, the compiler), with it about 70 MiB, and
+  `disallowedReferences` (the toolchain, the compiler wrapper, gcc, binutils) fails a build that brings them back.
+  It installs `LICENSE` and `THIRD-PARTY-NOTICES` to `share/doc/earful/` (the notices describe the zig build; this
+  one links Nix's libstdc++ instead of libc++), and `meta.license` lists the licences of what is compiled in.
 
 As built (PR 1e, 2026-12-16):
 - **glibc 2.35 inside Nix.** The dev shell's compiler links against Nix's glibc (2.42) and writes a `/nix/store`
@@ -468,8 +473,11 @@ As built (PR 1e, 2026-12-16):
   stray `0` or empty export does nothing). `EARFUL_VARIANT=cpu|v3|vulkan` forces a build, for support cases such
   as a GPU that lists fine but fails in inference; a build the release lacks falls back to `cpu`. `serve` logs the
   choice and its reason on stderr (`earful: info: running the v3 build: ...`). The service reports the backend in
-  `hello` (`variant::backend`): `vulkan` only in the Vulkan build when whisper.cpp lists a device (so a forced
-  `EARFUL_VARIANT=vulkan` without one says `cpu`), else `cpu`. The protocol's `backend` has no CPU level, so the
+  `hello` (`variant::backend`): `vulkan` only in the Vulkan build when whisper.cpp lists a GPU (so a forced
+  `EARFUL_VARIANT=vulkan` without one says `cpu`), else `cpu`. A software rasteriser (lavapipe/`llvmpipe`,
+  SwiftShader) is no GPU, in the probe or here. ggml already skips Vulkan's CPU-type devices unless
+  `GGML_VK_VISIBLE_DEVICES` names one; with lavapipe alone the probe failed, and with `GGML_VK_VISIBLE_DEVICES=0` it passed
+  before this filter was added. The protocol's `backend` has no CPU level, so the
   build and its level (`baseline` or `v3`, read from ggml's compile-time CPU features) are only logged when `serve`
   starts (`earful: info: whisper runs on the CPU (v3 build, CPU code for v3)`).
 - **Smoke test** on each architecture's own Ubuntu 22.04 runner (glibc 2.35), in `earful-release-pack`: unpack the
@@ -531,20 +539,26 @@ As built (PR 1e, 2026-12-16):
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;
-  cargo-deny lists licences but not their texts) over the release crates (default and `vulkan` features, the two
-  Linux targets, no build or dev dependencies, offline, `--fail`, licences as `deny.toml`), then whisper.cpp and
+  cargo-deny lists licences but not their texts), JSON output, over the release crates (default and `vulkan`
+  features, the two Linux targets, no build or dev dependencies, offline, `--fail`; `accepted` must equal
+  `deny.toml`'s allow list), rendered with crate names but no versions, so a version bump alone changes nothing.
+  Written out by hand: AWS-LC (aws-lc-sys's combined `LICENSE` verbatim, fiat-crypto's licence and the
+  jitterentropy notice from `jitterentropy.h`, aws-lc-rs's `LICENSE`; cargo-about had matched the combined file to
+  bare SPDX templates, `Copyright (c) <year> <owner>` and the ISC licence naming its own author), whisper.cpp and
   ggml (MIT; whisper-rs-sys's Unlicense covers only the binding) from the vendored `whisper.cpp/LICENSE`, the YaRN
-  notice in `ggml-cpu/ops.cpp` (MIT; the generator fails if the line goes, so an upgrade is looked at), the Vulkan
+  notice in `ggml-cpu/ops.cpp` (the generator fails if the line goes, so an upgrade is looked at), the Vulkan
   headers' notice (Apache-2.0 OR MIT, compiled into the Vulkan build through `vulkan.hpp`), the `LICENSE.TXT` of
-  libc++, libc++abi and libunwind from zig's lib folder, zig's compiler-rt (MIT) and the Rust standard library (MIT
-  OR Apache-2.0; its full notices name build tools too, so the file points to them). Findings: the LLVM exception
-  waives the Apache-2.0 notice for compiled libc++, but its pre-2019 code is also NCSA/MIT (the "legacy" part of
-  its licence), which asks for one, so the libc++ texts are included after all. zig's glibc stubs only resolve
-  symbols at link time; glibc itself is the system's, linked dynamically. The startup files zig compiles in (crt1,
-  crti, crtn and libc_nonshared) carry the FSF's linking exception, except `csu/init.c`, a single constant; so no
-  glibc notice. ggml's llamafile code (`GGML_LLAMAFILE`, off in whisper.cpp builds) and KleidiAI (off) are not
-  built. The models are downloaded, not shipped (Earful's README says so); the mod zip bundles nothing
-  third-party.
+  libc++, libc++abi and libunwind from zig's lib folder, zig's compiler-rt (MIT) and the Rust standard library:
+  the in-tree notices of the toolchain's `COPYRIGHT-library.html` (its other crate list also names build tools and
+  misses some of std's crates), and the `LICENSE-MIT` of each crates.io crate std links on Linux at the version
+  of rust-src's `library/Cargo.lock`, fetched through a throwaway workspace under `target/`. `notices-check` also
+  fails on any unfilled template placeholder in the text. Findings: the LLVM exception waives the Apache-2.0
+  notice for compiled libc++, but its pre-2019 code is also NCSA/MIT (the "legacy" part of its licence), which
+  asks for one, so the libc++ texts are included after all. zig's glibc stubs only resolve symbols at link time;
+  glibc itself is the system's, linked dynamically. The startup files zig compiles in (crt1, crti, crtn and
+  libc_nonshared) carry the FSF's linking exception, except `csu/init.c`, a single constant; so no glibc notice.
+  ggml's llamafile code (`GGML_LLAMAFILE`, off in whisper.cpp builds) and KleidiAI (off) are not built. The
+  models are downloaded, not shipped (Earful's README says so); the mod zip bundles nothing third-party.
 - Not yet: `cargo binstall` metadata (architecture §7), the speed of ggml's own thread pool against OpenMP (task 4.6),
   and a verified first release (tasks 4.1 to 4.4 are verified with dry runs only, since no tag may be pushed yet).
 
