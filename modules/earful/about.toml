@@ -1,5 +1,6 @@
-# cargo-about's settings (run offline, so clearlydefined.io is never asked) for THIRD-PARTY-NOTICES (`just earful-notices-gen`, add-repo-foundation task 4.5). The
-# licences are deny.toml's allow-list; `deps-check` is what refuses others, so a new licence is added in both.
+# cargo-about's settings for THIRD-PARTY-NOTICES (`just notices-gen`, scripts/notices.ts; add-repo-foundation task
+# 4.5), run offline, so clearlydefined.io is never asked. `accepted` must equal deny.toml's allow list, which
+# `notices-check` checks; `deps-check` is what refuses other licences, so a new licence is added in both.
 accepted = [
   "0BSD",
   "Apache-2.0",
