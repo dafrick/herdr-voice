@@ -48,7 +48,7 @@ export default class JourneyReporter implements Reporter {
     const entry = this.projects.get(project.name) ?? { docs: meta.docs, journeys: new Map<string, Collected>() };
     this.projects.set(project.name, entry);
     const name = journeyName(test.location.file);
-    const j = entry.journeys.get(name) ?? { title: journeyTitle(test), paths: [], shots: new Map() };
+    const j: Collected = entry.journeys.get(name) ?? { title: journeyTitle(test), paths: [], shots: new Map() };
     entry.journeys.set(name, j);
     const annotations = (result as TestResult & { annotations?: TestCase["annotations"] }).annotations ?? test.annotations;
     const steps = annotations.filter((a) => a.type === annotationType).map((a) => JSON.parse(a.description!) as StepRecord);
@@ -58,14 +58,14 @@ export default class JourneyReporter implements Reporter {
     ));
   }
 
-  onEnd(result: FullResult): { status?: FullResult["status"] } | void {
+  async onEnd(result: FullResult): Promise<{ status?: FullResult["status"] } | undefined> {
     if (this.failed.length || result.status !== "passed") {
       console.log(`\njourneys: ${this.failed.length || "some"} failed; storyboards not written`);
-      return;
+      return undefined;
     }
     if (process.env.JOURNEY_WRITE !== "1") {
       console.log("\njourneys: passed; storyboards are written only by `just journey-run`");
-      return;
+      return undefined;
     }
     const problems: string[] = [];
     for (const [projectName, p] of [...this.projects].sort()) {
@@ -94,6 +94,7 @@ export default class JourneyReporter implements Reporter {
       console.error(problems.join("\n"));
       return { status: "failed" };
     }
+    return undefined;
   }
 
   printsToStdio(): boolean {
