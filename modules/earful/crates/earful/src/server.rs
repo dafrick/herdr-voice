@@ -14,10 +14,10 @@ use earful_proto::PROTOCOL_VERSION;
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::rpc::{self, Event, Method};
 use earful_proto::types::{
-    Backend, Config, ConfigSetParams, DictationCancelParams, DictationFinishParams,
-    DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult, Level, ModelProgress,
-    ModelsCancelParams, ModelsCancelResult, ModelsInstallParams, ModelsRemoveParams,
-    ResultCopyParams, ResultDeliverParams, ServiceStopParams, Session, Topic,
+    Backend, Config, ConfigSetParams, DeviceLevels, DevicesMonitorParams, DictationCancelParams,
+    DictationFinishParams, DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult,
+    Level, ModelProgress, ModelsCancelParams, ModelsCancelResult, ModelsInstallParams,
+    ModelsRemoveParams, ResultCopyParams, ResultDeliverParams, ServiceStopParams, Session, Topic,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -43,7 +43,7 @@ use crate::models::download::Fetch;
 use crate::models::{ModelError, Models};
 use crate::paths::Paths;
 use crate::runtime::ConnectionInfo;
-use crate::session::{self, Deps, Engine};
+use crate::session::{self, Deps, DeviceTestGuard, Engine};
 
 /// The largest message (and frame) a client may send.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -637,6 +637,9 @@ struct Connection {
     level: Option<broadcast::Receiver<Level>>,
     models: Option<broadcast::Receiver<ModelProgress>>,
     results: Option<broadcast::Receiver<(ConnectionId, DictationResult)>>,
+    devices: Option<broadcast::Receiver<(ConnectionId, DeviceLevels)>>,
+    /// Ends this connection's device test when the connection goes.
+    _device_test: DeviceTestGuard,
     /// A state change waits to be sent.
     state_pending: bool,
     /// When the next `event.state` may go out.
@@ -645,6 +648,7 @@ struct Connection {
 
 impl Connection {
     fn new(me: ClientConnection, shared: Arc<Shared>) -> Connection {
+        let device_test = shared.engine.device_test_guard(me.id);
         Connection {
             me,
             shared,
@@ -652,6 +656,8 @@ impl Connection {
             level: None,
             models: None,
             results: None,
+            devices: None,
+            _device_test: device_test,
             state_pending: false,
             state_next: Instant::now(),
         }
@@ -731,6 +737,13 @@ impl Connection {
                         return;
                     }
                 }
+                Some((to, levels)) = next_event(&mut self.devices) => {
+                    if to == self.me.id
+                        && !send(&mut ws, jsonrpc::notification(rpc::EventDevices::NAME, &levels), limit).await
+                    {
+                        return;
+                    }
+                }
             }
         }
     }
@@ -784,6 +797,14 @@ impl Connection {
             rpc::DevicesList::NAME => {
                 decode::<rpc::DevicesList>(params)?;
                 encode::<rpc::DevicesList>(engine.devices().await?)
+            }
+            rpc::DevicesMonitor::NAME => {
+                let params: DevicesMonitorParams = decode::<rpc::DevicesMonitor>(params)?;
+                encode::<rpc::DevicesMonitor>(engine.test_devices(self.me.id, params).await?)
+            }
+            rpc::DevicesUnmonitor::NAME => {
+                decode::<rpc::DevicesUnmonitor>(params)?;
+                encode::<rpc::DevicesUnmonitor>(engine.stop_device_test(Some(self.me.id)).await?)
             }
             rpc::ResultLast::NAME => call::<rpc::ResultLast>(params, |_| Ok(engine.last())),
             rpc::ResultCopy::NAME => {
@@ -930,6 +951,9 @@ impl Connection {
                 }
                 Topic::Result => {
                     self.results.get_or_insert_with(|| hub.subscribe_results());
+                }
+                Topic::Devices => {
+                    self.devices.get_or_insert_with(|| hub.subscribe_devices());
                 }
             }
         }

@@ -24,6 +24,8 @@ export const METHODS = {
   "models.install": { params: ["id"], required: ["id"] },
   "models.remove": { params: ["id"], required: ["id"] },
   "models.cancel": { params: ["id"], required: ["id"] },
+  "devices.monitor": { params: ["devices"], required: [] },
+  "devices.unmonitor": { params: [], required: [] },
 };
 
 /** The topic to subscribe to for each event. */
@@ -32,6 +34,7 @@ export const EVENT_TOPICS = {
   "event.level": "level",
   "event.result": "result",
   "event.models": "models",
+  "event.devices": "devices",
 };
 
 /** The JSON-RPC error number of each protocol error. */
@@ -61,5 +64,5 @@ export const ENUMS = {
   Reason: ["target_gone","insert_failed","too_large","clipboard_unavailable"],
   SessionState: ["starting","recording","transcribing","delivering"],
   Sink: ["return","clipboard","herdr-terminal"],
-  Topic: ["state","level","result","models"],
+  Topic: ["state","level","result","models","devices"],
 };

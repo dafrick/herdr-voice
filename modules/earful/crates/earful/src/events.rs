@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use earful_proto::types::{DictationResult, Level, ModelProgress, Session, State};
+use earful_proto::types::{DeviceLevels, DictationResult, Level, ModelProgress, Session, State};
 use tokio::sync::{broadcast, watch};
 
 /// The shortest gap between two `event.state` notifications on one connection. A change is sent at once when
@@ -49,6 +49,7 @@ struct Inner {
     level: broadcast::Sender<Level>,
     models: broadcast::Sender<ModelProgress>,
     results: broadcast::Sender<(ConnectionId, DictationResult)>,
+    devices: broadcast::Sender<(ConnectionId, DeviceLevels)>,
     connections: Mutex<Vec<ClientConnection>>,
 }
 
@@ -71,6 +72,7 @@ impl Hub {
                 level: broadcast::Sender::new(CHANNEL_CAPACITY),
                 models: broadcast::Sender::new(CHANNEL_CAPACITY),
                 results: broadcast::Sender::new(CHANNEL_CAPACITY),
+                devices: broadcast::Sender::new(CHANNEL_CAPACITY),
                 connections: Mutex::new(Vec::new()),
             }),
         }
@@ -126,6 +128,11 @@ impl Hub {
         let _ = self.inner.results.send((to, result));
     }
 
+    /// Publishes a device test's levels (`event.devices`) to the one connection that asked for the test.
+    pub fn publish_devices(&self, to: ConnectionId, levels: DeviceLevels) {
+        let _ = self.inner.devices.send((to, levels));
+    }
+
     /// The connections that completed `hello`, oldest first.
     pub fn connections(&self) -> Vec<ClientConnection> {
         self.inner
@@ -157,6 +164,10 @@ impl Hub {
 
     pub(crate) fn subscribe_results(&self) -> broadcast::Receiver<(ConnectionId, DictationResult)> {
         self.inner.results.subscribe()
+    }
+
+    pub(crate) fn subscribe_devices(&self) -> broadcast::Receiver<(ConnectionId, DeviceLevels)> {
+        self.inner.devices.subscribe()
     }
 }
 

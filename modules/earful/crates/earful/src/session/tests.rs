@@ -43,7 +43,11 @@ struct CountingMic {
 
 impl AudioSource for CountingMic {
     fn devices(&self) -> Result<Vec<Device>, crate::audio::AudioError> {
-        Ok(vec![])
+        // With a delay it opens as "slow" (see `open`), the device a device test asks for.
+        Ok(vec![Device {
+            name: "slow".into(),
+            default: true,
+        }])
     }
 
     fn open(
@@ -686,4 +690,117 @@ fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
     assert!(models.path("tiny").is_some(), "tiny counts as installed");
     let resolve = installed_model(Some(models), store.clone());
     assert_eq!(resolve(&store.get()), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_test_ends_with_its_connection() {
+    let counts = Arc::new(Counts::default());
+    let mic = Arc::new(CountingMic {
+        counts: Arc::clone(&counts),
+        // With a delay the fake opens as the device "slow" itself, not as a fallback.
+        delay: Duration::from_millis(1),
+        lose_after: None,
+    });
+    let (engine, _stop) = engine(mic, vec![]);
+    let me = ConnectionId::next();
+    let guard = engine.device_test_guard(me);
+    let other = engine.device_test_guard(ConnectionId::next());
+    engine
+        .test_devices(
+            me,
+            earful_proto::types::DevicesMonitorParams {
+                devices: Some(vec!["slow".into()]),
+            },
+        )
+        .await
+        .unwrap();
+    let opened = Instant::now();
+    while counts.opened.load(Ordering::SeqCst) == 0 && opened.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(engine.device_test_owner(), Some(me));
+    assert_eq!(
+        counts.released.load(Ordering::SeqCst),
+        0,
+        "the device stays open"
+    );
+    drop(other);
+    assert_eq!(
+        engine.device_test_owner(),
+        Some(me),
+        "another connection's guard leaves it"
+    );
+    drop(guard);
+    assert_eq!(engine.device_test_owner(), None);
+    let closed = Instant::now();
+    while counts.released.load(Ordering::SeqCst) == 0 && closed.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        counts.released.load(Ordering::SeqCst),
+        1,
+        "the device is closed"
+    );
+}
+
+fn slow_mic() -> (Arc<Counts>, Arc<CountingMic>) {
+    let counts = Arc::new(Counts::default());
+    let mic = Arc::new(CountingMic {
+        counts: Arc::clone(&counts),
+        delay: Duration::from_millis(1),
+        lose_after: None,
+    });
+    (counts, mic)
+}
+
+fn slow_device() -> earful_proto::types::DevicesMonitorParams {
+    earful_proto::types::DevicesMonitorParams {
+        devices: Some(vec!["slow".into()]),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_ending_the_device_test_never_leaves_the_engine_busy() {
+    let (counts, mic) = slow_mic();
+    let (engine, _stop) = engine(mic, vec![ScriptedResult::NoSpeech { delay_ms: 0 }]);
+    // Ending this test panics (as a device guard that panics would), so the join that closes it fails.
+    engine.inner.device_hooks.lock().unwrap().panic_on_drop = true;
+    engine
+        .test_devices(ConnectionId::next(), slow_device())
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(2), || {
+        counts.opened.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let id = engine
+        .start(&owner(), start_params(None))
+        .await
+        .expect("the dictation starts although closing the test failed")
+        .id;
+    assert_eq!(engine.device_test_owner(), None);
+    engine.cancel(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
+    // Not busy: the next dictation starts.
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    engine.cancel(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_test_at_its_limit_is_cleared() {
+    let (counts, mic) = slow_mic();
+    let (engine, _stop) = engine(mic, vec![]);
+    engine.inner.device_hooks.lock().unwrap().limit = Some(Duration::from_millis(200));
+    let me = ConnectionId::next();
+    engine.test_devices(me, slow_device()).await.unwrap();
+    assert_eq!(engine.device_test_owner(), Some(me));
+    wait_until(Duration::from_secs(3), || {
+        engine.device_test_owner().is_none()
+    })
+    .await;
+    wait_until(Duration::from_secs(2), || {
+        counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
 }

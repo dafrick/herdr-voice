@@ -6,6 +6,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 - [x] 1.1 Define protocol 1.0.0 types in `earful-proto` (hello, dictation.*, events.*, result.*, config.*, models.*, service.stop, State, outcome codes); generate the schema; verify `just schema-check` is clean
 - [x] 1.2 Generate the TS client from the schema and add a round-trip test against a fake server
+- [x] 1.3 Device tests in protocol 1.0.0, before its first release (design 17): `devices.monitor {devices?}` → `{test_id}`, `devices.unmonitor`, `event.devices` (topic `devices`) with the test id and each device's levels, only to the asking connection; serialized, unlisted names never opened; ended by unmonitor, the connection closing, a dictation starting or 60 s; `busy` while dictating; no audio kept (ADR 0013). Test-mode scripts gain `devices` (named steady tones) and `open_delay_ms`; tested end to end (levels per device, only for the asking client, replaced, stopped, ended by a dictation, device fallback, a slow microphone) and in the engine (ended with its connection)
 
 ## 2. Service shell
 

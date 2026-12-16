@@ -23,14 +23,15 @@ use serde::{Deserialize, Serialize};
 
 use super::{Request, TranscribeError, Transcriber, Transcript};
 use crate::audio::{
-    AtEnd, AudioSource, FileSource, NoDeviceSource, Pace, SilenceSource, UnavailableSource,
+    AtEnd, AudioSource, FileSource, NoDeviceSource, Pace, ScriptedDevice, ScriptedDevices,
+    SilenceSource, SlowSource, UnavailableSource,
 };
 
 /// The script format version this build reads.
 pub const SCRIPT_VERSION: u32 = 1;
 
 /// A test script.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
     /// The format version; must be [`SCRIPT_VERSION`].
@@ -38,6 +39,13 @@ pub struct Script {
     /// Where the "microphone" audio comes from.
     #[serde(default)]
     pub audio: ScriptAudio,
+    /// Several input devices, each a steady tone, in place of `audio` (which must then be left out): dictations
+    /// record from the configured device or the default, and a device test hears each one at its level.
+    #[serde(default)]
+    pub devices: Option<Vec<ScriptDevice>>,
+    /// How long opening the microphone takes, in milliseconds (default 0): a dictation stays `starting` that long.
+    #[serde(default)]
+    pub open_delay_ms: u64,
     /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
     /// transcription returns no speech.
     #[serde(default)]
@@ -50,6 +58,20 @@ pub struct Script {
     /// models folder, as without a script; without it, any selected model counts.
     #[serde(default)]
     pub models: Option<Vec<ScriptModel>>,
+}
+
+/// One input device of a script's `devices`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptDevice {
+    /// Its name, as `devices.list` shows it and the config's `device` takes it.
+    pub name: String,
+    /// Whether it is the system's default input; without one, the first device is.
+    #[serde(default)]
+    pub default: bool,
+    /// Its steady level, 0 (silence, the default) to 1, on the scale of `event.level`.
+    #[serde(default)]
+    pub level: f32,
 }
 
 /// One model of a script's catalogue.
@@ -155,6 +177,25 @@ impl Script {
                 script.version
             ));
         }
+        if let Some(devices) = &script.devices {
+            if script.audio != ScriptAudio::Silence {
+                return Err("invalid test script: give `devices` or `audio`, not both".into());
+            }
+            for (i, d) in devices.iter().enumerate() {
+                if d.name.is_empty() || devices[..i].iter().any(|o| o.name == d.name) {
+                    return Err(format!(
+                        "invalid test script: device names must be unique and not empty ({:?})",
+                        d.name
+                    ));
+                }
+                if !(0.0..=1.0).contains(&d.level) {
+                    return Err(format!(
+                        "invalid test script: the level of device {:?} must be from 0 to 1",
+                        d.name
+                    ));
+                }
+            }
+        }
         if let ScriptAudio::Wav { path, .. } = &mut script.audio
             && path.is_relative()
         {
@@ -176,6 +217,26 @@ impl Script {
 
     /// The audio source the script describes, paced in real time like a microphone.
     pub fn audio_source(&self) -> Result<Box<dyn AudioSource>, String> {
+        let source: Box<dyn AudioSource> = match &self.devices {
+            Some(devices) => Box::new(ScriptedDevices::new(
+                devices
+                    .iter()
+                    .map(|d| ScriptedDevice {
+                        name: d.name.clone(),
+                        default: d.default,
+                        level: d.level,
+                    })
+                    .collect(),
+            )),
+            None => self.audio_only()?,
+        };
+        Ok(match self.open_delay_ms {
+            0 => source,
+            ms => Box::new(SlowSource::new(source, Duration::from_millis(ms))),
+        })
+    }
+
+    fn audio_only(&self) -> Result<Box<dyn AudioSource>, String> {
         Ok(match &self.audio {
             ScriptAudio::Silence => Box::new(SilenceSource::new()),
             ScriptAudio::Wav { path, at_end } => Box::new(
@@ -402,6 +463,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn devices_replace_audio_and_are_checked() {
+        let s = Script::parse(
+            r#"{"version": 1, "open_delay_ms": 1500, "devices": [
+                {"name": "Built-in Microphone", "default": true},
+                {"name": "USB Headset", "level": 0.6}
+            ]}"#,
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(s.open_delay_ms, 1500);
+        let listed = s.audio_source().unwrap().devices().unwrap();
+        let names: Vec<(&str, bool)> = listed
+            .iter()
+            .map(|d| (d.name.as_str(), d.default))
+            .collect();
+        assert_eq!(
+            names,
+            [("Built-in Microphone", true), ("USB Headset", false)]
+        );
+        for bad in [
+            r#"{"version": 1, "audio": {"source": "none"}, "devices": []}"#,
+            r#"{"version": 1, "devices": [{"name": "a"}, {"name": "a"}]}"#,
+            r#"{"version": 1, "devices": [{"name": ""}]}"#,
+            r#"{"version": 1, "devices": [{"name": "a", "level": 1.5}]}"#,
+            r#"{"version": 1, "devices": [{"name": "a", "colour": "red"}]}"#,
+        ] {
+            assert!(Script::parse(bad, Path::new(".")).is_err(), "{bad}");
+        }
+        let none = Script::parse(r#"{"version": 1, "devices": []}"#, Path::new(".")).unwrap();
+        assert!(matches!(
+            none.audio_source().unwrap().devices().as_deref(),
+            Ok([])
+        ));
     }
 
     #[test]

@@ -91,9 +91,9 @@ allowed in the config.
 - **THEN** it prints the WebSocket address and the token, starting the service first if it is not running
 
 ### Requirement: Events for subscribers
-The system SHALL let a connected client subscribe to state, level, result and model-download events and SHALL push
-them on that connection as they happen. Result events SHALL carry text only to the connection that started the
-dictation or asked for it.
+The system SHALL let a connected client subscribe to state, level, result, model-download and device-test events
+and SHALL push them on that connection as they happen. Result events SHALL carry text only to the connection that
+started the dictation or asked for it, and device-test events go only to the connection that started the test.
 
 #### Scenario: Live state
 - **GIVEN** a client subscribed to state events

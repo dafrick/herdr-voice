@@ -325,7 +325,7 @@ transcription without touching the protocol (ADR 0015).
 ### 14. Microphone choice
 Config `device = "system"` resolves the default at every start, so following the desktop's default needs nothing.
 A named device falls back to the default when missing (note `device_fallback`). `devices.list` feeds the popup's
-picker, which shows a live level per device during a test.
+picker; a device test (`devices.monitor`, decision 17) gives a live level per device.
 
 ### 15. Practice dictation in setup
 The last setup step runs a real dictation with sink `return`, so nothing is typed anywhere, and coaches each state
@@ -384,6 +384,22 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `{id}`), so adding a field to one does not rename the others in generated clients.
 - **Connection loss.** The TypeScript client reports a closed connection (`onClose`, `closed`) and does not
   reconnect: the port and token change at every start, so the caller fetches them again.
+- **Device tests.** `devices.monitor {devices?}` → `{test_id}` tests input devices, for setup's "We can't hear you"
+  (spec "Guided first dictation") and any client's microphone picker (decision 14): Earful opens them (every listed device
+  when `devices` is left out, at most 8; an empty list is invalid params; a name it does not list is reported
+  `not found` and never opened, as the audio backend would fall back to the default) and sends `event.devices`
+  (topic `devices`, which the client subscribes to first) `{test_id, devices: [{name, levels, detail?}], ended}`
+  ten times a second, only to the connection that asked. The id tells a replaced test's last events from the new
+  test's; all of a test's events come before those of the test that replaces it. `levels` are eight, as in
+  `event.level`; `detail` says why a device cannot be tested (`not found`, or the open error). One test runs at a
+  time, calls are serialized (no device is opened by two tests) and a new call, from any client, replaces it. It
+  ends on `devices.unmonitor` (`{}` → `{}`), when its connection closes, when a dictation starts (the start ends
+  it before opening the microphone, and ignores a failure while closing it, so the engine is never left busy) or
+  after 60 s, closing every device and leaving the engine's slot; the last event has `ended: true` and all levels
+  0. Devices open one after another, so a dictation that starts during a test waits for the device being opened
+  (follow-up: open them side by side). `event.state` does not show a running test. While a dictation is active it is refused with `busy`. Samples go only into the
+  level meter and are dropped (ADR 0013): no audio is kept or sent. Added to 1.0.0 before its first release, so
+  the version stays 1.0.0, like the targets and note `unconfirmed` above.
 - **Models.** `models.install` returns at once; progress and the end (`installed`, `cancelled`, or `failed` with
   `detail`) come as `event.models`. `models.cancel {id}` → `{cancelled}` stops a download; `models.remove` only
   deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. `ModelEntry.companion` marks
@@ -482,8 +498,10 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   one). A rule that starts or ends with punctuation needs no word boundary on that side. Replaced text is not
   searched again.
 - **Test scripts** (9.0). A JSON *test script* names the audio (`silence` or a WAV file, and what happens at its
-  end: silence, stop or a lost microphone) and the transcription results in order (text, no speech or error, each
-  with a delay that a cancel cuts short). The format is versioned and documented in Earful's CONTRIBUTING.md
+  end: silence, stop or a lost microphone; or several named `devices`, each a steady tone at a level, for device
+  tests and the device fallback), how long the microphone takes to open (`open_delay_ms`, so `starting` can be
+  shown) and the transcription results in order (text, no speech or error, each with a delay that a cancel cuts
+  short). The format is versioned and documented in Earful's CONTRIBUTING.md
   (published interface). How `earful serve` is given a script, and its refusal in release builds, belong to the
   service.
 - **CPU level.** On x86_64 a ggml built for the x86-64 baseline is about ten times slower than one built for

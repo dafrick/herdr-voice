@@ -26,14 +26,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::types::{
-    Config, CopyVariant, Delivery, Device, DictationResult, DictationStartParams,
-    DictationStartResult, Empty, ResultCopyParams, ResultDeliverParams, Session, SessionState,
-    Sink as SinkKind, State, Target,
+    Config, CopyVariant, Delivery, Device, DevicesMonitorParams, DevicesMonitorResult,
+    DictationResult, DictationStartParams, DictationStartResult, Empty, MONITOR_MAX_DEVICES,
+    MONITOR_MAX_S, ResultCopyParams, ResultDeliverParams, Session, SessionState, Sink as SinkKind,
+    State, Target,
 };
 use tokio::sync::{mpsc, watch};
 
-use crate::audio::{AudioSource, CpalSource, DeviceChoice};
-use crate::events::{ClientConnection, Hub};
+use crate::audio::{AudioSource, CpalSource, DeviceChoice, DeviceTest};
+use crate::events::{ClientConnection, ConnectionId, Hub};
 use crate::jsonrpc::{self, INVALID_PARAMS, RpcError};
 use crate::models::Models;
 use crate::server::Stop;
@@ -183,6 +184,37 @@ struct Active {
     recorded_ms: Arc<AtomicU64>,
 }
 
+/// A device test that runs (`devices.monitor`), and the connection it reports to.
+struct Testing {
+    owner: ConnectionId,
+    id: String,
+    _test: DeviceTest,
+    #[cfg(test)]
+    _panic: Option<tests_support::PanicOnDrop>,
+}
+
+/// Faults the unit tests inject into device tests.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(super) struct DeviceHooks {
+    /// Dropping the next test panics, as a device guard that panics would.
+    pub panic_on_drop: bool,
+    /// The next test's time limit instead of `MONITOR_MAX_S`.
+    pub limit: Option<std::time::Duration>,
+}
+
+#[cfg(test)]
+mod tests_support {
+    #[derive(Debug)]
+    pub struct PanicOnDrop;
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("a device guard failed while closing");
+        }
+    }
+}
+
 struct Inner {
     hub: Hub,
     deps: Deps,
@@ -190,8 +222,43 @@ struct Inner {
     config: ConfigSource,
     last: LastStore,
     active: Mutex<Option<Active>>,
+    /// At most one device test at a time; never while a dictation is active (it needs the microphone).
+    testing: Mutex<Option<Testing>>,
+    /// Serializes `devices.monitor` calls, so one test's devices are closed before the next one's open.
+    monitor_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    device_hooks: Mutex<DeviceHooks>,
     #[cfg(test)]
     hooks: Mutex<run::TestHooks>,
+}
+
+/// Ends a connection's device test when the connection goes ([`Engine::device_test_guard`]).
+pub struct DeviceTestGuard {
+    inner: std::sync::Weak<Inner>,
+    owner: ConnectionId,
+}
+
+impl Drop for DeviceTestGuard {
+    fn drop(&mut self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let test = {
+            let mut testing = inner.testing.lock().unwrap_or_else(|e| e.into_inner());
+            if testing.as_ref().is_some_and(|t| t.owner == self.owner) {
+                testing.take()
+            } else {
+                None
+            }
+        };
+        // Closing the devices joins the test's thread: off the async runtime when there is one.
+        if let Some(test) = test {
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => drop(rt.spawn_blocking(move || drop(test))),
+                Err(_) => drop(test),
+            }
+        }
+    }
 }
 
 /// The session engine. Cheap to clone.
@@ -253,10 +320,15 @@ fn target_label(sink: SinkKind, target: Option<&Target>, owner: &str) -> String 
 }
 
 fn new_id() -> Result<String, RpcError> {
+    random_id("d")
+}
+
+/// A random id with `prefix`: `d-…` for a dictation, `t-…` for a device test.
+fn random_id(prefix: &str) -> Result<String, RpcError> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).map_err(internal)?;
     Ok(format!(
-        "d-{}",
+        "{prefix}-{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     ))
 }
@@ -287,6 +359,10 @@ impl Engine {
                 config,
                 last,
                 active: Mutex::new(None),
+                testing: Mutex::new(None),
+                monitor_lock: tokio::sync::Mutex::new(()),
+                #[cfg(test)]
+                device_hooks: Mutex::default(),
                 #[cfg(test)]
                 hooks: Mutex::default(),
             }),
@@ -443,6 +519,13 @@ impl Engine {
             }
         }
         let (config, model, limit_ms) = started?;
+        // The microphone is the dictation's: a device test ends first, closing its devices (its client gets a last
+        // `event.devices` with `ended`). None can start now that the session is active. The session is already
+        // published, so a failure while closing must not end this start: it would leave the engine busy for ever.
+        let test = self.testing().take();
+        if let Some(test) = test {
+            let _ = blocking(move || drop(test)).await;
+        }
         // Load the model while the person speaks, so a cold start loses no time (ADR 0007, design 3).
         self.inner.deps.transcriber.preload(&model.whisper);
         let spec = run::Spec {
@@ -527,6 +610,147 @@ impl Engine {
     pub async fn devices(&self) -> Result<Vec<Device>, RpcError> {
         let audio = Arc::clone(&self.inner.deps.audio);
         Ok(blocking(move || audio.devices()).await?.unwrap_or_default())
+    }
+
+    fn testing(&self) -> std::sync::MutexGuard<'_, Option<Testing>> {
+        self.inner.testing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `devices.monitor`: tests `params.devices` (every listed device when absent; at most
+    /// [`MONITOR_MAX_DEVICES`]) for [`MONITOR_MAX_S`] seconds, sending their levels to `owner` only, with the
+    /// returned test id. Replaces a test already running, whoever started it; `busy` while a dictation is active.
+    /// Calls are serialized, so a device is never opened by two tests at once. Nothing is recorded (ADR 0013).
+    pub async fn test_devices(
+        &self,
+        owner: ConnectionId,
+        params: DevicesMonitorParams,
+    ) -> Result<DevicesMonitorResult, RpcError> {
+        if params.devices.as_ref().is_some_and(Vec::is_empty) {
+            return Err(RpcError::standard(
+                INVALID_PARAMS,
+                "Invalid params: devices must name at least one device, or be left out to test all of them",
+            ));
+        }
+        let _serial = self.inner.monitor_lock.lock().await;
+        if let Some(busy) = Self::busy(&self.active()) {
+            return Err(busy);
+        }
+        // Names the source does not list are reported, never opened (a source falls back to the default).
+        let audio = Arc::clone(&self.inner.deps.audio);
+        let listed: Option<Vec<String>> = blocking(move || audio.devices())
+            .await?
+            .ok()
+            .map(|d| d.into_iter().map(|d| d.name).collect());
+        let asked = match params.devices {
+            Some(names) => names,
+            None => listed.clone().unwrap_or_default(),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for name in asked {
+            if !names.contains(&name) && names.len() < MONITOR_MAX_DEVICES {
+                names.push(name);
+            }
+        }
+        // A test already running closes its devices first, so they are free to open again.
+        self.stop_device_test(None).await?;
+        let id = random_id("t")?;
+        #[cfg(test)]
+        let (limit, panic) = {
+            let mut hooks = self.inner.device_hooks.lock().unwrap();
+            let limit = hooks
+                .limit
+                .take()
+                .unwrap_or(std::time::Duration::from_secs(MONITOR_MAX_S));
+            (
+                limit,
+                std::mem::take(&mut hooks.panic_on_drop).then(|| tests_support::PanicOnDrop),
+            )
+        };
+        #[cfg(not(test))]
+        let limit = std::time::Duration::from_secs(MONITOR_MAX_S);
+        let replaced = {
+            let active = self.active();
+            if let Some(busy) = Self::busy(&active) {
+                return Err(busy);
+            }
+            let hub = self.inner.hub.clone();
+            // At its end (the limit, or being closed) the test leaves the slot, if it is still the one there.
+            let weak = Arc::downgrade(&self.inner);
+            let runtime = tokio::runtime::Handle::current();
+            let test_id = id.clone();
+            let test = DeviceTest::start(
+                Arc::clone(&self.inner.deps.audio),
+                id.clone(),
+                names,
+                listed,
+                limit,
+                move |levels| {
+                    let ended = levels.ended;
+                    hub.publish_devices(owner, levels);
+                    if ended && let Some(inner) = weak.upgrade() {
+                        let test_id = test_id.clone();
+                        // Off this thread: dropping the test joins it.
+                        drop(runtime.spawn_blocking(move || {
+                            let mut testing =
+                                inner.testing.lock().unwrap_or_else(|e| e.into_inner());
+                            let done = if testing.as_ref().is_some_and(|t| t.id == test_id) {
+                                testing.take()
+                            } else {
+                                None
+                            };
+                            drop(testing);
+                            drop(done);
+                        }));
+                    }
+                },
+            )
+            .map_err(internal)?;
+            // Set under the session lock, so a dictation that starts next finds it and ends it.
+            self.testing().replace(Testing {
+                owner,
+                id: id.clone(),
+                _test: test,
+                #[cfg(test)]
+                _panic: panic,
+            })
+        };
+        if let Some(old) = replaced {
+            let _ = blocking(move || drop(old)).await;
+        }
+        Ok(DevicesMonitorResult { test_id: id })
+    }
+
+    /// `devices.unmonitor`: ends the device test of `owner` (any test with `None`) and closes its devices.
+    pub async fn stop_device_test(&self, owner: Option<ConnectionId>) -> Result<Empty, RpcError> {
+        let test = {
+            let mut testing = self.testing();
+            if testing
+                .as_ref()
+                .is_some_and(|t| owner.is_none_or(|o| t.owner == o))
+            {
+                testing.take()
+            } else {
+                None
+            }
+        };
+        if let Some(test) = test {
+            // A failure while closing (a device guard that panics) is the test's end all the same.
+            let _ = blocking(move || drop(test)).await;
+        }
+        Ok(Empty {})
+    }
+
+    /// Whether a device test runs, and for whom.
+    pub fn device_test_owner(&self) -> Option<ConnectionId> {
+        self.testing().as_ref().map(|t| t.owner)
+    }
+
+    /// A guard that ends `owner`'s device test when dropped: a connection holds one, so a test never outlives it.
+    pub fn device_test_guard(&self, owner: ConnectionId) -> DeviceTestGuard {
+        DeviceTestGuard {
+            inner: Arc::downgrade(&self.inner),
+            owner,
+        }
     }
 
     fn kept(&self, id: Option<&str>) -> Result<DictationResult, RpcError> {

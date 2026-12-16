@@ -84,6 +84,11 @@ function fakeEarful(socket: WebSocket): void {
         return reply(request.id, {
           error: { code: ERROR_NUMBERS.busy, message: "busy", data: { code: "busy", owner: "T3 Code", target_label: "t7" } },
         });
+      case "devices.monitor":
+        reply(request.id, { result: { test_id: "t-1" } });
+        notify("event.devices", { test_id: "t-1", devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0.6, 0.6, 0.6, 0.6] }], ended: false });
+        // The last event: the devices are closed, so the levels are 0.
+        return notify("event.devices", { test_id: "t-1", devices: [{ name: "USB Headset", levels: [0, 0, 0, 0, 0, 0, 0, 0] }], ended: true });
       case "service.stop":
         return socket.close();
       default:
@@ -127,6 +132,27 @@ test("calls and events round-trip with their types", async () => {
   const status = await client.call("dictation.status", {});
   assert.deepEqual(status, recording);
   assert.deepEqual(received.findLast((r) => r.method === "dictation.start")?.params, { sink: "clipboard" });
+  client.close();
+});
+
+test("a device test's levels arrive as event.devices", async () => {
+  const client = await EarfulClient.connect(url, options);
+  await client.call("events.subscribe", { topics: ["devices"] });
+  const seen: { test: string; name: string; newest: number | undefined; ended: boolean }[] = [];
+  const ended = new Promise<void>((resolve) =>
+    client.on("event.devices", (levels) => {
+      for (const d of levels.devices) seen.push({ test: levels.test_id, name: d.name, newest: d.levels[7], ended: levels.ended });
+      if (levels.ended) resolve();
+    }),
+  );
+  const { test_id } = await client.call("devices.monitor", { devices: ["USB Headset"] });
+  assert.equal(test_id, "t-1");
+  await ended;
+  assert.deepEqual(seen, [
+    { test: "t-1", name: "USB Headset", newest: 0.6, ended: false },
+    { test: "t-1", name: "USB Headset", newest: 0, ended: true },
+  ]);
+  assert.deepEqual(received.findLast((r) => r.method === "devices.monitor")?.params, { devices: ["USB Headset"] });
   client.close();
 });
 

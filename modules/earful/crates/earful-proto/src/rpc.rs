@@ -157,6 +157,10 @@ methods! {
         "Delete an installed model; refused while it downloads or is in use by a dictation.";
     ModelsCancel = "models.cancel" (ModelsCancelParams => ModelsCancelResult) [ModelNotFound]
         "Cancel a model download.";
+    DevicesMonitor = "devices.monitor" (DevicesMonitorParams => DevicesMonitorResult) [Busy]
+        "Test input devices: open them and send their live levels as `event.devices`, carrying the returned `test_id`, to this connection only; subscribe to topic `devices` first (`events.subscribe`), or the test holds the devices open for nothing. It runs until `devices.unmonitor`, the connection closes, a dictation starts, another `devices.monitor` (from any client) replaces it, or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Refused with `busy` while a dictation is active.";
+    DevicesUnmonitor = "devices.unmonitor" (Empty => Empty) []
+        "Stop this connection's device test, if any, and close its devices.";
 }
 
 events! {
@@ -168,4 +172,6 @@ events! {
         "A finished dictation with its text, only to the client that started it.";
     EventModels = "event.models" [Models] (ModelProgress)
         "Model download progress.";
+    EventDevices = "event.devices" [Devices] (DeviceLevels)
+        "Live levels of the devices under test, at 10 Hz, only to the connection that asked (`devices.monitor`), with its `test_id`.";
 }

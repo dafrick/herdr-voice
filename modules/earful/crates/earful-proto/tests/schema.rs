@@ -72,14 +72,22 @@ fn has_every_method_and_event_of_protocol_1_0_0() {
         "models.install",
         "models.remove",
         "models.cancel",
+        "devices.monitor",
+        "devices.unmonitor",
     ] {
         assert!(names.contains(&name), "missing method {name}");
     }
-    assert_eq!(names.len(), 18, "protocol 1.0.0 has exactly these methods");
+    assert_eq!(names.len(), 20, "protocol 1.0.0 has exactly these methods");
     let events: Vec<&str> = EVENTS.iter().map(|e| e.name).collect();
     assert_eq!(
         events,
-        ["event.state", "event.level", "event.result", "event.models"]
+        [
+            "event.state",
+            "event.level",
+            "event.result",
+            "event.models",
+            "event.devices"
+        ]
     );
 }
 
