@@ -18,6 +18,15 @@ use serde_json::{Value, json};
 
 const SECOND: Duration = Duration::from_secs(1);
 
+/// What this build reports as its version: the crate's, or in a test-mode build the fixed one.
+fn reported_version() -> &'static str {
+    if cfg!(feature = "test-mode") {
+        "0.1.0"
+    } else {
+        env!("CARGO_PKG_VERSION")
+    }
+}
+
 fn mode(path: &std::path::Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -47,7 +56,7 @@ fn serve_writes_private_files_and_answers_hello() {
         let reply = recv(&mut ws, SECOND).await.unwrap();
         let result = &reply["result"];
         assert_eq!(result["protocol"], "1.0.0");
-        assert_eq!(result["service_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(result["service_version"], reported_version());
         assert!(result["features"].is_array());
         // `hello` reports the sinks this build delivers to.
         let mut want = vec!["return", "clipboard"];
@@ -392,7 +401,7 @@ fn version_and_status_do_not_start_the_service() {
     let env = TestEnv::new("readonly");
     let (code, version) = env.run_json(&["version", "--json"]);
     assert_eq!(code, 0);
-    assert_eq!(version["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(version["version"], reported_version());
     assert_eq!(version["protocol"], "1.0.0");
     assert!(version["cpu_features"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);

@@ -1137,3 +1137,39 @@ fn a_slow_microphone_keeps_the_dictation_starting() {
         assert_eq!(session_state(&status), Some("recording"));
     });
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The reported version (journeys must not change on a version bump)
+
+#[test]
+fn a_test_mode_build_reports_the_scripts_earful_version_or_a_fixed_default() {
+    // The service says the script's version in `hello`.
+    let (env, info) = serve_script(
+        "version",
+        json!({"version": 1, "earful_version": "7.8.9-test.1"}),
+        None,
+    );
+    rt().block_on(async {
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, hello_request(&info.token, "1.0")).await;
+        let reply = recv(&mut ws, SECOND).await.unwrap();
+        assert_eq!(reply["result"]["service_version"], "7.8.9-test.1");
+    });
+    // `earful version` reads the script `EARFUL_TEST_SCRIPT` names.
+    let mut command = env.command(&["version", "--json"]);
+    command.env("EARFUL_TEST_SCRIPT", env.root.join("ses-script.json"));
+    let output = command.output().unwrap();
+    let version: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(version["version"], "7.8.9-test.1");
+    // Without a script: the fixed default, not the crate's version.
+    let (_, version) = env.run_json(&["version", "--json"]);
+    assert_eq!(version["version"], "0.1.0");
+    // A script without the field: the default too.
+    let (_env, info) = serve_script("version-default", json!({"version": 1}), None);
+    rt().block_on(async {
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, hello_request(&info.token, "1.0")).await;
+        let reply = recv(&mut ws, SECOND).await.unwrap();
+        assert_eq!(reply["result"]["service_version"], "0.1.0");
+    });
+}

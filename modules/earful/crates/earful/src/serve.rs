@@ -101,6 +101,8 @@ pub fn detach() -> io::Result<()> {
 struct Parts {
     deps: Deps,
     catalogue: Option<crate::models::catalogue::Catalogue>,
+    /// The version to report, when a test script sets it (test mode only).
+    version: Option<String>,
 }
 
 /// The parts for `engine`; a test script that cannot be read stops `serve` before it locks.
@@ -110,6 +112,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
         Engine::System => Ok(Parts {
             deps: Deps::system(runtime_dir),
             catalogue: None,
+            version: None,
         }),
         #[cfg(feature = "test-mode")]
         Engine::Script(file) => {
@@ -117,6 +120,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             let script = crate::transcribe::Script::load(file).map_err(invalid)?;
             eprintln!("earful: test mode, script {}", file.display());
             Ok(Parts {
+                version: Some(script.reported_version()),
                 catalogue: script.catalogue().map_err(invalid)?,
                 deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
             })
@@ -141,6 +145,9 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
             engine: parts.deps,
             ..Options::for_paths(config, paths)
         };
+        if let Some(version) = parts.version {
+            options.service_version = version;
+        }
         if let Some(catalogue) = parts.catalogue {
             options.catalogue = catalogue;
             // A script's catalogue is served by a local fixture server (test-mode builds only).
