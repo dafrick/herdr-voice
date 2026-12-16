@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   archVariants, buildArgs, buildEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
 } from "./release.ts";
-import { makeTree } from "./lib/fixture.ts";
+import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
 
 const script = new URL("./release.ts", import.meta.url).pathname;
@@ -128,7 +128,7 @@ function releaseTree(tag?: string): string {
     "dist/earful/earful-0.1.0-linux-x86_64.tar.gz": "x86",
     "dist/earful/earful-0.1.0-linux-aarch64.tar.gz": "arm",
   });
-  const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8" });
+  const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8", env: cleanGitEnv() });
   git("init", "-q");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
   if (tag) git("tag", tag);
@@ -136,7 +136,7 @@ function releaseTree(tag?: string): string {
 }
 
 const publish = (root: string, ...args: string[]) =>
-  spawnSync("node", [script, "publish", "earful", ...args], { cwd: root, encoding: "utf8" });
+  spawnSync("node", [script, "publish", "earful", ...args], { cwd: root, encoding: "utf8", env: cleanGitEnv() });
 
 test("a dry run writes SHA256SUMS, lists the files and publishes nothing", () => {
   const root = releaseTree();

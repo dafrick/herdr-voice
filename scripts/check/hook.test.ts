@@ -23,12 +23,63 @@ function hookRuns(hook: string): string[] {
   return [...section.matchAll(/^\s+run:\s*(.+)$/gm)].map((m) => m[1].trim());
 }
 
-test("pre-commit runs exactly the fast checks of design 2c through just", () => {
-  assert.deepEqual(hookRuns("pre-commit"), fastChecks.map((c) => `just ${c}`));
+/** Every variable git exports to a hook that can point a child process at this repository. */
+const hookVars = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"];
+const unset = /^env((?: -u GIT_\w+)+) just (.+)$/;
+
+/** The recipe of a hook command, checking that it unsets every hook variable first. */
+function recipeOf(run: string): string {
+  const m = run.match(unset);
+  assert.ok(m, `${run}: must be \`env -u GIT_DIR … just <recipe>\``);
+  const unsetVars = [...m[1].matchAll(/-u (GIT_\w+)/g)].map((x) => x[1]);
+  for (const v of hookVars) assert.ok(unsetVars.includes(v), `${run}: must unset ${v}`);
+  return m[2];
+}
+
+test("pre-commit runs exactly the fast checks of design 2c through just, with git's hook variables unset", () => {
+  assert.deepEqual(hookRuns("pre-commit").map(recipeOf), fastChecks);
 });
 
-test("pre-push runs the full just check, as CI does", () => {
-  assert.deepEqual(hookRuns("pre-push"), ["just check"]);
+test("pre-push runs the full just check, as CI does, with git's hook variables unset", () => {
+  assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["check"]);
+});
+
+test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook variables", () => {
+  const dump = "    @env | grep -E '^GIT_(DIR|WORK_TREE|INDEX_FILE|PREFIX|OBJECT_DIRECTORY|COMMON_DIR)=' > {{justfile_directory()}}/seen-$HOOK.txt || true\n";
+  const recipes = fastChecks.map((c) => `${c}:\n    @true\n`).join("\n").replace("fmt-check:\n    @true\n", `fmt-check:\n${dump.replace("$HOOK", "commit")}`);
+  const root = makeTree({ "lefthook.yml": config, justfile: `${recipes}\ncheck:\n${dump.replace("$HOOK", "push")}`, "a.txt": "x\n" });
+  const remote = makeTree({});
+  const git = (cwd: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env });
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(root, "init", "-q", "-b", "main");
+  git(root, "remote", "add", "origin", remote);
+  const install = spawnSync("lefthook", ["install"], { cwd: root, encoding: "utf8", env });
+  assert.equal(install.status, 0, install.stderr);
+  git(root, "add", ".");
+  const commit = git(root, "commit", "-q", "-m", "x");
+  assert.equal(commit.status, 0, `${commit.stdout}${commit.stderr}`);
+  const push = git(root, "push", "-q", "origin", "main");
+  assert.equal(push.status, 0, `${push.stdout}${push.stderr}`);
+  for (const hook of ["commit", "push"]) {
+    assert.equal(readFileSync(join(root, `seen-${hook}.txt`), "utf8"), "", `the ${hook} hook leaked git variables`);
+  }
+});
+
+test("fixture repos do not touch the outer repository, even under an exported GIT_DIR", () => {
+  const outer = makeTree({});
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: outer, encoding: "utf8", env });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const before = git("for-each-ref").stdout + git("config", "--list").stdout;
+  const run = spawnSync(process.execPath, ["--test", join(repoRoot, "scripts/release.test.ts")], {
+    encoding: "utf8",
+    env: { ...env, GIT_DIR: join(outer, ".git") },
+  });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(git("for-each-ref").stdout + git("config", "--list").stdout, before, "refs and config of the outer repo are unchanged");
+  assert.equal(git("rev-list", "--count", "HEAD").stdout.trim(), "1", "no commit reached the outer repo");
 });
 
 test("a failing just check stops the push", () => {

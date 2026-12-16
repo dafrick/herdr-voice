@@ -62,6 +62,13 @@ root; module recipes use `source_directory()` so they also work from the module'
 prints its name; the first failure stops the run with that name. `just-check` fails on a recipe without a doc
 comment or a name that is not noun-verb (except `help`, `check`, `test`, `fmt`).
 
+Git exports `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_PREFIX` and more to a hook, and a child process that inherits them
+works on this repository instead of its own folder (a test's fixture `git init` committed to the real branch; herdr
+in a journey showed the real branch). Every hook command therefore starts with `env -u GIT_DIR -u GIT_WORK_TREE
+-u GIT_INDEX_FILE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR …`, so every recipe runs clean; `hook.test.ts`
+checks that a recipe under the hooks sees none of them and that the fixture tests leave an outer repo alone under an
+exported `GIT_DIR`. The fixture helpers (`cleanGitEnv`) strip `GIT_*` as well.
+
 As built (PR 1b): `check` runs the recipes listed in the `check_steps` variable, so `just-check` can also fail on a
 `*-check` recipe outside the `check` group or missing from `check_steps`, and on a step that is not a recipe. A
 name is noun-verb when its last word is one of a short list of verbs in `scripts/check/just.ts` (`check`, `test`,
