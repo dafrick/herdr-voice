@@ -49,13 +49,28 @@ fn vulkan(probe: u8) -> String {
 
 #[test]
 fn serve_hands_over_to_vulkan_when_a_device_starts() {
-    let root = release("vulkan", &[("earful-vulkan", &vulkan(0)), ("earful-v3", "echo \"v3 $*\"")]);
-    assert_eq!(run(&root, &["serve", "--detach"]), "vulkan serve --detach\n");
+    let root = release(
+        "vulkan",
+        &[
+            ("earful-vulkan", &vulkan(0)),
+            ("earful-v3", "echo \"v3 $*\""),
+        ],
+    );
+    assert_eq!(
+        run(&root, &["serve", "--detach"]),
+        "vulkan serve --detach\n"
+    );
 }
 
 #[test]
 fn serve_falls_back_to_the_cpu_build_for_this_cpu_without_vulkan() {
-    let root = release("cpu", &[("earful-vulkan", &vulkan(127)), ("earful-v3", "echo \"v3 $*\"")]);
+    let root = release(
+        "cpu",
+        &[
+            ("earful-vulkan", &vulkan(127)),
+            ("earful-v3", "echo \"v3 $*\""),
+        ],
+    );
     let out = run(&root, &["serve", "--help"]);
     if earful::variant::cpu_has_v3() {
         assert_eq!(out, "v3 serve --help\n");
@@ -72,7 +87,13 @@ fn serve_stays_on_the_entry_point_without_other_builds() {
 
 #[test]
 fn other_commands_never_hand_over() {
-    let root = release("other", &[("earful-vulkan", &vulkan(0)), ("earful-v3", "echo \"v3 $*\"")]);
+    let root = release(
+        "other",
+        &[
+            ("earful-vulkan", &vulkan(0)),
+            ("earful-v3", "echo \"v3 $*\""),
+        ],
+    );
     let out = run(&root, &["version", "--json"]);
     assert!(out.contains("\"protocol\""), "{out}");
 }
@@ -80,7 +101,10 @@ fn other_commands_never_hand_over() {
 #[cfg(not(feature = "vulkan"))]
 #[test]
 fn the_probe_fails_in_a_build_without_vulkan() {
-    let out = Command::new(BIN).env("EARFUL_PROBE_VULKAN", "1").output().unwrap();
+    let out = Command::new(BIN)
+        .env("EARFUL_PROBE_VULKAN", "1")
+        .output()
+        .unwrap();
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
 }

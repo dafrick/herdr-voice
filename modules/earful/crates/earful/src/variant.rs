@@ -184,7 +184,10 @@ pub fn start() -> Option<ExitCode> {
 fn exec(target: &Path, argv0: OsString, args: &[OsString]) {
     use std::os::unix::process::CommandExt;
     let err = Command::new(target).arg0(argv0).args(args).exec();
-    eprintln!("earful: cannot start {}: {err}; running on the CPU", target.display());
+    eprintln!(
+        "earful: cannot start {}: {err}; running on the CPU",
+        target.display()
+    );
 }
 
 #[cfg(not(unix))]
@@ -284,7 +287,8 @@ mod tests {
         }
 
         fn dir(name: &str) -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("earful-variant-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("earful-variant-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             dir
@@ -293,7 +297,10 @@ mod tests {
         #[test]
         fn a_device_passes() {
             let d = dir("ok");
-            assert!(probe(&script(&d, &format!("[ \"${PROBE_ENV}\" = 1 ]")), PROBE_TIMEOUT));
+            assert!(probe(
+                &script(&d, &format!("[ \"${PROBE_ENV}\" = 1 ]")),
+                PROBE_TIMEOUT
+            ));
         }
 
         #[test]
@@ -308,7 +315,10 @@ mod tests {
         fn a_hanging_driver_fails_after_the_timeout() {
             let d = dir("hang");
             let start = Instant::now();
-            assert!(!probe(&script(&d, "exec sleep 30"), Duration::from_millis(200)));
+            assert!(!probe(
+                &script(&d, "exec sleep 30"),
+                Duration::from_millis(200)
+            ));
             assert!(start.elapsed() < Duration::from_secs(5));
         }
     }
