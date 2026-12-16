@@ -218,6 +218,48 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
 - **Models.** `models.install` returns at once; progress and failure (state `failed` with `detail`) come as
   `event.models`.
 
+### 18. Engine readings (tasks 4.1–4.4, 9.0)
+Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
+
+- **Sources.** Capture takes any `AudioSource`: the cpal microphone, or in tests and `test-mode` a WAV file or
+  silence (paced in real time). The cpal callback only converts samples to f32 and mixes channels down to mono,
+  into a lock-free ring buffer; a capture worker thread drains it every 10 ms, resamples to 16 kHz with rubato's
+  FFT resampler and keeps the recording as 16-bit samples (5 minutes ≈ 9.6 MB, as `docs/architecture.md` §5
+  says, rather than f32). The device's default config is used, whatever its format, rate and channels.
+- **Levels.** Each `event.level` carries the levels of the last eight 100 ms windows of resampled audio, oldest
+  first, one new window per event, so the meter scrolls at 10 Hz and shows the last 0.8 s. A level is the window's
+  RMS on a decibel scale from −60 dBFS (0) to 0 dBFS (1). Levels are counted in audio time, not wall-clock time.
+- **Device loss.** cpal errors that end the stream (device not available, stream invalidated, backend error)
+  mark the device lost; capture keeps what it has and reports it once, so the session finishes with `mic_lost`.
+  Xruns and route changes are ignored.
+- **Energy gate.** 30 ms frames; the floor is the 10th percentile of their RMS. A frame is sound above −50 dBFS
+  and 10 dB above the floor; fewer than four sound frames (120 ms) is `no_speech` without running the model.
+  The floor makes steady hiss, hum and fan noise silence, which Whisper otherwise turns into "you" and whose
+  no-speech probability it reports near 0.
+- **No-speech probability.** A segment is dropped when its no-speech probability is above 0.6 and its mean token
+  log probability below −1 (OpenAI's rule, which whisper.cpp also applies per window), or when its text is only
+  an annotation (`[BLANK_AUDIO]`, `(music)`, `*…*`) or punctuation. No text left is `no_speech`.
+- **Whisper.** One worker thread owns the context and its state and keeps the last model loaded; jobs run in
+  order. Greedy decoding with `best_of` 5 for temperature fallback, up to 8 threads, no context carried between
+  windows, non-speech tokens suppressed. English-only models always get `en`. whisper.cpp's logging is routed
+  away, since it can print transcript fragments. Tuning (beam search, audio context) waits for the model tests.
+- **Vocabulary prompt.** The terms, with control characters (NUL included) turned into spaces, blanks and repeats
+  dropped, at most 100 of 80 characters, joined as `term, term, term.`.
+- **Replacement rules.** One left-to-right pass; at each word start the longest `from` wins, the earlier rule
+  among equally long ones. Letters match ignoring case (per character, so `ß` does not match `SS`), any
+  whitespace matches any whitespace, and letters, digits, `_` and `'` are word characters. Replaced text is not
+  searched again.
+- **Test scripts** (9.0). A JSON *test script* names the audio (`silence` or a WAV file, and what happens at its
+  end: silence, stop or a lost microphone) and the transcription results in order (text, no speech or error, each
+  with a delay). The format is versioned and documented in Earful's CONTRIBUTING.md (published interface). How
+  `earful serve` is given a script, and its refusal in release builds, belong to the service.
+- **CPU build.** On x86_64, ggml is built for x86-64-v3 (AVX2, FMA, F16C) rather than the build machine's own
+  CPU: the x86-64 baseline is about ten times slower (`tiny` on 4 s of speech: 10.6 s against 1.1 s on 8 cores).
+  Release builds therefore need an AVX2 CPU (Intel since 2013, AMD since 2015); task 8.1 decides whether to keep
+  that or to ship a baseline build beside it.
+- **Real-model tests.** `tests/models/` is a Cargo test target of the `earful` crate, skipped unless
+  `EARFUL_MODEL_TEST=1`; the speech fixture is public-domain recorded speech (`fixtures/SOURCES.md`).
+
 ## Risks / Trade-offs
 
 - [The attach path is meant for viewers] → Attach at the current size, never FOCUS or RESIZE, integration test per

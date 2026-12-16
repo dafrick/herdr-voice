@@ -1,0 +1,13 @@
+# Cargo settings for every module's workspace (each module is its own Cargo workspace, built from the repo root).
+
+[env]
+# whisper.cpp's CPU code for x86_64 (Earful, add-voice-dictation design 5): x86-64-v3 (AVX2, FMA, F16C), fixed
+# rather than the build machine's own (`GGML_NATIVE`), so builds are the same everywhere. Without these, ggml is
+# built for the x86-64 baseline and inference is about ten times slower. whisper-rs-sys passes `GGML_*` variables
+# to CMake; on other architectures CMake ignores them.
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "ON"

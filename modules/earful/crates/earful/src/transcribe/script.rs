@@ -1,0 +1,285 @@
+//! Test mode's script (ADR 0018, design 16, task 9.0): where the audio comes from and what each transcription
+//! returns, after what delay. The format is part of Earful's published interface, documented in Earful's
+//! CONTRIBUTING.md ("Test scripts"); journeys write these files.
+//!
+//! ```json
+//! {
+//!   "version": 1,
+//!   "audio": { "source": "wav", "path": "hello.wav", "at_end": "silence" },
+//!   "transcripts": [
+//!     { "result": "text", "text": "hello world", "delay_ms": 500 },
+//!     { "result": "no_speech" },
+//!     { "result": "error", "detail": "model crashed", "delay_ms": 100 }
+//!   ]
+//! }
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Request, TranscribeError, Transcriber, Transcript};
+use crate::audio::{AtEnd, AudioSource, FileSource, Pace, SilenceSource};
+
+/// The script format version this build reads.
+pub const SCRIPT_VERSION: u32 = 1;
+
+/// A test script.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Script {
+    /// The format version; must be [`SCRIPT_VERSION`].
+    pub version: u32,
+    /// Where the "microphone" audio comes from.
+    #[serde(default)]
+    pub audio: ScriptAudio,
+    /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
+    /// transcription returns no speech.
+    #[serde(default)]
+    pub transcripts: Vec<ScriptedResult>,
+}
+
+/// The audio a test-mode service records.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScriptAudio {
+    /// Silence, in real time (the default).
+    #[default]
+    Silence,
+    /// A WAV file, in real time; `path` is relative to the script's folder.
+    Wav {
+        /// The WAV file.
+        path: PathBuf,
+        /// What the microphone does after the file ends: `silence` (default), `stop` or `lost` (unplugged).
+        #[serde(default = "default_at_end")]
+        at_end: AtEnd,
+    },
+}
+
+fn default_at_end() -> AtEnd {
+    AtEnd::Silence
+}
+
+/// One scripted transcription result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScriptedResult {
+    /// Recognised text (before the replacement rules).
+    Text {
+        /// The text.
+        text: String,
+        /// How long transcription takes, in milliseconds.
+        #[serde(default)]
+        delay_ms: u64,
+    },
+    /// No speech (outcome `no_speech`).
+    NoSpeech {
+        /// How long transcription takes, in milliseconds.
+        #[serde(default)]
+        delay_ms: u64,
+    },
+    /// A model failure (outcome `error_model`).
+    Error {
+        /// The failure's description.
+        detail: String,
+        /// How long transcription takes before it fails, in milliseconds.
+        #[serde(default)]
+        delay_ms: u64,
+    },
+}
+
+impl Script {
+    /// Parses a script; relative WAV paths are resolved against `base`.
+    pub fn parse(json: &str, base: &Path) -> Result<Self, String> {
+        let mut script: Script =
+            serde_json::from_str(json).map_err(|e| format!("invalid test script: {e}"))?;
+        if script.version != SCRIPT_VERSION {
+            return Err(format!(
+                "unsupported test script version {} (this build reads {SCRIPT_VERSION})",
+                script.version
+            ));
+        }
+        if let ScriptAudio::Wav { path, .. } = &mut script.audio
+            && path.is_relative()
+        {
+            *path = base.join(&*path);
+        }
+        Ok(script)
+    }
+
+    /// Reads a script file.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let json = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::parse(&json, path.parent().unwrap_or(Path::new(".")))
+    }
+
+    /// The audio source the script describes, paced in real time like a microphone.
+    pub fn audio_source(&self) -> Result<Box<dyn AudioSource>, String> {
+        Ok(match &self.audio {
+            ScriptAudio::Silence => Box::new(SilenceSource::new()),
+            ScriptAudio::Wav { path, at_end } => Box::new(
+                FileSource::from_wav(path)?
+                    .at_end(*at_end)
+                    .pace(Pace::RealTime),
+            ),
+        })
+    }
+
+    /// The transcriber the script describes.
+    pub fn transcriber(&self) -> ScriptedTranscriber {
+        ScriptedTranscriber::new(self.transcripts.clone())
+    }
+}
+
+/// Returns scripted results instead of running a model. Needs no model file.
+#[derive(Debug)]
+pub struct ScriptedTranscriber {
+    results: Vec<ScriptedResult>,
+    next: Mutex<usize>,
+}
+
+impl ScriptedTranscriber {
+    /// A transcriber that returns `results` in order, then the last one again.
+    pub fn new(results: Vec<ScriptedResult>) -> Self {
+        Self {
+            results,
+            next: Mutex::new(0),
+        }
+    }
+}
+
+impl Transcriber for ScriptedTranscriber {
+    fn preload(&self, _model: &Path) {}
+
+    fn transcribe(&self, _request: Request) -> Result<Transcript, TranscribeError> {
+        let result = {
+            let mut next = self
+                .next
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let r = self.results.get(*next).or(self.results.last()).cloned();
+            *next += 1;
+            r
+        };
+        let Some(result) = result else {
+            return Ok(Transcript::NoSpeech);
+        };
+        let (delay, outcome) = match result {
+            ScriptedResult::Text { text, delay_ms } => (delay_ms, Ok(Transcript::Text(text))),
+            ScriptedResult::NoSpeech { delay_ms } => (delay_ms, Ok(Transcript::NoSpeech)),
+            ScriptedResult::Error { detail, delay_ms } => {
+                (delay_ms, Err(TranscribeError::Inference(detail)))
+            }
+        };
+        std::thread::sleep(Duration::from_millis(delay));
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcribe::Language;
+    use std::time::Instant;
+
+    fn request() -> Request {
+        Request {
+            model: PathBuf::new(),
+            audio: vec![],
+            language: Language::Auto,
+            vocabulary: vec![],
+        }
+    }
+
+    #[test]
+    fn parses_the_documented_example() {
+        let json = r#"{
+          "version": 1,
+          "audio": { "source": "wav", "path": "hello.wav", "at_end": "lost" },
+          "transcripts": [
+            { "result": "text", "text": "hello world", "delay_ms": 500 },
+            { "result": "no_speech" },
+            { "result": "error", "detail": "model crashed", "delay_ms": 100 }
+          ]
+        }"#;
+        let s = Script::parse(json, Path::new("/scripts")).unwrap();
+        assert_eq!(
+            s.audio,
+            ScriptAudio::Wav {
+                path: "/scripts/hello.wav".into(),
+                at_end: AtEnd::Lost
+            }
+        );
+        assert_eq!(s.transcripts.len(), 3);
+        assert_eq!(s.transcripts[1], ScriptedResult::NoSpeech { delay_ms: 0 });
+    }
+
+    #[test]
+    fn defaults_and_errors() {
+        let s = Script::parse(r#"{"version": 1}"#, Path::new(".")).unwrap();
+        assert_eq!(s.audio, ScriptAudio::Silence);
+        assert!(s.transcripts.is_empty());
+        assert!(
+            Script::parse(r#"{"version": 2}"#, Path::new("."))
+                .unwrap_err()
+                .contains("version 2")
+        );
+        assert!(Script::parse(r#"{"version": 1, "extra": 1}"#, Path::new(".")).is_err());
+        assert!(
+            Script::parse(
+                r#"{"version": 1, "transcripts": [{"result": "maybe"}]}"#,
+                Path::new(".")
+            )
+            .is_err()
+        );
+        let abs = Script::parse(
+            r#"{"version":1,"audio":{"source":"wav","path":"/a.wav"}}"#,
+            Path::new("/x"),
+        )
+        .unwrap();
+        assert_eq!(
+            abs.audio,
+            ScriptAudio::Wav {
+                path: "/a.wav".into(),
+                at_end: AtEnd::Silence
+            }
+        );
+    }
+
+    #[test]
+    fn results_in_order_then_last_repeats() {
+        let t = ScriptedTranscriber::new(vec![
+            ScriptedResult::Text {
+                text: "one".into(),
+                delay_ms: 0,
+            },
+            ScriptedResult::Error {
+                detail: "boom".into(),
+                delay_ms: 0,
+            },
+        ]);
+        assert_eq!(t.transcribe(request()), Ok(Transcript::Text("one".into())));
+        assert_eq!(
+            t.transcribe(request()),
+            Err(TranscribeError::Inference("boom".into()))
+        );
+        assert_eq!(
+            t.transcribe(request()),
+            Err(TranscribeError::Inference("boom".into()))
+        );
+        assert_eq!(
+            ScriptedTranscriber::new(vec![]).transcribe(request()),
+            Ok(Transcript::NoSpeech)
+        );
+    }
+
+    #[test]
+    fn delay_is_honoured() {
+        let t = ScriptedTranscriber::new(vec![ScriptedResult::NoSpeech { delay_ms: 120 }]);
+        let started = Instant::now();
+        assert_eq!(t.transcribe(request()), Ok(Transcript::NoSpeech));
+        assert!(started.elapsed() >= Duration::from_millis(120));
+    }
+}
