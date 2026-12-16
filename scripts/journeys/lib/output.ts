@@ -10,10 +10,10 @@ import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
-  /** Per-pixel colour distance (ImageMagick -fuzz) under which two pixels count as equal. */
-  fuzzPercent: 8,
-  /** The share of pixels that may differ beyond that. */
-  maxDifferentPixels: 0.002,
+  /** Per-pixel colour distance (ImageMagick -fuzz) under which two pixels count as equal: anti-aliasing noise. */
+  fuzzPercent: 10,
+  /** The share of pixels that may differ beyond that: about 75 of a 1100 x 705 shot, less than one changed word. */
+  maxDifferentPixels: 0.0001,
 };
 
 export interface Tools {
@@ -29,18 +29,35 @@ function tool(cmd: string, args: string[]): { status: number; output: string } {
   return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
 }
 
-/** The real tools: ImageMagick to compare, ffmpeg to animate (both from the dev shell). */
+/** The pixels of a picture as 8-bit RGB, decoded by ImageMagick, with its size. */
+function rgb(file: string): { width: number; height: number; data: Buffer } {
+  const [width, height] = tool("magick", ["identify", "-format", "%w %h", file]).output.trim().split(" ").map(Number);
+  const r = spawnSync("magick", [file, "-alpha", "off", "-depth", "8", "rgb:-"], { maxBuffer: 256 * 1024 * 1024 });
+  if (r.error || r.status !== 0) throw new Error(`magick could not read ${file}: ${r.error?.message ?? r.stderr}`);
+  return { width, height, data: r.stdout };
+}
+
+/**
+ * How many pixels differ between two pictures of the same size by more than `fuzzPercent` in any channel, or null
+ * when their sizes differ. Counted here rather than with `magick compare -metric AE`, whose count averages channels.
+ */
+export function differentPixels(a: string, b: string, fuzzPercent = tolerance.fuzzPercent): { different: number; total: number } | null {
+  const pa = rgb(a);
+  const pb = rgb(b);
+  if (pa.width !== pb.width || pa.height !== pb.height) return null;
+  const limit = (fuzzPercent / 100) * 255;
+  let n = 0;
+  for (let i = 0; i < pa.data.length; i += 3) {
+    if (Math.abs(pa.data[i] - pb.data[i]) > limit || Math.abs(pa.data[i + 1] - pb.data[i + 1]) > limit || Math.abs(pa.data[i + 2] - pb.data[i + 2]) > limit) n++;
+  }
+  return { different: n, total: pa.width * pa.height };
+}
+
+/** The real tools: ImageMagick to decode and compare, ffmpeg to animate (both from the dev shell). */
 export const realTools: Tools = {
   similar(a, b) {
-    const size = (f: string) => tool("magick", ["identify", "-format", "%w %h", f]).output.trim();
-    const sa = size(a);
-    if (sa !== size(b)) return false;
-    const [w, h] = sa.split(" ").map(Number);
-    const r = tool("magick", ["compare", "-metric", "AE", "-fuzz", `${tolerance.fuzzPercent}%`, a, b, "null:"]);
-    if (r.status > 1) throw new Error(`magick compare failed on ${a} and ${b}: ${r.output}`);
-    const different = Number.parseFloat(r.output.trim().split(/\s/)[0]);
-    if (Number.isNaN(different)) throw new Error(`magick compare printed no pixel count for ${a} and ${b}: ${r.output}`);
-    return different <= tolerance.maxDifferentPixels * w * h;
+    const d = differentPixels(a, b);
+    return d !== null && d.different <= tolerance.maxDifferentPixels * d.total;
   },
   gif(frames, out) {
     const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));

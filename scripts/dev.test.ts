@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "./lib/fixture.ts";
 import { devDir, isSandboxDisplay, leftoverSandboxes, prepare, runtimeDir, xdgEnv } from "./dev.ts";
 
 test("the XDG folders go under the dev folder, the runtime folder to a short private one", () => {
@@ -24,7 +24,7 @@ test("HERDR_VOICE_DEV_DIR moves the dev folder", () => {
 });
 
 test("prepare creates the folders and refuses a runtime folder that is not private", () => {
-  const base = mkdtempSync(join(tmpdir(), "dev-test-"));
+  const base = makeTree({});
   const env = xdgEnv(join(base, ".dev"), base);
   prepare(env);
   for (const k of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"]) assert.ok(existsSync(env[k]), k);
@@ -38,7 +38,7 @@ test("prepare creates the folders and refuses a runtime folder that is not priva
 });
 
 test("env runs the command with the XDG folders under the dev folder", () => {
-  const dev = mkdtempSync(join(tmpdir(), "dev-test-"));
+  const dev = makeTree({});
   const out = join(dev, "out.txt");
   const r = spawnSync("node", ["scripts/dev.ts", "env", "--", "sh", "-c", `echo "$XDG_CACHE_HOME $XDG_RUNTIME_DIR" > ${out}`], {
     cwd: join(import.meta.dirname, ".."),
@@ -49,10 +49,11 @@ test("env runs the command with the XDG folders under the dev folder", () => {
   const [cache, run] = readFileSync(out, "utf8").trim().split(" ");
   assert.equal(cache, join(dev, "cache"));
   assert.equal(run, runtimeDir(dev));
+  rmSync(run, { recursive: true, force: true });
 });
 
 test("leftover sandboxes are the journey runner's folders of this user", () => {
-  const base = mkdtempSync(join(tmpdir(), "dev-test-"));
+  const base = makeTree({});
   for (const n of ["herdr-app-hvj-0a1b2c3d", "herdr-app-sandbox", "herdr-app-hvj-ffffffff", "unrelated"]) mkdirSync(join(base, n));
   assert.deepEqual(leftoverSandboxes(base), ["hvj-0a1b2c3d", "hvj-ffffffff"]);
   assert.deepEqual(leftoverSandboxes(join(base, "missing")), []);

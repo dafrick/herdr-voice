@@ -76,6 +76,17 @@ test("fails on a check that is not in the check group or not run by just check",
   ]);
 });
 
+test("a check listed in notYetInCheck may stay out of check_steps, but not be in both", () => {
+  const root = goodTree();
+  const journey = "\n# Run the journeys\n[group('check')]\njourney-check:\n    true\n";
+  writeTree(root, { justfile: `${good}${journey}` });
+  assert.deepEqual(found(root), []);
+  writeTree(root, { justfile: `${good.replace('"test fmt-check"', '"test fmt-check journey-check"')}${journey}` });
+  assert.deepEqual(found(root), [
+    "justfile: just.check-step: recipe journey-check is in check_steps; remove it from notYetInCheck in scripts/check/just.ts",
+  ]);
+});
+
 test("fails on a check step that is not a recipe", () => {
   const root = goodTree();
   writeTree(root, { justfile: good.replace('"test fmt-check"', '"test fmt-check lint-check"') });

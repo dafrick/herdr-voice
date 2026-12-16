@@ -1,0 +1,80 @@
+// `just journey-run` and `just journey-check` (ADR 0018, design 2g). Run through scripts/dev.ts, so herdr-app's
+// files stay under .dev/ (design 2i).
+//
+//   node scripts/journeys/run.ts run     run every journey and write each module's docs/journeys/
+//   node scripts/journeys/run.ts check   run every journey into a copy of docs/journeys/ and fail on any difference
+//
+// journey-check writes into a copy of the committed output with the same writer as journey-run, which keeps a
+// screenshot that is within tolerance of the committed one. So the copy matches byte for byte unless a graph, an
+// assertion, a storyboard or a screenshot beyond the tolerance changed, or a file is missing or left over.
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { formatProblem, repoRoot } from "../lib/repo.ts";
+import type { Problem } from "../lib/repo.ts";
+import { differences, journeyOf } from "./lib/output.ts";
+import { journeyProjects } from "./lib/projects.ts";
+import type { JourneyProjectSpec } from "./lib/projects.ts";
+
+const config = join(repoRoot, "scripts/journeys/playwright.config.ts");
+
+function playwright(env: Record<string, string>): number {
+  const r = spawnSync("pnpm", ["exec", "playwright", "test", "-c", config], {
+    cwd: repoRoot,
+    stdio: "inherit",
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", ...env },
+  });
+  if (r.error) {
+    console.error(`pnpm: ${r.error.message}; enter the dev shell (nix develop)`);
+    return 127;
+  }
+  return r.status ?? 1;
+}
+
+/** The problems journey-check reports: each differing file, named by its journey. */
+export function staleProblems(project: JourneyProjectSpec, committed: string, fresh: string): Problem[] {
+  const journeys = [...new Set([...listJourneys(committed), ...listJourneys(fresh)])];
+  const what = { missing: "is not committed", extra: "is left over; delete it", changed: "is out of date" };
+  return differences(committed, fresh).map((d) => {
+    const j = journeyOf(d.file, journeys);
+    return {
+      file: `${project.docs}/${d.file}`,
+      rule: "journey.stale",
+      message: `${j ? `journey ${j}: ` : ""}${what[d.problem]}; run \`just journey-run\` and commit the result`,
+    };
+  });
+}
+
+/** Journey names in a docs/journeys/ folder: its graph files. */
+function listJourneys(dir: string): string[] {
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
+}
+
+function main(mode: string | undefined): number {
+  if (mode === "run") return playwright({ JOURNEY_WRITE: "1" });
+  if (mode !== "check") {
+    console.error("usage: node scripts/journeys/run.ts run | check");
+    return 2;
+  }
+  const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
+  const out = join(dev, "journey-check");
+  rmSync(out, { recursive: true, force: true });
+  const projects = journeyProjects(repoRoot);
+  for (const p of projects) {
+    mkdirSync(join(out, p.name), { recursive: true });
+    const committed = join(repoRoot, p.docs);
+    if (existsSync(committed)) cpSync(committed, join(out, p.name), { recursive: true });
+  }
+  const status = playwright({ JOURNEY_WRITE: "1", JOURNEY_OUT_DIR: out });
+  if (status !== 0) {
+    console.error("journey-check: a journey failed (above); the UI no longer matches it, or it could not run");
+    return 1;
+  }
+  const problems = projects.flatMap((p) => staleProblems(p, join(repoRoot, p.docs), join(out, p.name)));
+  for (const p of problems) console.error(formatProblem(p));
+  if (problems.length) return 1;
+  console.log("journey-check: every storyboard is up to date");
+  return 0;
+}
+
+if (import.meta.main) process.exit(main(process.argv[2]));

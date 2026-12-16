@@ -1,0 +1,142 @@
+{
+  "journey": "sample",
+  "title": "Sample: greet or wave",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "note",
+      "title": "herdr-app starts with the sample mod docked on the right",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "greet",
+        "wave"
+      ]
+    },
+    {
+      "id": "ready",
+      "kind": "check",
+      "title": "The mod is loaded and reports no error",
+      "checks": [
+        "herdr-app reports no error"
+      ],
+      "column": 1,
+      "row": 0,
+      "paths": [
+        "greet",
+        "wave"
+      ]
+    },
+    {
+      "id": "greet",
+      "kind": "you",
+      "title": "You run journey-sample.greet",
+      "checks": [],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "greet"
+      ]
+    },
+    {
+      "id": "wave",
+      "kind": "you",
+      "title": "You run journey-sample.wave",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "wave"
+      ]
+    },
+    {
+      "id": "hello",
+      "kind": "outcome",
+      "title": "The mod and a note say Hello",
+      "checks": [
+        "shows note \"Hello\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "greet"
+      ]
+    },
+    {
+      "id": "waved",
+      "kind": "outcome",
+      "title": "The mod and a note say Waved",
+      "checks": [
+        "shows note \"Waved\""
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "wave"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "ready",
+      "paths": [
+        "greet",
+        "wave"
+      ]
+    },
+    {
+      "from": "ready",
+      "to": "greet",
+      "paths": [
+        "greet"
+      ],
+      "branch": "greet"
+    },
+    {
+      "from": "ready",
+      "to": "wave",
+      "paths": [
+        "wave"
+      ],
+      "branch": "wave"
+    },
+    {
+      "from": "greet",
+      "to": "hello",
+      "paths": [
+        "greet"
+      ]
+    },
+    {
+      "from": "wave",
+      "to": "waved",
+      "paths": [
+        "wave"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "name": "Greet",
+      "slug": "greet",
+      "steps": [
+        "start",
+        "ready",
+        "greet",
+        "hello"
+      ]
+    },
+    {
+      "name": "Wave",
+      "slug": "wave",
+      "steps": [
+        "start",
+        "ready",
+        "wave",
+        "waved"
+      ]
+    }
+  ]
+}

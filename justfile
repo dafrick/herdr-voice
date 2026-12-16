@@ -20,6 +20,24 @@ test: earful-test clerical-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
+# Run the user journeys (Linux) and write their storyboards and GIFs to each module's docs/journeys/ (ADR 0018)
+[group('dev')]
+journey-run:
+    pnpm install --frozen-lockfile --ignore-scripts --silent
+    node scripts/dev.ts env -- node scripts/journeys/run.ts run
+
+# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models
+[group('dev')]
+model-test:
+    node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
+    @# TODO(add-voice-dictation 16): build Earful with the real backend and run modules/earful/tests/models/ here.
+    @echo "model-test: models ready; no model tests yet (add-voice-dictation adds them in modules/earful/tests/models/)"
+
+# Stop leftover journey sandboxes and remove .dev/, where recipes that start herdr-app or Earful keep their files
+[group('dev')]
+dev-clean:
+    node scripts/dev.ts clean
+
 # Format the Rust code of every module in place (rustfmt)
 [group('dev')]
 fmt:
@@ -117,6 +135,12 @@ docs-check:
 [group('check')]
 module-check:
     node scripts/check/module.ts
+
+# Run the user journeys (Linux) and fail when a journey fails or its committed storyboard is out of date (ADR 0018)
+[group('check')]
+journey-check:
+    pnpm install --frozen-lockfile --ignore-scripts --silent
+    node scripts/dev.ts env -- node scripts/journeys/run.ts check
 
 # Check that every recipe has a doc comment and a group, is named noun-verb, and that check runs every check
 [group('check')]

@@ -5,12 +5,12 @@
 //
 // Recipes that start Earful or herdr-app run through `env`. XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and
 // XDG_CACHE_HOME go to .dev/ in the working tree. XDG_RUNTIME_DIR holds sockets, whose paths may be at most 107
-// bytes, too short for .dev/ in a deep checkout, so it is a short private folder in the temporary folder instead,
-// named after the working tree so `clean` finds it.
+// bytes, too short for .dev/ in a deep checkout, so it is a short private folder in /tmp instead (not $TMPDIR, which
+// `nix develop` changes on every start), named after the working tree so `clean` finds it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
 
@@ -25,12 +25,12 @@ export function devDir(root: string, env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /** The short runtime folder that belongs to a dev folder. */
-export function runtimeDir(dev: string, tmp = tmpdir()): string {
+export function runtimeDir(dev: string, tmp = "/tmp"): string {
   return join(tmp, `hv-${createHash("sha256").update(dev).digest("hex").slice(0, 12)}`);
 }
 
 /** The XDG variables for a dev folder. */
-export function xdgEnv(dev: string, tmp = tmpdir()): Record<string, string> {
+export function xdgEnv(dev: string, tmp = "/tmp"): Record<string, string> {
   return {
     HERDR_VOICE_DEV_DIR: dev,
     XDG_CONFIG_HOME: join(dev, "config"),

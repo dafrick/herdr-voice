@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
 import { differences, journeyOf, realTools, writeJourneys } from "./output.ts";
@@ -26,7 +26,7 @@ const fake: Tools & { gifs: number } = {
 };
 
 function shotsDir(content: Record<string, string>): Map<string, Map<string, string>> {
-  const dir = mkdtempSync(join(tmpdir(), "journey-shots-"));
+  const dir = makeTree({});
   const m = new Map<string, string>();
   for (const [id, text] of Object.entries(content)) {
     writeFileSync(join(dir, `${id}.png`), text);
@@ -36,7 +36,7 @@ function shotsDir(content: Record<string, string>): Map<string, Map<string, stri
 }
 
 test("writes the graph, storyboard, one screenshot per step, a GIF per path and the index", () => {
-  const out = mkdtempSync(join(tmpdir(), "journey-out-"));
+  const out = makeTree({});
   const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   assert.deepEqual(changed, [
     "index.html", "sample-a-greets.gif", "sample-b-waves.gif", "sample.html", "sample.json",
@@ -46,7 +46,7 @@ test("writes the graph, storyboard, one screenshot per step, a GIF per path and 
 });
 
 test("a rerun within tolerance changes nothing; a screenshot beyond it is replaced with its GIFs", () => {
-  const out = mkdtempSync(join(tmpdir(), "journey-out-"));
+  const out = makeTree({});
   const graphs = [mergeGraph("sample", "Sample", paths())];
   writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   // Same first line: within tolerance, so the old bytes stay.
@@ -59,7 +59,7 @@ test("a rerun within tolerance changes nothing; a screenshot beyond it is replac
 });
 
 test("files of a removed step or journey are deleted", () => {
-  const out = mkdtempSync(join(tmpdir(), "journey-out-"));
+  const out = makeTree({});
   writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   writeFileSync(join(out, "old.html"), "stale");
   const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths().slice(0, 1))], shotsDir({ open: "o", hello: "h" }), fake);
@@ -68,9 +68,9 @@ test("files of a removed step or journey are deleted", () => {
 });
 
 test("a changed step shows as a difference in the graph and the storyboard, named by journey", () => {
-  const committed = mkdtempSync(join(tmpdir(), "journey-out-"));
+  const committed = makeTree({});
   writeJourneys(committed, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
-  const rerun = mkdtempSync(join(tmpdir(), "journey-out-"));
+  const rerun = makeTree({});
   cpSync(committed, rerun, { recursive: true });
   writeJourneys(rerun, "Journeys", [mergeGraph("sample", "Sample", paths("Says hello"))], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   const diff = differences(committed, rerun);
@@ -82,8 +82,8 @@ test("a changed step shows as a difference in the graph and the storyboard, name
 });
 
 test("differences finds missing, extra and changed files", () => {
-  const a = mkdtempSync(join(tmpdir(), "journey-a-"));
-  const b = mkdtempSync(join(tmpdir(), "journey-b-"));
+  const a = makeTree({});
+  const b = makeTree({});
   writeFileSync(join(a, "same"), "1");
   writeFileSync(join(b, "same"), "1");
   writeFileSync(join(a, "stale"), "1");
@@ -99,7 +99,7 @@ test("differences finds missing, extra and changed files", () => {
 
 const hasMagick = spawnSync("magick", ["-version"]).status === 0;
 test("ImageMagick: a few changed pixels are within tolerance, a changed area is not", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "journey-px-"));
+  const dir = makeTree({});
   const img = (name: string, draw: string[]) => {
     const f = join(dir, name);
     spawnSync("magick", ["-size", "400x300", "xc:white", ...draw, f]);
