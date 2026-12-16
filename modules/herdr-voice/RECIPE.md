@@ -16,7 +16,7 @@ area (see the preview). It floats over the terminals and never moves them. Its w
   focused. A 7 px dot at the icon's top right can show: accent (Earful needs setup), working color (a result was
   kept), blocked color (the last attempt failed).
 - **Recording:** 200 px wide: a 26 px square × button (muted), a meter of 8 bars (4 px wide, 4 px gap, 3 to 16 px
-  high, foreground color, rounded 2 px), and a 26 px ■ button in the blocked (red) color. In the last 30 seconds
+  high, foreground color, rounded 2 px), and a 26 px ■ button in the theme's blocked color (the stop color). In the last 30 seconds
   before the limit, a countdown ("29s", 12 px medium, working color) sits between the meter and ■ and the control
   grows 32 px.
 - **Starting / Transcribing:** 110 to 170 px: a pulsing mic (while starting) or a spinning ring in the accent color
@@ -24,8 +24,8 @@ area (see the preview). It floats over the terminals and never moves them. Its w
   shows a × to cancel.
 - **Done:** an 18 px check mark in the done color for about 2 s, or "Discarded" (muted, with a × icon) for about
   1.5 s.
-- **Notes:** one line of 12 px text with a colored dot (error blocked, warning working with a warning icon, info
-  accent) and at most one small action button ("Insert", "Show", "Change", "Set up", "Choose microphone"). Notes
+- **Notes:** one line of 12 px text with a dot in the theme's status color (error: blocked, warning: working, drawn as a warning icon instead of a
+  dot, info: accent) and at most one small action button ("Insert", "Show", "Change", "Set up", "Choose microphone"). Notes
   last about 6 s and are as wide as their text.
 - **Popup:** an overlay with the last result (Copy, Copy without replacements, Insert again, Clear) and settings
   (microphone, model, language, vocabulary, replacement rules `from = to`, recording limit, Save).
@@ -77,10 +77,16 @@ and dark.
   mic).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
   `WebSocket` from `websocket`, and gpui-kit's `div`, `svg`, `h_flex`, `View`.
-- **It runs programs, reads and writes a few files, and uses the network.** It runs `earful version --json` and
-  `earful service connect --json` through `exec`, and setup runs `curl`, `sha256sum` and `tar` to install Earful
-  (download from the project's GitHub release only), edits the person's `keys.json` and layouts, and opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs and
-  nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
+- **It runs programs, writes files and uses the network.** Through `exec` it runs:
+  - `earful version --json`, `earful service connect --json` (which starts the Earful background service if none
+    runs) and `earful service stop` (setup, before it swaps in a new Earful);
+  - `sh -c` to read `XDG_DATA_HOME` and `HERDR_JOURNEY_SANDBOX` from the environment, and `uname -m`;
+  - to install Earful in setup: `curl` (HTTPS only, the release URL pinned in `earful.lock.json`, from this
+    project's GitHub release), `sha256sum` (the download must match the pinned checksum or nothing is installed),
+    `tar`, `mktemp`, `mkdir`, `mv`, `ln`, `rm` and `diff`.
+  It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` and layouts (setup's
+  key and mic steps). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
+  and nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
 - **Earful** (https://github.com/dafrick/herdr-voice, release tarball `earful-<version>-linux-<arch>.tar.gz`) does
   the recording and speech to text with OpenAI's Whisper models. Dictation does not work without it. The mod uses an
   `earful` on PATH when its protocol is compatible (protocol 1), else one in `~/.local/share/earful/bin/current/`.
@@ -101,7 +107,8 @@ and dark.
 - Never submit the text; never type into a terminal other than the one the dictation started in.
 - The recording limit is 300 s by default (Earful's `limit_s`). If Earful stops during a recording the mic says
   "Dictation lost · Earful stopped".
-- No recording is stored; do not add audio storage or any remote call.
+- No recording is stored; do not add audio storage. The only network access is setup's download of the pinned
+  Earful release from GitHub, checked against the SHA-256 in `earful.lock.json`; add no other remote call.
 
 ## Done when
 

@@ -13,8 +13,11 @@ the one-click Earful install: the mod has no `earful.lock.json` to install from 
 ## Install
 
 After the first release, the mod will be listed at herdr.dev/mods. To add it, ask the agent in Herdr: "add the mod at
-herdr.dev/mods/dafrick/herdr-voice". It reads `RECIPE.md`, copies the `herdr-voice/` folder into your `mods/`
-folder and runs `herdr-app check` on it. Setup then binds the key for you.
+herdr.dev/mods/dafrick/herdr-voice". It reads `RECIPE.md`, copies the mod's files into `mods/herdr-voice/` in your
+Herdr home (the name matters: the mod loads its icons from that path) and runs `herdr-app check` on it. Setup then
+binds the key for you; the `keys.json` in the folder is only a suggestion and is not copied. The release zip holds
+the mod's files at its top, next to `RECIPE.md` and `preview.png`. Whether herdr.dev/mods lists a mod that sits in
+`modules/herdr-voice/` of a larger repo is not confirmed yet; that is checked at the first release.
 
 Without a release, copy `modules/herdr-voice/mod/` from this repo to `mods/herdr-voice/` in your Herdr home and run
 `herdr-app check` on it.
@@ -40,9 +43,10 @@ the active step's main button.
 4. **The mic.** "Add the mic" puts it at the bottom right of your layout. On Herdr's own layout it makes your copy,
    "Herdr + mic", and leaves the original alone. "Skip, use the key" adds no mic; the key still works
    (on Herdr's own layout that makes "Herdr + key").
-5. **Try it.** Press the key and read the sentence aloud. Setup shows what it heard ("That's it") and types
-   nothing. After 4 seconds of silence it says it can't hear you and lists the microphones to pick from. Done
-   or Skip ends setup.
+5. **Try it.** Setup shows a sentence to read aloud and coaches you as it goes. Click Start (or press the key), read
+   the sentence, then click Finish (or press the key again). It shows what it heard ("You said: ...", "That's it")
+   and types nothing. After 4 seconds of silence it says it can't hear you and lists the microphones to pick
+   from. Done ends setup; Skip ends it without a practice.
 
 Earful records from the system's default microphone; pick another in the setup's practice step or later in the
 popup. Run setup again any time from the palette.
@@ -62,7 +66,7 @@ focused.
 |---|---|
 | Mic icon | Ready. Click it, or press the key. |
 | × · bars · ■ | Recording. The bars follow your voice. ■ or the key finishes; × discards. |
-| Seconds in orange before ■ | The last 30 seconds before the recording limit (300 s by default). |
+| Seconds in the warning color before ■ | The last 30 seconds before the recording limit (300 s by default). |
 | Spinning ring, "Transcribing" | Turning your speech into text. × is shown when you hover. |
 | Check mark | The text is in the terminal. Nothing is sent. |
 | "Discarded" | You cancelled. Nothing was typed. |
@@ -83,12 +87,16 @@ the mic is off screen. Success and cancel never notify.
 | No microphone found / Couldn't use ... (Choose microphone) | Earful could not open the microphone. | Pick one, or check the system's sound settings. |
 | No speech model installed (Set up) | The chosen model is not downloaded. | Click Set up, or `earful models install base --wait`. |
 | Couldn't transcribe / Dictation failed (Show) | The engine failed. | Click Show; try again. |
+| Couldn't start dictation (Show) | Earful refused to start for a reason the mod has no words for. | Click Show; `earful status` in a terminal. |
+| This Earful can't type into herdr | The Earful in use is too old or built without the herdr terminal sink. | Update Earful (run setup again; it offers "Update Earful" when the one in use is too old). |
+| Nothing to insert / Couldn't insert | In the popup, Insert again found no kept result, or the paste failed. | Dictate again, or copy the text from the popup. |
 | Couldn't start Earful | The service did not start in 10 seconds. | `earful status` in a terminal shows why. |
 | Dictation lost · Earful stopped | The service exited during a recording. | Dictate again. |
 | Busy · in <pane> / Busy · <app> | A dictation is already running, in that pane or for that app. | Finish it there (or press the key in that pane), then start yours. |
 
-A small dot on the mic: blue means setup is not finished (no Earful or no model), orange means a result was kept (open the popup), red means
-the last attempt failed (it clears on the next one).
+A small dot on the mic: the accent dot means setup is not finished (no Earful or no model), the warning dot means a
+result was kept (open the popup), the error dot means the last attempt failed (it clears on the next one). Notes
+carry the same three levels as a dot or, for warnings, a warning icon.
 
 ## The popup
 
