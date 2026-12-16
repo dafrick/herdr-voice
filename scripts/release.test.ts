@@ -7,7 +7,7 @@ import {
   archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
-import { earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
+import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
 
 const script = new URL("./release.ts", import.meta.url).pathname;
 
@@ -146,10 +146,13 @@ test("reads the versions from Cargo.toml and mod.json", () => {
 });
 
 // A copy of the repo's release inputs in a git repo, with fake tarballs in dist/earful/.
-function releaseTree(tag?: string): string {
+const changelog = "# Change log\n\n## 0.1.0\n\nFirst release.\n\n### Platforms\n\nLinux.\n\n## 0.0.9\n\nOlder.\n";
+
+function releaseTree(tag?: string, log: string | null = changelog): string {
   const root = makeTree({
     "modules/earful/Cargo.toml": `[workspace.package]\nversion = "0.1.0"\n`,
     "modules/earful/schema/earful.openrpc.json": `{"info":{"version":"1.0.0"}}`,
+    ...(log === null ? {} : { "modules/earful/CHANGELOG.md": log }),
     "dist/earful/earful-0.1.0-linux-x86_64.tar.gz": "x86",
     "dist/earful/earful-0.1.0-linux-aarch64.tar.gz": "arm",
   });
@@ -212,4 +215,30 @@ test("a real release must be on origin/main", () => {
   const r = publish(root, "--publish");
   assert.equal(r.status, 1);
   assert.match(r.stderr, /origin\/main/);
+});
+
+test("takes a release's notes from the ## <version> section of the change log, up to the next ## heading", () => {
+  assert.equal(changelogSection(changelog, "0.1.0"), "First release.\n\n### Platforms\n\nLinux.");
+  assert.equal(changelogSection(changelog, "0.0.9"), "Older.");
+  assert.equal(changelogSection(changelog, "0.1.0-rc.1"), null);
+  assert.equal(changelogSection("## 0.1.0\n\n\n", "0.1.0"), null, "an empty section is no notes");
+  assert.equal(changelogSection("## 0.1.0-rc.1\n\nrc.\n", "0.1.0"), null, "a version is not a prefix match");
+  assert.equal(changelogSection("## 0.1.0 (2026-12-16)\n\nx\n", "0.1.0"), null);
+});
+
+test("a dry run uses the change log section as the release notes", () => {
+  const r = publish(releaseTree());
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /--notes "First release\.\\n\\n### Platforms\\n\\nLinux\."/);
+});
+
+test("a real release is refused without a change log section for its version; a dry run only says so", () => {
+  for (const log of [null, "# Change log\n\n## 0.0.9\n\nOlder.\n"]) {
+    const refused = publish(releaseTree("earful-v0.1.0", log), "--publish");
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /modules\/earful\/CHANGELOG.md has no "## 0.1.0" section/);
+    const dry = publish(releaseTree("earful-v0.1.0", log));
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /dry run: modules\/earful\/CHANGELOG.md has no "## 0.1.0" section/);
+  }
 });

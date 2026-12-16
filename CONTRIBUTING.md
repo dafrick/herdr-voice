@@ -365,9 +365,12 @@ the release files, and by hand (`gh workflow run earful-release.yml --ref <branc
 **Earful.**
 
 1. Set the version in `modules/earful/Cargo.toml` (`[workspace.package] version`), in a pull request with the
-   change log, and merge it. The change log is [`modules/earful/CHANGELOG.md`](modules/earful/CHANGELOG.md): one
-   `## <version>` section per release (what it is, what it contains, platforms, supply-chain audits and any cargo-vet
-   exemptions the release ships with); the release notes are that section. `compat-check` makes sure the protocol version fits the schema changes.
+   change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes. The change log
+   is [`modules/earful/CHANGELOG.md`](modules/earful/CHANGELOG.md): one `## <version>` section per release (what it
+   is, what it contains, platforms, supply-chain audits and any cargo-vet exemptions the release ships with). That
+   section is the release's notes: `release-publish` uses it as the text of the GitHub release (the heading must be
+   exactly `## <version>`, the text runs to the next `## `), and refuses a real release when the section is
+   missing or empty. A dry run only says so.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64
@@ -386,7 +389,9 @@ are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
 1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for
    `linux-x86_64` and `linux-aarch64`, the tarball's release URL and its SHA-256 from `SHA256SUMS`. `lock-check`
    fails until all of it matches the published release. Set `version` in `mod/mod.json`; `RECIPE.md` and
-   `preview.png` sit in `modules/herdr-voice/`.
+   `preview.png` sit in `modules/herdr-voice/`. Write the release's `## <version>` section in
+   [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful: the same rule applies, and the
+   file starts with no section, so a mod release is refused until it has one.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`.
 3. `herdr-voice-release.yml` runs `just earful-lock-verify` and `just herdr-voice-release-pack` (`mod-check`, then the
    zip), and `just release-publish herdr-voice --publish`, which refuses a mod without `earful.lock.json`,
