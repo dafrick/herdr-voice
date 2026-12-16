@@ -1,0 +1,71 @@
+// Shared setup of the herdr-voice journeys: the mic floating where design 11 puts it (bottom right of the terminal
+// area; placing it is task 7.7's "Add the mic", so the journeys put it there themselves), Earful's test mode on
+// PATH, and a space with the fake agent.
+import { join } from "node:path";
+import { expect } from "../../../../scripts/journeys/journey.ts";
+import type { Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
+
+export const mod = "herdr-voice";
+
+/** The journey options of every herdr-voice journey. */
+export const options: JourneyOptions = {
+  earful: true,
+  floating: { main: [{ id: "herdr-voice-mic", content: { mod, props: { journey: true } }, edge: "bottom", align: "end" }] },
+};
+
+const agent = join(import.meta.dirname, "fake-agent.mjs");
+
+/** Where a floating block is, in window pixels: `[x, y, width, height]` from `herdr-app status`. */
+export async function floatBounds(herdr: Herdr, id = "herdr-voice-mic"): Promise<[number, number, number, number]> {
+  const floats = (await herdr.status()).floats as Record<string, { bounds: [number, number, number, number] }> | undefined;
+  const b = floats?.[id]?.bounds;
+  if (!b) throw new Error(`no floating block ${id}; floats: ${JSON.stringify(floats)}`);
+  return b;
+}
+
+/**
+ * Clicks a part of the mic: its middle (the minimal mic), its left end (× while recording), its right end (■ while
+ * recording, or a note's action). Waits until the control has its new width, since it animates, and moves the
+ * pointer away afterwards.
+ */
+export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" = "middle"): Promise<void> {
+  let bounds = await floatBounds(herdr);
+  await herdr.waitFor(async () => {
+    const next = await floatBounds(herdr);
+    const same = next.every((v, i) => v === bounds[i]);
+    bounds = next;
+    return same;
+  }, 5_000, "the mic to stop resizing");
+  const [x, y, w, h] = bounds;
+  const at = { middle: x + w / 2, left: x + 18, right: x + w - 24 }[part];
+  await herdr.click(Math.round(at), Math.round(y + h / 2));
+  // Move the pointer off the mic, so the control as it grows is not drawn hovered (screenshots of shared steps
+  // must match the key's path).
+  await herdr.sandbox(["move", String(Math.round(at)), String(Math.round(y + h / 2)), "700", "450"]);
+}
+
+/**
+ * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
+ * without bracketed paste. Returns the terminal's address.
+ */
+export async function openAgent(herdr: Herdr, { paste = true } = {}): Promise<string> {
+  const opened = (await herdr.do("space.new", { name: "demo", argv: ["node", agent, ...(paste ? [] : ["--no-paste"])] })) as { terminal: string };
+  const terminal = opened.terminal;
+  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), 10_000, "the agent's input line");
+  return terminal;
+}
+
+/** The first steps of every path that dictates into the agent: herdr with the mic, the agent focused. */
+export async function agentReady(herdr: Herdr, journey: Journey, { paste = true } = {}): Promise<string> {
+  let terminal = "";
+  const suffix = paste ? "" : "-no-paste";
+  await journey.note(`start${suffix}`, `An agent${paste ? "" : " without bracketed paste"} runs; the mic sits at the bottom right`, async () => {
+    terminal = await openAgent(herdr, { paste });
+  });
+  await journey.check(`idle${suffix}`, "The mic is idle and the agent's input is empty", async () => {
+    await expect(herdr).toShowInMod(mod, "mic");
+    await expect(herdr).toShowInTerminal(terminal, "bracketed paste");
+    await expect(herdr).toReportNoErrors();
+  });
+  return terminal;
+}

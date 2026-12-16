@@ -57,3 +57,10 @@ compat-check:
     fi
     echo "compat-check: comparing with $tag"
     cargo run --locked --quiet --manifest-path {{quote(source_directory() / "Cargo.toml")}} -p earful-proto --bin earful-schema -- compat "$released" {{quote(source_directory() / "schema/earful.openrpc.json")}}
+
+# Build Earful with test mode for the user journeys (ADR 0018) into target/journey/; never a release build
+[group('dev')]
+earful-test-mode-build:
+    cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode
+    mkdir -p {{source_directory()}}/target/journey
+    cp {{source_directory()}}/target/debug/earful {{source_directory()}}/target/journey/earful

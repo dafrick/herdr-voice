@@ -1,0 +1,263 @@
+// What the inline mic shows (herdr-app-ui spec, design 11 and 12), as plain data: the state the mod keeps, how
+// Earful's state and outcomes change it, and the view model `view()` derives for the control to draw. No herdr
+// or gpui calls here, so its tests run in Node (tests/unit/control.test.ts).
+//
+// Sizes: minimal (an icon), small (an icon and a word or two), expanded (× meter ■) and note (one line of text and
+// at most one action). Timed forms (the check mark, "Discarded", notes, busy) carry `ms`; the mod schedules their
+// end with a timer, or, in journeys, holds them until the journey releases them.
+
+import { NOTE, OUTCOME, STATE } from "./known.js";
+
+/** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
+export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, hoverGrace: 2000 };
+
+/** The last seconds of a recording that show a countdown. */
+export const COUNTDOWN_MS = 30_000;
+
+/** Bars in the level meter: Earful sends 8 levels per `event.level`. */
+export const BARS = 8;
+
+/**
+ * Sizes in px (the canvas): minimal 40 (an icon), small 110–170 (an icon and a word or two, growing with the
+ * text), expanded 200 (× meter ■; the countdown adds to it), notes as wide as their one line and action.
+ */
+export const SIZE = { minimal: 40, height: 32, smallMin: 110, smallMax: 170, expanded: 200, countdown: 32 };
+
+/** A rough width of `text` at 12 px in the UI font, for animating the control's width to fit its words. */
+export function textWidth(text, px = 12) {
+  return Math.ceil(String(text).length * px * 0.53);
+}
+
+/** Splits a herdr terminal address (`t3`, or `vps/t7` on a joined machine) into an Earful target. */
+export function targetOf(terminal) {
+  const i = terminal.lastIndexOf("/");
+  return i < 0 ? { terminal } : { machine: terminal.slice(0, i), terminal: terminal.slice(i + 1) };
+}
+
+/**
+ * The timed form for an outcome of our own dictation, or null when the control simply returns to the mic.
+ * `{kind, text?, level?, action?, badge?, delivered?}`; `action` is `{label, command}` with command `insert`
+ * (deliver the kept result to the focused terminal), `show` (open the popup) or `microphone` (open the popup at
+ * the microphone). `delivered` marks a successful insert: the control may note it, herdr's notifications never do
+ * (spec "Notifications in the control"). `device` is the microphone the session used, for `device_fallback`.
+ * Unknown codes and reasons from later protocol versions get a plain message (ADR 0010).
+ */
+export function outcomeForm(outcome, device) {
+  const code = outcome?.code;
+  const notes = (outcome?.notes ?? []).map((n) => n.code);
+  switch (code) {
+    case OUTCOME.inserted:
+    case OUTCOME.returned:
+    case OUTCOME.copied:
+      // Spec "Picked device missing": the control notes the default it used.
+      if (notes.includes(NOTE.device_fallback)) {
+        return { kind: "note", level: "info", text: `Using ${device || "the default microphone"}`, action: { label: "Change", command: "microphone" }, delivered: true };
+      }
+      // Spec "Lines joined": the one successful insert the control notes.
+      if (notes.includes(NOTE.joined_lines)) return { kind: "note", level: "info", text: "Joined into one line", delivered: true };
+      return { kind: "inserted", delivered: true };
+    case OUTCOME.cancelled:
+      return { kind: "discarded" };
+    case OUTCOME.no_speech:
+      return { kind: "note", level: "info", text: "Didn't hear anything" };
+    case OUTCOME.fallback_copied:
+      // The same words for every reason (ADR 0012: the reason is shown on request, in the popup).
+      return { kind: "note", level: "warning", text: "Copied to clipboard", action: { label: "Insert", command: "insert" } };
+    case OUTCOME.kept:
+      return { kind: "note", level: "warning", text: "Couldn't copy · text kept", action: { label: "Show", command: "show" }, badge: "kept" };
+    case OUTCOME.error_no_mic:
+      return { kind: "nomic", level: "warning", text: "No microphone found", action: { label: "Choose microphone", command: "microphone" } };
+    case OUTCOME.error_mic:
+      return {
+        kind: "note",
+        level: "error",
+        text: outcome.detail ? `Couldn't use ${outcome.detail}` : "Couldn't use the microphone",
+        action: { label: "Choose microphone", command: "microphone" },
+        badge: "error",
+      };
+    case OUTCOME.error_model:
+      return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error" };
+    default:
+      return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error" };
+  }
+}
+
+/** The mod's state of the control. Mutated by the methods below; `view()` reads it. */
+export class Control {
+  constructor() {
+    /** Earful cannot be used yet: `{need: "install" | "update", message}`, or null. */
+    this.setup = null;
+    /** Sessions from the last `event.state`. */
+    this.sessions = [];
+    /** The dictation this copy started: `{id, terminal}`. */
+    this.mine = null;
+    /** A start that has not been answered yet: `{terminal}`. */
+    this.starting = null;
+    /** The latest levels of our recording. */
+    this.levels = new Array(BARS).fill(0);
+    /** The timed form shown now, `{id, kind, ms, text?, level?, action?}`, or null. */
+    this.form = null;
+    /** A dot on the minimal mic: `setup`, `kept` or `error`. */
+    this.badge = null;
+    /** The last start found no input device: show the crossed-out mic until the next attempt. */
+    this.noMic = false;
+    this.nextForm = 1;
+    /** Outcome ids already shown, so a repeated `event.state` does not show one twice. */
+    this.shownOutcome = null;
+    /** The last outcome Earful reported, so a start answered after its session ended still shows it. */
+    this.last = null;
+  }
+
+  /** Shows a timed form; returns it, so the caller can schedule its end. */
+  show(form) {
+    const ms = form.ms ?? DURATION[form.kind] ?? DURATION.note;
+    this.form = { ...form, id: this.nextForm++, ms };
+    if (form.badge) this.badge = form.badge;
+    return this.form;
+  }
+
+  /** Ends the timed form `id` (its timer ran out, or a journey released it). */
+  expire(id) {
+    if (this.form && (id === undefined || this.form.id === id)) this.form = null;
+  }
+
+  note(text, level = "info", action) {
+    return this.show({ kind: "note", text, level, action });
+  }
+
+  /** Our session as Earful last reported it, or null. */
+  session() {
+    return this.mine ? (this.sessions.find((s) => s.id === this.mine.id) ?? null) : null;
+  }
+
+  /** A session someone else started (another app, or another copy of the mod). */
+  other() {
+    return this.sessions.find((s) => s.id !== this.mine?.id) ?? null;
+  }
+
+  /** Whether a dictation of ours is under way (asked to start, or listed by Earful). */
+  active() {
+    return Boolean(this.starting || this.mine);
+  }
+
+  /** A new attempt starts: forget the last no-microphone result and error badge. */
+  attempt(terminal) {
+    this.noMic = false;
+    if (this.badge === "error") this.badge = null;
+    this.form = null;
+    this.starting = { terminal };
+    this.levels.fill(0);
+  }
+
+  /** `dictation.start` answered with `id`. */
+  started(id, terminal) {
+    this.starting = null;
+    this.mine = { id, terminal };
+  }
+
+  /** `dictation.start` failed; `form` says why (or null to return to the mic). */
+  startFailed(form) {
+    this.starting = null;
+    return form ? this.show(form) : null;
+  }
+
+  /**
+   * Applies an `event.state` (or `dictation.status`). Returns the timed form to schedule when our dictation ended
+   * with it, else null.
+   */
+  applyState(state) {
+    this.sessions = Array.isArray(state?.sessions) ? state.sessions : [];
+    const last = state?.last_outcome ?? null;
+    this.last = last;
+    if (!this.mine) return null;
+    const mine = this.sessions.find((s) => s.id === this.mine.id);
+    if (mine) {
+      if (mine.device) this.mine.device = mine.device;
+      return null;
+    }
+    if (!last || last.id !== this.mine.id) return null;
+    const device = this.mine.device;
+    this.mine = null;
+    if (this.shownOutcome === last.id) return null;
+    this.shownOutcome = last.id;
+    const form = outcomeForm(last, device);
+    if (form.kind === "nomic") {
+      // Not a timed form: the crossed-out mic stays until the next attempt. Returned so a copy that is not
+      // drawn can notify instead.
+      this.noMic = true;
+      return form;
+    }
+    return this.show(form);
+  }
+
+  /** An `event.level` arrived; returns true when it is for our recording. */
+  applyLevel(level) {
+    if (!this.mine || level?.id !== this.mine.id || !Array.isArray(level.levels)) return false;
+    for (let i = 0; i < BARS; i++) this.levels[i] = Math.max(0, Math.min(1, Number(level.levels[i]) || 0));
+    return true;
+  }
+
+  /** The connection closed. A dictation of ours was lost with it (ADR 0007): returns the form saying so. */
+  disconnected() {
+    this.sessions = [];
+    const lost = this.mine || this.starting;
+    this.mine = null;
+    this.starting = null;
+    return lost ? this.show({ kind: "note", level: "error", text: "Dictation lost · Earful stopped", badge: "error" }) : null;
+  }
+
+  /**
+   * What the control shows. `ctx`: `{terminal: boolean}` (a terminal has focus), `hovered`, `label(terminal)`
+   * (a short name for a terminal), `visible` (the control is on screen).
+   * Returns `{size, kind, width, text?, level?, action?, cancel?, finish?, countdown?, badge?, dim?}`.
+   */
+  view(ctx = {}) {
+    const session = this.session();
+    const form = this.form;
+    if (form?.kind === "busy") return this.formView(form);
+    if (session || this.starting || this.mine) {
+      const state = session?.state ?? STATE.starting;
+      if (state === STATE.starting) return { size: "small", kind: "starting", text: "Starting", cancel: Boolean(ctx.hovered && session), width: this.smallWidth("Starting", Boolean(ctx.hovered && session)) };
+      if (state === STATE.recording) {
+        const remaining = session.limit_ms - session.recorded_ms;
+        const countdown = remaining <= COUNTDOWN_MS ? Math.max(0, Math.ceil(remaining / 1000)) : null;
+        return {
+          size: "expanded",
+          kind: "recording",
+          cancel: true,
+          finish: true,
+          countdown,
+          levels: this.levels.slice(),
+          width: SIZE.expanded + (countdown === null ? 0 : SIZE.countdown),
+        };
+      }
+      // transcribing, delivering, and states of later protocol versions (paused, cleaning).
+      return { size: "small", kind: "transcribing", text: "Transcribing", cancel: Boolean(ctx.hovered), width: this.smallWidth("Transcribing", Boolean(ctx.hovered)) };
+    }
+    if (form) return this.formView(form);
+    if (this.setup) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
+    if (this.noMic) return { size: "minimal", kind: "nomic", width: SIZE.minimal };
+    return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false, width: SIZE.minimal };
+  }
+
+  smallWidth(text, cancel) {
+    const fit = 12 + 18 + 6 + textWidth(text) + (cancel ? 28 : 0) + 12;
+    return Math.max(SIZE.smallMin, Math.min(SIZE.smallMax, fit));
+  }
+
+  formView(form) {
+    switch (form.kind) {
+      case "inserted":
+        return { size: "minimal", kind: "inserted", width: SIZE.minimal };
+      case "discarded":
+        return { size: "small", kind: "discarded", text: "Discarded", width: this.smallWidth("Discarded", false) };
+      case "busy":
+        return { size: "small", kind: "busy", text: form.text, cancel: true, width: this.smallWidth(form.text, true) };
+      default: {
+        const action = form.action ?? null;
+        const width = Math.max(SIZE.smallMin, 12 + 8 + 8 + textWidth(form.text) + (action ? 12 + textWidth(action.label) + 16 : 0) + 12);
+        return { size: "note", kind: "note", text: form.text, level: form.level ?? "info", action, width };
+      }
+    }
+  }
+}

@@ -41,6 +41,8 @@ write such files. A change to it that old scripts cannot follow needs a new `ver
 Earful's recipes live in `justfile` here and are imported by the root `justfile`. Run `just` from the repo
 root: in this folder `just` finds only this file. `just earful-build` builds the workspace and `just earful-test`
 runs its tests; both also work from this folder, as every module must build and test on its own (ADR 0003).
+`just earful-test-mode-build` builds `earful` with the `test-mode` feature and copies it to `target/journey/`,
+where the user journeys' fixture finds it (`scripts/journeys/lib/earful.ts`).
 `just cli-check` (root) runs clerical against the `earful` binary with [`clerical.toml`](clerical.toml); a new
 subcommand that only reads, or has `--dry-run`, goes in that file.
 

@@ -42,11 +42,18 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 7. herdr-voice mod
 
-- [ ] 7.1 Mod skeleton (`place: none`, palette entries, keys.json suggestion); binary resolution (PATH ≥ protocol, else data folder, else setup); connection through `earful service connect --json` and `WebSocket.connect`, reconnecting on the next press after the service exits; `herdr-app check` passes
-- [ ] 7.2 Inline mic: idle, recording (× meter ■), last-30-seconds countdown, transcribing spinner, check mark, badges (setup, kept, error), dimmed when no terminal; transitions; screenshots of each state
-- [ ] 7.3 Level meter from `event.level`, paused while the window is hidden; verify rate and idle silence
-- [ ] 7.4 Toggle via key, click and palette; start with sink `herdr-terminal` and `focused().terminal`; "Focus a terminal to dictate"; `busy` notification naming the other app
-- [ ] 7.5 Outcome notifications (none on success or cancel); popup with last result actions and settings (save disabled while active)
+- [x] 7.1 Mod skeleton (`place: none`, palette entries, keys.json suggestion); binary resolution (PATH ≥ protocol, else data folder, else setup); connection through `earful service connect --json` and `WebSocket.connect`, reconnecting on the next press after the service exits; `herdr-app check` passes
+- [x] 7.2 Inline mic: idle, recording (× meter ■), last-30-seconds countdown, transcribing spinner, check mark, badges (setup, kept, error), dimmed when no terminal; transitions; screenshots of each state
+- [x] 7.3 Level meter from `event.level`, paused while the window is hidden; verify rate and idle silence
+- [x] 7.4 Toggle via key, click and palette; start with sink `herdr-terminal` and `focused().terminal`; "Focus a terminal to dictate"; `busy` notification naming the other app
+- [x] 7.5 Outcome notifications (none on success or cancel); popup with last result actions and settings (save disabled while active)
+  - Readings in design 20. The protocol table the mod's own JSON-RPC client checks against is generated from the
+    schema (`just mod-protocol-gen`, `mod-protocol-check`); `just mod-check` runs `herdr-app check`. The journeys
+    show idle, dimmed, recording with the meter, the check mark, Discarded and the notes; Starting, Transcribing,
+    the countdown, the badges and busy are covered by `tests/unit/control.test.ts` and shown in journeys J1.2,
+    J1.4 and J1.5. Left for setup (7.6): the setup section of the popup, the `needs: model` badge (test mode
+    reports `needs` from the models folder, so journeys would need a way to say a model is installed) and
+    changing the toggle key in the popup.
 - [ ] 7.6 Setup: one-click Earful install from `earful.lock.json` (curl, sha256sum, unpack, version check), update when too old, model pick and download progress
 - [ ] 7.7 Mic placement: "Add the mic" via `layout.set`; built-in layouts via `layout.clone` then `layout.set`; "Remove the mic"; verify on main and on a personal layout
 
@@ -67,9 +74,14 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 
 ## 10. Journeys (ADR 0018)
 
-- [ ] 10.1 Journey J1.1 "Dictate into an agent" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
+- [x] 10.1 Journey J1.1 "Dictate into an agent" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
 - [ ] 10.2 Journey J1.2 "Install, first run and practice"; paths: PATH Earful reused, download and checksum failure, model pick, practice heard and not heard
-- [ ] 10.3 Journey J1.3 "When it can't paste as is"; paths: pasted, no speech, pane closed with "Copied to clipboard", no clipboard with "Couldn't copy · text kept", line breaks joined
+- [x] 10.3 Journey J1.3 "When it can't paste as is"; paths: pasted, no speech, pane closed with "Copied to clipboard", no clipboard with "Couldn't copy · text kept", line breaks joined
+  - 10.1 and 10.3: `modules/herdr-voice/tests/journeys/` (`dictate.journey.ts`: by key, by click, from the
+    palette, cancel, no terminal focused; `paste.journey.ts`), storyboards in `modules/herdr-voice/docs/journeys/`.
+    The `herdr` fixture now takes `journeyOptions` (floating blocks, Earful's test-mode build on PATH with the
+    sandbox's own XDG folders), merges a mod's `keys.json`, and the `earful` fixture starts `earful serve
+    --test-script` per path (`just earful-test-mode-build`).
 - [ ] 10.4 Journey J1.4 "Microphone, model and service problems"
 - [ ] 10.5 Journey J1.5 "Time limit, key in another pane, settings"
 
