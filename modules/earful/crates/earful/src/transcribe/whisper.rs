@@ -13,6 +13,7 @@ use whisper_rs::{
 };
 
 use super::silence::{self, Segment};
+use super::vad;
 use super::{Language, Request, TranscribeError, Transcriber, Transcript, prompt};
 
 /// The compute backend this build uses, as `hello` reports it: `vulkan` or `cpu`.
@@ -44,6 +45,16 @@ struct Shared {
     shutdown: AtomicBool,
     /// Models loaded successfully so far.
     loads: AtomicU64,
+    /// VAD models loaded successfully so far.
+    vad_loads: AtomicU64,
+    /// Whisper inferences started so far.
+    inferences: AtomicU64,
+    /// Whisper inferences stopped by the abort callback.
+    aborts: AtomicU64,
+    /// The VAD model, when not the one next to each request's Whisper model.
+    vad_model: Option<PathBuf>,
+    /// Tests only: no VAD model; the energy gate alone decides.
+    gate_only: bool,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -57,17 +68,75 @@ pub struct WhisperTranscriber {
 
 impl WhisperTranscriber {
     /// Starts the worker thread. Loads nothing yet.
+    ///
+    /// Each request first runs the energy gate, then Silero VAD (design 18): no speech ends there, without
+    /// Whisper, and Whisper hears only the span the VAD found. The VAD model is the catalogue's
+    /// [`VAD_FILE`](crate::models::catalogue::VAD_FILE) in the folder of the request's Whisper model, the models
+    /// folder, where `Models` installs it with every Whisper model (`Models::vad_path`). A request whose VAD
+    /// model is missing or damaged fails with [`TranscribeError::Load`] naming it, since a usable model is Whisper
+    /// and VAD (design 6).
     pub fn new() -> Result<Self, TranscribeError> {
+        Self::start(None, false)
+    }
+
+    /// Like [`new`](Self::new), but with the VAD model at `vad_model` (such as `Models::vad_path()`) instead of the
+    /// one next to each request's Whisper model.
+    pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
+        Self::start(Some(vad_model), false)
+    }
+
+    /// Tests only: without a VAD model, the energy gate alone decides before Whisper.
+    #[cfg(test)]
+    pub(crate) fn gate_only() -> Result<Self, TranscribeError> {
+        Self::start(None, true)
+    }
+
+    fn start(vad_model: Option<PathBuf>, gate_only: bool) -> Result<Self, TranscribeError> {
         // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
         // transcript, and nothing may log transcript text (speech-transcription spec).
         whisper_rs::install_logging_hooks();
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            vad_model,
+            gate_only,
+            ..Shared::default()
+        });
         let (tx, worker) = spawn(&shared)?;
         Ok(Self {
             jobs: Mutex::new(Some(tx)),
             workers: Mutex::new(vec![worker]),
             shared,
         })
+    }
+
+    /// Where requests with Whisper model `model` look for the VAD model.
+    pub fn vad_model_path(&self, model: &Path) -> PathBuf {
+        self.shared
+            .vad_model
+            .clone()
+            .unwrap_or_else(|| vad::model_path(model))
+    }
+
+    /// The state of the VAD model for Whisper model `model`: unless it is [`vad::VadFile::Ready`], requests fail
+    /// until a model install puts it back. (The service reports the installed state through `Models`, which also
+    /// checks its SHA-256: `models.list` and `State.needs`.)
+    pub fn vad_status(&self, model: &Path) -> vad::VadFile {
+        vad::check_file(&self.vad_model_path(model))
+    }
+
+    /// How many Whisper inferences have started (requests that got past the gate and the VAD).
+    pub fn inferences(&self) -> u64 {
+        self.shared.inferences.load(Ordering::Relaxed)
+    }
+
+    /// How many Whisper inferences a cancel stopped through whisper's abort callback (rather than letting them run
+    /// to the end).
+    pub fn aborts(&self) -> u64 {
+        self.shared.aborts.load(Ordering::Relaxed)
+    }
+
+    /// How many times a VAD model was loaded: stays the same while it is warm.
+    pub fn vad_loads(&self) -> u64 {
+        self.shared.vad_loads.load(Ordering::Relaxed)
     }
 
     /// How many times a model was loaded: stays the same while the model is warm.
@@ -101,6 +170,7 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
     let (tx, rx) = mpsc::channel();
     let worker = Worker {
         loaded: None,
+        vad: None,
         failed: None,
         shared: Arc::clone(shared),
     };
@@ -158,6 +228,7 @@ struct Loaded {
 
 struct Worker {
     loaded: Option<Loaded>,
+    vad: Option<vad::Detector>,
     /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
     failed: Option<(PathBuf, String)>,
     shared: Arc<Shared>,
@@ -175,6 +246,7 @@ impl Worker {
                         .unwrap_or_else(|_| {
                             // The model's state may be half-written: drop it, so the next request loads afresh.
                             self.loaded = None;
+                            self.vad = None;
                             Err(TranscribeError::Inference(
                                 "the Whisper worker failed".into(),
                             ))
@@ -222,16 +294,65 @@ impl Worker {
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))
     }
 
+    /// The VAD model for `request`, loaded if needed: the request's, else the transcriber's, else the one next to
+    /// its Whisper model. `None` only in tests without one.
+    fn ensure_vad(
+        &mut self,
+        request: &Request,
+    ) -> Result<Option<&mut vad::Detector>, TranscribeError> {
+        if self.shared.gate_only {
+            return Ok(None);
+        }
+        let path = request
+            .vad_model
+            .clone()
+            .or_else(|| self.shared.vad_model.clone())
+            .unwrap_or_else(|| vad::model_path(&request.model));
+        if self.vad.as_ref().is_none_or(|d| d.path() != path) {
+            self.vad = None;
+            if vad::check_file(&path) == vad::VadFile::Missing {
+                return Err(TranscribeError::Load {
+                    model: path,
+                    message: "the voice activity model is not installed; install a model to add it"
+                        .into(),
+                });
+            }
+            let detector = vad::Detector::load(&path).map_err(|message| TranscribeError::Load {
+                model: path.clone(),
+                message,
+            })?;
+            self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
+            self.vad = Some(detector);
+        }
+        Ok(self.vad.as_mut())
+    }
+
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
         let shared = Arc::clone(&self.shared);
-        let token = request.cancel.clone();
-        let cancelled = move || request_cancelled(&shared, &token);
+        let cancelled = {
+            let shared = Arc::clone(&shared);
+            let token = request.cancel.clone();
+            move || request_cancelled(&shared, &token)
+        };
         if cancelled() {
             return Err(TranscribeError::Cancelled);
         }
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
+        let audio: &[f32] = match self.ensure_vad(request)? {
+            Some(detector) => match detector.speech_span(&request.audio, &cancelled) {
+                Ok(None) => return Ok(Transcript::NoSpeech),
+                Ok(Some(span)) => &request.audio[span],
+                Err(vad::VadError::Cancelled) => return Err(TranscribeError::Cancelled),
+                Err(vad::VadError::Failed(message)) => {
+                    return Err(TranscribeError::Inference(format!(
+                        "voice detection failed: {message}"
+                    )));
+                }
+            },
+            None => &request.audio,
+        };
         let loaded = self.ensure(&request.model)?;
         // An English-only model always transcribes English (speech-transcription spec, "Language").
         let language = match (&request.language, loaded.multilingual) {
@@ -264,10 +385,32 @@ impl Worker {
         if let Some(p) = &prompt {
             params.set_initial_prompt(p);
         }
-        loaded
-            .state
-            .full(params, &request.audio)
-            .map_err(|e| TranscribeError::Inference(e.to_string()))?;
+        // Cancel through whisper's abort callback, which whisper.cpp polls after each encoder and decoder step
+        // (from one thread at a time). whisper-rs 0.16's `set_abort_callback_safe` is sound only for one closure
+        // type: it stores a `Box<Box<dyn FnMut() -> bool>>` as the user data and its trampoline reads it back as
+        // the closure type `F`, so `F` must itself be `Box<dyn FnMut() -> bool>` (any other `F` would be read as
+        // the wrong type). It also never frees that box: each request leaks the two small boxes and one count of
+        // `Arc<Shared>`, a few dozen bytes per dictation, accepted until whisper-rs fixes it.
+        let abort: Box<dyn FnMut() -> bool> = {
+            let shared = Arc::clone(&shared);
+            let token = request.cancel.clone();
+            let mut counted = false;
+            Box::new(move || {
+                let stop = request_cancelled(&shared, &token);
+                if stop && !counted {
+                    counted = true;
+                    shared.aborts.fetch_add(1, Ordering::Relaxed);
+                }
+                stop
+            })
+        };
+        params.set_abort_callback_safe::<_, Box<dyn FnMut() -> bool>>(Some(abort));
+        shared.inferences.fetch_add(1, Ordering::Relaxed);
+        let result = loaded.state.full(params, audio);
+        if cancelled() {
+            return Err(TranscribeError::Cancelled);
+        }
+        result.map_err(|e| TranscribeError::Inference(e.to_string()))?;
         let eot = loaded.state_eot();
         let segments: Vec<Segment> = loaded
             .state
@@ -352,6 +495,7 @@ mod tests {
             audio,
             language: Language::Auto,
             vocabulary: vec![],
+            vad_model: None,
             cancel: super::super::CancelToken::new(),
         }
     }
@@ -388,7 +532,7 @@ mod tests {
 
     #[test]
     fn missing_model_fails_and_is_retried() {
-        let w = WhisperTranscriber::new().unwrap();
+        let w = WhisperTranscriber::gate_only().unwrap();
         let missing = Path::new("/nonexistent/model.bin");
         w.preload(missing);
         for _ in 0..2 {
@@ -405,12 +549,107 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("eng-corrupt-unit-{}.bin", std::process::id()));
         std::fs::write(&path, [0u8; 1024]).unwrap();
-        let w = WhisperTranscriber::new().unwrap();
+        let w = WhisperTranscriber::gate_only().unwrap();
         let result = w.transcribe(request(&path, speechlike()));
         std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(result, Err(TranscribeError::Load { .. })),
             "{result:?}"
+        );
+    }
+
+    #[test]
+    fn corrupt_vad_model_fails() {
+        let path =
+            std::env::temp_dir().join(format!("vad-corrupt-unit-{}.bin", std::process::id()));
+        std::fs::write(&path, [0u8; 1024]).unwrap();
+        let w = WhisperTranscriber::with_vad_model(path.clone()).unwrap();
+        let result = w.transcribe(request(Path::new("/nonexistent/model.bin"), speechlike()));
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&result, Err(TranscribeError::Load { model, .. }) if *model == path),
+            "{result:?}"
+        );
+        assert_eq!(w.vad_loads(), 0);
+    }
+
+    #[test]
+    fn a_damaged_vad_model_is_reported_until_it_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("vad-unit-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("ggml-none.bin");
+        let vad_path = vad::model_path(&model);
+        let w = WhisperTranscriber::new().unwrap();
+        assert_eq!(w.vad_model_path(&model), vad_path);
+        assert_eq!(w.vad_status(&model), vad::VadFile::Missing);
+        // A truncated download: every request says so, naming the file and what to do...
+        std::fs::write(&vad_path, [0u8; 100]).unwrap();
+        assert!(matches!(w.vad_status(&model), vad::VadFile::Damaged(_)));
+        for _ in 0..2 {
+            let err = w.transcribe(request(&model, speechlike())).unwrap_err();
+            let TranscribeError::Load { model: m, message } = &err else {
+                panic!("{err:?}")
+            };
+            assert_eq!(m, &vad_path);
+            assert!(message.contains("install"), "{message}");
+        }
+        // ... and once it is replaced, the next request no longer fails on it (here: a test transcriber without
+        // a VAD model goes on to Whisper, which is missing).
+        std::fs::remove_file(&vad_path).unwrap();
+        let w = WhisperTranscriber::gate_only().unwrap();
+        let err = w.transcribe(request(&model, speechlike())).unwrap_err();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model: m, .. } if *m == model),
+            "{err:?}"
+        );
+        let explicit = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+        assert_eq!(
+            explicit.vad_model_path(&model),
+            Path::new("/nonexistent/vad.bin")
+        );
+    }
+
+    #[test]
+    fn the_request_names_the_vad_model() {
+        // The session passes `Models::vad_path()`; it wins over the transcriber's own.
+        let path = std::env::temp_dir().join(format!("vad-unit-req-{}.bin", std::process::id()));
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
+        let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
+        r.vad_model = Some(path.clone());
+        let err = w.transcribe(r).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model, .. } if *model == path),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_vad_model_is_a_load_error() {
+        // A usable model is Whisper and VAD (design 6): without the VAD file the request fails, naming it, rather
+        // than deciding no speech with the energy gate alone.
+        let missing = Path::new("/nonexistent/model.bin");
+        for (w, vad_path) in [
+            (WhisperTranscriber::new().unwrap(), vad::model_path(missing)),
+            (
+                WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap(),
+                PathBuf::from("/nonexistent/vad.bin"),
+            ),
+        ] {
+            let err = w.transcribe(request(missing, speechlike())).unwrap_err();
+            let TranscribeError::Load { model, message } = &err else {
+                panic!("{err:?}")
+            };
+            assert_eq!(model, &vad_path);
+            assert!(message.contains("not installed"), "{message}");
+        }
+        // Silence still needs no model at all.
+        let w = WhisperTranscriber::new().unwrap();
+        assert_eq!(
+            w.transcribe(request(missing, vec![0.0; 16_000])),
+            Ok(Transcript::NoSpeech)
         );
     }
 

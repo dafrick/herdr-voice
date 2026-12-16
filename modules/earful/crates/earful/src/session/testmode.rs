@@ -8,7 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::Deps;
+use super::{Deps, ModelFiles};
 use crate::sink::{Clipboard, ClipboardError, Sinks, SystemClipboard};
 use crate::transcribe::{Script, ScriptClipboard};
 
@@ -59,7 +59,7 @@ pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, S
         sinks: Arc::new(Sinks::new(Arc::clone(&clipboard))),
         clipboard,
         model: Some(Arc::new(|config| {
-            Some(PathBuf::from(format!("scripted-{}", config.model)))
+            Some(ModelFiles::whisper(format!("scripted-{}", config.model)))
         })),
         runtime_dir,
     })

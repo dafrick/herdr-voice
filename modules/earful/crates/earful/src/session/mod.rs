@@ -44,7 +44,26 @@ pub use last::{LAST_FILE, LastStore};
 
 /// Finds the model file the config selects; `None` when it is not installed (a start then fails with
 /// `error_model`).
-pub type ModelResolver = Arc<dyn Fn(&Config) -> Option<PathBuf> + Send + Sync>;
+pub type ModelResolver = Arc<dyn Fn(&Config) -> Option<ModelFiles> + Send + Sync>;
+
+/// The files a dictation transcribes with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFiles {
+    /// The selected Whisper model.
+    pub whisper: PathBuf,
+    /// The voice activity model (`Models::vad_path()`); `None` lets the transcriber use its own.
+    pub vad: Option<PathBuf>,
+}
+
+impl ModelFiles {
+    /// A Whisper model with the transcriber's own VAD model.
+    pub fn whisper(path: impl Into<PathBuf>) -> ModelFiles {
+        ModelFiles {
+            whisper: path.into(),
+            vad: None,
+        }
+    }
+}
 
 /// Reads the current settings; the engine reads them at every start.
 pub type ConfigSource = Arc<dyn Fn() -> Config + Send + Sync>;
@@ -99,8 +118,9 @@ pub fn installed_model(models: Option<Models>, store: crate::config::Store) -> M
         // The setting passed in, not a second read of the store, so the file belongs to the model the caller
         // compares against.
         let whisper = models.path(&config.model)?;
+        let vad = models.vad_path();
         let needs_vad = store.catalogue().vad().is_some();
-        (!needs_vad || models.vad_path().is_some()).then_some(whisper)
+        (!needs_vad || vad.is_some()).then_some(ModelFiles { whisper, vad })
     })
 }
 
@@ -349,7 +369,7 @@ impl Engine {
         let recorded_ms = Arc::new(AtomicU64::new(0));
         // The session is added and its config read in one state change: `config.set` checks and writes under
         // the same lock (`Hub::while_idle`), so a dictation starts with the old settings or the new, never a mix.
-        let mut started: Result<(Config, PathBuf, u64), RpcError> = Err(internal("not started"));
+        let mut started: Result<(Config, ModelFiles, u64), RpcError> = Err(internal("not started"));
         {
             let mut active = self.active();
             if let Some(busy) = Self::busy(&active) {
@@ -405,7 +425,7 @@ impl Engine {
         }
         let (config, model, limit_ms) = started?;
         // Load the model while the person speaks, so a cold start loses no time (ADR 0007, design 3).
-        self.inner.deps.transcriber.preload(&model);
+        self.inner.deps.transcriber.preload(&model.whisper);
         let spec = run::Spec {
             id: id.clone(),
             owner: owner.id,
@@ -413,7 +433,8 @@ impl Engine {
             target: params.target,
             limit_ms,
             choice: DeviceChoice::from_config(&config.device),
-            model,
+            model: model.whisper,
+            vad_model: model.vad,
             language: crate::transcribe::Language::from_config(&config.language),
             vocabulary: config.vocabulary,
             rules: config.rules,

@@ -2,10 +2,22 @@
   "about": "Models for `just model-test` (add-voice-dictation design 16): the smallest that show each behaviour, at a pinned Hugging Face revision, with the SHA-256 from its LFS record. To be checked against Earful's compiled-in catalogue once it exists (add-voice-dictation 3.2).",
   "models": [
     {
+      "name": "ggml-tiny.bin",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin",
+      "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+      "size": 77691713
+    },
+    {
       "name": "ggml-tiny.en.bin",
       "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin",
       "sha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
       "size": 77704715
+    },
+    {
+      "name": "ggml-silero-v6.2.0.bin",
+      "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
+      "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+      "size": 885098
     }
   ]
 }
