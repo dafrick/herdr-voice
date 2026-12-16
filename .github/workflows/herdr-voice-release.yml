@@ -1,14 +1,23 @@
-# The mod's release (add-repo-foundation design 5, task 4.2; ADR 0016). On a `herdr-voice-vX.Y.Z` tag: `pack`
-# runs `lock-check`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the
-# mod with herdr-app and zips it with RECIPE.md and preview.png; `publish` creates the release with SHA256SUMS and
-# a build attestation, only if `pack` passed, and refuses a mod without a lock file. Run by hand
-# (workflow_dispatch) it is a dry run with a read-only token. Like Earful's release it restores no cache.
+# The mod's release (add-repo-foundation design 5, task 4.2; ADR 0016). On a `herdr-voice-vX.Y.Z` tag: `pack` runs
+# `lock-check`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the mod
+# with herdr-app and zips it with RECIPE.md and preview.png; `publish` creates the release with SHA256SUMS and a
+# build attestation, only if `pack` passed, and refuses a mod without a lock file. Run by hand (workflow_dispatch),
+# or on a pull request that changes the release files, it is a dry run with a read-only token. Like Earful's release
+# it restores no cache.
 name: herdr-voice release
 
 on:
   push:
     tags:
       - 'herdr-voice-v*'
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main).
+  pull_request:
+    paths:
+      - '.github/workflows/herdr-voice-release.yml'
+      - 'scripts/release.ts'
+      - 'scripts/lib/release.ts'
+      - 'scripts/check/earful-lock.ts'
+      - 'scripts/check/mod.ts'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +25,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pack:
@@ -41,7 +50,7 @@ jobs:
 
   dry-run:
     name: dry run
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push'
     needs: pack
     runs-on: ubuntu-24.04
     timeout-minutes: 15

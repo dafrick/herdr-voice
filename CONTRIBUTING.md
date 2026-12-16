@@ -312,9 +312,9 @@ group (`just help`); output goes to `dist/` (git-ignored).
 **Try it first.** `just release-dry-run` does everything a release does on this machine's architecture except
 publishing (ADR 0004): it builds Earful's variants, packs and runs the tarball, zips the mod and checks both
 releases, then prints the files, their checksums and the `gh` commands it would run. A full build takes about
-half an hour on 8 cores. To dry-run the workflows on both architectures, run them by hand on your branch
-(`gh workflow run earful-release.yml --ref <branch>`, same for `herdr-voice-release.yml`); run that way they never
-publish.
+half an hour on 8 cores. The workflows dry-run on both architectures by themselves on a pull request that changes
+the release files, and by hand (`gh workflow run earful-release.yml --ref <branch>`, same for
+`herdr-voice-release.yml`); run that way they never publish.
 
 **Earful.**
 

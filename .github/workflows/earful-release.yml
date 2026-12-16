@@ -1,9 +1,9 @@
 # Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0017). On an `earful-vX.Y.Z` tag: each
 # variant is built on its architecture's runner (`build`), packed into one tarball per architecture and run there
 # (`pack`), and `publish` creates the release, with SHA256SUMS, the protocol schema and build attestations, only
-# when every other job passed: as a draft first, published once every file is up. Run by hand
-# (workflow_dispatch) it is a dry run: the same builds and packs, then `dry-run` checks the release and lists what
-# would be published, with a read-only token, so it can never create one.
+# when every other job passed: as a draft first, published once every file is up. Run by hand (workflow_dispatch),
+# or on a pull request that changes the release files, it is a dry run: the same builds and packs, then `dry-run`
+# checks the release and lists what would be published, with a read-only token, so it can never create one.
 #
 # Builds run on Ubuntu 22.04 runners, whose glibc is 2.35, so `pack` runs the tarball on the oldest glibc we
 # support. The binaries themselves are linked for glibc 2.35 by zig inside the Nix shell (scripts/release.ts), not
@@ -15,6 +15,14 @@ on:
   push:
     tags:
       - 'earful-v*'
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main).
+  pull_request:
+    paths:
+      - '.github/workflows/earful-release.yml'
+      - 'scripts/release.ts'
+      - 'scripts/lib/release.ts'
+      - '.cargo/config.toml'
+      - 'modules/earful/crates/earful/src/variant.rs'
   workflow_dispatch:
 
 permissions:
@@ -22,7 +30,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -102,10 +110,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # A dry run (workflow_dispatch): check the release and list what would be published. Read-only token.
+  # A dry run (by hand or on a pull request): check the release and list what would be published. Read-only token.
   dry-run:
     name: dry run
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push'
     needs: pack
     runs-on: ubuntu-24.04
     timeout-minutes: 15

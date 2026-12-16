@@ -464,8 +464,11 @@ As built (PR 1e, 2026-12-16):
   --publish`, which checks that HEAD carries `earful-v<Cargo version>`, writes `SHA256SUMS` over the tarballs and
   the schema (`earful.openrpc.json`), creates the release as a draft with every file and then publishes it; a
   failure leaves a draft, which the next attempt replaces. A version with a pre-release part (`0.1.0-rc.1`) is
-  marked as a pre-release. `workflow_dispatch` runs the same builds and packs and then `dry-run`, the same check
-  without `--publish`, with a read-only token. The release workflows restore no cache (zizmor's cache-poisoning
+  marked as a pre-release. `workflow_dispatch`, and pull requests that change the release files
+  (the workflow, `scripts/release.ts`, `scripts/lib/release.ts`, `.cargo/config.toml`, `variant.rs`), run the same
+  builds and packs and then `dry-run`, the same check without `--publish`, with a read-only token
+  (`workflow_dispatch` works only once the workflow is on `main`, so the pull request trigger is how a branch is
+  tried). The release workflows restore no cache (zizmor's cache-poisoning
   audit): Nix fetches from cache.nixos.org and builds start clean. `publish` uses the `release` environment, where
   the owner can require an approval.
 - **The mod** (`herdr-voice-release.yml`): `pack` runs `just lock-check` and `just herdr-voice-release-pack`
