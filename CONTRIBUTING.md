@@ -15,7 +15,7 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 | `docs/adrs/` | Architecture decision records, one file each. |
 | `docs/research/` | Notes from research that informed decisions. |
 | `openspec/` | Specs (how the software behaves) and changes (what we plan to change). |
-| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002), shared helpers in `scripts/lib/`, the journey runner in `scripts/journeys/`, `dev.ts` (runtime folders under `.dev/`) and `model-cache.ts`. Each has a `*.test.ts` next to it. Only the journeys need an npm package (Playwright Test); `tsc` (from the root `package.json`) checks their types. |
+| `scripts/` | Repo tools in TypeScript, run by Node with no build step: the ADR tool (`adr.ts`), the CODEOWNERS generator, custom checks in `scripts/check/` (ADR 0002), shared helpers in `scripts/lib/`, the journey runner in `scripts/journeys/`, `dev.ts` (runtime folders under `.dev/`), `model-cache.ts`, `release.ts` (release builds, packs and publishing, [Releases](#releases)) and `ci-issue.ts` (the issue for a failed nightly run). Each has a `*.test.ts` next to it. Only the journeys need an npm package (Playwright Test); `tsc` (from the root `package.json`) checks their types. |
 | `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml` | The pnpm workspace: TypeScript tools for `scripts/` (tsc, Playwright Test for the journeys, never its browsers) and Earful's TS client, one lock file, install scripts off. |
 | `justfile` | Every repo task (ADR 0004); it imports each `modules/<module>/justfile`. |
 | `.cargo/config.toml` | Cargo settings for every module's workspace: the CPU level whisper.cpp is built for ([Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#building-whispercpp)). |
@@ -26,8 +26,8 @@ This guide is for anyone who changes this repo, person or agent. How to use herd
 The repo is in planning. The first change, `add-repo-foundation`, is under way: the layout with placeholder
 crates, the module documents, the `justfile`, the ADR tool, the Nix dev shell, the pre-commit hook and the
 checks listed under [Commands](#commands), the [journey runner](#user-journeys) and the model cache are in, and so is CI
-(see [CI](#ci)). The
-other checks described there follow.
+(see [CI](#ci)), with the model tests and the release workflows ([Releases](#releases)); nothing has been released
+yet.
 
 ## Development environment
 
@@ -95,7 +95,8 @@ while it adds a Proposed ADR, or without a code owner's approval. Typical fixes:
 **Releasing.** Earful and the mod are released separately, Earful first (`earful-vX.Y.Z`). The release is built
 for every platform and published only if every build passed, with checksums. Then the mod's `earful.lock.json`
 is pointed at that release, and CI refuses it if the release or a checksum does not match. Then the mod is tagged
-(`herdr-voice-vX.Y.Z`). `just release-dry-run` shows what would be published without publishing.
+(`herdr-voice-vX.Y.Z`). `just release-dry-run` shows what would be published without publishing. The steps are in
+[Releases](#releases).
 
 ## How a change is made
 
@@ -124,7 +125,7 @@ repo root: inside a module folder it finds only that module's `justfile`.
 `test` (each module's tests and `script-test`, the tests of the repo scripts), `script-type-check` (`tsc --noEmit`
 over `scripts/`), `schema-check`, `client-check`, `compat-check` (Earful's protocol schema and TypeScript client;
 see [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#changing-the-protocol)), `cli-check`, `lock-check`,
-`spec-check`, `adr-check`, `docs-check`, `module-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
+`spec-check`, `adr-check`, `docs-check`, `module-check`, `mod-check`, `journey-check` (the [user journeys](#user-journeys); Linux), `just-check`, `deps-check`, `vet-check`, `secrets-check`,
 `suppress-check`, `actions-check` and `release-features-check`. A check prints each problem as `file:line: rule: message`; a check that wraps a tool prints
 the tool's own report first (`cli-check` prints clerical's list of failures). The Rust checks run on every module
 that has a `Cargo.toml` (each is its own Cargo workspace), found by listing `modules/`. A step that cannot run (a
@@ -139,7 +140,9 @@ running.
   [clerical README](modules/clerical/README.md#rules).
 - `lock-check`: every `Cargo.lock`, `pnpm-lock.yaml` and `flake.lock` is tracked by git and matches its manifest
   (builds use them unchanged, ADR 0005); every `package.json` has a `pnpm-lock.yaml` in its folder or above.
-  Without Nix (manual setup) it notes that `flake.lock` was not checked.
+  Without Nix (manual setup) it notes that `flake.lock` was not checked. The form of the mod's `earful.lock.json`
+  is checked too, offline; `just earful-lock-verify` checks it online against the published release (its
+  `SHA256SUMS`, downloads and schema; ADR 0016), and CI runs that when the lock file changes.
 - `docs-check`: the root has README, CONTRIBUTING, AGENTS.md and CLAUDE.md, and each module also CODEOWNERS;
   CLAUDE.md holds only `@AGENTS.md`; AGENTS.md links to README, CONTRIBUTING, `docs/adrs/` and `openspec/`;
   links in these files resolve, including `#heading` anchors; `.github/CODEOWNERS` matches what
@@ -148,6 +151,9 @@ running.
   module's folder, except the paths that module lists under "Published interface" in its CONTRIBUTING.md; the
   root `justfile` imports every module's `justfile` (just cannot import by glob, so a new module adds its line
   there).
+- `mod-check`: `herdr-app check` loads and renders every `modules/<module>/mod/`, headless (`DISPLAY` and
+  `WAYLAND_DISPLAY` unset), with its files under `.dev/mod-check/`; a mod that fails to load or render fails.
+  It writes `gpui-kit.d.ts` and `jsconfig.json` into the mod folder for your editor; git ignores them.
 - `just-check`: every recipe has a doc comment and a group; its name is noun then verb, the verb one of those in
   `verbs` in `scripts/check/just.ts` (a recipe that needs another verb, such as `update` or `serve`, adds it
   there in the same pull request); every `*-check` recipe is in the `check` group and in
@@ -209,6 +215,17 @@ store and runs one `nix develop -c just <recipe>`; nothing else (ADR 0019, `acti
   not on yet: they need Dependabot alerts and security updates turned on in the repo settings, which the owner
   does.
 
+- **Model tests** (`model-test.yml`): `just model-test` nightly on `main`, on pull requests that touch the paths in
+  `modules/earful/tests/models/PATHS` (the workflow repeats them; `actions-check` fails when they differ) and by
+  hand. A failed nightly run opens one issue labelled `model-test`, or comments on the open one.
+- **Releases** (`earful-release.yml`, `herdr-voice-release.yml`): on release tags, and as dry runs by hand; see
+  [Releases](#releases). They restore no cache, so a release never uses files another run wrote.
+- **Caches**: the Nix store (`cache-nix-action`) and, in `check`, Cargo's registry and `modules/*/target`
+  (`actions/cache`), so whisper.cpp is not rebuilt on every run. The build output is keyed on the `Cargo.lock`
+  files, `rust-toolchain.toml`, `flake.lock`, `flake.nix`, `nix/` and `.cargo/config.toml` and restored only on an
+  exact match. A run saves a cache only when no cache had its exact key.
+- **earful-lock** (`ci.yml`): when `earful.lock.json` changes, `just earful-lock-verify`; `required` needs it.
+
 **Reproducing a CI failure.** The failed step's name says which recipe ran (`Run every check` is `just check`;
 its log names the failing step, as in `check failed: docs-check`). Run the same recipe at the same commit in the
 dev shell: `nix develop -c just check`, or just that step (`nix develop -c just docs-check`). The dev container or
@@ -253,7 +270,8 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
 
 **Model tests.** `just model-test` (not in `just check`) fetches the models in
 `modules/earful/tests/models/models.json` to `$XDG_CACHE_HOME/earful-test-models` (under `.dev/`), verifying each
-SHA-256; a mismatch fails and deletes the download. The tests themselves arrive with `add-voice-dictation`.
+SHA-256; a mismatch fails and deletes the download. Then it runs the model tests in `modules/earful/tests/models/`
+with a release build. CI runs it nightly and on pull requests that touch the paths in `PATHS` ([CI](#ci)).
 
 ## Architecture decision records
 
@@ -290,4 +308,49 @@ SHA-256; a mismatch fails and deletes the download. The tests themselves arrive 
 ## Releases
 
 Each module is released on its own from this repo, with tags `<module>-vX.Y.Z` (`earful-v0.1.0`, `herdr-voice-v0.1.0`)
-(ADR 0003). The release workflows arrive with `add-repo-foundation`.
+(ADR 0003). Only a pushed tag publishes; nothing else creates a release. Every step is a recipe in the `release`
+group (`just help`); output goes to `dist/` (git-ignored).
+
+**Try it first.** `just release-dry-run` does everything a release does on this machine's architecture except
+publishing (ADR 0004): it builds Earful's variants, packs and runs the tarball, zips the mod and checks both
+releases, then prints the files, their checksums and the `gh` commands it would run. A full build takes about
+half an hour on 8 cores. The workflows dry-run on both architectures by themselves on a pull request that changes
+the release files, and by hand (`gh workflow run earful-release.yml --ref <branch>`, same for
+`herdr-voice-release.yml`); run that way they never publish.
+
+**Earful.**
+
+1. Set the version in `modules/earful/Cargo.toml` (`[workspace.package] version`), in a pull request with the
+   change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes.
+2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
+   with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
+3. `earful-release.yml` builds each variant on its architecture (`just earful-release-build <variant>`: x86_64
+   baseline, x86-64-v3 and Vulkan; aarch64 baseline and Vulkan), packs one tarball per architecture and runs it
+   on Ubuntu 22.04 (`just earful-release-pack`), and only when all of that passed attests the tarballs and runs
+   `just release-publish earful --publish`. That refuses a tag that is not `earful-v` plus the version, writes
+   `SHA256SUMS` over the tarballs and `earful.openrpc.json`, creates a draft with every file and then publishes
+   it. It refuses a commit that is not on `origin/main`. If a job fails, fix it and run the workflow again for the tag; a draft left behind is replaced.
+
+How the binaries are built for glibc 2.35 with zig, what each may link and how `earful` picks a variant at start
+are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
+[Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds).
+
+**The mod**, after the Earful release it needs:
+
+1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for
+   `linux-x86_64` and `linux-aarch64`, the tarball's release URL and its SHA-256 from `SHA256SUMS`. `lock-check`
+   fails until all of it matches the published release. Set `version` in `mod/mod.json`; `RECIPE.md` and
+   `preview.png` sit in `modules/herdr-voice/`.
+2. Merge, then tag and push `herdr-voice-vX.Y.Z`.
+3. `herdr-voice-release.yml` runs `just earful-lock-verify` and `just herdr-voice-release-pack` (`mod-check`, then the
+   zip), and `just release-publish herdr-voice --publish`, which refuses a mod without `earful.lock.json`,
+   `RECIPE.md` or `preview.png`.
+
+**Repository settings for releases** (the owner applies them; the agents' tokens cannot): an environment
+`release` with no required reviewers and deployment tags limited to `earful-v*` and `herdr-voice-v*`, and a tag
+ruleset on `refs/tags/earful-v*` and `refs/tags/herdr-voice-v*` that restricts creation, update and deletion to
+repository admins. The exact settings are in `openspec/changes/add-repo-foundation/design.md` (decision 5, owner
+checklist).
+
+Anyone can check a download against `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`) and its build
+provenance (`gh attestation verify <file> -R dafrick/herdr-voice`).

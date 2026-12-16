@@ -30,6 +30,11 @@
   uv,
   python3,
   mesa,
+  cargo-zigbuild,
+  zig,
+  gh,
+  zip,
+  unzip,
 }:
 let
   isLinux = stdenv.hostPlatform.isLinux;
@@ -68,6 +73,13 @@ mkShell {
     ffmpeg
     uv
     python3
+    # Releases (scripts/release.ts, design 5): zig links Earful against glibc 2.35 through cargo-zigbuild; gh
+    # creates the GitHub release; zip and unzip pack and list the mod.
+    cargo-zigbuild
+    zig
+    gh
+    zip
+    unzip
   ]
   ++ lib.optionals isLinux [
     alsa-lib

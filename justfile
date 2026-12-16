@@ -26,12 +26,16 @@ journey-run:
     pnpm install --frozen-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts run
 
-# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models
+# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/
 [group('dev')]
 model-test:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
-    @# TODO(add-voice-dictation 16): build Earful with the real backend and run modules/earful/tests/models/ here.
-    @echo "model-test: models ready; no model tests yet (add-voice-dictation adds them in modules/earful/tests/models/)"
+    EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny
+
+# Open an issue labelled model-test for a failed nightly model test, or comment on the open one (CI, with GH_TOKEN)
+[group('dev')]
+model-failure-report:
+    node scripts/ci-issue.ts model-test "Nightly model test failed"
 
 # Stop leftover journey sandboxes and remove .dev/, where recipes that start herdr-app or Earful keep their files
 [group('dev')]
@@ -72,7 +76,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check"
+check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check cli-check lock-check spec-check adr-check docs-check module-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -97,6 +101,11 @@ fmt-check:
 [group('check')]
 lint-check:
     node scripts/check/rust.ts lint-check
+
+# Check the mod's earful.lock.json online against the Earful release it names (ADR 0016; CI when it changes, and the mod's release)
+[group('release')]
+earful-lock-verify:
+    node scripts/check/earful-lock.ts
 
 # Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date
 [group('check')]
@@ -141,6 +150,11 @@ docs-check:
 module-check:
     node scripts/check/module.ts
 
+# Check every module's mod/ folder with herdr-app check, headless, with its files under .dev/mod-check (design 1, 3)
+[group('check')]
+mod-check:
+    node scripts/check/mod.ts
+
 # Run the user journeys (Linux) and fail when a journey fails or its committed storyboard is out of date (ADR 0018)
 [group('check')]
 journey-check:
@@ -177,6 +191,32 @@ vet-check:
 actions-check:
     zizmor --offline --persona pedantic --no-progress .github/workflows .github/dependabot.yml
     node scripts/check/actions.ts
+
+# Build one Earful release variant (baseline, v3 or vulkan) for this machine's architecture, for glibc 2.35, into dist/earful/build/
+[group('release')]
+earful-release-build variant:
+    node scripts/release.ts earful-build {{quote(variant)}}
+
+# Pack this architecture's Earful variants into one tarball in dist/earful/, then unpack and run it
+[group('release')]
+earful-release-pack:
+    node scripts/release.ts earful-pack
+
+# Zip the mod with RECIPE.md and preview.png into dist/herdr-voice/
+[group('release')]
+herdr-voice-release-pack: mod-check
+    node scripts/release.ts mod-pack
+
+# Check a module's release in dist/<module>/ and write SHA256SUMS; only with --publish does it create the GitHub release (CI, on a tag)
+[group('release')]
+[positional-arguments]
+release-publish module *flags:
+    node scripts/release.ts publish "$@"
+
+# Build, pack and check both releases for this machine's architecture without publishing anything (ADR 0004)
+[group('release')]
+release-dry-run: mod-check
+    node scripts/release.ts dry-run
 
 # Build every package and check of the flake (`nix flake check`); CI runs it when Nix or Earful files change
 [group('dev')]

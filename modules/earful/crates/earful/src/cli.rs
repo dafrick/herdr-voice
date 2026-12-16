@@ -332,7 +332,8 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
 fn version() -> Output {
     let version = env!("CARGO_PKG_VERSION");
     Output::new(
-        json!({"version": version, "protocol": PROTOCOL_VERSION}),
+        // cpu_features: what ggml was built for (add-repo-foundation design 5, the release smoke test).
+        json!({"version": version, "protocol": PROTOCOL_VERSION, "cpu_features": crate::variant::cpu_features()}),
         format!("earful {version}\nprotocol {PROTOCOL_VERSION}"),
     )
     .next(&["earful status"])
