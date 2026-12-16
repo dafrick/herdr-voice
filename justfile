@@ -24,7 +24,7 @@ script-test:
 [group('dev')]
 journey-run: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
-    node scripts/dev.ts env -- node scripts/journeys/run.ts run
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX node scripts/dev.ts env -- node scripts/journeys/run.ts run
 
 # Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/
 [group('dev')]
@@ -160,7 +160,7 @@ mod-check:
 [group('check')]
 journey-check: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
-    node scripts/dev.ts env -- node scripts/journeys/run.ts check
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX node scripts/dev.ts env -- node scripts/journeys/run.ts check
 
 # Check that every recipe has a doc comment and a group, is named noun-verb, and that check runs every check
 [group('check')]
