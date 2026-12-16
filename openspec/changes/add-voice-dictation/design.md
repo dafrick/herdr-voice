@@ -21,12 +21,47 @@ idle; a protocol a second UI can use without changes.
 
 ### 1. One binary, CLI and service
 `earful` is the CLI; `earful serve` is the service. CLI commands read `connection.json` and connect to the WebSocket;
-if no service answers and the command needs one, they spawn `earful serve --detach` and retry for up to 2 s. The
+if no service answers and the command needs one, they spawn `earful serve` detached (its own process group, no
+terminal, output discarded) and retry for up to 2 s. The
 service takes `flock` on `earful.lock` in the runtime folder before it listens; a second instance exits at once.
 Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}`, 0600) atomically. Idle exit after
 10 minutes with no session, closing any connections (ADR 0007). WebSocket server: `tokio-tungstenite`, which checks
 `Host` and `Origin` in its handshake callback (ADR 0009). Messages are capped at 1 MiB (`max_message_size`), and
 `hello` compares the token in constant time.
+
+Details of the service shell (tasks 2.1–2.4):
+
+- **Runtime folder.** `$XDG_RUNTIME_DIR/earful`, made 0700 (a symbolic link or a folder another user owns is
+  refused). Without `XDG_RUNTIME_DIR` every command fails with `no_runtime_dir`; there is no fallback to `/tmp`.
+  The lock file is removed on stop; a starter that locked a file just unlinked notices (inode check) and tries
+  again. A second `earful serve` exits 0 (`{"running": true, "started": false}`): the service the caller wanted is
+  running.
+- **Stop order.** On stop, idle exit or SIGTERM/SIGINT the service removes `connection.json`, closes every
+  connection (close code 1001, waiting at most 1 s), then removes the lock and exits 0. A client that sees its
+  connection close finds no connection file.
+- **Handshake.** `Host` must be exactly `127.0.0.1:<port>` (not `localhost`), against DNS rebinding. An `Origin`
+  must match an entry of `clients.allowed_origins`, ignoring ASCII case; `null` is refused unless listed. A refused
+  handshake gets HTTP 403. The handshake and `hello` must complete within 10 s. At most 64 connections at once.
+- **`hello`.** A first message that is not a `hello` request with the right token closes the connection without a
+  reply (close code 1008). With the right token but a protocol the service does not speak, the reply is
+  `protocol_too_old` or `protocol_too_new`, then the connection closes. The token is checked before the
+  protocol, so nobody learns the version without it. Versions are `MAJOR.MINOR[.PATCH]`; patch is not compared.
+  A second `hello` on a connection is an invalid request (-32600).
+- **Methods not built yet** (those whose engines come with later tasks) answer the standard -32601 with the message
+  "`<method>` is not implemented in this Earful build yet". No protocol code fits "not in this build", and adding
+  one would be a schema change; -32601 is what clients already handle for methods a service lacks. Until the sinks
+  land, `hello` reports no `sinks`.
+- **Events.** Each connection sends `event.state` at most every 250 ms: a change goes out at once when the last
+  one is older, otherwise when 250 ms have passed, with the state as it is then. Nothing is sent while nothing
+  changes, and subscribing sends nothing until the next change (call `dictation.status` for the current state).
+  Level, model and result events are dropped for a connection that falls 64 behind. `event.result` goes only to
+  the connection the engine names.
+- **Config.** `config.toml` is read once at start (`idle_exit_s`, `clients.allowed_origins`); a file that does not
+  parse stops `earful serve` with an error naming it. Validation and `config.set` are task 3.1.
+- **CLI.** `earful service stop` waits up to 1 s for the service to close; if a dictation keeps it running it
+  says the service stops once that finishes. With no service running it succeeds and starts nothing, so the
+  `--now` teardown is safe to repeat. `earful status` and the bare `earful` report `running: false` when no service
+  answers (a stale connection file counts as not running) and never take the lock.
 
 ### 2. Protocol types first
 `earful-proto` defines every request, reply, event and outcome code as Rust types with `serde` and `schemars`.
