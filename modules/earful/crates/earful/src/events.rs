@@ -1,0 +1,129 @@
+//! The event hub: the service's live state and the streams that subscribed connections receive (architecture
+//! §4.3). Engines publish here; each connection forwards what it subscribed to. Nothing is written to files.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use earful_proto::types::{DictationResult, Level, ModelProgress, State};
+use tokio::sync::{broadcast, watch};
+
+/// The shortest gap between two `event.state` notifications on one connection. A change is sent at once when
+/// the last one went out longer ago, otherwise when the gap has passed, with the state as it is then; so every
+/// change reaches subscribers within this time, and nothing is sent while nothing changes.
+pub const STATE_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How many level, progress or result events a slow connection may fall behind before it skips some.
+const CHANNEL_CAPACITY: usize = 64;
+
+/// Identifies one client connection, so results go only to the connection that started the dictation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConnectionId(pub u64);
+
+impl ConnectionId {
+    /// A new, unique id.
+    pub fn next() -> ConnectionId {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        ConnectionId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// The publishing side of every event. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct Hub {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    state: watch::Sender<State>,
+    level: broadcast::Sender<Level>,
+    models: broadcast::Sender<ModelProgress>,
+    results: broadcast::Sender<(ConnectionId, DictationResult)>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new(State {
+            sessions: Vec::new(),
+            last_outcome: None,
+            needs: Vec::new(),
+        })
+    }
+}
+
+impl Hub {
+    /// A hub starting from `state`.
+    pub fn new(state: State) -> Hub {
+        Hub {
+            inner: Arc::new(Inner {
+                state: watch::Sender::new(state),
+                level: broadcast::Sender::new(CHANNEL_CAPACITY),
+                models: broadcast::Sender::new(CHANNEL_CAPACITY),
+                results: broadcast::Sender::new(CHANNEL_CAPACITY),
+            }),
+        }
+    }
+
+    /// The current state.
+    pub fn state(&self) -> State {
+        self.inner.state.borrow().clone()
+    }
+
+    /// Changes the state; subscribers are told only if it differs.
+    pub fn update_state(&self, change: impl FnOnce(&mut State)) {
+        self.inner.state.send_if_modified(|state| {
+            let before = state.clone();
+            change(state);
+            *state != before
+        });
+    }
+
+    /// Watches the state.
+    pub fn watch_state(&self) -> watch::Receiver<State> {
+        self.inner.state.subscribe()
+    }
+
+    /// Publishes input levels (`event.level`).
+    pub fn publish_level(&self, level: Level) {
+        let _ = self.inner.level.send(level);
+    }
+
+    /// Publishes model download progress (`event.models`).
+    pub fn publish_models(&self, progress: ModelProgress) {
+        let _ = self.inner.models.send(progress);
+    }
+
+    /// Publishes a result (`event.result`) to the one connection it belongs to.
+    pub fn publish_result(&self, to: ConnectionId, result: DictationResult) {
+        let _ = self.inner.results.send((to, result));
+    }
+
+    pub(crate) fn subscribe_level(&self) -> broadcast::Receiver<Level> {
+        self.inner.level.subscribe()
+    }
+
+    pub(crate) fn subscribe_models(&self) -> broadcast::Receiver<ModelProgress> {
+        self.inner.models.subscribe()
+    }
+
+    pub(crate) fn subscribe_results(&self) -> broadcast::Receiver<(ConnectionId, DictationResult)> {
+        self.inner.results.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_state_is_not_published() {
+        let hub = Hub::default();
+        let mut rx = hub.watch_state();
+        rx.mark_unchanged();
+        hub.update_state(|_| {});
+        assert!(!rx.has_changed().unwrap());
+        hub.update_state(|s| s.needs = vec![earful_proto::types::Need::Model]);
+        assert!(rx.has_changed().unwrap());
+    }
+}

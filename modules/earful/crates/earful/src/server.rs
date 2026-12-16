@@ -1,0 +1,722 @@
+//! The WebSocket server (ADR 0009, architecture §4.1): `127.0.0.1` on a port the OS picks, `Host` and `Origin`
+//! checked in the handshake, JSON-RPC 2.0 one message per text frame up to 1 MiB, `hello` with the token first,
+//! then the dispatch table. It also decides when the service stops: on `service.stop`, after the idle time, or
+//! when the caller's shutdown future ends.
+
+use std::future::Future;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use earful_proto::PROTOCOL_VERSION;
+use earful_proto::errors::{ErrorCode, ErrorData};
+use earful_proto::rpc::{self, Event, Method};
+use earful_proto::types::{
+    Backend, Config, DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult,
+    Level, ModelProgress, ServiceStopParams, Sink, Topic,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use subtle::ConstantTimeEq;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep_until, timeout};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request, Response as HsResponse,
+};
+use tokio_tungstenite::tungstenite::http::{StatusCode, header};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::events::{ConnectionId, Hub, STATE_INTERVAL};
+use crate::jsonrpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Response, RpcError};
+use crate::runtime::ConnectionInfo;
+
+/// The largest message (and frame) a client may send.
+pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// How long a new connection has to complete the WebSocket handshake and send `hello`.
+pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long stopping waits for connections to close.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// The most connections served at once; more are closed straight away.
+const MAX_CONNECTIONS: usize = 64;
+
+/// What the service offers, as `hello` reports it.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The settings (`clients.allowed_origins`, `idle_exit_s`).
+    pub config: Config,
+    /// Earful's own version.
+    pub service_version: String,
+    /// The sinks this build can deliver to.
+    pub sinks: Vec<Sink>,
+    /// The Whisper backend.
+    pub backend: Backend,
+}
+
+impl Options {
+    /// The options for this build with `config`. No sink can deliver until the sinks land (task 6), so the list
+    /// is empty.
+    pub fn new(config: Config) -> Options {
+        Options {
+            config,
+            service_version: env!("CARGO_PKG_VERSION").into(),
+            sinks: Vec::new(),
+            backend: Backend::Cpu,
+        }
+    }
+}
+
+/// A stop request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// Keep running.
+    None,
+    /// Stop once no session is active.
+    AfterSessions,
+    /// Stop at once; engines watching [`Handle::stopping`] cancel their sessions.
+    Now,
+}
+
+/// Why the service stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    /// No session for the idle time.
+    Idle,
+    /// A `service.stop` request.
+    Stopped,
+    /// The caller's shutdown future ended (a signal).
+    Shutdown,
+}
+
+/// Controls a running server from inside the service.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    stop: watch::Sender<Stop>,
+}
+
+impl Handle {
+    /// Asks the service to stop.
+    pub fn request_stop(&self, now: bool) {
+        let want = if now { Stop::Now } else { Stop::AfterSessions };
+        self.stop.send_if_modified(|stop| {
+            let more = matches!(
+                (*stop, want),
+                (Stop::None, _) | (Stop::AfterSessions, Stop::Now)
+            );
+            if more {
+                *stop = want;
+            }
+            more
+        });
+    }
+
+    /// Watches stop requests.
+    pub fn stopping(&self) -> watch::Receiver<Stop> {
+        self.stop.subscribe()
+    }
+}
+
+struct Shared {
+    hub: Hub,
+    handle: Handle,
+    hello: HelloResult,
+    config: Config,
+    token: String,
+    port: u16,
+    closing: watch::Receiver<bool>,
+}
+
+/// A bound server, ready to run.
+pub struct Server {
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    closing: watch::Sender<bool>,
+    idle: Duration,
+}
+
+/// A new 256-bit token from the OS, as hex.
+pub fn new_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|err| io::Error::other(err.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Compares two tokens in constant time (for equal lengths; the length is not secret).
+pub fn token_matches(expected: &str, given: &str) -> bool {
+    expected.len() == given.len() && bool::from(expected.as_bytes().ct_eq(given.as_bytes()))
+}
+
+fn parse_version(text: &str) -> Option<(u64, u64)> {
+    let mut parts = text.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    match (parts.next(), parts.next()) {
+        (None, _) => {}
+        (Some(patch), None) => {
+            patch.parse::<u64>().ok()?;
+        }
+        _ => return None,
+    }
+    Some((major, minor))
+}
+
+/// Checks the protocol a client asks for against the one the service speaks (ADR 0010): the same major and at
+/// most the service's minor. Patch versions change only descriptions, so they are not compared.
+pub fn negotiate(service: &str, client: &str) -> Result<(), RpcError> {
+    let Some((smaj, smin)) = parse_version(service) else {
+        return Err(RpcError::standard(
+            jsonrpc::INTERNAL_ERROR,
+            "The service's protocol version is invalid",
+        ));
+    };
+    let Some((cmaj, cmin)) = parse_version(client) else {
+        return Err(RpcError::standard(
+            INVALID_PARAMS,
+            "protocol must be MAJOR.MINOR or MAJOR.MINOR.PATCH",
+        ));
+    };
+    let code = if cmaj > smaj || (cmaj == smaj && cmin > smin) {
+        ErrorCode::ProtocolTooOld
+    } else if cmaj < smaj {
+        ErrorCode::ProtocolTooNew
+    } else {
+        return Ok(());
+    };
+    let mut data = ErrorData::new(code);
+    data.service_protocol = Some(service.into());
+    data.client_protocol = Some(client.into());
+    data.detail = Some(format!(
+        "this service speaks protocol {service}; the client asked for {client}"
+    ));
+    Err(RpcError::protocol(data))
+}
+
+/// Checks the handshake's `Host` and `Origin` (ADR 0009): `Host` must be the loopback address with our port, and
+/// an `Origin`, when present, must be in `allowed_origins` (compared ignoring ASCII case).
+pub fn check_headers(
+    request: &Request,
+    port: u16,
+    allowed_origins: &[String],
+) -> Result<(), &'static str> {
+    let headers = request.headers();
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    if host != Some(format!("127.0.0.1:{port}").as_str()) {
+        return Err("Host must be the service's loopback address and port");
+    }
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    match (origins.next(), origins.next()) {
+        (None, _) => Ok(()),
+        (Some(origin), None) => {
+            let origin = origin.to_str().map_err(|_| "Origin is not allowed")?;
+            if allowed_origins
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+            {
+                Ok(())
+            } else {
+                Err("Origin is not allowed; add it to clients.allowed_origins in the config")
+            }
+        }
+        _ => Err("more than one Origin"),
+    }
+}
+
+impl Server {
+    /// Binds `127.0.0.1:0` and makes a new token.
+    pub async fn bind(options: Options) -> io::Result<Server> {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
+        let port = listener.local_addr()?.port();
+        let (closing_tx, closing_rx) = watch::channel(false);
+        let idle = Duration::from_secs(options.config.idle_exit_s.into());
+        let shared = Shared {
+            hub: Hub::default(),
+            handle: Handle {
+                stop: watch::Sender::new(Stop::None),
+            },
+            hello: HelloResult {
+                service_version: options.service_version,
+                protocol: PROTOCOL_VERSION.into(),
+                features: Vec::new(),
+                sinks: options.sinks,
+                backend: options.backend,
+            },
+            config: options.config,
+            token: new_token()?,
+            port,
+            closing: closing_rx,
+        };
+        Ok(Server {
+            listener,
+            shared: Arc::new(shared),
+            closing: closing_tx,
+            idle,
+        })
+    }
+
+    /// What `connection.json` holds for this server.
+    pub fn connection_info(&self) -> ConnectionInfo {
+        ConnectionInfo {
+            url: format!("ws://127.0.0.1:{}", self.shared.port),
+            token: self.shared.token.clone(),
+            pid: std::process::id(),
+        }
+    }
+
+    /// The event hub engines publish to.
+    pub fn hub(&self) -> Hub {
+        self.shared.hub.clone()
+    }
+
+    /// The stop control.
+    pub fn handle(&self) -> Handle {
+        self.shared.handle.clone()
+    }
+
+    /// Serves until a stop request, the idle time or `shutdown`. `before_close` runs once the decision to stop
+    /// is made and before connections are closed, so a client that sees its connection close finds no
+    /// connection file.
+    pub async fn run(
+        self,
+        shutdown: impl Future<Output = ()>,
+        before_close: impl FnOnce(),
+    ) -> Exit {
+        let Server {
+            listener,
+            shared,
+            closing,
+            idle,
+        } = self;
+        let mut connections = JoinSet::new();
+        let mut state = shared.hub.watch_state();
+        let mut stop = shared.handle.stopping();
+        let mut idle_since = Instant::now();
+        tokio::pin!(shutdown);
+        let exit = loop {
+            let no_sessions = state.borrow_and_update().sessions.is_empty();
+            match *stop.borrow_and_update() {
+                Stop::Now => break Exit::Stopped,
+                Stop::AfterSessions if no_sessions => break Exit::Stopped,
+                _ => {}
+            }
+            tokio::select! {
+                () = &mut shutdown => break Exit::Shutdown,
+                () = sleep_until(idle_since + idle), if no_sessions => break Exit::Idle,
+                // The idle time counts from the last change: while sessions run it is not counted at all, and
+                // the last session ending is a change.
+                _ = state.changed() => idle_since = Instant::now(),
+                _ = stop.changed() => {}
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else { continue };
+                    while connections.try_join_next().is_some() {}
+                    if connections.len() >= MAX_CONNECTIONS {
+                        drop(stream);
+                        continue;
+                    }
+                    connections.spawn(serve_connection(stream, shared.clone()));
+                }
+            }
+        };
+        drop(listener);
+        before_close();
+        let _ = closing.send(true);
+        let _ = timeout(CLOSE_TIMEOUT, async {
+            while connections.join_next().await.is_some() {}
+        })
+        .await;
+        connections.abort_all();
+        exit
+    }
+}
+
+async fn close(ws: &mut WebSocketStream<TcpStream>, code: CloseCode, reason: &'static str) {
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    let _ = timeout(Duration::from_millis(200), ws.close(Some(frame))).await;
+}
+
+async fn send(ws: &mut WebSocketStream<TcpStream>, text: String) -> bool {
+    ws.send(Message::text(text)).await.is_ok()
+}
+
+/// One connection: handshake, `hello`, then requests and events until either side closes.
+async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
+    let ws_config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let port = shared.port;
+    let origins = shared.config.clients.allowed_origins.clone();
+    let callback =
+        move |request: &Request, response: HsResponse| -> Result<HsResponse, ErrorResponse> {
+            check_headers(request, port, &origins)
+                .map(|()| response)
+                .map_err(|why| {
+                    let mut refusal = ErrorResponse::new(Some(why.to_string()));
+                    *refusal.status_mut() = StatusCode::FORBIDDEN;
+                    refusal
+                })
+        };
+    let deadline = Instant::now() + HELLO_TIMEOUT;
+    let handshake =
+        tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_config));
+    let Ok(Ok(mut ws)) = tokio::time::timeout_at(deadline, handshake).await else {
+        return;
+    };
+
+    let Ok(first) = tokio::time::timeout_at(deadline, ws.next()).await else {
+        close(&mut ws, CloseCode::Policy, "hello expected").await;
+        return;
+    };
+    let text = match first {
+        Some(Ok(Message::Text(text))) => text,
+        Some(Err(WsError::Capacity(_))) => {
+            close(&mut ws, CloseCode::Size, "message too large").await;
+            return;
+        }
+        _ => {
+            close(&mut ws, CloseCode::Policy, "hello expected").await;
+            return;
+        }
+    };
+    let id = match hello(&text, &shared) {
+        Ok((id, result)) => {
+            if !send(&mut ws, Response::ok(id, result).to_text()).await {
+                return;
+            }
+            ConnectionId::next()
+        }
+        Err(HelloFailure::Reply(response)) => {
+            let _ = send(&mut ws, response.to_text()).await;
+            close(&mut ws, CloseCode::Policy, "protocol mismatch").await;
+            return;
+        }
+        Err(HelloFailure::Close) => {
+            close(
+                &mut ws,
+                CloseCode::Policy,
+                "hello with a valid token expected",
+            )
+            .await;
+            return;
+        }
+    };
+    Connection::new(id, shared).run(ws).await;
+}
+
+enum HelloFailure {
+    /// Not a `hello` with the right token: close without a reply.
+    Close,
+    /// A valid token but a protocol the service does not speak: reply, then close.
+    Reply(Box<Response>),
+}
+
+fn hello(text: &str, shared: &Shared) -> Result<(Value, Value), HelloFailure> {
+    let request = jsonrpc::parse_request(text).map_err(|_| HelloFailure::Close)?;
+    let Some(id) = request.id else {
+        return Err(HelloFailure::Close);
+    };
+    if request.method != rpc::Hello::NAME {
+        return Err(HelloFailure::Close);
+    }
+    let params: HelloParams = serde_json::from_value(request.params.unwrap_or(Value::Null))
+        .map_err(|_| HelloFailure::Close)?;
+    if !token_matches(&shared.token, &params.token) {
+        return Err(HelloFailure::Close);
+    }
+    negotiate(&shared.hello.protocol, &params.protocol)
+        .map_err(|error| HelloFailure::Reply(Box::new(Response::err(id.clone(), error))))?;
+    let result = serde_json::to_value(&shared.hello).map_err(|_| HelloFailure::Close)?;
+    Ok((id, result))
+}
+
+/// Waits for the state to change; pends for ever without a subscription.
+async fn state_changed(
+    rx: &mut Option<watch::Receiver<earful_proto::types::State>>,
+) -> Result<(), watch::error::RecvError> {
+    match rx {
+        Some(receiver) => receiver.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Waits for the next message on an optional broadcast subscription; pends for ever when there is none.
+async fn next_event<T: Clone>(rx: &mut Option<broadcast::Receiver<T>>) -> Option<T> {
+    let Some(receiver) = rx else {
+        return std::future::pending().await;
+    };
+    loop {
+        match receiver.recv().await {
+            Ok(value) => return Some(value),
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => {
+                *rx = None;
+                return None;
+            }
+        }
+    }
+}
+
+struct Connection {
+    id: ConnectionId,
+    shared: Arc<Shared>,
+    state: Option<watch::Receiver<earful_proto::types::State>>,
+    level: Option<broadcast::Receiver<Level>>,
+    models: Option<broadcast::Receiver<ModelProgress>>,
+    results: Option<broadcast::Receiver<(ConnectionId, DictationResult)>>,
+    /// A state change waits to be sent.
+    state_pending: bool,
+    /// When the next `event.state` may go out.
+    state_next: Instant,
+}
+
+impl Connection {
+    fn new(id: ConnectionId, shared: Arc<Shared>) -> Connection {
+        Connection {
+            id,
+            shared,
+            state: None,
+            level: None,
+            models: None,
+            results: None,
+            state_pending: false,
+            state_next: Instant::now(),
+        }
+    }
+
+    async fn run(mut self, mut ws: WebSocketStream<TcpStream>) {
+        let mut closing = self.shared.closing.clone();
+        loop {
+            let state_armed = self.state.is_some() && !self.state_pending;
+            tokio::select! {
+                biased;
+                () = async { drop(closing.wait_for(|c| *c).await) } => {
+                    close(&mut ws, CloseCode::Away, "service stopping").await;
+                    return;
+                }
+                message = ws.next() => match message {
+                    Some(Ok(Message::Text(text))) => {
+                        if let Some(reply) = self.handle(&text) && !send(&mut ws, reply.to_text()).await {
+                            return;
+                        }
+                    }
+                    Some(Ok(Message::Binary(_))) => {
+                        close(&mut ws, CloseCode::Unsupported, "text frames only").await;
+                        return;
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+                    Some(Err(WsError::Capacity(_))) => {
+                        close(&mut ws, CloseCode::Size, "message too large").await;
+                        return;
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                },
+                changed = state_changed(&mut self.state), if state_armed => {
+                    if changed.is_err() {
+                        self.state = None;
+                    } else {
+                        self.state_pending = true;
+                    }
+                }
+                () = sleep_until(self.state_next), if self.state_pending => {
+                    self.state_pending = false;
+                    self.state_next = Instant::now() + STATE_INTERVAL;
+                    let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
+                    if let Some(state) = state
+                        && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state)).await
+                    {
+                        return;
+                    }
+                }
+                Some(level) = next_event(&mut self.level) => {
+                    if !send(&mut ws, jsonrpc::notification(rpc::EventLevel::NAME, &level)).await {
+                        return;
+                    }
+                }
+                Some(progress) = next_event(&mut self.models) => {
+                    if !send(&mut ws, jsonrpc::notification(rpc::EventModels::NAME, &progress)).await {
+                        return;
+                    }
+                }
+                Some((to, result)) = next_event(&mut self.results) => {
+                    if to == self.id
+                        && !send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result)).await
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Handles one message; returns the reply, or `None` for a notification.
+    fn handle(&mut self, text: &str) -> Option<Response> {
+        let request = match jsonrpc::parse_request(text) {
+            Ok(request) => request,
+            Err(response) => return Some(*response),
+        };
+        let id = request.id?;
+        Some(match self.dispatch(&request.method, request.params) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::err(id, error),
+        })
+    }
+
+    /// The dispatch table. Methods whose engines are not built yet fail with the standard "method not found"
+    /// code and a message that says so; no protocol error code fits "not in this build".
+    fn dispatch(&mut self, method: &str, params: Option<Value>) -> Result<Value, RpcError> {
+        match method {
+            rpc::Hello::NAME => Err(RpcError::standard(
+                INVALID_REQUEST,
+                "hello was already sent on this connection",
+            )),
+            rpc::EventsSubscribe::NAME => {
+                call::<rpc::EventsSubscribe>(params, |p| self.subscribe(p))
+            }
+            rpc::DictationStatus::NAME => {
+                call::<rpc::DictationStatus>(params, |_| Ok(self.shared.hub.state()))
+            }
+            rpc::ConfigGet::NAME => {
+                call::<rpc::ConfigGet>(params, |_| Ok(self.shared.config.clone()))
+            }
+            rpc::ServiceStop::NAME => call::<rpc::ServiceStop>(params, |p: ServiceStopParams| {
+                self.shared.handle.request_stop(p.now);
+                Ok(Empty {})
+            }),
+            name if rpc::METHODS.iter().any(|m| m.name == name) => Err(RpcError::standard(
+                METHOD_NOT_FOUND,
+                format!("{name} is not implemented in this Earful build yet"),
+            )),
+            _ => Err(RpcError::standard(METHOD_NOT_FOUND, "Method not found")),
+        }
+    }
+
+    fn subscribe(&mut self, params: EventsSubscribeParams) -> Result<Empty, RpcError> {
+        let hub = &self.shared.hub;
+        for topic in params.topics {
+            match topic {
+                Topic::State => {
+                    if self.state.is_none() {
+                        let mut rx = hub.watch_state();
+                        rx.mark_unchanged();
+                        self.state = Some(rx);
+                    }
+                }
+                Topic::Level => {
+                    self.level.get_or_insert_with(|| hub.subscribe_level());
+                }
+                Topic::Models => {
+                    self.models.get_or_insert_with(|| hub.subscribe_models());
+                }
+                Topic::Result => {
+                    self.results.get_or_insert_with(|| hub.subscribe_results());
+                }
+            }
+        }
+        Ok(Empty {})
+    }
+}
+
+/// Decodes the params of `M` (absent params count as `{}`), runs `f` and encodes its result.
+fn call<M: Method>(
+    params: Option<Value>,
+    f: impl FnOnce(M::Params) -> Result<M::Result, RpcError>,
+) -> Result<Value, RpcError> {
+    let params = params.unwrap_or_else(|| Value::Object(Default::default()));
+    let params = serde_json::from_value(params)
+        .map_err(|err| RpcError::standard(INVALID_PARAMS, format!("Invalid params: {err}")))?;
+    let result = f(params)?;
+    serde_json::to_value(result)
+        .map_err(|_| RpcError::standard(jsonrpc::INTERNAL_ERROR, "Internal error"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code_of(result: Result<(), RpcError>) -> Option<ErrorCode> {
+        result.err().and_then(|e| e.error_data()).map(|d| d.code)
+    }
+
+    #[test]
+    fn negotiation() {
+        assert!(negotiate("1.0.0", "1.0").is_ok());
+        assert!(negotiate("1.3.0", "1.2.9").is_ok());
+        assert_eq!(
+            code_of(negotiate("1.0.0", "1.1")),
+            Some(ErrorCode::ProtocolTooOld)
+        );
+        assert_eq!(
+            code_of(negotiate("1.0.0", "2.0.0")),
+            Some(ErrorCode::ProtocolTooOld)
+        );
+        let err = negotiate("2.0.0", "1.3").unwrap_err();
+        let data = err.error_data().unwrap();
+        assert_eq!(data.code, ErrorCode::ProtocolTooNew);
+        assert_eq!(data.service_protocol.as_deref(), Some("2.0.0"));
+        assert_eq!(data.client_protocol.as_deref(), Some("1.3"));
+        assert_eq!(negotiate("1.0.0", "one").unwrap_err().code, INVALID_PARAMS);
+        assert_eq!(
+            negotiate("1.0.0", "1.0.0.0").unwrap_err().code,
+            INVALID_PARAMS
+        );
+    }
+
+    #[test]
+    fn tokens() {
+        let token = new_token().unwrap();
+        assert_eq!(token.len(), 64);
+        assert_ne!(token, new_token().unwrap());
+        assert!(token_matches(&token, &token.clone()));
+        assert!(!token_matches(&token, &token[..63]));
+        assert!(!token_matches(&token, ""));
+    }
+
+    fn request(host: Option<&str>, origins: &[&str]) -> Request {
+        let mut builder = Request::builder().uri("/");
+        if let Some(host) = host {
+            builder = builder.header(header::HOST, host);
+        }
+        for origin in origins {
+            builder = builder.header(header::ORIGIN, *origin);
+        }
+        builder.body(()).unwrap()
+    }
+
+    #[test]
+    fn headers() {
+        let allowed = vec!["https://app.example".to_string()];
+        assert!(check_headers(&request(Some("127.0.0.1:4000"), &[]), 4000, &[]).is_ok());
+        assert!(check_headers(&request(Some("127.0.0.1:4001"), &[]), 4000, &[]).is_err());
+        assert!(check_headers(&request(Some("evil.example:4000"), &[]), 4000, &[]).is_err());
+        assert!(check_headers(&request(Some("localhost:4000"), &[]), 4000, &[]).is_err());
+        assert!(check_headers(&request(None, &[]), 4000, &[]).is_err());
+        assert!(
+            check_headers(
+                &request(Some("127.0.0.1:4000"), &["https://example.com"]),
+                4000,
+                &[]
+            )
+            .is_err()
+        );
+        assert!(check_headers(&request(Some("127.0.0.1:4000"), &["null"]), 4000, &[]).is_err());
+        assert!(
+            check_headers(
+                &request(Some("127.0.0.1:4000"), &["https://APP.example"]),
+                4000,
+                &allowed
+            )
+            .is_ok()
+        );
+        let two = request(
+            Some("127.0.0.1:4000"),
+            &["https://app.example", "https://x.example"],
+        );
+        assert!(check_headers(&two, 4000, &allowed).is_err());
+    }
+}
