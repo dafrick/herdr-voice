@@ -88,9 +88,11 @@ export function outcomeForm(outcome, device) {
 /**
  * Whether a copy without the mic (`props.hidden`: removed, or skipped in setup) draws `view`: everything but the
  * resting mic, so the control appears at the mic's spot while it has something to say (spec "Control without the
- * mic").
+ * mic"). `practice`: setup's practice is under way, or setup waits for it.
  */
-export function drawnWhenHidden(view) {
+export function drawnWhenHidden(view, { practice = false } = {}) {
+  // Setup's practice (key only) has its own bars and says how it ended (review of #46).
+  if (practice) return false;
   return view.kind !== "mic" && view.kind !== "nomic";
 }
 
