@@ -440,7 +440,9 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.you("practice-silent", "You press Ctrl+Space and speak, but the default microphone hears nothing", () => herdr.key("space", "Control_L"));
       await journey.outcome("cant-hear", "After 4 seconds of silence setup stops the practice, says it can't hear you and lists the microphones with their live levels", async () => {
         await expect(herdr).toShowInMod(popup, "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.");
-        await expect(herdr).toShowInMod(mod, "Discarded");
+        // Setup stopped the practice, not you: the mic says nothing about it.
+        await expect(herdr).toShowInMod(mod, "mic");
+        await expect(herdr).not.toShowInMod(mod, "Discarded");
         await expect(herdr).toShowInMod(popup, "practice:flat");
         // The practice dictation has stopped: no session is left.
         await expect(herdr).toShowInMod(popup, "session:none");
@@ -534,6 +536,98 @@ test.describe("J1.2 Install, first run and practice", () => {
       await setupDoneThenAgain(herdr, journey);
     });
 
+    test("The key at the practice step", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await practiceInDialog(herdr, journey, "key in the dialog");
+      await journey.you("key-in-dialog", "You press Ctrl+Space in setup, as the step says", async () => {
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(popup, "view:window");
+      });
+      await journey.outcome("key-tries-it", "The key does what “Try it” does: setup steps aside to its window above the mic", async () => {
+        await expect(herdr).toShowInMod(popup, pressOrClick);
+        await expect(herdr).toShowInMod(mod, "mic");
+      });
+    });
+
+    test("Key during the hand-off, then Esc", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      let terminal = "";
+      await journey.note("start-handoff", "An agent runs; Earful, a model, the key and the mic are there; only the practice is left", async () => {
+        terminal = await openAgent(herdr);
+        await expect(herdr).toShowInMod(mod, "mic");
+      });
+      await openSetup(herdr, journey, "choose-setup-handoff", "hand-off", "open-palette-handoff");
+      await journey.you("handoff-keys", "You press Enter: “Try it”, and Ctrl+Space at once, twice", async () => {
+        await herdr.key("Return");
+        await herdr.key("space", "Control_L");
+        await new Promise((r) => setTimeout(r, 1500));
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(popup, "view:window");
+      });
+      await journey.you("esc-window", "You press Esc: setup closes", async () => {
+        // Whatever the key started in the meantime was setup's practice, never a dictation into the agent.
+        await new Promise((r) => setTimeout(r, 1500));
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+      });
+      await journey.outcome("handoff-nothing-typed", "Nothing was typed into the agent, and no practice is left running", async () => {
+        await expect(herdr).not.toShowInTerminal(terminal, "Open the settings");
+        await expect(herdr).toShowInMod(mod, "mic");
+        expect(herdr.shared("herdr-voice.practice-session") ?? null).toBe(null);
+        expect(herdr.shared("herdr-voice.practice") ?? null).toBe(null);
+      });
+    });
+
+    test("Esc while the practice records", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await practiceOffered(herdr, journey, "esc");
+      await journey.you("practice-start-esc", "You press Ctrl+Space and start reading", async () => {
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(mod, "recording");
+      });
+      await journey.you("esc-recording", "You press Esc", async () => {
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+      });
+      await journey.outcome("esc-cancelled", "Setup closes and the practice is cancelled: the mic is idle, nothing kept running", async () => {
+        await expect(herdr).toShowInMod(mod, "mic");
+        await expect(herdr).not.toShowInMod(mod, "Discarded");
+        expect(herdr.shared("herdr-voice.practice-session") ?? null).toBe(null);
+      });
+      await journey.you("key-after-esc", "You press Ctrl+Space", () => herdr.key("space", "Control_L"));
+      await journey.outcome("no-terminal-after-esc", "No terminal is focused: the mic says so; no practice was left to finish", async () => {
+        await expect(herdr).toShowInMod(mod, "Focus a terminal to dictate");
+      });
+    });
+
+    test("The mic removed while setup waits", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await practiceOffered(herdr, journey, "mic removed");
+      await journey.note("mic-removed", "Meanwhile the mic is taken out of the layout", async () => {
+        const file = join(herdr.home, "layouts/journey.json");
+        const layout = JSON.parse(readFileSync(file, "utf8"));
+        const strip = (n: { floating?: { content?: { mod?: string } }[]; children?: unknown[] }) => {
+          if (n.floating) n.floating = n.floating.filter((b) => b.content?.mod !== mod);
+          for (const c of (n.children ?? []) as (typeof n)[]) strip(c);
+        };
+        strip(layout);
+        await herdr.do("layout.set", { layout });
+        await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      });
+      await journey.check("window-stuck", "Setup's window says another step needs doing first and offers “Back to setup”", async () => {
+        await expect(herdr).toShowInMod(popup, "Setup needs a step before you can try it: Add the mic.");
+        await expect(herdr).toShowInMod(popup, "Back to setup");
+      });
+      await journey.you("back-to-setup", "You press Enter: “Back to setup”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "view:dialog");
+      });
+      await journey.outcome("setup-at-mic", "Setup is back as a dialog, at “Add the mic”", async () => {
+        await expect(herdr).toShowInMod(popup, "step:mic");
+        await expect(herdr).toShowInMod(popup, "Add the mic");
+      });
+    });
+
     test("Skip the practice", async ({ herdr, journey, earful }) => {
       await prepare(earful);
       let terminal = "";
@@ -587,9 +681,9 @@ async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
     await herdr.key("Return");
     await expect(herdr).not.toShowOverlay(mod);
   });
-  await journey.you("open-palette-done", "Later, you open the palette and type “Voice: set up”", async () => {
+  await journey.you("open-palette-done", "Later, you open the palette and type “set up voice”", async () => {
     await herdr.key("p", "Control_L", "Shift_L");
-    await herdr.type("Voice: set up");
+    await herdr.type("set up voice");
   });
   await journey.you("choose-settings", "You choose “Voice: set up and settings”", async () => {
     await herdr.key("Return");
@@ -611,8 +705,8 @@ async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
   });
 }
 
-/** The first steps of a path where only the practice is left: setup opened from the palette at "Try it". */
-async function practiceOffered(herdr: Herdr, journey: Journey, branch: string) {
+/** The first steps of a path where only the practice is left: setup opened from the palette, at "Try it". */
+async function practiceInDialog(herdr: Herdr, journey: Journey, branch: string) {
   await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
     await expect(herdr).toShowInMod(mod, "mic");
   });
@@ -621,6 +715,11 @@ async function practiceOffered(herdr: Herdr, journey: Journey, branch: string) {
     await expect(herdr).toShowInMod(popup, "step:practice");
     await expect(herdr).toShowInMod(popup, "Try it");
   });
+}
+
+/** The first steps of a path that practises: setup opened from the palette, then “Try it”. */
+async function practiceOffered(herdr: Herdr, journey: Journey, branch: string) {
+  await practiceInDialog(herdr, journey, branch);
   await journey.you("try-it", "You press Enter: “Try it”", async () => {
     await herdr.key("Return");
     await expect(herdr).toShowInMod(popup, "view:window");
