@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, orphaned, outcomeForm, targetOf } from "../../mod/lib/control.js";
+import { Control, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -138,7 +138,7 @@ test("sizes follow the canvas: minimal 40, small 110–170, expanded 200", () =>
   const c = new Control();
   assert.equal(c.view().width, 40);
   c.show({ kind: "discarded" });
-  assert.equal(c.view().width, 110);
+  assert.equal(c.view().width, 115, "“Discarded” at 14 px");
   c.show({ kind: "busy", text: "Busy · in a pane with a very long name indeed" });
   assert.equal(c.view().width, 170);
   const r = started();
@@ -172,4 +172,34 @@ test("a dictation whose copy is gone is finished by the copy that acts, and its 
   assert.equal(c.view().kind, "recording");
   c.applyState({ sessions: [], last_outcome: { id: "d-7", code: "inserted", notes: [], at: "" } });
   assert.equal(c.view().kind, "inserted", "the text went to t4, as when it started");
+});
+
+test("without the mic, the control shows only while it has something to say (spec \"Control without the mic\")", () => {
+  const c = new Control();
+  assert.equal(drawnWhenHidden(c.view()), false, "the resting mic is not drawn");
+  c.attempt("t1");
+  assert.equal(drawnWhenHidden(c.view()), true, "Starting");
+  c.started("d-1", "t1");
+  c.applyState({ sessions: [session("recording")], last_outcome: null });
+  assert.equal(drawnWhenHidden(c.view()), true, "recording");
+  c.applyState({ sessions: [session("transcribing")], last_outcome: null });
+  assert.equal(drawnWhenHidden(c.view()), true, "Transcribing");
+  const done = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "inserted", notes: [], at: "" } });
+  assert.equal(drawnWhenHidden(c.view()), true, "the check mark");
+  c.expire(done.id);
+  assert.equal(drawnWhenHidden(c.view()), false, "gone again once the check mark ends");
+  c.note("Didn't hear anything");
+  assert.equal(drawnWhenHidden(c.view()), true, "notes");
+});
+
+test("without the mic, no microphone is a note, since the crossed-out mic is a resting form", () => {
+  const c = started();
+  const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "error_no_mic", notes: [], at: "" } });
+  const note = hiddenForm(form);
+  assert.deepEqual([note.kind, note.text, note.action.label], ["note", "No microphone found", "Choose microphone"]);
+  assert.equal(hiddenForm({ kind: "discarded" }).kind, "discarded", "other forms stay as they are");
+});
+
+test("widths are estimated for 14 px words (spec \"Readable words on the control\")", () => {
+  assert.equal(textWidth("Transcribing"), Math.ceil(12 * 14 * 0.53));
 });

@@ -1,0 +1,424 @@
+// Journey J1.6 "Settings and the mic" (add-voice-dictation tasks 7.12 to 7.14, from the owner's acceptance of
+// rc.1; herdr-app-ui spec "Result and settings popup", "Mod places the mic on request", "Control without the mic",
+// "Readable words on the control"). Earful in test mode with a tone as the microphone, and the fixture's model
+// catalogue (base installed).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
+import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts/journeys/journey.ts";
+import { agentReady, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
+
+// Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
+test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
+
+/**
+ * Earful with a tone from a microphone named "Built-in Microphone", and `text` as what is said. `models` replaces
+ * the fixture's catalogue (base and the voice activity model installed); `transcript` the scripted transcription.
+ */
+async function start(earful: Earful, text: string, { models, transcript }: { models?: ScriptModel[]; transcript?: Transcript } = {}) {
+  await earful.start({
+    audio: { source: "wav", path: earful.writeTone(120), device: "Built-in Microphone" },
+    transcripts: [transcript ?? { result: "text", text, delay_ms: 300 }],
+    clipboard: { to: "file", path: "clipboard.txt" },
+    ...(models ? { models } : {}),
+  });
+}
+
+/** The fixture's catalogue with base and the voice activity model installed; `hold` and `broken` name models. */
+async function catalogue(earful: Earful, { hold = [], broken = [] }: { hold?: string[]; broken?: string[] } = {}): Promise<ScriptModel[]> {
+  const release = await earful.serveRelease({ tarball: false, hold });
+  for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
+  return release.models.map((m) => (broken.includes(m.id) ? { ...m, url: `${release.base}/models/missing.bin` } : m));
+}
+
+/**
+ * The close button ("Esc") of the settings the palette opens, in window pixels: herdr centres that dialog. It is at
+ * (718, 136) in the 1100 px wide screenshots of the 1280 px wide window.
+ */
+const CLOSE_BUTTON = [836, 158] as const;
+
+/**
+ * Opens the popup from the palette's entry (`mod.open`), at the last result and settings, since setup has ended.
+ * Not with a right-click: that opens the microphone list, whose live levels a loaded machine may not read fast
+ * enough, and Earful then drops the popup's connection.
+ */
+async function openSettings(herdr: Herdr): Promise<void> {
+  await herdr.do("mod.open", { name: mod });
+  await expect(herdr).toShowOverlay(mod);
+  await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space", { keep: true });
+  // The popup takes the keyboard once it is drawn (it focuses itself again after 300 ms).
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+/** Opens the popup with a right-click on the mic, as a person does. */
+async function rightClickMic(herdr: Herdr): Promise<void> {
+  const [x, y, w, h] = await floatBounds(herdr);
+  await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
+  await expect(herdr).toShowOverlay(mod);
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+/** Waits until Earful's config.toml sets `key` to the string `value`. */
+async function savedAs(herdr: Herdr, earful: Earful, key: string, value: string): Promise<void> {
+  const file = join(earful.env().XDG_CONFIG_HOME!, "earful", "config.toml");
+  const read = () => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  await herdr.waitFor(() => read().split("\n").some((l) => l.replace(/\s/g, "") === `${key}="${value}"`), waitMs, `config.toml to set ${key} = "${value}"`);
+}
+
+test.describe("J1.6 Settings and the mic", () => {
+  test("Unsaved settings", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-settings", "You open the settings from the palette", { branch: "unsaved settings" }, () => openSettings(herdr));
+    await journey.check("nothing-unsaved", "The language is “Auto-detect”; Save is off, since nothing is unsaved", async () => {
+      await expect(herdr).toShowInMod(popup, "language:Auto-detect");
+      await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
+    });
+    await journey.you("open-languages", "You press G to change the language", () => herdr.key("g"));
+    await journey.check("languages", "The languages are listed by name, the common ones first", async () => {
+      await expect(herdr).toShowInMod(popup, "on:lang:Auto-detect");
+      await expect(herdr).toShowInMod(popup, "lang:English");
+      await expect(herdr).toShowInMod(popup, "lang:German");
+      await expect(herdr).toShowInMod(popup, "lang:Yoruba");
+    });
+    await journey.you("pick-german", "You press ↓ twice and Enter: German", async () => {
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
+    await journey.check("german-unsaved", "The language is German, not saved yet: Save is on", async () => {
+      await expect(herdr).toShowInMod(popup, "language:German");
+      await expect(herdr).toShowInMod(popup, "Save");
+    });
+    await journey.you("click-beside", "You click beside the popup, on the terminal", () => herdr.click(1000, 300));
+    await journey.outcome("save-changes", "The popup stays, with German, and asks “Save changes?” with Save, Discard and Keep editing", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "confirm:Save");
+      await expect(herdr).toShowInMod(popup, "confirm:Discard");
+      await expect(herdr).toShowInMod(popup, "confirm:Keep editing");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
+    await journey.you("keep-editing", "You press Esc: that means “Keep editing”", () => herdr.key("Escape"));
+    await journey.check("still-editing", "The popup is still there with German, unsaved", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).not.toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
+    await journey.you("escape-unsaved", "You press Esc to close the popup", () => herdr.key("Escape"));
+    await journey.outcome("asked-again", "The popup asks “Save changes?” again", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
+    await journey.you("save-on-close", "You press Enter: “Save”", () => herdr.key("Return"));
+    await journey.outcome("saved-on-close", "The setting is saved and the popup closes", async () => {
+      await expect(herdr).not.toShowOverlay(mod);
+      await savedAs(herdr, earful, "language", "de");
+    });
+    await journey.you("change-again", "You open the settings again, press G, ↑ and Enter: English", { branch: "discard" }, async () => {
+      await openSettings(herdr);
+      await expect(herdr).toShowInMod(popup, "language:German");
+      await herdr.key("g");
+      await herdr.key("Up");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:English");
+    });
+    await journey.you("palette-again", "You choose the palette's entry again, which closes the popup", () => herdr.do("mod.open", { name: mod }));
+    await journey.outcome("asked-palette", "The popup comes back with English and asks “Save changes?”", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "language:English");
+    });
+    await journey.you("keep-editing-palette", "You press Esc: “Keep editing”", () => herdr.key("Escape"));
+    await journey.you("close-button", "You click the popup's close button, “Esc”", async () => {
+      await expect(herdr).not.toShowInMod(popup, "Save changes?");
+      await herdr.click(...CLOSE_BUTTON);
+    });
+    await journey.outcome("asked-in-place", "The popup asks “Save changes?” where it is", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "language:English");
+    });
+    await journey.you("discard", "You press D: “Discard”", () => herdr.key("d"));
+    await journey.outcome("discarded-change", "The popup closes; the language stays German", async () => {
+      await expect(herdr).not.toShowOverlay(mod);
+      await savedAs(herdr, earful, "language", "de");
+    });
+  });
+
+  test("Buttons say they worked", async ({ herdr, journey, earful }) => {
+    await start(earful, "Copy me");
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("dictate-for-result", "You dictate “Copy me” with Ctrl+Space", async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInTerminal(terminal, "> Copy me");
+    });
+    await journey.you("open-result", "You open the settings from the palette", { branch: "feedback" }, () => openSettings(herdr));
+    await journey.you("copy", "You press C: “Copy”", () => herdr.key("c"));
+    await journey.outcome("copied", "The button says “Copied ✓”; the text is on the clipboard", async () => {
+      await expect(herdr).toShowInMod(popup, "Copied ✓");
+      await expect(herdr).not.toShowInMod(popup, "Copied to clipboard");
+      expect(earful.clipboard()).toBe("Copy me");
+    });
+    await journey.check("copy-back", "Then it says “Copy” again", async () => {
+      await expect(herdr).toShowInMod(popup, "Copy");
+      await expect(herdr).not.toShowInMod(popup, "Copied ✓");
+    });
+    await journey.you("pick-and-save", "You pick English as the language and press Enter: “Save”", async () => {
+      await herdr.key("g");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      // keep: a release after this step would end "Saved ✓" before the next step sees it.
+      await expect(herdr).toShowInMod(popup, "language:English", { keep: true });
+      await herdr.key("Return");
+    });
+    await journey.outcome("saved", "The button says “Saved ✓”, and the language is saved", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await savedAs(herdr, earful, "language", "en");
+    });
+    await journey.check("save-off", "Then Save is off again: nothing is unsaved", async () => {
+      await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
+    });
+  });
+
+  test("Every model size", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-models", "You open the settings from the palette and press M to change the model", { branch: "model" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("m");
+    });
+    await journey.check("models", "Every model is listed with its download size; base is installed", async () => {
+      await expect(herdr).toShowInMod(popup, "model:base");
+      await expect(herdr).toShowInMod(popup, "model-row:base · 300 kB · installed");
+      await expect(herdr).toShowInMod(popup, "model-row:tiny · 120 kB");
+      await expect(herdr).toShowInMod(popup, "model-row:small · 500 kB");
+      await expect(herdr).not.toShowInMod(popup, "model-row:silero · 40 kB");
+    });
+    await journey.you("pick-small", "You press ↓ twice and Enter: small, not installed", async () => {
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+    });
+    await journey.outcome("small-installed", "small is downloaded, checked and used from now on", async () => {
+      await expect(herdr).toShowInMod(popup, "model:small", { timeout: 2 * waitMs });
+      await savedAs(herdr, earful, "model", "small");
+      await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
+    });
+    await journey.you("open-models-again", "You press M again", () => herdr.key("m"));
+    await journey.check("small-listed", "small is installed now", async () => {
+      await expect(herdr).toShowInMod(popup, "model-row:small · 500 kB · installed");
+      await expect(herdr).toShowInMod(popup, "on:model-row:small · 500 kB · installed");
+    });
+  });
+
+  test("Cancel a model download", async ({ herdr, journey, earful }) => {
+    // small's download stops half-way and stays under way until it is cancelled.
+    await start(earful, "Unused", { models: await catalogue(earful, { hold: ["small"] }) });
+    await agentReady(herdr, journey);
+    await journey.you("pick-small-slow", "You open the settings, press M, ↓ twice and Enter: small", { branch: "cancel the download" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("m");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+    });
+    await journey.check("downloading", "The model row shows the download's progress, with Cancel; the list stays shut meanwhile", async () => {
+      await expect(herdr).toShowInMod(popup, "Downloading small · 50%");
+      await expect(herdr).toShowInMod(popup, "Cancel download");
+      await herdr.key("m");
+      await expect(herdr).not.toShowInMod(popup, "model-row:tiny · 120 kB");
+    });
+    await journey.you("escape-downloading", "You press Esc to close the popup", () => herdr.key("Escape"));
+    await journey.outcome("stop-download", "The popup comes back and asks whether to stop the download", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Stop downloading small?");
+      await expect(herdr).toShowInMod(popup, "confirm:Stop download");
+      await expect(herdr).toShowInMod(popup, "confirm:Keep editing");
+      await expect(herdr).toShowInMod(popup, "Downloading small · 50%");
+    });
+    await journey.you("keep-downloading", "You press Esc: “Keep editing”", () => herdr.key("Escape"));
+    await journey.you("cancel-download", "You press C: “Cancel download”", async () => {
+      await expect(herdr).not.toShowInMod(popup, "Stop downloading small?");
+      await new Promise((r) => setTimeout(r, 500));
+      await herdr.key("c");
+    });
+    await journey.outcome("download-cancelled", "The download stops; base is still the model, small is not installed", async () => {
+      await expect(herdr).not.toShowInMod(popup, "Downloading small · 50%");
+      await expect(herdr).toShowInMod(popup, "model:base");
+      await herdr.key("m");
+      await expect(herdr).toShowInMod(popup, "model-row:small · 500 kB");
+    });
+  });
+
+  test("Model download fails", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused", { models: await catalogue(earful, { broken: ["tiny"] }) });
+    await agentReady(herdr, journey);
+    await journey.you("pick-tiny-broken", "You open the settings, press M, ↓ and Enter: tiny", { branch: "download fails" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("m");
+      await herdr.key("Down");
+      await herdr.key("Return");
+    });
+    await journey.outcome("download-failed", "The popup says the download failed and what to do; base stays the model", async () => {
+      await expect(herdr).toShowInMod(popup, "Couldn't download tiny. The download server refused it. Try again later or pick another model.");
+      await expect(herdr).toShowInMod(popup, "model:base");
+    });
+  });
+
+  test("Model locked while dictating", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("dictate-then-models", "You press Ctrl+Space, open the settings, press M, ↓ twice and Enter: small", { branch: "locked" }, async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await openSettings(herdr);
+      await herdr.key("m");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+    });
+    await journey.outcome("model-locked", "Nothing is downloaded: the model can change once the dictation ends", async () => {
+      await expect(herdr).toShowInMod(popup, "The model can change once the dictation ends");
+      await expect(herdr).toShowInMod(popup, "Settings apply once the dictation ends");
+      await expect(herdr).not.toShowInMod(popup, "Downloading small · 0%");
+      await expect(herdr).toShowInMod(popup, "model:base");
+    });
+  });
+
+  test("Remove the mic and add it again", async ({ herdr, journey, earful }) => {
+    await start(earful, "Without the mic");
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("open-settings-mic", "You right-click the mic", { branch: "remove the mic" }, () => rightClickMic(herdr));
+    await journey.you("remove-mic", "You press R: “Remove the mic”", () => herdr.key("r"));
+    await journey.outcome("mic-removed", "The mic is gone; the popup offers to add it again", async () => {
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+    });
+    await journey.you("dictate-without-mic", "You close the popup and press Ctrl+Space in the agent's pane", async () => {
+      await herdr.key("Escape");
+      await expect(herdr).not.toShowOverlay(mod);
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("control-while-recording", "The control appears at the mic's spot while it records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+    });
+    await journey.you("finish-without-mic", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.outcome("inserted-without-mic", "The text is in the agent's input and the check mark shows", async () => {
+      await expect(herdr).toShowInMod(mod, "inserted");
+      await expect(herdr).toShowInTerminal(terminal, "> Without the mic");
+    });
+    await journey.check("hidden-again", "Then nothing is drawn again", async () => {
+      await expect(herdr).toShowInMod(mod, "mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+    });
+    await journey.you("add-mic-again", "You open the popup from the palette's entry and press A: “Add the mic”", async () => {
+      await openSettings(herdr);
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+      await herdr.key("a");
+    });
+    await journey.outcome("mic-back", "The mic is back at the bottom right", async () => {
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+      await expect(herdr).toShowInMod(popup, "Remove the mic");
+    });
+  });
+
+  test("Remove and add the mic on Herdr's own layout", async ({ herdr, journey, earful }) => {
+    await start(earful, "On the copy");
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("open-settings-main", "You right-click the mic, then switch to herdr's own layout, “Herdr”", { branch: "Herdr's own layout" }, async () => {
+      await rightClickMic(herdr);
+      await herdr.do("layout.switch", { name: "main" });
+      await expect(herdr).toShowLayout("main");
+    });
+    await journey.check("main-no-mic", "“Herdr” has no mic; the popup offers to add it", async () => {
+      await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+    });
+    await journey.you("add-on-main", "You press A: “Add the mic”", () => herdr.key("a"));
+    await journey.outcome("copy-with-mic", "herdr shows the copy “Herdr + mic” with the mic", async () => {
+      await expect(herdr).toShowLayout("main-mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+      await expect(herdr).toShowInMod(popup, "Remove the mic");
+    });
+    await journey.you("remove-on-copy", "You press R: “Remove the mic”", () => herdr.key("r"));
+    await journey.outcome("copy-key-only", "The mic is gone; the copy stays, so the key still dictates", async () => {
+      await expect(herdr).toShowLayout("main-mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+      await expect(herdr).not.toShowInMod(popup, "Couldn't change the layout");
+    });
+    await journey.you("dictate-on-copy", "You close the popup and press Ctrl+Space in the agent's pane", async () => {
+      await herdr.key("Escape");
+      await expect(herdr).not.toShowOverlay(mod);
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("recording-on-copy", "The control appears at the mic's spot while it records", async () => {
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+    });
+    await journey.you("finish-on-copy", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.outcome("inserted-on-copy", "The text is in the agent's input, and the control goes away again", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> On the copy");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+    });
+    await journey.you("add-on-copy", "You open the settings from the palette and press A: “Add the mic”", async () => {
+      await openSettings(herdr);
+      await herdr.key("a");
+    });
+    await journey.outcome("copy-mic-back", "The mic is back on the copy", async () => {
+      await expect(herdr).toShowLayout("main-mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+      await expect(herdr).toShowInMod(popup, "Remove the mic");
+    });
+  });
+
+  test.describe("in the dark theme", () => {
+    test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true }, appearance: "dark" } });
+
+    test("Words in the dark theme", async ({ herdr, journey, earful }) => {
+      await earful.start({
+        audio: { source: "wav", path: earful.writeTone(120), device: "Built-in Microphone" },
+        transcripts: [{ result: "text", text: "In the dark", delay_ms: 300, until: "transcribed" }, { result: "no_speech", delay_ms: 300 }],
+      });
+      // Steps of their own: shared steps must look alike in every path, and this one is dark.
+      let terminal = "";
+      await journey.note("start-dark", "An agent runs, in herdr's dark theme; the mic sits at the bottom right", async () => {
+        terminal = await openAgent(herdr);
+      });
+      await journey.you("dictate-dark", "You dictate with Ctrl+Space, twice", { branch: "dark theme" }, async () => {
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(mod, "Transcribing", { keep: true });
+      });
+      await journey.check("transcribing-dark", "“Transcribing” reads at 14 px in the dark theme too", async () => {
+        await expect(herdr).toShowInMod(mod, "Transcribing");
+      });
+      await journey.service("transcribed-dark", "The text is transcribed", async () => {
+        earful.release("transcribed");
+        await expect(herdr).toShowInTerminal(terminal, "> In the dark");
+      });
+      await journey.you("dictate-silent-dark", "You dictate again, saying nothing", async () => {
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+        await herdr.key("space", "Control_L");
+      });
+      await journey.outcome("note-dark", "The note “Didn't hear anything” reads in the dark theme", async () => {
+        await expect(herdr).toShowInMod(mod, "Didn't hear anything");
+      });
+    });
+  });
+});

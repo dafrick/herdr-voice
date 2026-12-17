@@ -64,12 +64,16 @@ export type Journey = Record<StepKind, StepFn> & {
  *   Earful on PATH, for setup journeys that install it (`earful.serveRelease`). Either way a service the window
  *   starts reads the path's script (`EARFUL_TEST_SCRIPT`, see `earful.script`).
  * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
+ * - `shared`: values the mods share from the start (herdr-voice: that its setup has ended).
+ * - `appearance`: "dark" runs the path in herdr-app's dark theme (default light).
  * - `demo`: this journey, of one path, is the module's README demo: its path is also written to the module's
  *   `docs/demo.gif`, with the frames and times of `journey.frame()` and `hold`, cropped to `crop` (window pixels of
  *   the 1100 px wide screenshot).
  */
 export interface JourneyOptions {
   floating?: StartOptions["floating"];
+  shared?: StartOptions["shared"];
+  appearance?: StartOptions["appearance"];
   earful?: boolean | "installable";
   mergeKeys?: boolean;
   demo?: DemoOptions;
@@ -167,6 +171,8 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
       isolate: Boolean(journeyOptions.earful),
       env: journeyOptions.earful ? { EARFUL_TEST_SCRIPT: scriptPath("{root}") } : {},
       mergeKeys: journeyOptions.mergeKeys,
+      shared: journeyOptions.shared,
+      appearance: journeyOptions.appearance,
     });
     try {
       await use(herdr);

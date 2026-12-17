@@ -45,6 +45,10 @@ export interface StartOptions {
   env?: Record<string, string>;
   /** Merge each mod's suggested keys.json into the sandbox's keys (default true). */
   mergeKeys?: boolean;
+  /** Values the mods share (`shared`) from the start, e.g. that a mod's setup has ended. */
+  shared?: Record<string, unknown>;
+  /** herdr-app's look (default "light"): a path in "dark" shows how the UI reads in the dark theme. */
+  appearance?: "light" | "dark";
   /** The sandbox's name instead of a random one (tests of the fixture). */
   name?: string;
 }
@@ -258,7 +262,7 @@ export class Herdr {
       throw e;
     }
     try {
-      await h.install(mods, app);
+      await h.install(mods, app, options.shared ?? {}, options.appearance ?? "light");
       if (options.path || options.isolate) h.isolate(options.path);
       for (const [k, v] of Object.entries(options.env ?? {})) env[k] = v.replaceAll("{root}", h.root);
     } catch (e) {
@@ -280,8 +284,11 @@ export class Herdr {
     return h;
   }
 
-  /** The home before the first start: the mods under test, the welcome done, updates and sounds off, light look. */
-  private async install(mods: Mod[], app: string): Promise<void> {
+  /**
+   * The home before the first start: the mods under test, the welcome done, updates and sounds off, the light look
+   * unless `appearance` says dark, and `shared` values.
+   */
+  private async install(mods: Mod[], app: string, shared: Record<string, unknown>, appearance: "light" | "dark"): Promise<void> {
     const { stdout } = await exec(app, ["--version"], { env: this.env });
     const version = stdout.trim().split(/\s+/).pop()!;
     mkdirSync(join(this.home, "mods"), { recursive: true });
@@ -291,8 +298,8 @@ export class Herdr {
       cpSync(m.dir, join(this.home, "mods", m.name), { recursive: true, filter: (src) => !generated.has(src.split("/").pop()!) });
     }
     const json = (file: string, value: unknown) => writeFileSync(join(this.home, file), `${JSON.stringify(value, null, 2)}\n`);
-    json("shared.json", { "frame.welcomed": "skipped" });
-    json("settings.json", { appearance: "light", updates: "off", sounds: { enabled: false } });
+    json("shared.json", { "frame.welcomed": "skipped", ...shared });
+    json("settings.json", { appearance, updates: "off", sounds: { enabled: false } });
     json("update-notes.json", { last_run: version, presented: [] });
   }
 

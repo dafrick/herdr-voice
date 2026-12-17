@@ -17,19 +17,22 @@ area (see the preview). It floats over the terminals and never moves them. Its w
   kept), blocked color (the last attempt failed).
 - **Recording:** 200 px wide: a 26 px square × button (muted), a meter of 8 bars (4 px wide, 4 px gap, 3 to 16 px
   high, foreground color, rounded 2 px), and a 26 px ■ button in the theme's blocked color (the stop color). In the last 30 seconds
-  before the limit, a countdown ("29s", 12 px medium, working color) sits between the meter and ■ and the control
+  before the limit, a countdown ("29s", 14 px medium, working color) sits between the meter and ■ and the control
   grows 32 px.
 - **Starting / Transcribing:** 110 to 170 px: a pulsing mic (while starting) or a spinning ring in the accent color
-  (while transcribing, 900 ms a turn) and the word "Starting" or "Transcribing" in the muted color, 12 px. Hovering
+  (while transcribing, 900 ms a turn) and the word "Starting" or "Transcribing" in the muted color, 14 px. Hovering
   shows a × to cancel.
 - **Done:** an 18 px check mark in the done color for about 2 s, or "Discarded" (muted, with a × icon) for about
   1.5 s.
-- **Notes:** one line of 12 px text with a dot in the theme's status color (error: blocked, warning: working, drawn as a warning icon instead of a
+- **Notes:** one line of 14 px text with a dot in the theme's status color (error: blocked, warning: working, drawn as a warning icon instead of a
   dot, info: accent) and at most one small action button ("Insert", "Show", "Change", "Set up", "Choose microphone"). Notes
   last about 6 s and are as wide as their text.
 - **Popup:** an overlay with the last result (Copy, Copy without replacements, Insert again, Clear) and settings
   (microphone, toggle key, model, language, vocabulary, replacement rules `from = to`, recording limit, Save). The
   toggle key's "Change" offers only free keys and writes `keys.json` at once, locked while a dictation is active.
+  Model and language are lists (every model with its download size, which downloads one not yet installed;
+  languages by name). Buttons say on themselves that they worked ("Copied ✓", "Saved ✓"); Save is off while
+  nothing is unsaved, and closing with unsaved settings asks "Save changes?" (Save, Discard, Keep editing).
 
 Use only the theme's tokens (foreground, muted, accent, working, blocked, done, raised, hover) so it follows light
 and dark.
@@ -43,11 +46,11 @@ and dark.
 - **Finish:** click ■, or press Ctrl+Space again (in the same pane; from another pane it says "Busy · in <pane>"
   and keeps recording). The text goes to the pane the dictation started in. Never send Enter.
 - **Cancel:** click ×, or the palette entry "Voice: cancel". Nothing is typed or kept.
-- **Result:** success and cancel never raise a Herdr notification. Failures show a note on the control, and as a
-  Herdr notification only when the control is not on screen. If the pane closed or the paste failed, the text is put
-  on the clipboard ("Copied to clipboard", with Insert to paste it into the focused terminal); if that fails too it
-  is kept in the popup ("Couldn't copy · text kept", Show). Line breaks are joined into one line ("Joined into one
-  line") so nothing is submitted by accident.
+- **Result:** success and cancel never raise a Herdr notification. Failures show a note on the control. With the
+  mic removed, the control still appears at its spot while a dictation runs and for its note, then goes away. If
+  the pane closed or the paste failed, the text is put on the clipboard ("Copied to clipboard", with Insert to
+  paste it into the focused terminal); if that fails too it is kept in the popup ("Couldn't copy · text kept",
+  Show). Line breaks are joined into one line ("Joined into one line") so nothing is submitted by accident.
 - **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: set up and
   settings", which opens setup until it has ended (done or skipped), then the last result.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
@@ -62,10 +65,11 @@ and dark.
   goes into the person's `keys.json` `global` section as one new line, never replacing a binding; (4) the mic: "Add the mic"
   places a floating block `herdr-voice-mic` bottom right over the terminal area (on Herdr's own layout, in a copy
   named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
-  answers the key); "Remove the mic" in the popup undoes it; (5) practice: setup steps aside by the mic and the
-  person dictates once with the real mic or key; setup shows what it heard and types nothing; after 4 s of silence it
-  lists the microphones. Setup ends with Done. The wording of each step is in the herdr-app-ui spec ("Guided first
-  dictation", "A clear end to setup"). While setup is open the key never types into a terminal.
+  answers the key); the popup's "Remove the mic" leaves the hidden copy, and "Add the mic" brings it back; (5)
+  practice: setup steps aside by the mic and the person dictates once with the real mic or key; setup shows what it
+  heard and types nothing; after 4 s of silence it lists the microphones. Setup ends with Done. The wording of each
+  step is in the herdr-app-ui spec ("Guided first dictation", "A clear end to setup"). While setup is open the key
+  never types into a terminal.
 
 ## Built from
 

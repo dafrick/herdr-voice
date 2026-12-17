@@ -488,9 +488,9 @@
     {
       "id": "unlocked",
       "kind": "outcome",
-      "title": "With the dictation done, Save works again and the microphone list offers “Listen again”",
+      "title": "With the dictation done, settings can change again and the microphone list offers “Listen again”",
       "checks": [
-        "herdr-voice/popup shows \"Save\"",
+        "herdr-voice/popup shows \"Save (nothing unsaved)\"",
         "herdr-voice/popup shows \"Listen again\""
       ],
       "column": 8,

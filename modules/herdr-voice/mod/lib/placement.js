@@ -96,14 +96,21 @@ export function withoutMic(layout) {
 
 /**
  * A copy of `layout` with the mic floating at the bottom right of its tab node; `hidden` places the key-only copy.
- * `journey` (only in a journey sandbox) gives it the prop that lets it record what it shows, as the journeys' own
- * mic has. Any mic already there is replaced. Throws when the layout shows no tab.
+ * Any mic already there is replaced; its other props stay. `journey` (only in a journey sandbox) adds the prop that
+ * lets it record what it shows, as the journeys' own mic has. Throws when the layout shows no tab.
  */
 export function withMic(layout, { hidden = false, journey = false } = {}) {
+  let props = {};
+  for (const n of nodes(layout)) {
+    const mic = (n.floating ?? []).find(isMic);
+    if (mic) props = { ...(mic.content?.props ?? {}) };
+  }
+  delete props.hidden;
+  if (journey) props.journey = true;
   const copy = withoutMic(layout);
   const node = tabNode(copy);
   if (!node) throw new Error("this layout shows no terminals to put the mic over");
-  const block = { id: MIC_ID, content: { mod: MOD, props: { ...(hidden ? { hidden: true } : {}), ...(journey ? { journey: true } : {}) } }, edge: "bottom", align: "end" };
+  const block = { id: MIC_ID, content: { mod: MOD, props: hidden ? { ...props, hidden: true } : props }, edge: "bottom", align: "end" };
   node.floating = [...(node.floating ?? []), block];
   return copy;
 }

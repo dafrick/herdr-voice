@@ -118,6 +118,24 @@ export function coachAt(viewport, { mic }) {
 }
 
 /**
+ * The practice session a setup view ends when it closes or setup ends: its own, or, only for the window, the shared
+ * one the mic runs (`herdr-voice.practice-session`). A second setup view, opened from the palette meanwhile, never
+ * ends the window's practice (review of #45, A). `clear`: whether to clear the shared record.
+ */
+export function sessionToEnd({ window, own, shared }) {
+  const id = own ?? (window ? (shared?.id ?? null) : null);
+  return { id, clear: Boolean(shared) && (window || (own != null && shared.id === own)) };
+}
+
+/**
+ * The step the window names when setup needs one before the practice. Without a connection to Earful the models
+ * are unknown (`null`), so the step is Earful's, not the model's (review of #45, B).
+ */
+export function stepNeeded(now, { models }) {
+  return now === "model" && models === null ? "earful" : now;
+}
+
+/**
  * The model setup offers when the practice text looks wrong (spec "Guided first dictation"): the smallest one
  * larger than `selected`, of the same kind (English-only or not), or null when there is none.
  */

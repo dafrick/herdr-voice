@@ -182,8 +182,8 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).not.toShowInMod(popup, "Use Ctrl+Alt+Space");
     });
     await journey.you("finish-from-key", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
-    await journey.outcome("unlocked", "With the dictation done, Save works again and the microphone list offers “Listen again”", async () => {
-      await expect(herdr).toShowInMod(popup, "Save");
+    await journey.outcome("unlocked", "With the dictation done, settings can change again and the microphone list offers “Listen again”", async () => {
+      await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
       await expect(herdr).toShowInMod(popup, "Listen again");
     });
     await journey.you("listen-again", "You press L: “Listen again”", () => herdr.key("l"));

@@ -17,7 +17,7 @@ import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
-import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold } from "./lib/practice.js";
+import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, stepNeeded } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -315,9 +315,9 @@ export class SetupFlow {
    * Setup cancels it, so the mic shows no "Discarded" (lib/control.js).
    */
   endPracticeSession() {
-    const id = this.practice.id ?? shared(PRACTICE_SESSION_KEY)?.id ?? null;
+    const { id, clear } = sessionToEnd({ window: this.window, own: this.practice.id ?? null, shared: shared(PRACTICE_SESSION_KEY) });
     if (id && (this.lastState?.sessions ?? []).some((s) => s.id === id)) this.client?.call("dictation.cancel", { id }).catch(() => {});
-    if (shared(PRACTICE_SESSION_KEY)) setShared(PRACTICE_SESSION_KEY, null);
+    if (clear) setShared(PRACTICE_SESSION_KEY, null);
   }
 
   onState(state, cx) {
@@ -501,7 +501,7 @@ export class SetupFlow {
   shownRows() {
     const rows = this.rows();
     if (!this.window) return rows;
-    const now = this.current();
+    const now = stepNeeded(this.current(), { models: this.models });
     if (this.loaded && now !== "practice" && now !== "done") {
       const step = rows.find((r) => r.id === now);
       return [

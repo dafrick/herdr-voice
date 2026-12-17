@@ -18,7 +18,6 @@ import {
   exec,
   focused,
   nextCommand,
-  notify,
   openOverlay,
   panes,
   props,
@@ -27,7 +26,7 @@ import {
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { BARS, Control, DURATION, TEXT_PX, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, PRACTICE_SESSION_KEY, copyId, practiceHold } from "./lib/leader.js";
@@ -164,17 +163,15 @@ class Mic {
 
   /** Shows a timed form and schedules its end (in journeys: held until released). */
   show(form, cx) {
+    // The crossed-out mic is not timed. A copy without the mic does not draw it, so it says it as a note (spec
+    // "Control without the mic").
     if (form.kind === "nomic") {
-      // The crossed-out mic is not timed; a copy that is not drawn says it instead.
-      if (!this.onScreen()) notify({ title: form.text, level: form.level ?? "warning" });
-      return;
+      if (this.onScreen()) return;
+      form = hiddenForm(form);
     }
     const shown = form.id ? form : this.control.show(form);
-    if (!this.onScreen()) {
-      // Without the control on screen, a dictation that did not insert is a herdr-app notification (spec
-      // "Control not shown"); a successful insert never is.
-      // Setup says how its practice ended, so that needs no notification.
-      if ((shown.kind === "note" || shown.kind === "busy") && !shown.delivered && !shown.practice) notify({ title: shown.text, level: shown.level ?? "info" });
+    if (!this.onScreen() && shown.practice) {
+      // Setup shows how its practice ended; a copy without the mic draws the practice while it runs, not its end.
       this.control.expire(shown.id);
       return;
     }
@@ -197,7 +194,10 @@ class Mic {
     cx.notify();
   }
 
-  /** The control is drawn: a hook for "Skip, use the key" (task 7.7), which keeps a copy with `hidden`. */
+  /**
+   * The mic is in the layout. A copy with `hidden` ("Skip, use the key", "Remove the mic") draws the control only
+   * while it has something to say (lib/control.js, `drawnWhenHidden`).
+   */
   onScreen() {
     return props()?.hidden !== true;
   }
@@ -523,7 +523,7 @@ class Mic {
       else view.countdown = this.heldCountdown ??= view.countdown;
     }
     this.record(view);
-    if (!this.onScreen()) return div();
+    if (!this.onScreen() && !drawnWhenHidden(view)) return div();
     const iconButton = (id, icon, label, onClick, color) =>
       div()
         .id(id)
@@ -543,7 +543,7 @@ class Mic {
         })
         .child(svg(ICON(icon)).size(16).text_color(color ?? t.foreground));
     const cancel = iconButton("hv-cancel", "cancel", "Cancel dictation", (cx) => this.run(cx, (cx) => this.cancel(cx)), t.muted);
-    const word = (text, color) => div().flex_none().whitespace_nowrap().text_size(12).text_color(color ?? t.foreground).child(text);
+    const word = (text, color) => div().flex_none().whitespace_nowrap().text_size(TEXT_PX).text_color(color ?? t.foreground).child(text);
 
     let content;
     switch (view.kind) {
@@ -598,7 +598,7 @@ class Mic {
                 .py(2)
                 .rounded(6)
                 .bg(t.raised)
-                .text_size(12)
+                .text_size(TEXT_PX)
                 .font_medium()
                 .text_color(t.foreground)
                 .cursor_pointer()

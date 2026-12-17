@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COACH, coach, coachAt, doneLine, heardLine, nextHold, pickUp, practiceArmed, releaseHold } from "../../mod/lib/practice.js";
+import { COACH, coach, coachAt, doneLine, heardLine, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, stepNeeded } from "../../mod/lib/practice.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { PRACTICE_MS } from "../../mod/lib/leader.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
@@ -164,4 +164,17 @@ test("a practice cancelled by setup leaves the mic quiet; one the person cancell
   normal.attempt("t1");
   normal.started("d-3", "t1");
   assert.equal(ended(normal, "d-3").kind, "discarded");
+});
+
+test("only the window ends the shared practice session; another setup view ends only its own (review of #45, A)", () => {
+  assert.deepEqual(sessionToEnd({ window: true, own: null, shared: { id: "d-1" } }), { id: "d-1", clear: true });
+  assert.deepEqual(sessionToEnd({ window: false, own: null, shared: { id: "d-1" } }), { id: null, clear: false });
+  assert.deepEqual(sessionToEnd({ window: false, own: "d-2", shared: { id: "d-2" } }), { id: "d-2", clear: true });
+  assert.deepEqual(sessionToEnd({ window: true, own: null, shared: null }), { id: null, clear: false });
+});
+
+test("with Earful down, the step setup needs is the Earful step, not the model (review of #45, B)", () => {
+  assert.equal(stepNeeded("model", { models: null }), "earful");
+  assert.equal(stepNeeded("model", { models: [] }), "model");
+  assert.equal(stepNeeded("mic", { models: null }), "mic");
 });

@@ -147,9 +147,10 @@
     {
       "id": "recording-key-only",
       "kind": "check",
-      "title": "It records, with nothing drawn",
+      "title": "The control appears at the mic's spot while it records",
       "checks": [
-        "herdr-voice shows \"recording\""
+        "herdr-voice shows \"recording\"",
+        "shows floating block \"herdr-voice-mic\", drawn"
       ],
       "column": 3,
       "row": 1,
@@ -324,9 +325,11 @@
     {
       "id": "copied-note",
       "kind": "outcome",
-      "title": "A herdr notification says “Copied to clipboard”; the text is on the clipboard",
+      "title": "The control says “Copied to clipboard”, as the mic would; no herdr notification; the text is on the clipboard",
       "checks": [
-        "shows note \"Copied to clipboard\""
+        "herdr-voice shows \"Copied to clipboard\"",
+        "shows floating block \"herdr-voice-mic\", drawn",
+        "no notification"
       ],
       "column": 6,
       "row": 0,
@@ -363,12 +366,26 @@
       ]
     },
     {
+      "id": "gone-again",
+      "kind": "check",
+      "title": "Once the message ends, the control disappears again",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "shows floating block \"herdr-voice-mic\", drawing nothing"
+      ],
+      "column": 7,
+      "row": 0,
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
       "id": "click-show",
       "kind": "you",
       "title": "You click Show",
       "checks": [],
       "column": 7,
-      "row": 0,
+      "row": 1,
       "paths": [
         "no-clipboard"
       ]
@@ -379,7 +396,7 @@
       "title": "You open another agent",
       "checks": [],
       "column": 7,
-      "row": 1,
+      "row": 2,
       "paths": [
         "pane-closed"
       ]
@@ -503,6 +520,13 @@
     {
       "from": "finish-key-only",
       "to": "copied-note",
+      "paths": [
+        "mic-not-on-screen"
+      ]
+    },
+    {
+      "from": "copied-note",
+      "to": "gone-again",
       "paths": [
         "mic-not-on-screen"
       ]
@@ -679,7 +703,8 @@
         "recording-key-only",
         "close-pane-key-only",
         "finish-key-only",
-        "copied-note"
+        "copied-note",
+        "gone-again"
       ]
     },
     {
