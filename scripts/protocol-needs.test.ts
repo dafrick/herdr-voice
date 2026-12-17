@@ -74,7 +74,7 @@ test("a JavaScript client's uses are what it sends: methods, params and values, 
   const src = [
     'const SINK = known("Sink", ["clipboard", "return"]);',
     "await client.call('dictation.start', { sink: SINK[\"return\"], target, ...rest, patch: { deep: 1 } });",
-    'await c.call("result.copy", { variant: what ? "final" : "raw" });',
+    'await c.call("result.copy", { variant: what === "copy" ? "final" : "raw" });',
     'const e = knownEvents(["event.state"]); known("ErrorCode", ["busy"]);',
     '// client.call("commented.out", {})',
   ].join("\n");

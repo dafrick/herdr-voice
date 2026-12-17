@@ -243,7 +243,8 @@ export function jsUses(client: string, files: Record<string, string>): Use[] {
           if (e) add({ kind: "enum value", of: e, name: (a ?? b)! }, m.index);
           return e ? " " : all;
         });
-        for (const v of rest.matchAll(/(["'])([^"']*)\1/g)) add({ kind: "value", of: `method ${method}`, name: key, value: v[2] }, m.index);
+        // A literal compared with (`what === "copy"`) is read, not sent.
+        for (const v of rest.replace(/[!=]==?\s*(["'])[^"']*\1/g, " ").matchAll(/(["'])([^"']*)\1/g)) add({ kind: "value", of: `method ${method}`, name: key, value: v[2] }, m.index);
       }
     }
   }
