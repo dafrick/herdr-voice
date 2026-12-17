@@ -34,7 +34,8 @@ PATH.
 ## First run
 
 Open the palette and run "Voice: set up and settings". Setup has five steps; Enter runs the active step's main
-button, Done closes it at the end, and you can run setup again any time.
+button, Done closes it at the end. Once it has ended, the same entry opens the settings; "Run setup again" at
+their top brings setup back.
 
 1. **Dictation service.** Uses the `earful` on your PATH when it fits. Otherwise it offers to install the release
    the mod pins, checked against its SHA-256, into `~/.local/share/earful/`, without root and without touching PATH.

@@ -241,6 +241,12 @@ saved on request and apply to the next dictation.
 - **WHEN** the person adds a term in the popup and saves
 - **THEN** the next dictation uses the updated list
 
+#### Scenario: Run setup again
+- **GIVEN** setup has ended, so the palette entry opens the settings
+- **WHEN** the person clicks "Run setup again" (or presses S)
+- **THEN** setup shows again from the start, its done steps ticked, and offers the practice; until it ends again the
+  palette entry opens setup
+
 #### Scenario: Settings locked while active
 - **GIVEN** a dictation is active
 - **THEN** the save button is disabled and says settings apply once the dictation ends

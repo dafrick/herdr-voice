@@ -104,7 +104,7 @@
     {
       "id": "palette",
       "kind": "you",
-      "title": "You open the palette and type “Dictate”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 2,
       "row": 3,
@@ -150,7 +150,7 @@
     {
       "id": "palette-choose",
       "kind": "you",
-      "title": "You choose “Dictate: start or finish”",
+      "title": "You choose “Voice: start or finish”",
       "checks": [],
       "column": 3,
       "row": 1,
