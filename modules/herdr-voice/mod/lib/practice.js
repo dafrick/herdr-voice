@@ -2,6 +2,7 @@
 // `return`, so nothing is typed anywhere, coached as each state of the control appears. Plain functions, tested in
 // Node (tests/unit/setup.test.ts).
 import { FLOOR, takeDevices } from "./devicetest.js";
+import { PRACTICE_MS } from "./leader.js";
 
 /** What the person reads aloud. */
 export const SENTENCE = "Open the settings file and add a test for the parser.";
@@ -65,8 +66,42 @@ export function practiceArmed(p, { window }) {
   return Boolean(window) && (p.phase === "idle" || p.phase === "running") && !p.flat && !p.offer;
 }
 
+/**
+ * Setup's hold on the toggle key (shared `herdr-voice.practice`, design 21): what this setup view writes there, or
+ * undefined to leave it. Every open setup view holds the key, so it never types into the terminal under setup.
+ * `mine` is `{by, window, armed}`: the view's id, whether it is setup's window, and whether the key practises now.
+ * One view owns the hold: a fresh hold of another view is left alone, unless this is the window taking over from a
+ * dialog, so two views never rewrite it in turn (each write redraws every mod). The owner writes only when what it
+ * wants changed or the hold would run out before its next heartbeats.
+ */
+export function nextHold(current, mine, now = Date.now()) {
+  const fresh = Boolean(current) && typeof current.until === "number" && current.until > now;
+  if (fresh && current.by !== mine.by && (current.window || !mine.window)) return undefined;
+  const same = fresh && current.by === mine.by && current.armed === mine.armed && current.window === mine.window;
+  if (same && current.until - now > PRACTICE_MS / 2) return undefined;
+  return { until: now + PRACTICE_MS, armed: mine.armed, by: mine.by, window: mine.window };
+}
+
+/** What a closing setup view writes to the hold: null when it owns it, else undefined (another view's hold stays). */
+export function releaseHold(current, by) {
+  return current?.by === by ? null : undefined;
+}
+
+/**
+ * Whether setup should follow the practice dictation the mic named in shared `herdr-voice.practice-session` (`id`):
+ * "live" when Earful lists it or a level of it arrived, "ended" when its outcome came already (the id can arrive
+ * after the session's own events), else null. Never one setup follows or followed, nor while the microphones are
+ * listed or after the practice ended.
+ */
+export function pickUp(p, id, { sessions = [], last = null, level = null } = {}) {
+  if (!id || p.id || id === p.lastId || p.flat || p.phase === "done" || p.phase === "skipped") return null;
+  if ((sessions ?? []).some((s) => s.id === id) || level === id) return "live";
+  if (last?.id === id) return "ended";
+  return null;
+}
+
 /** The size of setup's window during the practice, in px. */
-export const COACH = { width: 340, height: 290 };
+export const COACH = { width: 340, height: 270 };
 
 /**
  * Where setup's window goes during the practice (`openOverlay`'s `at`, its top left): at the bottom right of

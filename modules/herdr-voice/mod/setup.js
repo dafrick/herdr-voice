@@ -17,7 +17,7 @@ import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
-import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, practiceArmed } from "./lib/practice.js";
+import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -46,14 +46,25 @@ export function levelBars(levels, color) {
     );
 }
 
+/** A setup view's id in the hold on the toggle key. */
+export function newHoldId() {
+  return `s-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export class SetupFlow {
   /**
-   * `owner`: the popup, which `tryIt(cx)` (setup steps aside for the practice), `closeSelf()` and `journey`.
-   * `window`: this is setup's window by the mic, showing only the practice.
+   * `owner`: the popup, which `tryIt(cx)` (setup steps aside for the practice), `backToSetup(cx)`, `closeSelf()` and
+   * `journey`. `window`: this is setup's window by the mic, showing only the practice. `holdId`: this view's id in the
+   * hold on the toggle key; the view that opened this one passes it, having taken the hold for it already.
    */
-  constructor(owner, { window = false } = {}) {
+  constructor(owner, { window = false, holdId = null } = {}) {
     this.owner = owner;
     this.window = window;
+    this.holdId = holdId ?? newHoldId();
+    /** Texts of results by session id, so a practice picked up late still finds its transcript. */
+    this.results = new Map();
+    /** The last `event.state`, so a practice session named after its events is still picked up (render). */
+    this.lastState = null;
     this.found = null;
     this.lock = null;
     this.lockError = null;
@@ -105,6 +116,7 @@ export class SetupFlow {
             client.on(EVENT["event.level"], (level) => this.onLevel(level, cx));
             client.on(EVENT["event.result"], (result) => {
               // The result can come before or after the state that ends the dictation.
+              if (result?.id) this.results.set(result.id, result.text);
               if (result?.id && (result.id === this.practice.id || result.id === this.practice.lastId)) this.practice.transcript = result.text;
               cx.notify();
             });
@@ -260,50 +272,60 @@ export class SetupFlow {
 
   // ---- practice ----------------------------------------------------------------------------------------------
 
-  practiceActive() {
-    return this.current() === "practice";
+  /**
+   * Holds the toggle key while this setup view is open (design 21, "Leader"; lib/practice.js, nextHold), so the key
+   * never types into the terminal under setup: armed while setup's window waits for the key or the mic, so the mic
+   * practises; not armed otherwise, so the key does nothing. Called from render and on the popup's heartbeat.
+   */
+  holdKey() {
+    const p = this.practice;
+    const armed = this.window && this.loaded && this.current() === "practice" && practiceArmed(p, { window: true });
+    const write = nextHold(shared(PRACTICE_KEY), { by: this.holdId, window: this.window, armed });
+    if (write !== undefined) setShared(PRACTICE_KEY, write);
+  }
+
+  /** The popup's heartbeat: keeps the hold while setup is open, so a popup that is gone frees the key soon. */
+  renewHold() {
+    this.holdKey();
+  }
+
+  /** This view closes: it gives up the hold if it owns it (lib/practice.js, releaseHold). */
+  releaseKey() {
+    if (releaseHold(shared(PRACTICE_KEY), this.holdId) === null) setShared(PRACTICE_KEY, null);
   }
 
   /**
-   * Holds the toggle key while the practice step shows (design 21, "Leader"): `armed` while setup waits for the key
-   * or the mic in its window, so the mic practises; not armed in the dialog or while the microphones are listed, so
-   * nothing is typed into the terminal under setup. `on`: the practice step shows. Writes shared state only when the
-   * hold changes (or another popup dropped it), as every write redraws every mod.
+   * Follows the practice dictation the mic named in shared `herdr-voice.practice-session` (lib/practice.js, pickUp),
+   * whether its id came before or after the session's own events.
    */
-  holdKey(on) {
-    const want = on ? { armed: practiceArmed(this.practice, { window: this.window }) } : null;
-    const now = shared(PRACTICE_KEY);
-    this.holding = want;
-    if (!want) {
-      if (this.held) setShared(PRACTICE_KEY, null);
-      this.held = false;
-      return;
-    }
-    if (now && now.armed === want.armed && now.until > Date.now()) return;
-    this.held = true;
-    setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS, armed: want.armed });
-  }
-
-  /** The popup's heartbeat: keeps the hold while practice runs, so a popup that is gone frees the key soon. */
-  renewHold() {
-    if (this.holding) setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS, armed: this.holding.armed });
-  }
-
-  /** Follows the practice dictation the mic started (shared `herdr-voice.practice-session`) while it is active. */
-  adopt(state) {
+  adopt({ sessions = [], last = null, level = null } = {}) {
     const p = this.practice;
     const id = shared(PRACTICE_SESSION_KEY)?.id;
-    if (!this.window || !id || p.id || id === p.lastId || p.flat) return;
-    if (!(state?.sessions ?? []).some((s) => s.id === id)) return;
-    Object.assign(p, { id, phase: "running", transcript: null, state: "starting", watch: new FlatWatch(), lastId: null, levels: [] });
+    if (!this.window) return false;
+    const found = pickUp(p, id, { sessions, last, level });
+    if (!found) return false;
+    const listed = sessions.find((s) => s.id === id);
+    Object.assign(p, { id, phase: "running", transcript: this.results.get(id) ?? null, state: listed?.state ?? (level ? "recording" : "starting"), watch: new FlatWatch(), lastId: null, levels: [] });
     this.error = null;
+    return true;
+  }
+
+  /**
+   * Stops what the practice left running: the mic's practice dictation (Esc, Skip, Done) and the shared name of it.
+   * Setup cancels it, so the mic shows no "Discarded" (lib/control.js).
+   */
+  endPracticeSession() {
+    const id = this.practice.id ?? shared(PRACTICE_SESSION_KEY)?.id ?? null;
+    if (id && (this.lastState?.sessions ?? []).some((s) => s.id === id)) this.client?.call("dictation.cancel", { id }).catch(() => {});
+    if (shared(PRACTICE_SESSION_KEY)) setShared(PRACTICE_SESSION_KEY, null);
   }
 
   onState(state, cx) {
     const p = this.practice;
     if (state?.needs) this.needs = state.needs;
     else this.needs = [];
-    this.adopt(state);
+    this.lastState = state;
+    this.adopt({ sessions: state?.sessions ?? [], last: state?.last_outcome ?? null });
     if (p.id) {
       const s = (state?.sessions ?? []).find((x) => x.id === p.id);
       if (s) p.state = s.state;
@@ -312,6 +334,9 @@ export class SetupFlow {
         p.lastId = p.id;
         p.id = null;
         p.state = null;
+        // The practice is over: nothing follows it any more.
+        if (shared(PRACTICE_SESSION_KEY)?.id === p.lastId) setShared(PRACTICE_SESSION_KEY, null);
+        if (p.transcript === null && this.results.has(p.lastId)) p.transcript = this.results.get(p.lastId);
         if (code === OUTCOME.returned) {
           p.phase = "heard";
           // Should the result event be lost, the kept result has the same text.
@@ -342,6 +367,8 @@ export class SetupFlow {
 
   onLevel(level, cx) {
     const p = this.practice;
+    // A level of the mic's practice before its id reached setup: follow it from here.
+    if (!p.id && level?.id) this.adopt({ level: level.id });
     if (!p.id || level?.id !== p.id || p.state !== "recording" || p.flat) return;
     // Drawn by setup itself only with the key alone; the mic draws them otherwise.
     p.levels = Array.isArray(level.levels) ? level.levels : [];
@@ -427,13 +454,13 @@ export class SetupFlow {
     // Forget the microphone list first, so a practice that ends later never starts a device test (endPractice).
     endPractice(this.practice, how);
     if (testing) this.client?.call("devices.unmonitor", {}).catch(() => {});
-    this.holdKey(false);
+    this.endPracticeSession();
     setShared(SETUP_DONE_KEY, true);
   }
 
   close() {
-    if (this.practice.id) this.client?.call("dictation.cancel", { id: this.practice.id }).catch(() => {});
-    this.holdKey(false);
+    this.endPracticeSession();
+    this.releaseKey();
     this.client?.close();
   }
 
@@ -466,10 +493,28 @@ export class SetupFlow {
     return doneLine(this.keyName());
   }
 
-  /** The rows this view shows: every step in the dialog, the practice alone in the window. */
+  /**
+   * The rows this view shows: every step in the dialog, the practice alone in the window. Should an earlier step need
+   * doing again while the window is open (the mic removed, Earful or the model gone), the window says which and
+   * offers "Back to setup" (review of #45).
+   */
   shownRows() {
     const rows = this.rows();
-    return this.window ? rows.filter((r) => r.id === "practice") : rows;
+    if (!this.window) return rows;
+    const now = this.current();
+    if (this.loaded && now !== "practice" && now !== "done") {
+      const step = rows.find((r) => r.id === now);
+      return [
+        {
+          id: "back",
+          title: "Try it",
+          state: "active",
+          text: `Setup needs a step before you can try it: ${step?.title ?? now}.`,
+          buttons: [{ id: "hv-back", label: "Back to setup", primary: true, run: (cx) => this.owner.backToSetup(cx) }],
+        },
+      ];
+    }
+    return rows.filter((r) => r.id === "practice");
   }
 
   /** The window points down at the mic while it waits for it to be used. */
@@ -668,7 +713,11 @@ export class SetupFlow {
 
   render(t, cx) {
     const now = this.current();
-    this.holdKey(now === "practice");
+    this.holdKey();
+    // The mic's practice id may have come after the session's events: pick the session up from the last state.
+    if (cx && this.window && !this.practice.id && pickUp(this.practice, shared(PRACTICE_SESSION_KEY)?.id, { sessions: this.lastState?.sessions, last: this.lastState?.last_outcome })) {
+      this.onState(this.lastState, cx);
+    }
     const button = (b) =>
       h_flex()
         .id(b.id)
@@ -764,19 +813,20 @@ export class SetupFlow {
       // In the dialog Done is in the footer, beside Settings (popup.js).
       if (this.window) body.child(h_flex().child(button({ id: "hv-finish-setup", label: "Done", primary: true, run: () => this.done() })));
     }
-    if (this.pointsAtMic()) {
-      // An arrow down to the mic, which sits just below this window's bottom right corner (lib/practice.js, coachAt).
-      body.child(
-        h_flex()
-          .justify_end()
-          .items_center()
-          .gap(6)
-          .text_size(11.5)
-          .text_color(t.accent)
-          .child("The mic")
-          .child(svg(ICON("arrow-down")).size(16).flex_none().text_color(t.accent)),
-      );
-    }
     return body;
+  }
+
+  /** The window's footer while it points at the mic: an arrow down to it, at the window's bottom right corner. */
+  renderArrow(t) {
+    if (!this.pointsAtMic()) return null;
+    return h_flex()
+      .flex_1()
+      .justify_end()
+      .items_center()
+      .gap(6)
+      .text_size(11.5)
+      .text_color(t.accent)
+      .child("The mic")
+      .child(svg(ICON("arrow-down")).size(16).flex_none().text_color(t.accent));
   }
 }
