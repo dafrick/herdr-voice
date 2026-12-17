@@ -18,6 +18,7 @@ Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (
 - [ ] 3.1 Journey option `earful: "real"`: `*.real.journey.ts` skipped by `journey-run` and `journey-check`, a virtual mic per sandbox, a release build of Earful served to the mod's setup, output to `.dev/journeys/real/`, the model cache and `--download` (design 3); recipe `journey-real`; runner tests
 - [ ] 3.2 `modules/herdr-voice/tests/journeys/setup.real.journey.ts`: setup, Earful install, model download, "Try it" with the mic, the clip's words in a pane, unsent
 - [ ] 3.3 Workflow running `journey-real` on `*-rc.*` tags and by hand, with the model cache; in the `actions-check` rules
+- [ ] 3.4 Measure the job's time on an rc tag; budget about 15 minutes, trim the journeys if it takes more than about 20
 
 ## 4. Plans and charters
 
