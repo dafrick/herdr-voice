@@ -429,6 +429,32 @@ mod tests {
         (recording, rx.try_iter().collect())
     }
 
+    /// Records until an event matches `done` (or `ceiling` passes), then finishes; returns every event.
+    fn record_until(
+        source: &dyn AudioSource,
+        done: impl Fn(&CaptureEvent) -> bool,
+        ceiling: Duration,
+    ) -> (Recording, Vec<CaptureEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let capture = start(source, &DeviceChoice::System, &options(), move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let deadline = Instant::now() + ceiling;
+        let mut events = Vec::new();
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let Ok(e) = rx.recv_timeout(left) else { break };
+            let stop = done(&e);
+            events.push(e);
+            if stop {
+                break;
+            }
+        }
+        let recording = capture.finish().unwrap();
+        events.extend(rx.try_iter());
+        (recording, events)
+    }
+
     fn record(source: &dyn AudioSource, wait: Duration) -> (Recording, Vec<CaptureEvent>) {
         record_with(source, &options(), wait)
     }
@@ -454,7 +480,16 @@ mod tests {
             lose_at_end: false,
             released: Arc::clone(&released),
         };
-        let (rec, events) = record(&mic, Duration::from_millis(300));
+        let expected = level(0.25 * std::f32::consts::FRAC_1_SQRT_2);
+        let full_second = |e: &CaptureEvent| match e {
+            CaptureEvent::Level(l) => l.iter().all(|&l| (l - expected).abs() < 0.02),
+            _ => false,
+        };
+        // Wait for the series that covers the sine in every window, not for a fixed time: under load the worker
+        // may take far longer than usual to get through the second.
+        let started = Instant::now();
+        let (rec, events) = record_until(&mic, full_second, Duration::from_secs(10));
+        let elapsed = started.elapsed();
         assert!(released.load(Ordering::SeqCst), "the device is released");
         assert_eq!(rec.samples.len(), 16_000);
         assert_eq!(rec.duration_ms(), 1000);
@@ -474,12 +509,12 @@ mod tests {
         // The whole second arrives at once: levels are not sent faster than LEVEL_INTERVAL, and the newest
         // series is sent once the interval has passed.
         let levels = levels(&events);
+        let most = (elapsed.as_secs_f64() / LEVEL_INTERVAL.as_secs_f64()) as usize + 1;
         assert!(
-            (1..=4).contains(&levels.len()),
-            "{} level events in 300 ms",
+            (1..=most).contains(&levels.len()),
+            "{} level events in {elapsed:?}",
             levels.len()
         );
-        let expected = level(0.25 * std::f32::consts::FRAC_1_SQRT_2);
         let last = levels.last().unwrap();
         assert!(
             last.iter().all(|&l| (l - expected).abs() < 0.02),
