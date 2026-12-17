@@ -135,6 +135,20 @@ export class Popup {
     closeOverlay(props()?.overlay);
   }
 
+  /**
+   * "Run setup again" (S): setup from the start, its done steps ticked; until it ends again (Done, or Skip at the
+   * practice) the palette opens setup too.
+   */
+  runSetup(cx) {
+    this.link.hidePicker();
+    setShared(SETUP_DONE_KEY, false);
+    this.setupFlow = new SetupFlow(this);
+    cx.spawn(async (cx) => {
+      await this.setupFlow.load(cx);
+      cx.notify();
+    });
+  }
+
   /** Leaves setup for the result and settings (its Done, or "Settings" while it runs). */
   showSettings(cx) {
     this.setupFlow?.close();
@@ -456,6 +470,7 @@ export class Popup {
     const shown = this.setupFlow
       ? this.setupFlow.words()
       : [
+          "Run setup again",
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
           outcomeNote(this.result?.outcome),
@@ -567,6 +582,10 @@ export class Popup {
           closeOverlay(p.overlay);
           cx.stop_propagation();
         } else if (this.setupFlow?.key(e.key, cx)) cx.stop_propagation();
+        else if (!this.setupFlow && e.key === "s" && this.handle.is_focused()) {
+          this.runSetup(cx);
+          cx.stop_propagation();
+        }
       })
       .size_full()
       .bg(t.popover)
@@ -579,6 +598,25 @@ export class Popup {
         .pb(4)
         .items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Voice"))
+        // Settings: setup can always run again (S).
+        .when(!this.setupFlow, (el) =>
+          el.child(
+            div()
+              .id("hv-run-setup")
+              .mr(10)
+              .px(8)
+              .py(3)
+              .rounded(6)
+              .border_1()
+              .border_color(t.input)
+              .bg(t.raised)
+              .text_size(11.5)
+              .cursor_pointer()
+              .hover((s) => s.opacity(0.88))
+              .on_click((_e, cx) => this.runSetup(cx))
+              .child("Run setup again"),
+          ),
+        )
         .child(div().id("hv-close").text_size(11).text_color(t.dim).cursor_pointer().on_click(() => closeOverlay(p.overlay)).child("Esc")),
     );
     const body = v_flex().id("hv-body").flex_1().min_h(0).px(16).pb(8).overflow_y_scrollbar();
