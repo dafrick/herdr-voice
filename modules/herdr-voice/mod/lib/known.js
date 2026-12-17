@@ -38,7 +38,7 @@ export const NOTE = known("NoteCode", ["joined_lines", "device_fallback"]);
 export const REASON = known("Reason", ["target_gone", "insert_failed", "too_large", "clipboard_unavailable"]);
 export const STATE = known("SessionState", ["starting", "recording"]);
 export const NEED = known("Need", ["model"]);
-export const SINK = known("Sink", ["herdr-terminal"]);
+export const SINK = known("Sink", ["herdr-terminal", "return"]);
 export const ERROR = known("ErrorCode", [
   "protocol_too_old",
   "protocol_too_new",

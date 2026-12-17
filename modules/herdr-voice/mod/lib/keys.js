@@ -80,6 +80,17 @@ export function keyStatus(bindings) {
   return taken ? { free, taken } : { free };
 }
 
+/**
+ * Setup's key step as a picker (owner feedback on rc.1), from `keyStatus`: `{rows: [{id, label, on}], pick}`, every
+ * free key the popup offers too, Ctrl+Space marked suggested. `pick` is the key the arrows are on: the person's
+ * pick while it is still free, else the first free key. No rows once the toggle is bound.
+ */
+export function keyPicks(status, pick) {
+  const free = status?.bound ? [] : (status?.free ?? []);
+  const on = free.includes(pick) ? pick : (free[0] ?? null);
+  return { rows: free.map((key) => ({ id: key, label: `${keyLabel(key)}${key === DEFAULT_KEY ? " · suggested" : ""}`, on: key === on })), pick: on };
+}
+
 /** Setup's words when a key runs something else: the key, not the action id that holds it. */
 export function inUse(key) {
   return `${keyLabel(key)} is already in use; pick another key.`;

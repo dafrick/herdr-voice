@@ -159,10 +159,19 @@ export class Control {
     this.levels.fill(0);
   }
 
-  /** `dictation.start` answered with `id`. */
-  started(id, terminal) {
+  /** `dictation.start` answered with `id`; `practice`: setup's practice dictation (sink `return`, no terminal). */
+  started(id, terminal, { practice = false } = {}) {
     this.starting = null;
-    this.mine = { id, terminal };
+    this.mine = { id, terminal, ...(practice ? { practice } : {}) };
+  }
+
+  /**
+   * Whether a press of the key (`source` "key") in `here`, the focused terminal, is in another pane than our
+   * dictation's: then it shows Busy instead of finishing. A click on the mic, and the practice, which has no pane,
+   * never are.
+   */
+  elsewhere(here, source) {
+    return Boolean(this.mine && !this.mine.practice && source !== "click" && here && here !== this.mine.terminal);
   }
 
   /**
@@ -198,10 +207,13 @@ export class Control {
     }
     if (!last || last.id !== this.mine.id) return null;
     const device = this.mine.device;
+    const practice = this.mine.practice;
     this.mine = null;
     if (this.shownOutcome === last.id) return null;
     this.shownOutcome = last.id;
     const form = outcomeForm(last, device);
+    // Setup shows how the practice ended; a mic that is not drawn need not notify about it.
+    if (practice) form.practice = true;
     if (form.kind === "nomic") {
       // Not a timed form: the crossed-out mic stays until the next attempt. Returned so a copy that is not
       // drawn can notify instead.
@@ -229,7 +241,7 @@ export class Control {
 
   /**
    * What the control shows. `ctx`: `{terminal: boolean}` (a terminal has focus), `hovered`, `label(terminal)`
-   * (a short name for a terminal), `visible` (the control is on screen).
+   * (a short name for a terminal), `visible` (the control is on screen), `practice` (setup waits for the practice).
    * Returns `{size, kind, width, text?, level?, action?, cancel?, finish?, countdown?, badge?, dim?}`.
    */
   view(ctx = {}) {
@@ -259,7 +271,8 @@ export class Control {
     if (this.setup) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
     if (this.noMic) return { size: "minimal", kind: "nomic", width: SIZE.minimal };
     if (this.needsModel) return { size: "minimal", kind: "mic", badge: "setup", width: SIZE.minimal, dim: false };
-    return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false, width: SIZE.minimal };
+    // While setup waits for the practice, the mic is the thing to click: never dimmed.
+    return { size: "minimal", kind: "mic", badge: this.badge, dim: ctx.terminal === false && !ctx.practice, width: SIZE.minimal };
   }
 
   smallWidth(text, cancel) {

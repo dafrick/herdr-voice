@@ -26,19 +26,60 @@ export class FlatWatch {
   }
 }
 
-/** The coaching line for a session state of the practice dictation. */
-export function coach(state, key) {
+/**
+ * The coaching line for a session state of the practice dictation. `key`: the toggle key as people read it; `mic`:
+ * the mic is on screen (false after "Skip, use the key": the key alone is taught).
+ */
+export function coach(state, key, { mic = true } = {}) {
   switch (state) {
     case null:
     case undefined:
-      return `Press ${key} and read the sentence aloud.`;
+      return mic ? `Press ${key} or click the mic, then read aloud:` : `Press ${key}, then read aloud:`;
     case "starting":
       return "Starting… wait for the bars before you speak.";
     case "recording":
-      return `Speak now. The bars follow your voice. Press ${key} again when you're done.`;
+      return mic
+        ? `Speak now: the bars on the mic follow your voice. Press ${key} or click ■ when you're done.`
+        : `Speak now: the bars follow your voice. Press ${key} again when you're done.`;
     default:
       return "Transcribing…";
   }
+}
+
+/** What setup shows once the practice came back. */
+export function heardLine(text) {
+  return `I heard: “${text ?? ""}”`;
+}
+
+/** The line setup ends on, above its Done. */
+export function doneLine(key) {
+  return `You're set. Press ${key} in a terminal to dictate.`;
+}
+
+/**
+ * Whether the key and the mic start and finish a practice dictation now: only while setup waits for them in its
+ * window (`window`), not in the setup dialog (the terminal under it would get the text), not while the microphones
+ * are listed (the key waits for a pick) and not once the transcript is back (it waits for Done).
+ */
+export function practiceArmed(p, { window }) {
+  return Boolean(window) && (p.phase === "idle" || p.phase === "running") && !p.flat && !p.offer;
+}
+
+/** The size of setup's window during the practice, in px. */
+export const COACH = { width: 340, height: 290 };
+
+/**
+ * Where setup's window goes during the practice (`openOverlay`'s `at`, its top left): at the bottom right of
+ * herdr's window, just above where "Add the mic" puts the mic (12 px in from the corner, about 42 px tall with its
+ * frame). herdr tells a mod neither where a floating block is nor how to anchor an overlay to one, so this is
+ * worked out from the window's size alone. Null (centred) without a mic or a size.
+ */
+export function coachAt(viewport, { mic }) {
+  if (!mic || !viewport?.width || !viewport?.height) return null;
+  return {
+    x: Math.max(0, Math.round(viewport.width - COACH.width - 12)),
+    y: Math.max(0, Math.round(viewport.height - COACH.height - 12 - 42 - 10)),
+  };
 }
 
 /**
