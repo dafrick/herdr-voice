@@ -407,19 +407,29 @@ impl Models {
             }
         }
         drop(one_at_a_time);
-        // An installed file is checked against its SHA-256 here, not when listed or at a start. One damaged in
-        // place, at its size, is removed (once no dictation uses it), so a failed download leaves the model not
-        // installed rather than a file known to be bad, and then downloaded again.
+        // An installed file is checked against its SHA-256 here, not when listed or at a start. One that does not
+        // match is damaged: it is deleted (once no dictation uses it), so a failed download leaves the model not
+        // installed rather than a file known to be bad, and then downloaded again. A file that cannot be read is
+        // not proven damaged; it is kept and the install fails.
         let installed = self.is_installed(entry) && {
             self.publish(entry, ModelProgressState::Verifying, entry.size_bytes, None);
             match download::hash_file(&self.final_path(entry), cancel) {
                 Ok(sum) if sum == entry.sha256 => true,
-                Err(DownloadError::Cancelled) => return End::Cancelled(0),
-                _ => {
-                    if self.remove_damaged(entry, cancel).is_err() {
-                        return End::Cancelled(0);
+                Ok(_) => match self.remove_damaged(entry, cancel) {
+                    Ok(()) => false,
+                    Err(None) => return End::Cancelled(0),
+                    Err(Some(err)) => {
+                        return End::Failed(
+                            format!(
+                                "the installed file is damaged and could not be deleted: {err}"
+                            ),
+                            0,
+                        );
                     }
-                    false
+                },
+                Err(DownloadError::Cancelled) => return End::Cancelled(0),
+                Err(err) => {
+                    return End::Failed(format!("the installed file cannot be read: {err}"), 0);
                 }
             }
         };
@@ -453,23 +463,22 @@ impl Models {
         }
     }
 
-    /// Deletes `entry`'s installed file, which failed its check, once no dictation is active. `Err` when cancelled
-    /// while waiting.
-    fn remove_damaged(&self, entry: &Entry, cancel: &AtomicBool) -> Result<(), ()> {
+    /// Deletes `entry`'s installed file, which failed its check, once no dictation is active. `Err(None)` when
+    /// cancelled while waiting, `Err(Some(_))` when it cannot be deleted.
+    fn remove_damaged(&self, entry: &Entry, cancel: &AtomicBool) -> Result<(), Option<io::Error>> {
         let delete = || match fs::remove_file(self.final_path(entry)) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => {
-                eprintln!("earful: cannot remove the damaged {}: {err}", entry.file);
-            }
-            _ => {}
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
         };
-        while self.inner.hub.while_idle(delete).is_err() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(());
+        let deleted = loop {
+            match self.inner.hub.while_idle(delete) {
+                Ok(deleted) => break deleted,
+                Err(_busy) if cancel.load(Ordering::Relaxed) => return Err(None),
+                Err(_busy) => std::thread::sleep(Duration::from_millis(50)),
             }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        };
         self.refresh_needs();
-        Ok(())
+        deleted.map_err(Some)
     }
 
     /// One try at the commit. `Err` when cancelled, `Ok(None)` while a dictation is active.

@@ -74,6 +74,101 @@ fn serve_writes_private_files_and_answers_hello() {
     });
 }
 
+/// A service that speaks protocol 1.0.0, as Earful 0.1.0-rc.1 does: it answers `hello` the way `negotiate` does
+/// for 1.0.0, `dictation.status` with an idle state and `service.stop` with `{}`, and records each request.
+/// `pid` is the process the connection file names (a stand-in, as `service stop` may signal it).
+fn fake_service_1_0(env: &TestEnv, pid: u32) -> std::sync::Arc<std::sync::Mutex<Vec<Value>>> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let info = ConnectionInfo {
+        url: format!("ws://{}", listener.local_addr().unwrap()),
+        token: "f".repeat(64),
+        pid,
+    };
+    runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    runtime::write_connection(&env.runtime_dir(), &info).unwrap();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        runtime_rt().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            while let Ok((stream, _)) = listener.accept().await {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                    continue;
+                };
+                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    log.lock().unwrap().push(request.clone());
+                    let reply = match request["method"].as_str() {
+                        Some("hello") => {
+                            let wanted = request["params"]["protocol"].as_str().unwrap_or_default();
+                            match earful::server::negotiate("1.0.0", wanted) {
+                                Ok(()) => json!({"jsonrpc": "2.0", "id": request["id"], "result": {
+                                    "service_version": "0.1.0-rc.1", "protocol": "1.0.0", "features": [],
+                                    "sinks": ["return"], "backend": "cpu"}}),
+                                Err(_) => json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+                                    "code": 1001, "message": "protocol too old",
+                                    "data": {"code": "protocol_too_old", "service_protocol": "1.0.0",
+                                             "client_protocol": wanted}}}),
+                            }
+                        }
+                        Some("dictation.status") => json!({"jsonrpc": "2.0", "id": request["id"],
+                            "result": {"sessions": [], "last_outcome": null}}),
+                        _ => json!({"jsonrpc": "2.0", "id": request["id"], "result": {}}),
+                    };
+                    if ws.send(Message::text(reply.to_string())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    });
+    seen
+}
+
+#[test]
+fn the_cli_works_with_a_service_that_speaks_protocol_1_0() {
+    // An older Earful still running when a newer one is installed (the rc.1 service and a later CLI): the CLI
+    // asks for the protocol it needs, not the one it was built with, so it can still see and stop that service.
+    let env = TestEnv::new("old-service");
+    let mut stand_in = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let seen = fake_service_1_0(&env, stand_in.id());
+    let (code, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(code, 0, "{status}");
+    assert_eq!(status["running"], true, "{status}");
+    let output = env.run(&["service", "stop"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen = seen.lock().unwrap();
+    let hello = seen
+        .iter()
+        .find(|r| r["method"] == "hello")
+        .expect("a hello");
+    assert_eq!(hello["params"]["protocol"], "1.0", "{hello}");
+    assert!(
+        seen.iter().any(|r| r["method"] == "service.stop"),
+        "{seen:?}"
+    );
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+    // And this build's own service accepts what the CLI asks for.
+    assert!(
+        earful::server::negotiate(
+            earful_proto::PROTOCOL_VERSION,
+            earful::client::NEEDED_PROTOCOL
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn first_message_must_be_hello_with_the_token() {
     let mut env = TestEnv::new("token");
@@ -704,10 +799,12 @@ mod events {
         assert_eq!(second["method"], "event.state", "{second}");
     }
 
-    /// The same on a multi-thread runtime, as in the service: the session publishes from another thread, so its
-    /// two steps can fall anywhere in the connection's sending of a state event. Repeated to hit the gaps.
+    /// A smoke test of the same on a multi-thread runtime, as in the service, with the session publishing from
+    /// another thread. It cannot aim at the few instructions where the order once went wrong; the regression test
+    /// for that is `server::tests::a_session_that_ends_between_the_two_steps_still_has_its_result_first`, which
+    /// runs the session at that point through a test hook.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn the_result_comes_first_also_across_threads() {
+    async fn smoke_results_and_session_ends_across_threads() {
         let (info, hub, _) = start(|_| {}).await;
         let mut ws = connect_hello_as(&info, "owner").await;
         call(

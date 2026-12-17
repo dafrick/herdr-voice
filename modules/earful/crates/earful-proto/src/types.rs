@@ -651,10 +651,13 @@ pub enum ModelProgressState {
     Verifying,
     /// Installed and selected.
     Installed,
-    /// The download or check failed. No partial download is left, and an installed file that failed its check was
-    /// deleted, so the model is not installed.
+    /// The download or check failed; `detail` says why. No partial download is left. An installed file that did
+    /// not match its checksum was deleted, so the model is not installed, unless `detail` says it could not be
+    /// deleted; one that could not be read is kept.
     Failed,
-    /// `models.cancel` stopped it. No partial download is left; an installed file whose check was stopped is kept.
+    /// `models.cancel` stopped it. No partial download is left. An installed file whose check was stopped is kept;
+    /// one that had already failed its check was deleted, so a reinstall cancelled during its new download leaves
+    /// the model not installed.
     Cancelled,
     /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
     #[serde(other)]

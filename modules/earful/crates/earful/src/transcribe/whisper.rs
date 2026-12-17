@@ -227,8 +227,9 @@ struct Loaded {
 struct Worker {
     loaded: Option<Loaded>,
     vad: Option<vad::Detector>,
-    /// The last load failure, kept so a failed preload is reported once by the next run instead of retried.
-    failed: Option<(PathBuf, String)>,
+    /// The last load failure and the file it was for, kept so a failed preload is reported once by the next run
+    /// instead of retried; a different file at that path is tried.
+    failed: Option<(PathBuf, Option<FileId>, String)>,
     /// The decoding settings of the last language and vocabulary.
     params: ParamsCache,
     shared: Arc<Shared>,
@@ -328,8 +329,9 @@ impl Worker {
             .as_ref()
             .is_none_or(|l| l.path != path || l.file != file)
         {
-            if let Some((failed, message)) = &self.failed
+            if let Some((failed, failed_file, message)) = &self.failed
                 && failed == path
+                && *failed_file == file
             {
                 let err = TranscribeError::Load {
                     model: path.to_owned(),
@@ -341,13 +343,13 @@ impl Worker {
             }
             // Drop the old model first, so two never share memory.
             self.loaded = None;
-            match load(path) {
+            match load(path, file) {
                 Ok(l) => {
                     self.shared.loads.fetch_add(1, Ordering::Relaxed);
                     self.loaded = Some(l);
                 }
                 Err(message) => {
-                    self.failed = Some((path.to_owned(), message.clone()));
+                    self.failed = Some((path.to_owned(), file, message.clone()));
                     return Err(TranscribeError::Load {
                         model: path.to_owned(),
                         message,
@@ -511,7 +513,9 @@ fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
     token.is_cancelled() || shared.shutdown.load(Ordering::Acquire)
 }
 
-fn load(path: &Path) -> Result<Loaded, String> {
+/// Loads the model at `path`; `file` is its identity, taken before reading it, so a file replaced during the load
+/// is loaded again by the next request.
+fn load(path: &Path, file: Option<FileId>) -> Result<Loaded, String> {
     if !path.is_file() {
         return Err("the file does not exist".into());
     }
@@ -523,7 +527,7 @@ fn load(path: &Path) -> Result<Loaded, String> {
     let state = ctx.create_state().map_err(|e| e.to_string())?;
     Ok(Loaded {
         path: path.to_owned(),
-        file: file_id(path),
+        file,
         multilingual,
         state,
         eot,
@@ -613,6 +617,33 @@ mod tests {
         assert!(known_language("de"));
         assert!(!known_language("xx"));
         assert!(!known_language("e\0n"));
+    }
+
+    #[test]
+    fn a_failed_load_is_kept_only_for_the_same_file() {
+        // A load fails (no file yet); then a file appears at the path. The next request tries that file instead
+        // of reporting the old failure: here it is not a model either, so whisper.cpp's own error comes back.
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("ggml-tiny.bin");
+        let w = WhisperTranscriber::new().unwrap();
+        let mut r = request(&model, speechlike());
+        r.vad = Vad::Off;
+        match w.transcribe(r.clone()) {
+            Err(TranscribeError::Load { message, .. }) => {
+                assert_eq!(message, "the file does not exist")
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::write(&model, b"not a model").unwrap();
+        match w.transcribe(r) {
+            Err(TranscribeError::Load { message, .. }) => {
+                assert_ne!(
+                    message, "the file does not exist",
+                    "the old failure was reported"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

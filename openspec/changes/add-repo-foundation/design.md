@@ -416,8 +416,8 @@ branches are deleted.
   into `clients/ts/src/generated/` with json-schema-to-typescript (types) and a small generator of its own (method
   and event maps, error numbers). `just schema-gen` runs both; `schema-check` and `client-check` regenerate in
   memory and fail on any difference, naming `just schema-gen`.
-- `compat-check` reads the schema at the latest `earful-vX.Y.Z` tag (the same file the release attaches; pre-release
-  tags are ignored) and fails when the version bump is smaller than the change needs. It walks every method, event
+- `compat-check` reads the schema at the newest `earful-v*` tag, pre-releases included, since mods pin release
+  candidates too (the same file the release attaches), and fails when the version bump is smaller than the change needs. It walks every method, event
   and error from both schemas, following references: a removed method, field, enum value or error, a changed type
   or constraint, a field that is no longer always sent, or a new required request field needs a major bump; an
   addition a minor one; a description a patch. Variants other than enum values are matched by position, so the

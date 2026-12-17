@@ -48,7 +48,7 @@ compat-check:
     # The newest release, pre-releases included: clients pin those too.
     tag=$(node {{quote(source_directory() / "../../scripts/lib/semver.ts")}} newest-tag earful)
     if [ -z "$tag" ]; then
-        echo "compat-check: skipped: no earful-vX.Y.Z release tag yet"
+        echo "compat-check: skipped: no earful-v* release tag yet"
         exit 0
     fi
     released=$(mktemp)

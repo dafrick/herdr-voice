@@ -832,12 +832,12 @@
           },
           {
             "const": "failed",
-            "description": "The download or check failed. No partial download is left, and an installed file that failed its check was\ndeleted, so the model is not installed.",
+            "description": "The download or check failed; `detail` says why. No partial download is left. An installed file that did\nnot match its checksum was deleted, so the model is not installed, unless `detail` says it could not be\ndeleted; one that could not be read is kept.",
             "type": "string"
           },
           {
             "const": "cancelled",
-            "description": "`models.cancel` stopped it. No partial download is left; an installed file whose check was stopped is kept.",
+            "description": "`models.cancel` stopped it. No partial download is left. An installed file whose check was stopped is kept;\none that had already failed its check was deleted, so a reinstall cancelled during its new download leaves\nthe model not installed.",
             "type": "string"
           }
         ],

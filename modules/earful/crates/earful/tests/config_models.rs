@@ -359,6 +359,71 @@ async fn a_damaged_model_is_removed_even_when_its_new_download_fails() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_installed_model_that_cannot_be_read_is_kept_and_the_install_fails() {
+    // Nothing proves a file that cannot be read damaged: it stays, and the install says why it failed.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "unreadable",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    let file = svc.models_dir().join("ggml-base.bin");
+    fs::write(&file, &served).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{events:?}");
+    assert!(
+        last["detail"].as_str().unwrap().contains("cannot be read"),
+        "{last}"
+    );
+    assert_eq!(svc.model_files(), ["ggml-base.bin"]);
+    assert!(fixture.requests().is_empty(), "nothing downloaded");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_model_that_cannot_be_deleted_fails_the_install() {
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "undeletable",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    let mut damaged = served.clone();
+    damaged[10] ^= 0xff;
+    fs::write(svc.models_dir().join("ggml-base.bin"), &damaged).unwrap();
+    // A folder that cannot be written: the damaged file cannot be deleted.
+    fs::set_permissions(svc.models_dir(), fs::Permissions::from_mode(0o555)).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    fs::set_permissions(svc.models_dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{events:?}");
+    let detail = last["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("damaged") && detail.contains("could not be deleted"),
+        "{last}"
+    );
+    assert!(fixture.requests().is_empty(), "nothing downloaded");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn corrupted_download_is_deleted_and_not_selected() {
     let served = body(300 * 1024);
     let fixture = fixture_http::serve(Behaviour {

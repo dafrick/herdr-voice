@@ -165,8 +165,9 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   plus this file.
 - **Progress.** `downloading` with `received_bytes`, at most every 250 ms, then `verifying` with every byte in,
   then `installed`, `cancelled` or `failed`. Installing an installed model starts with `verifying`; a file that
-  fails is deleted (once no dictation is active) and the install goes on with `downloading`, so a failed download
-  leaves the model not installed.
+  does not match is deleted (once no dictation is active) and the install goes on with `downloading`, so a failed
+  download leaves the model not installed. A file that cannot be read, or a damaged one that cannot be deleted,
+  ends the install `failed` with that reason, and the file stays.
 - **Cancel.** `models.cancel` stops an install up to its commit: `{cancelled: true}`, then state `cancelled` and
   the partial file deleted, nothing selected. After the commit it answers `{cancelled: false}` and the install ends
   `installed`, so the answer and the outcome always agree. `models.remove` only deletes. It is refused (`busy`)
@@ -409,9 +410,10 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   the voice activity model. All three were settled before 1.0.0 was released, so they are part of 1.0.0.
 - **1.1.0.** Earful 0.1.0-rc.1 shipped protocol 1.0.0, so later changes bump it (ADR 0010). 1.1.0 promises the
   owner `event.result` before the `event.state` in which its dictation has ended, and corrects the descriptions of
-  model install states and `models.cancel` for the check of an installed model. The mod asks for 1.0.0 in `hello`
-  (`NEEDED_PROTOCOL` in `mod/lib/earful.js`), so it still works with the Earful its lock pins; it accepts either
-  order.
+  model install states and `models.cancel` for the check of an installed model. Clients ask in `hello` for what
+  they need, not what they were built from (`NEEDED_PROTOCOL`: 1.0 for the CLI, the mod and the TypeScript client),
+  so a newer CLI or mod still reaches a running rc.1 service (tested against the published binary); the mod
+  accepts either order.
 
 ### 18. Engine readings (tasks 4.1–4.4, 9.0)
 Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
@@ -531,8 +533,8 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
 - **Damaged models.** A damaged model of the right size counts as installed until `models.install` checks it
   (decision 6), so a dictation with it ends `error_model`, or, damaged in the weights, still loads and hears
   badly: whisper.cpp has no checksum. The worker reloads a model whose file changed (device, inode and change
-  and modification times, not only the path), so a reinstall, which renames a new file over it, takes effect at
-  the next dictation.
+  and modification times, not only the path, taken before the load), so a reinstall, which renames a new file
+  over it, takes effect at the next dictation; a failed load is reported once for that file only.
 
 ### 19. Session readings (tasks 5.1–5.4, 9.0)
 Where decisions 3, 8, 13 and 16 leave room, the session engine (`crates/earful/src/session/`) reads them as
