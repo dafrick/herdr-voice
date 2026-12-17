@@ -2,149 +2,145 @@
 
 ## Context
 
-Proven on agentbox (NixOS, no root): PulseAudio from nixpkgs with a null sink `vmic_sink` and a remapped source
-`vmic` as the default source; ALSA routed to it by `pcm.!default { type pulse }` in a test HOME's `.asoundrc`, with
-`ALSA_PLUGIN_DIR` at nixpkgs `alsa-plugins` and `LD_LIBRARY_PATH` at nixpkgs `alsa-lib` (which also lets the
-release tarball find `libasound.so.2` on NixOS). Earful rc.1 then ran `earful start --sink return`,
-`paplay -d vmic_sink <clip>.wav`, `earful finish`, and transcribed a LibriVox clip from
-`modules/earful/tests/models/fixtures/`. The run used the user's default PulseAudio socket; the tooling must not.
+Proven on agentbox (NixOS, no root): PulseAudio from nixpkgs with a null sink and a remapped source as the default
+source; ALSA routed to it by `pcm.!default { type pulse }`, with nixpkgs `alsa-plugins` and `alsa-lib` (the latter
+also lets the release tarball find `libasound.so.2` on NixOS). Earful rc.1 then ran `earful start --sink return`,
+the clip was played into the sink, `earful finish`, and a LibriVox clip from `modules/earful/tests/models/fixtures/`
+came back as text. That run used the user's own PulseAudio socket; the tooling must not.
 
-The journey runner already starts an isolated headless herdr-app (`scripts/journeys/lib/herdr.ts`, Weston with
-Xwayland) and drives it with `do`, `click`, `type`, `key` and `shot`.
+The journey runner already starts an isolated headless herdr-app (`scripts/journeys/lib/herdr.ts`), and
+`scripts/dev.ts` gives recipes short private runtime folders and reaps what they leave.
 
 ## Goals / Non-Goals
 
 **Goals:** an agent can test herdr-voice end to end, as a person would, on its own; every release candidate gets
-the same real-audio checks and an agent run of a written plan; manual plans shrink as journeys take over.
+the same real-audio checks and an agent run of a written plan and the UX charter; manual plans shrink as journeys
+take over.
 
-**Non-Goals:** tooling for people to test by hand (it works for them too, but is not shaped for them); a real
-hardware microphone; macOS; a UX checklist; storing run reports in the repo.
+**Non-Goals:** tooling shaped for people testing by hand; a real hardware microphone; macOS; a UX checklist; run
+reports in the repo; a check that blocks a release.
 
 ## Decisions
 
-### 1. The virtual mic: a private PulseAudio per sandbox
-`scripts/vmic/vmic.ts`, behind `just vmic start|stop|play <wav>|say <text>|env`. `start <dir>` runs
-`pulseaudio -n --daemonize=no --exit-idle-time=-1 -F <dir>/pa.pa` with `XDG_RUNTIME_DIR`, `HOME` and
-`PULSE_RUNTIME_PATH` inside `<dir>`, so it never shares the user's sound server and two sandboxes never share one.
-`pa.pa` is the proven one (native protocol, `vmic_sink`, `vmic` as default source and sink). `env` prints the
-variables a program needs to record from it: `PULSE_SERVER`, `HOME` with the `.asoundrc`, `ALSA_PLUGIN_DIR`,
-`LD_LIBRARY_PATH` (from the dev shell, not hard-coded store paths). `play` runs `paplay -d vmic_sink` and returns
-when the clip has played, so a caller can `finish` right after. `stop` kills it by its pid file; the reaper of
-`scripts/dev.ts` also stops one left behind. The dev shell gains `pulseaudio` and `alsa-plugins`.
+### 1. The virtual mic: a private sound server per sandbox
+`scripts/vmic/` starts a PulseAudio of its own for each sandbox, with a null sink and a remapped source as the
+default source and sink. It plays a clip into it on cue, returning once the clip has played, and stops it again. What
+must hold:
 
-Clips: the fixtures under `modules/earful/tests/models/fixtures/` (public domain, `SOURCES.md`), referred to by
-name. Synthetic speech fits the privacy rule; a person's recording never goes in.
+- **Isolation.** The server's socket is in the sandbox's runtime folder: a short folder under `/tmp` named by a hash,
+  as `scripts/dev.ts` makes them, so it stays well under the 108-byte socket path limit in a deep worktree. It
+  never uses the user's sound server, and two sandboxes never share one.
+- **Security.** Only the Unix socket, in a 0700 folder; no TCP or network modules. Anonymous auth is acceptable only
+  because of that folder.
+- **The environment contract.** The mic gives a program the variables it needs to record from it: `PULSE_SERVER`,
+  and an ALSA config chosen by `ALSA_CONFIG_PATH` (alsa-lib's own config, then the default set to pulse), never by
+  HOME, because the herdr-app sandbox gives the window a HOME of its own. The libraries depend on the system:
+  - Where the system has no `libasound.so.2` (NixOS), the dev shell's `alsa-lib` (`LD_LIBRARY_PATH`) and
+    `alsa-plugins` (`ALSA_PLUGIN_DIR`) are used.
+  - Elsewhere, such as the Ubuntu runner, the system's `libasound` and its pulse plugin are used. Loading nix
+    libraries into a binary built against the system's glibc can fail.
+  - If no pulse plugin is found, the mic refuses to start and says what is missing.
+- **Cleanup.** Every process it starts (the server, the player, espeak-ng) carries `HV_VMIC=<folder>` in its
+  environment. The reaper in `scripts/dev.ts` matches it, as it matches `HERDR_APP_HOME` and `HC_SESSION` today. A
+  sandbox killed outright is cleaned up by the next start or by `just dev-clean`. Stopping removes the folder and the
+  WAVs that `say` wrote.
+- **Linux only.** PulseAudio, `alsa-plugins` and espeak-ng join the Linux dev shell only, like ALSA (ADR 0017).
+  On macOS the recipes that need them stop and say to use the dev container.
+
+Clips are the public-domain fixtures in `modules/earful/tests/models/fixtures/` (`SOURCES.md`).
 
 ### 2. Speaking any text: espeak-ng
-`vmic say <text>` renders text to a WAV with espeak-ng and plays it into the mic. An exploring agent can then say
-"add a test for the login flow" instead of picking from a few clips. espeak-ng is small and ships its own voices,
-so there is nothing extra to download. It sounds robotic, but in the rc.1 trial (design 7) Whisper understood it.
-piper sounds more natural, but needs a downloaded voice model, so we don't use it. espeak-ng is a dev-shell tool
-and is never shipped. Under ADR 0020 (Proposed in #31) it takes the lowest tier. Task 1.3 records that.
+`say <text>` renders the text to a WAV with espeak-ng and plays it into the mic, so an exploring agent can say what it
+needs. espeak-ng is a nixpkgs package in the dev shell like the others, ships its own voices, and is never shipped
+with the product (GPL-3.0-or-later and PulseAudio's LGPL concern only these separate processes). It sounds robotic,
+but in the rc.1 trial (decision 7) Whisper understood it. Synthetic speech fits the privacy rule.
 
 ### 3. Real-audio journeys are a separate kind
-ADR 0018 covers the user journeys: they run against Earful's test mode and check in storyboards. Real-audio runs
-are a different kind of test, outside that record, so ADR 0018 stays as it is. Real audio and real models give
-text and timing that vary, so real-audio journeys:
-- are Playwright journeys with `test.use({ journeyOptions: { earful: "real" } })`, in files named
-  `*.real.journey.ts`, which `journey-run` and `journey-check` skip and `just journey-real` alone runs;
-- write no storyboard and nothing that is checked in; screenshots and a GIF of each path go to
-  `.dev/journeys/real/` for the report;
-- assert what the person sees as the other journeys do, and assert the text by words, not bytes: the transcript
-  must contain the clip's key words (the same tolerance as `just model-test`).
-With `earful: "real"` the fixture starts a virtual mic for the sandbox, gives the window its environment, and puts a
-release build of Earful (from this commit, or the lock file's release with `--release`) where the mod installs it
-from: a local copy of the release served as the test-mode fixture already serves one (`serveRelease`).
+ADR 0018 covers the user journeys: they run against Earful's test mode and check in storyboards. Real-audio runs are
+a separate kind of test, outside that record, so ADR 0018 stays as it is. Real audio and real models give varying
+text and timing, so real-audio journeys:
+- are journey files named `*.real.journey.ts` with the option `earful: "real"`; `journey-run` and `journey-check`
+  never run them, and `just audio-journey-run` runs only them;
+- write no storyboard and nothing checked in; their screenshots go to `.dev/journeys/real/` for the report;
+- assert what the person sees as other journeys do, and assert transcripts by their key words.
 
-Models come from a cache. `journey-real` keeps the models in `.dev/cache/earful-real-models/`, and the fixture
-copies a cached model, checked against its checksum, into the sandbox's data folder. The setup path then finds the
-model already installed. `just journey-real --download` leaves the folder empty, so the mod's setup downloads the
-model from Earful's real catalogue. It runs once per release candidate, so the catalogue's URLs are tested on
-every release candidate.
+With `earful: "real"` the fixture gives each sandbox a virtual mic and serves the mod an Earful release to install:
+the working tree's release build locally, or with `--release <tag>` the tag's published assets.
 
-CI runs `journey-real` on every `*-rc.*` tag and by hand (a workflow like `model-test.yml`, caching the models).
-The budget is about 15 minutes. If the job takes more than about 20, it is trimmed. The agent's run of the
-release-candidate plan comes on top.
+**Models.** The runs share `just model-test`'s cache (`scripts/model-cache.ts`, the same folder and the same CI
+cache key) and pick a catalogue model that is in `modules/earful/tests/models/models.json`, at the same checksum.
+`dev-clean` keeps that cache (`.dev/cache/`), so cleaning up costs no download. The fixture copies the cached model
+into each sandbox, so setup finds it installed. With `--download` the setup path alone starts without it, and the
+mod downloads it from Earful's real catalogue. On a cache miss the cache is filled once from the pinned URLs, and the
+run says so.
 
-### 4. `just explore`: one sandbox, kept until stopped
-`just explore [--release <tag>]` starts: a virtual mic, a headless herdr-app through `lib/herdr.ts` with its own
-name (prefix of `scripts/dev.ts`, so `just dev-clean` reaps it), XDG folders and core, and Earful (the working tree's
-release build, or the tag's real tarball). With `--release` it installs the mod from the release zip the way the
-README tells a person to, so the sandbox starts as a fresh user's machine. Folders go in `.dev/explore/<name>/`.
+**CI.** One run per herdr-voice release candidate: a workflow triggered by `workflow_run` when "herdr-voice release"
+completes successfully for a `herdr-voice-v*-rc.*` tag, so the release's assets exist. A release made with the
+workflow token raises no `release` event for other workflows. It runs `audio-journey-run --release <tag> --download`:
+the real download is tested in CI, on what ships, and nothing is built. Earful tags do not trigger it; the mod's
+release candidate pins the Earful it tests. The model cache is restored, never written, there: tag runs cannot read
+a cache saved on another tag, so it is written by `model-test.yml` on `main`. The budget is about 15 minutes; past
+about 20, the journeys are trimmed.
 
-It then prints, and exits leaving the sandbox up:
-- the sandbox's name, and the commands to drive it (`just explore-do <name> click|type|key|do|status …`, a thin
-  wrapper over the sandbox script);
-- how to drive it from a scratch Playwright script (`Herdr.attach(name)`, a new method beside `Herdr.start`);
-- `just explore-shot <name> <file>` for a screenshot, `just explore-record <name> start|stop <file.gif>` for a GIF
-  (screenshots at a fixed rate, put together with the storyboard GIFs' ffmpeg settings);
-- `just vmic play|say` with the sandbox's mic.
-`just explore-stop <name>` (or `--all`) takes it all down and removes its folder. Nothing it starts uses a fixed
-port, display or socket, so it runs beside `journey-check` and other explore sandboxes.
+A release candidate has passed when that CI run is green and an agent's report of the release-candidate plan and the
+UX charter is posted in its issue. The owner checks that in review; no check enforces it.
 
-### 5. Plans: Markdown with ids, checked
-Plans live next to what they test: the mod's in `modules/herdr-voice/tests/plans/<plan>.md`; a module that has
-plans has that folder. The format (in `scripts/plans/README.md`, the only place it is described):
+### 4. The explore sandbox
+`just explore-run [--release <tag>]` starts a virtual mic, a headless herdr-app through `lib/herdr.ts` (sandbox name
+prefix and folders as `scripts/dev.ts` gives them, so the reaper and `dev-clean` find it), and Earful in the window's
+environment. With `--release` the mod is installed from the release zip the way the README tells a person, and the
+mod's setup installs that release's Earful. It prints the sandbox's name and how to drive it, and leaves it running.
 
-```markdown
-# Setup
+Driving goes through `node scripts/explore.ts <name> <command>`, whose `--help` lists the commands: click, type, key
+and `do` as the sandbox script has them, a screenshot, a GIF recording, and `play`/`say` into the mic. They are
+commands within one session, not repo tasks, so they are not recipes. A scratch Playwright script can drive the same
+sandbox through `Herdr.attach(name)`. `just explore-clean [<name>]` takes one or all down. Nothing uses a fixed port,
+display or socket.
 
-## SETUP-1 First run installs Earful
-Steps:
-1. ...
-Expected:
-- ...
+### 5. Plans
+Plans live next to what they test: the mod's are in `modules/herdr-voice/tests/plans/`. The file format is described
+only in `scripts/plans/README.md`. What it must guarantee:
+- a plan's title names its case-id prefix (`# Setup (SETUP)`), and its cases are `SETUP-1`, `SETUP-2`, …; prefixes
+  are unique in a module, and an id is never reused, so reports and issues can cite it;
+- a case has either steps and expected results, or only a link to the journey test that automates it, so automated
+  cases shrink to a line;
+- `plans-check` reports each problem as `file:line: rule: message`, like every check.
 
-## SETUP-2 Model download shows progress
-Journey: setup.real.journey.ts › downloads a model
-```
+A pull request that changes behaviour updates its plan cases, as it does its journeys; review checks that.
 
-`plans-check` (in `just check`) fails when: a case id is not `<PREFIX>-<n>` or is used twice in a module; a case
-has neither steps and expected results nor a journey; a case has a journey and still has steps (an automated case
-shrinks to its link); the journey file or the test title it names does not exist. Ids are never reused, so reports
-and issues can cite them. A pull request that changes behaviour updates the plan cases for it, as it updates
-journeys; review checks that (it is not mechanical).
-
-The release-candidate plan, `release-candidate.md`, starts from nothing: a clean `just explore --release <tag>`,
-the mod installed from the release zip, Earful installed by the mod's setup, a model downloaded, a real dictation
-into an agent's pane, then the settings, removing and re-adding the mic, and uninstalling.
+The release-candidate plan, `release-candidate.md`, starts from a clean `just explore-run --release <tag>`: the mod
+from the release zip, Earful installed by setup, a model downloaded, a real dictation into an agent's pane, then
+the settings, removing and re-adding the mic, and uninstalling.
 
 ### 6. Charters and reports
-A charter is a plan file with `kind: charter` in a front-matter line and three sections: Mission, Timebox, Report
-(what to look for and what to hand back). `plans-check` checks those sections. The first one is
-`modules/herdr-voice/tests/plans/ux.charter.md`: a fresh user's first session, judged on the agent's own taste
-for clarity, feedback and recovery. The tester is unbiased: it reads only the public README and uses the app, with
-the virtual mic, and reports findings ranked by severity, with screenshots. There is no list of things to look for.
+A charter is a `*.charter.md` file in the same folder, with three sections: Mission, Timebox and Report. `plans-check`
+checks them by the file name. The first is `ux.charter.md`, briefed like the rc.1 trial: the tester knows only the
+public README and the app, uses the virtual mic, judges by its own taste, and reports findings ranked by severity,
+with screenshots. It has no list of things to look for.
 
-`just plan-run <plan> [--release <tag>]` prints a report skeleton: the plan, the commit or tag, the Earful and
-herdr-app versions, and per manual case a line `<id>: pass | fail | blocked — notes`; for a charter, its mission and
-sections for findings. With `--release` it finds or opens the issue `<tag>` labelled `release-candidate`
-(as `scripts/ci-issue.ts` does for `model-test`) and prints the `gh issue comment` command to post the filled report.
-Each finding becomes its own issue (or a comment on the pull request being tested) with the case id, steps and a
-screenshot; the report links them.
+`just plan-report <plan> [--release <tag>]` prints a report skeleton naming the versions under test and each manual
+case. With `--release` it finds or opens that tag's issue labelled `release-candidate` (as `scripts/ci-issue.ts`
+does for `model-test`) and prints the command that posts the report there. Each finding is its own issue, or a
+comment on the pull request under test, citing the case id when there is one; the report links them.
 
 ### 7. Why agents' taste is trusted: the rc.1 trial
 Before this change, an agent ran a blind UX session on rc.1 by hand. It read only the public README and used the app,
-installed from the release zip into a fresh herdr-app home, with a virtual mic fed with espeak-ng clips. It reported
-findings ranked by severity, with screenshots. It found 9 of the 13 problems the owner had found by hand, plus bugs
-he had not (for example, the limit accepting "abc", and a recording from the null device that could not be
-cancelled). So the owner decided: no UX checklist and no UX ADR. Agents judge on their own taste, guided by a
-charter. `ux.charter.md` is that brief, and it runs on every release candidate, starting with rc.2.
+installed from the release zip into a fresh herdr-app home, with a virtual mic fed by espeak-ng clips. It found 9 of
+the 13 problems the owner had found by hand, plus bugs he had not, such as the limit accepting "abc" and a recording
+from the null device that could not be cancelled. So the owner decided: no UX checklist and no UX ADR. Agents judge
+on their own taste, guided by a charter, on every release candidate.
 
-The trial also showed what the tooling must handle. On a loaded machine, half of the recordings ended at once with
-`mic_lost`. The virtual mic must be shown to be reliable before an agent trusts what it finds (task 1.1), and
-espeak-ng speech was good enough for Whisper.
+The trial also showed a weakness: on a loaded machine, half of the recordings ended at once with `mic_lost`. The mic's
+tests must show it is reliable before an agent trusts what it finds.
 
 ## Risks / Trade-offs
 
-- [A virtual mic is not a real one: no noise, no device changes, no permission prompts] → Clips include noise
-  fixtures; device changes stay with the test-mode journeys; real hardware stays task 3.1b of
-  `add-repo-foundation`.
-- [Real-audio journeys are slow and can flake on timing] → Not in `just check`; generous timeouts; a flake is a bug,
-  as for every test.
-- [The download run depends on the network and the model host] → Only the `--download` run downloads; a failure names the
-  URL so it is told apart from a product bug.
-- [Plans drift from the product] → Same pull request rule, the link check, and the release-candidate run that uses
+- [A virtual mic is not a real one: no noise, no device changes, no permission prompts] → The clips include noise
+  fixtures; device changes stay with the test-mode journeys; real hardware stays task 3.1b of `add-repo-foundation`.
+- [Real-audio runs are slow and can flake on timing or load] → Not in `just check`; generous timeouts; a flake is a
+  bug, as for every test.
+- [The download run depends on the network and the model host] → Only that path downloads, and a failure names the
+  URL, so it can be told apart from a product bug.
+- [Plans drift from the product] → The same-pull-request rule, the link check, and release-candidate runs that use
   them.
-- [Agents' taste differs from the owner's] → The rc.1 trial caught 9 of the owner's 13 findings; the owner still
-  reviews every release candidate's report.
+- [Agents' taste differs from the owner's] → The owner reviews every release candidate's report.
