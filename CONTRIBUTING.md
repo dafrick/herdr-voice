@@ -30,9 +30,11 @@ while it adds a Proposed ADR, or without a code owner's approval. Typical fixes:
    rule it relies on (ADR 0002); new or changed docs are also checked against [Writing docs](#writing-docs).
 4. **Apply.** The pull requests that implement the change tick its tasks (`- [x]`) as they do them; a change may
    take several. `just check` must pass, the change gets a security review (ADR 0005), and a code owner approves.
-5. **Archive.** Once the last task is ticked, `spec-check` fails for that change and names it. A pull request of its
-   own then runs `openspec archive <change> --yes`, which moves the change to `openspec/changes/archive/` and folds
-   its spec changes into `openspec/specs/`. Do not mix it with other work.
+   The last task is ticked in the archive pull request, together with `openspec archive <change> --yes`, because
+   `spec-check` fails a change whose tasks are all ticked but that is not archived.
+5. **Archive.** That pull request of its own ticks the last task and runs `openspec archive <change> --yes`, which
+   moves the change to `openspec/changes/archive/` and folds its spec changes into `openspec/specs/`. Do not mix
+   it with other work.
 
 Specs are grouped by module (ADR 0001). OpenSpec is the only planning tool; do not add others.
 
