@@ -823,7 +823,8 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   a personal layout, and on our copy of a built-in layout in place too, retitled "+ key" (it no longer switches back
   to the built-in layout, which takes no copy). The hidden copy draws the control whenever it shows anything but
   the resting mic (starting, recording, transcribing, the check mark, "Discarded", busy, notes), so the float grows
-  from nothing to the control at the mic's spot and back. The crossed-out mic is a resting form, so a hidden copy
+  from nothing to the control at the mic's spot and back. Setup's practice is the exception: on a "+ key" copy
+  setup shows the bars itself and says how the practice ended, so the hidden copy draws neither. The crossed-out mic is a resting form, so a hidden copy
   shows "No microphone found" as a note instead. The popup's "Mic" row offers "Remove the mic" while the mic shows
   and "Add the mic" otherwise (setup's placement code, `lib/placement.js`). A copy's name suffix (`-mic`,
   `-key`) only marks it as ours; after Remove or Add its title says what it holds ("+ key", "+ mic") while the

@@ -523,7 +523,7 @@ class Mic {
       else view.countdown = this.heldCountdown ??= view.countdown;
     }
     this.record(view);
-    if (!this.onScreen() && !drawnWhenHidden(view)) return div();
+    if (!this.onScreen() && !drawnWhenHidden(view, { practice: this.control.mine?.practice === true || practiceHold(shared)?.armed === true })) return div();
     const iconButton = (id, icon, label, onClick, color) =>
       div()
         .id(id)
