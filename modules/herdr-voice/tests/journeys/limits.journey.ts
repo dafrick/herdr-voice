@@ -1,6 +1,6 @@
 // Journey J1.5 "Time limit, key in another pane, settings" (add-voice-dictation tasks 10.5, 10.6; herdr-app-ui spec
 // "Last 30 seconds", "Busy states", "Result and settings popup"). Earful in test mode with a tone as the microphone.
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
 import { agentReady, clickMic, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
@@ -53,13 +53,13 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     const terminal = await agentReady(herdr, journey);
     await journey.you("press-key-limit", "You press Ctrl+Space and keep talking", async () => {
       await herdr.key("space", "Control_L");
-      await expect(herdr).toShowInMod(mod, "countdown", { timeout: 10_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "countdown", { keep: true });
     });
     await journey.check("countdown", "In the last 30 seconds the mic counts down in the warning colour", async () => {
-      await expect(herdr).toShowInMod(mod, "countdown", { timeout: 10_000 });
+      await expect(herdr).toShowInMod(mod, "countdown");
     });
     await journey.service("limit", "The limit is reached", { branch: "limit" }, async () => {
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 45_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 2 * waitMs, keep: true });
     });
     await journey.outcome("limit-inserted", "Earful finished at the limit: the text is in the agent's input", async () => {
       await expect(herdr).toShowInTerminal(terminal, "> Stopped at the limit");
@@ -123,7 +123,7 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     });
     await journey.outcome("first-inserted-late", "The text lands in the first agent; api's input stays empty", async () => {
       earful.release("transcribed");
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
+      await expect(herdr).toShowInMod(mod, "inserted");
       await expect(herdr).toShowInTerminal(first, "> Only for the first pane");
       await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
     });
@@ -146,10 +146,10 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await herdr.key("space", "Control_L");
       // The cancel takes effect once the microphone has opened; the screenshot waits for it.
       earful.release("mic-open");
-      await expect(herdr).toShowInMod(mod, "Discarded", { timeout: 15_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "Discarded", { keep: true });
     });
     await journey.outcome("starting-cancelled", "Nothing was said yet, so the dictation is cancelled: Discarded, nothing typed anywhere", async () => {
-      await expect(herdr).toShowInMod(mod, "Discarded", { timeout: 15_000 });
+      await expect(herdr).toShowInMod(mod, "Discarded");
       await expect(herdr).not.toShowInTerminal(first, "Only for the first pane");
       await expect(herdr).not.toShowInTerminal(second, "Only for the first pane");
     });
