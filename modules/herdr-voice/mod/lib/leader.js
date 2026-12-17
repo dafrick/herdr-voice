@@ -25,8 +25,13 @@ export const LEASE_MS = 15_000;
 /** How often a running copy beats: well inside the lease, so a live copy never loses it. */
 export const HEARTBEAT_MS = 5_000;
 
-/** While setup's practice dictation runs, the popup takes the toggle key (shared `{until}`, renewed by the popup). */
+/**
+ * While setup shows its practice step it holds the toggle key (shared `{until, armed}`, renewed by setup). Armed,
+ * the key and a click on the mic start and finish a practice dictation; not armed, they do nothing.
+ */
 export const PRACTICE_KEY = "herdr-voice.practice";
+/** The practice dictation the mic started, `{id}`, so setup follows it on its own connection. */
+export const PRACTICE_SESSION_KEY = "herdr-voice.practice-session";
 /** How long the practice hold lasts without renewal; the popup renews it on its heartbeat. */
 export const PRACTICE_MS = 15_000;
 
@@ -144,9 +149,10 @@ export class Leader {
   }
 }
 
-/** Whether setup's practice dictation has the toggle key now. */
-export function practicing(get, now = Date.now()) {
-  return fresh(get(PRACTICE_KEY), now);
+/** Setup's hold on the toggle key now: `{armed}`, or null when setup holds nothing. */
+export function practiceHold(get, now = Date.now()) {
+  const hold = get(PRACTICE_KEY);
+  return fresh(hold, now) ? { armed: hold.armed === true } : null;
 }
 
 /** A copy's id: random enough to tell copies apart. */

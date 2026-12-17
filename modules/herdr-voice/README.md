@@ -24,7 +24,7 @@ version that release was tested with, and say how to verify the download. On Nix
 
    The folder must be called `herdr-voice`, as the mod loads its icons and `earful.lock.json` from that path.
 2. `herdr-app check ~/.config/herdr-app/mods/herdr-voice` checks that herdr-app can load the mod.
-3. Open the palette and run "Dictation: set up, last result and settings" ([First run](#first-run)).
+3. Open the palette and run "Voice: set up and settings" ([First run](#first-run)).
 
 The mod needs Earful (protocol 1). Setup installs the release the mod pins, or uses an `earful` on PATH when its
 version fits, so you need not install it yourself. On NixOS the downloaded Earful cannot run (it needs
@@ -33,27 +33,28 @@ PATH.
 
 ## First run
 
-Open the palette and run "Dictation: set up, last result and settings". Setup has five steps; Enter runs the
-active step's main button, and you can run setup again any time.
+Open the palette and run "Voice: set up and settings". Setup has five steps; Enter runs the active step's main
+button, Done closes it at the end, and you can run setup again any time.
 
 1. **Dictation service.** Uses the `earful` on your PATH when it fits. Otherwise it offers to install the release
    the mod pins, checked against its SHA-256, into `~/.local/share/earful/`, without root and without touching PATH.
    If the download cannot start (for example `libasound.so.2` is missing), it names the library and what to
    install.
 2. **Speech model.** Suggests `base` (about 150 MB) and downloads it. Other sizes are in the popup's settings.
-3. **Toggle key.** Binds Ctrl+Space in your `keys.json`, or offers another key if that one is taken. It never
-   replaces a key you use.
+3. **Toggle key.** Pick the key from the free ones (Ctrl+Space is suggested); it goes into your `keys.json`. It
+   never replaces a key you use.
 4. **The mic.** "Add the mic" puts it at the bottom right of your layout; on Herdr's own layout it makes a copy,
    "Herdr + mic", and leaves the original alone. "Skip, use the key" adds no mic.
-5. **Try it.** Read the sentence it shows between Start and Finish (or the key). It shows what it heard and types
-   nothing. If it hears nothing, it lists the microphones to pick from.
+5. **Try it.** Setup steps aside into a small window above the mic. Press your key or click the mic, read the
+   sentence, and finish with the key or ■, as you will later. Setup shows what it heard and types nothing. If it hears
+   nothing, it lists the microphones to pick from.
 
 ## The key and the palette
 
 Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
 "Toggle key" in the popup's settings, or edit your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
-`herdr-voice.popup`, also in the palette as "Dictate: start or finish", "Dictate: cancel" and "Dictation: set up,
-last result and settings".
+`herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: set up and
+settings".
 
 The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out). The key and the
 palette work without it. It is dimmed when no terminal is focused.

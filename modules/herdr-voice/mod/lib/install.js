@@ -164,6 +164,9 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
 }
 
 /** What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. */
+/** Why setup installs a service of its own (owner feedback on rc.1): one or two short lines. */
+export const EARFUL_WHY = "Earful, a separate local service, turns your speech into text on this machine. No audio leaves it.";
+
 export function earfulStep(found, lock) {
   if (found?.ok) return { done: true, text: `Earful ${found.version} is ready` };
   if (found?.need === "update" && found.found?.fit === "too_new") {
@@ -173,6 +176,11 @@ export function earfulStep(found, lock) {
     const want = lock ? ` ${lock.version}` : "";
     return { action: "Update Earful", text: `Earful ${found.found?.version ?? ""} is too old; herdr-voice needs Earful${want}`.replace("  ", " ") };
   }
-  // The row's title is "Install the dictation service"; the text says what the click does.
-  return { action: lock ? "Install" : null, text: lock ? `Downloads Earful ${lock.version} and checks it. No root needed.` : "No Earful release is pinned yet; put `earful` on your PATH." };
+  // The row's title is "Install the dictation service"; the text says why it is needed, then what the click does.
+  const why = EARFUL_WHY;
+  return {
+    action: lock ? "Install" : null,
+    why,
+    text: `${why} ${lock ? `Downloads Earful ${lock.version} and checks it. No root needed.` : "No Earful release is pinned yet; put `earful` on your PATH."}`,
+  };
 }

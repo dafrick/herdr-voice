@@ -36,34 +36,37 @@ and dark.
 
 ## How it behaves
 
-- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Dictate: start or finish". It starts with
+- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Voice: start or finish". It starts with
   the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
   nothing. If another dictation is running (here or from another app) it says "Busy · in <pane>" or
   "Busy · <app>".
 - **Finish:** click ■, or press Ctrl+Space again (in the same pane; from another pane it says "Busy · in <pane>"
   and keeps recording). The text goes to the pane the dictation started in. Never send Enter.
-- **Cancel:** click ×, or the palette entry "Dictate: cancel". Nothing is typed or kept.
+- **Cancel:** click ×, or the palette entry "Voice: cancel". Nothing is typed or kept.
 - **Result:** success and cancel never raise a Herdr notification. Failures show a note on the control, and as a
   Herdr notification only when the control is not on screen. If the pane closed or the paste failed, the text is put
   on the clipboard ("Copied to clipboard", with Insert to paste it into the focused terminal); if that fails too it
   is kept in the popup ("Couldn't copy · text kept", Show). Line breaks are joined into one line ("Joined into one
   line") so nothing is submitted by accident.
-- **Right click** on the mic opens the popup at the microphone setting. The palette also has "Dictation: set up,
-  last result and settings", which opens setup until it has ended (done or skipped), then the last result.
+- **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: set up and
+  settings", which opens setup until it has ended (done or skipped), then the last result.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
   again on the next press after the service exits.
 - **Setup:** with no usable Earful or no speech model, the mic shows the accent dot and a press opens setup, a
   460 x 560 dialog of five steps, only the first unfinished one active, Enter runs its main button: (1) dictation
-  service: use the `earful` on PATH if its protocol fits, else "Install" (download the release named in the mod's
+  service, saying why (a separate local service turns speech into text on this machine; no audio leaves it): use
+  the `earful` on PATH if its protocol fits, else "Install" (download the release named in the mod's
   `earful.lock.json`, check SHA-256 with `sha256sum`, unpack into `~/.local/share/earful/`, no root, PATH untouched;
   a failed download or check installs nothing); (2) speech model: suggest `base`, download with progress; (3) toggle
-  key: add `"ctrl-space": "herdr-voice.toggle"` to the person's `keys.json` `global` section as one new line, never
-  replacing a binding, offering `ctrl-alt-space`, `alt-shift-space` or `f8` if taken; (4) the mic: "Add the mic"
+  key: a list of the free keys among `ctrl-space` (suggested), `ctrl-alt-space`, `alt-shift-space` and `f8`; the pick
+  goes into the person's `keys.json` `global` section as one new line, never replacing a binding; (4) the mic: "Add the mic"
   places a floating block `herdr-voice-mic` bottom right over the terminal area (on Herdr's own layout, in a copy
   named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
-  answers the key); "Remove the mic" in the popup undoes it; (5) practice: read a sentence aloud, the setup shows
-  what it heard ("That's it") and types nothing; after 4 s of silence it says it can't hear you and lists the
-  microphones.
+  answers the key); "Remove the mic" in the popup undoes it; (5) practice: "Try it" closes the dialog and opens
+  setup as a small window (overlay kind `window`, no dimming) just above the mic, "Press <key> or click the mic, then
+  read aloud:" with an arrow to the mic; the mic runs the practice dictation (sink `return`) in its real states, and
+  setup shows "I heard: “…”" ("That's it") and types nothing; with the key only, setup draws the level bars itself;
+  after 4 s of silence it says it can't hear you and lists the microphones. A "Done" button closes setup at the end.
 
 ## Built from
 
@@ -73,9 +76,9 @@ and dark.
   JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
   client, `install.js` the Earful installer, `keys.js`, `placement.js`, `practice.js`, `leader.js` which copy of the
   mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
-  warning), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
-- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `mod.open` for the popup (palette words: dictate, voice, speech,
-  mic).
+  warning, arrow-down), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
+- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `mod.open` for the popup (palette titles start with "Voice: ";
+  words: voice, dictate, speech, mic).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
   `WebSocket` from `websocket`, and gpui-kit's `div`, `svg`, `h_flex`, `View`.
 - **It runs programs, writes files and uses the network.** Through `exec` it runs:
