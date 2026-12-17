@@ -723,7 +723,7 @@ fn cli_start_waits_until_the_microphone_records() {
 /// recording after the command returns, and `earful finish` ends it as usual.
 #[test]
 fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
-    let script = json!({"version": 1, "open_delay_ms": 4000,
+    let script = json!({"version": 1, "open_delay_ms": 11_000,
         "transcripts": [{"result": "text", "text": "slow mic", "delay_ms": 0}]});
     let (env, _info) = serve_script("clislower", script, None);
     let begun = Instant::now();
@@ -732,7 +732,7 @@ fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
     assert_eq!(code, 0, "{started}");
     assert_eq!(started["state"], "starting", "{started}");
     assert!(
-        waited >= Duration::from_secs(3) && waited < Duration::from_millis(3900),
+        waited >= Duration::from_secs(10) && waited < Duration::from_millis(10_900),
         "waited {waited:?}"
     );
     let text = env.run(&["start", "--help"]);
@@ -761,6 +761,26 @@ fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
     })
     .expect("a last result");
     assert_eq!(last["text"], "slow mic");
+}
+
+/// A microphone that opens but sends no audio: `earful start` waits long enough to say so itself.
+#[test]
+fn cli_start_says_when_the_microphone_sends_no_audio() {
+    let script = json!({"version": 1, "first_audio_delay_ms": 60_000,
+        "audio": {"source": "wav", "path": "ses-tone.wav", "device": "Jabra Evolve 65"}});
+    let mut env = TestEnv::new("ses-clinoaudio");
+    write_tone(&env.root.join("ses-tone.wav"));
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script.to_string()).unwrap();
+    let _info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    let (code, failed) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 1, "{failed}");
+    assert_eq!(failed["error"]["code"], "error_mic");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("Jabra Evolve 65 (it sent no audio)"),
+        "{message}"
+    );
 }
 
 /// A microphone that fails to open is an error of `earful start`, with the device and where to look next.

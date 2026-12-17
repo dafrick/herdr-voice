@@ -57,7 +57,7 @@ enum Command {
     /// Start a dictation and print its id once the microphone records; the text goes to the sink once you
     /// finish. Fails when the microphone cannot be used. Starts the service.
     #[command(
-        after_help = "It waits up to 3 seconds for the microphone. With --json it prints {id, state}; `state` is:\n  recording  the microphone records; speak, then `earful finish`.\n  starting   the microphone is still opening (a Bluetooth headset can take seconds); wait until\n             `earful status` says recording before you finish, or little is heard.\n  ended      the dictation already ended; `outcome` says how and `earful last` has the text.\nIf the dictation ends before it records (error_mic, error_no_mic, ...), it exits 1 with that code.\n\nExamples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
+        after_help = "It waits up to 10 seconds for the microphone, long enough for one that sends no audio to end with error_mic. With --json it prints {id, state}; `state` is:\n  recording  the microphone records; speak, then `earful finish`.\n  starting   the microphone is still opening (a Bluetooth headset can take seconds); wait until\n             `earful status` says recording before you finish, or little is heard.\n  ended      the dictation already ended; `outcome` says how and `earful last` has the text.\nIf the dictation ends before it records (error_mic, error_no_mic, ...), it exits 1 with that code.\n\nExamples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
     )]
     Start {
         /// Where the text goes: `clipboard`, `return` (kept for `earful last`) or `herdr-terminal`.
@@ -493,8 +493,9 @@ fn sink_name(sink: Sink) -> String {
         .unwrap_or_default()
 }
 
-/// How long `earful start` waits for the microphone to record before it returns anyway.
-const START_WAIT: Duration = Duration::from_secs(3);
+/// How long `earful start` waits for the microphone to record before it returns anyway: past the first-audio
+/// time, plus opening the device, so a microphone that sends nothing ends with `error_mic` that it reports.
+const START_WAIT: Duration = Duration::from_secs(crate::audio::FIRST_AUDIO.as_secs() + 2);
 
 fn start(params: DictationStartParams) -> Result<Output, Failure> {
     let paths = paths()?;

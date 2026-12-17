@@ -14,6 +14,7 @@ use earful_proto::types::{
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
+use super::release::{DoneOnDrop, Release};
 use super::{Command, Inner, time};
 use crate::audio::{
     self, AudioError, Capture, CaptureEvent, CaptureOptions, DeviceChoice, Failure,
@@ -167,6 +168,17 @@ async fn release(capture: Capture) {
     let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
 }
 
+/// Releases the microphone `device` on a blocking thread without waiting for it, so a cancel ends its session at
+/// once; the next start or device test waits for the release (`Inner::wait_for_release`).
+fn release_later(inner: &Inner, device: &str, capture: Capture) {
+    let release = Release::new(device);
+    inner.releasing(Arc::clone(&release));
+    drop(tokio::task::spawn_blocking(move || {
+        let _done = DoneOnDrop(release);
+        drop(capture);
+    }));
+}
+
 pub(super) async fn run(
     inner: Arc<Inner>,
     spec: Spec,
@@ -176,6 +188,45 @@ pub(super) async fn run(
     let mut notes = Vec::new();
     let cancel = CancelToken::new();
     let _cancel_on_drop = CancelOnDrop(cancel.clone());
+
+    // A cancelled session may still be releasing the microphone: wait for it, so it is never open twice.
+    let waiting = Arc::clone(&inner);
+    let mut waiting = tokio::task::spawn_blocking(move || waiting.wait_for_release());
+    // A finish meanwhile stops the recording as soon as it opens, as it would have in `starting`.
+    let mut finish_early = false;
+    let waited = loop {
+        tokio::select! {
+            biased;
+            command = commands.recv(), if !finish_early => match command {
+                Some(Command::Finish) => finish_early = true,
+                Some(Command::Cancel) | None => {
+                    end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
+                    return;
+                }
+            },
+            waited = &mut waiting => break waited,
+        }
+    };
+    match waited {
+        Ok(Ok(())) => {}
+        Ok(Err(device)) => {
+            eprintln!("earful: {device} is still being released");
+            end(
+                &inner,
+                &id,
+                Ending::detail(
+                    OutcomeCode::ErrorMic,
+                    format!("{device} (it is still being released)"),
+                ),
+                notes,
+            );
+            return;
+        }
+        Err(_) => {
+            end(&inner, &id, Ending::code(OutcomeCode::ErrorInternal), notes);
+            return;
+        }
+    }
 
     // Open the microphone. Its events come back on a channel from the capture worker thread.
     let (events, mut capture_events) = mpsc::unbounded_channel();
@@ -240,41 +291,45 @@ pub(super) async fn run(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut recording = false;
     let mut mic_lost = false;
-    let stopped = loop {
-        tokio::select! {
-            biased;
-            command = commands.recv() => match command {
-                Some(Command::Finish) => break Stopped::Finish,
-                Some(Command::Cancel) | None => break Stopped::Cancel,
-            },
-            event = capture_events.recv() => match event {
-                Some(CaptureEvent::Audio) => {
-                    recording = true;
-                    update(&inner, &id, |s| s.state = SessionState::Recording);
-                }
-                Some(CaptureEvent::Level(levels)) => {
-                    if recording {
-                        inner.hub.publish_level(Level { id: id.clone(), levels });
+    let stopped = if finish_early {
+        Stopped::Finish
+    } else {
+        loop {
+            tokio::select! {
+                biased;
+                command = commands.recv() => match command {
+                    Some(Command::Finish) => break Stopped::Finish,
+                    Some(Command::Cancel) | None => break Stopped::Cancel,
+                },
+                event = capture_events.recv() => match event {
+                    Some(CaptureEvent::Audio) => {
+                        recording = true;
+                        update(&inner, &id, |s| s.state = SessionState::Recording);
                     }
-                }
-                Some(CaptureEvent::Lost) => {
-                    mic_lost = true;
-                    break Stopped::Finish;
-                }
-                // Capture keeps at most the limit plus a margin; the limit below normally comes first.
-                Some(CaptureEvent::Full) => break Stopped::Finish,
-                Some(CaptureEvent::Failed(why)) => break Stopped::Failed(why),
-                None => break Stopped::Finish,
-            },
-            _ = tick.tick() => {
-                let ms = capture.recorded_ms();
-                spec.recorded_ms.store(ms, Ordering::Relaxed);
-                if ms >= spec.limit_ms {
-                    break Stopped::Finish;
-                }
-                if recording && spec.limit_ms - ms <= WARNING_MS {
-                    // Whole seconds, so the state changes once a second, not at every tick.
-                    update(&inner, &id, |s| s.recorded_ms = ms / 1000 * 1000);
+                    Some(CaptureEvent::Level(levels)) => {
+                        if recording {
+                            inner.hub.publish_level(Level { id: id.clone(), levels });
+                        }
+                    }
+                    Some(CaptureEvent::Lost) => {
+                        mic_lost = true;
+                        break Stopped::Finish;
+                    }
+                    // Capture keeps at most the limit plus a margin; the limit below normally comes first.
+                    Some(CaptureEvent::Full) => break Stopped::Finish,
+                    Some(CaptureEvent::Failed(why)) => break Stopped::Failed(why),
+                    None => break Stopped::Finish,
+                },
+                _ = tick.tick() => {
+                    let ms = capture.recorded_ms();
+                    spec.recorded_ms.store(ms, Ordering::Relaxed);
+                    if ms >= spec.limit_ms {
+                        break Stopped::Finish;
+                    }
+                    if recording && spec.limit_ms - ms <= WARNING_MS {
+                        // Whole seconds, so the state changes once a second, not at every tick.
+                        update(&inner, &id, |s| s.recorded_ms = ms / 1000 * 1000);
+                    }
                 }
             }
         }
@@ -282,7 +337,7 @@ pub(super) async fn run(
 
     let recording = match stopped {
         Stopped::Cancel => {
-            release(capture).await;
+            release_later(&inner, &device, capture);
             end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
             return;
         }
@@ -304,13 +359,20 @@ pub(super) async fn run(
                 s.state = SessionState::Transcribing;
                 s.recorded_ms = ms;
             });
-            // A cancel ends the session even while capture finishes; the worker drops the audio when it is done.
-            let mut finishing = tokio::task::spawn_blocking(move || capture.finish());
+            // A cancel ends the session even while capture finishes; the worker drops the audio when it is done,
+            // and the next start or device test waits for it.
+            let release = Release::new(&device);
+            let done = DoneOnDrop(Arc::clone(&release));
+            let mut finishing = tokio::task::spawn_blocking(move || {
+                let _done = done;
+                capture.finish()
+            });
             let finished = loop {
                 tokio::select! {
                     biased;
                     command = commands.recv() => {
                         if matches!(command, Some(Command::Cancel) | None) {
+                            inner.releasing(release);
                             end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
                             return;
                         }

@@ -10,18 +10,21 @@ One `## <version>` section per release, exactly the version (no date). The secti
   its dictation ends, so clients need not wait for the result after the end.
 - Installing a model that is already installed (`models.install`, `earful models install`) checks its SHA-256 and
   downloads it again when it is damaged; `models.cancel` also cancels that check.
-- `earful start` returns once the microphone records (it waits up to 3 seconds). When the microphone cannot be used,
+- `earful start` returns once the microphone records (it waits up to 10 seconds). When the microphone cannot be used,
   it fails with `error_mic` or `error_no_mic` and the detail, instead of printing an id.
 - `earful start --json` has a new field, `state`: `recording`, `starting` (the microphone is still opening) or
   `ended`. `earful start --help` says what each means.
 - `earful devices list` lists the input devices.
-- ALSA's `null` device ("Discard all samples…") is no longer listed or used: it filled the recording limit in under
-  a second, and the dictation then could not be cancelled. A configured `null` falls back to the default.
-- A cancel ends the dictation at once, also while recording stops. A device that sends audio much faster than real
-  time ends the dictation with `error_mic`.
+- ALSA's `null` device ("Discard all samples…") is no longer listed or used, also as the default: it filled the
+  recording limit in under a second, and the dictation then could not be cancelled. A configured `null` falls back
+  to the default. Any other device that sends audio much faster than real time ends the dictation with `error_mic`,
+  saying it isn't a working microphone.
+- A cancel while recording or while recording stops ends the dictation at once. The microphone closes in the
+  background; the next dictation or device test waits up to 5 seconds for it, then fails saying the microphone is
+  still being released, rather than open it twice.
 - A microphone slow to send its first audio (a Bluetooth headset switching profile, a sound server waking from
-  suspend) no longer ends the dictation at once with `no_speech` and `mic_lost`. It has 5 seconds; one that sends
-  nothing by then ends with `error_mic`, saying it sent no audio.
+  suspend) no longer ends the dictation at once with `no_speech` and `mic_lost`. It has 8 seconds; one that sends
+  nothing by then ends with `error_mic`, saying it sent no audio, and `earful start` reports that itself.
 - Test scripts have `first_audio_delay_ms`: the microphone opens at once and sends its first audio that late.
 
 ### Install

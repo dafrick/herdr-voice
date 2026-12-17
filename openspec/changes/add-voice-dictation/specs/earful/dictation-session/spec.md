@@ -46,8 +46,8 @@ user SHALL be able to finish or cancel the active dictation.
 
 ### Requirement: Cancel discards a dictation
 The system SHALL let the person cancel a dictation while it is recording or transcribing. A cancelled
-dictation SHALL insert nothing, even if transcription finishes afterwards. A cancel SHALL end the session
-promptly whatever the microphone does, also while recording stops.
+dictation SHALL insert nothing, even if transcription finishes afterwards. A cancel while recording, or while
+recording stops, SHALL end the session within a second, however long the microphone takes to close.
 
 #### Scenario: Cancel during transcription
 - **GIVEN** a dictation is `transcribing`
@@ -58,6 +58,22 @@ promptly whatever the microphone does, also while recording stops.
 - **GIVEN** a dictation has stopped recording and the microphone is still being released
 - **WHEN** the person cancels
 - **THEN** the session ends with `cancelled` within a second
+
+### Requirement: Microphone released after a cancel
+The system SHALL release the microphone of a cancelled dictation in the background and never open it twice: the
+next dictation or device test SHALL wait for that release, up to 5 seconds. Past that, a dictation SHALL end with
+`error_mic` and a device test SHALL fail with `busy`, each saying the microphone is still being released.
+
+#### Scenario: Start right after a cancel
+- **GIVEN** a cancelled dictation's microphone takes 1 second to close
+- **WHEN** a client starts a dictation at once
+- **THEN** the dictation stays `starting` until the microphone is closed, then records
+
+#### Scenario: Microphone that does not close
+- **GIVEN** a cancelled dictation's microphone is still closing after 5 seconds
+- **WHEN** a client starts a dictation or a device test
+- **THEN** the dictation ends with `error_mic`, or the test fails with `busy`, saying the microphone is still being
+  released
 
 ### Requirement: Recording limit
 The system SHALL stop recording automatically at the configured limit (default 5 minutes) and
@@ -162,13 +178,15 @@ recording, transcribe what it captured and deliver it as usual, with a note that
 ### Requirement: Devices that record nothing or start slowly
 The system SHALL neither list nor open pseudo-devices that record nothing, such as ALSA's `null`. A device that
 sends nothing for 1 second after its first audio SHALL count as disappeared; one slow to send its first audio
-SHALL NOT. A device that sends no audio within 5 seconds, or sends it much faster than real time, SHALL end the
-session with `error_mic`.
+SHALL NOT. A device that sends no audio within 8 seconds, or sends it much faster than real time in its first
+seconds, SHALL end the session with `error_mic`; one that runs ahead later SHALL stop recording and keep what it
+recorded.
 
 #### Scenario: Pseudo-devices are left out
 - **GIVEN** the system offers ALSA's `null` device, which discards or generates silence
 - **WHEN** a client asks for the input devices
-- **THEN** `null` is not listed, and a configured `null` falls back to the default
+- **THEN** `null` is not listed or opened, also as the system's default, and a configured `null` falls back to the
+  default
 
 #### Scenario: Slow first audio
 - **GIVEN** a Bluetooth headset takes 2 seconds to send its first audio
@@ -176,14 +194,15 @@ session with `error_mic`.
 - **THEN** the dictation stays `starting` until the audio arrives, then records as usual, with no `mic_lost` note
 
 #### Scenario: Microphone sends no audio
-- **GIVEN** an input device opens but sends no audio within 5 seconds
+- **GIVEN** an input device opens but sends no audio within 8 seconds
 - **WHEN** a client requests a start
 - **THEN** the session ends with outcome `error_mic` naming the device and saying it sent no audio
 
 #### Scenario: Microphone sends audio faster than real time
 - **GIVEN** an input device sends audio much faster than real time
 - **WHEN** a client requests a start
-- **THEN** the session ends with outcome `error_mic` naming the device, before it reaches the recording limit
+- **THEN** the session ends with outcome `error_mic` naming the device and saying it isn't a working microphone,
+  before it reaches the recording limit
 
 ### Requirement: Device test
 The system SHALL test input devices on request: send each one's live level, about ten times a second, to the

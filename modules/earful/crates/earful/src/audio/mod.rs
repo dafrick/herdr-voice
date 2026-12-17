@@ -23,7 +23,7 @@ use earful_proto::types::Device;
 use ringbuf::HeapProd;
 use ringbuf::traits::Producer;
 
-pub use capture::{Capture, CaptureEvent, CaptureOptions, Failure, Recording, start};
+pub use capture::{Capture, CaptureEvent, CaptureOptions, FIRST_AUDIO, Failure, Recording, start};
 pub use cpal_source::CpalSource;
 pub use level::{LEVELS, LevelMeter};
 pub use monitor::DeviceTest;
