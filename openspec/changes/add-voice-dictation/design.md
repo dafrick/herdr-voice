@@ -732,8 +732,10 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
 - **Model.** The catalogue comes from `models.list`; the suggested model is `base`. "Download <id>" calls
   `models.install`, which brings the voice activity model with it; `event.models` shows "Downloading <id> ·
   N%". The step is done when `State.needs` no longer has `model`; until then the mic shows the setup badge.
-- **Key.** Done when a key runs `herdr-voice.toggle`. Else "Use Ctrl+Space" (when free), or, when Ctrl+Space is
-  taken ("Ctrl+Space is already in use", without the action id that holds it), three free alternatives; the choice is added to the `global` section of keys.json as one new line
+- **Key.** Done when a key runs `herdr-voice.toggle`. Else a list of the free keys the popup also offers, Ctrl+Space
+  first and marked suggested (owner feedback on rc.1), moved through with the arrows or a click, and "Use <key>";
+  when Ctrl+Space is taken setup says so ("Ctrl+Space is already in use", without the action id that holds it) and
+  it is not listed. The choice is added to the `global` section of keys.json as one new line
   (or a new `global` section), keeping the person's formatting, with `writeTextFile` (only if the file did not
   change meanwhile). An entry the file already has for that key, even one herdr did not load, is never replaced:
   setup says so instead.
@@ -761,7 +763,7 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   they do nothing, so nothing is typed into the terminal under setup.
 - **Practice.** "Try it" closes the setup dialog and opens setup again as a `window` overlay (no dimming, the
   mic stays clickable, the window takes the keyboard for its own Enter, S, W and arrows; Ctrl+Space is a global key
-  and still reaches the mic), 340 x 250 px at the bottom right of herdr's window, just above where "Add the mic"
+  and still reaches the mic), 340 x 290 px at the bottom right of herdr's window, just above where "Add the mic"
   puts the mic, with an arrow down to it. herdr tells a mod neither where a floating block is nor how to anchor an
   overlay to one, so the spot is worked out from the window's size (`window.viewport_size()`): a mic the person
   dragged elsewhere is not followed. With the key only (no mic shown) the window is centred. The acting mic copy
@@ -794,7 +796,8 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   once.
 - **Owner feedback on rc.1** (task 7.11). The palette entries and titles start with "Voice", the mod's name, so
   "set up voice" finds setup; the command ids stay. The Earful step says why it is there: "Earful, a separate local
-  service, turns your speech into text on this machine. No audio leaves it." The practice moved from inside the
+  service, turns your speech into text on this machine. No audio leaves it." The key step lets the person pick
+  the key (the popup's list of free keys, `lib/keys.js`). The practice moved from inside the
   setup dialog to the real mic and key (above), and setup ends with Done.
 - **Model download fails.** A failed `event.models` ends the progress and the model step says "Dictation
   unavailable: the speech model <id> couldn't be downloaded." and what to do from the cause: "The download server

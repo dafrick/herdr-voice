@@ -108,11 +108,11 @@ export function writeLock(herdr: Herdr, lock: unknown): void {
  * which differs when the mic is on screen.
  */
 export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string, palette = "open-palette"): Promise<void> {
-  await journey.you(palette, "You open the palette and type “Dictation”", branch ? { branch } : {}, async () => {
+  await journey.you(palette, "You open the palette and type “Voice: set up”", branch ? { branch } : {}, async () => {
     await herdr.key("p", "Control_L", "Shift_L");
-    await herdr.type("Dictation: set up");
+    await herdr.type("Voice: set up");
   });
-  await journey.you(choose, "You choose “Dictation: set up, last result and settings”", async () => {
+  await journey.you(choose, "You choose “Voice: set up and settings”", async () => {
     await herdr.key("Return");
     await expect(herdr).toShowOverlay(mod);
   });

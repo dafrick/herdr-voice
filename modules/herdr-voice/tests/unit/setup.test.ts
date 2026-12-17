@@ -10,7 +10,7 @@ import { KeyError, inUse, keyChoices, keyErrorText, keyLabel, keyStatus, normalK
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { footerLines } from "../../mod/lib/footer.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { FLAT_MS, FlatWatch, acceptDevices, coach, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
+import { FLAT_MS, FlatWatch, acceptDevices, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { deviceRows } from "../../mod/lib/devicetest.js";
 
@@ -169,12 +169,14 @@ test("the Earful step names install, update and newer", () => {
   const install = earfulStep({ ok: false, need: "install" }, lock);
   assert.equal(install.action, "Install");
   // The row's title already says "Install the dictation service"; its text says what the click does.
-  assert.equal(install.text, "Downloads Earful 0.2.0 and checks it. No root needed.");
+  // It says why the service is needed (owner feedback on rc.1), then what the click does.
+  assert.equal(install.why, "Earful, a separate local service, turns your speech into text on this machine. No audio leaves it.");
+  assert.equal(install.text, `${install.why} Downloads Earful 0.2.0 and checks it. No root needed.`);
   const old = earfulStep({ ok: false, need: "update", found: { version: "0.1.0", fit: "too_old" } }, lock);
   assert.deepEqual([old.action, old.text], ["Update Earful", "Earful 0.1.0 is too old; herdr-voice needs Earful 0.2.0"]);
   assert.equal(earfulStep({ ok: false, need: "update", found: { version: "9.0.0", fit: "too_new" } }, lock).action, undefined);
   const unpinned = earfulStep({ ok: false, need: "install" }, null);
-  assert.deepEqual([unpinned.action, unpinned.text], [null, "No Earful release is pinned yet; put `earful` on your PATH."]);
+  assert.deepEqual([unpinned.action, unpinned.text], [null, `${install.why} No Earful release is pinned yet; put \`earful\` on your PATH.`]);
 });
 
 const layout = {
@@ -231,7 +233,6 @@ test("practice: flat for 4 s means it can't hear; any sound clears it", () => {
   heard.level([0.5]);
   t += FLAT_MS * 2;
   assert.equal(heard.level([0]), false);
-  assert.match(coach("recording", "Ctrl+Space"), /Speak now/);
 });
 
 test("placement on a built-in layout: a copy, then the edit; a switch that never comes changes nothing", async () => {
