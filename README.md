@@ -5,7 +5,7 @@ and the text lands in the agent's input box in the pane you started in. It is on
 transcribed on your machine with OpenAI's open Whisper models.
 
 Status: Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
-The herdr-voice mod is not released yet. Specs and changes live
+The herdr-voice mod's first pre-release, 0.1.0-rc.1, is being prepared and is not published yet. Specs and changes live
 in [`openspec/`](openspec/); the architecture is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Modules
@@ -28,8 +28,9 @@ The mod is shared through herdr.dev/mods (a public repo with the mod folder, `RE
   in [Earful's README](modules/earful/README.md#install).
 - **The mod:** copy `modules/herdr-voice/mod/` to `mods/herdr-voice/` in your Herdr home, or, after the first
   release, ask your agent to add it from herdr.dev/mods. Then run "Dictation: set up, last result and settings" from
-  the palette: setup finds or installs Earful, picks a model, binds the key and adds the mic. Until the mod's own
-  release lists an Earful to install, put `earful` on PATH first (from the Earful pre-release). Details are in [the mod's README](modules/herdr-voice/README.md).
+  the palette: setup finds or installs Earful, picks a model, binds the key and adds the mic. Setup installs
+  the Earful release pinned in `earful.lock.json` (0.1.0-rc.1), or uses an `earful` on PATH when it fits. Details
+  are in [the mod's README](modules/herdr-voice/README.md).
 
 ## Privacy
 

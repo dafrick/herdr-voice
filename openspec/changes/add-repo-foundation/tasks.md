@@ -56,12 +56,12 @@
 
 ## 4. Releases
 
-- [ ] 4.1 Earful release workflow (matrix, SHA256SUMS, schema asset, all-or-nothing); verify with a pre-release tag
-  - Built in PR 1e (design 5) and run as a dry run on the pull request: every build, pack and smoke test passed on x86_64 and aarch64 Ubuntu 22.04 runners. Open: the pre-release tag, which the owner pushes.
+- [x] 4.1 Earful release workflow (matrix, SHA256SUMS, schema asset, all-or-nothing); verify with a pre-release tag
+  - Built in PR 1e (design 5) and run as a dry run on the pull request: every build, pack and smoke test passed on x86_64 and aarch64 Ubuntu 22.04 runners. Verified by the published pre-release `earful-v0.1.0-rc.1` (both tarballs, `SHA256SUMS`, `earful.openrpc.json`).
 - [ ] 4.2 Mod release workflow with `lock-check`; verify with a pre-release tag
   - Built in PR 1e and run as a dry run; `lock-check` checks `earful.lock.json` against the release (fake-release tests). Open: the pre-release tag, after the first Earful release and its lock file (`add-voice-dictation` 8.1).
-- [ ] 4.3 Placeholders: `earful version --json`, `Hello` type, empty mod; verify the pre-release binaries print the tag's version
-  - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Open: seeing it with a pre-release tag (4.1).
+- [x] 4.3 Placeholders: `earful version --json`, `Hello` type, empty mod; verify the pre-release binaries print the tag's version
+  - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Verified: `earful version --json` on the published x86_64 tarball of `earful-v0.1.0-rc.1` prints 0.1.0-rc.1, protocol 1.0.0.
 - [x] 4.4 One tarball per architecture with the CPU and Vulkan builds (design 5, `add-voice-dictation` design 5); verify the tarball starts on CPU on a machine without `libvulkan.so.1`
   - PR 1e: the entry point never links `libvulkan.so.1` (`elfCheck`), and on the aarch64 runner, which has no Vulkan loader, the tarball started on CPU. Reopened after review and done again: with whisper.cpp linked (sessions, #13), the dry run's smoke test (run 49712263817) found baseline `[REPACK]`, v3 `[SSE3, SSSE3, AVX, AVX2, F16C, FMA, BMI2, REPACK]`, x86_64 Vulkan `[REPACK]`, aarch64 `[NEON, ARM_FMA, REPACK]`; aarch64's Vulkan build is not started there (no loader).
 - [x] 4.5 Third-party licence notices in the Earful tarball (whisper.cpp, ggml, the crates; the static libc++ needs none); blocks the first tag

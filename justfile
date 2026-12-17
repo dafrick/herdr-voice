@@ -213,7 +213,7 @@ earful-release-build variant:
 earful-release-pack:
     node scripts/release.ts earful-pack
 
-# Zip the mod with RECIPE.md and preview.png into dist/herdr-voice/
+# Zip the mod with RECIPE.md, preview.png and LICENSE into dist/herdr-voice/
 [group('release')]
 herdr-voice-release-pack: mod-check
     node scripts/release.ts mod-pack
