@@ -538,8 +538,8 @@ test.describe("J1.2 Install, first run and practice", () => {
 
     test("The key at the practice step", async ({ herdr, journey, earful }) => {
       await prepare(earful);
-      await practiceInDialog(herdr, journey, "key in the dialog");
-      await journey.you("key-in-dialog", "You press Ctrl+Space in setup, as the step says", async () => {
+      await practiceInDialog(herdr, journey, "not practised");
+      await journey.you("key-in-dialog", "You press Ctrl+Space in setup, as the step says", { branch: "the key" }, async () => {
         await herdr.key("space", "Control_L");
         await expect(herdr).toShowInMod(popup, "view:window");
       });
@@ -580,8 +580,8 @@ test.describe("J1.2 Install, first run and practice", () => {
 
     test("Esc while the practice records", async ({ herdr, journey, earful }) => {
       await prepare(earful);
-      await practiceOffered(herdr, journey, "esc");
-      await journey.you("practice-start-esc", "You press Ctrl+Space and start reading", async () => {
+      await practiceOffered(herdr, journey, "not practised");
+      await journey.you("practice-start-esc", "You press Ctrl+Space and start reading", { branch: "Esc" }, async () => {
         await herdr.key("space", "Control_L");
         await expect(herdr).toShowInMod(mod, "recording");
       });
@@ -602,8 +602,8 @@ test.describe("J1.2 Install, first run and practice", () => {
 
     test("The mic removed while setup waits", async ({ herdr, journey, earful }) => {
       await prepare(earful);
-      await practiceOffered(herdr, journey, "mic removed");
-      await journey.note("mic-removed", "Meanwhile the mic is taken out of the layout", async () => {
+      await practiceOffered(herdr, journey, "not practised");
+      await journey.note("mic-removed", "Meanwhile the mic is taken out of the layout", { branch: "mic removed" }, async () => {
         const file = join(herdr.home, "layouts/journey.json");
         const layout = JSON.parse(readFileSync(file, "utf8"));
         const strip = (n: { floating?: { content?: { mod?: string } }[]; children?: unknown[] }) => {
