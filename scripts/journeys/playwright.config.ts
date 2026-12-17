@@ -29,6 +29,7 @@ export default defineConfig({
     testDir: join(repoRoot, p.testDir),
     metadata: {
       docs: outRoot ? join(outRoot, p.name) : join(repoRoot, p.docs),
+      demo: outRoot ? join(outRoot, `${p.name}.demo.gif`) : join(repoRoot, p.demo),
       mods: p.mods.map((m) => ({ name: m.name, dir: join(repoRoot, m.dir) })),
     } satisfies JourneyProject,
   })),

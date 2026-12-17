@@ -70,14 +70,15 @@ export async function clickHoverCancel(herdr: Herdr): Promise<void> {
 
 /**
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
- * without bracketed paste. Returns the terminal's address.
+ * without bracketed paste; `look: "demo"` draws it as the README demo shows it. Returns the terminal's address.
  */
-export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "" } = {}): Promise<string> {
-  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : [])];
+export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "", look = "" } = {}): Promise<string> {
+  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : []), ...(look === "demo" ? ["--demo"] : [])];
   // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
   const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
-  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes("\n>"), waitMs, "the agent's input line");
+  const ready = look === "demo" ? "Enter to send" : "\n>";
+  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes(ready), waitMs, "the agent's input line");
   return terminal;
 }
 

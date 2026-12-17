@@ -4,6 +4,8 @@ Local voice dictation for [Herdr App](https://github.com/herdrdev/herdr-app): cl
 and the text lands in the agent's input box in the pane you started in. It is only submitted if you ask. Speech is
 transcribed on your machine with OpenAI's open Whisper models.
 
+![herdr-voice: press a key, speak, and the text appears in the agent's prompt, unsent](modules/herdr-voice/docs/demo.gif)
+
 Status: Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
 The herdr-voice mod's first pre-release, 0.1.0-rc.1, is being prepared and is not published yet. Specs and changes live
 in [`openspec/`](openspec/); the architecture is in [`docs/architecture.md`](docs/architecture.md).

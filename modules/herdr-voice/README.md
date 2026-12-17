@@ -3,6 +3,8 @@
 herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voice dictation. Click the mic or
 press a key, speak, and the text lands in the agent's input box in the pane you started in. It is not sent; you press Enter yourself. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
+![herdr-voice: press a key, speak, and the text appears in the agent's prompt, unsent](docs/demo.gif)
+
 Status: in development. The first pre-release, 0.1.0-rc.1, is prepared but not published yet, so there is no zip or
 herdr.dev/mods page to point at. Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
 The mic, the key, the palette entries, the popup, and first-run setup (install, model, key, mic placement, practice)

@@ -11,6 +11,8 @@ export interface JourneyProjectSpec {
   testDir: string;
   /** Folder of the generated storyboards, relative to the repo root. */
   docs: string;
+  /** The demo GIF, written when a journey of the module is its demo (`journeyOptions.demo`). */
+  demo: string;
   mods: Mod[];
 }
 
@@ -19,6 +21,7 @@ const sample: JourneyProjectSpec = {
   name: "journey-sample",
   testDir: "scripts/journeys/sample/tests/journeys",
   docs: "scripts/journeys/sample/docs/journeys",
+  demo: "scripts/journeys/sample/docs/demo.gif",
   mods: [{ name: "journey-sample", dir: "scripts/journeys/sample/mod" }],
 };
 
@@ -34,6 +37,7 @@ export function journeyProjects(root: string): JourneyProjectSpec[] {
       name: m,
       testDir: `modules/${m}/tests/journeys`,
       docs: `modules/${m}/docs/journeys`,
+      demo: `modules/${m}/docs/demo.gif`,
       mods: existsSync(join(root, "modules", m, "mod")) ? [{ name: m, dir: `modules/${m}/mod` }] : [],
     }));
   return [sample, ...modules];

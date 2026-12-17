@@ -14,6 +14,7 @@ what only the mod needs.
 | `tests/unit/` | Node tests of `mod/lib/`. |
 | `tests/journeys/` | User journeys as Playwright tests (ADR 0018): J1.1 `dictate.journey.ts`, J1.2 `setup.journey.ts`, J1.3 `paste.journey.ts`, J1.4 `problems.journey.ts`, J1.5 `limits.journey.ts`, the shared setup in `helpers.ts` and `fake-agent.mjs`, a stand-in agent with an input line. How to write and run journeys is in the [root CONTRIBUTING.md](../../CONTRIBUTING.md#user-journeys). |
 | `docs/journeys/` | Storyboards and GIFs generated from the journeys by `just journey-run`; do not edit. |
+| `docs/demo.gif` | The README demo, generated from `demo.journey.ts` by `just journey-run`; do not edit. |
 
 ## How the mod talks to Earful
 

@@ -1,15 +1,44 @@
 // A stand-in for a coding agent in journeys: an input line that shows what is typed or pasted and says when Enter
 // sends it, so a journey can see that dictated text lands in the input and is not submitted. Run by Node in a
 // sandbox terminal: `node fake-agent.mjs [--no-paste]`. With bracketed paste on (the default) it asks the terminal
-// for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would.
+// for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would. `--demo`
+// draws it as the README demo shows it: an earlier exchange and an input line between two rules, plain on purpose,
+// so it looks like no real product.
 const paste = !process.argv.includes("--no-paste");
+const demo = process.argv.includes("--demo");
 const titleAt = process.argv.indexOf("--title");
 const title = titleAt > 0 ? process.argv[titleAt + 1] : "agent";
 let input = "";
 let sent = [];
 let pasting = false;
 
+const dim = (s) => `\x1b[2m${s}\x1b[22m`;
+const bold = (s) => `\x1b[1m${s}\x1b[22m`;
+
+/** The demo look; the cursor ends after the input. */
+function drawDemo() {
+  const width = Math.max(40, (process.stdout.columns || 80) - 2);
+  const exchange = (prompt, ...reply) => ["", bold(`» ${prompt}`), ...reply.map((l) => `  ${l}`)];
+  const history = [
+    ...exchange("Why does checkout fail on Safari?", "The cart total was read before the page loaded. Fixed in checkout.ts;", "the checkout tests pass."),
+    ...sent.flatMap((s) => exchange(s, dim("Working…"))),
+  ];
+  const field = `▸ ${input}`;
+  const lines = [
+    `\x1b]0;${title}\x07\x1b[H\x1b[2J${dim("agent · ~/shop")}`,
+    ...history,
+    "",
+    dim("─".repeat(width)),
+    field,
+    dim("─".repeat(width)),
+    dim("Enter to send"),
+  ];
+  const row = lines.length - 2;
+  process.stdout.write(`${lines.join("\r\n")}\x1b[${row};${field.length + 1}H`);
+}
+
 function draw() {
+  if (demo) return drawDemo();
   const lines = [
     `\x1b]0;${title}\x07\x1b[H\x1b[2JFake agent · bracketed paste ${paste ? "on" : "off"}`,
     "",
