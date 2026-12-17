@@ -203,3 +203,12 @@ test("without the mic, no microphone is a note, since the crossed-out mic is a r
 test("widths are estimated for 14 px words (spec \"Readable words on the control\")", () => {
   assert.equal(textWidth("Transcribing"), Math.ceil(12 * 14 * 0.53));
 });
+
+test("without the mic, setup's practice is not drawn: setup shows its bars and how it ended (key only)", () => {
+  const c = new Control();
+  c.attempt(null);
+  assert.equal(drawnWhenHidden(c.view(), { practice: true }), false, "Starting, while setup waits for the practice");
+  c.started("d-1", null, { practice: true });
+  c.applyState({ sessions: [session("recording", { target_label: "" })], last_outcome: null });
+  assert.equal(drawnWhenHidden(c.view(), { practice: c.mine?.practice === true }), false, "recording the practice");
+});

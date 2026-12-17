@@ -581,7 +581,7 @@
     {
       "id": "pick-and-save",
       "kind": "you",
-      "title": "You pick English as the language and press S: “Save”",
+      "title": "You pick English as the language and press Enter: “Save”",
       "checks": [
         "herdr-voice/popup shows \"language:English\""
       ],
