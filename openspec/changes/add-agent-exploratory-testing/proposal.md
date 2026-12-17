@@ -13,8 +13,8 @@ for using it.
 
 - **A virtual microphone**: a private sound server per sandbox whose default source plays what it is given, with
   ALSA routed to it. It plays clips on cue and speaks any text through espeak-ng.
-- **An explore sandbox** (`just explore-run`): a clean, isolated herdr-app with the mod, real Earful and a virtual
-  mic, from the working tree or from a published release installed as a fresh user would. It prints how to drive
+- **An explore sandbox** (`just explore-run start`): a clean, isolated herdr-app with the mod, real Earful and a
+  virtual mic, from the working tree or from a published release installed as a fresh user would. It prints how to drive
   it, take screenshots, record a GIF and speak into the mic. It runs beside the journeys, and `just explore-clean`
   removes it.
 - **Real-audio journeys** (`just audio-journey-run`): journeys with real Earful, real models and the virtual mic,

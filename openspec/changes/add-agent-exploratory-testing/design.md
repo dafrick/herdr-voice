@@ -39,7 +39,10 @@ must hold:
     `alsa-plugins` (`ALSA_PLUGIN_DIR`) are used.
   - Elsewhere, such as the Ubuntu runner, the system's `libasound` and its pulse plugin are used. Loading nix
     libraries into a binary built against the system's glibc can fail.
-  - If no pulse plugin is found, the mic refuses to start and says what is missing.
+  - If no pulse plugin is found, the mic refuses to start and says what is missing. If the runner image lacks
+    `libasound2-plugins`, the CI jobs that need the mic get one explicit `apt-get install` step. That is a
+    documented exception to "one recipe per job" (ADR 0019), with a comment in the workflow. Task 1.5's smoke test
+    decides whether it is needed.
 - **Cleanup.** Every process it starts (the server, the player, espeak-ng) carries `HV_VMIC=<folder>` in its
   environment. The reaper in `scripts/dev.ts` matches it, as it matches `HERDR_APP_HOME` and `HC_SESSION` today. A
   sandbox killed outright is cleaned up by the next start or by `just dev-clean`. Stopping removes the folder and the
@@ -86,16 +89,17 @@ A release candidate has passed when that CI run is green and an agent's report o
 UX charter is posted in its issue. The owner checks that in review; no check enforces it.
 
 ### 4. The explore sandbox
-`just explore-run [--release <tag>]` starts a virtual mic, a headless herdr-app through `lib/herdr.ts` (sandbox name
+`just explore-run start [--release <tag>]` starts a virtual mic, a headless herdr-app through `lib/herdr.ts` (sandbox name
 prefix and folders as `scripts/dev.ts` gives them, so the reaper and `dev-clean` find it), and Earful in the window's
 environment. With `--release` the mod is installed from the release zip the way the README tells a person, and the
 mod's setup installs that release's Earful. It prints the sandbox's name and how to drive it, and leaves it running.
 
-Driving goes through `node scripts/explore.ts <name> <command>`, whose `--help` lists the commands: click, type, key
-and `do` as the sandbox script has them, a screenshot, a GIF recording, and `play`/`say` into the mic. They are
-commands within one session, not repo tasks, so they are not recipes. A scratch Playwright script can drive the same
-sandbox through `Herdr.attach(name)`. `just explore-clean [<name>]` takes one or all down. Nothing uses a fixed port,
-display or socket.
+`explore-run` forwards its arguments to `scripts/explore.ts`, so every command is reachable through `just`
+(ADR 0004), and `just explore-run --help` lists them: start, then click, type, key and `do` as the sandbox script has
+them, a screenshot, a GIF recording, and `play`/`say` into the mic, each given the sandbox's name. They are commands
+within one session, so one recipe forwards them all rather than one recipe each. A scratch Playwright script can
+drive the same sandbox through `Herdr.attach(name)`. `just explore-clean [<name>]` takes one or all down. Nothing uses
+a fixed port, display or socket.
 
 ### 5. Plans
 Plans live next to what they test: the mod's are in `modules/herdr-voice/tests/plans/`. The file format is described
@@ -108,7 +112,7 @@ only in `scripts/plans/README.md`. What it must guarantee:
 
 A pull request that changes behaviour updates its plan cases, as it does its journeys; review checks that.
 
-The release-candidate plan, `release-candidate.md`, starts from a clean `just explore-run --release <tag>`: the mod
+The release-candidate plan, `release-candidate.md`, starts from a clean `just explore-run start --release <tag>`: the mod
 from the release zip, Earful installed by setup, a model downloaded, a real dictation into an agent's pane, then
 the settings, removing and re-adding the mic, and uninstalling.
 

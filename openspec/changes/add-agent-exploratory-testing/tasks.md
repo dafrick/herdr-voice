@@ -9,16 +9,16 @@ Each task writes its failing test first, then the code that makes it pass. Depen
 - [ ] 1.2 The environment contract: `ALSA_CONFIG_PATH`, not HOME; dev-shell libraries only where the system has no `libasound.so.2`; a clear refusal when no pulse plugin is found; tests on NixOS with the release tarball and with a long working-tree path
 - [ ] 1.3 Isolation: tests that a second mic records silence and that the user's sound server is never touched; the socket in a 0700 runtime folder, no TCP
 - [ ] 1.4 Cleanup: `HV_VMIC` on every process the mic starts and the reaper in `scripts/dev.ts` matching it; tests that stop, and `dev-clean` after a SIGKILL, leave no sound server, player or folder
-- [ ] 1.5 A CI smoke test, in `just test` on the Ubuntu runner: a clip played into the mic is read back through ALSA, not silent
+- [ ] 1.5 A CI smoke test, in `just test` on the Ubuntu runner: a clip played into the mic is read back through ALSA, not silent; if the image lacks `libasound2-plugins`, the `apt-get install` exception of design 1, commented in the workflow
 - [ ] 1.6 `say` with espeak-ng in the Linux dev shell; a test that a spoken sentence is transcribed with its key words
 - [ ] 1.7 On macOS, recipes that need the mic stop and say to use the dev container; a test
 
 ## 2. Explore sandbox
 
 - [ ] 2.1 `Herdr.attach(name)` in `scripts/journeys/lib/herdr.ts`, so a script drives a running sandbox; test first
-- [ ] 2.2 `just explore-run` from the working tree and `just explore-clean`; tests first: it starts, prints its guide, and leaves nothing behind
-- [ ] 2.3 `explore-run --release <tag>`: the mod from the release zip, Earful by its setup; a test against a local copy of a release
-- [ ] 2.4 `scripts/explore.ts <name> <command>`: drive, screenshot, GIF recording, `play` and `say`; tests
+- [ ] 2.2 `just explore-run start` from the working tree (the recipe forwards to `scripts/explore.ts`) and `just explore-clean`; tests first: it starts, prints its guide, and leaves nothing behind
+- [ ] 2.3 `explore-run start --release <tag>`: the mod from the release zip, Earful by its setup; a test against a local copy of a release
+- [ ] 2.4 `just explore-run <name> <command>` and its `--help`: drive, screenshot, GIF recording, `play` and `say`; tests
 - [ ] 2.5 Extend `scripts/journeys/isolation-check.ts`: two explore sandboxes with mics beside a journey run share nothing
 
 ## 3. Real-audio journeys

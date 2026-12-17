@@ -33,15 +33,20 @@ by `just dev-clean`, and its folders SHALL be removed.
 - **THEN** no sound server, player or Earful of that sandbox is running and its folders are gone
 
 ### Requirement: Explore sandbox
-`just explore-run` SHALL start a clean, isolated sandbox with a headless herdr-app, the mod, real Earful and a
+`just explore-run start` SHALL start a clean, isolated sandbox with a headless herdr-app, the mod, real Earful and a
 virtual mic, from the working tree or, with `--release <tag>`, from that release installed as a fresh user would.
 It SHALL print how to drive the window, take a screenshot, record a GIF and speak into the mic. `just explore-clean`
 SHALL leave nothing of it behind. Sandboxes SHALL run beside the journeys and beside one another without either
 noticing.
 
+#### Scenario: Driving through just
+- **GIVEN** a running explore sandbox
+- **WHEN** an agent runs `just explore-run --help`
+- **THEN** it lists every command for driving the sandbox, and each runs as `just explore-run <name> <command>`
+
 #### Scenario: From a release
 - **GIVEN** a published release candidate
-- **WHEN** an agent runs `just explore-run --release herdr-voice-v0.1.0-rc.1`
+- **WHEN** an agent runs `just explore-run start --release herdr-voice-v0.1.0-rc.1`
 - **THEN** the sandbox's mod is the one from that release zip, and the mod's setup installs Earful from that
   release's lock file
 
