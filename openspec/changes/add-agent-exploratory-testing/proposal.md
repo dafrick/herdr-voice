@@ -27,8 +27,8 @@ routine for using it.
 - **Exploratory sessions**: a short charter format (mission, timebox, what to report). Findings become issues or
   pull request comments; run reports go in one issue per release candidate, never in the repo. `just plan-run`
   writes the report skeleton for a plan or a charter.
-- **A UX trial run**: an agent runs a UX charter on rc.1 with the new tooling and its own taste (no checklist), and
-  the result is compared with the owner's thirteen findings; then it runs on rc.2.
+- **A UX charter on every release candidate**, from rc.2 on. A blind trial on rc.1 found 9 of the owner's 13
+  findings plus new bugs, so agents test on their own taste: no UX checklist (design 7).
 - **CONTRIBUTING**: a short "Testing" section with the test layers and pointers, and a line in "Releases".
 
 ## Capabilities
