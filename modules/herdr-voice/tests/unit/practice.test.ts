@@ -3,7 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COACH, coach, coachAt, doneLine, heardLine, practiceArmed } from "../../mod/lib/practice.js";
+import { COACH, coach, coachAt, doneLine, heardLine, nextHold, pickUp, practiceArmed, releaseHold } from "../../mod/lib/practice.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { PRACTICE_MS } from "../../mod/lib/leader.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { Control } from "../../mod/lib/control.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
@@ -96,4 +98,70 @@ test("setup's key step lists every free key to pick from, Ctrl+Space suggested a
   assert.deepEqual(taken.rows.map((r: { id: string }) => r.id), ["ctrl-alt-space", "alt-shift-space", "f8"]);
   assert.equal(taken.pick, "ctrl-alt-space");
   assert.deepEqual(keyPicks({ bound: "f8" }, null), { rows: [], pick: null });
+});
+
+// Review of #45, findings 1, 2 and 5: one owner of the hold while any setup view is open.
+test("the hold: a setup view takes it at once, renews it, and never fights another view for it", () => {
+  const t = 1_000_000;
+  const dialog = { by: "d", window: false, armed: false };
+  const win = { by: "w", window: true, armed: true };
+  // Nobody holds it: the view takes it.
+  const taken = nextHold(null, dialog, t);
+  assert.deepEqual(taken, { until: t + PRACTICE_MS, armed: false, by: "d", window: false });
+  // Held as wanted and fresh: no write (every write redraws every mod).
+  assert.equal(nextHold(taken, dialog, t + 1000), undefined);
+  // Close to running out: renewed.
+  assert.equal(nextHold(taken, dialog, t + PRACTICE_MS - 1000)?.until, t + 2 * PRACTICE_MS - 1000);
+  // The window takes over from a dialog; a dialog never takes it back from a window (no redraw ping-pong).
+  const byWindow = nextHold(taken, win, t + 10);
+  assert.deepEqual([byWindow.by, byWindow.armed], ["w", true]);
+  assert.equal(nextHold(byWindow, dialog, t + 20), undefined);
+  // A second window or a second dialog leaves the owner alone, too.
+  assert.equal(nextHold(byWindow, { by: "w2", window: true, armed: true }, t + 20), undefined);
+  assert.equal(nextHold(taken, { by: "d2", window: false, armed: false }, t + 20), undefined);
+  // The owner changes its mind (the microphones are listed): written.
+  assert.equal(nextHold(byWindow, { ...win, armed: false }, t + 30).armed, false);
+  // A hold that ran out is anyone's.
+  assert.equal(nextHold(byWindow, dialog, t + 10 + PRACTICE_MS + 1).by, "d");
+  // Only the owner releases it: a dialog closing for "Try it" leaves the window's hold.
+  assert.equal(releaseHold(byWindow, "d"), undefined);
+  assert.equal(releaseHold(byWindow, "w"), null);
+});
+
+// Review of #45, finding 6: the session id may come before or after the session's events.
+test("setup picks up the mic's practice session from its state, a level, or its outcome", () => {
+  const p = (over: Record<string, unknown> = {}) => ({ id: null, lastId: null, flat: false, phase: "idle", ...over });
+  assert.equal(pickUp(p(), "d-1", { sessions: [{ id: "d-1" }] }), "live");
+  assert.equal(pickUp(p(), "d-1", { level: "d-1" }), "live");
+  // The id arrived after the dictation ended: its outcome still counts.
+  assert.equal(pickUp(p(), "d-1", { last: { id: "d-1", code: "returned" } }), "ended");
+  assert.equal(pickUp(p(), "d-1", {}), null);
+  assert.equal(pickUp(p(), null, { sessions: [{ id: "d-1" }] }), null);
+  // Already followed, already over, or setup no longer waits for it.
+  assert.equal(pickUp(p({ id: "d-1" }), "d-1", { sessions: [{ id: "d-1" }] }), null);
+  assert.equal(pickUp(p({ lastId: "d-1" }), "d-1", { last: { id: "d-1" } }), null);
+  assert.equal(pickUp(p({ flat: true }), "d-1", { sessions: [{ id: "d-1" }] }), null);
+  assert.equal(pickUp(p({ phase: "skipped" }), "d-1", { sessions: [{ id: "d-1" }] }), null);
+});
+
+// Review of #45, finding 4: setup stopping the practice is not the person discarding it.
+test("a practice cancelled by setup leaves the mic quiet; one the person cancelled on the mic shows Discarded", () => {
+  const ended = (c: InstanceType<typeof Control>, id: string) => c.applyState({ sessions: [], last_outcome: { id, code: "cancelled" } });
+  const bySetup = new Control();
+  bySetup.attempt(null);
+  bySetup.started("d-1", null, { practice: true });
+  assert.equal(ended(bySetup, "d-1"), null);
+  assert.equal(bySetup.view({ terminal: true }).kind, "mic");
+
+  const byMic = new Control();
+  byMic.attempt(null);
+  byMic.started("d-2", null, { practice: true });
+  byMic.cancelRequested("d-2");
+  assert.equal(ended(byMic, "d-2").kind, "discarded");
+
+  // A dictation into a terminal shows Discarded whoever cancelled it, as before.
+  const normal = new Control();
+  normal.attempt("t1");
+  normal.started("d-3", "t1");
+  assert.equal(ended(normal, "d-3").kind, "discarded");
 });

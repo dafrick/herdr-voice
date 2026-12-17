@@ -345,10 +345,28 @@ the text looks wrong it SHALL offer a larger model.
 - **THEN** setup says "Press Ctrl+Space, then read aloud" without mentioning the mic, and shows the live level bars
   itself while it records
 
+#### Scenario: The key while setup is open
+- **GIVEN** setup is open, as a dialog or as its window, at any step and while it hands over between them
+- **WHEN** the person presses the toggle key
+- **THEN** nothing is typed into a terminal: the key starts or finishes the practice while the window waits for it,
+  does what "Try it" does in the dialog at the practice step, and otherwise does nothing
+
+#### Scenario: Esc or Skip during the practice
+- **GIVEN** the mic is recording the practice dictation
+- **WHEN** the person presses Esc or clicks "Skip"
+- **THEN** the practice dictation is cancelled, the mic goes back to idle without "Discarded", and the key dictates
+  as normal afterwards
+
+#### Scenario: A step is missing again
+- **GIVEN** setup's window waits for the practice
+- **WHEN** an earlier step needs doing again (the mic was removed, Earful or the model is gone)
+- **THEN** the window says which step and offers "Back to setup", which reopens the setup dialog at that step
+
 #### Scenario: Can't hear the person
 - **GIVEN** the practice dictation is recording
 - **WHEN** the level stays at its floor for 4 seconds
 - **THEN** setup stops the practice, says "We can't hear you" and lists the microphones with live levels
+- **AND** the mic goes back to idle without "Discarded", since the person discarded nothing
 - **AND** the toggle key and the mic start no practice while the list is shown
 
 #### Scenario: Skip while the microphones are listed

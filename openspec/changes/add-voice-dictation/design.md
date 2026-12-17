@@ -757,22 +757,33 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   finished by the copy that acts on the next toggle; another app's dictation stays "Busy". The
   leases last 15 s, and each copy renews its own on a 5 s heartbeat while it runs, so a long dictation keeps its
   copy and a copy that is gone loses its leases within 15 s; a copy that closes gives them up at once. The start
-  target is always the acting copy's `focused().terminal`. While setup shows the practice step, it holds shared
-  `herdr-voice.practice` (`{until, armed}`: 15 s, renewed on its own heartbeat, dropped when practice ends or setup
-  closes). While it is held and armed, the acting copy's toggle and click start and finish a practice dictation
-  instead (below); held but not armed (before "Try it", while the microphones are listed, after the transcript),
-  they do nothing, so nothing is typed into the terminal under setup.
+  target is always the acting copy's `focused().terminal`. While any setup view is open (the dialog or
+  its window), it holds shared `herdr-voice.practice` (`{until, armed, by, window}`: 15 s, renewed on the popup's
+  heartbeat, released by its owner when it closes; `nextHold` and `releaseHold` in `lib/practice.js`). One view owns
+  it: a fresh hold of another view is left alone, except that the window takes it over from a dialog, so two open
+  views never rewrite it in turn. A hand-off ("Try it", "Back to setup") writes the hold for the view it opens before
+  opening it and closing itself, so the key is never free in between (review of #45). Held and armed (the window
+  waits for the key or the mic), the acting copy's toggle and click start and finish a practice dictation instead
+  (below); held but not armed (the dialog, the window before it has loaded, while the microphones are listed, after
+  the transcript), they do nothing, so nothing is typed into the terminal under setup. In the dialog at the practice
+  step, the toggle key does what "Try it" does.
 - **Practice.** "Try it" closes the setup dialog and opens setup again as a `window` overlay (no dimming, the
   mic stays clickable, the window takes the keyboard for its own Enter, S, W and arrows; Ctrl+Space is a global key
-  and still reaches the mic), 340 x 290 px at the bottom right of herdr's window, just above where "Add the mic"
+  and still reaches the mic), 340 x 270 px at the bottom right of herdr's window, just above where "Add the mic"
   puts the mic, with an arrow down to it. herdr tells a mod neither where a floating block is nor how to anchor an
   overlay to one, so the spot is worked out from the window's size (`window.viewport_size()`): a mic the person
   dragged elsewhere is not followed. With the key only (no mic shown) the window is centred. The acting mic copy
   (design 11) runs the practice dictation: sink `return`, no target, finished by the key or ■ from any pane, and it
   writes the session id to shared `herdr-voice.practice-session`; setup follows that session on its own connection
-  (`event.state`, `event.level`, `event.result` reach every subscriber), so the mic shows Starting, the live bars,
+  (`event.state`, `event.level`, `event.result` reach every subscriber; the id may arrive before or after the
+  session's events, so setup also picks the session up from a level or from its outcome, `pickUp`), so the mic
+  shows Starting, the live bars,
   Transcribing and the check mark exactly as in a dictation, and setup shows "I heard: “…”" and "That's it", then
-  Done, which ends setup and closes the window. With the key only, setup draws the live bars itself. The step
+  Done, which ends setup and closes the window. With the key only, setup draws the live bars itself. Esc, Skip
+  and Done cancel a practice dictation still running and clear `herdr-voice.practice-session`; one setup cancels
+  (silence, Esc, Skip) leaves the mic quiet, while × on the mic still shows "Discarded". Should an earlier step need
+  doing again while the window is open (the mic removed, Earful or the model gone), the window says which and offers
+  "Back to setup", which reopens the dialog at that step. The step
   coaches each state ("Press Ctrl+Space or click the mic, then read aloud:", "Starting… wait for the bars before
   you speak", "Speak now…", "Transcribing…"). If every level stays at the floor (0.05) for 4 s, it cancels the practice dictation, says
   "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and
