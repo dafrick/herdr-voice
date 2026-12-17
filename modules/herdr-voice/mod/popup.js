@@ -341,7 +341,9 @@ export class Popup {
   /** `event.models`: the download's progress; once installed, Earful has selected the model. */
   onModels(p, cx) {
     if (!this.download || p?.id !== this.download.id) return;
-    this.download = { id: p.id, state: p.state, received: p.received_bytes, total: p.total_bytes };
+    // A popup opened again subscribes anew, and may first hear an older progress: the shown one never goes back.
+    const received = p.state === this.download.state ? Math.max(this.download.received ?? 0, p.received_bytes ?? 0) : p.received_bytes;
+    this.download = { id: p.id, state: p.state, received, total: p.total_bytes || this.download.total };
     if (p.state !== "installed" && p.state !== "failed" && p.state !== "cancelled") return;
     const id = p.id;
     this.download = null;

@@ -259,6 +259,12 @@ export class Earful {
     this.child = null;
   }
 
+  /** Stops the service this fixture started as `pkill earful` does (SIGTERM): it shuts down in order. */
+  terminate(): void {
+    this.child?.kill("SIGTERM");
+    this.child = null;
+  }
+
   /** What the scripted clipboard holds, or null when nothing was copied. */
   clipboard(): string | null {
     return existsSync(this.clipboardFile) ? readFileSync(this.clipboardFile, "utf8") : null;
