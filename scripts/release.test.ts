@@ -252,6 +252,21 @@ test("the release notes go to gh as a file next to SHA256SUMS, holding the chang
   assert.equal(publish(root).status, 0);
 });
 
+test("a real release is refused while the change log keeps an Unreleased section or a placeholder", () => {
+  const cases: [string, RegExp][] = [
+    ["# Change log\n\n## Unreleased\n\nMore.\n\n## 0.1.0\n\nFirst release.\n", /still has a "## Unreleased" section/],
+    ["# Change log\n\n## 0.1.0\n\nTested with herdr-app <tested version>.\n", /"## 0\.1\.0" still has the placeholder <tested version>/],
+  ];
+  for (const [log, message] of cases) {
+    const refused = publish(releaseTree("earful-v0.1.0", log), "--publish");
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, message);
+    const dry = publish(releaseTree("earful-v0.1.0", log));
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, message);
+  }
+});
+
 test("a real release is refused without a change log section for its version; a dry run only says so", () => {
   for (const log of [null, "# Change log\n\n## 0.0.9\n\nOlder.\n"]) {
     const refused = publish(releaseTree("earful-v0.1.0", log), "--publish");

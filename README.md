@@ -17,21 +17,10 @@ audio is never stored or sent. The only network use is downloading Earful and a 
 
 ## Install and try
 
-You need [Herdr App](https://herdr.dev/download) on Linux (x86_64 or aarch64, glibc 2.35 or newer). Each release's
-notes say which herdr-app version it was tested with. On NixOS, or to get exactly the version this repo tests with:
-`nix profile add github:dafrick/herdr-voice#herdr-app`.
-
-1. From the newest `herdr-voice-v…` release on the [releases page](https://github.com/dafrick/herdr-voice/releases),
-   download `herdr-voice-<version>.zip` and unzip it into `mods/herdr-voice/` in your Herdr App home
-   (`~/.config/herdr-app` by default): `unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice`.
-   The zip has no top folder, and the folder must be called `herdr-voice`.
-2. `herdr-app check ~/.config/herdr-app/mods/herdr-voice` checks that herdr-app can load the mod.
-3. In Herdr App, open the palette and run "Dictation: set up, last result and settings". Setup installs Earful,
-   the dictation service the mod pins, or uses an `earful` on your PATH. Then it downloads a speech model, binds
-   the key, adds the mic and lets you try it.
-
-On NixOS, Earful's release tarball cannot run (it needs `libasound.so.2`): install Earful with Nix first, as
-[Earful's README](modules/earful/README.md#install) says. More in [the mod's README](modules/herdr-voice/README.md).
+You need [Herdr App](https://herdr.dev/download) on Linux (x86_64 or aarch64, glibc 2.35 or newer). Then download
+the mod from the newest `herdr-voice-v…` release on the [releases page](https://github.com/dafrick/herdr-voice/releases),
+unzip it into your Herdr home and run setup from the palette; [the mod's README](modules/herdr-voice/README.md#install)
+has the steps, and what to do on NixOS.
 
 ## Modules
 

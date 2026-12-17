@@ -57,7 +57,7 @@ enum Command {
     /// Start a dictation and print its id once the microphone records; the text goes to the sink once you
     /// finish. Fails when the microphone cannot be used. Starts the service.
     #[command(
-        after_help = "Examples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
+        after_help = "It waits up to 3 seconds for the microphone. With --json it prints {id, state}; `state` is:\n  recording  the microphone records; speak, then `earful finish`.\n  starting   the microphone is still opening (a Bluetooth headset can take seconds); wait until\n             `earful status` says recording before you finish, or little is heard.\n  ended      the dictation already ended; `outcome` says how and `earful last` has the text.\nIf the dictation ends before it records (error_mic, error_no_mic, ...), it exits 1 with that code.\n\nExamples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
     )]
     Start {
         /// Where the text goes: `clipboard`, `return` (kept for `earful last`) or `herdr-terminal`.
@@ -534,7 +534,7 @@ fn start(params: DictationStartParams) -> Result<Output, Failure> {
             Output::new(
                 json!({"id": id, "state": "starting"}),
                 format!(
-                    "Started {id}, text to {sink}, but the microphone has not delivered audio yet. Run `earful status`; speak once it says recording."
+                    "Started {id}, text to {sink}, but the microphone is still opening (a Bluetooth headset can take a few seconds). Speak once `earful status` says recording, then run `earful finish`."
                 ),
             )
         };
@@ -544,7 +544,7 @@ fn start(params: DictationStartParams) -> Result<Output, Failure> {
 
 /// The dictation `id` ended before it recorded: say why. An outcome that delivered something is no failure.
 fn ended_at_start(id: &str, outcome: Option<Outcome>) -> Result<Output, Failure> {
-    let devices_hint = "Run `earful devices list` to see the microphones, pick one with `earful config set device=NAME`, or check the system's sound settings.";
+    let devices_hint = "Run `earful devices list` to see the microphones, pick one with `earful config set device=\"USB Headset\"` (its name, quoted), or check the system's sound settings.";
     let Some(outcome) = outcome else {
         return Err(Failure::new(
             "error_internal",
@@ -617,8 +617,11 @@ fn devices() -> Result<Output, Failure> {
         }
         out
     };
-    Ok(Output::new(json!({"devices": devices}), text)
-        .next(&["earful config set device=NAME", "earful start"]))
+    let total = devices.len();
+    Ok(
+        Output::new(json!({"devices": devices, "total": total}), text)
+            .next(&["earful config set device=\"NAME\"", "earful start"]),
+    )
 }
 
 fn no_session(why: &str) -> Failure {
