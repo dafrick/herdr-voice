@@ -5,14 +5,8 @@ This guide is for anyone who changes Earful, person or agent. The rules for the 
 
 ## Where things are
 
-| Path | What it holds |
-|---|---|
-| `crates/earful-proto/` | The protocol: types, the method and event tables, schema generation and the compatibility comparison. |
-| `crates/earful/` | Engine, sinks, server and CLI; builds the `earful` binary. `src/session/` is the dictation engine, `src/audio/`, `src/transcribe/` and `src/text/` its stages, `src/sink/` the delivery sinks, `serve.rs` and `server.rs` the service shell, `cli.rs` the CLI. |
-| `crates/earful-client/` | Rust client for the protocol (a placeholder for now). |
-| `clients/ts/` | `@earful/client`, the TypeScript client: `src/generated/` comes from the schema, `src/client.ts` is written by hand. |
-| `schema/` | `earful.openrpc.json`, the protocol schema, generated and checked in. |
-| `tests/models/` | Real-model tests and recorded speech fixtures; `fixtures/SOURCES.md` says where each comes from. |
+`crates/earful-client/` is a placeholder for now. In `clients/ts/`, `src/generated/` comes from the schema and
+`src/client.ts` is written by hand. `tests/models/fixtures/SOURCES.md` says where each speech fixture comes from.
 
 ## Published interface
 
@@ -23,7 +17,7 @@ list.
 - `clients/ts/`
 
 The test-mode script format ([Test scripts](#test-scripts)) is part of the interface too: journeys in other modules
-write such files. A change to it that old scripts cannot follow needs a new `version`.
+write such files.
 
 ## Working on it
 
@@ -78,19 +72,13 @@ the release: link it statically, load it at run time, or raise it in review firs
 `flake.lock`, run `just notices-gen` and commit [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES); `scripts/notices.ts`
 says what it covers. A crate whose licence file cargo-about cannot split (it leaves `<year>` or `<owner>` unfilled)
 goes into `byHand` in `scripts/notices.ts` with its real files. `accepted` in [`about.toml`](about.toml) must equal
-`deny.toml`'s licence allow list.
+`deny.toml`'s licence allow list. The mod's zip bundles no third-party code, so it has no notices.
 
 ## Test scripts
 
-A build with the `test-mode` feature (ADR 0018) records from a WAV file or silence instead of a microphone and
-returns scripted results instead of running a model: `earful serve --test-script <file>`. A service the CLI starts
-for a client reads the script named by `EARFUL_TEST_SCRIPT` instead, so journeys can run the copy of Earful the
-mod installs. Release builds have no test mode (`just release-features-check`).
-
-The format is documented on `Script` in [`crates/earful/src/transcribe/script.rs`](crates/earful/src/transcribe/script.rs),
-with an example at the top of the file. Unknown fields are refused, and paths are relative to the script's folder.
-`earful_version` is fixed rather than the crate's version, so the journeys' screens do not change when the version
-is bumped for a release.
+A `test-mode` build (ADR 0018) records and transcribes as a JSON test script says. The format is documented on
+`Script` in [`crates/earful/src/transcribe/script.rs`](crates/earful/src/transcribe/script.rs). It is part of the
+published interface, so a change that old scripts cannot follow needs a new `version`.
 
 ## Real-model tests
 

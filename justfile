@@ -107,7 +107,7 @@ lint-check:
 earful-lock-verify:
     node scripts/check/earful-lock.ts
 
-# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date, and the form of the mod's earful.lock.json (offline)
+# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date, and check the form of the mod's earful.lock.json (offline)
 [group('check')]
 lock-check:
     node scripts/check/lock.ts
@@ -124,7 +124,7 @@ cli-check: clerical-build earful-build
     export PATH="$PWD/modules/earful/target/debug:$PATH"
     modules/clerical/target/debug/clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
 
-# Check that release builds of Earful leave out test mode (each of releaseFeatureSets in scripts/check/release.ts; add a new release feature set there), and that a module's version other than 0.0.0 has a ## <version> section in its CHANGELOG.md
+# Check that release builds leave out test mode, and that a released version has its CHANGELOG section; a new release feature set goes in scripts/check/release.ts
 [group('check')]
 release-features-check:
     node scripts/check/release.ts
@@ -146,7 +146,7 @@ adr-check:
 docs-check:
     node scripts/check/docs.ts
 
-# Check that no module reaches into another module's folder except its "Published interface" paths, and that the root justfile imports every module's justfile
+# Check that no module reaches into another module's folder, except the paths that module lists under "Published interface", and that the root justfile imports every module's justfile
 [group('check')]
 module-check:
     node scripts/check/module.ts

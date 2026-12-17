@@ -11,9 +11,6 @@ From the repo root, in the dev shell, on Linux (or in the dev container):
   Commit them with the change; never edit them by hand.
 - `just journey-check` (part of `just check`) fails when a journey fails or its committed storyboard is out of date.
 
-When you write a journey that still has a board on the design canvas (see the root `AGENTS.md`), compare its
-storyboard with the board, raise any difference, and then remove the board.
-
 How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../../../scripts/journeys/README.md).
 
 ## Traps specific to the mod

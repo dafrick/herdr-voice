@@ -98,7 +98,9 @@ earful config set 'rules=[{from = "cloud code", to = "Claude Code"}]' --dry-run
 
 `earful` never prompts. In a terminal it prints text; otherwise TOON; with `--json`, JSON, the stable format for
 scripts. A failure prints `{error: {code, message, hint}}` on stdout and one line on stderr, and exits 1 (2 for a
-usage error).
+usage error). Scripts can branch on `code`: the protocol's codes, such as `busy` and `model_not_found`, are in
+[the schema](schema/earful.openrpc.json); the CLI's own, such as `no_runtime_dir` and `start_failed`, are in
+[`crates/earful/src/cli.rs`](crates/earful/src/cli.rs).
 
 ## Files
 

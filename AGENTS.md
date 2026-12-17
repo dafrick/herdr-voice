@@ -1,7 +1,7 @@
 # AGENTS.md
 
 - What this is and how to use it: [README.md](README.md).
-- How to work here (layout, changes, commands, conventions): [CONTRIBUTING.md](CONTRIBUTING.md). It applies to
+- How to work here (changes, releases, commands, conventions): [CONTRIBUTING.md](CONTRIBUTING.md). It applies to
   agents as much as to people.
 - Writing or changing docs: follow "Writing docs" in [CONTRIBUTING.md](CONTRIBUTING.md#writing-docs).
 - Commands: run `just help` first. Run `just check` and see it pass before every push (the pre-push hook enforces it);

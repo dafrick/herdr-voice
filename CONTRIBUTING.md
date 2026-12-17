@@ -16,11 +16,7 @@ run it again. When it is green, open a pull request.
 while it adds a Proposed ADR, or without a code owner's approval. Typical fixes: generated files out of date
 (`just schema-gen`, `just journey-run`), a spec that does not validate, a recipe without a description.
 
-**Releasing.** Earful and the mod are released separately, Earful first (`earful-vX.Y.Z`). The release is built
-for every platform and published only if every build passed, with checksums. Then the mod's `earful.lock.json`
-is pointed at that release, and CI refuses it if the release or a checksum does not match. Then the mod is tagged
-(`herdr-voice-vX.Y.Z`). `just release-dry-run` shows what would be published without publishing. The steps are in
-[Releases](#releases).
+**Releasing.** Earful first, then the mod that pins it; the steps are in [Releases](#releases).
 
 ## How a change is made
 
@@ -38,8 +34,7 @@ is pointed at that release, and CI refuses it if the release or a checksum does 
    own then runs `openspec archive <change> --yes`, which moves the change to `openspec/changes/archive/` and folds
    its spec changes into `openspec/specs/`. Do not mix it with other work.
 
-Specs are grouped by module (`openspec/specs/earful/…`, `openspec/specs/herdr-voice/…`, `openspec/specs/clerical/…`),
-and `openspec/specs/repo/…` for the whole repo (ADR 0001). OpenSpec is the only planning tool; do not add others.
+Specs are grouped by module (ADR 0001). OpenSpec is the only planning tool; do not add others.
 
 ## Releases
 
@@ -62,10 +57,8 @@ never publish.
    the GitHub release; a release without one is refused, and `release-features-check` fails earlier.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
-3. `earful-release.yml` builds, packs and tests every variant, and only when all of them passed publishes the
-   release with `SHA256SUMS` and build attestations. It refuses a tag that does not match the version or a commit
-   that is not on `origin/main`. If a job fails, fix it and run the workflow again for the tag; a draft left behind
-   is replaced. How the builds work: [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds).
+3. `earful-release.yml` does the rest. If a job fails, fix it and run the workflow again for the tag. How the
+   builds work: [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds).
 
 **The mod**, after the Earful release it needs:
 
@@ -73,8 +66,7 @@ never publish.
    and `linux-aarch64`, the tarball's URL and its SHA-256 from `SHA256SUMS`. `lock-check` fails until all of it
    matches the published release. Set `version` in `mod/mod.json`, and write the release's `## <version>` section
    in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
-2. Merge, then tag and push `herdr-voice-vX.Y.Z`. `herdr-voice-release.yml` verifies the lock file, zips the mod
-   and publishes it.
+2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
 tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). Anyone can check
@@ -82,7 +74,8 @@ a download: `sha256sum -c SHA256SUMS --ignore-missing` and `gh attestation verif
 
 ## Development environment
 
-Everything runs in one Nix environment, the same one CI uses (ADR 0019); `flake.nix` says what it holds. Two ways in:
+Everything runs in one Nix environment, the same one CI uses (ADR 0019); `nix/shell.nix` says what it holds. Two
+ways in:
 
 - **Dev container** (leaves your machine untouched): VS Code "Reopen in Container", Codespaces, or
   `devcontainer up --workspace-folder .`. On a Linux host, the `linux-hardware` variant
@@ -91,10 +84,17 @@ Everything runs in one Nix environment, the same one CI uses (ADR 0019); `flake.
   to PipeWire. The file's comments cover the render group and `XDG_RUNTIME_DIR`.
 - **On the host**: install Nix with flakes, then `nix develop`, or `direnv allow` once (`.envrc` holds `use flake`).
 
-Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree, never in your real
-config or data folders; `just dev-clean` removes them. User journeys need Linux; on macOS and Windows, run them in
-the dev container. Without Nix (not checked in CI), install what `flake.nix` lists yourself, starting with Rust
-through rustup (it reads `rust-toolchain.toml`), Node 24, `just` and OpenSpec.
+Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree (sockets: a short folder
+in `/tmp`), never in your real config or data folders; `just dev-clean` removes them. User journeys need Linux; on
+macOS and Windows, run them in the dev container.
+
+**Without Nix** (not checked in CI; `nix/shell.nix` is the full list), install:
+
+- Rust through rustup, which reads the version from `rust-toolchain.toml`, with `rustfmt` and `clippy`;
+- Node 24 or later, `just`, and OpenSpec (`npm install -g @fission-ai/openspec`);
+- for the checks: pnpm, cargo-deny, cargo-vet, gitleaks and lefthook;
+- for Earful: clang, cmake, pkg-config and the ALSA headers (`libasound2-dev` on Debian and Ubuntu,
+  `alsa-lib-devel` on Fedora).
 
 ## Commands
 
@@ -108,7 +108,9 @@ repo root: inside a module folder it finds only that module's `justfile`. Caveat
 - `just model-test` is not in `just check`: run it before pushing a change to the paths in
   `modules/earful/tests/models/PATHS`.
 - A new check is a script in `scripts/check/` with a test that holds a failing example, and a `*-check` recipe in
-  `check_steps` (top of the `justfile`).
+  `check_steps` (top of the `justfile`). It prints each problem as `file:line: rule: message`.
+- A check that wraps a tool has a test that runs the tool on a deliberately broken fixture (helpers in
+  `scripts/lib/tools.ts`).
 
 **Test locally, not in CI.** See `just check` pass before every push, including to draft pull requests. A red CI run
 means the change was pushed untested. When CI fails on something that passed locally, treat it as a bug (an
@@ -148,7 +150,7 @@ next steps; `just adr-list <path>` shows which records apply to a file.
 - Docs hold only what the code, `just help`, `--help` and the ADRs don't already tell you. Point to those instead
   of restating them.
 - A README leads with what the thing is and a demo, then how to install and use it, then the details. It doesn't
-  list every command: it points to `<tool> help` and shows a few key commands for flavour.
+  list every command: it points to `<tool> help` and shows a few key commands as examples.
 - A doc about one part of the code lives next to that code (as `scripts/journeys/README.md` does).
 - Keep docs short, so a code change rarely needs a docs change.
 

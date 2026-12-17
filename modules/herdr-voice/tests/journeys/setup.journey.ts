@@ -2,7 +2,7 @@
 // "One-click Earful install", "Keyboard toggle", "Mod places the mic on request", "Guided first dictation"). The mod
 // is installed but not placed; setup opens from the palette. Earful runs in test mode: on PATH, or installed by
 // setup from a release made of the test-mode build and served by a local fixture server (never a real release),
-// with a model catalogue served the same way (Earful's CONTRIBUTING, "Test scripts").
+// with a model catalogue served the same way (the test-script format, documented on `Script` in Earful's script.rs).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
