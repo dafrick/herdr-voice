@@ -28,7 +28,8 @@ area (see the preview). It floats over the terminals and never moves them. Its w
   dot, info: accent) and at most one small action button ("Insert", "Show", "Change", "Set up", "Choose microphone"). Notes
   last about 6 s and are as wide as their text.
 - **Popup:** an overlay with the last result (Copy, Copy without replacements, Insert again, Clear) and settings
-  (microphone, model, language, vocabulary, replacement rules `from = to`, recording limit, Save).
+  (microphone, toggle key, model, language, vocabulary, replacement rules `from = to`, recording limit, Save). The
+  toggle key's "Change" offers only free keys and writes `keys.json` at once, locked while a dictation is active.
 
 Use only the theme's tokens (foreground, muted, accent, working, blocked, done, raised, hover) so it follows light
 and dark.
@@ -84,8 +85,8 @@ and dark.
   - to install Earful in setup: `curl` (HTTPS only, the release URL pinned in `earful.lock.json`, from this
     project's GitHub release), `sha256sum` (the download must match the pinned checksum or nothing is installed),
     `tar`, `mktemp`, `mkdir`, `mv`, `ln`, `rm` and `diff`.
-  It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` and layouts (setup's
-  key and mic steps). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
+  It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` (setup's key step and the
+  popup's toggle key setting, which moves the toggle's entry to the picked key) and layouts (setup's mic step). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
   and nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
 - **Earful** (https://github.com/dafrick/herdr-voice, release tarball `earful-<version>-linux-<arch>.tar.gz`) does
   the recording and speech to text with OpenAI's Whisper models. Dictation does not work without it. The mod uses an
