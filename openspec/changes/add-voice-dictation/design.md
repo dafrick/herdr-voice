@@ -153,8 +153,7 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
 - **Commit.** Once verified, the install waits until no dictation is active. Then, holding the lock of the
   installs in progress and the hub's state lock, it renames the file into place (0644) and selects the model.
   Installing an installed model first checks its SHA-256 (`verifying`): a match only selects it, a damaged file is
-  downloaded again into `.partial` and renamed over it at the commit. Installing one that is downloading does
-  nothing more. Listing and starts never hash a Whisper model (a few seconds for the large ones).
+  deleted and downloaded again. Installing one that is downloading does nothing more. Listing and starts never hash a Whisper model (a few seconds for the large ones).
 - **Voice activity model.** The catalogue also holds a companion: Silero VAD v6.2.0 (`ggml-org/whisper-vad` at
   `9ffd54a`, MIT, 885 kB, design 18), whose URL, SHA-256 and size are public constants in `models::catalogue`
   for the transcriber. Every Whisper install first fetches it the same way (`.partial`, SHA-256, rename) when it
@@ -165,7 +164,9 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   loads. A usable model, for `State.needs` and the start check (`error_model`), is the selected Whisper model
   plus this file.
 - **Progress.** `downloading` with `received_bytes`, at most every 250 ms, then `verifying` with every byte in,
-  then `installed`, `cancelled` or `failed`.
+  then `installed`, `cancelled` or `failed`. Installing an installed model starts with `verifying`; a file that
+  fails is deleted (once no dictation is active) and the install goes on with `downloading`, so a failed download
+  leaves the model not installed.
 - **Cancel.** `models.cancel` stops an install up to its commit: `{cancelled: true}`, then state `cancelled` and
   the partial file deleted, nothing selected. After the commit it answers `{cancelled: false}` and the install ends
   `installed`, so the answer and the outcome always agree. `models.remove` only deletes. It is refused (`busy`)
@@ -406,6 +407,11 @@ Where `docs/architecture.md` §4 leaves room, protocol 1.0.0 (in `earful-proto`)
   `detail`) come as `event.models`. `models.cancel {id}` → `{cancelled}` stops a download; `models.remove` only
   deletes, is refused with `busy` while the model downloads, and succeeds for a model that is not installed. `ModelEntry.companion` marks
   the voice activity model. All three were settled before 1.0.0 was released, so they are part of 1.0.0.
+- **1.1.0.** Earful 0.1.0-rc.1 shipped protocol 1.0.0, so later changes bump it (ADR 0010). 1.1.0 promises the
+  owner `event.result` before the `event.state` in which its dictation has ended, and corrects the descriptions of
+  model install states and `models.cancel` for the check of an installed model. The mod asks for 1.0.0 in `hello`
+  (`NEEDED_PROTOCOL` in `mod/lib/earful.js`), so it still works with the Earful its lock pins; it accepts either
+  order.
 
 ### 18. Engine readings (tasks 4.1–4.4, 9.0)
 Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
@@ -519,14 +525,14 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   `EARFUL_MODEL_TEST=1`. The models (`tiny`, `base` and the Silero VAD) are downloaded once per process into a file
   of their own and renamed into the cache. Fixtures are CC0 or public-domain recordings (`fixtures/SOURCES.md`):
   LibriVox speech in English and German, with the poem's text as the reference for the word error rate, and
-  recorded noise. Measured with 4 threads (2026-12): `tiny` 12.9% in English and 41.9% in German, `base` 0% and
-  22.6%. Vocabulary hints correct `base` ("LibriVox", "Knaben") but not `tiny`, which writes "libvox" with the
-  hint. The service's tests run each outcome (text, no speech from silence and from typing, a model that fails to
-  load, a lost microphone, a cancel while Whisper runs) once scripted and once with Whisper on the same recorded
-  audio, and require the same outcome code, notes and result (ADR 0018); they need the `test-mode` feature, which
-  `just model-test` turns on. A damaged model of the right size still counts as installed until `models.install`
-  checks it, so a dictation with it ends `error_model`; and a model already loaded stays in use when its file is
-  damaged on disk, since the worker reloads only another path.
+  recorded noise; the measured rates are next to their limits in `accuracy.rs`. The service's tests run each
+  outcome once scripted and once with Whisper on the same recorded audio, and require the same outcome code, notes
+  and result (ADR 0018); they need the `test-mode` feature, which `just model-test` turns on.
+- **Damaged models.** A damaged model of the right size counts as installed until `models.install` checks it
+  (decision 6), so a dictation with it ends `error_model`, or, damaged in the weights, still loads and hears
+  badly: whisper.cpp has no checksum. The worker reloads a model whose file changed (device, inode and change
+  and modification times, not only the path), so a reinstall, which renames a new file over it, takes effect at
+  the next dictation.
 
 ### 19. Session readings (tasks 5.1–5.4, 9.0)
 Where decisions 3, 8, 13 and 16 leave room, the session engine (`crates/earful/src/session/`) reads them as

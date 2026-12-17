@@ -35,7 +35,7 @@ schema-check:
 client-check: earful-client-install
     node {{source_directory()}}/clients/ts/scripts/generate.ts --check
 
-# Fail when the protocol version is bumped less than the change from the last released schema needs
+# Fail when the protocol version is bumped less than the change from the last released schema (pre-releases included) needs
 [group('check')]
 compat-check:
     #!/usr/bin/env bash
@@ -45,7 +45,8 @@ compat-check:
         echo "modules/earful/schema/earful.openrpc.json:1: compat.no-history: a shallow clone cannot see the release tags; run \`git fetch --unshallow --tags\` (in CI, check out with fetch-depth 0)" >&2
         exit 1
     fi
-    tag=$(git -C {{quote(source_directory())}} tag --list 'earful-v*' --sort=-v:refname | grep -E '^earful-v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+    # The newest release, pre-releases included: clients pin those too.
+    tag=$(node {{quote(source_directory() / "../../scripts/lib/semver.ts")}} newest-tag earful)
     if [ -z "$tag" ]; then
         echo "compat-check: skipped: no earful-vX.Y.Z release tag yet"
         exit 0

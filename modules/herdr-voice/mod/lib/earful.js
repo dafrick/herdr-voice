@@ -3,8 +3,14 @@
 //
 // The herdr functions come in as arguments (`exec`, `connect`), so this file runs in Node for its tests.
 import { ERROR, TOPIC } from "./known.js";
-import { PROTOCOL_VERSION } from "./protocol.js";
 import { EarfulError, RpcClient } from "./rpc.js";
+
+/**
+ * The protocol the mod needs: the oldest version that has everything it uses (ADR 0010). It asks for this in
+ * `hello` and accepts any Earful of this major and at least this minor. Not `PROTOCOL_VERSION` from `protocol.js`,
+ * which is the schema the tables were generated from and may be newer than the Earful the lock pins.
+ */
+export const NEEDED_PROTOCOL = "1.0.0";
 
 /** Who the mod says it is in `hello`; Earful shows it to other clients as the owner of a dictation. */
 export const CLIENT_NAME = "herdr-voice";
@@ -53,7 +59,7 @@ function parseVersion(text) {
  * How a protocol version an Earful reports fits the one the mod needs (ADR 0010): `ok` for the same major with
  * at least our minor, `too_old` for an older one, `too_new` for a newer major, `unknown` when it cannot be read.
  */
-export function protocolFit(reported, needed = PROTOCOL_VERSION) {
+export function protocolFit(reported, needed = NEEDED_PROTOCOL) {
   const r = parseVersion(reported);
   const n = parseVersion(needed);
   if (!r || !n) return "unknown";
@@ -149,7 +155,7 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
   spawn(client);
   try {
     const hello = await withTimeout(
-      client.call("hello", { token: info.token, client: { name: CLIENT_NAME, version: MOD_VERSION }, protocol: PROTOCOL_VERSION }),
+      client.call("hello", { token: info.token, client: { name: CLIENT_NAME, version: MOD_VERSION }, protocol: NEEDED_PROTOCOL }),
       "hello",
       sleep,
     );
@@ -170,7 +176,7 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
 export function protocolMessage(kind, serviceProtocol) {
   const theirs = serviceProtocol ? ` (protocol ${serviceProtocol})` : "";
   return kind === ERROR.protocol_too_old
-    ? `Earful${theirs} is too old · needs protocol ${PROTOCOL_VERSION}`
+    ? `Earful${theirs} is too old · needs protocol ${NEEDED_PROTOCOL}`
     : `Earful${theirs} is newer than herdr-voice · update the mod`;
 }
 

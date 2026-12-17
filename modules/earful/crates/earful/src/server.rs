@@ -672,11 +672,13 @@ impl Connection {
                 biased;
                 () = async { drop(closing.wait_for(|c| *c).await) } => {
                     // A result that ended just before the stop, then the last state (a session cancelled by the
-                    // stop), still reach the client, in that order.
-                    let _ = self.send_published_results(&mut ws, limit.min(CLOSE_TIMEOUT)).await;
+                    // stop), still reach the client, in that order. The state is taken first: a result published
+                    // before it is then in the channel for the drain (see `send_published_results`).
                     let changed = self.state_pending
                         || self.state.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(false));
-                    if changed && let Some(state) = self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) {
+                    let state = if changed { self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) } else { None };
+                    let _ = self.send_published_results(&mut ws, limit.min(CLOSE_TIMEOUT)).await;
+                    if let Some(state) = state {
                         let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit.min(CLOSE_TIMEOUT)).await;
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
@@ -707,13 +709,15 @@ impl Connection {
                     }
                 }
                 () = sleep_until(self.state_next), if self.state_pending => {
-                    // A result published before this state goes first: the state may end its session.
+                    self.state_pending = false;
+                    self.state_next = Instant::now() + STATE_INTERVAL;
+                    // Take the state, then send the results published before it, then the state: it may end their
+                    // session. Taken in the other order, a session on another thread could publish its result and
+                    // end between the two, and the state would go first.
+                    let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
                     if !self.send_published_results(&mut ws, limit).await {
                         return;
                     }
-                    self.state_pending = false;
-                    self.state_next = Instant::now() + STATE_INTERVAL;
-                    let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
                     if let Some(state) = state
                         && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit).await
                     {
@@ -749,7 +753,9 @@ impl Connection {
     }
 
     /// Sends this connection's results that are already published, so that none reaches the client after a state
-    /// that ends its session (the session publishes its result before it ends). False when the send fails.
+    /// that ends its session. A session publishes its result before it ends, so a result published before a state
+    /// that was taken is in the channel by then (the watch's and the channel's locks order the two). False when the
+    /// send fails.
     async fn send_published_results(
         &mut self,
         ws: &mut WebSocketStream<TcpStream>,

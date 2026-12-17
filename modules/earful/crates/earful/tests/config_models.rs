@@ -320,6 +320,45 @@ async fn install_downloads_verifies_and_selects_with_throttled_progress() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_model_is_removed_even_when_its_new_download_fails() {
+    let served = body(256 * 1024);
+    // Every attempt is cut off.
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        cut_after: vec![Some(1024), Some(1024), Some(1024)],
+        chunk: 1024,
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "damaged-fails",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    let mut damaged = served.clone();
+    damaged[1000] ^= 0xff;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    fs::write(svc.models_dir().join("ggml-base.bin"), &damaged).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    let list = call(&mut ws, 2, "models.list", json!({})).await;
+    assert_eq!(
+        list["result"][0]["installed"], true,
+        "listing does not hash"
+    );
+
+    call(&mut ws, 3, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "failed", "{events:?}");
+    // The check proved the file damaged: it is gone, so the model is not installed and a model is needed.
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+    let list = call(&mut ws, 4, "models.list", json!({})).await;
+    assert_eq!(list["result"][0]["installed"], false);
+    let status = call(&mut ws, 5, "dictation.status", json!({})).await;
+    assert_eq!(status["result"]["needs"], json!(["model"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn corrupted_download_is_deleted_and_not_selected() {
     let served = body(300 * 1024);
     let fixture = fixture_http::serve(Behaviour {

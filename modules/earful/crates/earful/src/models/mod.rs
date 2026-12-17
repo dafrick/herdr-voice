@@ -407,14 +407,20 @@ impl Models {
             }
         }
         drop(one_at_a_time);
-        // An installed file is checked against its SHA-256 here, not when listed or at a start: one damaged in
-        // place, at its size, is downloaded again (into its partial file, then renamed over it at the commit).
+        // An installed file is checked against its SHA-256 here, not when listed or at a start. One damaged in
+        // place, at its size, is removed (once no dictation uses it), so a failed download leaves the model not
+        // installed rather than a file known to be bad, and then downloaded again.
         let installed = self.is_installed(entry) && {
             self.publish(entry, ModelProgressState::Verifying, entry.size_bytes, None);
             match download::hash_file(&self.final_path(entry), cancel) {
-                Ok(sum) => sum == entry.sha256,
+                Ok(sum) if sum == entry.sha256 => true,
                 Err(DownloadError::Cancelled) => return End::Cancelled(0),
-                Err(_) => false,
+                _ => {
+                    if self.remove_damaged(entry, cancel).is_err() {
+                        return End::Cancelled(0);
+                    }
+                    false
+                }
             }
         };
         if !installed {
@@ -445,6 +451,25 @@ impl Models {
                 Err(()) => return End::Cancelled(self.discard(entry)),
             }
         }
+    }
+
+    /// Deletes `entry`'s installed file, which failed its check, once no dictation is active. `Err` when cancelled
+    /// while waiting.
+    fn remove_damaged(&self, entry: &Entry, cancel: &AtomicBool) -> Result<(), ()> {
+        let delete = || match fs::remove_file(self.final_path(entry)) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                eprintln!("earful: cannot remove the damaged {}: {err}", entry.file);
+            }
+            _ => {}
+        };
+        while self.inner.hub.while_idle(delete).is_err() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.refresh_needs();
+        Ok(())
     }
 
     /// One try at the commit. `Err` when cancelled, `Ok(None)` while a dictation is active.

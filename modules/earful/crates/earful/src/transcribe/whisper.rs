@@ -216,6 +216,9 @@ impl Transcriber for WhisperTranscriber {
 
 struct Loaded {
     path: PathBuf,
+    /// The loaded file's identity ([`file_id`]): a file replaced or rewritten at the same path (a reinstall
+    /// renames a new one over it) is loaded again.
+    file: Option<FileId>,
     multilingual: bool,
     eot: whisper_rs::WhisperTokenId,
     state: WhisperState,
@@ -319,7 +322,12 @@ impl Worker {
     }
 
     fn ensure(&mut self, path: &Path) -> Result<&mut Loaded, TranscribeError> {
-        if self.loaded.as_ref().is_none_or(|l| l.path != path) {
+        let file = file_id(path);
+        if self
+            .loaded
+            .as_ref()
+            .is_none_or(|l| l.path != path || l.file != file)
+        {
             if let Some((failed, message)) = &self.failed
                 && failed == path
             {
@@ -515,9 +523,30 @@ fn load(path: &Path) -> Result<Loaded, String> {
     let state = ctx.create_state().map_err(|e| e.to_string())?;
     Ok(Loaded {
         path: path.to_owned(),
+        file: file_id(path),
         multilingual,
         state,
         eot,
+    })
+}
+
+/// A file's device, inode, and change and modification times (seconds, nanoseconds).
+type FileId = (u64, u64, i64, i64, i64, i64);
+
+/// The identity of the file at `path`, if there is one. The inode alone is not enough: a deleted file's inode is
+/// often reused at once, as by a reinstall that removes a damaged file and then downloads a new one; the change
+/// time is new for every rename or write.
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| {
+        (
+            m.dev(),
+            m.ino(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.mtime(),
+            m.mtime_nsec(),
+        )
     })
 }
 

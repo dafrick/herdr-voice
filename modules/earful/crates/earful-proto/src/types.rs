@@ -640,7 +640,8 @@ pub struct ModelsCancelResult {
     pub cancelled: bool,
 }
 
-/// Where a model download is.
+/// Where a model install is. Installing an installed model sends `verifying` first; a file that fails that check
+/// is downloaded again (`downloading`, `verifying` again).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelProgressState {
@@ -650,9 +651,10 @@ pub enum ModelProgressState {
     Verifying,
     /// Installed and selected.
     Installed,
-    /// The download or check failed; the file was deleted.
+    /// The download or check failed. No partial download is left, and an installed file that failed its check was
+    /// deleted, so the model is not installed.
     Failed,
-    /// `models.cancel` stopped the download; the file was deleted.
+    /// `models.cancel` stopped it. No partial download is left; an installed file whose check was stopped is kept.
     Cancelled,
     /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
     #[serde(other)]

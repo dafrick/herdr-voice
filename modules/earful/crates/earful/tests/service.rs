@@ -55,7 +55,7 @@ fn serve_writes_private_files_and_answers_hello() {
         send(&mut ws, hello_request(&info.token, "1.0")).await;
         let reply = recv(&mut ws, SECOND).await.unwrap();
         let result = &reply["result"];
-        assert_eq!(result["protocol"], "1.0.0");
+        assert_eq!(result["protocol"], earful_proto::PROTOCOL_VERSION);
         assert_eq!(result["service_version"], reported_version());
         assert!(result["features"].is_array());
         // `hello` reports the sinks this build delivers to.
@@ -205,11 +205,14 @@ fn protocol_versions_are_negotiated() {
                 (reply, closed)
             }
         };
-        let (reply, closed) = ask("1.1").await;
+        let (reply, closed) = ask("1.9").await;
         assert_eq!(reply["error"]["code"], 1001);
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
-        assert_eq!(reply["error"]["data"]["service_protocol"], "1.0.0");
-        assert_eq!(reply["error"]["data"]["client_protocol"], "1.1");
+        assert_eq!(
+            reply["error"]["data"]["service_protocol"],
+            earful_proto::PROTOCOL_VERSION
+        );
+        assert_eq!(reply["error"]["data"]["client_protocol"], "1.9");
         assert!(closed);
         let (reply, _) = ask("2.0").await;
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
@@ -219,7 +222,7 @@ fn protocol_versions_are_negotiated() {
         assert_eq!(reply["error"]["data"]["client_protocol"], "0.9");
         assert!(closed);
         let (reply, _) = ask("1.0.7").await;
-        assert_eq!(reply["result"]["protocol"], "1.0.0");
+        assert_eq!(reply["result"]["protocol"], earful_proto::PROTOCOL_VERSION);
     });
 }
 
@@ -402,7 +405,7 @@ fn version_and_status_do_not_start_the_service() {
     let (code, version) = env.run_json(&["version", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(version["version"], reported_version());
-    assert_eq!(version["protocol"], "1.0.0");
+    assert_eq!(version["protocol"], earful_proto::PROTOCOL_VERSION);
     assert!(version["cpu_features"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);
     assert_eq!(code, 0);
@@ -699,6 +702,66 @@ mod events {
         assert_eq!(first["method"], "event.result", "{first}");
         let second = recv(&mut ws, SECOND).await.expect("an event");
         assert_eq!(second["method"], "event.state", "{second}");
+    }
+
+    /// The same on a multi-thread runtime, as in the service: the session publishes from another thread, so its
+    /// two steps can fall anywhere in the connection's sending of a state event. Repeated to hit the gaps.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_result_comes_first_also_across_threads() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut ws = connect_hello_as(&info, "owner").await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["state", "result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "owner")
+            .expect("the owner is listed")
+            .id;
+        for round in 0..40 {
+            let session = format!("s{round}");
+            let outcome = Outcome {
+                id: session.clone(),
+                code: OutcomeCode::Returned,
+                reason: None,
+                detail: None,
+                notes: vec![],
+                at: "2026-12-16T00:00:00Z".into(),
+            };
+            let result = DictationResult {
+                id: session.clone(),
+                text: "hello world".into(),
+                raw: "hello world".into(),
+                sink: Sink::Return,
+                target: None,
+                outcome: outcome.clone(),
+            };
+            // Vary where the two steps land against the 250 ms gap between state events.
+            tokio::time::sleep(Duration::from_millis(240 + (round % 5) * 5)).await;
+            let publisher = hub.clone();
+            std::thread::spawn(move || {
+                publisher.publish_result(id, result);
+                publisher.update_state(|s| s.last_outcome = Some(outcome));
+            });
+            let mut got_result = false;
+            loop {
+                let msg = recv(&mut ws, SECOND).await.expect("an event");
+                if msg["method"] == "event.result" {
+                    got_result = true;
+                } else if msg["params"]["last_outcome"]["id"] == session.as_str() {
+                    assert!(
+                        got_result,
+                        "round {round}: the state that ends {session} came before its result"
+                    );
+                    break;
+                }
+            }
+        }
     }
 
     #[tokio::test]

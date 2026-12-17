@@ -125,11 +125,17 @@ export function buildProcessEnv(arch: Arch, variant: Variant, targetDir: string,
   return { ...env, ...buildEnv(arch, variant, targetDir, vulkanLibDir) };
 }
 
+/** The cargo features a variant's build turns on besides the defaults: the build and its test-mode check use these. */
+export function variantFeatures(variant: Variant): string[] {
+  return variant === "vulkan" ? ["vulkan"] : [];
+}
+
 /** The cargo-zigbuild arguments of a variant's build. */
 export function buildArgs(arch: Arch, variant: Variant): string[] {
   const args = ["zigbuild", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--bin", "earful"];
   args.push("--target", `${arch}-unknown-linux-gnu.${glibc}`);
-  if (variant === "vulkan") args.push("--features", "vulkan");
+  const features = variantFeatures(variant);
+  if (features.length) args.push("--features", features.join(","));
   return args;
 }
 
@@ -227,7 +233,7 @@ export function earfulBuild(root: string, variant: Variant): void {
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
   // Test mode must not be in it (ADR 0018): the same check as `release-features-check`, for this variant's features.
-  const testMode = checkRelease(root, { featureSets: [variant === "vulkan" ? ["vulkan"] : []] });
+  const testMode = checkRelease(root, { featureSets: [variantFeatures(variant)] });
   if (testMode.length) fail(testMode.map(formatProblem).join("\n"));
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
   const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildProcessEnv(arch, variant, targetDir, vulkanLibDir), exactEnv: true });

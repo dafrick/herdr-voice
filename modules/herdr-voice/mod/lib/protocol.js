@@ -2,7 +2,7 @@
 // Do not edit; run `just mod-protocol-gen`.
 
 /** The protocol version the mod was generated for; `hello` asks for it. */
-export const PROTOCOL_VERSION = "1.0.0";
+export const PROTOCOL_VERSION = "1.1.0";
 
 /** Every method, with the names of its params and which of them are required. */
 export const METHODS = {

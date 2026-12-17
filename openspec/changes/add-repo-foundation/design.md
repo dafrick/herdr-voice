@@ -572,17 +572,20 @@ As built (PR 1e, 2026-12-16):
   ggml's llamafile code (`GGML_LLAMAFILE`, off in whisper.cpp builds) and KleidiAI (off) are not built. The
   models are downloaded, not shipped (Earful's README says so); the mod zip bundles nothing third-party.
 - Thread pool (task 4.6, measured 2026-12-17): OpenMP was about 15% faster than ggml's own thread pool, and
-  release builds still leave it off. Measured with the model tests' word error rate test (`tiny` and `base` on
-  `en-raven.wav` and `de-erlkoenig.wav`, the first including the model load), development builds (gcc 16, x86-64-v3)
-  that differed only in `whisper-rs/openmp` (`GGML_OPENMP=ON`, libgomp), 4 threads pinned to 4 of the 8 logical CPUs
-  of an Intel Xeon E3-1505M v6 (4 cores, 2 threads each, 3.0 GHz), 6 runs each, alternating, on a shared machine
-  with a load average of 7 to 9. Sum of the four transcriptions: ggml 10.2 s median (9.3 to 11.0), OpenMP 8.7 s
-  (8.3 to 8.8); per transcription, ggml against OpenMP, OpenMP was faster in each median (`tiny` 2.0 against 1.5 s and 1.6 against
-  1.5 s, `base` 3.4 against 2.9 s and 3.1 against 2.8 s). Not measured: an idle machine, other thread counts,
-  aarch64, the zig-built release binaries. OpenMP stays off because the release build cannot link it: zig has no
-  libgomp, and a shared libgomp is outside what ADR 0017 lets a release binary need. Worth trying again only with
-  a statically linked OpenMP runtime.
-- Not yet: `cargo binstall` metadata (architecture §7), and a verified first release (tasks 4.1 to 4.4 are verified with dry runs only, since no tag may be pushed yet).
+  release builds still leave it off.
+  - How: the model tests' word error rate test (`tiny` and `base` on `en-raven.wav` and `de-erlkoenig.wav`, the
+    first including the model load), in two development builds (gcc 16, x86-64-v3) that differed only in
+    `whisper-rs/openmp` (`GGML_OPENMP=ON`, libgomp). 4 threads pinned to 4 of the 8 logical CPUs of an Intel Xeon
+    E3-1505M v6 (4 cores, 2 threads each, 3.0 GHz); 6 runs of each build, alternating, on a shared machine with a
+    load average of 7 to 9.
+  - Result: the four transcriptions took 10.2 s in all with ggml's pool (median; 9.3 to 11.0 s) and 8.7 s with
+    OpenMP (8.3 to 8.8 s). Per transcription, OpenMP's median was lower in every case: `tiny` 1.5 against 2.0 s in
+    English and 1.5 against 1.6 s in German, `base` 2.9 against 3.4 s and 2.8 against 3.1 s.
+  - Not measured: an idle machine, other thread counts, aarch64, the zig-built release binaries.
+  - Why it stays off: the release build cannot link OpenMP. zig has no libgomp, and ADR 0017 lets a release binary
+    need no shared libgomp. Worth trying again only with a statically linked OpenMP runtime.
+- Not yet: `cargo binstall` metadata (architecture §7), and a verified first release (tasks 4.1 to 4.4 are
+  verified with dry runs only, since no tag may be pushed yet).
 
 ### 6. Placeholders
 `earful version --json` prints `{"version": env!("CARGO_PKG_VERSION"), "protocol": "1.0.0"}`; `earful-proto` has the

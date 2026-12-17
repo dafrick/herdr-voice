@@ -12,7 +12,7 @@ test("the committed table matches the schema", () => {
 
 test("a changed schema makes the table stale, naming the line", () => {
   const schema = JSON.parse(readFileSync(defaultSchema, "utf8"));
-  schema.info.version = "1.1.0";
+  schema.info.version = "9.9.9";
   const dir = mkdtempSync(join(tmpdir(), "mod-protocol-"));
   const out = join(dir, "protocol.js");
   writeFileSync(out, readFileSync(defaultOut, "utf8"));

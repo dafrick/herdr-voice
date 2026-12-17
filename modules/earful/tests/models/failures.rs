@@ -45,6 +45,7 @@ fn entry(id: &str, file: &str, base: &str, body: &[u8], sha256: String) -> Entry
 struct Svc {
     info: ConnectionInfo,
     root: PathBuf,
+    whisper: Arc<WhisperTranscriber>,
 }
 
 impl Svc {
@@ -96,13 +97,18 @@ async fn start_with(name: &str, tiny: Entry, vad: Entry, prepare: impl FnOnce(&P
     };
     // Whisper and the service's own models; the microphone plays the fixture.
     let mut deps = testmode::scripted(&script(speech("silence"), json!([])), None).unwrap();
-    deps.transcriber = Arc::new(WhisperTranscriber::new().unwrap());
+    let whisper = Arc::new(WhisperTranscriber::new().unwrap());
+    deps.transcriber = whisper.clone();
     deps.model = None;
     options.engine = deps;
     let server = Server::bind(options).await.unwrap();
     let info = server.connection_info();
     tokio::spawn(server.run(std::future::pending(), || {}));
-    Svc { info, root }
+    Svc {
+        info,
+        root,
+        whisper,
+    }
 }
 
 /// The result of `method`, failing on an error.
@@ -257,6 +263,56 @@ fn a_damaged_model_fails_until_installing_it_again_replaces_it() {
         let status = ok(&svc.info, "dictation.status", json!({})).await;
         assert_eq!(status["needs"], json!(["model"]), "{status}");
         assert_eq!(start_error(&svc.info).await, "error_model");
+    });
+}
+
+#[test]
+fn a_reinstall_replaces_a_damaged_model_that_is_loaded() {
+    let Some((tiny, vad)) = served_models() else {
+        return;
+    };
+    let tiny_server = fixture_http::serve(Behaviour {
+        body: tiny.clone(),
+        chunk: 256 * 1024,
+        ..Behaviour::default()
+    });
+    let vad_server = fixture_http::serve(Behaviour {
+        body: vad.clone(),
+        ..Behaviour::default()
+    });
+    let tiny_entry = entry("tiny", TINY, &tiny_server.base, &tiny, sha256_hex(&tiny));
+    let vad_entry = entry(
+        catalogue::VAD_ID,
+        catalogue::VAD_FILE,
+        &vad_server.base,
+        &vad,
+        sha256_hex(&vad),
+    );
+    rt().block_on(async {
+        let svc = start("reloaded", tiny_entry, vad_entry).await;
+        assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
+        let ended = dictate(&svc.info, Then::Finish(AFTER_SPEECH)).await;
+        assert_eq!(ended.outcome["code"], "returned", "{ended:?}");
+        assert_eq!(svc.whisper.loads(), 1);
+
+        // Damaged in the weights while loaded: whisper.cpp has no checksum, so only `models.install` finds it.
+        // It downloads the model again, and the next dictation loads the new file, not the copy in memory.
+        let file = svc.models_dir().join(TINY);
+        let mut damaged = fs::read(&file).unwrap();
+        let middle = damaged.len() / 2;
+        for b in &mut damaged[middle..middle + 4096] {
+            *b ^= 0x5a;
+        }
+        fs::write(&file, &damaged).unwrap();
+        assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
+        assert_eq!(tiny_server.requests().len(), 2, "downloaded again");
+        let ended = dictate(&svc.info, Then::Finish(AFTER_SPEECH)).await;
+        assert_eq!(ended.outcome["code"], "returned", "{ended:?}");
+        assert!(
+            heard(&ended).contains(crate::engine::FIXTURE_WORD),
+            "{ended:?}"
+        );
+        assert_eq!(svc.whisper.loads(), 2, "the new file was loaded");
     });
 }
 

@@ -111,6 +111,33 @@ test("the popup subscribes to the topics it asks for", async () => {
   client.close();
 });
 
+test("the mod asks for the protocol of the Earful its lock pins, and accepts newer minors", async () => {
+  // The tables come from the newest schema, which may be a later minor than the pinned Earful speaks.
+  const lock = JSON.parse(readFileSync(new URL("../../mod/earful.lock.json", import.meta.url), "utf8"));
+  assert.equal(protocolFit(lock.protocol), "ok");
+  assert.equal(protocolFit("1.1.0"), "ok");
+  const hellos: string[] = [];
+  const replies: string[] = [];
+  let wake: (() => void) | null = null;
+  const socket = {
+    async read() {
+      while (!replies.length) await new Promise<void>((r) => (wake = r));
+      return replies.shift();
+    },
+    async write(text: string) {
+      const m = JSON.parse(text);
+      if (m.method === "hello") hellos.push(m.params.protocol);
+      replies.push(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "hello" ? { protocol: lock.protocol } : {} }));
+      wake?.();
+    },
+    async close() {},
+  };
+  const { client } = await connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => socket, bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep: never, topics: ["state"] });
+  client.close();
+  // A service refuses a client that asks for a newer minor than it speaks.
+  assert.equal(protocolFit(lock.protocol, hellos[0]), "ok", `hello asked for ${hellos[0]}`);
+});
+
 test("the version the mod says in hello is the version in mod.json", () => {
   const mod = JSON.parse(readFileSync(new URL("../../mod/mod.json", import.meta.url), "utf8"));
   assert.equal(MOD_VERSION, mod.version);

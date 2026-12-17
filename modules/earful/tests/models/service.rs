@@ -215,17 +215,20 @@ fn a_model_that_fails_to_load_is_a_model_error() {
     if model(TINY).is_none() {
         return;
     }
-    let corrupt =
-        std::env::temp_dir().join(format!("model-tests-corrupt-{}.bin", std::process::id()));
-    std::fs::write(&corrupt, b"not a model").unwrap();
+    // Removed when dropped, also when the test fails.
+    let corrupt = tempfile::Builder::new()
+        .prefix("model-tests-corrupt-")
+        .suffix(".bin")
+        .tempfile()
+        .unwrap();
+    std::fs::write(corrupt.path(), b"not a model").unwrap();
     let script = script(
         speech("silence"),
         json!([{"result": "error", "detail": "cannot load the model"}]),
     );
-    let real = rt().block_on(compare(script, corrupt.clone(), |_| {
+    let real = rt().block_on(compare(script, corrupt.path().to_owned(), |_| {
         Then::Finish(AFTER_SPEECH)
     }));
-    std::fs::remove_file(&corrupt).unwrap();
     assert_eq!(real.outcome["code"], "error_model");
     let detail = real.outcome["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("cannot load model"), "{detail}");
