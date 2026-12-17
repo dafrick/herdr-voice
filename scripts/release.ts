@@ -26,7 +26,7 @@ import { checkRelease } from "./check/release.ts";
 import { checkNotices, noticesPath } from "./notices.ts";
 import { formatProblem } from "./lib/repo.ts";
 import {
-  changelogSection, earfulArches, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseTag, schemaAsset, schemaPath, sumsAsset,
+  changelogSection, earfulArches, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseNotesProblems, releaseTag, schemaAsset, schemaPath, sumsAsset,
 } from "./lib/release.ts";
 import type { Arch } from "./lib/release.ts";
 
@@ -458,9 +458,10 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
 
   // The release notes are the change log's section for this version; a release without them is refused.
   const logPath = `modules/${module}/CHANGELOG.md`;
-  const notes = existsSync(join(root, logPath)) ? changelogSection(readFileSync(join(root, logPath), "utf8"), version) : null;
-  if (notes === null) {
-    const msg = `${logPath} has no "## ${version}" section (the release notes)`;
+  const log = existsSync(join(root, logPath)) ? readFileSync(join(root, logPath), "utf8") : "";
+  const notes = changelogSection(log, version);
+  for (const problem of releaseNotesProblems(log, version, true)) {
+    const msg = `${logPath} ${problem}`;
     if (dry) console.log(`release: dry run: ${msg}`);
     else problems.push(msg);
   }

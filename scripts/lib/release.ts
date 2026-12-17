@@ -73,6 +73,24 @@ export function changelogSection(text: string, version: string): string | null {
   return body === "" ? null : body;
 }
 
+/** What keeps a change log from being the notes of `version`: no `## <version>` section (saying to rename
+ * `## Unreleased` when there is one), or a placeholder such as `<tested version>` left in the section's prose. Code
+ * (fenced blocks and inline spans) may hold placeholders such as `<arch>`, and `<https://…>` links are fine. With
+ * `publishing`, a remaining `## Unreleased` section is a problem too: its changes would be left out. */
+export function releaseNotesProblems(text: string, version: string, publishing = false): string[] {
+  const unreleased = text.split("\n").some((l) => l.trimEnd() === "## Unreleased");
+  const section = changelogSection(text, version);
+  const problems: string[] = [];
+  if (section === null) {
+    problems.push(`has no "## ${version}" section (the release notes of version ${version})${unreleased ? `; rename "## Unreleased" to "## ${version}"` : ""}`);
+  } else {
+    const prose = section.replace(/^```[^\n]*\n[\s\S]*?^```/gm, "").replace(/`[^`\n]*`/g, "");
+    for (const m of new Set(prose.match(/<(?![a-z]+:\/\/)[^<>\n]+>/g) ?? [])) problems.push(`"## ${version}" still has the placeholder ${m}; fill it in`);
+    if (publishing && unreleased) problems.push(`still has a "## Unreleased" section; merge it into "## ${version}"`);
+  }
+  return problems;
+}
+
 /** Parses SHA256SUMS (`<64 hex>  <name>` per line) into name → checksum. */
 export function parseSums(text: string): Map<string, string> {
   const out = new Map<string, string>();

@@ -9,14 +9,20 @@ press Enter yourself. The mod uses [Earful](../earful/README.md) to record and t
 ## Install
 
 You need [Herdr App](https://herdr.dev/download) on Linux. Each release's notes, on the
-[releases page](https://github.com/dafrick/herdr-voice/releases) (tags `herdr-voice-v<version>`), say which
-herdr-app version it was tested with and how to verify the download. On NixOS, or to get exactly the herdr-app
-version this repo tests with: `nix profile add github:dafrick/herdr-voice#herdr-app`.
+[releases page](https://github.com/dafrick/herdr-voice/releases) (tags `herdr-voice-v<version>`), name the herdr-app
+version that release was tested with, and say how to verify the download. On NixOS,
+`nix profile add github:dafrick/herdr-voice#herdr-app` installs the herdr-app version `main` is tested with
+(`nix profile install` on older Nix).
 
 1. Download `herdr-voice-<version>.zip` from the newest release and unzip it into `mods/herdr-voice/` in your Herdr
-   home (`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names):
-   `unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice`. The zip has no top folder. The
-   folder must be called `herdr-voice`, as the mod loads its icons and `earful.lock.json` from that path.
+   home (`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names). The zip has no top folder:
+
+   ```sh
+   mkdir -p ~/.config/herdr-app/mods
+   unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice
+   ```
+
+   The folder must be called `herdr-voice`, as the mod loads its icons and `earful.lock.json` from that path.
 2. `herdr-app check ~/.config/herdr-app/mods/herdr-voice` checks that herdr-app can load the mod.
 3. Open the palette and run "Dictation: set up, last result and settings" ([First run](#first-run)).
 

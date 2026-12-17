@@ -5,8 +5,11 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ## Unreleased
 
-Rename this heading to the version when it is released, and fill in the herdr-app version it was tested with; the
-sections below carry over into its notes.
+### Changes since 0.1.0-rc.1
+
+- The popup's microphone setting is a list of the microphones with live levels ("Listen again"); picking one saves
+  it. Right-click on the mic, "Choose microphone" and "Change" open it.
+- The mod works with Earful protocol 1.0 and 1.1.
 
 ### What you need
 
@@ -15,15 +18,15 @@ sections below carry over into its notes.
 
 ### Install
 
-1. Unzip the zip into `mods/herdr-voice/` in your Herdr home (`~/.config/herdr-app`, or the folder
-   `HERDR_APP_HOME` names). The zip has no top folder, so unzip it into that folder, not into `mods/`:
-   `unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice`.
-2. Run `herdr-app check ~/.config/herdr-app/mods/herdr-voice` (use your Herdr home).
-3. Open the palette and run "Dictation: set up, last result and settings".
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
 
-On NixOS the Earful that setup downloads cannot run, as it cannot find `libasound.so.2`. Install Earful with Nix
-first (`nix profile add github:dafrick/herdr-voice/earful-v<earful version>#earful`; it builds from source in a few
-minutes); setup uses an `earful` on PATH when its version matches.
+Then open the palette and run "Dictation: set up, last result and settings". Another Herdr home, NixOS and the
+details: [Install](https://github.com/dafrick/herdr-voice/blob/main/modules/herdr-voice/README.md#install) in the
+mod's README.
 
 ### Verify your download
 
@@ -32,7 +35,7 @@ Put the zip and `SHA256SUMS` in one folder, then check the checksum and the buil
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify herdr-voice-<version>.zip -R dafrick/herdr-voice && echo verified
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
 ```
 
 ## 0.1.0-rc.1

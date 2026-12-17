@@ -65,6 +65,20 @@ test("a version other than 0.0.0 needs a non-empty change log section", () => {
   assert.deepEqual(rules(checkChangelogs(other)), ["release.changelog"], "an empty section does not count");
 });
 
+test("the version's section may not keep a placeholder in its prose; code may", () => {
+  const log = (body: string) => changelogTree("0.1.0-rc.1", "0.0.0", { "modules/earful/CHANGELOG.md": `## 0.1.0-rc.1\n\n${body}\n` });
+  const placeholder = checkChangelogs(log("Needs herdr-app <tested version>, from https://herdr.dev."));
+  assert.deepEqual(rules(placeholder), ["release.changelog"]);
+  assert.match(placeholder[0].message, /"## 0\.1\.0-rc\.1" still has the placeholder <tested version>/);
+  assert.deepEqual(rules(checkChangelogs(log("Run `tar -xzf earful-<version>.tar.gz`.\n\n```sh\ngh attestation verify earful-0.1.0-rc.1-linux-<arch>.tar.gz\n```\n\nSee <https://herdr.dev>."))), []);
+});
+
+test("a missing section says to rename an Unreleased one", () => {
+  const problems = checkChangelogs(changelogTree("0.2.0", "0.0.0", { "modules/earful/CHANGELOG.md": "## Unreleased\n\nNew.\n\n## 0.1.0\n\nOld.\n" }));
+  assert.deepEqual(rules(problems), ["release.changelog"]);
+  assert.match(problems[0].message, /rename "## Unreleased" to "## 0\.2\.0"/);
+});
+
 test("the mod's version is checked the same way", () => {
   const root = changelogTree("0.0.0", "0.2.0");
   const problems = checkChangelogs(root);
