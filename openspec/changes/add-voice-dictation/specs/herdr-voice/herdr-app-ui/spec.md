@@ -200,10 +200,15 @@ or in `keys.json`. It SHALL NOT replace a binding the person already has for tha
 - **WHEN** the person presses it twice with speech in between
 - **THEN** a dictation starts on the first press and stops on the second
 
+#### Scenario: Pick the key in setup
+- **GIVEN** setup is at the toggle key step
+- **THEN** it lists every free key the popup offers, with Ctrl+Space suggested and picked first
+- **AND** the person can pick another one with a click or the arrow keys, and Enter binds the picked key
+
 #### Scenario: Key already taken
 - **GIVEN** the person's `keys.json` already binds Ctrl+Space
 - **WHEN** the mod is installed
-- **THEN** their binding is kept and setup asks them to pick another key
+- **THEN** their binding is kept and setup asks them to pick another key from the free ones
 
 #### Scenario: Change the key
 - **WHEN** the person picks another free key in the popup, from the keys setup offers
