@@ -6,7 +6,7 @@ Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (
 
 - [ ] 1.1 Dev shell: `pulseaudio` and `alsa-plugins`; `scripts/vmic/` with `start`, `stop`, `play`, `env` (design 1), the reaper in `scripts/dev.ts` stops a mic left behind; recipe `vmic`; tests: a clip played into one mic is transcribed by a release build of Earful, a second mic stays silent, nothing touches the user's sound server
 - [ ] 1.2 The release tarball runs in the mic's environment on NixOS (`LD_LIBRARY_PATH` from the dev shell); test
-- [ ] 1.3 `vmic say`: the dependency assessment for piper (or espeak-ng) and its voice (ADR 0020), the voice in the checksummed cache with its licence recorded; then `say`; test that a spoken sentence is transcribed with its key words
+- [ ] 1.3 `vmic say` with espeak-ng in the dev shell; record it as a dev-shell tool in ADR 0020's lowest tier; test that a spoken sentence is transcribed with its key words
 
 ## 2. Explore sandbox
 
@@ -15,7 +15,7 @@ Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (
 
 ## 3. Real-audio journeys
 
-- [ ] 3.1 Journey option `earful: "real"`: `*.real.journey.ts` skipped by `journey-run` and `journey-check`, a virtual mic per sandbox, a release build of Earful served to the mod's setup, output to `.dev/journeys/real/`, the model cache (design 3); recipe `journey-real`; runner tests
+- [ ] 3.1 Journey option `earful: "real"`: `*.real.journey.ts` skipped by `journey-run` and `journey-check`, a virtual mic per sandbox, a release build of Earful served to the mod's setup, output to `.dev/journeys/real/`, the model cache and `--download` (design 3); recipe `journey-real`; runner tests
 - [ ] 3.2 `modules/herdr-voice/tests/journeys/setup.real.journey.ts`: setup, Earful install, model download, "Try it" with the mic, the clip's words in a pane, unsent
 - [ ] 3.3 Workflow running `journey-real` on `*-rc.*` tags and by hand, with the model cache; in the `actions-check` rules
 
@@ -28,7 +28,7 @@ Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (
 
 ## 5. First charter run
 
-- [ ] 5.1 Run `ux.charter.md` and the release-candidate plan on `herdr-voice-v0.1.0-rc.2` with `just explore --release`, together with `journey-real`, reported in the rc.2 issue
+- [ ] 5.1 Run `ux.charter.md` and the release-candidate plan on `herdr-voice-v0.1.0-rc.2` with `just explore --release`, together with `journey-real` and `journey-real --download`, reported in the rc.2 issue
 
 ## 6. Docs
 
