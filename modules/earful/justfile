@@ -65,7 +65,7 @@ earful-test-mode-build:
     mkdir -p {{source_directory()}}/target/journey
     cp {{source_directory()}}/target/debug/earful {{source_directory()}}/target/journey/earful
 
-# Run Earful's service in the foreground from the dev build, with its config, models and runtime files under .dev/ (design 2i); Ctrl-C stops it, `just dev-clean` removes them
+# Run Earful's service in the foreground from the dev build, with its config, models and state under .dev/ and its sockets under /tmp/hv-<hash> (design 2i); Ctrl-C stops it, `just dev-clean` removes them
 [group('dev')]
 earful-run: earful-build
     node {{justfile_directory()}}/scripts/dev.ts env -- {{source_directory()}}/target/debug/earful serve
