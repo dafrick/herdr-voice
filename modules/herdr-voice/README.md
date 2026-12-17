@@ -4,6 +4,8 @@ herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voic
 press a key, speak, and the text lands in the agent's input box in the pane you started in. It is not sent; you
 press Enter yourself. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
+![herdr-voice: press a key, speak, and the text appears in the agent's prompt, unsent](docs/demo.gif)
+
 Status: the first pre-release, 0.1.0-rc.1, is prepared but not published yet. Setup installs the Earful it pins,
 0.1.0-rc.1; that install is not yet tested on a clean account.
 

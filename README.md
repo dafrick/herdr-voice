@@ -3,8 +3,7 @@
 Talk to your coding agent instead of typing. herdr-voice adds voice dictation to
 [Herdr App](https://github.com/herdrdev/herdr-app), and everything runs on your own machine.
 
-<!-- demo: modules/herdr-voice/docs/demo.gif -->
-![Dictating into a terminal with Ctrl+Space](modules/herdr-voice/docs/journeys/dictate-by-key.gif)
+![herdr-voice: press a key, speak, and the text appears in the agent's prompt, unsent](modules/herdr-voice/docs/demo.gif)
 
 ## How it works
 

@@ -1,7 +1,8 @@
 # herdr-voice's user journeys
 
 Each `*.journey.ts` here is one user journey (ADR 0018), and each test in it one path. `helpers.ts` holds the shared
-setup; `fake-agent.mjs` is a stand-in agent with an input line.
+setup; `fake-agent.mjs` is a stand-in agent with an input line. `demo.journey.ts` makes the README demo,
+`../../docs/demo.gif`, with the stand-in agent's `--demo` look.
 
 ## Run and update
 
@@ -22,5 +23,6 @@ How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../.
   a screenshot waits for a still window.
 - A script's `open_delay_ms` keeps a dictation starting; `devices` gives named microphones at steady levels for the
   device test.
+- The demo's level meter is even and steady, because it follows Earful's steady test tone.
 - Outside a journey (no `props.journey`, or no `HERDR_JOURNEY_SANDBOX=1`) none of this happens, and
   `journey-release` is ignored.

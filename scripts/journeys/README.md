@@ -12,6 +12,8 @@ storyboards to `modules/<module>/docs/journeys/`.
   or a file differs. Screenshots may differ by a small per-pixel tolerance (`lib/output.ts`), and `journey-run` keeps
   a screenshot that is within it, so reruns change nothing. A screenshot beyond it is kept, with the new one, in
   `.dev/journeys/failures/` for a look.
+- A journey of one path marked `demo` in its options is also written to the module's `docs/demo.gif` (the README
+  demo), which `journey-check` compares too.
 - Journeys run on Linux only, in the dev shell; on macOS and Windows, use the dev container. `just dev-clean`
   stops sandboxes left behind.
 
@@ -35,5 +37,5 @@ example, a mod with one label and a journey with two paths, is in `sample/`.
   `HERDR_JOURNEY_SANDBOX=1`, which only the fixture sets. It then holds its timed forms (a check mark, a note) until
   it gets `<mod>.journey-release`, which the asserting step sends after its screenshot.
 - Never install Playwright's browsers; only its test runner is used, from the pnpm lock file.
-- The sandbox script is vendored from the pinned herdr-app release with two small fixes (`sandbox/UPSTREAM.md`).
+- The sandbox script is vendored from the pinned herdr-app release with small fixes (`sandbox/UPSTREAM.md`).
   Each sandbox has its own name and herdr-core session, so a herdr you run yourself is never touched.
