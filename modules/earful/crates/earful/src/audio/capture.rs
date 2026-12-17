@@ -24,8 +24,46 @@ const POLL: Duration = Duration::from_millis(10);
 pub const LEVEL_INTERVAL: Duration = Duration::from_millis(85);
 /// How much audio capture keeps beyond the recording limit before it stops keeping more.
 pub const LIMIT_MARGIN: Duration = Duration::from_secs(5);
-/// No audio for this long counts as a lost device by default.
+/// No audio for this long, after the first, counts as a lost device by default.
 pub const STALL: Duration = Duration::from_secs(1);
+/// How long a device that opened may take to send its first audio by default: a Bluetooth headset switching
+/// profile, or a sound server waking from suspend, can take over a second.
+pub const FIRST_AUDIO: Duration = Duration::from_secs(5);
+/// How far ahead of the clock since opening the audio may be by default before the device counts as no
+/// microphone (ALSA's `null` sends zeros as fast as they are taken).
+pub const MAX_AHEAD: Duration = Duration::from_secs(2);
+
+/// Why capture failed. The device is released before anyone hears of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The device sent no audio within the first-audio time.
+    NoAudio,
+    /// The device sent audio much faster than real time, so it is no microphone.
+    TooFast,
+    /// Processing failed (the resampler); for logs only.
+    Internal(String),
+}
+
+impl Failure {
+    /// The outcome's detail: the device, and what it did when that helps the person choose another.
+    pub fn detail(&self, device: &str) -> String {
+        match self {
+            Self::NoAudio => format!("{device} (it sent no audio)"),
+            Self::TooFast => format!("{device} (it sent audio faster than real time)"),
+            Self::Internal(_) => device.to_owned(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoAudio => write!(f, "the microphone sent no audio"),
+            Self::TooFast => write!(f, "the device sent audio faster than real time"),
+            Self::Internal(message) => f.write_str(message),
+        }
+    }
+}
 
 /// What capture reports while it runs, from the capture worker thread.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,13 +72,13 @@ pub enum CaptureEvent {
     Audio,
     /// The input levels of the last eight 100 ms windows, oldest first (`event.level`), about 10 times a second.
     Level([f32; LEVELS]),
-    /// The device went away, or delivered nothing for the stall time. Capture keeps what it has; finish the session
-    /// as usual with note `mic_lost`. Sent once.
+    /// The device went away, or delivered nothing for the stall time after its first audio. Capture keeps what it
+    /// has; finish the session as usual with note `mic_lost`. Sent once.
     Lost,
     /// The recording reached the limit plus [`LIMIT_MARGIN`]; later audio is dropped. Finish the session. Sent once.
     Full,
     /// Capture failed and stopped; the device is already released. [`Capture::finish`] returns the error.
-    Failed(String),
+    Failed(Failure),
 }
 
 /// How a capture runs.
@@ -48,8 +86,12 @@ pub enum CaptureEvent {
 pub struct CaptureOptions {
     /// The recording limit. Capture keeps at most this plus [`LIMIT_MARGIN`], whatever the session does.
     pub limit: Duration,
-    /// No audio for this long counts as a lost device.
+    /// No audio for this long, after the first, counts as a lost device.
     pub stall: Duration,
+    /// No first audio this long after opening fails capture ([`Failure::NoAudio`]).
+    pub first_audio: Duration,
+    /// Audio this far ahead of the clock since opening fails capture ([`Failure::TooFast`]).
+    pub max_ahead: Duration,
     /// Test hook: fail as a resampler error would after this many input samples.
     #[cfg(test)]
     pub(crate) fail_after: Option<usize>,
@@ -61,6 +103,8 @@ impl CaptureOptions {
         Self {
             limit,
             stall: STALL,
+            first_audio: FIRST_AUDIO,
+            max_ahead: MAX_AHEAD,
             #[cfg(test)]
             fail_after: None,
         }
@@ -107,7 +151,7 @@ pub struct Capture {
     info: InputInfo,
     stop: Arc<AtomicBool>,
     recorded: Arc<AtomicU64>,
-    worker: Option<JoinHandle<Result<Worker, String>>>,
+    worker: Option<JoinHandle<Result<Worker, Failure>>>,
 }
 
 /// Opens `choice` on `source` and starts capturing. `on_event` runs on the capture worker thread; keep it short
@@ -121,6 +165,7 @@ pub fn start(
     let (producer, consumer) = HeapRb::<f32>::new(RING).split();
     let shared = Arc::new(SinkShared::default());
     let opened = source.open(choice, FrameSink::new(producer, Arc::clone(&shared)))?;
+    let opened_at = Instant::now();
     let info = opened.info.clone();
     let resampler = StreamResampler::new(info.sample_rate).map_err(|message| AudioError::Open {
         device: info.device.clone(),
@@ -143,6 +188,10 @@ pub fn start(
         full: false,
         max_samples: options.max_samples(),
         stall: options.stall,
+        first_audio: options.first_audio,
+        max_ahead: options.max_ahead,
+        opened_at,
+        sample_rate: info.sample_rate,
         input_seen: 0,
         #[cfg(test)]
         fail_after: options.fail_after,
@@ -179,9 +228,10 @@ impl Capture {
     /// Stops recording, releases the device and returns everything captured.
     pub fn finish(mut self) -> Result<Recording, AudioError> {
         let device = self.info.device.clone();
-        let w = self
-            .stop_worker()
-            .map_err(|message| AudioError::Open { device, message })?;
+        let w = self.stop_worker().map_err(|failure| AudioError::Open {
+            device,
+            message: failure.to_string(),
+        })?;
         let overrun_samples = w.shared.overruns.load(Ordering::Relaxed);
         let glitches = w.shared.glitches.load(Ordering::Relaxed);
         if overrun_samples > 0 || glitches > 0 {
@@ -200,13 +250,13 @@ impl Capture {
         })
     }
 
-    fn stop_worker(&mut self) -> Result<Worker, String> {
+    fn stop_worker(&mut self) -> Result<Worker, Failure> {
         self.stop.store(true, Ordering::Release);
         match self.worker.take() {
             Some(h) => h
                 .join()
-                .unwrap_or_else(|_| Err("the capture worker panicked".into())),
-            None => Err("capture already stopped".into()),
+                .unwrap_or_else(|_| Err(Failure::Internal("the capture worker panicked".into()))),
+            None => Err(Failure::Internal("capture already stopped".into())),
         }
     }
 }
@@ -236,6 +286,13 @@ struct Worker {
     full: bool,
     max_samples: usize,
     stall: Duration,
+    first_audio: Duration,
+    max_ahead: Duration,
+    /// When the device opened: the clock for the first-audio time and the pace check.
+    opened_at: Instant,
+    /// The device's rate, for the pace check.
+    sample_rate: u32,
+    /// Device samples taken from the ring buffer so far.
     input_seen: usize,
     #[cfg(test)]
     fail_after: Option<usize>,
@@ -244,21 +301,21 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, stop: &AtomicBool) -> Result<Self, String> {
+    fn run(mut self, stop: &AtomicBool) -> Result<Self, Failure> {
         match self.capture(stop) {
             Ok(()) => Ok(self),
-            Err(message) => {
+            Err(failure) => {
                 // Release the microphone before anyone hears of the failure.
                 drop(self.guard.take());
-                (self.on_event)(CaptureEvent::Failed(message.clone()));
-                Err(message)
+                (self.on_event)(CaptureEvent::Failed(failure.clone()));
+                Err(failure)
             }
         }
     }
 
-    fn capture(&mut self, stop: &AtomicBool) -> Result<(), String> {
+    fn capture(&mut self, stop: &AtomicBool) -> Result<(), Failure> {
         let mut buf = vec![0.0f32; 4096];
-        let mut last_audio = Instant::now();
+        let mut last_audio: Option<Instant> = None;
         loop {
             let stopping = stop.load(Ordering::Acquire);
             if stopping {
@@ -266,22 +323,36 @@ impl Worker {
                 drop(self.guard.take());
             }
             loop {
+                // A device faster than this loop never empties the ring buffer: look for a stop between blocks.
+                if !stopping && stop.load(Ordering::Acquire) {
+                    break;
+                }
                 let n = self.consumer.pop_slice(&mut buf);
                 if n == 0 {
                     break;
                 }
-                last_audio = Instant::now();
+                last_audio = Some(Instant::now());
                 if !self.heard {
                     self.heard = true;
                     (self.on_event)(CaptureEvent::Audio);
                 }
                 self.process(&buf[..n])?;
+                if !stopping {
+                    self.check_pace()?;
+                }
             }
             if stopping {
                 break;
             }
             self.flush_level();
-            let stalled = last_audio.elapsed() >= self.stall;
+            // The stall watch starts with the first audio; until then the device has the first-audio time.
+            let stalled = match last_audio {
+                Some(at) => at.elapsed() >= self.stall,
+                None if self.opened_at.elapsed() >= self.first_audio => {
+                    return Err(Failure::NoAudio);
+                }
+                None => false,
+            };
             if !self.lost_sent && (stalled || self.shared.lost.load(Ordering::Acquire)) {
                 self.lost_sent = true;
                 (self.on_event)(CaptureEvent::Lost);
@@ -291,22 +362,33 @@ impl Worker {
         if let Some(r) = self.resampler.take() {
             let mut tail = std::mem::take(&mut self.scratch);
             tail.clear();
-            r.finish(&mut tail)?;
+            r.finish(&mut tail).map_err(Failure::Internal)?;
             self.keep(&tail);
         }
         Ok(())
     }
 
-    fn process(&mut self, input: &[f32]) -> Result<(), String> {
+    /// Fails when the audio taken so far is more than `max_ahead` ahead of the clock since the device opened. A
+    /// worker that fell behind only ever sees less audio than the clock, never more.
+    fn check_pace(&self) -> Result<(), Failure> {
+        let audio = Duration::from_secs_f64(self.input_seen as f64 / f64::from(self.sample_rate));
+        let ahead = audio.saturating_sub(self.opened_at.elapsed());
+        if ahead > self.max_ahead {
+            return Err(Failure::TooFast);
+        }
+        Ok(())
+    }
+
+    fn process(&mut self, input: &[f32]) -> Result<(), Failure> {
         self.input_seen += input.len();
         #[cfg(test)]
         if self.fail_after.is_some_and(|n| self.input_seen > n) {
-            return Err("injected resampler failure".into());
+            return Err(Failure::Internal("injected resampler failure".into()));
         }
         let mut out = std::mem::take(&mut self.scratch);
         out.clear();
         if let Some(r) = &mut self.resampler {
-            r.push(input, &mut out)?;
+            r.push(input, &mut out).map_err(Failure::Internal)?;
         }
         let pending = &mut self.pending_level;
         self.meter.push(&out, |levels| *pending = Some(levels));
@@ -586,14 +668,11 @@ mod tests {
             .at_end(AtEnd::Silence)
             .pace(Pace::Fast);
         let (tx, rx) = mpsc::channel();
-        let capture = start(
-            &source,
-            &DeviceChoice::System,
-            &CaptureOptions::new(Duration::ZERO),
-            move |e| {
-                let _ = tx.send(e);
-            },
-        )
+        let mut o = CaptureOptions::new(Duration::ZERO);
+        o.max_ahead = Duration::MAX;
+        let capture = start(&source, &DeviceChoice::System, &o, move |e| {
+            let _ = tx.send(e);
+        })
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !rx.try_iter().any(|e| e == CaptureEvent::Full) {
@@ -723,6 +802,111 @@ mod tests {
         );
         let rec = capture.finish().unwrap();
         assert!(rec.duration_ms() >= later);
+    }
+
+    /// Finishes on another thread; `None` when it takes longer than `limit` (it hangs).
+    fn finish_within(capture: Capture, limit: Duration) -> Option<Result<Recording, AudioError>> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(capture.finish());
+        });
+        rx.recv_timeout(limit).ok()
+    }
+
+    #[test]
+    fn a_late_first_audio_is_not_a_stall() {
+        // A Bluetooth headset switching profile, or a source waking from suspend: the stall watch starts with
+        // the first audio.
+        let source =
+            FileSource::new("test", vec![], 16_000).first_audio_after(Duration::from_millis(300));
+        let mut o = options();
+        o.stall = Duration::from_millis(100);
+        let (rec, events) = record_with(&source, &o, Duration::from_millis(600));
+        assert!(!rec.mic_lost);
+        assert!(!events.contains(&CaptureEvent::Lost), "{events:?}");
+        assert!(events.contains(&CaptureEvent::Audio));
+        assert!(rec.samples.len() > 1600, "{}", rec.samples.len());
+    }
+
+    #[test]
+    fn a_stall_after_the_first_audio_still_counts() {
+        let source = FileSource::new("test", vec![0.1; 1600], 16_000)
+            .at_end(AtEnd::Stop)
+            .first_audio_after(Duration::from_millis(300));
+        let mut o = options();
+        o.stall = Duration::from_millis(100);
+        let (rec, events) = record_with(&source, &o, Duration::from_millis(800));
+        assert!(rec.mic_lost);
+        assert_eq!(
+            events.iter().filter(|e| **e == CaptureEvent::Lost).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn no_first_audio_fails_and_releases_the_device() {
+        let source =
+            FileSource::new("test", vec![], 16_000).first_audio_after(Duration::from_secs(30));
+        let mut o = options();
+        o.first_audio = Duration::from_millis(200);
+        let (tx, rx) = mpsc::channel();
+        let capture = start(&source, &DeviceChoice::System, &o, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let failed = rx.recv_timeout(Duration::from_secs(5)).expect("an event");
+        assert_eq!(failed, CaptureEvent::Failed(Failure::NoAudio));
+        assert!(Failure::NoAudio.detail("USB mic").contains("sent no audio"));
+        let finished = finish_within(capture, Duration::from_secs(2)).expect("finish returns");
+        assert!(matches!(finished, Err(AudioError::Open { .. })));
+    }
+
+    #[test]
+    fn audio_much_faster_than_real_time_fails() {
+        // ALSA's null device: zeros as fast as they are taken.
+        let source = FileSource::new("null", vec![], 48_000).pace(Pace::Flood);
+        let (tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        let capture = start(&source, &DeviceChoice::System, &options(), move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let failed = rx
+            .iter()
+            .find(|e| matches!(e, CaptureEvent::Failed(_) | CaptureEvent::Full));
+        assert_eq!(failed, Some(CaptureEvent::Failed(Failure::TooFast)));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(Failure::TooFast.detail("null").starts_with("null"));
+        let finished = finish_within(capture, Duration::from_secs(2)).expect("finish returns");
+        assert!(matches!(finished, Err(AudioError::Open { .. })));
+    }
+
+    #[test]
+    fn finish_returns_while_audio_arrives_faster_than_it_drains() {
+        let source = FileSource::new("null", vec![], 48_000).pace(Pace::Flood);
+        let mut o = options();
+        o.max_ahead = Duration::MAX;
+        let capture = start(&source, &DeviceChoice::System, &o, |_| {}).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let rec = finish_within(capture, Duration::from_secs(2))
+            .expect("finish returns")
+            .unwrap();
+        assert!(!rec.samples.is_empty());
+        let capture = start(&source, &DeviceChoice::System, &o, |_| {}).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(capture);
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "cancel returns"
+        );
     }
 
     #[test]

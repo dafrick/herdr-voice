@@ -1260,6 +1260,29 @@ fn a_slow_microphone_keeps_the_dictation_starting() {
     });
 }
 
+/// A microphone that opens at once but sends its first audio late (a Bluetooth headset switching profile, a source
+/// waking from suspend) is not a lost one: `earful start` waits, then the dictation records and delivers as usual.
+#[test]
+fn a_late_first_audio_is_not_a_lost_microphone() {
+    let script = json!({"version": 1, "first_audio_delay_ms": 1500,
+        "transcripts": [{"result": "text", "text": "late mic", "delay_ms": 0}]});
+    let (env, _info) = serve_script("latemic", script, None);
+    let begun = Instant::now();
+    let (code, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 0, "{started}");
+    assert_eq!(started["state"], "recording", "{started}");
+    assert!(begun.elapsed() >= Duration::from_millis(1500));
+    let (code, finished) = env.run_json(&["finish", "--json"]);
+    assert_eq!(code, 0, "{finished}");
+    let last = wait_for(Duration::from_secs(2), || {
+        let (_, last) = env.run_json(&["last", "--json"]);
+        (!last.is_null()).then_some(last)
+    })
+    .expect("a last result");
+    assert_eq!(last["text"], "late mic");
+    assert!(!last.to_string().contains("mic_lost"), "{last}");
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The reported version (journeys must not change on a version bump)
 

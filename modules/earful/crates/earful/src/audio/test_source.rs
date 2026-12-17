@@ -16,6 +16,8 @@ pub enum Pace {
     RealTime,
     /// As fast as the capture worker takes it (unit tests).
     Fast,
+    /// As fast as the capture worker takes it, silence included and forever, as ALSA's `null` device does.
+    Flood,
 }
 
 /// What a file source does after the last sample.
@@ -40,6 +42,7 @@ pub struct FileSource {
     at_end: AtEnd,
     pace: Pace,
     repeat: bool,
+    first_audio_after: Duration,
 }
 
 impl FileSource {
@@ -52,6 +55,7 @@ impl FileSource {
             at_end: AtEnd::Silence,
             pace: Pace::RealTime,
             repeat: false,
+            first_audio_after: Duration::ZERO,
         }
     }
 
@@ -82,6 +86,13 @@ impl FileSource {
     /// Sets the pace (default: real time).
     pub fn pace(mut self, pace: Pace) -> Self {
         self.pace = pace;
+        self
+    }
+
+    /// Opens at once but sends its first audio only after `delay`, as a Bluetooth headset switching profile or a
+    /// sound server waking from suspend does (default: at once).
+    pub fn first_audio_after(mut self, delay: Duration) -> Self {
+        self.first_audio_after = delay;
         self
     }
 }
@@ -145,6 +156,11 @@ impl SilenceSource {
     /// Silence at 16 kHz.
     pub fn new() -> Self {
         Self(FileSource::new("silence", Vec::new(), super::SAMPLE_RATE))
+    }
+
+    /// Sends its first audio only after `delay` ([`FileSource::first_audio_after`]).
+    pub fn first_audio_after(self, delay: Duration) -> Self {
+        Self(self.0.first_audio_after(delay))
     }
 }
 
@@ -280,12 +296,22 @@ impl ScriptedDevice {
 #[derive(Debug, Clone)]
 pub struct ScriptedDevices {
     devices: Vec<ScriptedDevice>,
+    first_audio_after: Duration,
 }
 
 impl ScriptedDevices {
     /// The devices; the first marked `default` is the default, else the first.
     pub fn new(devices: Vec<ScriptedDevice>) -> Self {
-        Self { devices }
+        Self {
+            devices,
+            first_audio_after: Duration::ZERO,
+        }
+    }
+
+    /// Each device sends its first audio only after `delay` ([`FileSource::first_audio_after`]).
+    pub fn first_audio_after(mut self, delay: Duration) -> Self {
+        self.first_audio_after = delay;
+        self
     }
 
     fn default_index(&self) -> Option<usize> {
@@ -319,6 +345,7 @@ impl AudioSource for ScriptedDevices {
         // The file source marks a fallback when the name asked for is not its own.
         FileSource::new(device.name.clone(), device.tone(), super::SAMPLE_RATE)
             .repeating()
+            .first_audio_after(self.first_audio_after)
             .open(choice, sink)
     }
 }
@@ -375,9 +402,18 @@ impl AudioSource for FileSource {
 impl FileSource {
     fn feed(&self, sink: &mut FrameSink, stop: &AtomicBool) {
         let block = (self.sample_rate as usize / 100).max(1); // 10 ms
-        let started = Instant::now();
         let mut sent = 0usize;
         let silence = vec![0.0f32; block];
+        let first = Instant::now() + self.first_audio_after;
+        while Instant::now() < first {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            std::thread::sleep(
+                Duration::from_millis(5).min(first.saturating_duration_since(Instant::now())),
+            );
+        }
+        let started = Instant::now();
         while !stop.load(Ordering::Acquire) {
             let chunk: &[f32] = if self.repeat && !self.samples.is_empty() {
                 let at = sent % self.samples.len();
@@ -402,7 +438,7 @@ impl FileSource {
                         + Duration::from_secs_f64(sent as f64 / f64::from(self.sample_rate));
                     std::thread::sleep(due.saturating_duration_since(Instant::now()));
                 }
-                Pace::Fast => {
+                Pace::Fast | Pace::Flood => {
                     // Push all of it, waiting while the ring buffer is full rather than dropping samples.
                     let mut rest = chunk;
                     while !rest.is_empty() && !stop.load(Ordering::Acquire) {
@@ -413,7 +449,10 @@ impl FileSource {
                         }
                     }
                     sent += chunk.len();
-                    if self.at_end == AtEnd::Silence && sent > self.samples.len() {
+                    if self.pace == Pace::Fast
+                        && self.at_end == AtEnd::Silence
+                        && sent > self.samples.len()
+                    {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 }
