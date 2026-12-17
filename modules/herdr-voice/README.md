@@ -1,11 +1,11 @@
 # herdr-voice
 
 herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voice dictation. Click the mic or
-press a key, speak, and the text lands in the agent's input box in the pane you started in. It is only submitted
-if you ask. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
+press a key, speak, and the text lands in the agent's input box in the pane you started in. It is not sent; you
+press Enter yourself. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
-Status: not released yet. Everything works except that setup can't install Earful for you until the mod is
-released; install Earful's pre-release, 0.1.0-rc.1, yourself (see Install).
+Status: the first pre-release, 0.1.0-rc.1, is prepared but not published yet. Setup installs the Earful it pins,
+0.1.0-rc.1; that install is not yet tested on a clean account.
 
 ## Install
 
@@ -14,9 +14,11 @@ After the first release, ask the agent in Herdr: "add the mod at herdr.dev/mods/
 Until then, do the same by hand with `modules/herdr-voice/mod/` from this repo. The folder must be called
 `herdr-voice`, as the mod loads its icons from that path.
 
-The mod needs Earful (protocol 1). Setup installs a pinned release of it, or uses an `earful` on PATH when its
-protocol fits. Until the mod is released, install Earful yourself first (the pre-release tarball works; see
-[Earful's README](../earful/README.md#install)).
+The mod needs Earful (protocol 1). Setup installs the release the mod pins, or uses an `earful` on PATH when its
+version fits, so you need not install it yourself ([Earful's README](../earful/README.md#install) says how).
+
+On NixOS the downloaded Earful cannot find `libasound.so.2`. Install the repo's Nix package instead
+(`nix profile install github:dafrick/herdr-voice#earful`) and keep it on PATH.
 
 ## First run
 
@@ -25,6 +27,8 @@ active step's main button, and you can run setup again any time.
 
 1. **Dictation service.** Uses the `earful` on your PATH when it fits. Otherwise it offers to install the release
    the mod pins, checked against its SHA-256, into `~/.local/share/earful/`, without root and without touching PATH.
+   If the download cannot start (for example `libasound.so.2` is missing), it names the library and what to
+   install.
 2. **Speech model.** Suggests `base` (about 150 MB) and downloads it. Other sizes are in the popup's settings.
 3. **Toggle key.** Binds Ctrl+Space in your `keys.json`, or offers another key if that one is taken. It never
    replaces a key you use.

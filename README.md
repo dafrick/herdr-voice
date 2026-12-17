@@ -18,18 +18,18 @@ audio is never stored or sent. The only network use is downloading Earful and a 
 
 ## Install and try
 
-The mod is not released yet, so you install it from a clone of this repo:
+The mod's first pre-release, 0.1.0-rc.1, is not published yet, so install it from a clone of this repo:
 `git clone https://github.com/dafrick/herdr-voice`.
 
-1. Install Earful, the dictation service: the release tarball of its pre-release, 0.1.0-rc.1, from the
-   [release page](https://github.com/dafrick/herdr-voice/releases), or `nix profile install
-   github:dafrick/herdr-voice#earful`, which builds `main`. Details: [Earful's README](modules/earful/README.md#install).
-   Until the mod is released, setup can't install Earful for you, so put `earful` on your PATH first.
-2. Copy `modules/herdr-voice/mod/` to `mods/herdr-voice/` in your Herdr App home (`~/.config/herdr-app` by
+1. Copy `modules/herdr-voice/mod/` to `mods/herdr-voice/` in your Herdr App home (`~/.config/herdr-app` by
    default). The folder must be called `herdr-voice`.
-3. In Herdr App, open the palette and run "Dictation: set up, last result and settings". Setup finds Earful,
-   downloads a speech model, binds the key, adds the mic and lets you try it. More in
-   [the mod's README](modules/herdr-voice/README.md).
+2. In Herdr App, open the palette and run "Dictation: set up, last result and settings". Setup installs Earful,
+   the dictation service (the pre-release 0.1.0-rc.1 the mod pins), or uses an `earful` on your PATH. Then it
+   downloads a speech model, binds the key, adds the mic and lets you try it.
+
+On NixOS the downloaded Earful cannot find `libasound.so.2`: install it with
+`nix profile install github:dafrick/herdr-voice#earful` first. More in [the mod's README](modules/herdr-voice/README.md)
+and [Earful's README](modules/earful/README.md#install).
 
 ## Modules
 
