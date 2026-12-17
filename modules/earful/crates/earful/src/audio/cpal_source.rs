@@ -20,8 +20,40 @@ impl CpalSource {
     }
 }
 
+/// ALSA pseudo-devices that open for capture but record nothing, by their ALSA name. `null` sends zeros as fast
+/// as they are taken, so it would fill the recording limit in under a second.
+const PSEUDO_DEVICES: &[&str] = &["null"];
+
 fn device_name(d: &cpal::Device) -> Option<String> {
     d.description().ok().map(|desc| desc.name().to_owned())
+}
+
+/// Whether a device with this ALSA name (cpal's `driver`) can record anything.
+fn records(driver: Option<&str>) -> bool {
+    !driver.is_some_and(|d| PSEUDO_DEVICES.contains(&d))
+}
+
+/// The name of a device that can record, or `None` for a pseudo-device or one without a description.
+fn usable_name(d: &cpal::Device) -> Option<String> {
+    let desc = d.description().ok()?;
+    records(desc.driver()).then(|| desc.name().to_owned())
+}
+
+/// The device list from `(name, driver)` pairs: each name once, without pseudo-devices, the default marked.
+fn device_list(
+    default: Option<&str>,
+    devices: impl IntoIterator<Item = (String, Option<String>)>,
+) -> Vec<Device> {
+    let mut seen: Vec<Device> = Vec::new();
+    for (name, driver) in devices {
+        if records(driver.as_deref()) && !seen.iter().any(|s| s.name == name) {
+            seen.push(Device {
+                default: default == Some(name.as_str()),
+                name,
+            });
+        }
+    }
+    seen
 }
 
 impl AudioSource for CpalSource {
@@ -32,19 +64,11 @@ impl AudioSource for CpalSource {
             device: "system".into(),
             message: e.to_string(),
         })?;
-        let mut seen = Vec::new();
-        for d in devices {
-            if let Some(name) = device_name(&d)
-                && !seen.iter().any(|s: &Device| s.name == name)
-            {
-                let is_default = default.as_deref() == Some(name.as_str());
-                seen.push(Device {
-                    name,
-                    default: is_default,
-                });
-            }
-        }
-        Ok(seen)
+        let described = devices.filter_map(|d| {
+            let desc = d.description().ok()?;
+            Some((desc.name().to_owned(), desc.driver().map(str::to_owned)))
+        });
+        Ok(device_list(default.as_deref(), described))
     }
 
     fn open(&self, choice: &DeviceChoice, sink: FrameSink) -> Result<OpenInput, AudioError> {
@@ -53,7 +77,7 @@ impl AudioSource for CpalSource {
             DeviceChoice::System => (host.default_input_device(), false),
             DeviceChoice::Named(name) => {
                 let named = host.input_devices().ok().and_then(|mut it| {
-                    it.find(|d| device_name(d).as_deref() == Some(name.as_str()))
+                    it.find(|d| usable_name(d).as_deref() == Some(name.as_str()))
                 });
                 match named {
                     Some(d) => (Some(d), false),
@@ -120,4 +144,46 @@ where
         },
         Some(OPEN_TIMEOUT),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair(name: &str, driver: &str) -> (String, Option<String>) {
+        (name.to_owned(), Some(driver.to_owned()))
+    }
+
+    #[test]
+    fn the_device_list_leaves_out_null() {
+        // What cpal's ALSA host lists on a PipeWire desktop, abridged.
+        let default = "Default ALSA Output (currently PipeWire Media Server)";
+        let list = device_list(
+            Some(default),
+            [
+                pair(default, "default"),
+                pair(
+                    "Discard all samples (playback) or generate zero samples (capture)",
+                    "null",
+                ),
+                pair("PipeWire Sound Server", "pipewire"),
+                pair("HD-Audio Generic, ALC257 Analog", "hw:CARD=Generic,DEV=0"),
+                pair("PipeWire Sound Server", "pipewire"),
+                ("No driver".to_owned(), None),
+            ],
+        );
+        let names: Vec<&str> = list.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                default,
+                "PipeWire Sound Server",
+                "HD-Audio Generic, ALC257 Analog",
+                "No driver"
+            ]
+        );
+        assert!(list[0].default && list.iter().skip(1).all(|d| !d.default));
+        assert!(!records(Some("null")));
+        assert!(records(Some("default")) && records(None));
+    }
 }

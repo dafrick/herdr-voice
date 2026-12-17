@@ -15,6 +15,14 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - `earful start --json` has a new field, `state`: `recording`, `starting` (the microphone is still opening) or
   `ended`. `earful start --help` says what each means.
 - `earful devices list` lists the input devices.
+- ALSA's `null` device ("Discard all samples…") is no longer listed or used: it filled the recording limit in under
+  a second, and the dictation then could not be cancelled. A configured `null` falls back to the default.
+- A cancel ends the dictation at once, also while recording stops. A device that sends audio much faster than real
+  time ends the dictation with `error_mic`.
+- A microphone slow to send its first audio (a Bluetooth headset switching profile, a sound server waking from
+  suspend) no longer ends the dictation at once with `no_speech` and `mic_lost`. It has 5 seconds; one that sends
+  nothing by then ends with `error_mic`, saying it sent no audio.
+- Test scripts have `first_audio_delay_ms`: the microphone opens at once and sends its first audio that late.
 
 ### Install
 

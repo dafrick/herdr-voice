@@ -82,6 +82,10 @@ pub struct Script {
     /// [`GATE_MAX`]), so a test decides when a dictation leaves `starting`.
     #[serde(default)]
     pub open_until: Option<PathBuf>,
+    /// How long after opening the microphone sends its first audio, in milliseconds (default 0), as a Bluetooth
+    /// headset switching profile does: a dictation stays `starting` that long. Past 5 s it ends with `error_mic`.
+    #[serde(default)]
+    pub first_audio_delay_ms: u64,
     /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
     /// transcription returns no speech.
     #[serde(default)]
@@ -287,18 +291,22 @@ impl Script {
 
     /// The audio source the script describes, paced in real time like a microphone.
     pub fn audio_source(&self) -> Result<Box<dyn AudioSource>, String> {
+        let late = Duration::from_millis(self.first_audio_delay_ms);
         let source: Box<dyn AudioSource> = match &self.devices {
-            Some(devices) => Box::new(ScriptedDevices::new(
-                devices
-                    .iter()
-                    .map(|d| ScriptedDevice {
-                        name: d.name.clone(),
-                        default: d.default,
-                        level: d.level,
-                    })
-                    .collect(),
-            )),
-            None => self.audio_only()?,
+            Some(devices) => Box::new(
+                ScriptedDevices::new(
+                    devices
+                        .iter()
+                        .map(|d| ScriptedDevice {
+                            name: d.name.clone(),
+                            default: d.default,
+                            level: d.level,
+                        })
+                        .collect(),
+                )
+                .first_audio_after(late),
+            ),
+            None => self.audio_only(late)?,
         };
         Ok(match (self.open_delay_ms, &self.open_until) {
             (0, None) => source,
@@ -308,9 +316,9 @@ impl Script {
         })
     }
 
-    fn audio_only(&self) -> Result<Box<dyn AudioSource>, String> {
+    fn audio_only(&self, late: Duration) -> Result<Box<dyn AudioSource>, String> {
         Ok(match &self.audio {
-            ScriptAudio::Silence => Box::new(SilenceSource::new()),
+            ScriptAudio::Silence => Box::new(SilenceSource::new().first_audio_after(late)),
             ScriptAudio::Wav {
                 path,
                 at_end,
@@ -321,7 +329,12 @@ impl Script {
                     Some(name) => source.named(name.clone()),
                     None => source,
                 };
-                Box::new(source.at_end(*at_end).pace(Pace::RealTime))
+                Box::new(
+                    source
+                        .at_end(*at_end)
+                        .pace(Pace::RealTime)
+                        .first_audio_after(late),
+                )
             }
             ScriptAudio::None => Box::new(NoDeviceSource),
             ScriptAudio::Unavailable { device } => Box::new(UnavailableSource::new(device)),
