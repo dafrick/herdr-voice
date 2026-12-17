@@ -238,7 +238,7 @@ own code owners. A module uses another only through its published interface (ADR
 - Earful: semver tags `earful-v0.1.0`; one tarball per Linux architecture (x86_64, aarch64), each with SHA-256.
   Each holds CPU builds (the baseline and, on x86_64, x86-64-v3) and a Vulkan build; `earful` uses the Vulkan one
   when the Vulkan loader and a device start, else the best CPU one (ADR 0017; `add-repo-foundation` design 5). Also a Nix package, and `cargo binstall` metadata.
-- herdr-voice mod: tags `herdr-voice-v0.1.0`; the mod folder plus `RECIPE.md` and `preview.png` for herdr.dev/mods.
+- herdr-voice mod: tags `herdr-voice-v0.1.0`; the mod folder plus `RECIPE.md`, `preview.png` and `LICENSE` for herdr.dev/mods.
   Its `earful.lock.json` names the Earful release it was tested with.
 - **Updates.** A PATH-installed Earful is updated by its package manager. The mod-installed copy is updated when the
   mod is: a new `earful.lock.json` makes the mod fetch and verify the new release into a versioned folder, switch a

@@ -1,8 +1,7 @@
 # herdr-voice
 
 herdr-voice is a [Herdr App](https://github.com/herdrdev/herdr-app) mod for voice dictation. Click the mic or
-press a key, speak, and the text lands in the agent's input box in the pane you started in. It is only submitted
-if you ask. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
+press a key, speak, and the text lands in the agent's input box in the pane you started in. It is not sent; you press Enter yourself. The mod uses [Earful](../earful/README.md) to record and transcribe, on your machine.
 
 Status: in development. The first pre-release, 0.1.0-rc.1, is prepared but not published yet, so there is no zip or
 herdr.dev/mods page to point at. Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
@@ -17,7 +16,7 @@ After the first release, the mod will be listed at herdr.dev/mods. To add it, as
 herdr.dev/mods/dafrick/herdr-voice". It reads `RECIPE.md`, copies the mod's files into `mods/herdr-voice/` in your
 Herdr home (the name matters: the mod loads its icons from that path) and runs `herdr-app check` on it. Setup then
 binds the key for you; the `keys.json` in the folder is only a suggestion and is not copied. The release zip holds
-the mod's files at its top, next to `RECIPE.md` and `preview.png`. Whether herdr.dev/mods lists a mod that sits in
+the mod's files at its top, next to `RECIPE.md`, `preview.png` and `LICENSE`. Whether herdr.dev/mods lists a mod that sits in
 `modules/herdr-voice/` of a larger repo is not confirmed yet; that is checked at the first release.
 
 Without a release, copy `modules/herdr-voice/mod/` from this repo to `mods/herdr-voice/` in your Herdr home and run
@@ -27,6 +26,10 @@ The mod needs Earful (protocol 1). Setup installs a pinned release of it, or use
 protocol fits. Until the mod is released, copying it by hand still installs the pinned Earful in setup; or install Earful
 yourself first (see [Earful's README](../earful/README.md#install)).
 
+On NixOS the downloaded Earful cannot find `libasound.so.2`. Use the repo's Nix package instead
+(`nix profile install github:dafrick/herdr-voice#earful`) and keep it on PATH; setup accepts an `earful` on PATH
+when its version matches.
+
 ## First run
 
 Open the palette and run "Dictation: set up, last result and settings". Setup is five steps in order; Enter runs
@@ -35,8 +38,9 @@ the active step's main button.
 1. **Dictation service.** Uses the `earful` on your PATH when it fits ("Earful ... is ready"). Otherwise it offers
    Install: it downloads the release the mod pins, checks its SHA-256, and puts it in
    `~/.local/share/earful/` without root and without touching PATH. A failed download or checksum installs nothing
-   and offers Install again. Without a pinned release (a broken or missing lock file) it says "no Earful release is
-   pinned yet; put `earful` on your PATH".
+   and offers Install again. With no lock file it says "no Earful release is pinned yet; put `earful` on your
+   PATH"; with a broken one it says the lock file is broken. If the download cannot start (for example
+   `libasound.so.2` is missing), setup names the library and says what to install.
 2. **Speech model.** Suggests `base` (about 150 MB), downloads it with a progress bar and selects it. Other
    sizes are in the popup's settings later.
 3. **Toggle key.** Binds Ctrl+Space in your `keys.json`, adding one line and never replacing a key you use. If

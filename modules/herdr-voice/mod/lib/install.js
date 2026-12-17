@@ -124,6 +124,15 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
     step("check");
     const fits = async (dir) => {
       const r = await exec(`${dir}/earful`, ["version", "--json"], { timeout: 30_000 }).catch(() => null);
+      // The dynamic loader's own words when a library is missing (on NixOS, `libasound.so.2`).
+      const missing = /error while loading shared libraries: ([^:\s]+)/.exec(`${r?.stderr ?? ""}`)?.[1];
+      if (missing) {
+        const alsa = missing.startsWith("libasound");
+        throw new InstallError(
+          "check",
+          `Earful needs ${missing}. ${alsa ? "Install your distribution's ALSA library (alsa-lib, libasound2)." : "Install the package that provides it."}`,
+        );
+      }
       let v = {};
       try {
         v = JSON.parse(r?.stdout ?? "");

@@ -78,5 +78,5 @@ root.
 
 The mod is released on its own with tags `herdr-voice-vX.Y.Z`, after the Earful release it pins (ADR 0003,
 ADR 0016); the version is `version` in `mod/mod.json`. The release zip holds `mod/` (without the files `herdr-app
-check` writes) and `RECIPE.md` and `preview.png` from this folder. How: [Releases](../../CONTRIBUTING.md#releases)
+check` writes) and `RECIPE.md` and `preview.png` from this folder and the root `LICENSE`. How: [Releases](../../CONTRIBUTING.md#releases)
 in the root CONTRIBUTING.

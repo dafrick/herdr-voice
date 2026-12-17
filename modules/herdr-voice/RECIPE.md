@@ -98,7 +98,8 @@ and dark.
 ## Watch out
 
 - The mod needs Earful and a Whisper model, or pressing the key opens setup. The Earful install needs a release
-  pinned in `earful.lock.json` (Earful 0.1.0-rc.1). Without one the install step says to put `earful` on PATH. A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA.
+  pinned in `earful.lock.json` (Earful 0.1.0-rc.1). Without one the install step says to put `earful` on PATH.
+  A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA.
 - `mod.json` has `"place": "none"`: the mic is in no layout until setup places it with `layout.set`. Never edit a
   built-in layout in place; make a copy first.
 - Mods have no `setTimeout`; use `cx.sleep` for timers. Herdr's `WebSocket` has `read()`, not events, so the mod

@@ -393,13 +393,13 @@ are in `openspec/changes/add-repo-foundation/design.md` (decision 5) and in
 1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for
    `linux-x86_64` and `linux-aarch64`, the tarball's release URL and its SHA-256 from `SHA256SUMS`. `lock-check`
    fails until all of it matches the published release. Set `version` in `mod/mod.json`; `RECIPE.md` and
-   `preview.png` sit in `modules/herdr-voice/`. Write the release's `## <version>` section in
+   `preview.png` sit in `modules/herdr-voice/` (the zip also gets the root `LICENSE`). Write the release's `## <version>` section in
    [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful: the same rule applies, and the
    file starts with no section, so a mod release is refused until it has one.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`.
 3. `herdr-voice-release.yml` runs `just earful-lock-verify` and `just herdr-voice-release-pack` (`mod-check`, then the
    zip), and `just release-publish herdr-voice --publish`, which refuses a mod without `earful.lock.json`,
-   `RECIPE.md` or `preview.png`.
+   `RECIPE.md`, `preview.png` or `LICENSE`.
 
 **Repository settings for releases** (the owner applies them; the agents' tokens cannot): an environment
 `release` with no required reviewers and deployment tags limited to `earful-v*` and `herdr-voice-v*`, and a tag

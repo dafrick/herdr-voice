@@ -33,12 +33,12 @@ test("the lock file must name Earful's releases (loopback only when allowed)", (
 });
 
 /** A fake `exec` that records commands; `answers(cmd, args)` gives the result. */
-function fakeExec(answers: (cmd: string, args: string[]) => { code?: number; stdout?: string } | undefined) {
+function fakeExec(answers: (cmd: string, args: string[]) => { code?: number; stdout?: string; stderr?: string } | undefined) {
   const calls: string[][] = [];
   const exec = async (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);
     const a = answers(cmd, args) ?? {};
-    return { code: a.code ?? 0, stdout: a.stdout ?? "", stderr: "" };
+    return { code: a.code ?? 0, stdout: a.stdout ?? "", stderr: a.stderr ?? "" };
   };
   return { exec, calls };
 }
@@ -51,7 +51,7 @@ const listing = [
 ].join("\n");
 
 /** The answers of a good install; `over` changes some. */
-function machine(over: (cmd: string, args: string[]) => { code?: number; stdout?: string } | undefined = () => undefined) {
+function machine(over: (cmd: string, args: string[]) => { code?: number; stdout?: string; stderr?: string } | undefined = () => undefined) {
   return fakeExec((cmd, args) => {
     const o = over(cmd, args);
     if (o) return o;
@@ -98,6 +98,20 @@ test("install: links, absolute paths and .. in the archive are refused before un
     assert.ok(!calls.some((c) => c[0] === "tar" && c[1] === "-xzf"), bad);
   }
   assert.equal(archiveProblem(listing), null);
+});
+
+test("install: a missing shared library is named, with what to install", async () => {
+  const { exec, calls } = machine((cmd) =>
+    cmd.endsWith("/earful")
+      ? { code: 127, stderr: "/d/earful/bin/.install-abc123/earful: error while loading shared libraries: libasound.so.2: cannot open shared object file: No such file or directory\n" }
+      : undefined,
+  );
+  await assert.rejects(
+    installEarful({ exec, lock, dataHome: "/d" }),
+    (e: InstanceType<typeof InstallError>) =>
+      e.kind === "check" && /Earful needs libasound\.so\.2\. Install your distribution's ALSA library \(alsa-lib, libasound2\)\./.test(e.message),
+  );
+  assert.ok(!calls.some((c) => c[0] === "ln"));
 });
 
 test("install: a binary that reports another version is not made current", async () => {

@@ -3,7 +3,7 @@
 //
 //   node scripts/release.ts earful-build <baseline|v3|vulkan>   build one Earful variant for this machine's arch
 //   node scripts/release.ts earful-pack                         pack this arch's variants into one tarball, test it
-//   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md and preview.png
+//   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md, preview.png and LICENSE
 //   node scripts/release.ts publish <earful|herdr-voice> [--publish] [--host-only]
 //   node scripts/release.ts dry-run                             all of the above for this arch, without publishing
 //
@@ -357,7 +357,15 @@ const generated = new Set(["gpui-kit.d.ts", "jsconfig.json"]);
 /** herdr.dev/mods wants these next to the mod (design 5, add-voice-dictation task 8.2). */
 export const modExtras = ["RECIPE.md", "preview.png"];
 
-/** Zips the mod folder, RECIPE.md and preview.png into dist/herdr-voice/herdr-voice-<version>.zip. */
+/** The licence goes in too, from the repository root, so whoever passes the zip on has it. */
+export const modLicense = "LICENSE";
+
+/** What a mod zip lacks (by its `unzip -Z1` listing). */
+export function modZipMissing(listing: string[]): string[] {
+  return [...modExtras, modLicense, "earful.lock.json"].filter((f) => !listing.includes(f));
+}
+
+/** Zips the mod folder, RECIPE.md, preview.png and LICENSE into dist/herdr-voice/herdr-voice-<version>.zip. */
 export function modPack(root: string): void {
   const version = modVersion(root);
   const out = dist(root, "herdr-voice");
@@ -380,6 +388,8 @@ export function modPack(root: string): void {
       console.log(`release: note: modules/herdr-voice/${f} is missing; \`release-publish herdr-voice --publish\` refuses a zip without it`);
     }
   }
+  copyFileSync(join(root, modLicense), join(stage, modLicense));
+  files.push(modLicense);
   const date = new Date(sourceDate(root) * 1000);
   for (const f of files) utimesSync(join(stage, f), date, date);
   const zip = join(out, `herdr-voice-${version}.zip`);
@@ -462,7 +472,7 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
     const zip = join(dir, `herdr-voice-${version}.zip`);
     if (existsSync(zip)) {
       const listing = must(run("unzip", ["-Z1", zip], { cwd: dir }), "unzip -Z1").stdout.split("\n");
-      for (const f of [...modExtras, "earful.lock.json"]) if (!listing.includes(f)) soft(`the zip has no ${f}`);
+      for (const f of modZipMissing(listing)) soft(`the zip has no ${f}`);
     }
   }
   if (problems.length) fail(`cannot release ${tag}:\n  ${problems.join("\n  ")}`);
