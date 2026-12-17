@@ -75,8 +75,7 @@ until the next attempt.
 
 ### Requirement: Notifications in the control
 The system SHALL show outcome messages as a notification form of the control itself: it widens to one line of
-text and at most one action, stays about 6 seconds (longer while hovered), and then returns to minimal. It SHALL
-fall back to a herdr-app notification only when the control is not on screen. A cancel SHALL NOT notify, nor
+text and at most one action, stays about 6 seconds (longer while hovered), and then returns to minimal. A cancel SHALL NOT notify, nor
 SHALL a successful insert, unless its line breaks were joined into one line.
 
 #### Scenario: Target gone
@@ -102,10 +101,26 @@ SHALL a successful insert, unless its line breaks were joined into one line.
 - **WHEN** a dictation ends with outcome `no_speech`
 - **THEN** the control shows "Didn't hear anything" and then returns to the mic
 
-#### Scenario: Control not shown
-- **GIVEN** the person skipped adding the mic to the layout
-- **WHEN** a dictation ends without inserting
-- **THEN** the message appears as a herdr-app notification instead
+
+### Requirement: Readable words on the control
+The system SHALL draw the control's words (Starting, Transcribing, Discarded, Busy, notes, their actions and the
+countdown) at 14 px, so they read at a glance on the 32 px control in light and dark themes.
+
+#### Scenario: Transcribing
+- **WHEN** the control shows "Transcribing"
+- **THEN** the word is 14 px beside an 18 px spinner, on the 32 px control
+
+### Requirement: Control without the mic
+When the mic is not in the layout (removed, or skipped in setup), the system SHALL still show the control at the
+mic's usual spot while it has something to say (a dictation starting, recording, transcribing, its check mark,
+"Discarded", and notes) and hide it again after, so its messages never need a herdr-app notification.
+
+#### Scenario: Mic not in the layout
+- **GIVEN** the person removed the mic, or skipped adding it in setup
+- **WHEN** they dictate with the key
+- **THEN** the control appears at the bottom right of the terminal area while the dictation starts, records and
+  transcribes, and shows the check mark or the message that ends it
+- **AND** then it disappears again; no herdr-app notification is posted
 
 ### Requirement: Busy states
 The system SHALL show a small "Busy" state naming where the active dictation is, with × to cancel it, when the
@@ -173,8 +188,8 @@ each, and right-clicking the mic SHALL offer the same list.
 ### Requirement: Mod places the mic on request
 The system SHALL offer a one-click action that adds the mic at the bottom right of the current layout's terminal
 area: in place on a layout the person owns, or, on a built-in layout, in a copy it makes and switches to after
-saying why. It SHALL change no layout without that click, SHALL offer to remove the mic, and the key and palette
-SHALL work without it.
+saying why. It SHALL change no layout without that click. The popup SHALL offer to remove the mic while it shows,
+and to add it whenever it does not, so it can always come back. The key and palette SHALL work without it.
 
 #### Scenario: Own layout
 - **GIVEN** the current layout is one the person made
@@ -188,8 +203,18 @@ SHALL work without it.
 
 #### Scenario: Skipped
 - **WHEN** the person chooses "Skip, use the key"
-- **THEN** no mic appears (a hidden copy that draws nothing is placed, so the key has a copy to answer it) and the
-  toggle key still starts dictation
+- **THEN** no mic appears (a hidden copy that draws nothing while idle is placed, so the key has a copy to answer
+  it) and the toggle key still starts dictation
+
+#### Scenario: Remove the mic
+- **GIVEN** the mic shows, on a layout the person owns or on the copy of a built-in layout setup made
+- **WHEN** they click "Remove the mic" in the popup
+- **THEN** the mic is gone from that layout, the hidden copy takes its place, and the key still dictates
+
+#### Scenario: Add the mic again
+- **GIVEN** the mic is not in the shown layout
+- **WHEN** the person clicks "Add the mic" in the popup
+- **THEN** the mic appears at the bottom right, in place or, on a built-in layout, in our copy of it
 
 ### Requirement: Keyboard toggle
 The system SHALL provide a toggle command bound by default to Ctrl+Space, which the person can change in the popup
@@ -235,7 +260,8 @@ titled with "Voice: " first, so the person finds them all under the mod's name: 
 ### Requirement: Result and settings popup
 The system SHALL provide a popup with the last result (copy, copy without replacements, insert again, clear),
 microphone, model and language selection, the toggle key, the vocabulary list, replacement rules and the recording limit. Settings SHALL be
-saved on request and apply to the next dictation.
+saved on request and apply to the next dictation. Copy, Copy without replacements, Insert again and Save SHALL say
+on the button itself that they worked, for about 1.5 seconds. Save SHALL be disabled while nothing is unsaved.
 
 #### Scenario: Edit vocabulary
 - **WHEN** the person adds a term in the popup and saves
@@ -246,6 +272,29 @@ saved on request and apply to the next dictation.
 - **WHEN** the person clicks "Run setup again" (or presses S)
 - **THEN** setup shows again from the start, its done steps ticked, and offers the practice; until it ends again the
   palette entry opens setup
+
+#### Scenario: Button feedback
+- **WHEN** the person clicks Copy
+- **THEN** the button reads "Copied ✓" for about 1.5 seconds and then "Copy" again; Save reads "Saved ✓" the same
+  way, and Insert again "Inserted ✓"
+
+#### Scenario: Pick a language
+- **WHEN** the person opens the language list
+- **THEN** it offers "Auto-detect" and every language Whisper knows by its name ("German", not "de"), the common
+  ones first
+
+#### Scenario: Every model size
+- **WHEN** the person opens the model list
+- **THEN** it lists every model in Earful's catalogue with its download size, and which are installed
+- **AND** picking one that is not installed downloads it with its progress and a Cancel, checks it as setup does,
+  and switches to it once it is there; during a dictation it says the model can change once the dictation ends
+
+#### Scenario: Leave with unsaved changes
+- **GIVEN** the person changed a setting that waits for Save (model, language, vocabulary, rules, limit)
+- **WHEN** they close the popup with Esc, its close button, a click beside it, or "Run setup again"
+- **THEN** the popup asks "Save changes?" with "Save", "Discard" and "Keep editing", and nothing is lost unless
+  they pick "Discard"
+- **AND** a microphone or toggle key picked in the popup counts as saved, since those are saved at once
 
 #### Scenario: Settings locked while active
 - **GIVEN** a dictation is active
@@ -350,6 +399,8 @@ the text looks wrong it SHALL offer a larger model.
 - **WHEN** the person presses the toggle key
 - **THEN** nothing is typed into a terminal: the key starts or finishes the practice while the window waits for it,
   does what "Try it" does in the dialog at the practice step, and otherwise does nothing
+- **AND** a dictation already recording in a terminal when setup opens is not finished by the key while setup is
+  open; ■ on the mic finishes it
 
 #### Scenario: Esc or Skip during the practice
 - **GIVEN** the mic is recording the practice dictation

@@ -155,9 +155,10 @@ export class Earful {
   /**
    * Serves, on a local fixture server, an Earful release made from the test-mode build (a tarball laid out as
    * `just earful-pack` lays out a real one) and the model files of `release.models`. Never a real release: the
-   * lock it returns points only at this server.
+   * lock it returns points only at this server. The models named in `hold` send half their file and then nothing
+   * more, so a download stays under way until the client gives up (a cancel).
    */
-  async serveRelease({ badChecksum = false, tarball: withTarball = true }: { badChecksum?: boolean; tarball?: boolean } = {}): Promise<Release> {
+  async serveRelease({ badChecksum = false, tarball: withTarball = true, hold = [] }: { badChecksum?: boolean; tarball?: boolean; hold?: string[] } = {}): Promise<Release> {
     const bin = join(earfulBinDir(), "earful");
     const v = JSON.parse(spawnSync(bin, ["version", "--json"], { encoding: "utf8" }).stdout) as { version: string; protocol: string };
     const files = new Map<string, Buffer>();
@@ -180,7 +181,9 @@ export class Earful {
         res.writeHead(404).end();
         return;
       }
-      res.writeHead(200, { "content-length": body.length, "content-type": "application/octet-stream" }).end(body);
+      res.writeHead(200, { "content-length": body.length, "content-type": "application/octet-stream" });
+      if (hold.some((id) => req.url === `/models/${id}.bin`)) res.write(body.subarray(0, body.length >> 1));
+      else res.end(body);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     this.server = server;
@@ -268,6 +271,7 @@ export class Earful {
 
   /** Stops the service now (`earful service stop --now`), then the process if it is still there. */
   async stop(): Promise<void> {
+    this.server?.closeAllConnections();
     this.server?.close();
     this.server = null;
     // A service the mod started (not this fixture) stops too.

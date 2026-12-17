@@ -23,8 +23,11 @@ export const BARS = 8;
  */
 export const SIZE = { minimal: 40, height: 32, smallMin: 110, smallMax: 170, expanded: 200, countdown: 32 };
 
-/** A rough width of `text` at 12 px in the UI font, for animating the control's width to fit its words. */
-export function textWidth(text, px = 12) {
+/** The size of the control's words (spec "Readable words on the control"). */
+export const TEXT_PX = 14;
+
+/** A rough width of `text` in the UI font, for animating the control's width to fit its words. */
+export function textWidth(text, px = TEXT_PX) {
   return Math.ceil(String(text).length * px * 0.53);
 }
 
@@ -80,6 +83,24 @@ export function outcomeForm(outcome, device) {
     default:
       return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error" };
   }
+}
+
+/**
+ * Whether a copy without the mic (`props.hidden`: removed, or skipped in setup) draws `view`: everything but the
+ * resting mic, so the control appears at the mic's spot while it has something to say (spec "Control without the
+ * mic").
+ */
+export function drawnWhenHidden(view) {
+  return view.kind !== "mic" && view.kind !== "nomic";
+}
+
+/**
+ * The form a copy without the mic shows for `form`: the crossed-out mic is a resting form, which such a copy does
+ * not draw, so "No microphone found" becomes a note with its action.
+ */
+export function hiddenForm(form) {
+  if (form?.kind !== "nomic") return form;
+  return { kind: "note", level: form.level ?? "warning", text: form.text, action: form.action };
 }
 
 /**

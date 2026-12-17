@@ -1,0 +1,131 @@
+// The popup's settings as plain data (herdr-app-ui spec "Result and settings popup", design 22): the language and
+// model lists, what counts as unsaved, and what a button says after it worked. No herdr or gpui calls here, so its
+// tests run in Node (tests/unit/settings.test.ts).
+
+/**
+ * The languages Whisper knows that have an ISO 639-1 code, by the code Earful takes (`config.language`; whisper.cpp
+ * calls Javanese `jw`). The protocol documents only "an ISO 639-1 code", and the mod may not read Earful's source
+ * (ADR 0003), so the list is kept here; a code Earful refuses comes back as `config.set`'s error.
+ */
+export const LANGUAGES = {
+  af: "Afrikaans", am: "Amharic", ar: "Arabic", as: "Assamese", az: "Azerbaijani", ba: "Bashkir", be: "Belarusian",
+  bg: "Bulgarian", bn: "Bengali", bo: "Tibetan", br: "Breton", bs: "Bosnian", ca: "Catalan", cs: "Czech", cy: "Welsh",
+  da: "Danish", de: "German", el: "Greek", en: "English", es: "Spanish", et: "Estonian", eu: "Basque", fa: "Persian",
+  fi: "Finnish", fo: "Faroese", fr: "French", gl: "Galician", gu: "Gujarati", ha: "Hausa", he: "Hebrew", hi: "Hindi",
+  hr: "Croatian", ht: "Haitian Creole", hu: "Hungarian", hy: "Armenian", id: "Indonesian", is: "Icelandic",
+  it: "Italian", ja: "Japanese", jw: "Javanese", ka: "Georgian", kk: "Kazakh", km: "Khmer", kn: "Kannada",
+  ko: "Korean", la: "Latin", lb: "Luxembourgish", ln: "Lingala", lo: "Lao", lt: "Lithuanian", lv: "Latvian",
+  mg: "Malagasy", mi: "Maori", mk: "Macedonian", ml: "Malayalam", mn: "Mongolian", mr: "Marathi", ms: "Malay",
+  mt: "Maltese", my: "Burmese", ne: "Nepali", nl: "Dutch", nn: "Norwegian Nynorsk", no: "Norwegian", oc: "Occitan",
+  pa: "Punjabi", pl: "Polish", ps: "Pashto", pt: "Portuguese", ro: "Romanian", ru: "Russian", sa: "Sanskrit",
+  sd: "Sindhi", si: "Sinhala", sk: "Slovak", sl: "Slovenian", sn: "Shona", so: "Somali", sq: "Albanian",
+  sr: "Serbian", su: "Sundanese", sv: "Swedish", sw: "Swahili", ta: "Tamil", te: "Telugu", tg: "Tajik", th: "Thai",
+  tk: "Turkmen", tl: "Tagalog", tr: "Turkish", tt: "Tatar", uk: "Ukrainian", ur: "Urdu", uz: "Uzbek",
+  vi: "Vietnamese", yi: "Yiddish", yo: "Yoruba", zh: "Chinese",
+};
+
+/** The languages listed first, after "Auto-detect". */
+export const COMMON_LANGUAGES = ["en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "zh", "ja", "ko", "hi", "ar", "tr"];
+
+const AUTO = { value: "auto", label: "Auto-detect" };
+
+/** The language list: Auto-detect, the common languages, then the rest by name. `[{value, label}]`. */
+export function languageChoices() {
+  const rest = Object.keys(LANGUAGES)
+    .filter((code) => !COMMON_LANGUAGES.includes(code))
+    .sort((a, b) => LANGUAGES[a].localeCompare(LANGUAGES[b]));
+  return [AUTO, ...[...COMMON_LANGUAGES, ...rest].map((code) => ({ value: code, label: LANGUAGES[code] }))];
+}
+
+/** A language's name ("German" for `de`); an unknown code shows as it is. */
+export function languageName(code) {
+  if (code === "auto" || !code) return AUTO.label;
+  return LANGUAGES[code] ?? code;
+}
+
+/** A download size as people read it: "148 MB", "300 kB". */
+export function megabytes(bytes) {
+  return bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`;
+}
+
+/**
+ * The model list: every model of `models.list` but the voice activity model (a companion), with its download size
+ * and whether it is installed. `[{value, label, installed}]`.
+ */
+export function modelChoices(models) {
+  return (models ?? [])
+    .filter((m) => !m.companion)
+    .map((m) => ({
+      value: m.id,
+      label: `${m.id}${m.english_only ? " (English)" : ""} · ${megabytes(m.size_bytes)}${m.installed ? " · installed" : ""}`,
+      installed: Boolean(m.installed),
+    }));
+}
+
+/** Rules as the person edits them: one `from = to` per line. */
+export function rulesToText(rules) {
+  return (rules ?? []).map((r) => `${r.from} = ${r.to}`).join("\n");
+}
+
+/** Parses `from = to` lines; returns `{rules}` or `{error}` naming the first bad line. */
+export function textToRules(text) {
+  const rules = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const at = line.indexOf("=");
+    if (at <= 0) return { error: `Rule on line ${i + 1} needs "from = to"` };
+    rules.push({ from: line.slice(0, at).trim(), to: line.slice(at + 1).trim() });
+  }
+  return { rules };
+}
+
+/** Vocabulary as the person edits it: one term per line, blank lines and spaces dropped. */
+export function textToVocabulary(text) {
+  return text.split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Whether the popup holds settings that wait for Save: the model, language, vocabulary, rules or limit differ from
+ * `config`, the settings Earful last returned. The microphone and the toggle key never count, since they are saved
+ * at once. `fields`: `{model, language, vocabulary, rules, limit}` as the popup holds them (text for the last three).
+ */
+export function unsavedChanges(config, fields) {
+  if (!config) return false;
+  if (fields.model !== config.model) return true;
+  if ((fields.language || "auto") !== (config.language || "auto")) return true;
+  if (JSON.stringify(textToVocabulary(fields.vocabulary)) !== JSON.stringify(config.vocabulary ?? [])) return true;
+  const rules = textToRules(fields.rules);
+  if (rules.error || JSON.stringify(rules.rules) !== JSON.stringify((config.rules ?? []).map((r) => ({ from: r.from, to: r.to })))) return true;
+  const limit = fields.limit.trim();
+  if (limit === "") return false;
+  const n = Number(limit);
+  return !(Number.isFinite(n) && n > 0 && Math.round(n) === config.limit_s);
+}
+
+/** Why the recording limit as typed can't be saved, or null (blank keeps the current limit). */
+export function limitError(text) {
+  const t = text.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? null : "The recording limit needs a number of seconds above 0";
+}
+
+/**
+ * What closing the popup asks first (design 22): `save` while settings are unsaved, `download` while a model it
+ * started is still downloading (closing stops it), or null.
+ */
+export function closeQuestion({ unsaved, download }) {
+  if (unsaved) return "save";
+  return download ? "download" : null;
+}
+
+/** What a button says after it worked, for about 1.5 s (`flashed` is the id of the button that did). */
+const DONE = { copy: "Copied ✓", "copy-raw": "Copied ✓", insert: "Inserted ✓", save: "Saved ✓" };
+export const FLASH_MS = 1500;
+
+/** A button's label: `label`, or what it says while `flashed` names it. */
+export function buttonLabel(id, label, flashed) {
+  return flashed === id ? (DONE[id] ?? label) : label;
+}

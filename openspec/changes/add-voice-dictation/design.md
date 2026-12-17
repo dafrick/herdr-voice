@@ -659,9 +659,9 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   action (spec "Lines joined"). Other notes (`mic_lost`, `unconfirmed`) show nothing more than the
   check mark, as the spec has a successful insert notify nothing else. "Show", "Choose microphone" and "Change"
   open the popup.
-- **Notifications.** Messages show in the control; `notify()` is used only when the control is not drawn (a copy
-  with `props.hidden`, the hook for "Skip, use the key", task 7.7), and then only for a dictation that did not
-  insert (including "No microphone found"), never for a successful insert.
+- **Notifications.** Messages show in the control. A copy with `props.hidden` ("Skip, use the key", "Remove the
+  mic") draws the control while it has something to say and nothing otherwise (decision 22), so `notify()` is not
+  used.
 - **Popup.** `openOverlay({kind: "popup"})` of the same mod with `props.view = "popup"` (380 × 560): the last
   result (with why it was not inserted, for a fallback or a kept result; Copy, Copy without replacements, Insert
   again to its first target, Clear), then microphone (a list of "System default" and `devices.list`, each with
@@ -817,13 +817,58 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   the catalogue's, else "Check your connection and retry." The detail (an HTTP status) goes to the log only. The
   model list stays; its button is "Retry" for the failed model and "Download <id>" for another.
 
+### 22. Owner acceptance of rc.1 (tasks 7.12–7.14)
+- **Mic removed.** herdr delivers the toggle only to placed copies, so removing the mic outright left no copy and
+  the key did nothing. "Remove the mic" now places the hidden copy instead, as "Skip, use the key" does: in place on
+  a personal layout, and on our copy of a built-in layout in place too, retitled "+ key" (it no longer switches back
+  to the built-in layout, which takes no copy). The hidden copy draws the control whenever it shows anything but
+  the resting mic (starting, recording, transcribing, the check mark, "Discarded", busy, notes), so the float grows
+  from nothing to the control at the mic's spot and back. The crossed-out mic is a resting form, so a hidden copy
+  shows "No microphone found" as a note instead. The popup's "Mic" row offers "Remove the mic" while the mic shows
+  and "Add the mic" otherwise (setup's placement code, `lib/placement.js`). A copy's name suffix (`-mic`,
+  `-key`) only marks it as ours; after Remove or Add its title says what it holds ("+ key", "+ mic") while the
+  name stays, and `isCopy` and setup's re-run go by "ours", not by the suffix.
+- **Text size.** The control's words, note actions and countdown are 14 px (were 12; the owner asked for a bit
+  bigger, and 13 was a small step), with `textWidth` estimating widths at 14 px. The 32 px height, the 18 px icons
+  and the 26 px buttons stay: in light and dark screenshots 14 px sits beside them without clipping or crowding.
+  J1.6 has a dark-theme path (the fixture's `appearance`) with "Transcribing" and a note.
+- **Unsaved changes.** The model, language, vocabulary, rules and limit wait for Save; the microphone and the key
+  are saved at once and never count. The popup compares the fields with the settings Earful last returned. Its
+  close button asks "Save changes?" in the footer (Save, Discard, Keep editing; Enter saves, D discards). herdr
+  closes a popup on Esc, a click beside it or a second `mod.open` whatever the mod does (herdr-app 0.1.21), so
+  then `close()` opens the popup again, as a modal dialog, with the unsaved values and the same question. Closed
+  while it asks (Esc again), it comes back without asking: that is "Keep editing". D and Enter answer only while
+  the popup itself has the keyboard (asking focuses it), never while a text field has it. The palette entry closes
+  only a popup it opened; on one the mod opened again it opens a second popup, so that one is left as it is.
+- **A download under way.** Closing while a model the popup started is downloading asks "Stop downloading <id>?"
+  (Stop download, Keep editing), the same way, and the reopened popup keeps showing the progress. Leaving the
+  popup on purpose (Save, Discard, Stop download) cancels the download with `models.cancel`, so a model never
+  switches with nothing on screen.
+- **Button feedback.** Copy, Copy without replacements, Insert again and Save change their own label for 1.5 s
+  ("Copied ✓", "Inserted ✓", "Saved ✓"); the footer keeps only errors and the lock note. Save is disabled while
+  nothing is unsaved.
+- **Model list.** Every model of `models.list` except the voice activity model, with its download size and
+  "installed". An installed pick waits for Save; one not installed is downloaded at once with `models.install`
+  (which verifies and selects it), showing "Downloading <id> · N%" in the model row with "Cancel download"
+  (`models.cancel`, as setup's Cancel), and the list stays shut until it ends. During a dictation nothing is
+  downloaded: `models.install` selects the model, and the schema promises no `busy` for it, so the popup checks
+  the lock itself ("The model can change once the dictation ends"). A recording limit that is not a number of
+  seconds above 0 is an error on Save, as a bad rule is, never a silent no-op. The keys: M opens the model list, G
+  the language list (↑/↓ and Enter), C copies (cancels the download while one runs, as setup's C does), I inserts
+  again, Enter saves (S is "Run setup again"), R removes and A adds the mic, so journeys and keyboard users reach
+  them. "Run setup again" with unsaved settings or a download under way asks first, as closing does.
+- **Language list.** "Auto-detect", then the common languages, then the rest of Earful's list by name, A to Z.
+  `lib/settings.js` holds the codes and names: the protocol gives no list (only "an ISO 639-1 code"), and the mod
+  may not read Earful's source (ADR 0003), so the list is Whisper's languages that have such a code, and a code
+  Earful refuses comes back as `config.set`'s error.
+
 ## Risks / Trade-offs
 
 - [The attach path is meant for viewers] → Attach at the current size, never FOCUS or RESIZE, integration test per
   herdr-core release, push upstream for `terminal.paste`.
 - [A background service holds a model in RAM (≈ 200 MB for `base`)] → Idle exit after 10 minutes, configurable.
-- [Layout copy stops following herdr-app's built-in layout updates] → Explained before the click; "Remove the mic"
-  switches back; upstream ask for a mod slot.
+- [Layout copy stops following herdr-app's built-in layout updates] → Explained before the click; upstream ask for
+  a mod slot. "Remove the mic" keeps the copy (as "+ key"), since the key needs a placed copy (decision 22).
 - [The floating mic can cover agent text at its default spot] → Draggable; check common agents with screenshots.
 - [Wayland without data-control (GNOME) breaks the clipboard sink] → Outcome `kept` with reason `clipboard_unavailable`, text in the popup; the clipboard fallback (ADR 0012) cannot help there either.
 - [ALSA default differs from the desktop's microphone] → Use the PipeWire/Pulse ALSA default; the device setting

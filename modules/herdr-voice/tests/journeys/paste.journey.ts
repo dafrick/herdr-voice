@@ -146,14 +146,21 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(mod, "mic");
       });
       await journey.you("press-key-key-only", "You press Ctrl+Space in the agent's pane", () => herdr.key("space", "Control_L"));
-      await journey.check("recording-key-only", "It records, with nothing drawn", async () => {
+      await journey.check("recording-key-only", "The control appears at the mic's spot while it records", async () => {
         await expect(herdr).toShowInMod(mod, "recording");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
       });
       await journey.you("close-pane-key-only", "The agent's pane closes while you speak", { branch: "mic not on screen" }, () => herdr.do("terminal.kill", { terminal }));
       await journey.you("finish-key-only", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
-      await journey.outcome("copied-note", "A herdr notification says “Copied to clipboard”; the text is on the clipboard", async () => {
-        await expect(herdr).toShowNote("Copied to clipboard");
+      await journey.outcome("copied-note", "The control says “Copied to clipboard”, as the mic would; no herdr notification; the text is on the clipboard", async () => {
+        await expect(herdr).toShowInMod(mod, "Copied to clipboard");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+        await expect(herdr).toShowNoNotes();
         expect(earful.clipboard()).toBe(lines);
+      });
+      await journey.check("gone-again", "Once the message ends, the control disappears again", async () => {
+        await expect(herdr).toShowInMod(mod, "mic");
+        await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       });
     });
   });
