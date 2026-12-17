@@ -533,12 +533,23 @@ mod tests {
     #[cfg(unix)]
     mod probes {
         use super::super::*;
-        use std::os::unix::fs::PermissionsExt;
 
+        /// Writes the fake build from a child process. Written from this one, a child that another test forks
+        /// at that moment inherits the open file until it execs, and running the script then fails with "text
+        /// file busy" (ETXTBSY). Renaming the file would not help: the open file is the same inode.
         fn script(dir: &Path, body: &str) -> PathBuf {
+            use std::io::Write;
             let path = dir.join("earful-vulkan");
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut child = Command::new("sh")
+                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(&path)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            write!(stdin, "#!/bin/sh\n{body}\n").unwrap();
+            drop(stdin);
+            assert!(child.wait().unwrap().success());
             path
         }
 

@@ -1,22 +1,38 @@
 //! The release layout's start-up choice (earful::variant): a copy of `earful` with fake builds in `libexec/`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_earful");
 
 /// A folder laid out like a release: `earful` and the given fake builds in `libexec/`.
+///
+/// Every executable here is written by a child process. Written from this one, a child that another test forks
+/// at that moment inherits the open file until it execs, and running the file then fails with "text file busy"
+/// (ETXTBSY). Renaming would not help: the open file is the same inode.
 fn release(name: &str, fakes: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("earful-release-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("libexec")).unwrap();
-    fs::copy(BIN, root.join("earful")).unwrap();
+    let copied = Command::new("cp")
+        .arg(BIN)
+        .arg(root.join("earful"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
     for (file, body) in fakes {
-        let path = root.join("libexec").join(file);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(root.join("libexec").join(file))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, "#!/bin/sh\n{body}\n").unwrap();
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
     }
     root
 }
@@ -26,24 +42,13 @@ fn run(root: &Path, args: &[&str]) -> String {
 }
 
 fn run_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
-    // Tests run in parallel: a child forked by another test may still hold the copy open for writing for a
-    // moment, which makes exec fail with "text file busy". Retry briefly.
-    let mut tries = 0;
-    let out = loop {
-        match Command::new(root.join("earful"))
-            .args(args)
-            .env_remove("EARFUL_PROBE_VULKAN")
-            .env_remove("EARFUL_VARIANT")
-            .envs(env.iter().copied())
-            .output()
-        {
-            Err(e) if e.raw_os_error() == Some(26) && tries < 50 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            other => break other.unwrap(),
-        }
-    };
+    let out = Command::new(root.join("earful"))
+        .args(args)
+        .env_remove("EARFUL_PROBE_VULKAN")
+        .env_remove("EARFUL_VARIANT")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap()
 }
