@@ -79,6 +79,22 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   window by the mic and practises with the real mic and key (the mic runs the practice dictation with sink `return`,
   setup follows it and shows "I heard: “…”"; key only: the key alone, with the bars in setup); a "Done" button closes
   setup at its end; "Run setup again" (S) at the top of the settings reaches setup after it has ended
+- [x] 7.12 Owner acceptance of rc.1, the mic: with the mic removed (or skipped), the control still appears at its
+  spot while it has something to say and disappears after (spec "Notifications in the control", "Mic not in the
+  layout"); "Remove the mic" leaves the hidden copy, so the key keeps working, and works on a built-in layout's
+  copy; the popup offers "Add the mic" whenever the mic is not shown; journeys: remove and add again on a personal
+  layout and on the copy of a built-in one, and dictating with the mic removed
+- [x] 7.13 Owner acceptance of rc.1, text size: the control's words, notes, actions and countdown at 14 px, judged in
+  journey screenshots in light and dark themes (J1.6 "Words in the dark theme")
+- [x] 7.14 Owner acceptance of rc.1, the popup: "Save changes?" (Save, Discard, Keep editing) when it closes with
+  unsaved settings; Save disabled while nothing is unsaved; "Copied ✓", "Inserted ✓" and "Saved ✓" on the buttons;
+  a model list with every size, which downloads a model that is not installed as setup does, with Cancel, not
+  during a dictation, and asks before closing on a download under way; a language list by name; the microphone's
+  "Change" opens a list (done in 7.9)
+  - 7.12–7.14: readings in design 22; journey J1.6 "Settings and the mic" (`settings.journey.ts`), and J1.3
+    "Mic not on screen" now shows the control instead of a herdr notification. The model row was the one that
+    cycled through values on a click; the microphone row already opened a list. On rc.1, "Remove the mic" took
+    the mic out entirely, so no copy was left to answer the key.
 
 ## 8. Release
 

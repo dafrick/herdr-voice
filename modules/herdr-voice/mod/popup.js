@@ -1,8 +1,9 @@
 // The herdr-voice popup (spec "Result and settings popup"): the last result with its actions, then the settings
 // Earful keeps (microphone, model, language, vocabulary, replacement rules, recording limit) and the toggle key.
 // Settings are saved on request through `config.set` and apply to the next dictation; while a dictation is active
-// the save button is disabled and says why. Save stays at the bottom while the settings above it scroll. The
-// microphone and the toggle key are saved at once when picked. It has its own connection to Earful while it is open.
+// the save button is disabled and says why, and while nothing is unsaved it is off. Save stays at the bottom while
+// the settings above it scroll. The microphone and the toggle key are saved at once when picked. Closing it with
+// unsaved settings asks "Save changes?" first (design 22). It has its own connection to Earful while it is open.
 //
 // Opened at "setup" (from the mic's setup badge, or from the palette before setup has ended) it shows setup instead
 // (setup.js): install, model, key, mic and practice. The palette opens it with `mod.open`, which needs no copy of
@@ -13,35 +14,18 @@ import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, keys, layout, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
-import { isCopy, micIn, withoutMic } from "./lib/placement.js";
+import { micIn, placeMic } from "./lib/placement.js";
 import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { HEARTBEAT_MS, PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
+import { downloadFailure } from "./lib/practice.js";
+import { FLASH_MS, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
-
-/** Rules as the person edits them: one `from = to` per line. */
-export function rulesToText(rules) {
-  return (rules ?? []).map((r) => `${r.from} = ${r.to}`).join("\n");
-}
-
-/** Parses `from = to` lines; returns `{rules}` or `{error}` naming the first bad line. */
-export function textToRules(text) {
-  const rules = [];
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const at = line.indexOf("=");
-    if (at <= 0) return { error: `Rule on line ${i + 1} needs "from = to"` };
-    rules.push({ from: line.slice(0, at).trim(), to: line.slice(at + 1).trim() });
-  }
-  return { rules };
-}
 
 /** Why the last result was not inserted, for the popup (ADR 0012: the reason is shown on request). */
 export function outcomeNote(outcome) {
@@ -80,10 +64,23 @@ export class Popup {
     this.sessions = [];
     // The toggle key's list of free keys (spec "Change the key"): open or not, and the one the arrow keys are on.
     this.keyList = { open: false, highlight: null };
+    // The language and model lists, the same way (design 22).
+    this.languageList = { open: false, highlight: null };
+    this.modelList = { open: false, highlight: null };
+    this.languageCode = "auto";
+    /** A model being downloaded from the list: `{id, state, received, total}`, or null. */
+    this.download = null;
+    /** What closing asks now (design 22): `save`, `download`, or null. */
+    this.confirm = null;
+    /** Closing on purpose (Save or Discard from "Save changes?"): close() then asks nothing. */
+    this.leaving = false;
+    /** The button that just worked and says so ("Copied ✓"), or null. */
+    this.flashed = null;
+    /** From a close that would have lost unsaved settings: the values to restore, and ask again. */
+    this.draft = p.draft ?? null;
     this.message = null;
     this.vocabulary = TextareaState.new({ placeholder: "One term per line", rows: 3 });
     this.rules = TextareaState.new({ placeholder: "from = to, one per line", rows: 3 });
-    this.language = InputState.new({ placeholder: "auto" });
     this.limit = InputState.new({ placeholder: "seconds" });
     this.journey = false;
     this.recorded = "";
@@ -109,6 +106,8 @@ export class Popup {
         const command = await nextCommand();
         const s = this.setupFlow;
         if (command === "toggle" && s && !s.window && s.loaded && s.current() === "practice" && shared(PRACTICE_KEY)?.by === s.holdId) this.tryIt(cx);
+        // Journeys hold "Copied ✓" and the like until the step that asserted them ends, as the mic holds its forms.
+        if (command === "journey-release" && this.journey) this.flashed = null;
         cx.notify();
       }
     });
@@ -159,6 +158,9 @@ export class Popup {
    * practice) the palette opens setup too.
    */
   runSetup(cx) {
+    // Setup takes the popup's place: unsaved settings or a download under way are asked about first (design 22).
+    const ask = this.question();
+    if (ask) return this.ask(ask, cx);
     this.link.hidePicker();
     setShared(SETUP_DONE_KEY, false);
     this.setupFlow = new SetupFlow(this);
@@ -178,17 +180,256 @@ export class Popup {
     });
   }
 
-  /** "Remove the mic": out of the layout; our copy of a built-in layout switches back to the original. */
-  removeMic(cx) {
-    try {
-      const l = layout();
-      run("layout.set", { layout: withoutMic(l) });
-      const name = shared("layout");
-      if (isCopy(name) && l?.cloned_from?.name) run("layout.switch", { name: l.cloned_from.name });
-    } catch (e) {
-      this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
+  /**
+   * "Remove the mic" (`hidden`) and "Add the mic": setup's placement (lib/placement.js). Removing leaves the hidden
+   * copy, so the key still has a copy to answer it; on a built-in layout, adding makes our copy first (design 22).
+   */
+  placeMic(cx, { hidden }) {
+    this.message = null;
+    cx.spawn(async (cx) => {
+      try {
+        await placeMic({ run, layout, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
+      } catch (e) {
+        this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
+      }
+      cx.notify();
+    });
+  }
+
+  /** The settings that wait for Save, as the popup holds them now. */
+  fields() {
+    return { model: this.model, language: this.languageCode, vocabulary: this.vocabulary.value(), rules: this.rules.value(), limit: this.limit.value() };
+  }
+
+  /** Whether settings wait for Save (the microphone and the key never do: they are saved at once). */
+  unsaved() {
+    return unsavedChanges(this.config, this.fields());
+  }
+
+  /** What closing asks first: `save`, `download` or null (lib/settings.js). */
+  question() {
+    return closeQuestion({ unsaved: this.unsaved(), download: this.download });
+  }
+
+  /** The close button: closes, or asks first while settings are unsaved or a model downloads. */
+  requestClose(cx) {
+    const ask = this.question();
+    if (!ask) return this.leave();
+    this.ask(ask, cx);
+  }
+
+  /** Asks `question` in the footer. The popup takes the keyboard, so D and Enter never reach a text field. */
+  ask(question, cx) {
+    this.confirm = question;
+    this.languageList.open = false;
+    this.modelList.open = false;
+    this.handle.focus();
+    cx.notify();
+  }
+
+  /** Closes the popup on purpose: nothing is asked again, and a download it started stops. */
+  leave() {
+    this.leaving = true;
+    this.cancelDownload();
+    closeOverlay((props() ?? {}).overlay);
+  }
+
+  /** The question answered: `save`, `discard`, `stop` (the download) or `keep` (editing). */
+  answer(choice, cx) {
+    this.confirm = null;
+    if (choice === "discard" || choice === "stop") return this.leave();
+    if (choice === "save") {
+      cx.spawn(async (cx) => {
+        if (await this.save(cx)) this.leave();
+        cx.notify();
+      });
     }
     cx.notify();
+  }
+
+  /** Stops the model download this popup started (`models.cancel`), as setup's Cancel does. */
+  cancelDownload(cx) {
+    const d = this.download;
+    if (!d) return;
+    this.link.client?.call("models.cancel", { id: d.id }).catch(() => {});
+    this.download = null;
+    cx?.notify();
+  }
+
+  /** A button worked: it says so for about 1.5 s (in journeys, until the step ends). */
+  flash(id, cx) {
+    this.flashed = id;
+    if (!this.journey) {
+      cx.timer.after(FLASH_MS, (cx) => {
+        if (this.flashed === id) this.flashed = null;
+        cx.notify();
+      });
+    }
+  }
+
+  /** Opens or closes the language list (`which` = "languageList") or the model list ("modelList"). */
+  toggleList(which, cx) {
+    this.handle.focus();
+    // While a model downloads, the model row shows its progress and Cancel, not the list.
+    const open = !this[which].open && !(which === "modelList" && this.download);
+    this.languageList.open = false;
+    this.modelList.open = false;
+    this.keyList = { open: false, highlight: null };
+    this[which] = { open, highlight: null };
+    if (open && this.picker.open) {
+      cx.spawn(async (cx) => {
+        await this.link.hidePicker();
+        cx.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  /** The language list's rows, with the one the arrow keys are on. */
+  languageRows() {
+    const on = this.languageList.highlight ?? this.languageCode;
+    return languageChoices().map((r) => ({ ...r, on: r.value === on }));
+  }
+
+  /** The model list's rows, with the one the arrow keys are on. */
+  modelRows() {
+    const on = this.modelList.highlight ?? this.model;
+    return modelChoices(this.models).map((r) => ({ ...r, on: r.value === on }));
+  }
+
+  pickLanguage(code, cx) {
+    this.languageCode = code;
+    this.languageList = { open: false, highlight: null };
+    cx.notify();
+  }
+
+  /**
+   * Picks a model: an installed one waits for Save; one that is not installed is downloaded at once, checked and
+   * selected by Earful (`models.install`), as setup does, but not during a dictation (settings are locked then) and
+   * not while another download runs.
+   */
+  pickModel(id, cx) {
+    this.modelList = { open: false, highlight: null };
+    if (this.download) return;
+    const model = this.models.find((m) => m.id === id);
+    if (!model || model.installed) {
+      this.model = id;
+      cx.notify();
+      return;
+    }
+    if (this.sessions.length) {
+      this.message = { level: "info", text: "The model can change once the dictation ends" };
+      cx.notify();
+      return;
+    }
+    const client = this.link.client;
+    if (!client) return;
+    this.message = null;
+    this.download = { id, state: "downloading", received: 0, total: model.size_bytes ?? 0 };
+    cx.spawn(async (cx) => {
+      try {
+        await client.call("models.install", { id });
+      } catch (e) {
+        this.download = null;
+        this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "The model can change once the dictation ends" : `Couldn't download ${id}. ${downloadFailure(e?.message).advice}` };
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  /** `event.models`: the download's progress; once installed, Earful has selected the model. */
+  onModels(p, cx) {
+    if (!this.download || p?.id !== this.download.id) return;
+    this.download = { id: p.id, state: p.state, received: p.received_bytes, total: p.total_bytes };
+    if (p.state !== "installed" && p.state !== "failed" && p.state !== "cancelled") return;
+    const id = p.id;
+    this.download = null;
+    if (this.confirm === "download") this.confirm = null;
+    if (p.state === "failed") {
+      console.error(`herdr-voice: the download of ${id} failed: ${p.detail ?? "no detail"}`);
+      this.message = { level: "error", text: `Couldn't download ${id}. ${downloadFailure(p.detail).advice}` };
+      return;
+    }
+    cx.spawn(async (cx) => {
+      try {
+        const [models, config] = await Promise.all([this.link.client.call("models.list", {}), this.link.client.call("config.get", {})]);
+        this.models = models ?? [];
+        // Only the model changed: the other fields keep what the person typed.
+        if (this.config) this.config.model = config.model;
+        this.model = config.model;
+      } catch (e) {
+        this.message = { level: "error", text: `Couldn't reach Earful: ${e?.message ?? e}` };
+      }
+      cx.notify();
+    });
+  }
+
+  /** Download progress, as setup words it. */
+  downloadText() {
+    const d = this.download;
+    if (!d) return null;
+    return d.state === "verifying" ? `Verifying ${d.id}…` : `Downloading ${d.id} · ${d.total ? Math.floor((100 * d.received) / d.total) : 0}%`;
+  }
+
+  /**
+   * The question on closing ("Save changes?": Enter saves, D discards; "Stop downloading?": Enter stops), the
+   * language and model lists (↑/↓, Enter, Esc closes the list), and the popup's own keys: G the language list, M the
+   * model list, C copy (or, while a model downloads, cancel it), I insert again, Enter save, A or R add or remove the mic.
+   * Only while the popup itself has the keyboard, not a text field. Returns whether it took the key.
+   */
+  settingsKey(key, cx) {
+    if (this.setupFlow || !this.config || !this.handle.is_focused()) return false;
+    const k = String(key ?? "").toLowerCase();
+    // Esc is herdr's: it closes the popup whatever the mod does, and close() opens it again (design 22).
+    if (this.confirm === "save") {
+      if (k === "enter") this.answer("save", cx);
+      else if (k === "d") this.answer("discard", cx);
+      else return false;
+      return true;
+    }
+    if (this.confirm === "download") {
+      if (k !== "enter") return false;
+      this.answer("stop", cx);
+      return true;
+    }
+    for (const which of ["languageList", "modelList"]) {
+      if (!this[which].open) continue;
+      const rows = which === "languageList" ? this.languageRows() : this.modelRows();
+      const at = Math.max(0, rows.findIndex((r) => r.on));
+      if ((k === "down" || k === "up") && rows.length) {
+        const n = rows.length;
+        this[which].highlight = rows[(at + (k === "down" ? 1 : n - 1)) % n].value;
+        cx.notify();
+        return true;
+      }
+      if (k === "enter" && rows[at]) {
+        if (which === "languageList") this.pickLanguage(rows[at].value, cx);
+        else this.pickModel(rows[at].value, cx);
+        return true;
+      }
+      if (k === "escape") {
+        this.toggleList(which, cx);
+        return true;
+      }
+      return false;
+    }
+    const mic = micIn(layout());
+    const actions = {
+      g: () => this.toggleList("languageList", cx),
+      m: () => this.toggleList("modelList", cx),
+      c: () => (this.download ? this.cancelDownload(cx) : this.result && this.act(cx, "copy")),
+      i: () => this.result && this.act(cx, "insert"),
+      // S is "Run setup again"; Enter saves, as it does when the popup asks.
+      enter: () => this.save(cx),
+      a: () => mic !== "shown" && this.placeMic(cx, { hidden: false }),
+      r: () => mic === "shown" && this.placeMic(cx, { hidden: true }),
+    };
+    // Enter picks in the key list and the microphone list.
+    if (k === "enter" && (this.keyList.open || this.picker.open)) return false;
+    if (!actions[k]) return false;
+    actions[k]();
+    return true;
   }
 
   /** Opens or closes the microphone list; its test runs while it is open. */
@@ -373,10 +614,25 @@ export class Popup {
   }
 
   async close() {
+    // herdr closes a popup on Esc, a click beside it or a second `mod.open` without asking the mod. Unsaved settings
+    // are not lost then: the popup opens again with them and asks "Save changes?"; closed while it asks, it opens
+    // again without asking, which is "Keep editing" (design 22).
+    // A download under way comes along, so its progress and Cancel stay in view.
+    if (!this.leaving && !this.setupFlow && this.question()) {
+      openOverlay({
+        mod: "herdr-voice",
+        kind: "dialog",
+        modal: true,
+        // As wide as the palette's dialog (mod.json), so it comes back where it was.
+        width: 460,
+        height: 560,
+        props: { view: "popup", section: "result", journey: this.journey, draft: this.fields(), download: this.download, ask: !this.confirm },
+      });
+    }
     // The test stops and the connection closes, also when it connects only after this.
     this.link.close();
     this.setupFlow?.close();
-    for (const s of [this.vocabulary, this.rules, this.language, this.limit]) s.release();
+    for (const s of [this.vocabulary, this.rules, this.limit]) s.release();
   }
 
   async load(cx) {
@@ -393,11 +649,15 @@ export class Popup {
         bin: found.bin,
         sleep: (ms) => cx.sleep(ms),
         // The state (Save is disabled while a dictation is active) and the microphone picker's levels.
-        topics: [TOPIC.state, TOPIC.devices],
+        topics: [TOPIC.state, TOPIC.devices, TOPIC.models],
         spawn: (client) =>
           cx.spawn(async (cx) => {
             client.on(EVENT["event.state"], (state) => {
               this.sessions = state?.sessions ?? [];
+              cx.notify();
+            });
+            client.on(EVENT["event.models"], (progress) => {
+              this.onModels(progress, cx);
               cx.notify();
             });
             client.on(EVENT["event.devices"], (levels) => {
@@ -418,8 +678,19 @@ export class Popup {
       this.sessions = state?.sessions ?? [];
       this.result = result;
       this.devices = devices ?? [];
-      this.models = (models ?? []).filter((m) => m.installed && !m.companion);
+      this.models = models ?? [];
       this.setConfig(config);
+      // Opened again by a close that would have lost unsaved settings: restore them and ask.
+      if (this.draft) {
+        this.setFields(this.draft);
+        const p = props() ?? {};
+        // A download that ended while the popup was away is not shown again.
+        const d = p.download;
+        if (d && !this.models.find((m) => m.id === d.id)?.installed) this.download = d;
+        const ask = this.question();
+        if (p.ask === true && ask) this.ask(ask, cx);
+        this.draft = null;
+      }
       // "Choose microphone", "Change" and a right-click on the mic open the popup at the microphone list.
       if (this.section === "microphone") await this.showPicker();
     } catch (e) {
@@ -430,11 +701,22 @@ export class Popup {
   setConfig(config) {
     this.config = config;
     this.device = config.device;
-    this.model = config.model;
-    this.vocabulary.set_value((config.vocabulary ?? []).join("\n"));
-    this.rules.set_value(rulesToText(config.rules));
-    this.language.set_value(config.language ?? "");
-    this.limit.set_value(String(config.limit_s ?? ""));
+    this.setFields({
+      model: config.model,
+      language: config.language,
+      vocabulary: (config.vocabulary ?? []).join("\n"),
+      rules: rulesToText(config.rules),
+      limit: String(config.limit_s ?? ""),
+    });
+  }
+
+  /** Puts `fields` (as `fields()` returns them) into the popup. */
+  setFields(fields) {
+    this.model = fields.model;
+    this.languageCode = fields.language || "auto";
+    this.vocabulary.set_value(fields.vocabulary);
+    this.rules.set_value(fields.rules);
+    this.limit.set_value(fields.limit);
   }
 
   async act(cx, what) {
@@ -444,10 +726,11 @@ export class Popup {
     try {
       if (what === "copy" || what === "copy-raw") {
         await c.call("result.copy", { variant: what === "copy" ? "final" : "raw" });
-        this.message = { level: "info", text: "Copied to clipboard" };
+        this.flash(what, cx);
       } else if (what === "insert") {
         const d = await c.call("result.deliver", { sink: SINK["herdr-terminal"] });
-        this.message = d?.code === OUTCOME.inserted ? { level: "info", text: "Inserted" } : { level: "warning", text: d?.code === OUTCOME.fallback_copied ? "Copied to clipboard" : "Couldn't insert" };
+        if (d?.code === OUTCOME.inserted) this.flash("insert", cx);
+        else this.message = { level: "warning", text: d?.code === OUTCOME.fallback_copied ? "Copied to clipboard" : "Couldn't insert" };
       } else if (what === "clear") {
         await c.call("result.clear", {});
         this.result = null;
@@ -458,29 +741,36 @@ export class Popup {
     cx.notify();
   }
 
+  /** Saves the settings that wait for Save; returns whether they were saved. Save says "Saved ✓" on itself. */
   async save(cx) {
-    if (!this.link.client || this.sessions.length) return;
+    if (!this.link.client || this.sessions.length || !this.unsaved()) return false;
     const rules = textToRules(this.rules.value());
-    if (rules.error) {
-      this.message = { level: "error", text: rules.error };
-      return;
+    const error = rules.error ?? limitError(this.limit.value());
+    if (error) {
+      this.message = { level: "error", text: error };
+      cx.notify();
+      return false;
     }
     const limit = Number(this.limit.value().trim());
     const patch = {
       device: this.device,
       model: this.model,
-      language: this.language.value().trim() || "auto",
-      vocabulary: this.vocabulary.value().split("\n").map((s) => s.trim()).filter(Boolean),
+      language: this.languageCode || "auto",
+      vocabulary: textToVocabulary(this.vocabulary.value()),
       rules: rules.rules,
     };
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
+    let saved = false;
     try {
       this.setConfig(await this.link.client.call("config.set", { patch }));
-      this.message = { level: "info", text: "Saved · applies to the next dictation" };
+      this.message = null;
+      this.flash("save", cx);
+      saved = true;
     } catch (e) {
       this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
     }
     cx.notify();
+    return saved;
   }
 
   /** In journeys: the words the popup shows, as a test checks them (ADR 0018). */
@@ -491,11 +781,16 @@ export class Popup {
       : [
           "Run setup again",
           this.result ? `result:${this.result.text}` : "no result",
-          ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
+          ...(this.result
+            ? [["copy", "Copy"], ["copy-raw", "Copy without replacements"], ["insert", "Insert again"], ["clear", "Clear"]].map(([id, label]) => buttonLabel(id, label, this.flashed))
+            : []),
           outcomeNote(this.result?.outcome),
           ...(this.config ? this.recordMic() : []),
           ...this.recordKey(),
-          this.config && (this.sessions.length ? "Save disabled" : "Save"),
+          ...(this.config ? this.recordSettings() : []),
+          this.config && this.saveWords(),
+          ...(this.confirm === "save" ? ["Save changes?", "confirm:Save", "confirm:Discard", "confirm:Keep editing"] : []),
+          ...(this.confirm === "download" ? [`Stop downloading ${this.download?.id}?`, "confirm:Stop download", "confirm:Keep editing"] : []),
           // Exactly the footer's lines, as render draws them.
           ...this.footer().flatMap((line) => [line.text, line.action?.label]),
         ].filter(Boolean);
@@ -508,6 +803,30 @@ export class Popup {
   /** The footer's lines (lib/footer.js): the last message, and the lock note while a dictation is active. */
   footer() {
     return footerLines({ active: this.sessions.length > 0, config: Boolean(this.config), message: this.message });
+  }
+
+  /** What Save says: disabled during a dictation, off while nothing is unsaved, "Saved ✓" just after it saved. */
+  saveWords() {
+    if (this.sessions.length) return "Save disabled";
+    if (this.flashed === "save") return "Saved ✓";
+    return this.unsaved() ? "Save" : "Save (nothing unsaved)";
+  }
+
+  /** The model, language and mic rows' words for journeys, with the lists while they are open. */
+  recordSettings() {
+    const out = [`model:${this.model}`];
+    for (const r of this.modelList.open ? this.modelRows() : []) {
+      out.push(`model-row:${r.label}`);
+      if (r.on) out.push(`on:model-row:${r.label}`);
+    }
+    if (this.download) out.push(this.downloadText(), "Cancel download");
+    out.push(`language:${languageName(this.languageCode)}`);
+    for (const r of this.languageList.open ? this.languageRows() : []) {
+      out.push(`lang:${r.label}`);
+      if (r.on) out.push(`on:lang:${r.label}`);
+    }
+    out.push(micIn(layout()) === "shown" ? "Remove the mic" : "Add the mic");
+    return out;
   }
 
   /** The toggle key section's words for journeys: the key, and the free keys while the list is open. */
@@ -570,9 +889,9 @@ export class Popup {
         .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)))
         .child(text);
     const field = (el) => el.px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
-    const choice = (id, label, values, current, set) => {
-      const i = Math.max(0, values.findIndex((v) => v.value === current));
-      return h_flex()
+    // A dropdown: the current value with "Change" and its key; open, the list below it (design 22).
+    const dropdown = (id, current, open, key, onToggle) =>
+      h_flex()
         .id(id)
         .h(30)
         .px(8)
@@ -580,24 +899,46 @@ export class Popup {
         .justify_between()
         .rounded(7)
         .border_1()
-        .border_color(t.input)
+        .border_color(open ? t.accent : t.input)
         .bg(t.background)
         .cursor_pointer()
-        .on_click((_e, cx) => {
-          set(values[(i + 1) % values.length].value);
-          cx.notify();
-        })
-        .child(div().text_size(12.5).truncate().child(values[i]?.label ?? current ?? label))
-        .child(div().text_size(11).text_color(t.dim).child(values.length > 1 ? "Change" : ""));
-    };
+        .on_click((_e, cx) => onToggle(cx))
+        .child(div().text_size(12.5).truncate().child(current))
+        .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(open ? "Close" : "Change").child(div().opacity(0.7).child(key)));
+    const listRows = (id, rows, onPick) =>
+      v_flex()
+        .id(`${id}-list`)
+        .flex_none()
+        .pt(6)
+        .gap(4)
+        .max_h(180)
+        .overflow_y_scrollbar()
+        .children(
+          rows.map((r, i) =>
+            h_flex()
+              .id(`${id}-${i}`)
+              .flex_none()
+              .h(28)
+              .px(8)
+              .gap(8)
+              .items_center()
+              .rounded(7)
+              .border_1()
+              .border_color(r.on ? t.accent : t.input)
+              .cursor_pointer()
+              .on_click((_e, cx) => onPick(r.value, cx))
+              .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(r.label)),
+          ),
+        );
 
     // The header and the footer (Save) stay put; the body between them scrolls.
     const root = v_flex()
       .id("hv-popup")
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (this.pickerKey(e.key, cx) || this.keyListKey(e.key, cx)) cx.stop_propagation();
+        if (this.settingsKey(e.key, cx) || this.pickerKey(e.key, cx) || this.keyListKey(e.key, cx)) cx.stop_propagation();
         else if (e.key === "escape") {
+          // herdr closes the popup on Esc in any case; close() asks about unsaved settings (design 22).
           closeOverlay(p.overlay);
           cx.stop_propagation();
         } else if (this.setupFlow?.key(e.key, cx)) cx.stop_propagation();
@@ -617,7 +958,7 @@ export class Popup {
         .pb(4)
         .items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Voice"))
-        // Settings: setup can always run again (S).
+        // Settings: setup can always run again.
         .when(!this.setupFlow, (el) =>
           el.child(
             div()
@@ -636,7 +977,20 @@ export class Popup {
               .child("Run setup again"),
           ),
         )
-        .child(div().id("hv-close").text_size(11).text_color(t.dim).cursor_pointer().on_click(() => closeOverlay(p.overlay)).child("Esc")),
+        .child(
+          div()
+            .id("hv-close")
+            .px(6)
+            .py(2)
+            .rounded(6)
+            .text_size(11)
+            .text_color(t.dim)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => (this.setupFlow ? closeOverlay(p.overlay) : this.requestClose(cx)))
+            .child("Esc"),
+        ),
     );
     const body = v_flex().id("hv-body").flex_1().min_h(0).px(16).pb(8).overflow_y_scrollbar();
     // Elements are single-use values: the body goes into the root once it is complete, then the footer.
@@ -667,9 +1021,9 @@ export class Popup {
             .pt(8)
             .gap(6)
             .flex_wrap()
-            .child(button("hv-copy", "Copy", (cx) => this.act(cx, "copy")))
-            .child(button("hv-copy-raw", "Copy without replacements", (cx) => this.act(cx, "copy-raw")))
-            .child(button("hv-insert", "Insert again", (cx) => this.act(cx, "insert")))
+            .child(button("hv-copy", buttonLabel("copy", "Copy", this.flashed), (cx) => this.act(cx, "copy")))
+            .child(button("hv-copy-raw", buttonLabel("copy-raw", "Copy without replacements", this.flashed), (cx) => this.act(cx, "copy-raw")))
+            .child(button("hv-insert", buttonLabel("insert", "Insert again", this.flashed), (cx) => this.act(cx, "insert")))
             .child(button("hv-clear", "Clear", (cx) => this.act(cx, "clear"))),
         );
     } else {
@@ -765,9 +1119,22 @@ export class Popup {
       keySection(body);
       return finish(lines.length ? status : null);
     }
-    const footer = status.child(button("hv-save", "Save", (cx) => this.save(cx), { primary: true, disabled: active }));
+    // "Save changes?" takes the footer's place until it is answered (design 22).
+    const question = (text) => h_flex().flex_1().gap(8).items_center().child(div().flex_1().text_size(12.5).font_medium().child(text));
+    const footer = this.confirm === "save"
+      ? question("Save changes?")
+          .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx)))
+          .child(button("hv-confirm-discard", "Discard", (cx) => this.answer("discard", cx)))
+          .child(button("hv-confirm-save", "Save", (cx) => this.answer("save", cx), { primary: true }))
+      : this.confirm === "download"
+        ? question(`Stop downloading ${this.download?.id}?`)
+            .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx)))
+            .child(button("hv-confirm-stop", "Stop download", (cx) => this.answer("stop", cx), { primary: true }))
+        : status.child(
+          button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.save(cx), { primary: true, disabled: active || (!this.unsaved() && this.flashed !== "save") }),
+        );
     const mic = this.micWords();
-    const models = this.models.length ? this.models.map((m) => ({ value: m.id, label: m.id })) : [{ value: this.model, label: this.model }];
+    const placed = micIn(layout());
     body
       .child(heading("Microphone"))
       .child(
@@ -817,27 +1184,50 @@ export class Popup {
     keySection(body);
     body
       .child(heading("Model"))
-      .child(choice("hv-model", "Model", models, this.model, (v) => (this.model = v)))
+      .child(
+        this.download
+          ? h_flex()
+              .id("hv-model")
+              .min_h(30)
+              .py(2)
+              .px(8)
+              .gap(8)
+              .items_center()
+              .rounded(7)
+              .border_1()
+              .border_color(t.input)
+              .bg(t.background)
+              .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(this.downloadText()))
+              .child(button("hv-model-cancel", "Cancel download", (cx) => this.cancelDownload(cx)))
+          : dropdown("hv-model", modelChoices(this.models).find((m) => m.value === this.model)?.label ?? this.model, this.modelList.open, "M", (cx) => this.toggleList("modelList", cx)),
+      )
+      .when(this.modelList.open, (el) => el.child(listRows("hv-model", this.modelRows(), (id, cx) => this.pickModel(id, cx))))
       .child(heading("Language"))
-      .child(field(Input.new(this.language).h(30)))
+      .child(dropdown("hv-language", languageName(this.languageCode), this.languageList.open, "G", (cx) => this.toggleList("languageList", cx)))
+      .when(this.languageList.open, (el) => el.child(listRows("hv-language", this.languageRows(), (code, cx) => this.pickLanguage(code, cx))))
       .child(heading("Mic"))
       .child(
         h_flex()
           .gap(8)
           .items_center()
-          .child(div().flex_1().text_size(12.5).child({ shown: "At the bottom right of the terminal area", hidden: "Hidden; the key dictates" }[micIn(layout())] ?? "Not in this layout"))
+          .child(div().flex_1().text_size(12.5).child({ shown: "At the bottom right of the terminal area", hidden: "Removed; the key dictates" }[placed] ?? "Not in this layout"))
           .child(
-            micIn(layout())
-              ? button("hv-remove-mic", "Remove the mic", (cx) => this.removeMic(cx))
-              : button("hv-setup", "Set up…", (cx) => {
-                  // Setup has its own connection and device test: this one's stops first.
-                  this.link.hidePicker();
-                  this.setupFlow = new SetupFlow(this);
-                  cx.spawn(async (cx) => {
-                    await this.setupFlow.load(cx);
-                    cx.notify();
-                  });
-                }),
+            placed === "shown"
+              ? button("hv-remove-mic", "Remove the mic", (cx) => this.placeMic(cx, { hidden: true }))
+              : button("hv-add-mic", "Add the mic", (cx) => this.placeMic(cx, { hidden: false })),
+          )
+          .when(placed === null, (row) =>
+            row.child(
+              button("hv-setup", "Set up…", (cx) => {
+                // Setup has its own connection and device test: this one's stops first.
+                this.link.hidePicker();
+                this.setupFlow = new SetupFlow(this);
+                cx.spawn(async (cx) => {
+                  await this.setupFlow.load(cx);
+                  cx.notify();
+                });
+              }),
+            ),
           ),
       )
       .child(heading("Vocabulary"))

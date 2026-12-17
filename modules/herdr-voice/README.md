@@ -57,8 +57,8 @@ Ctrl+Space starts a dictation in the focused terminal and, pressed again, finish
 `herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: set up and
 settings".
 
-The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out). The key and the
-palette work without it. It is dimmed when no terminal is focused.
+The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out, "Add the mic"
+brings it back). The key and the palette work without it. It is dimmed when no terminal is focused.
 
 | You see | It means |
 |---|---|
@@ -71,8 +71,8 @@ palette work without it. It is dimmed when no terminal is focused.
 
 ## What the notes mean
 
-A note is one line on the mic that goes away after about six seconds. The same line is a notification in Herdr when
-the mic is off screen. Success and cancel never notify.
+A note is one line on the mic that goes away after about six seconds. With the mic removed, the control still
+appears in its place while you dictate and for the note, then goes away. Success and cancel never notify.
 
 | Note | What happened | What to do |
 |---|---|---|
@@ -101,7 +101,7 @@ carry the same three levels as a dot or, for warnings, a warning icon.
 The palette entry and a note's Show button open it at the last result; a right-click on the mic opens it at the
 microphone. It has the last result (Copy, Copy without replacements, Insert again, Clear) and Earful's settings:
 microphone, model, language, vocabulary (terms Whisper should know), replacement rules (`from = to`, one per line)
-and the recording limit. Changes apply to the next dictation.
+and the recording limit. Changes apply to the next dictation; closing the popup with unsaved changes asks first.
 
 ## Privacy
 
