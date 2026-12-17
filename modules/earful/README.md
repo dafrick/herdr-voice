@@ -4,8 +4,8 @@ Earful is a local dictation service with no UI of its own. It records from your 
 machine with Whisper, and delivers the text where the client asks: a herdr terminal, the clipboard, or the client
 itself. Any app can use it through its local WebSocket protocol or its `earful` command.
 
-Status: pre-release 0.1.0-rc.1, the first release candidate. Install it from the
-[GitHub release page](https://github.com/dafrick/herdr-voice/releases) (see Install) and read its
+Status: pre-release (release candidates). Install it from the
+[GitHub releases page](https://github.com/dafrick/herdr-voice/releases) (see [Install](#install)) and read its
 [change log](CHANGELOG.md) first: it lists what is in it and which dependency audits are still open. Expect rough
 edges. The service shell, settings, model downloads and dictations (recording, transcription, the replacement rules,
 delivery through the sinks and the last result) work. The plan is in
@@ -19,11 +19,14 @@ delivery through the sinks and the last result) work. The plan is in
 ## Install
 
 Earful runs on Linux, x86_64 and aarch64, with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
-PulseAudio provide). macOS and Windows follow later. The release tarball is the way to install the pre-release; the Nix and
-source builds follow `main`.
+PulseAudio provide). macOS and Windows follow later.
 
-**From the release tarball.** Each release on [GitHub](https://github.com/dafrick/herdr-voice/releases) (tags
-`earful-v<version>`) has `earful-<version>-linux-<arch>.tar.gz` and `SHA256SUMS`. Put the files in one folder, then:
+**On NixOS** the release tarball does not run: it cannot find `libasound.so.2` (`error while loading shared
+libraries`). Install with Nix instead (below).
+
+**From the release tarball.** Each Earful release on the [releases page](https://github.com/dafrick/herdr-voice/releases)
+(tags `earful-v<version>`) has `earful-<version>-linux-<arch>.tar.gz`, where `<arch>` is `x86_64` or `aarch64` as
+`uname -m` prints it, and `SHA256SUMS`. Put the two in one folder, then:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -35,12 +38,13 @@ earful version
 ```
 
 The folder holds the `earful` entry point and a `libexec/` folder with the faster builds (x86-64-v3, Vulkan) it picks
-from your CPU and GPU. Keep them together; a symlink to `earful` is fine. `<version>` and `<arch>` (`x86_64` or
-`aarch64`, as `uname -m` prints) are the release's own; look them up on the release page.
+from your CPU and GPU. Keep them together; a symlink to `earful` is fine. The release notes also show how to check
+the build provenance with `gh attestation verify`, which prints nothing and exits 0 when the file is verified.
 
-**With Nix.** `nix profile install github:dafrick/herdr-voice#earful` builds Earful from this repo's source for the
-CPU baseline, with no GPU support. It builds from `main`, so it works now, but it is not a pinned release. For one
-run without installing: `nix run github:dafrick/herdr-voice#earful -- version`.
+**With Nix** (the way on NixOS): `nix profile add github:dafrick/herdr-voice/earful-v<version>#earful` installs a
+release, built from its source for the CPU baseline, with no GPU support. There is no binary cache, so it builds
+from source, which takes a few minutes. Leave out `/earful-v<version>` to build `main` instead. For one run without
+installing: `nix run github:dafrick/herdr-voice/earful-v<version>#earful -- version`.
 
 **From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful`. The binary is
 `target/release/earful`. Development builds have no `libexec/`, so they run the one build they are.
@@ -74,7 +78,7 @@ Models are in `$XDG_DATA_HOME/earful/models/` (usually `~/.local/share/earful/mo
 
 ```sh
 earful models install base --wait
-earful start --sink clipboard     # records from the default microphone; prints an id
+earful start --sink clipboard     # records from the default microphone; prints an id once it records
 # speak
 earful finish                     # transcribes; the text is on the clipboard
 earful last                       # the text again
@@ -83,7 +87,8 @@ earful service stop               # optional; Earful exits on its own after 10 m
 
 `--sink clipboard` puts the text on the clipboard, `--sink return` hands it back to the client that asked,
 and `herdr-terminal` types it into a herdr-app terminal (`--terminal ID`). Nothing is ever submitted with Enter.
-Without a model, `earful start` fails with `error_model` and tells you the command to run.
+Without a model, `earful start` fails with `error_model`, and without a working microphone with `error_mic` or
+`error_no_mic`; each tells you what to run next.
 
 ## Commands
 
@@ -92,6 +97,7 @@ Without a model, `earful start` fails with `error_model` and tells you the comma
 ```sh
 earful                                       # is the service running, and what to run next
 earful config get                            # the settings
+earful devices list                          # the microphones, for `earful config set device=NAME`
 earful config set language=de limit_s=120    # change settings; values are TOML or plain text
 earful config set 'rules=[{from = "cloud code", to = "Claude Code"}]' --dry-run
 ```

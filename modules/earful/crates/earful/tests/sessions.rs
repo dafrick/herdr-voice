@@ -700,6 +700,78 @@ fn cli_starts_finishes_cancels_and_shows_the_last_result() {
     let _ = info;
 }
 
+/// `earful start` returns once the microphone records, so it never says it records when it does not.
+#[test]
+fn cli_start_waits_until_the_microphone_records() {
+    let script = json!({"version": 1, "open_delay_ms": 500});
+    let (env, _info) = serve_script("clislow", script, None);
+    let begun = Instant::now();
+    let (code, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 0, "{started}");
+    assert!(
+        begun.elapsed() >= Duration::from_millis(500),
+        "returned before the microphone opened"
+    );
+    assert_eq!(started["state"], "recording", "{started}");
+    let (_, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(status["state"]["sessions"][0]["state"], "recording");
+    let (code, _) = env.run_json(&["cancel", "--json"]);
+    assert_eq!(code, 0);
+}
+
+/// A microphone that fails to open is an error of `earful start`, with the device and where to look next.
+#[test]
+fn cli_start_fails_when_the_microphone_fails() {
+    let script = json!({"version": 1, "audio": {"source": "unavailable", "device": "USB Mic"}});
+    let (env, _info) = serve_script("clibadmic", script, None);
+    let (code, failed) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 1, "{failed}");
+    assert_eq!(failed["error"]["code"], "error_mic");
+    let message = failed["error"]["message"].as_str().unwrap();
+    assert!(message.contains("USB Mic"), "{message}");
+    let hint = failed["error"]["hint"].as_str().unwrap();
+    assert!(hint.contains("earful devices list"), "{hint}");
+    // Text mode says it on stderr too.
+    let out = env.run(&["start", "--sink", "return"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("USB Mic"));
+
+    let script = json!({"version": 1, "audio": {"source": "none"}});
+    let (env, _info) = serve_script("clinomic", script, None);
+    let (code, failed) = env.run_json(&["start", "--sink", "return", "--json"]);
+    assert_eq!(code, 1, "{failed}");
+    assert_eq!(failed["error"]["code"], "error_no_mic");
+    assert!(
+        failed["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("earful devices list")
+    );
+}
+
+#[test]
+fn cli_lists_the_input_devices() {
+    let (env, _info) = serve_script("clidevices", device_script(), None);
+    let (code, listed) = env.run_json(&["devices", "list", "--json"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(
+        listed["devices"],
+        json!([
+            {"name": "Built-in Microphone", "default": true},
+            {"name": "USB Headset", "default": false}
+        ])
+    );
+    let out = env.run(&["devices", "list"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("USB Headset"), "{text}");
+
+    let script = json!({"version": 1, "audio": {"source": "none"}});
+    let (env, _info) = serve_script("clinodevices", script, None);
+    let (code, listed) = env.run_json(&["devices", "list", "--json"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed["devices"], json!([]));
+}
+
 #[test]
 fn unreadable_script_stops_serve() {
     let env = TestEnv::new("ses-badscript");

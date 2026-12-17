@@ -78,6 +78,11 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
 - [ ] 8.1 First Earful release through the foundation pipeline; fill `earful.lock.json`; verify the mod installs it on a clean user account
 - [x] 8.2 README install and usage for both pieces, `RECIPE.md`, `preview.png`
 - [ ] 8.2a Verify a fresh agent can follow the READMEs and `RECIPE.md` after the first release (lock file and tarball exist): install Earful from the tarball, add the mod from herdr.dev/mods (confirm the site finds the mod under `modules/herdr-voice/`), run setup on a clean user account
+  - 2026-12-17, fresh agent on a headless NixOS box: the docs' fixes (published releases, the zip install, NixOS
+    and herdr-app routes, `earful start` failing on a broken mic, `earful devices list`) are in. Installing the mod
+    zip and `herdr-app check`, and Earful with Nix, now work as written there. Still open: herdr.dev/mods does not
+    list the mod (`herdr.dev/mods/dafrick/herdr-voice` serves the home page), so the READMEs no longer send people
+    there; setup and a dictation need a desktop with a microphone on a clean account.
 - [x] 8.3 File the herdr-core `terminal.paste` request and the herdr-app mod-slot request
   - Not filed as new issues; the owner commented on the existing ones: https://github.com/herdrdev/herdr-core/issues/215#issuecomment-7786632275 and https://github.com/herdrdev/herdr-app/issues/1660#issuecomment-7786632852
 - [x] 8.4 cargo-vet records for Earful's dependencies before the first release (ADR 0005), replacing the "audit before the first release" exemptions in `modules/earful/supply-chain/` (and clerical's toon-format): imported audits (Zcash and Ariel OS added), trust where justified, our own audits, or a narrowed exemption whose notes say what was and wasn't reviewed. Audited or trusted: tokio-tungstenite, tungstenite, getrandom (0.2 and 0.4), toon-format, rubato and its DSP crates except rustfft, ringbuf, hound (safe-to-run; test-mode only), ureq-proto, utf8-zero, rustls-webpki, sha2 and its RustCrypto dependencies, tempfile, fastrand, once_cell, zeroize, cc, find-msvc-tools, arboard, wl-clipboard-rs and most of the Linux clipboard stack. The remaining critical exemptions are task 8.6.

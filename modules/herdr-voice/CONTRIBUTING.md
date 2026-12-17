@@ -14,6 +14,9 @@ This guide is for anyone who changes the herdr-voice mod, person or agent. The r
 | `docs/journeys/` | Storyboards and GIFs generated from the journeys by `just journey-run`; do not edit. |
 | `docs/demo.gif` | The README demo, generated from `demo.journey.ts` by `just journey-run`; do not edit. |
 
+To try the mod from a clone, copy `mod/` to `mods/herdr-voice/` in your Herdr home instead of unzipping a release
+(the folder must be called `herdr-voice`), then run `herdr-app check` on it.
+
 ## How the mod talks to Earful
 
 - **Only the public interface** (ADR 0003, ADR 0006): `earful version --json` to pick the binary (the one on PATH
