@@ -719,6 +719,50 @@ fn cli_start_waits_until_the_microphone_records() {
     assert_eq!(code, 0);
 }
 
+/// A microphone slower than the wait: `earful start` says it is still starting and exits 0; the dictation goes on
+/// recording after the command returns, and `earful finish` ends it as usual.
+#[test]
+fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
+    let script = json!({"version": 1, "open_delay_ms": 4000,
+        "transcripts": [{"result": "text", "text": "slow mic", "delay_ms": 0}]});
+    let (env, _info) = serve_script("clislower", script, None);
+    let begun = Instant::now();
+    let (code, started) = env.run_json(&["start", "--sink", "return", "--json"]);
+    let waited = begun.elapsed();
+    assert_eq!(code, 0, "{started}");
+    assert_eq!(started["state"], "starting", "{started}");
+    assert!(
+        waited >= Duration::from_secs(3) && waited < Duration::from_millis(3900),
+        "waited {waited:?}"
+    );
+    let text = env.run(&["start", "--help"]);
+    let help = String::from_utf8_lossy(&text.stdout);
+    for documented in ["state", "recording", "starting", "ended"] {
+        assert!(
+            help.contains(documented),
+            "start --help names {documented}: {help}"
+        );
+    }
+    let (_, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(status["state"]["sessions"][0]["state"], "starting");
+    let recording = wait_for(Duration::from_secs(3), || {
+        let (_, status) = env.run_json(&["status", "--json"]);
+        (status["state"]["sessions"][0]["state"] == "recording").then_some(())
+    });
+    assert!(
+        recording.is_some(),
+        "the dictation records after start returned"
+    );
+    let (code, finished) = env.run_json(&["finish", "--json"]);
+    assert_eq!(code, 0, "{finished}");
+    let last = wait_for(Duration::from_secs(2), || {
+        let (_, last) = env.run_json(&["last", "--json"]);
+        (!last.is_null()).then_some(last)
+    })
+    .expect("a last result");
+    assert_eq!(last["text"], "slow mic");
+}
+
 /// A microphone that fails to open is an error of `earful start`, with the device and where to look next.
 #[test]
 fn cli_start_fails_when_the_microphone_fails() {
@@ -731,6 +775,10 @@ fn cli_start_fails_when_the_microphone_fails() {
     assert!(message.contains("USB Mic"), "{message}");
     let hint = failed["error"]["hint"].as_str().unwrap();
     assert!(hint.contains("earful devices list"), "{hint}");
+    assert!(
+        hint.contains("device=\"USB Headset\""),
+        "names with spaces are quoted: {hint}"
+    );
     // Text mode says it on stderr too.
     let out = env.run(&["start", "--sink", "return"]);
     assert_eq!(out.status.code(), Some(1));
@@ -761,6 +809,7 @@ fn cli_lists_the_input_devices() {
             {"name": "USB Headset", "default": false}
         ])
     );
+    assert_eq!(listed["total"], 2);
     let out = env.run(&["devices", "list"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("USB Headset"), "{text}");
@@ -770,6 +819,7 @@ fn cli_lists_the_input_devices() {
     let (code, listed) = env.run_json(&["devices", "list", "--json"]);
     assert_eq!(code, 0, "{listed}");
     assert_eq!(listed["devices"], json!([]));
+    assert_eq!(listed["total"], 0);
 }
 
 #[test]

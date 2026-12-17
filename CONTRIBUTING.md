@@ -57,6 +57,9 @@ never publish.
    `## <version>`: what it is, what it contains, platforms, supply-chain audits, any cargo-vet exemptions it ships
    with, and the verification steps (`sha256sum -c`, `gh attestation verify`). That section is the whole text of
    the GitHub release; a release without one is refused, and `release-features-check` fails earlier.
+   Changes collect under `## Unreleased` as they merge: rename it to `## <version>` and fill in its `<…>`
+   placeholders (such as the tested herdr-app version). A release is refused while `## Unreleased` remains or the
+   section's prose (outside code) still holds a `<…>` placeholder.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
 3. `earful-release.yml` does the rest. If a job fails, fix it and run the workflow again for the tag. How the
@@ -66,8 +69,8 @@ never publish.
 
 1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for `linux-x86_64`
    and `linux-aarch64`, the tarball's URL and its SHA-256 from `SHA256SUMS`. `lock-check` fails until all of it
-   matches the published release. Set `version` in `mod/mod.json`, and write the release's `## <version>` section
-   in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
+   matches the published release. Set `version` in `mod/mod.json`, and turn `## Unreleased` into the release's
+   `## <version>` section in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'

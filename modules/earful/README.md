@@ -42,8 +42,8 @@ from your CPU and GPU. Keep them together; a symlink to `earful` is fine. The re
 the build provenance with `gh attestation verify`, which prints nothing and exits 0 when the file is verified.
 
 **With Nix** (the way on NixOS): `nix profile add github:dafrick/herdr-voice/earful-v<version>#earful` installs a
-release, built from its source for the CPU baseline, with no GPU support. There is no binary cache, so it builds
-from source, which takes a few minutes. Leave out `/earful-v<version>` to build `main` instead. For one run without
+release (`nix profile install` on older Nix), built for the CPU baseline, with no GPU support. There is no binary
+cache, so it builds from source, which takes a few minutes. Leave out `/earful-v<version>` to build `main` instead. For one run without
 installing: `nix run github:dafrick/herdr-voice/earful-v<version>#earful -- version`.
 
 **From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful`. The binary is
@@ -97,7 +97,7 @@ Without a model, `earful start` fails with `error_model`, and without a working 
 ```sh
 earful                                       # is the service running, and what to run next
 earful config get                            # the settings
-earful devices list                          # the microphones, for `earful config set device=NAME`
+earful devices list                          # the microphones, for `earful config set device="NAME"`
 earful config set language=de limit_s=120    # change settings; values are TOML or plain text
 earful config set 'rules=[{from = "cloud code", to = "Claude Code"}]' --dry-run
 ```
