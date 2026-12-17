@@ -522,7 +522,10 @@
       "id": "keep-downloading",
       "kind": "you",
       "title": "You press Esc: “Keep editing”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup does not show \"Stop downloading small?\"",
+        "herdr-voice/popup shows \"Downloading small · 50%\""
+      ],
       "column": 6,
       "row": 1,
       "paths": [

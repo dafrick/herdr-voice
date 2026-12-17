@@ -72,6 +72,20 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
+  test("Service stopped while recording", async ({ herdr, journey, earful }) => {
+    await earful.start({ audio: await tone(earful), transcripts: [{ result: "text", text: "Not this", delay_ms: 300 }] });
+    await agentReady(herdr, journey);
+    await press(herdr, journey);
+    await journey.check("recording", "The mic grows into × · level meter · ■ and records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.service("service-stopped", "Earful is stopped while you speak (pkill earful)", { branch: "service stopped" }, () => earful.terminate());
+    await journey.outcome("lost-stopped", "The mic says the dictation was lost, not “Discarded”: you cancelled nothing", async () => {
+      await expect(herdr).toShowInMod(mod, "Dictation lost · Earful stopped");
+      await expect(herdr).not.toShowInMod(mod, "Discarded");
+    });
+  });
+
   test("Service stops while recording", async ({ herdr, journey, earful }) => {
     await earful.start({ audio: await tone(earful), transcripts: [{ result: "text", text: "Back again", delay_ms: 300 }] });
     const terminal = await agentReady(herdr, journey);

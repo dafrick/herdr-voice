@@ -159,11 +159,13 @@ test("a practice cancelled by setup leaves the mic quiet; one the person cancell
   byMic.cancelRequested("d-2");
   assert.equal(ended(byMic, "d-2").kind, "discarded");
 
-  // A dictation into a terminal shows Discarded whoever cancelled it, as before.
+  // A dictation into a terminal cancelled elsewhere shows Discarded once the connection stays open (Earful stopping
+  // closes it, and then the dictation was lost: control.test.ts).
   const normal = new Control();
   normal.attempt("t1");
   normal.started("d-3", "t1");
-  assert.equal(ended(normal, "d-3").kind, "discarded");
+  assert.equal(ended(normal, "d-3"), null);
+  assert.equal(normal.confirmCancel("d-3").kind, "discarded");
 });
 
 test("only the window ends the shared practice session; another setup view ends only its own (review of #45, A)", () => {

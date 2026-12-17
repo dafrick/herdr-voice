@@ -16,6 +16,7 @@
         "no-microphone",
         "no-model",
         "picked-microphone-missing",
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -38,6 +39,7 @@
         "no-microphone",
         "no-model",
         "picked-microphone-missing",
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -116,6 +118,7 @@
       "column": 2,
       "row": 6,
       "paths": [
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -217,6 +220,7 @@
       "column": 3,
       "row": 6,
       "paths": [
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -270,12 +274,23 @@
       ]
     },
     {
+      "id": "service-stopped",
+      "kind": "service",
+      "title": "Earful is stopped while you speak (pkill earful)",
+      "checks": [],
+      "column": 4,
+      "row": 4,
+      "paths": [
+        "service-stopped-while-recording"
+      ]
+    },
+    {
       "id": "service-dies",
       "kind": "service",
       "title": "Earful dies while you speak",
       "checks": [],
       "column": 4,
-      "row": 4,
+      "row": 5,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -286,7 +301,7 @@
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 5,
+      "row": 6,
       "paths": [
         "transcription-fails"
       ]
@@ -346,6 +361,20 @@
       ]
     },
     {
+      "id": "lost-stopped",
+      "kind": "outcome",
+      "title": "The mic says the dictation was lost, not “Discarded”: you cancelled nothing",
+      "checks": [
+        "herdr-voice shows \"Dictation lost · Earful stopped\"",
+        "herdr-voice does not show \"Discarded\""
+      ],
+      "column": 5,
+      "row": 4,
+      "paths": [
+        "service-stopped-while-recording"
+      ]
+    },
+    {
       "id": "lost",
       "kind": "outcome",
       "title": "The mic says the dictation was lost",
@@ -353,7 +382,7 @@
         "herdr-voice shows \"Dictation lost · Earful stopped\""
       ],
       "column": 5,
-      "row": 4,
+      "row": 5,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -367,7 +396,7 @@
         "herdr-voice shows \"Show\""
       ],
       "column": 5,
-      "row": 5,
+      "row": 6,
       "paths": [
         "transcription-fails"
       ]
@@ -539,6 +568,7 @@
         "no-microphone",
         "no-model",
         "picked-microphone-missing",
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -590,6 +620,7 @@
       "from": "idle",
       "to": "press-key",
       "paths": [
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
@@ -754,9 +785,18 @@
       "from": "press-key",
       "to": "recording",
       "paths": [
+        "service-stopped-while-recording",
         "service-stops-while-recording",
         "transcription-fails"
       ]
+    },
+    {
+      "from": "recording",
+      "to": "service-stopped",
+      "paths": [
+        "service-stopped-while-recording"
+      ],
+      "branch": "service stopped"
     },
     {
       "from": "recording",
@@ -771,6 +811,13 @@
       "to": "press-key-again",
       "paths": [
         "transcription-fails"
+      ]
+    },
+    {
+      "from": "service-stopped",
+      "to": "lost-stopped",
+      "paths": [
+        "service-stopped-while-recording"
       ]
     },
     {
@@ -891,6 +938,18 @@
         "using-default",
         "click-change",
         "change-list"
+      ]
+    },
+    {
+      "name": "Service stopped while recording",
+      "slug": "service-stopped-while-recording",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "service-stopped",
+        "lost-stopped"
       ]
     },
     {

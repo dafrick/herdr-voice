@@ -817,7 +817,7 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   the catalogue's, else "Check your connection and retry." The detail (an HTTP status) goes to the log only. The
   model list stays; its button is "Retry" for the failed model and "Download <id>" for another.
 
-### 22. Owner acceptance of rc.1 (tasks 7.12–7.14)
+### 22. Owner acceptance of rc.1 (tasks 7.12–7.15)
 - **Mic removed.** herdr delivers the toggle only to placed copies, so removing the mic outright left no copy and
   the key did nothing. "Remove the mic" now places the hidden copy instead, as "Skip, use the key" does: in place on
   a personal layout, and on our copy of a built-in layout in place too, retitled "+ key" (it no longer switches back
@@ -858,6 +858,11 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   the language list (↑/↓ and Enter), C copies (cancels the download while one runs, as setup's C does), I inserts
   again, Enter saves (S is "Run setup again"), R removes and A adds the mic, so journeys and keyboard users reach
   them. "Run setup again" with unsaved settings or a download under way asks first, as closing does.
+- **Earful stopped.** Stopped with SIGTERM, Earful cancels the dictation (outcome `cancelled`, no reason) and then
+  closes the connections, so the mic showed "Discarded". Now "Discarded" shows at once only for a cancel this copy
+  asked for (× or a press while starting). Another cancel waits 800 ms: if the connection closes meanwhile, the
+  control says "Dictation lost · Earful stopped", as for a crash; if not, it was a cancel from elsewhere (another
+  app, the CLI) and shows "Discarded".
 - **Language list.** "Auto-detect", then the common languages, then the rest of Earful's list by name, A to Z.
   `lib/settings.js` holds the codes and names: the protocol gives no list (only "an ISO 639-1 code"), and the mod
   may not read Earful's source (ADR 0003), so the list is Whisper's languages that have such a code, and a code

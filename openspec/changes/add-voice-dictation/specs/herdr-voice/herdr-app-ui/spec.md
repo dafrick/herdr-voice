@@ -353,8 +353,10 @@ to dictate" and start nothing.
 
 #### Scenario: Service stops during a dictation
 - **GIVEN** the mod is connected and a dictation it started is recording
-- **WHEN** the connection closes because the service died
-- **THEN** the control shows that the dictation was lost, and the next press connects again
+- **WHEN** the connection closes because the service died, or was stopped (`pkill earful`), which cancels the
+  dictation before it closes the connection
+- **THEN** the control shows that the dictation was lost ("Dictation lost · Earful stopped"), never "Discarded",
+  and the next press connects again
 
 #### Scenario: Service exits when idle
 - **GIVEN** the mod is connected and the service exits after its idle time
