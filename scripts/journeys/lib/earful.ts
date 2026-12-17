@@ -114,6 +114,7 @@ export class Earful {
   private child: ChildProcess | null = null;
   private server: Server | null = null;
   private log = "";
+  private readonly givenUp = new Set<string>();
 
   constructor(herdr: Herdr) {
     this.herdr = herdr;
@@ -182,8 +183,14 @@ export class Earful {
         return;
       }
       res.writeHead(200, { "content-length": body.length, "content-type": "application/octet-stream" });
-      if (hold.some((id) => req.url === `/models/${id}.bin`)) res.write(body.subarray(0, body.length >> 1));
-      else res.end(body);
+      const held = hold.find((id) => req.url === `/models/${id}.bin`);
+      if (held) {
+        // Earful closing the request is how a cancel (`models.cancel`) shows here: `givenUpDownloads`.
+        req.socket.on("close", () => {
+          if (!res.writableEnded) this.givenUp.add(held);
+        });
+        res.write(body.subarray(0, body.length >> 1));
+      } else res.end(body);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     this.server = server;
@@ -263,6 +270,11 @@ export class Earful {
   terminate(): void {
     this.child?.kill("SIGTERM");
     this.child = null;
+  }
+
+  /** The held downloads (`serveRelease({hold})`) that Earful gave up before they ended, as after `models.cancel`. */
+  givenUpDownloads(): string[] {
+    return [...this.givenUp];
   }
 
   /** What the scripted clipboard holds, or null when nothing was copied. */

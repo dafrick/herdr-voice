@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COMMON_LANGUAGES, LANGUAGES, buttonLabel, closeQuestion, languageChoices, languageName, limitError, modelChoices, unsavedChanges } from "../../mod/lib/settings.js";
+import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -82,4 +82,20 @@ test("closing asks about unsaved settings, else about a download still under way
   assert.equal(closeQuestion({ unsaved: true, download: { id: "small" } }), "save");
   assert.equal(closeQuestion({ unsaved: false, download: { id: "small" } }), "download");
   assert.equal(closeQuestion({ unsaved: false, download: null }), null);
+});
+
+test("“Save changes?” says that a download under way stops too (review of #46, new 3)", () => {
+  assert.deepEqual(questionLines("save", { download: null }), ["Save changes?"]);
+  assert.deepEqual(questionLines("save", { download: { id: "small" } }), ["Save changes?", "Downloading small stops too"]);
+  assert.deepEqual(questionLines("download", { download: { id: "small" } }), ["Stop downloading small?"]);
+  assert.deepEqual(questionLines(null, { download: { id: "small" } }), []);
+});
+
+test("an answer goes on to what asked: closing, or setup for “Run setup again” (review of #46, new 1)", () => {
+  assert.deepEqual(afterAnswer("save", { then: "close" }), { save: true, go: "close" });
+  assert.deepEqual(afterAnswer("discard", { then: "close" }), { save: false, go: "close" });
+  assert.deepEqual(afterAnswer("save", { then: "setup" }), { save: true, go: "setup" });
+  assert.deepEqual(afterAnswer("discard", { then: "setup" }), { save: false, go: "setup" });
+  assert.deepEqual(afterAnswer("stop", { then: "setup" }), { save: false, go: "setup" });
+  assert.deepEqual(afterAnswer("keep", { then: "setup" }), { save: false, go: null }, "only Keep editing stays");
 });

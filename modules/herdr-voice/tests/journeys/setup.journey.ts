@@ -615,7 +615,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).not.toShowFloat("herdr-voice-mic");
       });
       await journey.check("window-stuck", "Setup's window says another step needs doing first and offers “Back to setup”", async () => {
-        await expect(herdr).toShowInMod(popup, "Setup needs a step before you can try it: Add the mic.");
+        await expect(herdr).toShowInMod(popup, "Setup needs a step before you can try it: add the mic.");
         await expect(herdr).toShowInMod(popup, "Back to setup");
       });
       await journey.you("back-to-setup", "You press Enter: “Back to setup”", async () => {

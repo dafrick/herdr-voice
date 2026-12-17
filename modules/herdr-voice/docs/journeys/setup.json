@@ -1312,7 +1312,7 @@
       "kind": "check",
       "title": "Setup's window says another step needs doing first and offers “Back to setup”",
       "checks": [
-        "herdr-voice/popup shows \"Setup needs a step before you can try it: Add the mic.\"",
+        "herdr-voice/popup shows \"Setup needs a step before you can try it: add the mic.\"",
         "herdr-voice/popup shows \"Back to setup\""
       ],
       "column": 7,

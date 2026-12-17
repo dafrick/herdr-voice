@@ -636,7 +636,7 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   × on that Busy only closes it, since the text already spoken is kept. Someone else's session (from `event.state`, or a `busy` reply) shows "Busy · in
   <pane>" from its `target_label`, or "Busy · <label or owner>" when that is no terminal; × cancels it.
 - **Control.** One floating block, 32 px high: minimal 40 px (mic, check, crossed-out mic, with a 7 px badge dot: setup in
-  the accent colour, kept in the warning colour, error in the error colour); small (110–170 px, an icon and a word: "Starting"
+  the accent colour, kept in the warning colour, error in the error colour); small (110–200 px, an icon and a word: "Starting"
   with a pulsing mic, "Transcribing" with a spinning ring, "Discarded", "Busy · in <pane>"; × appears on hover
   while starting or transcribing); expanded (200 px: × · eight bars · ■, plus the remaining seconds in the warning colour in the
   last 30 s); a note (a warning icon or a coloured dot, one line, at most one action button; a click anywhere on it
@@ -832,7 +832,8 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
 - **Text size.** The control's words, note actions and countdown are 14 px (were 12; the owner asked for a bit
   bigger, and 13 was a small step), with `textWidth` estimating widths at 14 px. The 32 px height, the 18 px icons
   and the 26 px buttons stay: in light and dark screenshots 14 px sits beside them without clipping or crowding.
-  J1.6 has a dark-theme path (the fixture's `appearance`) with "Transcribing" and a note.
+  J1.6 has a dark-theme path (the fixture's `appearance`) with "Transcribing" and a note. The small size grew to
+  200 px at most so "Busy · in <pane>" keeps room; a longer pane name is cut with "…", never the × that closes it.
 - **Unsaved changes.** The model, language, vocabulary, rules and limit wait for Save; the microphone and the key
   are saved at once and never count. The popup compares the fields with the settings Earful last returned. Its
   close button asks "Save changes?" in the footer (Save, Discard, Keep editing; Enter saves, D discards). herdr
@@ -844,7 +845,7 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
 - **A download under way.** Closing while a model the popup started is downloading asks "Stop downloading <id>?"
   (Stop download, Keep editing), the same way, and the reopened popup keeps showing the progress. Leaving the
   popup on purpose (Save, Discard, Stop download) cancels the download with `models.cancel`, so a model never
-  switches with nothing on screen.
+  switches with nothing on screen; with settings unsaved too, "Save changes?" says "Downloading <id> stops too".
 - **Button feedback.** Copy, Copy without replacements, Insert again and Save change their own label for 1.5 s
   ("Copied ✓", "Inserted ✓", "Saved ✓"); the footer keeps only errors and the lock note. Save is disabled while
   nothing is unsaved.
@@ -857,12 +858,16 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   seconds above 0 is an error on Save, as a bad rule is, never a silent no-op. The keys: M opens the model list, G
   the language list (↑/↓ and Enter), C copies (cancels the download while one runs, as setup's C does), I inserts
   again, Enter saves (S is "Run setup again"), R removes and A adds the mic, so journeys and keyboard users reach
-  them. "Run setup again" with unsaved settings or a download under way asks first, as closing does.
+  them; Save and "Run setup again" show their keys as the lists do. "Run setup again" with unsaved settings or a
+  download under way asks first, as closing does, and Save, Discard or Stop download then go on into setup.
 - **Earful stopped.** Stopped with SIGTERM, Earful cancels the dictation (outcome `cancelled`, no reason) and then
   closes the connections, so the mic showed "Discarded". Now "Discarded" shows at once only for a cancel this copy
   asked for (× or a press while starting). Another cancel waits 800 ms: if the connection closes meanwhile, the
   control says "Dictation lost · Earful stopped", as for a crash; if not, it was a cancel from elsewhere (another
-  app, the CLI) and shows "Discarded".
+  app, the CLI) and shows "Discarded". A new press within the wait drops it.
+- **Earful not running in setup.** Setup that cannot reach an installed Earful (it stopped, or never started) shows
+  the Earful step as "Start the dictation service" with "Start Earful", and its window names that step, not the
+  model's: the models are unknown without a connection.
 - **Language list.** "Auto-detect", then the common languages, then the rest of Earful's list by name, A to Z.
   `lib/settings.js` holds the codes and names: the protocol gives no list (only "an ISO 639-1 code"), and the mod
   may not read Earful's source (ADR 0003), so the list is Whisper's languages that have such a code, and a code
