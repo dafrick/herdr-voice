@@ -27,18 +27,22 @@ pub const LIMIT_MARGIN: Duration = Duration::from_secs(5);
 /// No audio for this long, after the first, counts as a lost device by default.
 pub const STALL: Duration = Duration::from_secs(1);
 /// How long a device that opened may take to send its first audio by default: a Bluetooth headset switching
-/// profile, or a sound server waking from suspend, can take over a second.
-pub const FIRST_AUDIO: Duration = Duration::from_secs(5);
+/// profile or negotiating its codec, or a sound server waking from suspend, can take seconds. Too short ends a
+/// working headset; too long only keeps a dictation `starting` longer, which the person can cancel.
+pub const FIRST_AUDIO: Duration = Duration::from_secs(8);
 /// How far ahead of the clock since opening the audio may be by default before the device counts as no
 /// microphone (ALSA's `null` sends zeros as fast as they are taken).
 pub const MAX_AHEAD: Duration = Duration::from_secs(2);
+/// How long after the first audio running ahead fails capture by default. `null` runs ahead within
+/// milliseconds; later, a device whose clock runs fast only stops the recording, which keeps its audio.
+pub const PACE_WINDOW: Duration = Duration::from_secs(3);
 
 /// Why capture failed. The device is released before anyone hears of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// The device sent no audio within the first-audio time.
     NoAudio,
-    /// The device sent audio much faster than real time, so it is no microphone.
+    /// The device sent audio much faster than real time, soon after its first audio, so it is no microphone.
     TooFast,
     /// Processing failed (the resampler); for logs only.
     Internal(String),
@@ -49,7 +53,7 @@ impl Failure {
     pub fn detail(&self, device: &str) -> String {
         match self {
             Self::NoAudio => format!("{device} (it sent no audio)"),
-            Self::TooFast => format!("{device} (it sent audio faster than real time)"),
+            Self::TooFast => format!("{device} (it isn't a working microphone)"),
             Self::Internal(_) => device.to_owned(),
         }
     }
@@ -75,7 +79,8 @@ pub enum CaptureEvent {
     /// The device went away, or delivered nothing for the stall time after its first audio. Capture keeps what it
     /// has; finish the session as usual with note `mic_lost`. Sent once.
     Lost,
-    /// The recording reached the limit plus [`LIMIT_MARGIN`]; later audio is dropped. Finish the session. Sent once.
+    /// The recording reached the limit plus [`LIMIT_MARGIN`], or the device ran ahead of the clock after the pace
+    /// window; later audio is dropped. Finish the session. Sent once.
     Full,
     /// Capture failed and stopped; the device is already released. [`Capture::finish`] returns the error.
     Failed(Failure),
@@ -90,8 +95,11 @@ pub struct CaptureOptions {
     pub stall: Duration,
     /// No first audio this long after opening fails capture ([`Failure::NoAudio`]).
     pub first_audio: Duration,
-    /// Audio this far ahead of the clock since opening fails capture ([`Failure::TooFast`]).
+    /// Audio this far ahead of the clock since opening fails capture ([`Failure::TooFast`]) within
+    /// `pace_window` of the first audio; later it stops the recording as [`CaptureEvent::Full`] does.
     pub max_ahead: Duration,
+    /// How long after the first audio running ahead fails capture.
+    pub pace_window: Duration,
     /// Test hook: fail as a resampler error would after this many input samples.
     #[cfg(test)]
     pub(crate) fail_after: Option<usize>,
@@ -105,6 +113,7 @@ impl CaptureOptions {
             stall: STALL,
             first_audio: FIRST_AUDIO,
             max_ahead: MAX_AHEAD,
+            pace_window: PACE_WINDOW,
             #[cfg(test)]
             fail_after: None,
         }
@@ -190,6 +199,8 @@ pub fn start(
         stall: options.stall,
         first_audio: options.first_audio,
         max_ahead: options.max_ahead,
+        pace_window: options.pace_window,
+        first_heard: None,
         opened_at,
         sample_rate: info.sample_rate,
         input_seen: 0,
@@ -288,6 +299,9 @@ struct Worker {
     stall: Duration,
     first_audio: Duration,
     max_ahead: Duration,
+    pace_window: Duration,
+    /// When the first audio arrived: the start of the pace window.
+    first_heard: Option<Instant>,
     /// When the device opened: the clock for the first-audio time and the pace check.
     opened_at: Instant,
     /// The device's rate, for the pace check.
@@ -334,6 +348,7 @@ impl Worker {
                 last_audio = Some(Instant::now());
                 if !self.heard {
                     self.heard = true;
+                    self.first_heard = Some(Instant::now());
                     (self.on_event)(CaptureEvent::Audio);
                 }
                 self.process(&buf[..n])?;
@@ -368,14 +383,31 @@ impl Worker {
         Ok(())
     }
 
-    /// Fails when the audio taken so far is more than `max_ahead` ahead of the clock since the device opened. A
-    /// worker that fell behind only ever sees less audio than the clock, never more.
-    fn check_pace(&self) -> Result<(), Failure> {
+    /// Checks that the audio taken so far is at most `max_ahead` ahead of the clock since the device opened. A
+    /// worker that fell behind only ever sees less audio than the clock, never more. Within the pace window it
+    /// fails; later it stops keeping audio and reports [`CaptureEvent::Full`], so the recording so far is kept.
+    fn check_pace(&mut self) -> Result<(), Failure> {
+        if self.full {
+            return Ok(());
+        }
         let audio = Duration::from_secs_f64(self.input_seen as f64 / f64::from(self.sample_rate));
         let ahead = audio.saturating_sub(self.opened_at.elapsed());
-        if ahead > self.max_ahead {
+        if ahead <= self.max_ahead {
+            return Ok(());
+        }
+        let early = self
+            .first_heard
+            .is_none_or(|t| t.elapsed() < self.pace_window);
+        if early {
             return Err(Failure::TooFast);
         }
+        eprintln!(
+            "earful: the device runs {} ms ahead of the clock; recording stopped",
+            ahead.as_millis()
+        );
+        self.max_samples = self.samples.len();
+        self.full = true;
+        (self.on_event)(CaptureEvent::Full);
         Ok(())
     }
 
@@ -883,6 +915,27 @@ mod tests {
         assert!(Failure::TooFast.detail("null").starts_with("null"));
         let finished = finish_within(capture, Duration::from_secs(2)).expect("finish returns");
         assert!(matches!(finished, Err(AudioError::Open { .. })));
+    }
+
+    #[test]
+    fn running_ahead_later_on_stops_the_recording_and_keeps_its_audio() {
+        // Past the first seconds, a device whose clock runs fast (rather than `null`) never loses a dictation.
+        let source = FileSource::new("drifting", vec![], 48_000).pace(Pace::Flood);
+        let mut o = options();
+        o.pace_window = Duration::ZERO;
+        let (tx, rx) = mpsc::channel();
+        let capture = start(&source, &DeviceChoice::System, &o, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let ended = rx
+            .iter()
+            .find(|e| matches!(e, CaptureEvent::Failed(_) | CaptureEvent::Full));
+        assert_eq!(ended, Some(CaptureEvent::Full));
+        let rec = finish_within(capture, Duration::from_secs(2))
+            .expect("finish returns")
+            .unwrap();
+        assert!(rec.full && !rec.samples.is_empty());
     }
 
     #[test]

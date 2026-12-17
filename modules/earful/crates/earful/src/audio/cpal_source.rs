@@ -59,7 +59,7 @@ fn device_list(
 impl AudioSource for CpalSource {
     fn devices(&self) -> Result<Vec<Device>, AudioError> {
         let host = cpal::default_host();
-        let default = host.default_input_device().and_then(|d| device_name(&d));
+        let default = host.default_input_device().and_then(|d| usable_name(&d));
         let devices = host.input_devices().map_err(|e| AudioError::Open {
             device: "system".into(),
             message: e.to_string(),
@@ -73,15 +73,20 @@ impl AudioSource for CpalSource {
 
     fn open(&self, choice: &DeviceChoice, sink: FrameSink) -> Result<OpenInput, AudioError> {
         let host = cpal::default_host();
+        // A pseudo-device is never opened, even as the system's default (then there is no usable input).
+        let default = || {
+            host.default_input_device()
+                .filter(|d| d.description().map_or(true, |desc| records(desc.driver())))
+        };
         let (device, fallback) = match choice {
-            DeviceChoice::System => (host.default_input_device(), false),
+            DeviceChoice::System => (default(), false),
             DeviceChoice::Named(name) => {
                 let named = host.input_devices().ok().and_then(|mut it| {
                     it.find(|d| usable_name(d).as_deref() == Some(name.as_str()))
                 });
                 match named {
                     Some(d) => (Some(d), false),
-                    None => (host.default_input_device(), true),
+                    None => (default(), true),
                 }
             }
         };

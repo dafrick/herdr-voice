@@ -15,6 +15,7 @@
 
 pub mod last;
 mod quiet;
+mod release;
 mod run;
 #[cfg(feature = "test-mode")]
 pub mod testmode;
@@ -226,6 +227,11 @@ struct Inner {
     testing: Mutex<Option<Testing>>,
     /// Serializes `devices.monitor` calls, so one test's devices are closed before the next one's open.
     monitor_lock: tokio::sync::Mutex<()>,
+    /// The microphone a cancelled session is still releasing: the next start or device test waits for it.
+    releasing: Mutex<Option<Arc<release::Release>>>,
+    /// Test hook: how long to wait for a pending release, in place of [`release::RELEASE_WAIT`].
+    #[cfg(test)]
+    release_wait: Mutex<Option<std::time::Duration>>,
     #[cfg(test)]
     device_hooks: Mutex<DeviceHooks>,
     #[cfg(test)]
@@ -258,6 +264,42 @@ impl Drop for DeviceTestGuard {
                 Err(_) => drop(test),
             }
         }
+    }
+}
+
+impl Inner {
+    /// Hands the microphone `device` to a pending release: the next start or device test waits for it.
+    fn releasing(&self, release: Arc<release::Release>) {
+        *self.releasing.lock().unwrap_or_else(|e| e.into_inner()) = Some(release);
+    }
+
+    /// Waits for a pending release of the microphone, at most [`release::RELEASE_WAIT`]. Blocks. Fails with the
+    /// device's name when it is still being released.
+    fn wait_for_release(&self) -> Result<(), String> {
+        let pending = self
+            .releasing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(release) = pending else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        let limit = self
+            .release_wait
+            .lock()
+            .unwrap()
+            .unwrap_or(release::RELEASE_WAIT);
+        #[cfg(not(test))]
+        let limit = release::RELEASE_WAIT;
+        if !release.wait(limit) {
+            return Err(release.device().to_owned());
+        }
+        let mut slot = self.releasing.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|r| Arc::ptr_eq(r, &release)) {
+            *slot = None;
+        }
+        Ok(())
     }
 }
 
@@ -361,6 +403,9 @@ impl Engine {
                 active: Mutex::new(None),
                 testing: Mutex::new(None),
                 monitor_lock: tokio::sync::Mutex::new(()),
+                releasing: Mutex::new(None),
+                #[cfg(test)]
+                release_wait: Mutex::default(),
                 #[cfg(test)]
                 device_hooks: Mutex::default(),
                 #[cfg(test)]
@@ -653,6 +698,14 @@ impl Engine {
         }
         // A test already running closes its devices first, so they are free to open again.
         self.stop_device_test(None).await?;
+        // So does a cancelled dictation; past the wait, the microphone is not opened twice.
+        let inner = Arc::clone(&self.inner);
+        if blocking(move || inner.wait_for_release()).await?.is_err() {
+            return Err(protocol_error(
+                ErrorCode::Busy,
+                "the microphone is still being released",
+            ));
+        }
         let id = random_id("t")?;
         #[cfg(test)]
         let (limit, panic) = {
