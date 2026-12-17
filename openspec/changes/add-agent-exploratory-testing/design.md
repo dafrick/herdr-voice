@@ -43,8 +43,9 @@ piper sounds more natural, but needs a downloaded voice model, so we don't use i
 and is never shipped. Under ADR 0020 (Proposed in #31) it takes the lowest tier. Task 1.3 records that.
 
 ### 3. Real-audio journeys are a separate kind
-ADR 0018 requires journeys to run against Earful's test mode and to check in storyboards. Real audio and real models
-give text and timing that vary, so real-audio journeys:
+ADR 0018 covers the user journeys: they run against Earful's test mode and check in storyboards. Real-audio runs
+are a different kind of test, outside that record, so ADR 0018 stays as it is. Real audio and real models give
+text and timing that vary, so real-audio journeys:
 - are Playwright journeys with `test.use({ journeyOptions: { earful: "real" } })`, in files named
   `*.real.journey.ts`, which `journey-run` and `journey-check` skip and `just journey-real` alone runs;
 - write no storyboard and nothing that is checked in; screenshots and a GIF of each path go to
@@ -62,6 +63,8 @@ model from Earful's real catalogue. It runs once per release candidate, so the c
 every release candidate.
 
 CI runs `journey-real` on every `*-rc.*` tag and by hand (a workflow like `model-test.yml`, caching the models).
+The budget is about 15 minutes. If the job takes more than about 20, it is trimmed. The agent's run of the
+release-candidate plan comes on top.
 
 ### 4. `just explore`: one sandbox, kept until stopped
 `just explore [--release <tag>]` starts: a virtual mic, a headless herdr-app through `lib/herdr.ts` with its own
@@ -145,8 +148,3 @@ espeak-ng speech was good enough for Whisper.
   them.
 - [Agents' taste differs from the owner's] → The rc.1 trial caught 9 of the owner's 13 findings; the owner still
   reviews every release candidate's report.
-
-## Open Questions
-
-- Does a real-audio journey kind need ADR 0018 amended, or is design 3 enough?
-- `journey-real` in CI on release-candidate tags, or only the agent run?
