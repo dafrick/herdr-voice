@@ -333,7 +333,8 @@ picker; a device test (`devices.monitor`, decision 17) gives a live level per de
 
 ### 15. Practice dictation in setup
 The last setup step runs a real dictation with sink `return`, so nothing is typed anywhere, and coaches each state
-of the control as it appears. A flat level for 4 s opens the microphone picker.
+of the control as it appears. The person starts and finishes it with the real mic and the real key, so the practice
+teaches what they will do later (owner feedback on rc.1). A flat level for 4 s opens the microphone picker.
 
 ### 16. Testing with test mode and real models
 Unit tests and journeys use Earful's `test-mode` (ADR 0018): scripted transcription, no model. That cannot show a
@@ -710,8 +711,8 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
 
 - **Where.** Setup is the popup's first view (`setup.js`): five steps in order, each a done line with a check mark
   or, for the first step not done, its text and buttons: "Install the dictation service" (or "Update Earful"),
-  "Pick a speech model", "Choose the toggle key", "Add the mic", "Try it". The palette entry "Dictation: set up,
-  last result and settings" opens it with `mod.open`, which needs no copy of the mod in the layout, so setup can
+  "Pick a speech model", "Choose the toggle key", "Add the mic", "Try it". The palette entry "Voice: set up and
+  settings" opens it with `mod.open`, which needs no copy of the mod in the layout, so setup can
   start before the mic is placed; the mic opens it from its setup badge. After setup has ended (shared
   `herdr-voice.setup-done`) the palette entry opens the last result and settings, whose "Mic" row has "Remove the
   mic" or "Set up…". Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
@@ -753,12 +754,24 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   finished by the copy that acts on the next toggle; another app's dictation stays "Busy". The
   leases last 15 s, and each copy renews its own on a 5 s heartbeat while it runs, so a long dictation keeps its
   copy and a copy that is gone loses its leases within 15 s; a copy that closes gives them up at once. The start
-  target is always the acting copy's `focused().terminal`. While setup's practice runs, the popup holds shared
-  `herdr-voice.practice` (15 s, renewed on its own heartbeat, dropped when practice ends or the popup closes) and
-  takes the toggle key itself; the mic ignores it.
-- **Practice.** A dictation with sink `return` on the popup's own connection; the step coaches each state
-  ("Starting… wait for the bars before you speak", "Speak now…", "Transcribing…"), shows "You said: “…”" and
-  "That's it", then Done. If every level stays at the floor (0.05) for 4 s, it cancels the practice dictation, says
+  target is always the acting copy's `focused().terminal`. While setup shows the practice step, it holds shared
+  `herdr-voice.practice` (`{until, armed}`: 15 s, renewed on its own heartbeat, dropped when practice ends or setup
+  closes). While it is held and armed, the acting copy's toggle and click start and finish a practice dictation
+  instead (below); held but not armed (before "Try it", while the microphones are listed, after the transcript),
+  they do nothing, so nothing is typed into the terminal under setup.
+- **Practice.** "Try it" closes the setup dialog and opens setup again as a `window` overlay (no dimming, the
+  mic stays clickable, the window takes the keyboard for its own Enter, S, W and arrows; Ctrl+Space is a global key
+  and still reaches the mic), 340 x 250 px at the bottom right of herdr's window, just above where "Add the mic"
+  puts the mic, with an arrow down to it. herdr tells a mod neither where a floating block is nor how to anchor an
+  overlay to one, so the spot is worked out from the window's size (`window.viewport_size()`): a mic the person
+  dragged elsewhere is not followed. With the key only (no mic shown) the window is centred. The acting mic copy
+  (design 11) runs the practice dictation: sink `return`, no target, finished by the key or ■ from any pane, and it
+  writes the session id to shared `herdr-voice.practice-session`; setup follows that session on its own connection
+  (`event.state`, `event.level`, `event.result` reach every subscriber), so the mic shows Starting, the live bars,
+  Transcribing and the check mark exactly as in a dictation, and setup shows "I heard: “…”" and "That's it", then
+  Done, which ends setup and closes the window. With the key only, setup draws the live bars itself. The step
+  coaches each state ("Press Ctrl+Space or click the mic, then read aloud:", "Starting… wait for the bars before
+  you speak", "Speak now…", "Transcribing…"). If every level stays at the floor (0.05) for 4 s, it cancels the practice dictation, says
   "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and
   Enter." and lists "System default (<default>)" and
   `devices.list`, each with eight live bars from a device test (`devices.monitor`, decision 17) once the practice
@@ -776,6 +789,13 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   `models.cancel`); a failed one says so ("Couldn't download the larger model <id>. … Retry, or keep <now>.") with
   Retry; then the practice starts over ("Now try again with the larger model."). Without a larger model the button is not shown. Whether the text is poor is the
   person's call: setup cannot know what they read aloud as said, so it never judges the transcript itself.
+- **The end.** Once every step is done or the practice was skipped, setup says "You're set. Press <key> in a
+  terminal to dictate." and its main button is "Done" (Enter), which closes it; after "I heard" Done closes it at
+  once.
+- **Owner feedback on rc.1** (task 7.11). The palette entries and titles start with "Voice", the mod's name, so
+  "set up voice" finds setup; the command ids stay. The Earful step says why it is there: "Earful, a separate local
+  service, turns your speech into text on this machine. No audio leaves it." The practice moved from inside the
+  setup dialog to the real mic and key (above), and setup ends with Done.
 - **Model download fails.** A failed `event.models` ends the progress and the model step says "Dictation
   unavailable: the speech model <id> couldn't be downloaded." and what to do from the cause: "The download server
   refused it. Try again later or pick another model." when the server answered with an error or a file that is not

@@ -215,11 +215,17 @@ or in `keys.json`. It SHALL NOT replace a binding the person already has for tha
 - **THEN** the popup does not change the toggle key and says it can change once the dictation ends
 
 ### Requirement: Palette entries
-The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup.
+The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup, each
+titled with "Voice: " first, so the person finds them all under the mod's name: "Voice: start or finish",
+"Voice: cancel" and "Voice: set up and settings".
 
 #### Scenario: From the palette
-- **WHEN** the person opens the palette and types "dictate"
-- **THEN** the toggle entry is offered and running it toggles dictation
+- **WHEN** the person opens the palette and types "voice"
+- **THEN** the three entries are offered, and running "Voice: start or finish" toggles dictation
+
+#### Scenario: Set up voice
+- **WHEN** the person types "set up voice" in the palette
+- **THEN** "Voice: set up and settings" is offered, and it opens setup until setup has ended
 
 ### Requirement: Result and settings popup
 The system SHALL provide a popup with the last result (copy, copy without replacements, insert again, clear),
@@ -257,6 +263,11 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 The system SHALL install the Earful release named in the mod's lock file with one click: download the release for
 this platform, verify its SHA-256, and place it in Earful's own data folder without root and without changing
 PATH. It SHALL use an `earful` already on PATH instead when that one's protocol meets the mod's need.
+
+#### Scenario: Why it is needed
+- **GIVEN** setup offers to install Earful
+- **THEN** it says in one or two short lines why: a separate local service turns speech into text on this machine,
+  so no audio leaves it
 
 #### Scenario: Install
 - **WHEN** the person clicks "Install" in setup
@@ -298,20 +309,36 @@ while idle.
 - **THEN** the mod has started no process during that hour
 
 ### Requirement: Guided first dictation
-The system SHALL end first-run setup with a practice dictation: it asks the person to press the key and read a
-short sentence, coaches each state of the control as it happens, and shows the transcript in setup instead of
-inserting it anywhere. When the level stays flat it SHALL offer to choose another microphone, and when the person
-says the text looks wrong it SHALL offer a larger model.
+The system SHALL end first-run setup with a practice dictation made with the real mic and the real key: setup
+steps aside beside the mic, the mic shows its real states, and the transcript comes back to setup instead of being
+inserted anywhere. When the level stays flat it SHALL offer to choose another microphone, and when the person says
+the text looks wrong it SHALL offer a larger model.
+
+#### Scenario: Setup steps aside
+- **GIVEN** setup has installed Earful and a model, bound the key and added the mic
+- **WHEN** the person clicks "Try it"
+- **THEN** the setup dialog closes and a small window at the bottom right, just above the mic, says "Press
+  Ctrl+Space or click the mic, then read aloud" (with the key they bound) and shows the sentence and an arrow to the
+  mic; herdr is not dimmed and the mic can be clicked
 
 #### Scenario: Practice works
-- **GIVEN** setup has installed Earful and a model
-- **WHEN** the person presses Ctrl+Space, reads the sentence and presses it again
-- **THEN** setup shows the transcript and "That's it", and nothing was typed into a terminal
+- **GIVEN** setup has stepped aside for the practice
+- **WHEN** the person presses Ctrl+Space (or clicks the mic), reads the sentence and presses it again (or clicks ■)
+- **THEN** the mic shows Starting, then expands to × and its live level bars and ■, then shows Transcribing and
+  its check mark, as in any dictation
+- **AND** setup shows "I heard: “<transcript>”" and "That's it", and nothing was typed into a terminal
+
+#### Scenario: Key only
+- **GIVEN** the person chose "Skip, use the key", so no mic shows
+- **WHEN** they try it
+- **THEN** setup says "Press Ctrl+Space, then read aloud" without mentioning the mic, and shows the live level bars
+  itself while it records
 
 #### Scenario: Can't hear the person
 - **GIVEN** the practice dictation is recording
 - **WHEN** the level stays at its floor for 4 seconds
 - **THEN** setup stops the practice, says "We can't hear you" and lists the microphones with live levels
+- **AND** the toggle key and the mic start no practice while the list is shown
 
 #### Scenario: Skip while the microphones are listed
 - **GIVEN** setup lists the microphones with live levels
@@ -332,3 +359,16 @@ says the text looks wrong it SHALL offer a larger model.
 #### Scenario: Skip the practice
 - **WHEN** the person clicks "Skip"
 - **THEN** setup ends and dictation works as normal
+
+### Requirement: A clear end to setup
+The system SHALL end setup with a "Done" button that closes it, once every step is done or the practice was
+skipped, besides Esc.
+
+#### Scenario: Done after the practice
+- **GIVEN** setup shows "I heard: “…”"
+- **WHEN** the person clicks "Done" (or presses Enter)
+- **THEN** setup is over and closes
+
+#### Scenario: Done after skipping
+- **GIVEN** the person skipped the practice
+- **THEN** setup says "You're set. Press <key> in a terminal to dictate." with "Done", which closes it
