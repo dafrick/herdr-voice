@@ -13,7 +13,8 @@ import { checking, closeOverlay, exec, keys, layout, nextCommand, props, run, se
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
 import { isCopy, micIn, withoutMic } from "./lib/placement.js";
-import { SETUP_DONE_KEY, SetupFlow } from "./setup.js";
+import { SETUP_DONE_KEY, SetupFlow, levelBars } from "./setup.js";
+import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { HEARTBEAT_MS } from "./lib/leader.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
@@ -61,10 +62,14 @@ export class Popup {
     // From `mod.open` (the palette) there is no section: setup until it has ended, then the result.
     this.section = p.section ?? (shared(SETUP_DONE_KEY) === true ? "result" : "setup");
     this.setupFlow = this.section === "setup" ? new SetupFlow(this) : null;
-    this.client = null;
     this.result = null;
     this.config = null;
     this.devices = [];
+    // The connection to Earful, and the microphone list with a live level per device while it is open (spec
+    // "Choosing a microphone").
+    this.link = new PickerConnection();
+    this.picker = this.link.picker;
+    this.call = this.link.call;
     this.models = [];
     this.sessions = [];
     this.message = null;
@@ -131,9 +136,94 @@ export class Popup {
     cx.notify();
   }
 
+  /** Opens or closes the microphone list; its test runs while it is open. */
+  togglePicker(cx) {
+    this.handle.focus();
+    cx.spawn(async (cx) => {
+      if (this.picker.open) await this.link.hidePicker();
+      else await this.showPicker();
+      cx.notify();
+    });
+  }
+
+  /** Opens the microphone list on the current device and starts its test (none during a dictation). */
+  async showPicker() {
+    const at = this.picker.rows(this.devices).findIndex((r) => r.id === (this.device ?? "system"));
+    await this.link.showPicker(this.sessions.length > 0, at);
+  }
+
+  /**
+   * Picks a microphone from the list and saves it at once, as setup does; the other settings wait for Save. The
+   * list closes and its test stops.
+   */
+  pickDevice(id, cx) {
+    cx.spawn(async (cx) => {
+      await this.picker.pick(this.call, id);
+      try {
+        const config = await this.link.client.call("config.set", { patch: { device: id } });
+        this.device = config?.device ?? id;
+        if (this.config) this.config.device = this.device;
+        this.message = { level: "info", text: "Saved · applies to the next dictation" };
+      } catch (e) {
+        this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
+      }
+      cx.notify();
+    });
+  }
+
+  /** The microphone list's keys: ↑/↓ move through it, Enter picks, L listens again. Returns whether it took the key. */
+  pickerKey(key, cx) {
+    const p = this.picker;
+    // Only while the popup itself has the keyboard, not a text field in it.
+    if (this.setupFlow || !p.open || !this.handle.is_focused()) return false;
+    const rows = p.rows(this.devices);
+    const action = pickerKeyAction(key);
+    if (action === "down" || action === "up") {
+      p.move(rows.length, action === "down");
+      cx.notify();
+      return true;
+    }
+    if (action === "pick" && rows[p.highlight]) {
+      this.pickDevice(rows[p.highlight].id, cx);
+      return true;
+    }
+    if (action === "listen" && this.micWords().listenAgain) {
+      this.listenAgain(cx);
+      return true;
+    }
+    if (action === "close") {
+      this.togglePicker(cx);
+      return true;
+    }
+    return false;
+  }
+
+  /** "Listen again": a new test, after the last one ended. */
+  listenAgain(cx) {
+    cx.spawn(async (cx) => {
+      await this.picker.listen(this.call, this.sessions.length > 0);
+      cx.notify();
+    });
+  }
+
+  /** The words of the microphone section, as the popup shows them (record and render). */
+  micWords() {
+    const active = this.sessions.length > 0;
+    const p = this.picker;
+    return {
+      current: this.device && this.device !== "system" ? this.device : "System default",
+      rows: p.open ? p.rows(this.devices).map((r, i) => ({ ...r, on: i === p.highlight })) : [],
+      // Whether the bars move now (`live`), stand still after the test (`stopped`), or are not shown (`none`).
+      levels: p.testId && !p.testEnded ? (p.test ? "live" : "starting") : p.test ? "stopped" : "none",
+      waiting: p.open && active && p.testEnded ? "Levels show once the dictation ends" : null,
+      listenAgain: p.listenAgain(active),
+    };
+  }
+
   async close() {
+    // The test stops and the connection closes, also when it connects only after this.
+    this.link.close();
     this.setupFlow?.close();
-    this.client?.close();
     for (const s of [this.vocabulary, this.rules, this.language, this.limit]) s.release();
   }
 
@@ -145,23 +235,27 @@ export class Popup {
       return;
     }
     try {
-      const { client } = await connectEarful({
+      const client = await this.link.connect(async () => (await connectEarful({
         exec,
         connect: (url) => WebSocket.connect(url),
         bin: found.bin,
         sleep: (ms) => cx.sleep(ms),
-        // Only the state: the popup disables Save while a dictation is active, and needs no levels or results.
-        topics: [TOPIC.state],
+        // The state (Save is disabled while a dictation is active) and the microphone picker's levels.
+        topics: [TOPIC.state, TOPIC.devices],
         spawn: (client) =>
           cx.spawn(async (cx) => {
             client.on(EVENT["event.state"], (state) => {
               this.sessions = state?.sessions ?? [];
               cx.notify();
             });
+            client.on(EVENT["event.devices"], (levels) => {
+              if (this.picker.accept(levels)) cx.notify();
+            });
             await client.run();
           }),
-      });
-      this.client = client;
+      })).client);
+      // The popup closed while it connected.
+      if (!client) return;
       const [state, result, config, devices, models] = await Promise.all([
         client.call("dictation.status", {}),
         client.call("result.last", {}),
@@ -174,6 +268,8 @@ export class Popup {
       this.devices = devices ?? [];
       this.models = (models ?? []).filter((m) => m.installed && !m.companion);
       this.setConfig(config);
+      // "Choose microphone", "Change" and a right-click on the mic open the popup at the microphone list.
+      if (this.section === "microphone") await this.showPicker();
     } catch (e) {
       this.message = { level: "error", text: `Couldn't reach Earful: ${e?.message ?? e}` };
     }
@@ -190,7 +286,7 @@ export class Popup {
   }
 
   async act(cx, what) {
-    const c = this.client;
+    const c = this.link.client;
     if (!c) return;
     this.message = null;
     try {
@@ -211,7 +307,7 @@ export class Popup {
   }
 
   async save(cx) {
-    if (!this.client || this.sessions.length) return;
+    if (!this.link.client || this.sessions.length) return;
     const rules = textToRules(this.rules.value());
     if (rules.error) {
       this.message = { level: "error", text: rules.error };
@@ -227,7 +323,7 @@ export class Popup {
     };
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     try {
-      this.setConfig(await this.client.call("config.set", { patch }));
+      this.setConfig(await this.link.client.call("config.set", { patch }));
       this.message = { level: "info", text: "Saved · applies to the next dictation" };
     } catch (e) {
       this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
@@ -244,6 +340,7 @@ export class Popup {
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
           outcomeNote(this.result?.outcome),
+          ...(this.config ? this.recordMic() : []),
           this.config && (this.sessions.length ? "Save disabled" : "Save"),
           this.message?.text,
         ].filter(Boolean);
@@ -251,6 +348,24 @@ export class Popup {
     if (text === this.recorded) return;
     this.recorded = text;
     setShared(JOURNEY_KEY, { shown });
+  }
+
+  /** The microphone section's words for journeys: each device listed and which hear something now. */
+  recordMic() {
+    const m = this.micWords();
+    const out = [`microphone:${m.current}`];
+    if (this.picker.open) out.push(`levels:${m.levels}`);
+    // Whether this popup holds a device test, list open or not, so a journey can check that it stopped.
+    if (this.picker.starting || (this.picker.testId && !this.picker.testEnded)) out.push("device test running");
+    for (const r of m.rows) {
+      out.push(r.label);
+      if (r.on) out.push(`on:${r.id}`);
+      if (r.heard) out.push(`heard:${r.id}`);
+      if (r.detail) out.push(`${r.label}: ${r.detail}`);
+    }
+    if (m.waiting) out.push(m.waiting);
+    if (m.listenAgain) out.push("Listen again");
+    return out;
   }
 
   render() {
@@ -300,7 +415,8 @@ export class Popup {
       .id("hv-popup")
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") {
+        if (this.pickerKey(e.key, cx)) cx.stop_propagation();
+        else if (e.key === "escape") {
           closeOverlay(p.overlay);
           cx.stop_propagation();
         } else if (this.setupFlow?.key(e.key, cx)) cx.stop_propagation();
@@ -348,17 +464,60 @@ export class Popup {
             .child(button("hv-clear", "Clear", (cx) => this.act(cx, "clear"))),
         );
     } else {
-      root.child(div().text_size(12.5).text_color(t.muted).child(this.client ? "Nothing dictated yet" : "Loading…"));
+      root.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : "Loading…"));
     }
 
     if (!this.config) return root;
     const active = this.sessions.length > 0;
-    const devices = [{ value: "system", label: "System default" }, ...this.devices.map((d) => ({ value: d.name, label: d.name }))];
+    const mic = this.micWords();
     const models = this.models.length ? this.models.map((m) => ({ value: m.id, label: m.id })) : [{ value: this.model, label: this.model }];
     const toggleKey = keys().find((k) => k.action === "herdr-voice.toggle")?.keys ?? "not bound";
     root
       .child(heading("Microphone"))
-      .child(choice("hv-device", "Microphone", devices, this.device, (v) => (this.device = v)))
+      .child(
+        h_flex()
+          .id("hv-device")
+          .h(30)
+          .px(8)
+          .items_center()
+          .justify_between()
+          .rounded(7)
+          .border_1()
+          .border_color(this.picker.open ? t.accent : t.input)
+          .bg(t.background)
+          .cursor_pointer()
+          .on_click((_e, cx) => this.togglePicker(cx))
+          .child(div().text_size(12.5).truncate().child(mic.current))
+          .child(div().text_size(11).text_color(t.dim).child(this.picker.open ? "Close" : "Change")),
+      )
+      .when(this.picker.open, (el) =>
+        el.child(
+          v_flex()
+            .pt(6)
+            .gap(4)
+            .children(
+              mic.rows.map((r, i) =>
+                h_flex()
+                  .id(`hv-mic-${i}`)
+                  .h(28)
+                  .px(8)
+                  .gap(8)
+                  .items_center()
+                  .rounded(7)
+                  .border_1()
+                  .border_color(r.on ? t.accent : t.input)
+                  .cursor_pointer()
+                  .on_click((_e, cx) => this.pickDevice(r.id, cx))
+                  .child(div().size(8).flex_none().rounded_full().bg(r.id === (this.device ?? "system") ? t.accent : t.border))
+                  .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(r.label))
+                  .when(Boolean(r.detail), (row) => row.child(div().text_size(11).text_color(t.dim).child(r.detail)))
+                  .when(Array.isArray(r.levels), (row) => row.child(levelBars(r.levels, r.heard ? t.done : t.dim))),
+              ),
+            )
+            .when(Boolean(mic.waiting), (list) => list.child(div().pt(2).text_size(11.5).text_color(t.dim).child(mic.waiting)))
+            .when(mic.listenAgain, (list) => list.child(h_flex().pt(2).child(button("hv-listen", "Listen again", (cx) => this.listenAgain(cx))))),
+        ),
+      )
       .child(heading("Model"))
       .child(choice("hv-model", "Model", models, this.model, (v) => (this.model = v)))
       .child(heading("Language"))
@@ -373,6 +532,8 @@ export class Popup {
             micIn(layout())
               ? button("hv-remove-mic", "Remove the mic", (cx) => this.removeMic(cx))
               : button("hv-setup", "Set up…", (cx) => {
+                  // Setup has its own connection and device test: this one's stops first.
+                  this.link.hidePicker();
                   this.setupFlow = new SetupFlow(this);
                   cx.spawn(async (cx) => {
                     await this.setupFlow.load(cx);
