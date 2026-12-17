@@ -44,6 +44,17 @@ export function newAdr(root: string, title: string, date: string): string {
   return path;
 }
 
+/** What `adr new` prints after the path: how to finish the record (ADR 0000 has the reasons). */
+export const nextSteps = `Next:
+- Fill it in as ADR 0000 (docs/adrs/0000-record-architecture-decisions.md) says: the decision and its rules only;
+  test cases, values, names and procedures go in the OpenSpec change.
+- Authors: the GitHub handles of the people who make the decision, never an agent.
+- Rules use MUST, SHOULD and MAY; Enforced by names review, test or the *-check recipes that cover them.
+- A narrower record overrides a broader one only by listing it under Overrides.
+- Status stays Proposed while the pull request is discussed; set it to Accepted or Rejected before it merges
+  (adr-check fails on Proposed).
+- just adr-check checks the format; just adr-list <path> shows which records apply to a file.`;
+
 interface ListOptions {
   path?: string;
   verbose?: boolean;
@@ -128,6 +139,7 @@ function main(args: string[]): void {
   if (command === "new") {
     if (rest.length !== 1) throw new UsageError("adr new takes one title");
     console.log(newAdr(repoRoot, rest[0], today()));
+    console.log(nextSteps);
   } else if (command === "list") {
     const opts: ListOptions = { cwd: process.cwd() };
     for (const a of rest) {

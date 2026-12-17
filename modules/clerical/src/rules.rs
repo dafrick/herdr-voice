@@ -1,5 +1,5 @@
 //! The rules. Each is a [`Rule`] in [`RULES`]: an ID, a level, a source and a check over a [`Context`].
-//! To add one: write a passing and a failing fixture first (tests/rules.rs), then the check, then its README row.
+//! To add one: write a passing and a failing fixture first (tests/rules.rs), then the check.
 
 use std::collections::HashMap;
 

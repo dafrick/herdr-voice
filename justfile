@@ -63,7 +63,7 @@ script-type-check:
 codeowners-gen:
     node scripts/codeowners.ts
 
-# Start a new ADR from docs/adrs/template.md with the next number
+# Start a new ADR from docs/adrs/template.md with the next number, and print how to finish it (ADR 0000)
 [group('adr')]
 adr-new title:
     @node scripts/adr.ts new {{quote(title)}}
@@ -107,7 +107,7 @@ lint-check:
 earful-lock-verify:
     node scripts/check/earful-lock.ts
 
-# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date
+# Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date, and check the form of the mod's earful.lock.json (offline)
 [group('check')]
 lock-check:
     node scripts/check/lock.ts
@@ -124,7 +124,7 @@ cli-check: clerical-build earful-build
     export PATH="$PWD/modules/earful/target/debug:$PATH"
     modules/clerical/target/debug/clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
 
-# Check that release builds of Earful leave out test mode (cargo tree with the release features)
+# Check that release builds leave out test mode, and that a released version has its CHANGELOG section; a new release feature set goes in scripts/check/release.ts
 [group('check')]
 release-features-check:
     node scripts/check/release.ts
@@ -141,17 +141,17 @@ spec-check:
 adr-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/adr.ts check
 
-# Check the root and module documents, their links and .github/CODEOWNERS
+# Check the root and module documents and their links and anchors, and that .github/CODEOWNERS is what `just codeowners-gen` writes
 [group('check')]
 docs-check:
     node scripts/check/docs.ts
 
-# Check that no module reaches into another module's folder
+# Check that no module reaches into another module's folder, except the paths that module lists under "Published interface", and that the root justfile imports every module's justfile
 [group('check')]
 module-check:
     node scripts/check/module.ts
 
-# Check every module's mod/ folder with herdr-app check, headless, with its files under .dev/mod-check (design 1, 3)
+# Check every module's mod/ folder with herdr-app check, headless, with its files under .dev/mod-check; writes gpui-kit.d.ts and jsconfig.json there for your editor
 [group('check')]
 mod-check:
     node scripts/check/mod.ts
@@ -162,7 +162,7 @@ journey-check: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts check
 
-# Check that every recipe has a doc comment and a group, is named noun-verb, and that check runs every check
+# Check that every recipe has a doc comment and a group, is named noun-verb (ADR 0004; a new verb goes in scripts/check/just.ts), and that check runs every check
 [group('check')]
 just-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/just.ts
@@ -172,7 +172,7 @@ just-check:
 suppress-check:
     node scripts/check/suppress.ts
 
-# Scan the commits, the staged and the unstaged changes for secrets (gitleaks, .gitleaks.toml)
+# Scan the commits, the staged and the unstaged changes for secrets (gitleaks, .gitleaks.toml); a secret that was committed must be revoked
 [group('check')]
 secrets-check:
     node scripts/check/secrets.ts
@@ -187,7 +187,7 @@ deps-check:
 vet-check:
     node scripts/check/vet.ts
 
-# Check the GitHub workflows: zizmor (pedantic), commit-hash pins, read-only tokens, steps that only run recipes
+# Check the GitHub workflows: zizmor (pedantic), allowed actions pinned to a commit hash (scripts/check/actions.ts), read-only tokens, steps that only run recipes
 [group('check')]
 actions-check:
     zizmor --offline --persona pedantic --no-progress .github/workflows .github/dependabot.yml

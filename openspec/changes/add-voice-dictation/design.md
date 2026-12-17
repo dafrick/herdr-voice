@@ -501,8 +501,8 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   end: silence, stop or a lost microphone; or several named `devices`, each a steady tone at a level, for device
   tests and the device fallback), how long the microphone takes to open (`open_delay_ms`, so `starting` can be
   shown) and the transcription results in order (text, no speech or error, each with a delay that a cancel cuts
-  short). The format is versioned and documented in Earful's CONTRIBUTING.md
-  (published interface). How `earful serve` is given a script, and its refusal in release builds, belong to the
+  short). The format is versioned and part of Earful's published interface; it is documented on `Script` in
+  `crates/earful/src/transcribe/script.rs`, and Earful's CONTRIBUTING.md points there. How `earful serve` is given a script, and its refusal in release builds, belong to the
   service.
 - **CPU level.** On x86_64 a ggml built for the x86-64 baseline is about ten times slower than one built for
   x86-64-v3 (AVX2, FMA, F16C): `tiny` on 4 s of speech takes 10.6 s against 1.1 s on 8 cores. Development and CI
@@ -576,7 +576,7 @@ follows:
   hold the text (ADR 0013).
 - **Test mode.** `earful serve --test-script <file>` exists only with the `test-mode` feature; without it clap
   rejects the flag (exit 2). The script also gives a microphone that is missing or fails to open, and a clipboard
-  that writes a file or is unavailable (Earful's CONTRIBUTING.md, "Test scripts"). `just release-features-check`
+  that writes a file or is unavailable (documented on `Script` in `crates/earful/src/transcribe/script.rs`). `just release-features-check`
   runs `cargo tree` on the release feature sets and fails when `test-mode` or `hound` is in one.
 
 ### 20. Mod readings (tasks 7.1–7.5, 10.1, 10.3)
