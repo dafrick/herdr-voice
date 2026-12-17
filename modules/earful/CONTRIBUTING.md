@@ -100,8 +100,8 @@ The protocol is defined in `crates/earful-proto` and nowhere else (ADR 0010).
 4. Clients ask in `hello` for the version they *need*, set by hand, not the one they were built from:
    `NEEDED_PROTOCOL` in `crates/earful/src/client.rs` (the CLI), `clients/ts/src/client.ts` and the mod's
    `mod/lib/earful.js`. So a newer CLI or mod still reaches an older Earful that is running. When a client starts
-   using something a later minor added, raise its needed version in the same change. Nothing checks this yet
-   (add-voice-dictation task 9.0b).
+   using something a later minor added, raise its needed version in the same change; `protocol-needs-check` fails
+   when it has not.
 
 Clients must decode enum values they do not know, so a new value is a minor change: every enum the service
 sends has a `#[serde(other)] Unknown` variant, left out of the schema with `#[schemars(skip)]`. Add one to any new

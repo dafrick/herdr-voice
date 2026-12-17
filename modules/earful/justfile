@@ -60,6 +60,11 @@ compat-check:
     echo "compat-check: comparing with $tag"
     cargo run --locked --quiet --manifest-path {{quote(source_directory() / "Cargo.toml")}} -p earful-proto --bin earful-schema -- compat "$released" {{quote(source_directory() / "schema/earful.openrpc.json")}}
 
+# Fail when the CLI, the TypeScript client or the mod uses anything the schema of the newest release at its NEEDED_PROTOCOL lacks
+[group('check')]
+protocol-needs-check:
+    node {{quote(source_directory() / "../../scripts/protocol-needs.ts")}}
+
 # Build Earful with test mode for the user journeys (ADR 0018) into target/journey/; never a release build
 [group('dev')]
 earful-test-mode-build:
