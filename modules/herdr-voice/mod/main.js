@@ -296,7 +296,10 @@ class Mic {
       const elsewhere = c.elsewhere(focused()?.terminal ?? null, source);
       if (!session || session.state !== STATE.recording) {
         // A press while still starting cancels, in any pane: nothing was said yet (design 20).
-        if (session?.state === STATE.starting) await this.call("dictation.cancel", { id: c.mine.id });
+        if (session?.state === STATE.starting) {
+          c.cancelRequested(c.mine.id);
+          await this.call("dictation.cancel", { id: c.mine.id });
+        }
         // In another pane while ours transcribes: Busy, and × there only closes it; the text is ours (design 20).
         else if (session && elsewhere) this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}`, dismissOnly: true }, cx);
         return;
@@ -410,7 +413,10 @@ class Mic {
     }
     const id = c.mine?.id ?? (c.form?.kind === "busy" ? c.other()?.id : null);
     if (c.form?.kind === "busy") c.expire(c.form.id);
-    if (id) await this.call("dictation.cancel", { id });
+    if (id) {
+      c.cancelRequested(id);
+      await this.call("dictation.cancel", { id });
+    }
     cx.notify();
   }
 

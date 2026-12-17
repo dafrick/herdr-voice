@@ -116,6 +116,13 @@ export class Control {
     this.shownOutcome = null;
     /** The last outcome Earful reported, so a start answered after its session ended still shows it. */
     this.last = null;
+    /** The dictation this copy asked Earful to cancel (× or a press while starting). */
+    this.cancelling = null;
+  }
+
+  /** This copy asks Earful to cancel `id`: its end shows "Discarded" even for a practice (see applyState). */
+  cancelRequested(id) {
+    this.cancelling = id;
   }
 
   /** Shows a timed form; returns it, so the caller can schedule its end. */
@@ -211,6 +218,8 @@ export class Control {
     this.mine = null;
     if (this.shownOutcome === last.id) return null;
     this.shownOutcome = last.id;
+    // Setup stopped its practice (it can't hear you, Esc, Skip): the person discarded nothing, so the mic says nothing.
+    if (practice && last.code === OUTCOME.cancelled && this.cancelling !== last.id) return null;
     const form = outcomeForm(last, device);
     // Setup shows how the practice ended; a mic that is not drawn need not notify about it.
     if (practice) form.practice = true;
