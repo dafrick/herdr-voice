@@ -9,7 +9,7 @@
 
 - [x] 2.1 A neutral look for the stand-in agent: an earlier exchange and an input line between two rules
 - [x] 2.2 `demo.journey.ts`: key, Starting, recording, Transcribing, inserted unsent, edit, Enter, every state held by a gate
-- [ ] 2.3 Generate `modules/herdr-voice/docs/demo.gif` (under 2 MB); three runs in a row change nothing
+- [x] 2.3 Generate `modules/herdr-voice/docs/demo.gif` (under 2 MB); three runs in a row change nothing
 
 ## 3. Docs
 
