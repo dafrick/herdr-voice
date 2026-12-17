@@ -49,6 +49,23 @@
       ]
     },
     {
+      "id": "start-placed",
+      "kind": "note",
+      "title": "Earful, a model, the key and the mic are there; only the practice is left",
+      "checks": [
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 0,
+      "row": 4,
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
       "id": "start-main",
       "kind": "note",
       "title": "herdr-app shows its own layout, “Herdr”; the mic is not placed",
@@ -56,10 +73,23 @@
         "shows layout \"main\""
       ],
       "column": 0,
-      "row": 4,
+      "row": 5,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "id": "start-handoff",
+      "kind": "note",
+      "title": "An agent runs; Earful, a model, the key and the mic are there; only the practice is left",
+      "checks": [
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 0,
+      "row": 6,
+      "paths": [
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
@@ -68,23 +98,9 @@
       "title": "Earful is on PATH; no speech model is installed yet",
       "checks": [],
       "column": 0,
-      "row": 5,
+      "row": 7,
       "paths": [
         "model-download-fails"
-      ]
-    },
-    {
-      "id": "start-placed",
-      "kind": "note",
-      "title": "Earful, a model, the key and the mic are there; only the practice is left",
-      "checks": [
-        "herdr-voice shows \"mic\""
-      ],
-      "column": 0,
-      "row": 6,
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
       ]
     },
     {
@@ -95,7 +111,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 7,
+      "row": 8,
       "paths": [
         "run-setup-again"
       ]
@@ -106,7 +122,7 @@
       "title": "The mic is placed, but there is no Earful yet",
       "checks": [],
       "column": 0,
-      "row": 8,
+      "row": 9,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -119,7 +135,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-the-practice"
       ]
@@ -130,7 +146,7 @@
       "title": "An agent runs; Earful, a model and the key are there; the mic is not placed",
       "checks": [],
       "column": 0,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-use-the-key"
       ]
@@ -138,7 +154,7 @@
     {
       "id": "open-palette",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
       "row": 0,
@@ -154,7 +170,7 @@
     {
       "id": "open-palette-agent",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
       "row": 1,
@@ -164,36 +180,50 @@
       ]
     },
     {
-      "id": "open-palette-main",
+      "id": "open-palette-placed",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
       "row": 2,
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "id": "open-palette-main",
+      "kind": "you",
+      "title": "You open the palette and type “set up voice”",
+      "checks": [],
+      "column": 1,
+      "row": 3,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
       ]
     },
     {
-      "id": "open-palette-placed",
+      "id": "open-palette-handoff",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
-      "row": 3,
+      "row": 4,
       "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
       "id": "open-palette-run-again",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
-      "row": 4,
+      "row": 5,
       "paths": [
         "run-setup-again"
       ]
@@ -206,7 +236,7 @@
         "herdr-voice shows \"badge:setup\""
       ],
       "column": 1,
-      "row": 5,
+      "row": 6,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -214,10 +244,10 @@
     {
       "id": "open-palette-placed-agent",
       "kind": "you",
-      "title": "You open the palette and type “Voice: set up”",
+      "title": "You open the palette and type “set up voice”",
       "checks": [],
       "column": 1,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-the-practice"
       ]
@@ -277,7 +307,7 @@
       ]
     },
     {
-      "id": "choose-setup-main",
+      "id": "choose-setup-practice",
       "kind": "you",
       "title": "You choose “Voice: set up and settings”",
       "checks": [
@@ -286,8 +316,38 @@
       "column": 2,
       "row": 4,
       "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "id": "choose-setup-main",
+      "kind": "you",
+      "title": "You choose “Voice: set up and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 5,
+      "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "id": "choose-setup-handoff",
+      "kind": "you",
+      "title": "You choose “Voice: set up and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 6,
+      "paths": [
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
@@ -298,23 +358,9 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 5,
+      "row": 7,
       "paths": [
         "model-download-fails"
-      ]
-    },
-    {
-      "id": "choose-setup-practice",
-      "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
-      "checks": [
-        "shows overlay \"herdr-voice\""
-      ],
-      "column": 2,
-      "row": 6,
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
       ]
     },
     {
@@ -325,7 +371,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 7,
+      "row": 8,
       "paths": [
         "run-setup-again"
       ]
@@ -336,7 +382,7 @@
       "title": "You click the mic",
       "checks": [],
       "column": 2,
-      "row": 8,
+      "row": 9,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -349,7 +395,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-the-practice"
       ]
@@ -362,7 +408,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-use-the-key"
       ]
@@ -437,6 +483,24 @@
       ]
     },
     {
+      "id": "practice-offered",
+      "kind": "check",
+      "title": "Setup asks you to try it with the real mic",
+      "checks": [
+        "herdr-voice/popup shows \"step:practice\"",
+        "herdr-voice/popup shows \"Try it\""
+      ],
+      "column": 3,
+      "row": 4,
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
       "id": "copy-offered",
       "kind": "check",
       "title": "Setup explains it makes a copy of Herdr's layout",
@@ -444,10 +508,23 @@
         "herdr-voice/popup shows \"Make my copy with the mic\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 5,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "id": "handoff-keys",
+      "kind": "you",
+      "title": "You press Enter: “Try it”, and Ctrl+Space at once, twice",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
+      "column": 3,
+      "row": 6,
+      "paths": [
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
@@ -459,24 +536,9 @@
         "herdr-voice/popup shows \"Download base\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 7,
       "paths": [
         "model-download-fails"
-      ]
-    },
-    {
-      "id": "practice-offered",
-      "kind": "check",
-      "title": "Setup asks you to try it with the real mic",
-      "checks": [
-        "herdr-voice/popup shows \"step:practice\"",
-        "herdr-voice/popup shows \"Try it\""
-      ],
-      "column": 3,
-      "row": 6,
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
       ]
     },
     {
@@ -488,7 +550,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 3,
-      "row": 7,
+      "row": 8,
       "paths": [
         "run-setup-again"
       ]
@@ -504,7 +566,7 @@
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
-      "row": 8,
+      "row": 9,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -518,7 +580,7 @@
         "herdr-voice/popup shows \"Skip\""
       ],
       "column": 3,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-the-practice"
       ]
@@ -532,7 +594,7 @@
         "herdr-voice/popup shows \"Skip, use the key\""
       ],
       "column": 3,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-use-the-key"
       ]
@@ -616,6 +678,22 @@
       ]
     },
     {
+      "id": "try-it",
+      "kind": "you",
+      "title": "You press Enter: “Try it”",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
+      "column": 4,
+      "row": 6,
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
       "id": "make-copy",
       "kind": "you",
       "title": "You press Enter: “Make my copy with the mic”",
@@ -623,7 +701,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 4,
-      "row": 6,
+      "row": 7,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -636,9 +714,22 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 7,
+      "row": 8,
       "paths": [
         "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "id": "esc-window",
+      "kind": "you",
+      "title": "You press Esc: setup closes",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 4,
+      "row": 9,
+      "paths": [
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
@@ -649,32 +740,18 @@
         "herdr-voice/popup shows \"Retry\""
       ],
       "column": 4,
-      "row": 8,
+      "row": 10,
       "paths": [
         "model-download-fails"
       ]
     },
     {
-      "id": "try-it",
-      "kind": "you",
-      "title": "You press Enter: “Try it”",
-      "checks": [
-        "herdr-voice/popup shows \"view:window\""
-      ],
-      "column": 4,
-      "row": 9,
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ]
-    },
-    {
       "id": "open-palette-done",
       "kind": "you",
-      "title": "Later, you open the palette and type “Voice: set up”",
+      "title": "Later, you open the palette and type “set up voice”",
       "checks": [],
       "column": 4,
-      "row": 10,
+      "row": 11,
       "paths": [
         "run-setup-again"
       ]
@@ -687,7 +764,7 @@
         "herdr-voice/popup shows \"step:done\""
       ],
       "column": 4,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-the-practice"
       ]
@@ -700,9 +777,22 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 12,
+      "row": 13,
       "paths": [
         "skip-use-the-key"
+      ]
+    },
+    {
+      "id": "key-in-dialog",
+      "kind": "you",
+      "title": "You press Ctrl+Space in setup, as the step says",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
+      "column": 4,
+      "row": 14,
+      "paths": [
+        "the-key-at-the-practice-step"
       ]
     },
     {
@@ -791,6 +881,25 @@
       ]
     },
     {
+      "id": "coach",
+      "kind": "check",
+      "title": "Setup steps aside to a window above the mic: press Ctrl+Space or click the mic, and read the sentence",
+      "checks": [
+        "herdr-voice/popup shows \"Press Ctrl+Space or click the mic, then read aloud:\"",
+        "herdr-voice/popup shows \"“Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"arrow:mic\"",
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 5,
+      "row": 6,
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
       "id": "copy-made",
       "kind": "outcome",
       "title": "herdr shows the copy, “Herdr + mic”, with the mic",
@@ -800,7 +909,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 5,
-      "row": 6,
+      "row": 7,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -814,9 +923,23 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 7,
+      "row": 8,
       "paths": [
         "herdr-s-own-layout-key-only"
+      ]
+    },
+    {
+      "id": "handoff-nothing-typed",
+      "kind": "outcome",
+      "title": "Nothing was typed into the agent, and no practice is left running",
+      "checks": [
+        "the terminal does not show \"Open the settings\"",
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 5,
+      "row": 9,
+      "paths": [
+        "key-during-the-hand-off-then-esc"
       ]
     },
     {
@@ -831,26 +954,9 @@
         "herdr-voice/popup shows \"small · 500 kB\""
       ],
       "column": 5,
-      "row": 8,
+      "row": 10,
       "paths": [
         "model-download-fails"
-      ]
-    },
-    {
-      "id": "coach",
-      "kind": "check",
-      "title": "Setup steps aside to a window above the mic: press Ctrl+Space or click the mic, and read the sentence",
-      "checks": [
-        "herdr-voice/popup shows \"Press Ctrl+Space or click the mic, then read aloud:\"",
-        "herdr-voice/popup shows \"“Open the settings file and add a test for the parser.”\"",
-        "herdr-voice/popup shows \"arrow:mic\"",
-        "herdr-voice shows \"mic\""
-      ],
-      "column": 5,
-      "row": 9,
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
       ]
     },
     {
@@ -861,7 +967,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 5,
-      "row": 10,
+      "row": 11,
       "paths": [
         "run-setup-again"
       ]
@@ -877,7 +983,7 @@
         "herdr-voice/popup shows \"Done\""
       ],
       "column": 5,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-the-practice"
       ]
@@ -891,9 +997,23 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 12,
+      "row": 13,
       "paths": [
         "skip-use-the-key"
+      ]
+    },
+    {
+      "id": "key-tries-it",
+      "kind": "outcome",
+      "title": "The key does what “Try it” does: setup steps aside to its window above the mic",
+      "checks": [
+        "herdr-voice/popup shows \"Press Ctrl+Space or click the mic, then read aloud:\"",
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 5,
+      "row": 14,
+      "paths": [
+        "the-key-at-the-practice-step"
       ]
     },
     {
@@ -937,6 +1057,19 @@
       ]
     },
     {
+      "id": "practice-start-esc",
+      "kind": "you",
+      "title": "You press Ctrl+Space and start reading",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 6,
+      "row": 3,
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "id": "main-unchanged",
       "kind": "check",
       "title": "Switched back, “Herdr” itself is unchanged: no mic",
@@ -945,7 +1078,7 @@
         "no floating block \"herdr-voice-mic\""
       ],
       "column": 6,
-      "row": 3,
+      "row": 4,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -959,7 +1092,7 @@
         "herdr-voice/popup shows \"Download tiny\""
       ],
       "column": 6,
-      "row": 4,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -970,7 +1103,7 @@
       "title": "You press Ctrl+Space and speak, but the default microphone hears nothing",
       "checks": [],
       "column": 6,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard"
       ]
@@ -984,7 +1117,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 6,
-      "row": 6,
+      "row": 7,
       "paths": [
         "run-setup-again"
       ]
@@ -997,7 +1130,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-the-practice"
       ]
@@ -1010,7 +1143,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 6,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1023,9 +1156,22 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 6,
-      "row": 9,
+      "row": 10,
       "paths": [
         "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "mic-removed",
+      "kind": "note",
+      "title": "Meanwhile the mic is taken out of the layout",
+      "checks": [
+        "no floating block \"herdr-voice-mic\""
+      ],
+      "column": 6,
+      "row": 11,
+      "paths": [
+        "the-mic-removed-while-setup-waits"
       ]
     },
     {
@@ -1059,6 +1205,19 @@
       ]
     },
     {
+      "id": "esc-recording",
+      "kind": "you",
+      "title": "You press Esc",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "id": "other-model-offered",
       "kind": "check",
       "title": "Setup offers to download tiny instead",
@@ -1067,7 +1226,7 @@
         "herdr-voice/popup does not show \"Retry\""
       ],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "model-download-fails"
       ]
@@ -1078,7 +1237,8 @@
       "title": "After 4 seconds of silence setup stops the practice, says it can't hear you and lists the microphones with their live levels",
       "checks": [
         "herdr-voice/popup shows \"We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.\"",
-        "herdr-voice shows \"Discarded\"",
+        "herdr-voice shows \"mic\"",
+        "herdr-voice does not show \"Discarded\"",
         "herdr-voice/popup shows \"practice:flat\"",
         "herdr-voice/popup shows \"session:none\"",
         "herdr-voice/popup shows \"System default (Built-in Microphone)\"",
@@ -1087,7 +1247,7 @@
         "herdr-voice/popup does not show \"heard:Built-in Microphone\""
       ],
       "column": 7,
-      "row": 3,
+      "row": 4,
       "paths": [
         "practice-not-heard"
       ]
@@ -1100,7 +1260,7 @@
         "herdr-voice/popup shows \"view:dialog\""
       ],
       "column": 7,
-      "row": 4,
+      "row": 5,
       "paths": [
         "run-setup-again"
       ]
@@ -1113,7 +1273,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 7,
-      "row": 5,
+      "row": 6,
       "paths": [
         "skip-the-practice"
       ]
@@ -1128,7 +1288,7 @@
         "herdr-voice/popup does not show \"arrow:mic\""
       ],
       "column": 7,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1142,9 +1302,23 @@
         "herdr-voice/popup shows \"practice:recording\""
       ],
       "column": 7,
-      "row": 7,
+      "row": 8,
       "paths": [
         "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "window-stuck",
+      "kind": "check",
+      "title": "Setup's window says another step needs doing first and offers “Back to setup”",
+      "checks": [
+        "herdr-voice/popup shows \"Setup needs a step before you can try it: Add the mic.\"",
+        "herdr-voice/popup shows \"Back to setup\""
+      ],
+      "column": 7,
+      "row": 9,
+      "paths": [
+        "the-mic-removed-while-setup-waits"
       ]
     },
     {
@@ -1161,6 +1335,20 @@
       ]
     },
     {
+      "id": "esc-cancelled",
+      "kind": "outcome",
+      "title": "Setup closes and the practice is cancelled: the mic is idle, nothing kept running",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "herdr-voice does not show \"Discarded\""
+      ],
+      "column": 8,
+      "row": 1,
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "id": "pick-headset",
       "kind": "you",
       "title": "You press ↓ three times, to USB Headset",
@@ -1168,7 +1356,7 @@
         "herdr-voice/popup shows \"Use USB Headset\""
       ],
       "column": 8,
-      "row": 1,
+      "row": 2,
       "paths": [
         "practice-not-heard"
       ]
@@ -1183,7 +1371,7 @@
         "herdr-voice/popup shows \"Try it\""
       ],
       "column": 8,
-      "row": 2,
+      "row": 3,
       "paths": [
         "run-setup-again"
       ]
@@ -1194,7 +1382,7 @@
       "title": "You read the sentence and press Ctrl+Space again",
       "checks": [],
       "column": 8,
-      "row": 3,
+      "row": 4,
       "paths": [
         "skip-the-practice"
       ]
@@ -1205,7 +1393,7 @@
       "title": "You press Ctrl+Space and read the sentence aloud",
       "checks": [],
       "column": 8,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1216,9 +1404,22 @@
       "title": "You click ■ on the mic",
       "checks": [],
       "column": 8,
-      "row": 5,
+      "row": 6,
       "paths": [
         "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "back-to-setup",
+      "kind": "you",
+      "title": "You press Enter: “Back to setup”",
+      "checks": [
+        "herdr-voice/popup shows \"view:dialog\""
+      ],
+      "column": 8,
+      "row": 7,
+      "paths": [
+        "the-mic-removed-while-setup-waits"
       ]
     },
     {
@@ -1239,6 +1440,17 @@
       ]
     },
     {
+      "id": "key-after-esc",
+      "kind": "you",
+      "title": "You press Ctrl+Space",
+      "checks": [],
+      "column": 9,
+      "row": 1,
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "id": "use-headset",
       "kind": "you",
       "title": "You press Enter: “Use USB Headset”",
@@ -1246,7 +1458,7 @@
         "herdr-voice/popup shows \"practice:idle\""
       ],
       "column": 9,
-      "row": 1,
+      "row": 2,
       "paths": [
         "practice-not-heard"
       ]
@@ -1261,7 +1473,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 9,
-      "row": 2,
+      "row": 3,
       "paths": [
         "skip-the-practice"
       ]
@@ -1275,7 +1487,7 @@
         "herdr-voice/popup shows \"bars\""
       ],
       "column": 9,
-      "row": 3,
+      "row": 4,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1291,9 +1503,23 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 9,
-      "row": 4,
+      "row": 5,
       "paths": [
         "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "setup-at-mic",
+      "kind": "outcome",
+      "title": "Setup is back as a dialog, at “Add the mic”",
+      "checks": [
+        "herdr-voice/popup shows \"step:mic\"",
+        "herdr-voice/popup shows \"Add the mic\""
+      ],
+      "column": 9,
+      "row": 6,
+      "paths": [
+        "the-mic-removed-while-setup-waits"
       ]
     },
     {
@@ -1308,6 +1534,19 @@
       ]
     },
     {
+      "id": "no-terminal-after-esc",
+      "kind": "outcome",
+      "title": "No terminal is focused: the mic says so; no practice was left to finish",
+      "checks": [
+        "herdr-voice shows \"Focus a terminal to dictate\""
+      ],
+      "column": 10,
+      "row": 1,
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "id": "headset-picked",
       "kind": "check",
       "title": "Setup uses the headset and asks you to try again",
@@ -1315,7 +1554,7 @@
         "herdr-voice/popup shows \"Microphone: USB Headset. Press Ctrl+Space or click the mic, then read aloud:\""
       ],
       "column": 10,
-      "row": 1,
+      "row": 2,
       "paths": [
         "practice-not-heard"
       ]
@@ -1326,7 +1565,7 @@
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 10,
-      "row": 2,
+      "row": 3,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1339,7 +1578,7 @@
         "herdr-voice/popup shows \"Try a larger model\""
       ],
       "column": 10,
-      "row": 3,
+      "row": 4,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1922,6 +2161,127 @@
       ]
     },
     {
+      "from": "start-placed",
+      "to": "open-palette-placed",
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ],
+      "branch": "not practised"
+    },
+    {
+      "from": "open-palette-placed",
+      "to": "choose-setup-practice",
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "choose-setup-practice",
+      "to": "practice-offered",
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-key-at-the-practice-step",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "practice-offered",
+      "to": "try-it",
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "practice-offered",
+      "to": "key-in-dialog",
+      "paths": [
+        "the-key-at-the-practice-step"
+      ],
+      "branch": "the key"
+    },
+    {
+      "from": "try-it",
+      "to": "coach",
+      "paths": [
+        "esc-while-the-practice-records",
+        "practice-not-heard",
+        "text-looks-wrong",
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "coach",
+      "to": "practice-start-esc",
+      "paths": [
+        "esc-while-the-practice-records"
+      ],
+      "branch": "Esc"
+    },
+    {
+      "from": "coach",
+      "to": "practice-silent",
+      "paths": [
+        "practice-not-heard"
+      ]
+    },
+    {
+      "from": "coach",
+      "to": "practice-click",
+      "paths": [
+        "text-looks-wrong"
+      ],
+      "branch": "heard"
+    },
+    {
+      "from": "coach",
+      "to": "mic-removed",
+      "paths": [
+        "the-mic-removed-while-setup-waits"
+      ],
+      "branch": "mic removed"
+    },
+    {
+      "from": "practice-start-esc",
+      "to": "esc-recording",
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
+      "from": "esc-recording",
+      "to": "esc-cancelled",
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
+      "from": "esc-cancelled",
+      "to": "key-after-esc",
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
+      "from": "key-after-esc",
+      "to": "no-terminal-after-esc",
+      "paths": [
+        "esc-while-the-practice-records"
+      ]
+    },
+    {
       "from": "start-main",
       "to": "open-palette-main",
       "paths": [
@@ -1991,6 +2351,42 @@
       ]
     },
     {
+      "from": "start-handoff",
+      "to": "open-palette-handoff",
+      "paths": [
+        "key-during-the-hand-off-then-esc"
+      ],
+      "branch": "hand-off"
+    },
+    {
+      "from": "open-palette-handoff",
+      "to": "choose-setup-handoff",
+      "paths": [
+        "key-during-the-hand-off-then-esc"
+      ]
+    },
+    {
+      "from": "choose-setup-handoff",
+      "to": "handoff-keys",
+      "paths": [
+        "key-during-the-hand-off-then-esc"
+      ]
+    },
+    {
+      "from": "handoff-keys",
+      "to": "esc-window",
+      "paths": [
+        "key-during-the-hand-off-then-esc"
+      ]
+    },
+    {
+      "from": "esc-window",
+      "to": "handoff-nothing-typed",
+      "paths": [
+        "key-during-the-hand-off-then-esc"
+      ]
+    },
+    {
       "from": "start-no-model",
       "to": "open-palette",
       "paths": [
@@ -2033,62 +2429,6 @@
       "paths": [
         "model-download-fails"
       ]
-    },
-    {
-      "from": "start-placed",
-      "to": "open-palette-placed",
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ],
-      "branch": "not practised"
-    },
-    {
-      "from": "open-palette-placed",
-      "to": "choose-setup-practice",
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ]
-    },
-    {
-      "from": "choose-setup-practice",
-      "to": "practice-offered",
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ]
-    },
-    {
-      "from": "practice-offered",
-      "to": "try-it",
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ]
-    },
-    {
-      "from": "try-it",
-      "to": "coach",
-      "paths": [
-        "practice-not-heard",
-        "text-looks-wrong"
-      ]
-    },
-    {
-      "from": "coach",
-      "to": "practice-silent",
-      "paths": [
-        "practice-not-heard"
-      ]
-    },
-    {
-      "from": "coach",
-      "to": "practice-click",
-      "paths": [
-        "text-looks-wrong"
-      ],
-      "branch": "heard"
     },
     {
       "from": "practice-silent",
@@ -2474,6 +2814,34 @@
       "paths": [
         "text-looks-wrong"
       ]
+    },
+    {
+      "from": "key-in-dialog",
+      "to": "key-tries-it",
+      "paths": [
+        "the-key-at-the-practice-step"
+      ]
+    },
+    {
+      "from": "mic-removed",
+      "to": "window-stuck",
+      "paths": [
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "window-stuck",
+      "to": "back-to-setup",
+      "paths": [
+        "the-mic-removed-while-setup-waits"
+      ]
+    },
+    {
+      "from": "back-to-setup",
+      "to": "setup-at-mic",
+      "paths": [
+        "the-mic-removed-while-setup-waits"
+      ]
     }
   ],
   "paths": [
@@ -2563,6 +2931,23 @@
       ]
     },
     {
+      "name": "Esc while the practice records",
+      "slug": "esc-while-the-practice-records",
+      "steps": [
+        "start-placed",
+        "open-palette-placed",
+        "choose-setup-practice",
+        "practice-offered",
+        "try-it",
+        "coach",
+        "practice-start-esc",
+        "esc-recording",
+        "esc-cancelled",
+        "key-after-esc",
+        "no-terminal-after-esc"
+      ]
+    },
+    {
       "name": "Herdr's own layout",
       "slug": "herdr-s-own-layout",
       "steps": [
@@ -2586,6 +2971,18 @@
         "skip-main",
         "key-copy-made",
         "main-unchanged"
+      ]
+    },
+    {
+      "name": "Key during the hand-off, then Esc",
+      "slug": "key-during-the-hand-off-then-esc",
+      "steps": [
+        "start-handoff",
+        "open-palette-handoff",
+        "choose-setup-handoff",
+        "handoff-keys",
+        "esc-window",
+        "handoff-nothing-typed"
       ]
     },
     {
@@ -2709,6 +3106,34 @@
         "practice-heard-small",
         "done-small",
         "closed-small"
+      ]
+    },
+    {
+      "name": "The key at the practice step",
+      "slug": "the-key-at-the-practice-step",
+      "steps": [
+        "start-placed",
+        "open-palette-placed",
+        "choose-setup-practice",
+        "practice-offered",
+        "key-in-dialog",
+        "key-tries-it"
+      ]
+    },
+    {
+      "name": "The mic removed while setup waits",
+      "slug": "the-mic-removed-while-setup-waits",
+      "steps": [
+        "start-placed",
+        "open-palette-placed",
+        "choose-setup-practice",
+        "practice-offered",
+        "try-it",
+        "coach",
+        "mic-removed",
+        "window-stuck",
+        "back-to-setup",
+        "setup-at-mic"
       ]
     }
   ]
