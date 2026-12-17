@@ -17,7 +17,7 @@ import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
-import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, stepNeeded } from "./lib/practice.js";
+import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, backLine } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -123,7 +123,11 @@ export class SetupFlow {
             client.on(EVENT["event.models"], (progress) => this.onModels(progress, cx));
             client.on(EVENT["event.devices"], (levels) => this.onDevices(levels, cx));
             await client.run();
-            if (this.client === client) this.client = null;
+            if (this.client === client) {
+              this.client = null;
+              // Earful went away: its models are unknown until setup starts it again (review of #46, new 2).
+              this.models = null;
+            }
             cx.notify();
           }),
       });
@@ -145,7 +149,22 @@ export class SetupFlow {
   // ---- steps -------------------------------------------------------------------------------------------------
 
   earfulDone() {
-    return Boolean(this.found?.ok);
+    return Boolean(this.found?.ok) && this.running();
+  }
+
+  /** Whether setup reached Earful: until it has looked (load), an Earful it found counts as running. */
+  running() {
+    return !this.loaded || this.models !== null;
+  }
+
+  /** "Start Earful": an Earful installed but not running, started again (connectEarful starts the service). */
+  async startEarful(cx) {
+    this.error = null;
+    this.installing = "Starting…";
+    cx.notify();
+    await this.connect(cx);
+    this.installing = null;
+    cx.notify();
   }
 
   modelDone() {
@@ -501,7 +520,7 @@ export class SetupFlow {
   shownRows() {
     const rows = this.rows();
     if (!this.window) return rows;
-    const now = stepNeeded(this.current(), { models: this.models });
+    const now = this.current();
     if (this.loaded && now !== "practice" && now !== "done") {
       const step = rows.find((r) => r.id === now);
       return [
@@ -509,7 +528,7 @@ export class SetupFlow {
           id: "back",
           title: "Try it",
           state: "active",
-          text: `Setup needs a step before you can try it: ${step?.title ?? now}.`,
+          text: backLine(step?.title ?? now),
           buttons: [{ id: "hv-back", label: "Back to setup", primary: true, run: (cx) => this.owner.backToSetup(cx) }],
         },
       ];
@@ -537,13 +556,16 @@ export class SetupFlow {
     const rows = [];
 
     // 1. Earful
-    const e = earfulStep(this.found, this.lock);
+    const e = earfulStep(this.found, this.lock, { running: this.running() });
     rows.push({
       id: "earful",
-      title: e.done ? e.text : e.action === "Update Earful" ? "Update Earful" : "Install the dictation service",
+      title: e.done ? e.text : (e.title ?? (e.action === "Update Earful" ? "Update Earful" : "Install the dictation service")),
       state: state("earful"),
       text: e.done ? null : this.installing ?? (this.lockError ?? e.text),
-      buttons: !e.done && e.action && !this.installing ? [{ id: "hv-install", label: e.action, primary: true, run: (cx) => this.install(cx) }] : [],
+      buttons:
+        !e.done && e.action && !this.installing
+          ? [{ id: "hv-install", label: e.action, primary: true, run: (cx) => (e.action === "Start Earful" ? this.startEarful(cx) : this.install(cx)) }]
+          : [],
     });
 
     // 2. Model

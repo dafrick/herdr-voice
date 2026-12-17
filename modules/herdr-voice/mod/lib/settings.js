@@ -121,6 +121,25 @@ export function closeQuestion({ unsaved, download }) {
   return download ? "download" : null;
 }
 
+/**
+ * The words of the question `confirm` asks: "Save changes?", with a second line when leaving also stops a download
+ * (Save and Discard both leave), or "Stop downloading <id>?" (review of #46).
+ */
+export function questionLines(confirm, { download }) {
+  if (confirm === "save") return download ? ["Save changes?", `Downloading ${download.id} stops too`] : ["Save changes?"];
+  if (confirm === "download") return [`Stop downloading ${download?.id}?`];
+  return [];
+}
+
+/**
+ * What an answer to the question does: whether it saves first, and where it goes on to (`go`): what asked
+ * (`then`: "close" the popup, or "setup" for "Run setup again"), or nowhere for Keep editing (null).
+ */
+export function afterAnswer(choice, { then }) {
+  if (choice === "keep") return { save: false, go: null };
+  return { save: choice === "save", go: then };
+}
+
 /** What a button says after it worked, for about 1.5 s (`flashed` is the id of the button that did). */
 const DONE = { copy: "Copied ✓", "copy-raw": "Copied ✓", insert: "Inserted ✓", save: "Saved ✓" };
 export const FLASH_MS = 1500;

@@ -26,7 +26,7 @@ import {
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, TEXT_PX, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { BARS, Control, DURATION, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, PRACTICE_SESSION_KEY, copyId, practiceHold } from "./lib/leader.js";
@@ -36,8 +36,6 @@ import { SETUP_DONE_KEY } from "./setup.js";
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
 const METER_MS = 83;
-/** How long a cancel this copy did not ask for waits for the connection to close (Earful stopping) before it shows. */
-const UNCONFIRMED_CANCEL_MS = 800;
 /** In journeys the mod records what the control shows here, for `expect(herdr).toShowInMod` (ADR 0018). */
 const JOURNEY_KEY = "journey.shown.herdr-voice";
 
@@ -285,14 +283,13 @@ class Mic {
     if (form) this.show(form, cx);
     // A cancel this copy did not ask for: Earful stopping closes the connection right after (a lost dictation,
     // follow()); if it stays open, it was a cancel from elsewhere and shows "Discarded".
-    const id = this.control.unconfirmedCancel;
-    if (id && !form) {
-      cx.timer.after(UNCONFIRMED_CANCEL_MS, (cx) => {
-        const discarded = this.control.confirmCancel(id);
-        if (discarded) {
+    if (!form) {
+      awaitCancel(this.control, {
+        after: (ms, fn) => cx.timer.after(ms, fn),
+        show: (discarded, cx) => {
           this.show(discarded, cx);
           cx.notify();
-        }
+        },
       });
     }
   }
@@ -587,7 +584,14 @@ class Mic {
           .when(view.cancel, (el) => el.child(cancel));
         break;
       case "busy":
-        content = h_flex().gap(6).items_center().child(svg(ICON("mic")).size(18).flex_none().text_color(t.working)).child(word(view.text)).child(cancel);
+        // The words are cut to fit (lib/control.js); should the font run wider, they give way, never the ×.
+        content = h_flex()
+          .gap(6)
+          .items_center()
+          .min_w_0()
+          .child(svg(ICON("mic")).size(18).flex_none().text_color(t.working))
+          .child(div().flex_1().min_w_0().truncate().text_size(TEXT_PX).text_color(t.foreground).child(view.text))
+          .child(cancel);
         break;
       case "discarded":
         content = h_flex().gap(6).items_center().child(svg(ICON("cancel")).size(18).flex_none().text_color(t.muted)).child(word(view.text, t.muted));

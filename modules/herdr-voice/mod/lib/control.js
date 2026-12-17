@@ -18,10 +18,10 @@ export const COUNTDOWN_MS = 30_000;
 export const BARS = 8;
 
 /**
- * Sizes in px (the canvas): minimal 40 (an icon), small 110–170 (an icon and a word or two, growing with the
+ * Sizes in px (the canvas): minimal 40 (an icon), small 110–200 (an icon and a word or two, growing with the
  * text), expanded 200 (× meter ■; the countdown adds to it), notes as wide as their one line and action.
  */
-export const SIZE = { minimal: 40, height: 32, smallMin: 110, smallMax: 170, expanded: 200, countdown: 32 };
+export const SIZE = { minimal: 40, height: 32, smallMin: 110, smallMax: 200, expanded: 200, countdown: 32 };
 
 /** The size of the control's words (spec "Readable words on the control"). */
 export const TEXT_PX = 14;
@@ -29,6 +29,39 @@ export const TEXT_PX = 14;
 /** A rough width of `text` in the UI font, for animating the control's width to fit its words. */
 export function textWidth(text, px = TEXT_PX) {
   return Math.ceil(String(text).length * px * 0.53);
+}
+
+/** The small size's width besides its words: padding, the icon and its gap, and × (`cancel`). */
+function smallChrome(cancel) {
+  return 12 + 18 + 6 + (cancel ? 28 : 0) + 12;
+}
+
+/** `text` cut with "…" so its rough width (textWidth) is at most `px`. */
+export function fitText(text, px) {
+  const s = String(text);
+  if (textWidth(s) <= px) return s;
+  let n = s.length - 1;
+  while (n > 0 && textWidth(`${s.slice(0, n)}…`) > px) n--;
+  return `${s.slice(0, n).trimEnd()}…`;
+}
+
+/**
+ * How long a cancel of our dictation this copy did not ask for waits before it shows "Discarded": Earful stopping
+ * cancels the dictation and closes the connection within it, which loses the dictation instead (design 22).
+ */
+export const UNCONFIRMED_CANCEL_MS = 800;
+
+/**
+ * After `control.applyState`: for a cancel this copy did not ask for, `after(ms, fn)` waits UNCONFIRMED_CANCEL_MS
+ * and then `show(form, ...args)` gets "Discarded", unless the connection closed or a new attempt began meanwhile.
+ */
+export function awaitCancel(control, { after, show }) {
+  const id = control.unconfirmedCancel;
+  if (!id) return;
+  after(UNCONFIRMED_CANCEL_MS, (...args) => {
+    const discarded = control.confirmCancel(id);
+    if (discarded) show(discarded, ...args);
+  });
 }
 
 /** Splits a herdr terminal address (`t3`, or `vps/t7` on a joined machine) into an Earful target. */
@@ -102,7 +135,7 @@ export function drawnWhenHidden(view, { practice = false } = {}) {
  */
 export function hiddenForm(form) {
   if (form?.kind !== "nomic") return form;
-  return { kind: "note", level: form.level ?? "warning", text: form.text, action: form.action };
+  return { kind: "note", level: form.level ?? "warning", text: form.text, action: form.action, ...(form.practice ? { practice: true } : {}) };
 }
 
 /**
@@ -190,6 +223,8 @@ export class Control {
     this.noMic = false;
     if (this.badge === "error") this.badge = null;
     this.form = null;
+    // A cancel from elsewhere still waiting to show "Discarded" is over: the new dictation is what shows now.
+    this.unconfirmedCancel = null;
     this.starting = { terminal };
     this.levels.fill(0);
   }
@@ -325,7 +360,7 @@ export class Control {
   }
 
   smallWidth(text, cancel) {
-    const fit = 12 + 18 + 6 + textWidth(text) + (cancel ? 28 : 0) + 12;
+    const fit = smallChrome(cancel) + textWidth(text);
     return Math.max(SIZE.smallMin, Math.min(SIZE.smallMax, fit));
   }
 
@@ -335,8 +370,11 @@ export class Control {
         return { size: "minimal", kind: "inserted", width: SIZE.minimal };
       case "discarded":
         return { size: "small", kind: "discarded", text: "Discarded", width: this.smallWidth("Discarded", false) };
-      case "busy":
-        return { size: "small", kind: "busy", text: form.text, cancel: true, width: this.smallWidth(form.text, true) };
+      case "busy": {
+        // The pane's name gives way, never the ×: it is the only way to close Busy (review of #46).
+        const text = fitText(form.text, SIZE.smallMax - smallChrome(true));
+        return { size: "small", kind: "busy", text, cancel: true, width: this.smallWidth(text, true) };
+      }
       default: {
         const action = form.action ?? null;
         const width = Math.max(SIZE.smallMin, 12 + 8 + 8 + textWidth(form.text) + (action ? 12 + textWidth(action.label) + 16 : 0) + 12);

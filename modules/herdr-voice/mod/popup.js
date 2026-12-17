@@ -22,7 +22,7 @@ import { HEARTBEAT_MS, PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { FLASH_MS, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
+import { FLASH_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -72,6 +72,8 @@ export class Popup {
     this.download = null;
     /** What closing asks now (design 22): `save`, `download`, or null. */
     this.confirm = null;
+    /** What asked it, and what an answer other than Keep editing goes on to: "close", or "setup" (Run setup again). */
+    this.then = "close";
     /** Closing on purpose (Save or Discard from "Save changes?"): close() then asks nothing. */
     this.leaving = false;
     /** The button that just worked and says so ("Copied ✓"), or null. */
@@ -160,7 +162,12 @@ export class Popup {
   runSetup(cx) {
     // Setup takes the popup's place: unsaved settings or a download under way are asked about first (design 22).
     const ask = this.question();
-    if (ask) return this.ask(ask, cx);
+    if (ask) return this.ask(ask, cx, { then: "setup" });
+    this.startSetup(cx);
+  }
+
+  /** Setup takes the popup's place, nothing left to ask. */
+  startSetup(cx) {
     this.link.hidePicker();
     setShared(SETUP_DONE_KEY, false);
     this.setupFlow = new SetupFlow(this);
@@ -219,8 +226,9 @@ export class Popup {
   }
 
   /** Asks `question` in the footer. The popup takes the keyboard, so D and Enter never reach a text field. */
-  ask(question, cx) {
+  ask(question, cx, { then = "close" } = {}) {
     this.confirm = question;
+    this.then = then;
     this.languageList.open = false;
     this.modelList.open = false;
     this.handle.focus();
@@ -234,13 +242,23 @@ export class Popup {
     closeOverlay((props() ?? {}).overlay);
   }
 
-  /** The question answered: `save`, `discard`, `stop` (the download) or `keep` (editing). */
+  /**
+   * The question answered: `save`, `discard`, `stop` (the download) or `keep` (editing). Other than Keep editing, it
+   * goes on to what asked: closing, or setup for "Run setup again"; either stops a download under way.
+   */
   answer(choice, cx) {
+    const { save, go } = afterAnswer(choice, { then: this.then });
     this.confirm = null;
-    if (choice === "discard" || choice === "stop") return this.leave();
-    if (choice === "save") {
+    this.then = "close";
+    const proceed = (cx) => {
+      if (go === "close") return this.leave();
+      this.cancelDownload(cx);
+      this.startSetup(cx);
+    };
+    if (go && !save) proceed(cx);
+    if (go && save) {
       cx.spawn(async (cx) => {
-        if (await this.save(cx)) this.leave();
+        if (await this.save(cx)) proceed(cx);
         cx.notify();
       });
     }
@@ -791,8 +809,9 @@ export class Popup {
           ...this.recordKey(),
           ...(this.config ? this.recordSettings() : []),
           this.config && this.saveWords(),
-          ...(this.confirm === "save" ? ["Save changes?", "confirm:Save", "confirm:Discard", "confirm:Keep editing"] : []),
-          ...(this.confirm === "download" ? [`Stop downloading ${this.download?.id}?`, "confirm:Stop download", "confirm:Keep editing"] : []),
+          ...questionLines(this.confirm, { download: this.download }),
+          ...(this.confirm === "save" ? ["confirm:Save", "confirm:Discard", "confirm:Keep editing"] : []),
+          ...(this.confirm === "download" ? ["confirm:Stop download", "confirm:Keep editing"] : []),
           // Exactly the footer's lines, as render draws them.
           ...this.footer().flatMap((line) => [line.text, line.action?.label]),
         ].filter(Boolean);
@@ -874,11 +893,13 @@ export class Popup {
     }
     this.record();
     const heading = (text) => div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child(text);
-    const button = (id, text, onClick, { primary = false, disabled = false } = {}) =>
+    // `key`: the key that does the same, shown as the dropdowns show theirs (review of #46).
+    const button = (id, text, onClick, { primary = false, disabled = false, key = null } = {}) =>
       h_flex()
         .id(id)
         .h(28)
         .px(10)
+        .gap(6)
         .items_center()
         .rounded(7)
         .border_1()
@@ -889,7 +910,8 @@ export class Popup {
         .font_medium()
         .when(disabled, (el) => el.opacity(0.5))
         .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)))
-        .child(text);
+        .child(text)
+        .when(Boolean(key), (el) => el.child(div().text_size(11).font_normal().opacity(0.7).child(key ?? "")));
     const field = (el) => el.px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
     // A dropdown: the current value with "Change" and its key; open, the list below it (design 22).
     const dropdown = (id, current, open, key, onToggle) =>
@@ -976,7 +998,11 @@ export class Popup {
               .cursor_pointer()
               .hover((s) => s.opacity(0.88))
               .on_click((_e, cx) => this.runSetup(cx))
-              .child("Run setup again"),
+              .flex()
+              .gap(6)
+              .items_center()
+              .child("Run setup again")
+              .child(div().text_size(11).opacity(0.6).child("S")),
           ),
         )
         .child(
@@ -1122,18 +1148,34 @@ export class Popup {
       return finish(lines.length ? status : null);
     }
     // "Save changes?" takes the footer's place until it is answered (design 22).
-    const question = (text) => h_flex().flex_1().gap(8).items_center().child(div().flex_1().text_size(12.5).font_medium().child(text));
+    const [asked, also] = questionLines(this.confirm, { download: this.download });
+    const question = () =>
+      h_flex()
+        .flex_1()
+        .gap(8)
+        .items_center()
+        .child(
+          v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_size(12.5).font_medium().child(asked ?? ""))
+            .when(Boolean(also), (el) => el.child(div().text_size(11.5).text_color(t.dim).whitespace_normal().child(also ?? ""))),
+        );
     const footer = this.confirm === "save"
-      ? question("Save changes?")
-          .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx)))
-          .child(button("hv-confirm-discard", "Discard", (cx) => this.answer("discard", cx)))
-          .child(button("hv-confirm-save", "Save", (cx) => this.answer("save", cx), { primary: true }))
+      ? question()
+          .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx), { key: "Esc" }))
+          .child(button("hv-confirm-discard", "Discard", (cx) => this.answer("discard", cx), { key: "D" }))
+          .child(button("hv-confirm-save", "Save", (cx) => this.answer("save", cx), { primary: true, key: "Enter" }))
       : this.confirm === "download"
-        ? question(`Stop downloading ${this.download?.id}?`)
-            .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx)))
-            .child(button("hv-confirm-stop", "Stop download", (cx) => this.answer("stop", cx), { primary: true }))
+        ? question()
+            .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx), { key: "Esc" }))
+            .child(button("hv-confirm-stop", "Stop download", (cx) => this.answer("stop", cx), { primary: true, key: "Enter" }))
         : status.child(
-          button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.save(cx), { primary: true, disabled: active || (!this.unsaved() && this.flashed !== "save") }),
+          button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.save(cx), {
+            primary: true,
+            disabled: active || (!this.unsaved() && this.flashed !== "save"),
+            key: "Enter",
+          }),
         );
     const mic = this.micWords();
     const placed = micIn(layout());

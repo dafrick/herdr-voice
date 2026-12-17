@@ -166,8 +166,12 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
 /** Why setup installs a service of its own (owner feedback on rc.1): one or two short lines. */
 export const EARFUL_WHY = "Earful, a separate local service, turns your speech into text on this machine. No audio leaves it.";
 
-/** What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. */
-export function earfulStep(found, lock) {
+/**
+ * What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. `running`:
+ * setup reached it; an Earful installed but not running (stopped, or gone while setup is open) is started again.
+ */
+export function earfulStep(found, lock, { running = true } = {}) {
+  if (found?.ok && !running) return { title: "Start the dictation service", action: "Start Earful", text: `Earful ${found.version} is installed but not running.` };
   if (found?.ok) return { done: true, text: `Earful ${found.version} is ready` };
   if (found?.need === "update" && found.found?.fit === "too_new") {
     return { text: `Earful ${found.found.version} is newer than herdr-voice; update the mod` };

@@ -90,7 +90,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   unsaved settings; Save disabled while nothing is unsaved; "Copied ✓", "Inserted ✓" and "Saved ✓" on the buttons;
   a model list with every size, which downloads a model that is not installed as setup does, with Cancel, not
   during a dictation, and asks before closing on a download under way; a language list by name; the microphone's
-  "Change" opens a list (done in 7.9)
+  "Change" opens a list (done in 7.9); "Run setup again" asks the same and then goes on into setup
 - [x] 7.15 Owner acceptance of rc.1, Earful stopped mid-dictation (`pkill earful`): the control says "Dictation lost ·
   Earful stopped", not "Discarded" (spec "Service stops during a dictation"); journey J1.4 "Service stopped while
   recording"

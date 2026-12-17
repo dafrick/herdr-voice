@@ -166,6 +166,9 @@ test("install: two runs that both find a broken folder both succeed", async () =
 
 test("the Earful step names install, update and newer", () => {
   assert.equal(earfulStep({ ok: true, version: "0.2.0" }, lock).done, true);
+  // Installed, but not running (stopped, or gone while setup is open): setup starts it (review of #46, new 2).
+  const stopped = earfulStep({ ok: true, version: "0.2.0" }, lock, { running: false });
+  assert.deepEqual([stopped.done, stopped.title, stopped.action, stopped.text], [undefined, "Start the dictation service", "Start Earful", "Earful 0.2.0 is installed but not running."]);
   const install = earfulStep({ ok: false, need: "install" }, lock);
   assert.equal(install.action, "Install");
   // The row's title already says "Install the dictation service"; its text says what the click does.
