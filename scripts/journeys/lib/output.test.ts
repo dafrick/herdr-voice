@@ -153,7 +153,9 @@ function sampleDemo(out: string): Demo {
 }
 
 test("the demo GIF has the frames inside steps with their times, and its frames are kept next to the screenshots", () => {
-  const out = makeTree({});
+  // The demo GIF sits next to the output folder: keep both inside this test's own temp folder, so parallel runs never share it.
+  const out = join(makeTree({}), "docs");
+  mkdirSync(out);
   const demo = sampleDemo(join(out, "../demo.gif"));
   const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
   const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
