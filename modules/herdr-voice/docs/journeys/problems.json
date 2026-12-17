@@ -10,6 +10,7 @@
       "column": 0,
       "row": 0,
       "paths": [
+        "choose-another-microphone",
         "microphone-fails-to-open",
         "microphone-unplugged-while-recording",
         "no-microphone",
@@ -31,6 +32,7 @@
       "column": 1,
       "row": 0,
       "paths": [
+        "choose-another-microphone",
         "microphone-fails-to-open",
         "microphone-unplugged-while-recording",
         "no-microphone",
@@ -41,12 +43,23 @@
       ]
     },
     {
+      "id": "right-click-mic",
+      "kind": "you",
+      "title": "You right-click the mic",
+      "checks": [],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "choose-another-microphone"
+      ]
+    },
+    {
       "id": "press-key-usb",
       "kind": "you",
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 0,
+      "row": 1,
       "paths": [
         "microphone-fails-to-open"
       ]
@@ -57,7 +70,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 1,
+      "row": 2,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -68,7 +81,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-microphone"
       ]
@@ -79,7 +92,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 3,
+      "row": 4,
       "paths": [
         "no-model"
       ]
@@ -90,7 +103,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 4,
+      "row": 5,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -101,10 +114,27 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 5,
+      "row": 6,
       "paths": [
         "service-stops-while-recording",
         "transcription-fails"
+      ]
+    },
+    {
+      "id": "mic-list",
+      "kind": "outcome",
+      "title": "The popup lists the microphones with live levels: the headset's bars move, the built-in microphone's stay flat",
+      "checks": [
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"levels:live\"",
+        "herdr-voice/popup shows \"System default (Built-in Microphone)\"",
+        "herdr-voice/popup shows \"heard:USB Headset\"",
+        "herdr-voice/popup does not show \"heard:Built-in Microphone\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "choose-another-microphone"
       ]
     },
     {
@@ -116,7 +146,7 @@
         "herdr-voice shows \"Choose microphone\""
       ],
       "column": 3,
-      "row": 0,
+      "row": 1,
       "paths": [
         "microphone-fails-to-open"
       ]
@@ -129,7 +159,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -143,7 +173,7 @@
         "no notification"
       ],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-microphone"
       ]
@@ -157,7 +187,7 @@
         "herdr-voice shows \"Set up\""
       ],
       "column": 3,
-      "row": 3,
+      "row": 4,
       "paths": [
         "no-model"
       ]
@@ -170,7 +200,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 5,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -183,10 +213,23 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 6,
       "paths": [
         "service-stops-while-recording",
         "transcription-fails"
+      ]
+    },
+    {
+      "id": "down-to-headset",
+      "kind": "you",
+      "title": "You press ↓ three times, to USB Headset",
+      "checks": [
+        "herdr-voice/popup shows \"on:USB Headset\""
+      ],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "choose-another-microphone"
       ]
     },
     {
@@ -197,7 +240,7 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 4,
-      "row": 0,
+      "row": 1,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -208,7 +251,7 @@
       "title": "You click the crossed-out mic",
       "checks": [],
       "column": 4,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-microphone"
       ]
@@ -219,7 +262,7 @@
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -230,7 +273,7 @@
       "title": "Earful dies while you speak",
       "checks": [],
       "column": 4,
-      "row": 3,
+      "row": 4,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -241,9 +284,20 @@
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 4,
+      "row": 5,
       "paths": [
         "transcription-fails"
+      ]
+    },
+    {
+      "id": "pick-headset",
+      "kind": "you",
+      "title": "You press Enter",
+      "checks": [],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "choose-another-microphone"
       ]
     },
     {
@@ -254,7 +308,7 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 5,
-      "row": 0,
+      "row": 1,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -268,7 +322,7 @@
         "herdr-voice shows \"Choose microphone\""
       ],
       "column": 5,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-microphone"
       ]
@@ -284,7 +338,7 @@
         "no notification"
       ],
       "column": 5,
-      "row": 2,
+      "row": 3,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -297,7 +351,7 @@
         "herdr-voice shows \"Dictation lost · Earful stopped\""
       ],
       "column": 5,
-      "row": 3,
+      "row": 4,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -311,9 +365,25 @@
         "herdr-voice shows \"Show\""
       ],
       "column": 5,
-      "row": 4,
+      "row": 5,
       "paths": [
         "transcription-fails"
+      ]
+    },
+    {
+      "id": "headset-picked",
+      "kind": "outcome",
+      "title": "The list closes and its test stops; the microphone setting says USB Headset, for Save",
+      "checks": [
+        "herdr-voice/popup shows \"microphone:USB Headset\"",
+        "herdr-voice/popup does not show \"levels:live\"",
+        "herdr-voice/popup does not show \"System default (Built-in Microphone)\"",
+        "herdr-voice/popup shows \"Save\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "choose-another-microphone"
       ]
     },
     {
@@ -326,7 +396,7 @@
         "no notification"
       ],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -337,7 +407,7 @@
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -386,6 +456,7 @@
       "from": "start",
       "to": "idle",
       "paths": [
+        "choose-another-microphone",
         "microphone-fails-to-open",
         "microphone-unplugged-while-recording",
         "no-microphone",
@@ -394,6 +465,14 @@
         "service-stops-while-recording",
         "transcription-fails"
       ]
+    },
+    {
+      "from": "idle",
+      "to": "right-click-mic",
+      "paths": [
+        "choose-another-microphone"
+      ],
+      "branch": "choose microphone"
     },
     {
       "from": "idle",
@@ -436,6 +515,34 @@
       "paths": [
         "service-stops-while-recording",
         "transcription-fails"
+      ]
+    },
+    {
+      "from": "right-click-mic",
+      "to": "mic-list",
+      "paths": [
+        "choose-another-microphone"
+      ]
+    },
+    {
+      "from": "mic-list",
+      "to": "down-to-headset",
+      "paths": [
+        "choose-another-microphone"
+      ]
+    },
+    {
+      "from": "down-to-headset",
+      "to": "pick-headset",
+      "paths": [
+        "choose-another-microphone"
+      ]
+    },
+    {
+      "from": "pick-headset",
+      "to": "headset-picked",
+      "paths": [
+        "choose-another-microphone"
       ]
     },
     {
@@ -591,6 +698,19 @@
     }
   ],
   "paths": [
+    {
+      "name": "Choose another microphone",
+      "slug": "choose-another-microphone",
+      "steps": [
+        "start",
+        "idle",
+        "right-click-mic",
+        "mic-list",
+        "down-to-headset",
+        "pick-headset",
+        "headset-picked"
+      ]
+    },
     {
       "name": "Microphone fails to open",
       "slug": "microphone-fails-to-open",

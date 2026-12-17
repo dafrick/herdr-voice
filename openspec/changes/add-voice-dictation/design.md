@@ -640,11 +640,16 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   insert (including "No microphone found"), never for a successful insert.
 - **Popup.** `openOverlay({kind: "popup"})` of the same mod with `props.view = "popup"` (380 × 560): the last
   result (with why it was not inserted, for a fallback or a kept result; Copy, Copy without replacements, Insert
-  again to its first target, Clear), then microphone ("System
-  default" and `devices.list`, clicked through), model (the installed ones), language, the toggle key as
-  `keys.json` binds it (changing it in the popup comes with setup), vocabulary (one term per line), replacement
-  rules (`from = to` per line) and the recording limit, and Save. While any session is active Save is disabled
-  and says "Settings apply once the dictation ends". A right-click on the mic opens it too.
+  again to its first target, Clear), then microphone (a list of "System default" and `devices.list`, each with
+  live bars from a device test while the list is open, as in setup's "We can't hear you"), model (the installed
+  ones), language, the toggle key as `keys.json` binds it (changing it in the popup comes with setup), vocabulary
+  (one term per line), replacement rules (`from = to` per line) and the recording limit, and Save. While any
+  session is active Save is disabled and says "Settings apply once the dictation ends". A right-click on the mic,
+  "Choose microphone" and "Change" open it with the microphone list open.
+- **Microphone list** (task 7.9). Opening it starts the test; closing it, picking a device (saved with Save) or
+  closing the popup stops it. During a dictation no test starts ("Levels show once the dictation ends"); after
+  the test has ended (60 s, or a dictation started) "Listen again" (L) starts a new one. Only events with the
+  current test's `test_id` count. ↑/↓ and Enter pick, as in setup.
 - **Journeys.** The mic is floated over the tab node by the journey layout with `props.journey`. With that prop
   and `HERDR_JOURNEY_SANDBOX=1` (set only by the journey fixture; the mod reads it once with `sh -c`), it records
   its shown words in shared state and holds its timed forms until released, so screenshots are deterministic;

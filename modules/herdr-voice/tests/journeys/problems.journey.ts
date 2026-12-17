@@ -2,14 +2,14 @@
 // "Starting state", "Discarded and no-microphone states", "Notifications in the control", "Choosing a microphone",
 // "Mod uses only Earful's public interface"; Earful's dictation-session spec "Input device", scenario "Mic unplugged
 // while recording"). Earful's test mode scripts the machine: no input device, a device that fails to open, no
-// installed model, a model that fails, a service that dies while recording, a picked microphone that is missing and
-// one that is unplugged.
+// installed model, a model that fails, a service that dies while recording, a picked microphone that is missing, one
+// that is unplugged, and a default microphone that hears nothing while a headset does.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import { earfulBinDir } from "../../../../scripts/journeys/lib/earful.ts";
 import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, clickMic, mod, options } from "./helpers.ts";
+import { agentReady, clickMic, floatBounds, mod, options, popup } from "./helpers.ts";
 
 test.use({ journeyOptions: options });
 
@@ -140,6 +140,39 @@ test.describe("J1.4 Microphone, model and service problems", () => {
       };
       expect(last.outcome.code).toBe("inserted");
       expect(last.outcome.notes.map((n) => n.code)).toContain("mic_lost");
+    });
+  });
+
+  test("Choose another microphone", async ({ herdr, journey, earful }) => {
+    // The default microphone hears nothing; a USB headset does.
+    await earful.start({
+      devices: [
+        { name: "Built-in Microphone", default: true, level: 0 },
+        { name: "USB Headset", level: 0.6 },
+      ],
+    });
+    await agentReady(herdr, journey);
+    await journey.you("right-click-mic", "You right-click the mic", { branch: "choose microphone" }, async () => {
+      const [x, y, w, h] = await floatBounds(herdr);
+      await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
+    });
+    await journey.outcome("mic-list", "The popup lists the microphones with live levels: the headset's bars move, the built-in microphone's stay flat", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "levels:live");
+      await expect(herdr).toShowInMod(popup, "System default (Built-in Microphone)");
+      await expect(herdr).toShowInMod(popup, "heard:USB Headset");
+      await expect(herdr).not.toShowInMod(popup, "heard:Built-in Microphone");
+    });
+    await journey.you("down-to-headset", "You press ↓ three times, to USB Headset", async () => {
+      for (let i = 0; i < 3; i++) await herdr.key("Down");
+      await expect(herdr).toShowInMod(popup, "on:USB Headset");
+    });
+    await journey.you("pick-headset", "You press Enter", () => herdr.key("Return"));
+    await journey.outcome("headset-picked", "The list closes and its test stops; the microphone setting says USB Headset, for Save", async () => {
+      await expect(herdr).toShowInMod(popup, "microphone:USB Headset");
+      await expect(herdr).not.toShowInMod(popup, "levels:live");
+      await expect(herdr).not.toShowInMod(popup, "System default (Built-in Microphone)");
+      await expect(herdr).toShowInMod(popup, "Save");
     });
   });
 });

@@ -1,12 +1,11 @@
 // The practice dictation that ends setup (spec "Guided first dictation", design 15): a real dictation with sink
 // `return`, so nothing is typed anywhere, coached as each state of the control appears. Plain functions, tested in
-// Node (tests/unit/practice.test.ts).
+// Node (tests/unit/setup.test.ts).
+import { FLOOR, takeDevices } from "./devicetest.js";
 
 /** What the person reads aloud. */
 export const SENTENCE = "Open the settings file and add a test for the parser.";
 
-/** A level at or below this counts as silence (Earful's levels are 0..1 on a scale from -60 dBFS). */
-export const FLOOR = 0.05;
 /** How long the level may stay at its floor before setup says it can't hear the person. */
 export const FLAT_MS = 4000;
 
@@ -56,28 +55,6 @@ export function largerModel(models, selected) {
   );
 }
 
-/**
- * The microphone list of "We can't hear you": "System default" (naming the default) and each device, with its live
- * levels from the latest `event.devices` (`test`), why it can't be tested, and whether it hears anything now.
- * `{id, label, levels: number[] | null, detail: string | null, heard, stopped}` (`stopped`: the test has ended); `id` is what the config's `device` takes.
- */
-export function deviceRows(devices, test) {
-  const live = new Map((test?.devices ?? []).map((d) => [d.name, d]));
-  const fallback = (devices ?? []).find((d) => d.default);
-  // After the test has ended its bars stand still at the floor, so they never look live.
-  const stopped = Boolean(test?.ended);
-  const row = (id, label, name) => {
-    const l = name === undefined ? undefined : live.get(name);
-    let levels = Array.isArray(l?.levels) && !l.detail ? l.levels : null;
-    if (levels && stopped) levels = levels.map(() => 0);
-    return { id, label, levels, detail: l?.detail ?? null, heard: Boolean(levels?.some((v) => v > FLOOR)), stopped };
-  };
-  return [
-    row("system", fallback ? `System default (${fallback.name})` : "System default", fallback?.name),
-    ...(devices ?? []).map((d) => row(d.name, d.name, d.name)),
-  ];
-}
-
 /** Whether "We can't hear you" may test the microphones: only while the list is up and setup has not ended. */
 export function mayTestDevices(p) {
   return Boolean(p.flat) && p.phase !== "done" && p.phase !== "skipped";
@@ -85,11 +62,7 @@ export function mayTestDevices(p) {
 
 /** Takes an `event.devices` of our test into the practice state when it is still wanted; returns whether it was. */
 export function acceptDevices(p, levels) {
-  // Only the test `devices.monitor` last answered with (`p.testId`): a replaced test's late events are not ours.
-  if (!mayTestDevices(p) || !p.testId || levels?.test_id !== p.testId) return false;
-  p.test = levels;
-  if (levels?.ended) p.testEnded = true;
-  return true;
+  return mayTestDevices(p) && takeDevices(p, levels);
 }
 
 /**

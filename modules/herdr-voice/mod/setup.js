@@ -12,7 +12,8 @@ import { keyLabel, keyStatus, withBinding } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
-import { FlatWatch, SENTENCE, acceptDevices, coach, deviceRows, downloadFailure, endPractice, largerModel, mayTestDevices } from "./lib/practice.js";
+import { deviceRows } from "./lib/devicetest.js";
+import { FlatWatch, SENTENCE, acceptDevices, coach, downloadFailure, endPractice, largerModel, mayTestDevices } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -23,7 +24,7 @@ const SUGGESTED_MODEL = "base";
 const megabytes = (bytes) => (bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
 
 /** A device's live level in the microphone list: eight 3 px bars, 2 px in silence, 14 px at full. */
-function levelBars(levels, color) {
+export function levelBars(levels, color) {
   return h_flex()
     .h(16)
     .gap(2)

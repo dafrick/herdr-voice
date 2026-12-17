@@ -455,7 +455,7 @@ class Mic {
       kind: at === "setup" ? "dialog" : "popup",
       width: at === "setup" ? 460 : 380,
       height: 560,
-      props: { view: "popup", section: at === "microphone" ? "result" : at, journey: this.journey },
+      props: { view: "popup", section: at, journey: this.journey },
     });
   }
 
