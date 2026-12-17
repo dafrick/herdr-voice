@@ -62,11 +62,10 @@ and dark.
   goes into the person's `keys.json` `global` section as one new line, never replacing a binding; (4) the mic: "Add the mic"
   places a floating block `herdr-voice-mic` bottom right over the terminal area (on Herdr's own layout, in a copy
   named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
-  answers the key); "Remove the mic" in the popup undoes it; (5) practice: "Try it" closes the dialog and opens
-  setup as a small window (overlay kind `window`, no dimming) just above the mic, "Press <key> or click the mic, then
-  read aloud:" with an arrow to the mic; the mic runs the practice dictation (sink `return`) in its real states, and
-  setup shows "I heard: “…”" ("That's it") and types nothing; with the key only, setup draws the level bars itself;
-  after 4 s of silence it says it can't hear you and lists the microphones. A "Done" button closes setup at the end.
+  answers the key); "Remove the mic" in the popup undoes it; (5) practice: setup steps aside by the mic and the
+  person dictates once with the real mic or key; setup shows what it heard and types nothing; after 4 s of silence it
+  lists the microphones. Setup ends with Done. The wording of each step is in the herdr-app-ui spec ("Guided first
+  dictation", "A clear end to setup"). While setup is open the key never types into a terminal.
 
 ## Built from
 

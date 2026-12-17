@@ -163,10 +163,10 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
   }
 }
 
-/** What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. */
 /** Why setup installs a service of its own (owner feedback on rc.1): one or two short lines. */
 export const EARFUL_WHY = "Earful, a separate local service, turns your speech into text on this machine. No audio leaves it.";
 
+/** What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. */
 export function earfulStep(found, lock) {
   if (found?.ok) return { done: true, text: `Earful ${found.version} is ready` };
   if (found?.need === "update" && found.found?.fit === "too_new") {

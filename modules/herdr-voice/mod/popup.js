@@ -15,9 +15,9 @@ import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
 import { isCopy, micIn, withoutMic } from "./lib/placement.js";
 import { COACH, coachAt } from "./lib/practice.js";
-import { SETUP_DONE_KEY, SetupFlow, levelBars } from "./setup.js";
+import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
-import { HEARTBEAT_MS } from "./lib/leader.js";
+import { HEARTBEAT_MS, PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 
@@ -66,7 +66,8 @@ export class Popup {
     // From `mod.open` (the palette) there is no section: setup until it has ended, then the result.
     this.section = p.section ?? (shared(SETUP_DONE_KEY) === true ? "result" : "setup");
     // "practice": setup's window by the mic, opened by "Try it" (setup.js).
-    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice" }) : null;
+    // `hold`: the hold on the toggle key the view that opened this one took for it (tryIt, backToSetup).
+    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null }) : null;
     this.result = null;
     this.config = null;
     this.devices = [];
@@ -88,6 +89,8 @@ export class Popup {
     this.recorded = "";
     this.handle = cx.focus_handle();
     if (checking()) return;
+    // Setup holds the toggle key from its first moment, so the key never types into the terminal under it.
+    this.setupFlow?.holdKey();
     // Setup answers keys (Enter, S, arrows), so the dialog takes the keyboard.
     this.handle.focus();
     cx.timer.after(300, () => this.handle.focus());
@@ -99,10 +102,13 @@ export class Popup {
     });
     // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
     cx.timer.every(HEARTBEAT_MS, () => this.setupFlow?.renewHold());
-    // Commands reach the popup too; the mic acts on them, also for setup's practice (main.js).
+    // Commands reach the popup too; the mic acts on them, also for setup's practice (main.js). At the practice step
+    // the setup dialog that holds the key takes the toggle key as "Try it".
     cx.spawn(async (cx) => {
       for (;;) {
-        await nextCommand();
+        const command = await nextCommand();
+        const s = this.setupFlow;
+        if (command === "toggle" && s && !s.window && s.loaded && s.current() === "practice" && shared(PRACTICE_KEY)?.by === s.holdId) this.tryIt(cx);
         cx.notify();
       }
     });
@@ -121,12 +127,25 @@ export class Popup {
 
   /**
    * "Try it": setup steps aside for the practice with the real mic and key. It opens again as a window by the mic
-   * (no dimming, the mic stays clickable) and this dialog closes.
+   * (no dimming, the mic stays clickable) and this dialog closes. The hold on the toggle key passes to the window
+   * before either happens, so no moment is left in which the key types into the terminal (review of #45).
    */
-  tryIt() {
+  tryIt(_cx) {
     const mic = micIn(layout()) === "shown";
     const at = coachAt(this.viewport, { mic });
-    openOverlay({ mod: "herdr-voice", kind: "window", width: COACH.width, height: COACH.height, ...(at ? { at } : {}), props: { view: "popup", section: "practice", journey: this.journey } });
+    this.handOff({ section: "practice", window: true }, { kind: "window", width: COACH.width, height: COACH.height, ...(at ? { at } : {}) });
+  }
+
+  /** "Back to setup": setup's window gives way to the setup dialog, at the step that needs doing. */
+  backToSetup(_cx) {
+    this.handOff({ section: "setup", window: false }, { kind: "dialog", width: 460, height: 560 });
+  }
+
+  /** Opens setup's other view with the hold on the toggle key already its own, then closes this one. */
+  handOff({ section, window }, overlay) {
+    const hold = newHoldId();
+    setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS, armed: false, by: hold, window });
+    openOverlay({ mod: "herdr-voice", ...overlay, props: { view: "popup", section, journey: this.journey, hold } });
     this.closeSelf();
   }
 
@@ -523,7 +542,7 @@ export class Popup {
     return out;
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const p = props() ?? {};
     // herdr's window size, for where setup's window goes during the practice (lib/practice.js, coachAt).
@@ -628,10 +647,10 @@ export class Popup {
     };
     if (this.setupFlow) {
       if (this.setupFlow.window) {
-        body.child(this.setupFlow.render(t));
-        return finish(null);
+        body.child(this.setupFlow.render(t, cx));
+        return finish(this.setupFlow.renderArrow(t));
       }
-      body.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up voice")).child(this.setupFlow.render(t));
+      body.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up voice")).child(this.setupFlow.render(t, cx));
       const settings = button("hv-settings", "Settings", (cx) => this.showSettings(cx));
       // Setup has ended: Done closes it (spec "A clear end to setup").
       if (this.setupFlow.current() !== "done") return finish(settings);
