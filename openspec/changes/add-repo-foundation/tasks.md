@@ -45,6 +45,7 @@
   - Config files added in PR 1b (not yet run in a container); the verification remains.
 - [ ] 3.1d Host isolation per design 2i: recipes point XDG folders at `.dev/`, `just dev-clean`; verify nothing is written under `$HOME` during `just earful-run`
   - PR 1d: `scripts/dev.ts env` and `just dev-clean`, used by the journeys and `model-test`; a journey run with an empty `HOME` left it empty. Open: `earful-run` does not exist yet; it runs through `scripts/dev.ts env` when it lands, and the check above is made then.
+  - Checked early (2026-12-17) with `node scripts/dev.ts env -- earful serve` for 20 s in place of the missing recipe: nothing under `$HOME` changed (`~/.config`, `~/.local`, `~/.cache`, snapshot by find and mtime), Earful's files were in `.dev/` and `/tmp/hv-<hash>`, and `just dev-clean` removed both. Still open until `earful-run` exists.
 - [x] 3.1c `model-test.yml`: nightly, path-filtered pull requests, on demand, issue on nightly failure (design 2h)
   - Done in PR 1e: `actions-check` keeps the workflow's paths equal to `PATHS`; `just model-test` runs `tests/models/`; the issue is opened or commented by `just model-failure-report` (tested with a fake `gh`). It ran on the pull request and found that cancelling does not stop inference (`cancel_stops_inference`), an engine bug for `add-voice-dictation`.
 - [x] 3.2 herdr-app in CI: pinned download and headless `herdr-app check`, or the `tsc --checkJs` fallback; record which works in design.md
@@ -58,7 +59,8 @@
 
 - [x] 4.1 Earful release workflow (matrix, SHA256SUMS, schema asset, all-or-nothing); verify with a pre-release tag
   - Built in PR 1e (design 5) and run as a dry run on the pull request: every build, pack and smoke test passed on x86_64 and aarch64 Ubuntu 22.04 runners. Verified by the published pre-release `earful-v0.1.0-rc.1` (both tarballs, `SHA256SUMS`, `earful.openrpc.json`).
-- [ ] 4.2 Mod release workflow with `lock-check`; verify with a pre-release tag
+- [x] 4.2 Mod release workflow with `lock-check`; verify with a pre-release tag
+  - Verified with `herdr-voice-v0.1.0-rc.1`, run 49954112709 (`pack` and `publish` succeeded; a pre-release): the zip has 26 files including `LICENSE`; `SHA256SUMS` verifies; the zip's `earful.lock.json` matches `earful-v0.1.0-rc.1` (version, protocol 1.0.0, both tarball URLs and SHA-256s).
   - Built in PR 1e and run as a dry run; `lock-check` checks `earful.lock.json` against the release (fake-release tests). Open: the pre-release tag, after the first Earful release and its lock file (`add-voice-dictation` 8.1).
 - [x] 4.3 Placeholders: `earful version --json`, `Hello` type, empty mod; verify the pre-release binaries print the tag's version
   - PR 1e: the placeholder mod (passes `mod-check`); the pack's smoke test fails unless every binary prints the Cargo version, and publishing fails unless the tag is that version. Verified: `earful version --json` on the published x86_64 tarball of `earful-v0.1.0-rc.1` prints 0.1.0-rc.1, protocol 1.0.0.
