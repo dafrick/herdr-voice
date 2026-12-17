@@ -1,7 +1,14 @@
 # Pull requests that touch these paths run `just model-test` (add-repo-foundation design 2h, task 3.1c): Earful's
-# audio, transcription, model and session code, and the model tests themselves. One glob per line; # starts a comment.
-# Narrow the crate glob to those modules once add-voice-dictation creates them.
+# audio, transcription, model and session code, the build settings of whisper.cpp, and the model tests with the test
+# helpers they share. One glob per line; # starts a comment.
 modules/earful/tests/models/**
-modules/earful/crates/earful/**
+modules/earful/crates/earful/src/audio/**
+modules/earful/crates/earful/src/transcribe/**
+modules/earful/crates/earful/src/models/**
+modules/earful/crates/earful/src/session/**
+modules/earful/crates/earful/tests/common/**
+modules/earful/crates/earful/tests/fixture_http/**
+modules/earful/crates/earful/Cargo.toml
 modules/earful/Cargo.lock
+.cargo/config.toml
 scripts/model-cache.ts

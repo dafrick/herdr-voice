@@ -457,9 +457,11 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   (`models.list` `installed`, `State.needs`); `WhisperTranscriber::vad_status` gives the same from the transcriber's
   side. Measured with synthetic signals and the LibriVox fixture (`tests/models/`): silence, hiss and 50 Hz hum stay
   below 0.07; noise bursts, fast typing and door knocks, which all pass the gate, stay below 0.26; speech reaches 1.0
-  also at 5 dB and 0 dB SNR in white noise. Not covered: real typing and room recordings, music, a TV or other people
-  talking (which is speech, and is transcribed), whispered speech, and words shorter than 192 ms on their own, which
-  are lost.
+  also at 5 dB and 0 dB SNR in white noise. Recorded noise (task 9.0a, `fixtures/SOURCES.md`), which all passes the
+  gate: fast typing peaks at 0.38 and a room with a fan at 0.03, while a cough (0.64) and a lip smack (0.70) pass 0.5
+  but are shorter than 192 ms, so all are `no_speech`; a longer cough or a laugh is the nearest miss. Not covered:
+  music, a TV or other people talking (which is speech, and is transcribed), whispered speech, and words shorter
+  than 192 ms on their own, which are lost.
 - **No-speech probability.** A segment is dropped when its no-speech probability is above 0.6 and its mean token
   log probability below −1 (OpenAI's rule, which whisper.cpp also applies per window), or when its text is only
   an annotation (`[BLANK_AUDIO]`, `(music)`, `*…*`) or punctuation. No text left is `no_speech`. This is the
@@ -512,8 +514,16 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   instruction. The release build passes `GGML_AVX2=OFF` and the others for the baseline variant, since `[env]`
   does not override variables already set (task 8.5).
 - **Real-model tests.** `tests/models/` is a Cargo test target of the `earful` crate, skipped unless
-  `EARFUL_MODEL_TEST=1`. The models (`tiny` and the Silero VAD) are downloaded once per process into a file of
-  their own and renamed into the cache. The speech fixture is a CC0 LibriVox recording (`fixtures/SOURCES.md`).
+  `EARFUL_MODEL_TEST=1`. The models (`tiny`, `base` and the Silero VAD) are downloaded once per process into a file
+  of their own and renamed into the cache. Fixtures are CC0 or public-domain recordings (`fixtures/SOURCES.md`):
+  LibriVox speech in English and German, with the poem's text as the reference for the word error rate, and
+  recorded noise. Measured with 4 threads (2026-12): `tiny` 12.9% in English and 41.9% in German, `base` 0% and
+  22.6%. Vocabulary hints correct `base` ("LibriVox", "Knaben") but not `tiny`, which writes "libvox" with the
+  hint. The service's tests run each outcome (text, no speech from silence and from typing, a model that fails to
+  load, a lost microphone, a cancel while Whisper runs) once scripted and once with Whisper on the same recorded
+  audio, and require the same outcome code, notes and result (ADR 0018); they need the `test-mode` feature, which
+  `just model-test` turns on. A damaged model of the right size counts as installed, so `models.install` only
+  selects it: it has to be removed first.
 
 ### 19. Session readings (tasks 5.1–5.4, 9.0)
 Where decisions 3, 8, 13 and 16 leave room, the session engine (`crates/earful/src/session/`) reads them as

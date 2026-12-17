@@ -58,10 +58,10 @@ name = "sessions"
 [[test]]
 name = "device_tests"
 
-# Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1.
+# Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1. The service's tests among them need test-mode.
 [[test]]
-name = "model-tiny"
-path = "../../tests/models/tiny.rs"
+name = "models"
+path = "../../tests/models/main.rs"
 
 [dev-dependencies]
 hound = "=3.5.1"

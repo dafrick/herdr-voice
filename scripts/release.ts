@@ -22,6 +22,7 @@ import { basename, join } from "node:path";
 import { cleanGitEnv, run } from "./lib/tools.ts";
 import type { RunResult } from "./lib/tools.ts";
 import { checkEarfulLock } from "./check/earful-lock.ts";
+import { checkRelease } from "./check/release.ts";
 import { checkNotices, noticesPath } from "./notices.ts";
 import { formatProblem } from "./lib/repo.ts";
 import {
@@ -225,6 +226,9 @@ export function earfulBuild(root: string, variant: Variant): void {
   if (!archVariants(arch).includes(variant)) fail(`there is no ${variant} variant on ${arch}`);
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
+  // Test mode must not be in it (ADR 0018): the same check as `release-features-check`, for this variant's features.
+  const testMode = checkRelease(root, { featureSets: [variant === "vulkan" ? ["vulkan"] : []] });
+  if (testMode.length) fail(testMode.map(formatProblem).join("\n"));
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
   const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildProcessEnv(arch, variant, targetDir, vulkanLibDir), exactEnv: true });
   process.stdout.write(r.output);

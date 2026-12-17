@@ -1,144 +1,23 @@
-//! Real Whisper with the `tiny` model and the Silero VAD model, on a recorded speech fixture and synthetic noise
-//! (add-voice-dictation design 16 and 18, tasks 4.2 and 4.3). Needs the models, so it is skipped unless
-//! `EARFUL_MODEL_TEST=1`; then it uses `EARFUL_TINY_MODEL` and `EARFUL_VAD_MODEL`, or the files in
-//! `$XDG_CACHE_HOME/earful-test-models/`, downloading and checking them with curl and sha256sum when they are
-//! missing. `just test` never sets the flag, so it never downloads anything.
-//!
-//! ```sh
-//! EARFUL_MODEL_TEST=1 cargo test --locked --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny
-//! ```
+//! The engine with real models: the `tiny` model and the Silero VAD model on the LibriVox fixture and synthetic
+//! noise (design 18, tasks 4.2 and 4.3).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use earful::models::catalogue;
 use earful::transcribe::{
-    CancelToken, Language, Request, TranscribeError, Transcriber, Transcript, Vad,
-    WhisperTranscriber, silence, vad,
+    Language, TranscribeError, Transcriber, Transcript, Vad, WhisperTranscriber, silence, vad,
 };
 
-/// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.
-const MODELS_JSON: &str = include_str!("models.json");
+use crate::common::{fixture, hiss, models, request, words};
+
 /// A word the fixture's transcript must contain: it is LibriVox's preamble, "This is a LibriVox recording. All
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
-const FIXTURE_WORD: &str = "recording";
-
-/// The tiny model and the Silero VAD model, or `None` when model tests are off. Tests run in parallel; each
-/// download happens once per process, into a file only this process writes, which is renamed into place when its
-/// checksum matches.
-fn models() -> Option<(PathBuf, PathBuf)> {
-    if std::env::var_os("EARFUL_MODEL_TEST").is_none_or(|v| v != "1") {
-        eprintln!("skipped: set EARFUL_MODEL_TEST=1 to run the real-model tests");
-        return None;
-    }
-    static MODELS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-    Some(
-        MODELS
-            .get_or_init(|| {
-                let tiny = std::env::var_os("EARFUL_TINY_MODEL")
-                    .map_or_else(|| fetch("ggml-tiny.bin"), PathBuf::from);
-                let vad = std::env::var_os("EARFUL_VAD_MODEL")
-                    .map_or_else(|| fetch(catalogue::VAD_FILE), PathBuf::from);
-                (tiny, vad)
-            })
-            .clone(),
-    )
-}
+pub const FIXTURE_WORD: &str = "recording";
 
 /// A transcriber that uses the VAD model, and the tiny model; `None` when model tests are off.
-fn transcriber() -> Option<(WhisperTranscriber, PathBuf)> {
+pub fn transcriber() -> Option<(WhisperTranscriber, PathBuf)> {
     let (tiny, vad) = models()?;
     Some((WhisperTranscriber::with_vad_model(vad).unwrap(), tiny))
-}
-
-/// The URL and SHA-256 of `file` in `models.json`.
-fn listed(file: &str) -> (String, String) {
-    let list: serde_json::Value = serde_json::from_str(MODELS_JSON).unwrap();
-    let entry = list["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["name"] == file)
-        .unwrap_or_else(|| panic!("{file} is not in models.json"));
-    (
-        entry["url"].as_str().unwrap().to_owned(),
-        entry["sha256"].as_str().unwrap().to_owned(),
-    )
-}
-
-fn fetch(file: &str) -> PathBuf {
-    let (url, sha256) = listed(file);
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .expect("XDG_CACHE_HOME or HOME")
-        .join("earful-test-models");
-    let model = cache.join(file);
-    if model.is_file() {
-        return model;
-    }
-    std::fs::create_dir_all(&cache).unwrap();
-    // Another process may download at the same time: each writes its own file, and a rename is atomic.
-    let partial = cache.join(format!("{file}.partial-{}", std::process::id()));
-    let ok = Command::new("curl")
-        .arg("-fsSL")
-        .arg("-o")
-        .arg(&partial)
-        .arg(&url)
-        .status()
-        .unwrap();
-    assert!(ok.success(), "download failed");
-    let out = Command::new("sha256sum").arg(&partial).output().unwrap();
-    let sum = String::from_utf8_lossy(&out.stdout);
-    if !sum.starts_with(&sha256) {
-        let _ = std::fs::remove_file(&partial);
-        panic!("checksum mismatch: {sum}");
-    }
-    std::fs::rename(&partial, &model).unwrap();
-    model
-}
-
-fn fixture(name: &str) -> Vec<f32> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/models/fixtures")
-        .join(name);
-    let mut r = hound::WavReader::open(&path).unwrap();
-    assert_eq!(r.spec().sample_rate, 16_000);
-    assert_eq!(r.spec().channels, 1);
-    r.samples::<i16>()
-        .map(|s| f32::from(s.unwrap()) / f32::from(i16::MAX))
-        .collect()
-}
-
-fn request(model: &Path, audio: Vec<f32>) -> Request {
-    Request {
-        model: model.to_owned(),
-        audio,
-        language: Language::Code("en".into()),
-        vocabulary: vec![],
-        vad: Vad::Own,
-        cancel: CancelToken::new(),
-    }
-}
-
-fn words(t: &Transcript) -> String {
-    match t {
-        Transcript::Text(t) => t.to_lowercase(),
-        Transcript::NoSpeech => panic!("expected speech, got no speech"),
-    }
-}
-
-/// White noise of peak `amplitude`, `n` samples.
-fn hiss(amplitude: f32, n: usize) -> Vec<f32> {
-    let mut seed = 7u32;
-    (0..n)
-        .map(|_| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * amplitude
-        })
-        .collect()
 }
 
 #[test]
@@ -195,7 +74,7 @@ fn silence_and_steady_noise_stop_at_the_energy_gate() {
 
 /// Hiss switched on and off every 300 ms: not steady, so it passes the energy gate. Without the VAD, tiny turns
 /// it into "Thank you." (design 18).
-fn noise_bursts(n: usize) -> Vec<f32> {
+pub fn noise_bursts(n: usize) -> Vec<f32> {
     let mut audio = hiss(0.05, n);
     audio
         .iter_mut()
