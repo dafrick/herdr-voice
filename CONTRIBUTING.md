@@ -310,7 +310,7 @@ browsers. Journeys run on Linux (on macOS and Windows, in the dev container).
   tolerance (`scripts/journeys/lib/output.ts`). journey-run keeps a screenshot within the tolerance as it is, so
   reruns change nothing. It is a step of `just check`, so CI runs it.
 - The runner's own sample, a mod with a label and a journey with two paths, is in `scripts/journeys/sample/`.
-- The herdr-app sandbox script is vendored from the pinned release with two small fixes
+- The herdr-app sandbox script is vendored from the pinned release with small fixes
   (`scripts/journeys/sandbox/UPSTREAM.md`); only the `herdr` fixture (`scripts/journeys/lib/herdr.ts`) uses it.
   Each sandbox has a unique name and its own herdr-core session, so a herdr you run yourself is never touched.
 

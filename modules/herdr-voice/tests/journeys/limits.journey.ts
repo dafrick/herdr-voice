@@ -1,6 +1,6 @@
 // Journey J1.5 "Time limit, key in another pane, settings" (add-voice-dictation tasks 10.5, 10.6; herdr-app-ui spec
 // "Last 30 seconds", "Busy states", "Result and settings popup"). Earful in test mode with a tone as the microphone.
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
 import { agentReady, clickMic, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
@@ -59,7 +59,7 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInMod(mod, "countdown");
     });
     await journey.service("limit", "The limit is reached", { branch: "limit" }, async () => {
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 60_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 2 * waitMs, keep: true });
     });
     await journey.outcome("limit-inserted", "Earful finished at the limit: the text is in the agent's input", async () => {
       await expect(herdr).toShowInTerminal(terminal, "> Stopped at the limit");

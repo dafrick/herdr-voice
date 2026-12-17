@@ -53,10 +53,7 @@ take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch
 +  while ((SECONDS < until)); do
 ```
 
-Weston picks the X display itself, safely for parallel runs: it takes `/tmp/.X<n>-lock` with `O_EXCL` and then
-binds the abstract socket `@/tmp/.X11-unix/X<n>`, which only one process can hold, and moves on to the next number
-when either is taken. Its log line "failed to bind to @/tmp/.X11-unix/X<n>: Address already in use" is that step,
-not a failure; the display it took is in the sandbox's `display` file (and in the fixture's diagnostics).
+Weston picks a free X display itself; its "failed to bind ... Address already in use" lines are that search.
 
 `down` can also fail to delete the sandbox folder while the closing window still writes to it, and the sandbox's
 herdr-core can outlive `hc server stop`. The fixture covers both without a patch: after `down` it stops every

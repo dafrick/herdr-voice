@@ -132,8 +132,17 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     try {
       await use(herdr);
     } finally {
-      // A failed path prints the window's and Weston's logs, so a CI failure can be read from the CI log alone.
-      if (testInfo.status !== testInfo.expectedStatus) console.error(herdr.diagnostics());
+      // A failed path, whatever failed (a matcher, a wait, a hung command, the test's timeout), prints the window's
+      // and Weston's logs, so a CI failure can be read from the CI log alone, and attaches them with the window as
+      // it was at the end.
+      if (testInfo.status !== testInfo.expectedStatus) {
+        const why = herdr.diagnostics();
+        console.error(why);
+        await testInfo.attach("herdr-diagnostics", { body: why, contentType: "text/plain" });
+        const last = testInfo.outputPath("last-frame.png");
+        const shot = await herdr.sandbox(["shot", last], 10_000).then(() => true, () => false);
+        if (shot) await testInfo.attach("last-frame", { path: last, contentType: "image/png" });
+      }
       await herdr.stop();
     }
   },
@@ -146,7 +155,10 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     try {
       await use(earful);
     } finally {
-      if (testInfo.status !== testInfo.expectedStatus) console.error(earful.diagnostics());
+      if (testInfo.status !== testInfo.expectedStatus) {
+        console.error(earful.diagnostics());
+        await testInfo.attach("earful-diagnostics", { body: earful.diagnostics(), contentType: "text/plain" });
+      }
       await earful.stop();
     }
   },

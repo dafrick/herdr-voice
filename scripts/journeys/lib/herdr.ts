@@ -45,6 +45,8 @@ export interface StartOptions {
   env?: Record<string, string>;
   /** Merge each mod's suggested keys.json into the sandbox's keys (default true). */
   mergeKeys?: boolean;
+  /** The sandbox's name instead of a random one (tests of the fixture). */
+  name?: string;
 }
 
 /** A notification as journey-toast records it while it is shown. */
@@ -128,38 +130,74 @@ const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name)
 /**
  * Captures frames with `capture` into `file` until the frame stopped changing: `repeats` identical captures in a
  * row (the same frame encodes to the same PNG bytes) spanning at least `quietMs`. Animations have then finished,
- * however slow the machine. Throws after `timeoutMs`, saying how often and when the frame changed and where it
- * differed (`explainDifference`); `file` then holds the last frame.
+ * however slow the machine. This is a heuristic, not a guarantee: an animation that pauses for longer than the
+ * captures span, or repeats at their spacing, can look still. Throws after `timeoutMs`, saying how often and when
+ * the frame changed and where it differed (`explainDifference`), or that a capture itself hung; `file` then holds
+ * the last frame. `capture` gets the time left before the ceiling, to bound the process it runs.
  */
-export async function settle(capture: (file: string) => Promise<void>, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
+export async function settle(capture: (file: string, timeoutMs: number) => Promise<void>, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
   const o = { ...settleDefaults, ...options };
   const start = deps.now();
   const next = `${file}.next.png`;
   const before = `${file}.before.png`;
   const changes: number[] = [];
-  await capture(file);
-  let stillSince = deps.now();
-  for (let same = 0; ; ) {
-    if (same >= o.repeats && deps.now() - stillSince >= o.quietMs) break;
-    if (deps.now() - start > o.timeoutMs) {
-      const where = changes.length ? `; the last change: ${deps.explain(before, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}` : "";
-      rmSync(next, { force: true });
-      rmSync(before, { force: true });
-      throw new Error(`the window did not settle within ${o.timeoutMs} ms: the frame changed ${changes.length} times, last ${changes.length ? `${changes.at(-1)} ms` : "never"} after the first capture${where}`);
+  /** One capture, raced against the ceiling: a hung capture fails here, not at the test's timeout. */
+  const bounded = async (out: string) => {
+    const left = Math.max(1, o.timeoutMs - (deps.now() - start));
+    let timer: NodeJS.Timeout | undefined;
+    const hung = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`the screenshot did not finish within the ${o.timeoutMs} ms ceiling`)), left);
+    });
+    try {
+      await Promise.race([capture(out, left), hung]);
+    } finally {
+      clearTimeout(timer);
     }
-    await deps.sleep(o.intervalMs);
-    await capture(next);
-    if (readFileSync(file).equals(readFileSync(next))) {
-      same++;
-    } else {
-      same = 0;
-      changes.push(deps.now() - start);
-      renameSync(file, before);
-      stillSince = deps.now();
+  };
+  try {
+    await bounded(file);
+    let stillSince = deps.now();
+    for (let same = 0; ; ) {
+      if (same >= o.repeats && deps.now() - stillSince >= o.quietMs) break;
+      if (deps.now() - start > o.timeoutMs) {
+        const where = changes.length ? `; the last change: ${deps.explain(before, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}` : "";
+        throw new Error(`the window did not settle within ${o.timeoutMs} ms: the frame changed ${changes.length} times, last ${changes.length ? `${changes.at(-1)} ms` : "never"} after the first capture${where}`);
+      }
+      await deps.sleep(o.intervalMs);
+      await bounded(next);
+      if (readFileSync(file).equals(readFileSync(next))) {
+        same++;
+      } else {
+        same = 0;
+        changes.push(deps.now() - start);
+        renameSync(file, before);
+        stillSince = deps.now();
+      }
+      renameSync(next, file);
     }
-    renameSync(next, file);
+  } finally {
+    rmSync(next, { force: true });
+    rmSync(before, { force: true });
   }
-  rmSync(before, { force: true });
+}
+
+/**
+ * Runs a command with a time limit and returns its exit status and output without failing. A command still running
+ * after `timeoutMs` is killed and reported by name, so a hang fails within the limit instead of at the test's
+ * timeout.
+ */
+export async function runBounded(cmd: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await exec(cmd, args, { env, maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
+    return { code: 0, stdout, stderr };
+  } catch (e) {
+    const err = e as { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string; message: string };
+    if (err.killed) {
+      const stderr = `${[basename(cmd), ...args].join(" ")} did not finish within ${timeoutMs} ms${err.stderr ? `\n${err.stderr}` : ""}`;
+      return { code: 124, stdout: err.stdout ?? "", stderr };
+    }
+    return { code: typeof err.code === "number" ? err.code : 1, stdout: err.stdout ?? "", stderr: err.stderr || err.message };
+  }
 }
 
 export class Herdr {
@@ -185,7 +223,7 @@ export class Herdr {
     required(base, "XDG_RUNTIME_DIR", "set by scripts/dev.ts, so the sandbox core has its own socket folder");
     const app = await which("herdr-app", base);
     const core = await which("herdr-core", base);
-    const name = `${sandboxPrefix}${randomBytes(4).toString("hex")}`;
+    const name = options.name ?? `${sandboxPrefix}${randomBytes(4).toString("hex")}`;
     const env: NodeJS.ProcessEnv = {
       ...base,
       HERDR_APP_SANDBOX: name,
@@ -212,8 +250,7 @@ export class Herdr {
     env.HERDR_APP_SANDBOX_USER_HOME = join(h.root, "user-home");
     // Claimed with one mkdir, which fails if the folder exists: two runs can never share a sandbox, however they
     // interleave. Everything else that is per sandbox follows from its name: the core's session and socket, the
-    // Weston socket, the runtime folder. Weston picks a free X display itself (a lock file, then a bind to the
-    // display's abstract socket, which only one process can hold).
+    // Weston socket, the runtime folder; Weston picks a free X display itself (see `diagnostics`).
     try {
       mkdirSync(h.root, { mode: 0o700 });
     } catch (e) {
@@ -346,20 +383,17 @@ export class Herdr {
     }
   }
 
-  /** Runs the sandbox script; returns its exit status and output without failing. */
-  private async run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-    try {
-      const { stdout, stderr } = await exec(sandboxScript, args, { env: this.env, maxBuffer: 16 * 1024 * 1024 });
-      return { code: 0, stdout, stderr };
-    } catch (e) {
-      const err = e as { code?: number; stdout?: string; stderr?: string; message: string };
-      return { code: typeof err.code === "number" ? err.code : 1, stdout: err.stdout ?? "", stderr: err.stderr || err.message };
-    }
+  /**
+   * Runs the sandbox script; returns its exit status and output without failing. Each call is bounded (`waitMs`;
+   * `up` waits for Weston and then the window, up to 60 s each in the script).
+   */
+  private async run(args: string[], timeoutMs = args[0] === "up" ? 3 * waitMs : waitMs): Promise<{ code: number; stdout: string; stderr: string }> {
+    return runBounded(sandboxScript, args, this.env, timeoutMs);
   }
 
   /** Runs the sandbox script and returns what it printed; fails with its output when it fails. */
-  async sandbox(args: string[]): Promise<string> {
-    const r = await this.run(args);
+  async sandbox(args: string[], timeoutMs?: number): Promise<string> {
+    const r = await this.run(args, timeoutMs);
     if (r.code === 0) return r.stdout;
     // `up` prints the window's log on stdout when the window dies, and the reason on stderr.
     const output = [r.stdout, r.stderr].filter(Boolean).join("\n").trim();
@@ -452,7 +486,7 @@ export class Herdr {
    */
   async shot(file: string, options: Partial<SettleOptions> = {}): Promise<void> {
     mkdirSync(dirname(file), { recursive: true });
-    await settle((out) => this.sandbox(["shot", out]).then(() => {}), file, options);
+    await settle((out, timeoutMs) => this.sandbox(["shot", out], timeoutMs).then(() => {}), file, options);
   }
 
   /**
@@ -481,7 +515,8 @@ export class Herdr {
     return [
       `--- herdr sandbox ${this.name} diagnostics`,
       `window: ${window}`,
-      // Weston logs "failed to bind" for each display it finds taken before it takes a free one; this is the one.
+      // Weston takes a free X display itself: a lock file, then the display's abstract socket, which only one process
+      // can hold. It logs "failed to bind" for each display it finds taken on the way; this is the one it took.
       `display: ${tail("display")}`,
       `--- app.log (last ${lines} lines)`,
       tail("app.log"),

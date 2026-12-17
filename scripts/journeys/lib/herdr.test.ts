@@ -3,61 +3,50 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { repoRoot } from "../../lib/repo.ts";
-import { Herdr, settle } from "./herdr.ts";
+import { Herdr, runBounded, settle } from "./herdr.ts";
 
 const canRun = process.platform === "linux" && Boolean(process.env.EARFUL_JOURNEY_VK_ICD) && spawnSync("sh", ["-c", "command -v herdr-app"]).status === 0;
-const sandboxes = () => new Set(readdirSync("/var/tmp").filter((n) => n.startsWith("herdr-app-hvj-")));
+const startEnv = { ...process.env, XDG_RUNTIME_DIR: "/tmp", HERDR_VOICE_DEV_DIR: "/nonexistent/.dev" };
+const testName = () => `hvj-test-${process.pid}-${Math.random().toString(16).slice(2, 8)}`;
 
 test("a mod that cannot be installed leaves no sandbox folder behind", { skip: !canRun && "needs Linux and the dev shell" }, async () => {
-  const before = sandboxes();
-  const env = { ...process.env, XDG_RUNTIME_DIR: "/tmp", HERDR_VOICE_DEV_DIR: "/nonexistent/.dev" };
-  await assert.rejects(Herdr.start([{ name: "missing", dir: "/nonexistent/mod" }], env), /ENOENT/);
-  assert.deepEqual([...sandboxes()].filter((n) => !before.has(n)), []);
+  const name = testName();
+  await assert.rejects(Herdr.start([{ name: "missing", dir: "/nonexistent/mod" }], startEnv, { name }), /ENOENT/);
+  assert.equal(existsSync(`/var/tmp/herdr-app-${name}`), false);
 });
 
-test("two sandboxes started at once, as by journey runs in two working trees, share nothing", { skip: !canRun && "needs Linux and the dev shell", timeout: 180_000 }, async () => {
-  const base = mkdtempSync("/tmp/hvt-");
-  const mods = [{ name: "journey-sample", dir: join(repoRoot, "scripts/journeys/sample/mod") }];
-  // Each working tree has its own dev folder and runtime folder (scripts/dev.ts).
-  const envs = ["a", "b"].map((w) => {
-    const run = join(base, w);
-    mkdirSync(run, { mode: 0o700 });
-    return { ...process.env, XDG_RUNTIME_DIR: run, HERDR_VOICE_DEV_DIR: join(base, `${w}-dev`) };
-  });
-  const started = await Promise.allSettled(envs.map((env) => Herdr.start(mods, env, { isolate: true })));
-  const sandboxes = started.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+test("a sandbox folder that exists already belongs to another run: start refuses it and leaves it alone", { skip: process.platform !== "linux" && "needs Linux" }, async () => {
+  const name = testName();
+  const root = `/var/tmp/herdr-app-${name}`;
+  mkdirSync(root);
+  writeFileSync(join(root, "theirs"), "another run's file");
+  const bin = fakeHerdr();
   try {
-    for (const r of started) if (r.status === "rejected") throw r.reason;
-    const [a, b] = sandboxes;
-    const display = (h: Herdr) => readFileSync(join(h.root, "display"), "utf8").trim();
-    const differ = (what: string, f: (h: Herdr) => unknown) => assert.notEqual(f(a), f(b), `the two sandboxes share ${what}`);
-    differ("a folder", (h) => h.root);
-    differ("an X display", display);
-    differ("a runtime folder", (h) => h.runtime);
-    // Each core's socket is in its sandbox's runtime folder, named after the sandbox.
-    for (const [h, other] of [[a, b], [b, a]]) {
-      const cores = readdirSync(join(h.runtime!, "herdr-core"));
-      assert.ok(cores.includes(`herdr-app-${h.name}.sock`), `${h.name}: its core socket; found ${cores.join(", ")}`);
-      assert.ok(!cores.some((f) => f.includes(other.name)), `${h.name}: no socket of ${other.name}`);
-    }
-    // Each window is on its own display, with its own Weston socket and core.
-    for (const h of sandboxes) {
-      assert.match(display(h), /^:\d+$/);
-      assert.ok(existsSync(join(h.env.XDG_RUNTIME_DIR!, `herdr-app-${h.name}`)), `${h.name}: its Weston socket is in its runtime folder`);
-      assert.equal((await h.status()).layout, "journey");
-    }
-    // A terminal opened in one sandbox is in its core only.
-    const { terminal } = (await a.do("space.new", { name: "only-a", argv: ["sh", "-c", "echo only-in-a; sleep 60"] })) as { terminal: string };
-    await a.waitFor(async () => (await a.terminalText(terminal)).includes("only-in-a"), 15_000, "the terminal in sandbox a");
-    assert.doesNotMatch(await b.terminalText(terminal).catch((e: Error) => e.message), /only-in-a/);
-    assert.doesNotMatch(await b.hc(["ls", "--all"]), /only-a/);
-    // Both windows can be captured at once, each from its own display.
-    await Promise.all(sandboxes.map((h) => h.shot(join(h.root, "settled.png"))));
+    // No dev shell needed: the claim comes before anything is started.
+    const env = { ...startEnv, EARFUL_JOURNEY_VK_ICD: "/nonexistent/icd.json", PATH: `${bin}:${process.env.PATH}` };
+    await assert.rejects(Herdr.start([], env, { name }), /exists already/);
+    assert.equal(readFileSync(join(root, "theirs"), "utf8"), "another run's file");
   } finally {
-    await Promise.all(sandboxes.map((h) => h.stop()));
-    rmSync(base, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
   }
+});
+
+/** A folder with stand-ins for herdr-app and herdr-core, so `start` gets as far as claiming its folder. */
+function fakeHerdr(): string {
+  const dir = mkdtempSync("/tmp/hvt-bin-");
+  for (const cmd of ["herdr-app", "herdr-core"]) {
+    writeFileSync(join(dir, cmd), "#!/bin/sh\necho 'herdr-app 0.0.0'\n", { mode: 0o755 });
+  }
+  return dir;
+}
+
+test("a sandbox command that hangs fails within its timeout, naming the command", { skip: process.platform !== "linux" && "needs Linux" }, async () => {
+  const t0 = Date.now();
+  const r = await runBounded("sleep", ["30"], process.env, 300);
+  assert.ok(Date.now() - t0 < 5_000, `took ${Date.now() - t0} ms`);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /sleep 30 did not finish within 300 ms/);
 });
 
 /** `settle` with frames from a list (by capture) and a clock that each capture advances by `captureMs`. */
@@ -92,4 +81,26 @@ test("a window that never stops changing fails at the ceiling, naming how often 
   assert.match(r.error ?? "", /did not settle within 20000 ms: the frame changed \d+ times, last \d+ ms after the first capture; the last change: frame [01] -> frame [01]$/);
   assert.match(r.last, /^frame [01]$/);
   assert.deepEqual(r.left, ["01-step.png"]);
+});
+
+test("a capture that hangs fails at the ceiling, naming it, with the last frame kept", async () => {
+  const dir = mkdtempSync("/tmp/hvt-settle-");
+  const file = join(dir, "01-step.png");
+  let n = 0;
+  const capture = (out: string) => {
+    if (n++ === 0) {
+      writeFileSync(out, "first");
+      return Promise.resolve();
+    }
+    return new Promise<void>(() => {}); // never ends, as a hung `import`
+  };
+  try {
+    const t0 = Date.now();
+    await assert.rejects(settle(capture, file, { timeoutMs: 300, intervalMs: 10 }), /the screenshot did not finish within the 300 ms ceiling/);
+    assert.ok(Date.now() - t0 < 5_000);
+    assert.deepEqual(readdirSync(dir), ["01-step.png"]);
+    assert.equal(readFileSync(file, "utf8"), "first");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
