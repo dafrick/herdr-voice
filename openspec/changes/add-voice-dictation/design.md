@@ -665,11 +665,18 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
   result (with why it was not inserted, for a fallback or a kept result; Copy, Copy without replacements, Insert
   again to its first target, Clear), then microphone (a list of "System default" and `devices.list`, each with
   live bars from a device test while the list is open, as in setup's "We can't hear you"; a pick is saved at
-  once), model (the installed ones), language, the toggle key as `keys.json` binds it (changing it in the popup
-  comes with setup), vocabulary (one term per line), replacement rules (`from = to` per line) and the recording
-  limit, and Save. While any
+  once), model (the installed ones), language, the toggle key as `keys.json` binds it, vocabulary (one term per line), replacement rules (`from = to` per line) and the recording
+  limit, and Save. Save sits in a footer that stays at the bottom while the settings above it scroll, with the
+  last message ("Saved · …", an error) beside it. While any
   session is active Save is disabled and says "Settings apply once the dictation ends". A right-click on the mic,
   "Choose microphone" and "Change" open it with the microphone list open.
+- **Toggle key** (spec "Change the key"). "Change" (K) lists the keys setup would offer that nothing in herdr's
+  keys uses; ↑/↓ and Enter, or a click, pick one, and opening it closes the microphone list. The pick is written at
+  once, like the microphone, with setup's key-step code (`lib/keys.js`): the toggle's entry in the `global` section
+  of keys.json is renamed in place, so its old key goes back to the terminal and the rest of the file stays as the
+  person wrote it; with none, the binding is added as setup adds it. A key the file already uses, even one herdr did
+  not load, is never replaced, and a toggle bound outside `global` or twice is left for the person to change in
+  keys.json. Keys are spelled as setup spells them ("Ctrl+Space").
 - **Microphone list** (task 7.9). Opening it starts the test; closing it (Esc closes only the list), picking a
   device, "Set up…" or closing the popup stops it. A pick is saved at once, as in setup ("Saved · applies to the
   next dictation"), so a person who opened the popup only to choose a microphone does not lose the choice; the
@@ -716,7 +723,7 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   `models.install`, which brings the voice activity model with it; `event.models` shows "Downloading <id> ·
   N%". The step is done when `State.needs` no longer has `model`; until then the mic shows the setup badge.
 - **Key.** Done when a key runs `herdr-voice.toggle`. Else "Use Ctrl+Space" (when free), or, when Ctrl+Space is
-  taken, three free alternatives; the choice is added to the `global` section of keys.json as one new line
+  taken ("Ctrl+Space is already in use", without the action id that holds it), three free alternatives; the choice is added to the `global` section of keys.json as one new line
   (or a new `global` section), keeping the person's formatting, with `writeTextFile` (only if the file did not
   change meanwhile). An entry the file already has for that key, even one herdr did not load, is never replaced:
   setup says so instead.

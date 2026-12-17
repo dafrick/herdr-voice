@@ -6,7 +6,7 @@ import { InstallError, archiveProblem, earfulStep, installEarful, parseLock, pla
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMic, withoutMic } from "../../mod/lib/placement.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
+import { inUse, keyChoices, keyLabel, keyStatus, withBinding, withToggleKey, writeToggleKey } from "../../mod/lib/keys.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { FLAT_MS, FlatWatch, acceptDevices, coach, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
@@ -164,11 +164,15 @@ test("install: two runs that both find a broken folder both succeed", async () =
 
 test("the Earful step names install, update and newer", () => {
   assert.equal(earfulStep({ ok: true, version: "0.2.0" }, lock).done, true);
-  assert.equal(earfulStep({ ok: false, need: "install" }, lock).action, "Install");
+  const install = earfulStep({ ok: false, need: "install" }, lock);
+  assert.equal(install.action, "Install");
+  // The row's title already says "Install the dictation service"; its text says what the click does.
+  assert.equal(install.text, "Downloads Earful 0.2.0 and checks it. No root needed.");
   const old = earfulStep({ ok: false, need: "update", found: { version: "0.1.0", fit: "too_old" } }, lock);
   assert.deepEqual([old.action, old.text], ["Update Earful", "Earful 0.1.0 is too old; herdr-voice needs Earful 0.2.0"]);
   assert.equal(earfulStep({ ok: false, need: "update", found: { version: "9.0.0", fit: "too_new" } }, lock).action, undefined);
-  assert.equal(earfulStep({ ok: false, need: "install" }, null).action, null);
+  const unpinned = earfulStep({ ok: false, need: "install" }, null);
+  assert.deepEqual([unpinned.action, unpinned.text], [null, "No Earful release is pinned yet; put `earful` on your PATH."]);
 });
 
 const layout = {
@@ -198,6 +202,8 @@ test("keys: the default when free, alternatives when taken, the person's file ke
   const taken = keyStatus([{ section: "terminal", keys: "ctrl-space", action: "send:x" }]);
   assert.deepEqual(taken.taken, { keys: "ctrl-space", action: "send:x" });
   assert.equal(taken.free[0], "ctrl-alt-space");
+  // Setup names the key, not the action id that holds it.
+  assert.equal(inUse(taken.taken.keys), "Ctrl+Space is already in use; pick another key.");
   const file = '{\n  "global": {\n    "ctrl-t": "tab.new"\n  },\n  "terminal": { "ctrl-c": "terminal" }\n}\n';
   const text = withBinding(file, "ctrl-alt-space");
   assert.deepEqual(JSON.parse(text), { global: { "ctrl-t": "tab.new", "ctrl-alt-space": "herdr-voice.toggle" }, terminal: { "ctrl-c": "terminal" } });
@@ -385,4 +391,38 @@ test("a failed model download says what to do from its cause, never an HTTP code
   assert.equal(network.advice, "Check your connection and retry.");
   assert.equal(downloadFailure(null).cause, "network");
   for (const f of [refused, network]) assert.doesNotMatch(f.advice, /HTTP|\d{3}/);
+});
+
+test("keys: the popup moves the toggle to a free key, never onto one in use", () => {
+  const bindings = [
+    { section: "global", keys: "ctrl-space", action: "herdr-voice.toggle" },
+    { section: "global", keys: "f8", action: "tab.new" },
+  ];
+  assert.deepEqual(keyChoices(bindings), { current: "ctrl-space", free: ["ctrl-alt-space", "alt-shift-space"] });
+  assert.deepEqual(keyChoices([]), { current: null, free: ["ctrl-space", "ctrl-alt-space", "alt-shift-space", "f8"] });
+  // The toggle's entry is renamed in place: the old key goes back to the terminal, the person's formatting stays.
+  const file = '{\n  "global": {\n    "ctrl-t": "tab.new",\n    "ctrl-space": "herdr-voice.toggle"\n  }\n}\n';
+  const moved = withToggleKey(file, "ctrl-alt-space");
+  assert.equal(moved, file.replace('"ctrl-space"', '"ctrl-alt-space"'));
+  assert.deepEqual(JSON.parse(moved), { global: { "ctrl-t": "tab.new", "ctrl-alt-space": "herdr-voice.toggle" } });
+  // Not bound yet: added as setup adds it.
+  assert.deepEqual(JSON.parse(withToggleKey('{"global": {"ctrl-t": "tab.new"}}', "f8")), { global: { "ctrl-t": "tab.new", f8: "herdr-voice.toggle" } });
+  // Already there: unchanged.
+  assert.equal(withToggleKey('{"global": {"f8": "herdr-voice.toggle"}}', "f8"), '{"global": {"f8": "herdr-voice.toggle"}}');
+  // A key in use is never replaced, even one herdr did not load.
+  assert.throws(() => withToggleKey('{"global": {"ctrl-space": "herdr-voice.toggle", "f8": "tab.new"}}', "f8"), /F8 is already in use/);
+  // Bound in another section, or twice: the file is left to the person.
+  assert.throws(() => withToggleKey('{"terminal": {"ctrl-space": "herdr-voice.toggle"}}', "f8"), /keys\.json/);
+  assert.throws(() => withToggleKey('{"global": {"ctrl-space": "herdr-voice.toggle", "f9": "herdr-voice.toggle"}}', "f8"), /keys\.json/);
+});
+
+test("keys: writing keys.json only when it did not change meanwhile", async () => {
+  const writes: [string, string, string][] = [];
+  const io = {
+    appHome: () => "/home",
+    readTextFile: async () => '{"global": {"ctrl-space": "herdr-voice.toggle"}}',
+    writeTextFile: async (file: string, text: string, expected: string) => void writes.push([file, text, expected]),
+  };
+  await writeToggleKey(io, "f8");
+  assert.deepEqual(writes, [["/home/keys.json", '{"global": {"f8": "herdr-voice.toggle"}}', '{"global": {"ctrl-space": "herdr-voice.toggle"}}']]);
 });

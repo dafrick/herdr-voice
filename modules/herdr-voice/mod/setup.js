@@ -8,7 +8,7 @@ import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
-import { keyLabel, keyStatus, withBinding } from "./lib/keys.js";
+import { inUse, keyLabel, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
@@ -228,10 +228,8 @@ export class SetupFlow {
   }
 
   async bindKey(key, cx) {
-    const file = `${appHome()}/keys.json`;
     try {
-      const text = await readTextFile(file);
-      await writeTextFile(file, withBinding(text, key), text);
+      await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
     } catch (e) {
       this.error = `Couldn't change keys.json: ${e?.message ?? e}`;
     }
@@ -490,7 +488,7 @@ export class SetupFlow {
     const k = this.keyStatus();
     const keyRow = { id: "key", title: k.bound ? `Toggle key: ${keyLabel(k.bound)}` : "Choose the toggle key", state: state("key") };
     if (!k.bound && state("key") === "active") {
-      keyRow.text = k.taken ? `Ctrl+Space already runs ${k.taken.action}; pick another key.` : "Press it in a terminal to start and to finish.";
+      keyRow.text = k.taken ? inUse(k.taken.keys) : "Press it in a terminal to start and to finish.";
       keyRow.buttons = k.free.slice(0, k.taken ? 3 : 1).map((key, i) => ({ id: `hv-key-${i}`, label: `Use ${keyLabel(key)}`, primary: i === 0, run: (cx) => this.bindKey(key, cx) }));
     }
     rows.push(keyRow);

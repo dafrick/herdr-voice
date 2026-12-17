@@ -1,5 +1,6 @@
 // The toggle key (spec "Keyboard toggle"): the mod suggests Ctrl+Space in its keys.json, never replaces a binding
-// the person has, and setup offers another key when that one is taken. Plain functions, tested in Node.
+// the person has, setup offers another key when that one is taken, and the popup moves the toggle to another free
+// key. Plain functions, tested in Node.
 
 export const ACTION = "herdr-voice.toggle";
 export const DEFAULT_KEY = "ctrl-space";
@@ -17,6 +18,62 @@ export function keyStatus(bindings) {
   const taken = used.has(DEFAULT_KEY) ? { keys: DEFAULT_KEY, action: used.get(DEFAULT_KEY) } : null;
   const free = [DEFAULT_KEY, ...ALTERNATIVES].filter((k) => !used.has(k));
   return taken ? { free, taken } : { free };
+}
+
+/** Setup's words when Ctrl+Space runs something else: the key, not the action id that holds it. */
+export function inUse(key) {
+  return `${keyLabel(key)} is already in use; pick another key.`;
+}
+
+/**
+ * What the popup offers (spec "Change the key"): `{current, free}`, the key that runs the toggle now (or null) and
+ * the keys setup would offer that nothing uses, the toggle's own key included.
+ */
+export function keyChoices(bindings) {
+  const current = bindings.find((b) => b.action === ACTION)?.keys ?? null;
+  const used = new Set(bindings.map((b) => b.keys));
+  return { current, free: [DEFAULT_KEY, ...ALTERNATIVES].filter((k) => !used.has(k)) };
+}
+
+/**
+ * keys.json's text with the toggle on `key`. The toggle's entry in `global` is renamed in place, so its old key goes
+ * back to the terminal and the person's formatting stays; without one, the binding is added as setup adds it
+ * (`withBinding`). Throws when `key` is in use in the file, even if herdr did not load it, and when the toggle is
+ * bound outside `global` or more than once, which the person sorts out in keys.json.
+ */
+export function withToggleKey(text, key) {
+  const keys = text && text.trim() ? JSON.parse(text) : {};
+  const mine = Object.entries(keys ?? {}).flatMap(([section, b]) =>
+    Object.entries(b && typeof b === "object" ? b : {})
+      .filter(([, action]) => action === ACTION)
+      .map(([k]) => ({ section, key: k })),
+  );
+  const taken = Object.values(keys ?? {}).some((b) => b && typeof b === "object" && b[key] !== undefined && b[key] !== ACTION);
+  if (taken) throw new Error(`${keyLabel(key)} is already in use`);
+  if (mine.length === 0) return withBinding(text, key);
+  if (mine.length > 1 || mine[0].section !== "global") throw new Error("keys.json binds the toggle in more than one place; change it there");
+  if (mine[0].key === key) return text;
+  const entry = new RegExp(`${literal(JSON.stringify(mine[0].key))}(\\s*:\\s*)${literal(JSON.stringify(ACTION))}`, "g");
+  const found = text.match(entry) ?? [];
+  if (found.length !== 1) throw new Error("keys.json could not be changed safely");
+  const out = text.replace(entry, (_m, colon) => `${JSON.stringify(key)}${colon}${JSON.stringify(ACTION)}`);
+  const global = { ...keys.global };
+  delete global[mine[0].key];
+  global[key] = ACTION;
+  if (canonical(JSON.parse(out)) !== canonical({ ...keys, global })) throw new Error("keys.json could not be changed safely");
+  return out;
+}
+
+const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Puts the toggle on `key` in the person's keys.json (`withToggleKey`), writing only if the file did not change
+ * meanwhile. `io` holds herdr's `appHome`, `readTextFile` and `writeTextFile`. Setup and the popup both use it.
+ */
+export async function writeToggleKey(io, key) {
+  const file = `${io.appHome()}/keys.json`;
+  const text = await io.readTextFile(file);
+  await io.writeTextFile(file, withToggleKey(text ?? "", key), text);
 }
 
 /**

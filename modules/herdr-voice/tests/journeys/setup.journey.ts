@@ -3,7 +3,7 @@
 // is installed but not placed; setup opens from the palette. Earful runs in test mode: on PATH, or installed by
 // setup from a release made of the test-mode build and served by a local fixture server (never a real release),
 // with a model catalogue served the same way (the test-script format, documented on `Script` in Earful's script.rs).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
@@ -103,7 +103,9 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await openSetup(herdr, journey, "choose-setup-key-taken", "Ctrl+Space taken");
       await journey.check("key-taken", "Setup says Ctrl+Space is taken and offers three other keys", async () => {
-        await expect(herdr).toShowInMod(popup, `Ctrl+Space already runs ${action}; pick another key.`);
+        await expect(herdr).toShowInMod(popup, "Ctrl+Space is already in use; pick another key.");
+        // The action that holds it is not named: its id means nothing to a person.
+        await expect(herdr).not.toShowInMod(popup, action);
         await expect(herdr).toShowInMod(popup, "Use Ctrl+Alt+Space");
         await expect(herdr).toShowInMod(popup, "Use Alt+Shift+Space");
         await expect(herdr).toShowInMod(popup, "Use F8");
@@ -162,6 +164,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await openSetup(herdr, journey, "choose-setup-install", "no Earful");
       await journey.check("install-offered", "Setup offers to install the dictation service", async () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
+        await expect(herdr).toShowInMod(popup, `Downloads Earful ${release.version} and checks it. No root needed.`);
         await expect(herdr).toShowInMod(popup, "Install");
       });
       // Each press waits until setup has moved on, so the screenshot never catches the work in between.
@@ -193,6 +196,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await openSetup(herdr, journey, "choose-setup-install", "no Earful");
       await journey.check("install-offered", "Setup offers to install the dictation service", async () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
+        await expect(herdr).toShowInMod(popup, `Downloads Earful ${release.version} and checks it. No root needed.`);
         await expect(herdr).toShowInMod(popup, "Install");
       });
       await journey.you("install-bad", "You press Enter: “Install”", { branch: "checksum differs" }, async () => {
@@ -202,6 +206,36 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
+      });
+    });
+  });
+
+  test.describe("updating Earful", () => {
+    test.use({ journeyOptions: { earful: "installable" } });
+
+    test("Earful too old", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful);
+      writeLock(herdr, release.lock);
+      const bin = join(earful.env().XDG_DATA_HOME!, "earful/bin");
+      await journey.note("start-old", "herdr-voice is installed but not placed; Earful 0.0.9 is installed, older than herdr-voice needs", () => {
+        oldEarful(bin, "0.0.9");
+      });
+      await openSetup(herdr, journey, "choose-setup-old", "Earful too old");
+      await journey.check("update-offered", "Setup says Earful is too old, names the version it needs and offers “Update Earful”", async () => {
+        await expect(herdr).toShowInMod(popup, "step:earful");
+        await expect(herdr).toShowInMod(popup, `Earful 0.0.9 is too old; herdr-voice needs Earful ${release.version}`);
+        await expect(herdr).toShowInMod(popup, "Update Earful");
+      });
+      await journey.you("update", "You press Enter: “Update Earful”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+      });
+      await journey.outcome("updated", "The new Earful is installed beside the old one and used; setup moves on", async () => {
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+        await expect(herdr).toShowInMod(popup, "Speech model: base");
+        await expect(herdr).toShowInMod(popup, "step:mic");
+        expect(readlinkSync(join(bin, "current"))).toBe(release.version);
+        expect(existsSync(join(bin, "0.0.9/earful"))).toBe(true);
       });
     });
   });
@@ -238,6 +272,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await openSetup(herdr, journey, "choose-setup-install", "no Earful");
       await journey.check("install-offered", "Setup offers to install the dictation service", async () => {
         await expect(herdr).toShowInMod(popup, "Install the dictation service");
+        await expect(herdr).toShowInMod(popup, `Downloads Earful ${release.version} and checks it. No root needed.`);
         await expect(herdr).toShowInMod(popup, "Install");
       });
       await journey.you("install-unreachable", "You press Enter: “Install”", { branch: "download fails" }, async () => {
@@ -489,4 +524,18 @@ function takeCtrlSpace(herdr: Herdr): string {
   keys.global = { ...(keys.global ?? {}), "ctrl-space": action };
   writeFileSync(file, `${JSON.stringify(keys, null, 2)}\n`);
   return action;
+}
+
+/**
+ * An Earful the mod installed earlier, now too old: `bin/<version>/earful`, made current. A stand-in that reports
+ * `version` and protocol 0.9.0 (older than the mod's 1.0) and does nothing else, as setup only asks its version
+ * and asks it to stop.
+ */
+function oldEarful(bin: string, version: string): void {
+  const dir = join(bin, version);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "earful");
+  writeFileSync(file, `#!/bin/sh\n[ "$1" = version ] && printf '%s\\n' '{"version":"${version}","protocol":"0.9.0"}'\nexit 0\n`);
+  chmodSync(file, 0o755);
+  symlinkSync(version, join(bin, "current"));
 }

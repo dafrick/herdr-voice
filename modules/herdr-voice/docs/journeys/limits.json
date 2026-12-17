@@ -11,6 +11,7 @@
       "row": 0,
       "paths": [
         "busy-then",
+        "change-the-key",
         "key-in-another-pane",
         "key-in-another-pane-while-starting",
         "key-in-another-pane-while-transcribing",
@@ -31,6 +32,7 @@
       "row": 0,
       "paths": [
         "busy-then",
+        "change-the-key",
         "key-in-another-pane",
         "key-in-another-pane-while-starting",
         "key-in-another-pane-while-transcribing",
@@ -53,12 +55,23 @@
       ]
     },
     {
+      "id": "open-settings-idle",
+      "kind": "you",
+      "title": "You right-click the mic",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "press-key",
       "kind": "you",
       "title": "You press Ctrl+Space and keep talking",
       "checks": [],
       "column": 2,
-      "row": 1,
+      "row": 2,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -71,7 +84,7 @@
         "herdr-voice shows \"countdown\""
       ],
       "column": 2,
-      "row": 2,
+      "row": 3,
       "paths": [
         "time-limit"
       ]
@@ -90,6 +103,20 @@
       ]
     },
     {
+      "id": "settings-key",
+      "kind": "check",
+      "title": "The popup shows the toggle key, Ctrl+Space",
+      "checks": [
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
+      ],
+      "column": 3,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "press-key-first-slow",
       "kind": "you",
       "title": "You press Ctrl+Space in the first agent's pane",
@@ -97,7 +124,7 @@
         "herdr-voice shows \"Starting\""
       ],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane-while-starting"
       ]
@@ -108,7 +135,7 @@
       "title": "You right-click the mic",
       "checks": [],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -121,7 +148,7 @@
         "herdr-voice shows \"countdown\""
       ],
       "column": 3,
-      "row": 3,
+      "row": 4,
       "paths": [
         "time-limit"
       ]
@@ -142,6 +169,17 @@
       ]
     },
     {
+      "id": "change-key",
+      "kind": "you",
+      "title": "You press K: “Change” the toggle key",
+      "checks": [],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "starting-first",
       "kind": "check",
       "title": "The mic says “Starting”: the microphone is still opening",
@@ -149,7 +187,7 @@
         "herdr-voice shows \"Starting\""
       ],
       "column": 4,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane-while-starting"
       ]
@@ -165,7 +203,7 @@
         "herdr-voice/popup shows \"levels:none\""
       ],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -178,7 +216,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 4,
-      "row": 3,
+      "row": 4,
       "paths": [
         "time-limit"
       ]
@@ -196,6 +234,23 @@
       ]
     },
     {
+      "id": "free-keys",
+      "kind": "check",
+      "title": "The popup offers the keys nothing else uses",
+      "checks": [
+        "herdr-voice/popup shows \"Use Ctrl+Alt+Space\"",
+        "herdr-voice/popup shows \"Use Alt+Shift+Space\"",
+        "herdr-voice/popup shows \"Use F8\"",
+        "herdr-voice/popup shows \"on:Use Ctrl+Alt+Space\"",
+        "herdr-voice/popup does not show \"device test running\""
+      ],
+      "column": 5,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "focus-api-starting",
       "kind": "you",
       "title": "You click into “api” and press Ctrl+Space",
@@ -203,7 +258,7 @@
         "herdr-voice shows \"Discarded\""
       ],
       "column": 5,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane-while-starting"
       ]
@@ -216,7 +271,7 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 5,
-      "row": 2,
+      "row": 3,
       "paths": [
         "key-in-another-pane-while-transcribing"
       ]
@@ -227,7 +282,7 @@
       "title": "You press Ctrl+Space to finish",
       "checks": [],
       "column": 5,
-      "row": 3,
+      "row": 4,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -241,7 +296,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 5,
-      "row": 4,
+      "row": 5,
       "paths": [
         "time-limit"
       ]
@@ -261,6 +316,17 @@
       ]
     },
     {
+      "id": "pick-key",
+      "kind": "you",
+      "title": "You press Enter: “Use Ctrl+Alt+Space”",
+      "checks": [],
+      "column": 6,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "starting-cancelled",
       "kind": "outcome",
       "title": "Nothing was said yet, so the dictation is cancelled: Discarded, nothing typed anywhere",
@@ -270,7 +336,7 @@
         "the terminal does not show \"Only for the first pane\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane-while-starting"
       ]
@@ -283,7 +349,7 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 6,
-      "row": 2,
+      "row": 3,
       "paths": [
         "key-in-another-pane-while-transcribing"
       ]
@@ -297,7 +363,7 @@
         "herdr-voice/popup shows \"Listen again\""
       ],
       "column": 6,
-      "row": 3,
+      "row": 4,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -314,12 +380,26 @@
       ]
     },
     {
+      "id": "key-changed",
+      "kind": "outcome",
+      "title": "Ctrl+Alt+Space toggles dictation now, and Ctrl+Space goes back to the terminal",
+      "checks": [
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Alt+Space · Ctrl+Space goes back to the terminal\"",
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Alt+Space\""
+      ],
+      "column": 7,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "back-to-first",
       "kind": "you",
       "title": "You go back to the first agent and press Ctrl+Space",
       "checks": [],
       "column": 7,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane"
       ]
@@ -330,7 +410,7 @@
       "title": "You click into “api” and press Ctrl+Space",
       "checks": [],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "key-in-another-pane-while-transcribing"
       ]
@@ -341,7 +421,7 @@
       "title": "You press L: “Listen again”",
       "checks": [],
       "column": 7,
-      "row": 3,
+      "row": 4,
       "paths": [
         "settings-locked-while-recording"
       ]
@@ -363,6 +443,19 @@
       ]
     },
     {
+      "id": "old-key",
+      "kind": "you",
+      "title": "You close the popup with Esc and press Ctrl+Space in the agent's pane",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 8,
+      "row": 1,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
       "id": "first-inserted",
       "kind": "outcome",
       "title": "The text is in the first agent's input, not in api's",
@@ -372,7 +465,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 8,
-      "row": 1,
+      "row": 2,
       "paths": [
         "key-in-another-pane"
       ]
@@ -385,7 +478,7 @@
         "herdr-voice shows \"Busy · in agent\""
       ],
       "column": 8,
-      "row": 2,
+      "row": 3,
       "paths": [
         "key-in-another-pane-while-transcribing"
       ]
@@ -400,9 +493,23 @@
         "herdr-voice/popup does not show \"Listen again\""
       ],
       "column": 8,
-      "row": 3,
+      "row": 4,
       "paths": [
         "settings-locked-while-recording"
+      ]
+    },
+    {
+      "id": "old-key-ignored",
+      "kind": "check",
+      "title": "Ctrl+Space no longer dictates: the mic stays idle",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "herdr-voice does not show \"recording\""
+      ],
+      "column": 9,
+      "row": 0,
+      "paths": [
+        "change-the-key"
       ]
     },
     {
@@ -411,9 +518,20 @@
       "title": "You click × on “Busy · in agent”",
       "checks": [],
       "column": 9,
-      "row": 0,
+      "row": 1,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "new-key",
+      "kind": "you",
+      "title": "You press Ctrl+Alt+Space",
+      "checks": [],
+      "column": 10,
+      "row": 0,
+      "paths": [
+        "change-the-key"
       ]
     },
     {
@@ -424,9 +542,22 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 10,
-      "row": 0,
+      "row": 1,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "recording-new-key",
+      "kind": "check",
+      "title": "The mic records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 11,
+      "row": 0,
+      "paths": [
+        "change-the-key"
       ]
     },
     {
@@ -439,9 +570,34 @@
         "the terminal does not show \"Only for the first pane\""
       ],
       "column": 11,
-      "row": 0,
+      "row": 1,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "finish-new-key",
+      "kind": "you",
+      "title": "You press Ctrl+Alt+Space again",
+      "checks": [],
+      "column": 12,
+      "row": 0,
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "id": "inserted-new-key",
+      "kind": "outcome",
+      "title": "The text is in the agent's input",
+      "checks": [
+        "the terminal shows \"> With the new key\"",
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 13,
+      "row": 0,
+      "paths": [
+        "change-the-key"
       ]
     }
   ],
@@ -451,6 +607,7 @@
       "to": "idle",
       "paths": [
         "busy-then",
+        "change-the-key",
         "key-in-another-pane",
         "key-in-another-pane-while-starting",
         "key-in-another-pane-while-transcribing",
@@ -467,6 +624,14 @@
         "key-in-another-pane-while-starting",
         "key-in-another-pane-while-transcribing"
       ]
+    },
+    {
+      "from": "idle",
+      "to": "open-settings-idle",
+      "paths": [
+        "change-the-key"
+      ],
+      "branch": "change the key"
     },
     {
       "from": "idle",
@@ -552,6 +717,83 @@
       "to": "busy-discarded",
       "paths": [
         "busy-then"
+      ]
+    },
+    {
+      "from": "open-settings-idle",
+      "to": "settings-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "settings-key",
+      "to": "change-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "change-key",
+      "to": "free-keys",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "free-keys",
+      "to": "pick-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "pick-key",
+      "to": "key-changed",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "key-changed",
+      "to": "old-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "old-key",
+      "to": "old-key-ignored",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "old-key-ignored",
+      "to": "new-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "new-key",
+      "to": "recording-new-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "recording-new-key",
+      "to": "finish-new-key",
+      "paths": [
+        "change-the-key"
+      ]
+    },
+    {
+      "from": "finish-new-key",
+      "to": "inserted-new-key",
+      "paths": [
+        "change-the-key"
       ]
     },
     {
@@ -705,6 +947,26 @@
         "busy",
         "click-cancel-busy",
         "busy-discarded"
+      ]
+    },
+    {
+      "name": "Change the key",
+      "slug": "change-the-key",
+      "steps": [
+        "start",
+        "idle",
+        "open-settings-idle",
+        "settings-key",
+        "change-key",
+        "free-keys",
+        "pick-key",
+        "key-changed",
+        "old-key",
+        "old-key-ignored",
+        "new-key",
+        "recording-new-key",
+        "finish-new-key",
+        "inserted-new-key"
       ]
     },
     {

@@ -1,7 +1,8 @@
 // The herdr-voice popup (spec "Result and settings popup"): the last result with its actions, then the settings
 // Earful keeps (microphone, model, language, vocabulary, replacement rules, recording limit) and the toggle key.
 // Settings are saved on request through `config.set` and apply to the next dictation; while a dictation is active
-// the save button is disabled and says why. It has its own connection to Earful while it is open.
+// the save button is disabled and says why. Save stays at the bottom while the settings above it scroll. The
+// microphone and the toggle key are saved at once when picked. It has its own connection to Earful while it is open.
 //
 // Opened at "setup" (from the mic's setup badge, or from the palette before setup has ended) it shows setup instead
 // (setup.js): install, model, key, mic and practice. The palette opens it with `mod.open`, which needs no copy of
@@ -9,13 +10,14 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { checking, closeOverlay, exec, keys, layout, nextCommand, props, run, setShared, shared, theme } from "herdr";
+import { appHome, checking, closeOverlay, exec, keys, layout, nextCommand, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
 import { isCopy, micIn, withoutMic } from "./lib/placement.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { HEARTBEAT_MS } from "./lib/leader.js";
+import { keyChoices, keyLabel, writeToggleKey } from "./lib/keys.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -72,6 +74,8 @@ export class Popup {
     this.call = this.link.call;
     this.models = [];
     this.sessions = [];
+    // The toggle key's list of free keys (spec "Change the key"): open or not, and the one the arrow keys are on.
+    this.keyList = { open: false, highlight: 0 };
     this.message = null;
     this.vocabulary = TextareaState.new({ placeholder: "One term per line", rows: 3 });
     this.rules = TextareaState.new({ placeholder: "from = to, one per line", rows: 3 });
@@ -139,6 +143,7 @@ export class Popup {
   /** Opens or closes the microphone list; its test runs while it is open. */
   togglePicker(cx) {
     this.handle.focus();
+    this.keyList = { open: false, highlight: 0 };
     cx.spawn(async (cx) => {
       if (this.picker.open) await this.link.hidePicker();
       else await this.showPicker();
@@ -204,6 +209,77 @@ export class Popup {
       await this.picker.listen(this.call, this.sessions.length > 0);
       cx.notify();
     });
+  }
+
+  /** Opens or closes the list of free keys for the toggle; the microphone list closes meanwhile. */
+  toggleKeyList(cx) {
+    this.handle.focus();
+    const open = !this.keyList.open;
+    this.keyList = { open, highlight: 0 };
+    if (open && this.picker.open) {
+      cx.spawn(async (cx) => {
+        await this.link.hidePicker();
+        cx.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  /**
+   * Moves the toggle to `key`, as setup's key step binds it (lib/keys.js): only a free key, written into keys.json
+   * at once. The old key goes back to the terminal.
+   */
+  pickKey(key, cx) {
+    const before = keyChoices(keys()).current;
+    this.keyList = { open: false, highlight: 0 };
+    cx.spawn(async (cx) => {
+      try {
+        await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
+        // herdr reloads keys.json by itself; wait for it, so the popup shows the new key.
+        for (let i = 0; i < 20 && keyChoices(keys()).current !== key; i++) await cx.sleep(100);
+        this.message = { level: "info", text: before ? `Toggle key: ${keyLabel(key)} · ${keyLabel(before)} goes back to the terminal` : `Toggle key: ${keyLabel(key)}` };
+      } catch (e) {
+        this.message = { level: "error", text: `Couldn't change keys.json: ${e?.message ?? e}` };
+      }
+      cx.notify();
+    });
+  }
+
+  /** The key list's keys: K opens it, ↑/↓ move, Enter picks, Esc closes. Returns whether it took the key. */
+  keyListKey(key, cx) {
+    if (this.setupFlow || !this.config || !this.handle.is_focused()) return false;
+    const k = String(key ?? "").toLowerCase();
+    if (!this.keyList.open) {
+      if (k !== "k") return false;
+      this.toggleKeyList(cx);
+      return true;
+    }
+    const free = keyChoices(keys()).free;
+    if ((k === "down" || k === "up") && free.length) {
+      const n = free.length;
+      this.keyList.highlight = (this.keyList.highlight + (k === "down" ? 1 : n - 1)) % n;
+      cx.notify();
+      return true;
+    }
+    if (k === "enter" && free[this.keyList.highlight]) {
+      this.pickKey(free[this.keyList.highlight], cx);
+      return true;
+    }
+    if (k === "escape" || k === "k") {
+      this.toggleKeyList(cx);
+      return true;
+    }
+    return false;
+  }
+
+  /** The toggle key section's words, as the popup shows them (record and render). */
+  keyWords() {
+    const { current, free } = keyChoices(keys());
+    return {
+      current: current ? keyLabel(current) : "Not bound",
+      rows: this.keyList.open ? free.map((key, i) => ({ key, label: `Use ${keyLabel(key)}`, on: i === this.keyList.highlight })) : [],
+      none: this.keyList.open && free.length === 0 ? "No free key to offer; change it in keys.json" : null,
+    };
   }
 
   /** The words of the microphone section, as the popup shows them (record and render). */
@@ -341,6 +417,7 @@ export class Popup {
           ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
           outcomeNote(this.result?.outcome),
           ...(this.config ? this.recordMic() : []),
+          ...(this.config ? this.recordKey() : []),
           this.config && (this.sessions.length ? "Save disabled" : "Save"),
           this.message?.text,
         ].filter(Boolean);
@@ -348,6 +425,18 @@ export class Popup {
     if (text === this.recorded) return;
     this.recorded = text;
     setShared(JOURNEY_KEY, { shown });
+  }
+
+  /** The toggle key section's words for journeys: the key, and the free keys while the list is open. */
+  recordKey() {
+    const k = this.keyWords();
+    const out = [`Toggle key: ${k.current}`];
+    for (const r of k.rows) {
+      out.push(r.label);
+      if (r.on) out.push(`on:${r.label}`);
+    }
+    if (k.none) out.push(k.none);
+    return out;
   }
 
   /** The microphone section's words for journeys: each device listed and which hear something now. */
@@ -411,46 +500,45 @@ export class Popup {
         .child(div().text_size(11).text_color(t.dim).child(values.length > 1 ? "Change" : ""));
     };
 
+    // The header and the footer (Save) stay put; the body between them scrolls.
     const root = v_flex()
       .id("hv-popup")
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (this.pickerKey(e.key, cx)) cx.stop_propagation();
+        if (this.pickerKey(e.key, cx) || this.keyListKey(e.key, cx)) cx.stop_propagation();
         else if (e.key === "escape") {
           closeOverlay(p.overlay);
           cx.stop_propagation();
         } else if (this.setupFlow?.key(e.key, cx)) cx.stop_propagation();
       })
       .size_full()
-      .p(16)
       .bg(t.popover)
-      .text_color(t.foreground)
-      .overflow_y_scrollbar();
+      .text_color(t.foreground);
     root.child(
       h_flex()
+        .flex_none()
+        .px(16)
+        .pt(16)
+        .pb(4)
         .items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Dictation"))
         .child(div().id("hv-close").text_size(11).text_color(t.dim).cursor_pointer().on_click(() => closeOverlay(p.overlay)).child("Esc")),
     );
-    if (this.setupFlow) {
-      root.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up dictation")).child(this.setupFlow.render(t));
-      root.child(
-        h_flex()
-          .pt(14)
-          .gap(8)
-          .justify_end()
-          .child(button("hv-settings", "Settings", (cx) => this.showSettings(cx))),
-      );
+    const body = v_flex().id("hv-body").flex_1().min_h(0).px(16).pb(8).overflow_y_scrollbar();
+    // Elements are single-use values: the body goes into the root once it is complete, then the footer.
+    const finish = (footer) => {
+      root.child(body);
+      if (footer) root.child(h_flex().id("hv-footer").flex_none().px(16).py(12).gap(8).items_center().justify_end().border_t_1().border_color(t.border).child(footer));
       return root;
-    }
-    if (this.message) {
-      const color = { error: t.blocked, warning: t.working }[this.message.level] ?? t.muted;
-      root.child(div().pt(8).text_size(12).text_color(color).child(this.message.text));
+    };
+    if (this.setupFlow) {
+      body.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up dictation")).child(this.setupFlow.render(t));
+      return finish(button("hv-settings", "Settings", (cx) => this.showSettings(cx)));
     }
 
-    root.child(heading("Last result"));
+    body.child(heading("Last result"));
     if (this.result) {
-      root
+      body
         .child(div().max_h(96).overflow_y_scrollbar().p(8).rounded(7).bg(t.raised).text_size(12.5).whitespace_normal().child(this.result.text))
         .when(Boolean(outcomeNote(this.result.outcome)), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim).child(outcomeNote(this.result.outcome))))
         .child(
@@ -464,15 +552,25 @@ export class Popup {
             .child(button("hv-clear", "Clear", (cx) => this.act(cx, "clear"))),
         );
     } else {
-      root.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : "Loading…"));
+      body.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : "Loading…"));
     }
 
-    if (!this.config) return root;
+    // The message (saved, copied, an error) sits beside Save, so it shows wherever the body is scrolled.
     const active = this.sessions.length > 0;
+    const note = active && this.config ? { level: "info", text: "Settings apply once the dictation ends" } : this.message;
+    const status = h_flex()
+      .flex_1()
+      .min_w_0()
+      .gap(8)
+      .items_center()
+      .justify_end()
+      .when(Boolean(note), (el) => el.child(div().flex_1().min_w_0().text_size(11.5).whitespace_normal().text_color({ error: t.blocked, warning: t.working }[note?.level] ?? t.dim).child(note?.text ?? "")));
+    if (!this.config) return finish(note ? status : null);
+    const footer = status.child(button("hv-save", "Save", (cx) => this.save(cx), { primary: true, disabled: active }));
     const mic = this.micWords();
+    const key = this.keyWords();
     const models = this.models.length ? this.models.map((m) => ({ value: m.id, label: m.id })) : [{ value: this.model, label: this.model }];
-    const toggleKey = keys().find((k) => k.action === "herdr-voice.toggle")?.keys ?? "not bound";
-    root
+    body
       .child(heading("Microphone"))
       .child(
         h_flex()
@@ -518,6 +616,47 @@ export class Popup {
             .when(mic.listenAgain, (list) => list.child(h_flex().pt(2).child(button("hv-listen", "Listen again", (cx) => this.listenAgain(cx))))),
         ),
       )
+      .child(heading("Toggle key"))
+      .child(
+        h_flex()
+          .id("hv-key")
+          .h(30)
+          .px(8)
+          .items_center()
+          .justify_between()
+          .rounded(7)
+          .border_1()
+          .border_color(this.keyList.open ? t.accent : t.input)
+          .bg(t.background)
+          .cursor_pointer()
+          .on_click((_e, cx) => this.toggleKeyList(cx))
+          .child(div().text_size(12.5).truncate().child(key.current))
+          .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(this.keyList.open ? "Close" : "Change").child(div().opacity(0.7).child("K"))),
+      )
+      .when(this.keyList.open, (el) =>
+        el.child(
+          v_flex()
+            .pt(6)
+            .gap(4)
+            .children(
+              key.rows.map((r, i) =>
+                h_flex()
+                  .id(`hv-key-${i}`)
+                  .h(28)
+                  .px(8)
+                  .gap(8)
+                  .items_center()
+                  .rounded(7)
+                  .border_1()
+                  .border_color(r.on ? t.accent : t.input)
+                  .cursor_pointer()
+                  .on_click((_e, cx) => this.pickKey(r.key, cx))
+                  .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(r.label)),
+              ),
+            )
+            .when(Boolean(key.none), (list) => list.child(div().pt(2).text_size(11.5).text_color(t.dim).child(key.none))),
+        ),
+      )
       .child(heading("Model"))
       .child(choice("hv-model", "Model", models, this.model, (v) => (this.model = v)))
       .child(heading("Language"))
@@ -542,23 +681,12 @@ export class Popup {
                 }),
           ),
       )
-      .child(heading("Toggle key"))
-      .child(div().text_size(12.5).child(toggleKey).child(div().text_size(11).text_color(t.dim).child("Change it in keys.json")))
       .child(heading("Vocabulary"))
       .child(field(Textarea.new(this.vocabulary).h(64).py(4)))
       .child(heading("Replacement rules"))
       .child(field(Textarea.new(this.rules).h(64).py(4)))
       .child(heading("Recording limit (seconds)"))
-      .child(field(Input.new(this.limit).h(30)))
-      .child(
-        h_flex()
-          .pt(14)
-          .gap(8)
-          .items_center()
-          .justify_end()
-          .when(active, (el) => el.child(div().flex_1().text_size(11.5).text_color(t.dim).child("Settings apply once the dictation ends")))
-          .child(button("hv-save", "Save", (cx) => this.save(cx), { primary: true, disabled: active })),
-      );
-    return root;
+      .child(field(Input.new(this.limit).h(30)));
+    return finish(footer);
   }
 }

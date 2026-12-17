@@ -173,5 +173,6 @@ export function earfulStep(found, lock) {
     const want = lock ? ` ${lock.version}` : "";
     return { action: "Update Earful", text: `Earful ${found.found?.version ?? ""} is too old; herdr-voice needs Earful${want}`.replace("  ", " ") };
   }
-  return { action: lock ? "Install" : null, text: lock ? `Install the dictation service (Earful ${lock.version})` : "Install the dictation service: no Earful release is pinned yet; put `earful` on your PATH" };
+  // The row's title is "Install the dictation service"; the text says what the click does.
+  return { action: lock ? "Install" : null, text: lock ? `Downloads Earful ${lock.version} and checks it. No root needed.` : "No Earful release is pinned yet; put `earful` on your PATH." };
 }

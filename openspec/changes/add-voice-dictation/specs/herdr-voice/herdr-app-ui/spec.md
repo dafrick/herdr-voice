@@ -206,8 +206,9 @@ or in `keys.json`. It SHALL NOT replace a binding the person already has for tha
 - **THEN** their binding is kept and setup asks them to pick another key
 
 #### Scenario: Change the key
-- **WHEN** the person records a new key in the popup
+- **WHEN** the person picks another free key in the popup
 - **THEN** the toggle moves to that key and Ctrl+Space goes back to the terminal
+- **AND** the popup offers only keys nothing else uses, as setup does
 
 ### Requirement: Palette entries
 The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup.
