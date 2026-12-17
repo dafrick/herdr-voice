@@ -127,12 +127,9 @@ export function sessionToEnd({ window, own, shared }) {
   return { id, clear: Boolean(shared) && (window || (own != null && shared.id === own)) };
 }
 
-/**
- * The step the window names when setup needs one before the practice. Without a connection to Earful the models
- * are unknown (`null`), so the step is Earful's, not the model's (review of #45, B).
- */
-export function stepNeeded(now, { models }) {
-  return now === "model" && models === null ? "earful" : now;
+/** What setup's window says when a step needs doing before the practice: that step, as its row's title words it. */
+export function backLine(title) {
+  return `Setup needs a step before you can try it: ${title.charAt(0).toLowerCase()}${title.slice(1)}.`;
 }
 
 /**

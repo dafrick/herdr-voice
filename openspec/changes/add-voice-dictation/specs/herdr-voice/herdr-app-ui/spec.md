@@ -150,6 +150,7 @@ said yet.
 - **WHEN** the person presses the toggle key
 - **THEN** the control shows "Busy · in <pane>" (the pane it records for), or "Busy · <app name>" when it records
   for no pane, with × and starts nothing
+- **AND** a name too long for the control is cut with "…", and × stays in view
 
 ### Requirement: Input level meter
 The system SHALL show the microphone input level while recording, as a row of bars that follow the most
@@ -294,6 +295,9 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 - **WHEN** they close the popup with Esc, its close button, a click beside it, or "Run setup again"
 - **THEN** the popup asks "Save changes?" with "Save", "Discard" and "Keep editing", and nothing is lost unless
   they pick "Discard"
+- **AND** "Save" and "Discard" go on to what they asked for: the popup closes, or setup runs again; only "Keep
+  editing" stays
+- **AND** when a model the popup started is still downloading, the question says that the download stops too
 - **AND** a microphone or toggle key picked in the popup counts as saved, since those are saved at once
 
 #### Scenario: Settings locked while active
@@ -307,6 +311,11 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 #### Scenario: Earful not installed
 - **GIVEN** no `earful` is on PATH or in the mod's install folder
 - **THEN** the mic shows a setup badge, and clicking it opens setup at "Install the dictation service"
+
+#### Scenario: Earful installed but not running
+- **GIVEN** Earful is installed, but setup cannot reach it (it stopped, or stops while setup is open)
+- **THEN** setup shows the Earful step as "Start the dictation service" with "Start Earful", and setup's practice
+  window names that step, not the model's
 
 #### Scenario: Model download fails
 - **GIVEN** setup is at the model step

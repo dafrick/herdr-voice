@@ -154,6 +154,38 @@ test.describe("J1.6 Settings and the mic", () => {
     });
   });
 
+  test("Run setup again with unsaved settings", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("german-then-setup", "You open the settings, pick German (G, ↓ twice, Enter) and press S: “Run setup again”", { branch: "setup again" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("g");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:German", { keep: true });
+      await herdr.key("s");
+    });
+    await journey.outcome("setup-asks", "The popup asks “Save changes?” before setup takes its place", async () => {
+      await expect(herdr).toShowInMod(popup, "Save changes?");
+      await expect(herdr).toShowInMod(popup, "confirm:Discard");
+    });
+    await journey.you("discard-for-setup", "You press D: “Discard”", () => herdr.key("d"));
+    await journey.outcome("setup-after-discard", "Setup runs, in the popup's place; German was not saved", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "view:dialog");
+      await expect(herdr).not.toShowInMod(popup, "Save changes?");
+      const file = join(earful.env().XDG_CONFIG_HOME!, "earful", "config.toml");
+      let text = "";
+      try {
+        text = readFileSync(file, "utf8");
+      } catch {
+        // No config written: nothing was saved.
+      }
+      expect(text).not.toContain('"de"');
+    });
+  });
+
   test("Buttons say they worked", async ({ herdr, journey, earful }) => {
     await start(earful, "Copy me");
     const terminal = await agentReady(herdr, journey);
@@ -259,6 +291,8 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.outcome("download-cancelled", "The download stops; base is still the model, small is not installed", async () => {
       await expect(herdr).not.toShowInMod(popup, "Downloading small · 50%");
+      // Earful gave the download up: the cancel reached it, not only the popup's state (review of #46, new 4).
+      await herdr.waitFor(() => earful.givenUpDownloads().includes("small"), waitMs, "Earful to give up the download of small");
       await expect(herdr).toShowInMod(popup, "model:base");
       await herdr.key("m");
       await expect(herdr).toShowInMod(popup, "model-row:small · 500 kB");

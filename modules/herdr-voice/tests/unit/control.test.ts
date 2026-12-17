@@ -1,8 +1,8 @@
 // What the inline mic shows (mod/lib/control.js; herdr-app-ui spec).
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
+import { Control, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -134,13 +134,14 @@ test("a start answered after its session already ended still shows the outcome",
   assert.equal(c.active(), false);
 });
 
-test("sizes follow the canvas: minimal 40, small 110–170, expanded 200", () => {
+test("sizes follow the canvas: minimal 40, small 110–200, expanded 200", () => {
   const c = new Control();
   assert.equal(c.view().width, 40);
   c.show({ kind: "discarded" });
   assert.equal(c.view().width, 115, "“Discarded” at 14 px");
   c.show({ kind: "busy", text: "Busy · in a pane with a very long name indeed" });
-  assert.equal(c.view().width, 170);
+  const busy = c.view().width;
+  assert.ok(busy > 190 && busy <= 200, `${busy}: at most 200, its words shortened to fit`);
   const r = started();
   r.applyState({ sessions: [session("recording")], last_outcome: null });
   assert.equal(r.view().width, 200);
@@ -236,4 +237,70 @@ test("a cancel this copy asked for is Discarded at once", () => {
   c.cancelRequested("d-1");
   const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } });
   assert.equal(form.kind, "discarded");
+});
+
+test("Busy with a long pane name shortens the name, so its × stays in view (review of #46, new 5)", () => {
+  const c = new Control();
+  c.show({ kind: "busy", text: "Busy · in frontend-api-gateway-staging" });
+  const v = c.view();
+  assert.equal(v.cancel, true);
+  assert.ok(v.text.startsWith("Busy · in front"), v.text);
+  assert.ok(v.text.endsWith("…"), v.text);
+  // Icon, gaps, the words and × fit in the width the control takes.
+  assert.ok(12 + 18 + 6 + textWidth(v.text) + 28 + 12 <= v.width, `${v.text} in ${v.width} px`);
+  assert.ok(v.width <= SIZE.smallMax);
+  c.show({ kind: "busy", text: "Busy · in agent" });
+  assert.equal(c.view().text, "Busy · in agent", "a short name stays whole");
+});
+
+test("a new attempt forgets an unconfirmed cancel, so its Discarded never lands on the new dictation (review of #46, new 6)", () => {
+  const c = started();
+  c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } });
+  c.attempt("t1");
+  assert.equal(c.confirmCancel("d-1"), null);
+  assert.equal(c.view().kind, "starting");
+});
+
+test("without the mic, the practice's no-microphone note stays a practice form (review of #46, new 7)", () => {
+  const c = new Control();
+  c.attempt(null);
+  c.started("d-1", null, { practice: true });
+  const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "error_no_mic", notes: [], at: "" } });
+  const note = hiddenForm(form);
+  assert.deepEqual([note.kind, note.practice], ["note", true]);
+});
+
+test("a cancel from elsewhere shows Discarded after 800 ms while the connection stays open; Earful stopping first loses it (review of #46, new 8)", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const after = (ms: number, fn: () => void) => setTimeout(fn, ms);
+    const cancelled = { sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } };
+    // Connection stays open: Discarded, once the wait is over.
+    const open = started();
+    const shown: { kind: string }[] = [];
+    assert.equal(open.applyState(cancelled), null);
+    awaitCancel(open, { after, show: (f: { kind: string }) => shown.push(f) });
+    mock.timers.tick(UNCONFIRMED_CANCEL_MS - 1);
+    assert.deepEqual(shown, [], "nothing before the wait is over");
+    mock.timers.tick(1);
+    assert.deepEqual(shown.map((f) => f.kind), ["discarded"]);
+    // Earful stopping: the connection closes within the wait, the dictation is lost and the timer shows nothing.
+    const stopped = started();
+    const later: unknown[] = [];
+    stopped.applyState(cancelled);
+    awaitCancel(stopped, { after, show: (f: unknown) => later.push(f) });
+    mock.timers.tick(100);
+    assert.equal(stopped.disconnected()?.text, "Dictation lost · Earful stopped");
+    mock.timers.tick(UNCONFIRMED_CANCEL_MS);
+    assert.deepEqual(later, []);
+    // A cancel this copy asked for needs no wait.
+    const own = started();
+    own.cancelRequested("d-1");
+    assert.equal(own.applyState(cancelled)?.kind, "discarded");
+    let scheduled = false;
+    awaitCancel(own, { after: () => (scheduled = true), show: () => {} });
+    assert.equal(scheduled, false);
+  } finally {
+    mock.timers.reset();
+  }
 });

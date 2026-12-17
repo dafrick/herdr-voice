@@ -19,7 +19,7 @@ area (see the preview). It floats over the terminals and never moves them. Its w
   high, foreground color, rounded 2 px), and a 26 px ■ button in the theme's blocked color (the stop color). In the last 30 seconds
   before the limit, a countdown ("29s", 14 px medium, working color) sits between the meter and ■ and the control
   grows 32 px.
-- **Starting / Transcribing:** 110 to 170 px: a pulsing mic (while starting) or a spinning ring in the accent color
+- **Starting / Transcribing:** 110 to 200 px: a pulsing mic (while starting) or a spinning ring in the accent color
   (while transcribing, 900 ms a turn) and the word "Starting" or "Transcribing" in the muted color, 14 px. Hovering
   shows a × to cancel.
 - **Done:** an 18 px check mark in the done color for about 2 s, or "Discarded" (muted, with a × icon) for about
