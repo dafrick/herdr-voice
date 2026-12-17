@@ -24,6 +24,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use earful_proto::types::Backend;
@@ -133,8 +134,19 @@ pub fn cpu_has_v3() -> bool {
 /// such as `AVX2` or `NEON`. `earful version --json` reports them as `cpu_features`, so a release's smoke test can
 /// tell its variants apart; it also keeps ggml's CPU backend linked into every build. `None` when the build has
 /// no CPU backend.
+///
+/// Read from whisper.cpp once per process and kept: `whisper_print_system_info` rebuilds one unsynchronised
+/// `static std::string` on every call and returns its buffer, so two calls at once corrupt the heap, and a second
+/// call frees the buffer the first one's `&'static str` points into. Call it only here.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one call, made once under the OnceLock"
+)]
 pub fn cpu_features() -> Option<Vec<String>> {
-    parse_cpu_features(whisper_rs::print_system_info())
+    static FEATURES: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    FEATURES
+        .get_or_init(|| parse_cpu_features(whisper_rs::print_system_info()))
+        .clone()
 }
 
 /// The features listed after `CPU : ` in whisper.cpp's system info (`NAME = value | ...`), those whose value is not
@@ -406,9 +418,24 @@ mod tests {
     fn this_build_links_the_ggml_cpu_backend() {
         assert!(
             cpu_features().is_some(),
-            "{}",
-            whisper_rs::print_system_info()
+            "whisper.cpp's system info lists no CPU backend"
         );
+    }
+
+    /// whisper.cpp builds the system info in one unsynchronised `static std::string`, so calls from two threads at
+    /// once corrupted the heap (glibc's "unaligned tcache chunk detected" at a thread's exit). Many threads asking
+    /// at once must all get the same answer and leave the heap whole.
+    #[test]
+    fn cpu_features_can_be_read_from_many_threads_at_once() {
+        let expected = cpu_features();
+        let threads: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| (0..2_000).map(|_| cpu_features()).collect::<Vec<_>>()))
+            .collect();
+        for t in threads {
+            for features in t.join().unwrap() {
+                assert_eq!(features, expected);
+            }
+        }
     }
 
     #[test]
