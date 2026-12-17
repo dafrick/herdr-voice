@@ -46,12 +46,18 @@ user SHALL be able to finish or cancel the active dictation.
 
 ### Requirement: Cancel discards a dictation
 The system SHALL let the person cancel a dictation while it is recording or transcribing. A cancelled
-dictation SHALL insert nothing, even if transcription finishes afterwards.
+dictation SHALL insert nothing, even if transcription finishes afterwards. A cancel SHALL end the session
+promptly whatever the microphone does, also while recording stops.
 
 #### Scenario: Cancel during transcription
 - **GIVEN** a dictation is `transcribing`
 - **WHEN** the person cancels
 - **THEN** the session ends, nothing is inserted and no result is kept
+
+#### Scenario: Cancel while recording stops
+- **GIVEN** a dictation has stopped recording and the microphone is still being released
+- **WHEN** the person cancels
+- **THEN** the session ends with `cancelled` within a second
 
 ### Requirement: Recording limit
 The system SHALL stop recording automatically at the configured limit (default 5 minutes) and
@@ -152,6 +158,32 @@ recording, transcribe what it captured and deliver it as usual, with a note that
 - **GIVEN** a dictation is recording from a USB mic
 - **WHEN** the mic is unplugged
 - **THEN** the captured audio is transcribed and delivered, and the outcome notes `mic_lost`
+
+### Requirement: Devices that record nothing or start slowly
+The system SHALL neither list nor open pseudo-devices that record nothing, such as ALSA's `null`. A device that
+sends nothing for 1 second after its first audio SHALL count as disappeared; one slow to send its first audio
+SHALL NOT. A device that sends no audio within 5 seconds, or sends it much faster than real time, SHALL end the
+session with `error_mic`.
+
+#### Scenario: Pseudo-devices are left out
+- **GIVEN** the system offers ALSA's `null` device, which discards or generates silence
+- **WHEN** a client asks for the input devices
+- **THEN** `null` is not listed, and a configured `null` falls back to the default
+
+#### Scenario: Slow first audio
+- **GIVEN** a Bluetooth headset takes 2 seconds to send its first audio
+- **WHEN** a client requests a start
+- **THEN** the dictation stays `starting` until the audio arrives, then records as usual, with no `mic_lost` note
+
+#### Scenario: Microphone sends no audio
+- **GIVEN** an input device opens but sends no audio within 5 seconds
+- **WHEN** a client requests a start
+- **THEN** the session ends with outcome `error_mic` naming the device and saying it sent no audio
+
+#### Scenario: Microphone sends audio faster than real time
+- **GIVEN** an input device sends audio much faster than real time
+- **WHEN** a client requests a start
+- **THEN** the session ends with outcome `error_mic` naming the device, before it reaches the recording limit
 
 ### Requirement: Device test
 The system SHALL test input devices on request: send each one's live level, about ten times a second, to the
