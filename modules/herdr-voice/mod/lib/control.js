@@ -141,6 +141,11 @@ export class Control {
     this.last = null;
     /** The dictation this copy asked Earful to cancel (× or a press while starting). */
     this.cancelling = null;
+    /**
+     * A cancel of our dictation this copy did not ask for: Earful stopping (`pkill earful`) cancels it and then
+     * closes the connection, so it is a lost dictation if the connection closes next, else "Discarded".
+     */
+    this.unconfirmedCancel = null;
   }
 
   /** This copy asks Earful to cancel `id`: its end shows "Discarded" even for a practice (see applyState). */
@@ -243,6 +248,10 @@ export class Control {
     this.shownOutcome = last.id;
     // Setup stopped its practice (it can't hear you, Esc, Skip): the person discarded nothing, so the mic says nothing.
     if (practice && last.code === OUTCOME.cancelled && this.cancelling !== last.id) return null;
+    if (last.code === OUTCOME.cancelled && this.cancelling !== last.id) {
+      this.unconfirmedCancel = last.id;
+      return null;
+    }
     const form = outcomeForm(last, device);
     // Setup shows how the practice ended; a mic that is not drawn need not notify about it.
     if (practice) form.practice = true;
@@ -255,6 +264,13 @@ export class Control {
     return this.show(form);
   }
 
+  /** The connection stayed open after a cancel this copy did not ask for (`id`): it was a cancel, "Discarded". */
+  confirmCancel(id) {
+    if (this.unconfirmedCancel !== id) return null;
+    this.unconfirmedCancel = null;
+    return this.show({ kind: "discarded" });
+  }
+
   /** An `event.level` arrived; returns true when it is for our recording. */
   applyLevel(level) {
     if (!this.mine || level?.id !== this.mine.id || !Array.isArray(level.levels)) return false;
@@ -265,7 +281,8 @@ export class Control {
   /** The connection closed. A dictation of ours was lost with it (ADR 0007): returns the form saying so. */
   disconnected() {
     this.sessions = [];
-    const lost = this.mine || this.starting;
+    const lost = this.mine || this.starting || this.unconfirmedCancel;
+    this.unconfirmedCancel = null;
     this.mine = null;
     this.starting = null;
     return lost ? this.show({ kind: "note", level: "error", text: "Dictation lost · Earful stopped", badge: "error" }) : null;

@@ -36,6 +36,8 @@ import { SETUP_DONE_KEY } from "./setup.js";
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
 const METER_MS = 83;
+/** How long a cancel this copy did not ask for waits for the connection to close (Earful stopping) before it shows. */
+const UNCONFIRMED_CANCEL_MS = 800;
 /** In journeys the mod records what the control shows here, for `expect(herdr).toShowInMod` (ADR 0018). */
 const JOURNEY_KEY = "journey.shown.herdr-voice";
 
@@ -281,6 +283,18 @@ class Mic {
     // A dictation that ended gives up its ownership at once, not only at the next heartbeat.
     if (!this.control.active()) this.leader.disown();
     if (form) this.show(form, cx);
+    // A cancel this copy did not ask for: Earful stopping closes the connection right after (a lost dictation,
+    // follow()); if it stays open, it was a cancel from elsewhere and shows "Discarded".
+    const id = this.control.unconfirmedCancel;
+    if (id && !form) {
+      cx.timer.after(UNCONFIRMED_CANCEL_MS, (cx) => {
+        const discarded = this.control.confirmCancel(id);
+        if (discarded) {
+          this.show(discarded, cx);
+          cx.notify();
+        }
+      });
+    }
   }
 
   /**

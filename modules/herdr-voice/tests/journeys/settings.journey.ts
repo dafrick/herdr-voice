@@ -247,7 +247,11 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowInMod(popup, "confirm:Keep editing");
       await expect(herdr).toShowInMod(popup, "Downloading small · 50%");
     });
-    await journey.you("keep-downloading", "You press Esc: “Keep editing”", () => herdr.key("Escape"));
+    await journey.you("keep-downloading", "You press Esc: “Keep editing”", async () => {
+      await herdr.key("Escape");
+      await expect(herdr).not.toShowInMod(popup, "Stop downloading small?", { keep: true });
+      await expect(herdr).toShowInMod(popup, "Downloading small · 50%", { keep: true });
+    });
     await journey.you("cancel-download", "You press C: “Cancel download”", async () => {
       await expect(herdr).not.toShowInMod(popup, "Stop downloading small?");
       await new Promise((r) => setTimeout(r, 500));

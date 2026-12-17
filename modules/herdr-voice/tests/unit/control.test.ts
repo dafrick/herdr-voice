@@ -212,3 +212,28 @@ test("without the mic, setup's practice is not drawn: setup shows its bars and h
   c.applyState({ sessions: [session("recording", { target_label: "" })], last_outcome: null });
   assert.equal(drawnWhenHidden(c.view(), { practice: c.mine?.practice === true }), false, "recording the practice");
 });
+
+test("a cancel this copy did not ask for, then the connection closing, is a lost dictation, not Discarded", () => {
+  const c = started();
+  c.applyState({ sessions: [session("recording")], last_outcome: null });
+  // Earful stopping (SIGTERM) cancels the session, then closes the connection.
+  assert.equal(c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } }), null);
+  assert.equal(c.view().kind, "mic", "nothing is said yet: the cancel may be Earful stopping");
+  const lost = c.disconnected();
+  assert.equal(lost.text, "Dictation lost · Earful stopped");
+});
+
+test("a cancel this copy did not ask for, with the connection still open, is Discarded once confirmed", () => {
+  const c = started();
+  c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } });
+  const form = c.confirmCancel("d-1");
+  assert.equal(form.kind, "discarded");
+  assert.equal(c.disconnected(), null, "nothing is lost after that");
+});
+
+test("a cancel this copy asked for is Discarded at once", () => {
+  const c = started();
+  c.cancelRequested("d-1");
+  const form = c.applyState({ sessions: [], last_outcome: { id: "d-1", code: "cancelled", notes: [], at: "" } });
+  assert.equal(form.kind, "discarded");
+});
