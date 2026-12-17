@@ -39,7 +39,7 @@ name. Synthetic speech fits the privacy rule; a person's recording never goes in
 `vmic say <text>` renders text to a WAV with a local text-to-speech engine and plays it, so an exploring agent can
 say "add a test for the login flow" instead of picking among a few clips. Candidate: piper (nixpkgs
 `piper-tts`) with one English voice, fetched and checksummed like the test models (`scripts/model-cache.ts`).
-espeak-ng is the fallback: smaller and already well known, but robotic, so Whisper may mishear it. Either is a new
+espeak-ng is the fallback: smaller and robotic, but the rc.1 trial (design 7) used it and Whisper understood it. Either is a new
 dependency of the dev shell and the voice a new download, so task 1.3 starts with the assessment ADR 0020 asks for
 (Proposed in #31) and records the voice's licence next to it. Until then `say` is absent and clips are used.
 
@@ -109,8 +109,9 @@ into an agent's pane, then the settings, removing and re-adding the mic, and uni
 ### 6. Charters and reports
 A charter is a plan file with `kind: charter` in a front-matter line and three sections: Mission, Timebox, Report
 (what to look for and what to hand back). `plans-check` checks those sections. The first one is
-`modules/herdr-voice/tests/plans/ux.charter.md`: a fresh user's first ten minutes, judged on the agent's own taste
-for clarity, feedback and recovery. No list of things to look for, so the agent's judgement is what is tested.
+`modules/herdr-voice/tests/plans/ux.charter.md`: a fresh user's first session, judged on the agent's own taste
+for clarity, feedback and recovery. The tester is unbiased: it reads only the public README and uses the app, with
+the virtual mic, and reports findings ranked by severity, with screenshots. There is no list of things to look for.
 
 `just plan-run <plan> [--release <tag>]` prints a report skeleton: the plan, the commit or tag, the Earful and
 herdr-app versions, and per manual case a line `<id>: pass | fail | blocked — notes`; for a charter, its mission and
@@ -119,11 +120,17 @@ sections for findings. With `--release` it finds or opens the issue `<tag>` labe
 Each finding becomes its own issue (or a comment on the pull request being tested) with the case id, steps and a
 screenshot; the report links them.
 
-### 7. The UX trial run
-The trial is tasks, not tooling: an agent that has not seen the owner's findings runs `ux.charter.md` on rc.1 and
-files what it finds; a second agent compares the result with the owner's thirteen findings (listed in task 5.2)
-and reports which it caught, missed, and what else it found. The charter is then improved once, without turning it
-into a checklist, and run on rc.2.
+### 7. Why agents' taste is trusted: the rc.1 trial
+Before this change, an agent ran a blind UX session on rc.1 by hand. It read only the public README and used the app,
+installed from the release zip into a fresh herdr-app home, with a virtual mic fed with espeak-ng clips. It reported
+findings ranked by severity, with screenshots. It found 9 of the 13 problems the owner had found by hand, plus bugs
+he had not (for example, the limit accepting "abc", and a recording from the null device that could not be
+cancelled). So the owner decided: no UX checklist and no UX ADR. Agents judge on their own taste, guided by a
+charter. `ux.charter.md` is that brief, and it runs on every release candidate, starting with rc.2.
+
+The trial also showed what the tooling must handle. On a loaded machine, half of the recordings ended at once with
+`mic_lost`. The virtual mic must be shown to be reliable before an agent trusts what it finds (task 1.1), and
+espeak-ng speech was good enough for Whisper.
 
 ## Risks / Trade-offs
 
@@ -136,7 +143,8 @@ into a checklist, and run on rc.2.
   URL so it is told apart from a product bug.
 - [Plans drift from the product] → Same pull request rule, the link check, and the release-candidate run that uses
   them.
-- [Agents' taste differs from the owner's] → The trial run measures that before the routine is relied on.
+- [Agents' taste differs from the owner's] → The rc.1 trial caught 9 of the owner's 13 findings; the owner still
+  reviews every release candidate's report.
 
 ## Open Questions
 

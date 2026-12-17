@@ -23,18 +23,16 @@ Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (
 
 - [ ] 4.1 `scripts/plans/` with `plans-check` in `check_steps` (design 5, charters in design 6), its failing fixtures, and `scripts/plans/README.md` (the format, nothing else)
 - [ ] 4.2 `modules/herdr-voice/tests/plans/`: `release-candidate.md`, and plans for the cases the journeys do not cover yet, each linked to its journey where one exists
-- [ ] 4.3 `ux.charter.md` (design 6)
+- [ ] 4.3 `ux.charter.md`, briefed as the rc.1 trial was (design 6, 7)
 - [ ] 4.4 `just plan-run <plan> [--release <tag>]`: skeleton, the `release-candidate` issue found or opened, the command to post; tests with a fake `gh`
 
-## 5. Trial run
+## 5. First charter run
 
-- [ ] 5.1 An agent that has not seen the owner's findings runs `ux.charter.md` on `herdr-voice-v0.1.0-rc.1` with `just explore --release` and files its findings
-- [ ] 5.2 Compare with the owner's findings on rc.1 and post caught / missed / new in the rc.1 issue: palette entries named "Dictation" instead of "Voice"; the Earful install not saying why it is needed; "Try it" not using the mic; no clear Done; text too small; no feedback on Copy or Save; the model cannot be changed; language as free text; "Remove the mic" failing with no way back; no way to run setup again; no feedback when the mic was removed; settings lost without saving; "Discarded" shown when Earful died
-- [ ] 5.3 Improve the charter once from 5.2 (still no checklist), then run it and the release-candidate plan on rc.2, with `journey-real`, reported in the rc.2 issue
+- [ ] 5.1 Run `ux.charter.md` and the release-candidate plan on `herdr-voice-v0.1.0-rc.2` with `just explore --release`, together with `journey-real`, reported in the rc.2 issue
 
 ## 6. Docs
 
-- [ ] 6.1 CONTRIBUTING: a short "Testing" section (unit tests, journeys, real-audio journeys, plans and charters run by agents) pointing to `scripts/plans/README.md`, the journeys READMEs and `just help`; in "Releases", one line: every release candidate gets `just journey-real` and an agent run of the release-candidate plan, reported in its issue
+- [ ] 6.1 CONTRIBUTING: a short "Testing" section (unit tests, journeys, real-audio journeys, plans and charters run by agents) pointing to `scripts/plans/README.md`, the journeys READMEs and `just help`; in "Releases", one line: every release candidate gets `just journey-real` and an agent run of the release-candidate plan and the UX charter, reported in its issue
 
 ## 7. Archive
 
