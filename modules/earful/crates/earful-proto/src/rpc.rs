@@ -152,11 +152,11 @@ methods! {
     ModelsList = "models.list" (Empty => ModelsListResult) []
         "The model catalogue, with what is installed and selected.";
     ModelsInstall = "models.install" (ModelsInstallParams => Empty) [ModelNotFound]
-        "Download, verify and select a model; progress comes as `event.models`.";
+        "Download, verify and select a model; progress comes as `event.models`. An installed model is checked against its checksum first, and downloaded again when it fails.";
     ModelsRemove = "models.remove" (ModelsRemoveParams => Empty) [ModelNotFound, Busy]
         "Delete an installed model; refused while it downloads or is in use by a dictation.";
     ModelsCancel = "models.cancel" (ModelsCancelParams => ModelsCancelResult) [ModelNotFound]
-        "Cancel a model download.";
+        "Cancel a model download, or the check of an installed model.";
     DevicesMonitor = "devices.monitor" (DevicesMonitorParams => DevicesMonitorResult) [Busy]
         "Test input devices: open them and send their live levels as `event.devices`, carrying the returned `test_id`, to this connection only; subscribe to topic `devices` first (`events.subscribe`), or the test holds the devices open for nothing. It runs until `devices.unmonitor`, the connection closes, a dictation starts, another `devices.monitor` (from any client) replaces it, or 60 s pass. Nothing is recorded or kept; only levels leave the device test. Refused with `busy` while a dictation is active.";
     DevicesUnmonitor = "devices.unmonitor" (Empty => Empty) []
@@ -169,7 +169,7 @@ events! {
     EventLevel = "event.level" [Level] (Level)
         "Input levels at 10 Hz while recording.";
     EventResult = "event.result" [Result] (DictationResult)
-        "A finished dictation with its text, only to the client that started it.";
+        "A finished dictation with its text, only to the client that started it, always before the `event.state` in which that dictation has ended (since protocol 1.1.0).";
     EventModels = "event.models" [Models] (ModelProgress)
         "Model download progress.";
     EventDevices = "event.devices" [Devices] (DeviceLevels)

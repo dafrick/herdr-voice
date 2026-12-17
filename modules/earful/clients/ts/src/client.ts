@@ -6,8 +6,14 @@
 // that switches on them must have a default branch (ADR 0010). The client does not reconnect: the service picks
 // a new port and token at every start, so after `closed` the caller fetches them again
 // (`earful service connect --json`) and connects anew. A session that was active is then lost (ADR 0007).
-import { ERROR_NUMBERS, PROTOCOL_VERSION } from "./generated/protocol.ts";
+import { ERROR_NUMBERS } from "./generated/protocol.ts";
 import type { Events, Methods } from "./generated/protocol.ts";
+
+/**
+ * The protocol this library needs: the oldest version with everything it uses, set by hand. `hello` asks for it
+ * unless `ConnectOptions.protocol` says otherwise, so the client also works with an older Earful of this major.
+ */
+export const NEEDED_PROTOCOL = "1.0.0";
 import type { ClientInfo, ErrorData, HelloResult } from "./generated/types.ts";
 
 export type MethodName = keyof Methods;
@@ -87,7 +93,12 @@ export interface ConnectOptions {
   token: string;
   /** Who is connecting. */
   client: ClientInfo;
-  /** The protocol version needed; this client's own version when left out. */
+  /**
+   * The protocol version your client needs: the oldest that has everything it uses (ADR 0010). A service of the
+   * same major and at least this minor accepts it. Default `NEEDED_PROTOCOL`, which is what this library itself
+   * needs, not the newer `PROTOCOL_VERSION` its types come from: pass a higher version once you use something a
+   * later minor added.
+   */
   protocol?: string;
 }
 
@@ -130,7 +141,7 @@ export class EarfulClient {
       client.hello = await client.call("hello", {
         token: options.token,
         client: options.client,
-        protocol: options.protocol ?? PROTOCOL_VERSION,
+        protocol: options.protocol ?? NEEDED_PROTOCOL,
       });
     } catch (error) {
       client.close();

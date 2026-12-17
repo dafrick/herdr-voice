@@ -1,8 +1,8 @@
 // Generated from modules/earful/schema/earful.openrpc.json by modules/herdr-voice/scripts/protocol.ts.
 // Do not edit; run `just mod-protocol-gen`.
 
-/** The protocol version the mod was generated for; `hello` asks for it. */
-export const PROTOCOL_VERSION = "1.0.0";
+/** The protocol version of the schema these tables come from. `hello` asks for `NEEDED_PROTOCOL` (earful.js). */
+export const PROTOCOL_VERSION = "1.1.0";
 
 /** Every method, with the names of its params and which of them are required. */
 export const METHODS = {

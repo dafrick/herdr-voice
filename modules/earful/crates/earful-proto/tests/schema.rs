@@ -46,7 +46,7 @@ fn drift_is_caught_and_names_the_fix() {
 #[test]
 fn records_the_protocol_version() {
     let doc = openrpc::document();
-    assert_eq!(doc["info"]["version"], "1.0.0");
+    assert_eq!(doc["info"]["version"], earful_proto::PROTOCOL_VERSION);
     assert_eq!(doc["openrpc"], openrpc::OPENRPC_VERSION);
 }
 

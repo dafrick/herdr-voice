@@ -55,7 +55,7 @@ fn serve_writes_private_files_and_answers_hello() {
         send(&mut ws, hello_request(&info.token, "1.0")).await;
         let reply = recv(&mut ws, SECOND).await.unwrap();
         let result = &reply["result"];
-        assert_eq!(result["protocol"], "1.0.0");
+        assert_eq!(result["protocol"], earful_proto::PROTOCOL_VERSION);
         assert_eq!(result["service_version"], reported_version());
         assert!(result["features"].is_array());
         // `hello` reports the sinks this build delivers to.
@@ -72,6 +72,101 @@ fn serve_writes_private_files_and_answers_hello() {
             json!({"sessions": [], "last_outcome": null, "needs": ["model"]})
         );
     });
+}
+
+/// A service that speaks protocol 1.0.0, as Earful 0.1.0-rc.1 does: it answers `hello` the way `negotiate` does
+/// for 1.0.0, `dictation.status` with an idle state and `service.stop` with `{}`, and records each request.
+/// `pid` is the process the connection file names (a stand-in, as `service stop` may signal it).
+fn fake_service_1_0(env: &TestEnv, pid: u32) -> std::sync::Arc<std::sync::Mutex<Vec<Value>>> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let info = ConnectionInfo {
+        url: format!("ws://{}", listener.local_addr().unwrap()),
+        token: "f".repeat(64),
+        pid,
+    };
+    runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    runtime::write_connection(&env.runtime_dir(), &info).unwrap();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        runtime_rt().block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            while let Ok((stream, _)) = listener.accept().await {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                    continue;
+                };
+                while let Some(Ok(Message::Text(text))) = ws.next().await {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    log.lock().unwrap().push(request.clone());
+                    let reply = match request["method"].as_str() {
+                        Some("hello") => {
+                            let wanted = request["params"]["protocol"].as_str().unwrap_or_default();
+                            match earful::server::negotiate("1.0.0", wanted) {
+                                Ok(()) => json!({"jsonrpc": "2.0", "id": request["id"], "result": {
+                                    "service_version": "0.1.0-rc.1", "protocol": "1.0.0", "features": [],
+                                    "sinks": ["return"], "backend": "cpu"}}),
+                                Err(_) => json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+                                    "code": 1001, "message": "protocol too old",
+                                    "data": {"code": "protocol_too_old", "service_protocol": "1.0.0",
+                                             "client_protocol": wanted}}}),
+                            }
+                        }
+                        Some("dictation.status") => json!({"jsonrpc": "2.0", "id": request["id"],
+                            "result": {"sessions": [], "last_outcome": null}}),
+                        _ => json!({"jsonrpc": "2.0", "id": request["id"], "result": {}}),
+                    };
+                    if ws.send(Message::text(reply.to_string())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    });
+    seen
+}
+
+#[test]
+fn the_cli_works_with_a_service_that_speaks_protocol_1_0() {
+    // An older Earful still running when a newer one is installed (the rc.1 service and a later CLI): the CLI
+    // asks for the protocol it needs, not the one it was built with, so it can still see and stop that service.
+    let env = TestEnv::new("old-service");
+    let mut stand_in = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let seen = fake_service_1_0(&env, stand_in.id());
+    let (code, status) = env.run_json(&["status", "--json"]);
+    assert_eq!(code, 0, "{status}");
+    assert_eq!(status["running"], true, "{status}");
+    let output = env.run(&["service", "stop"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen = seen.lock().unwrap();
+    let hello = seen
+        .iter()
+        .find(|r| r["method"] == "hello")
+        .expect("a hello");
+    assert_eq!(hello["params"]["protocol"], "1.0", "{hello}");
+    assert!(
+        seen.iter().any(|r| r["method"] == "service.stop"),
+        "{seen:?}"
+    );
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+    // And this build's own service accepts what the CLI asks for.
+    assert!(
+        earful::server::negotiate(
+            earful_proto::PROTOCOL_VERSION,
+            earful::client::NEEDED_PROTOCOL
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -205,11 +300,14 @@ fn protocol_versions_are_negotiated() {
                 (reply, closed)
             }
         };
-        let (reply, closed) = ask("1.1").await;
+        let (reply, closed) = ask("1.9").await;
         assert_eq!(reply["error"]["code"], 1001);
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
-        assert_eq!(reply["error"]["data"]["service_protocol"], "1.0.0");
-        assert_eq!(reply["error"]["data"]["client_protocol"], "1.1");
+        assert_eq!(
+            reply["error"]["data"]["service_protocol"],
+            earful_proto::PROTOCOL_VERSION
+        );
+        assert_eq!(reply["error"]["data"]["client_protocol"], "1.9");
         assert!(closed);
         let (reply, _) = ask("2.0").await;
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
@@ -219,7 +317,7 @@ fn protocol_versions_are_negotiated() {
         assert_eq!(reply["error"]["data"]["client_protocol"], "0.9");
         assert!(closed);
         let (reply, _) = ask("1.0.7").await;
-        assert_eq!(reply["result"]["protocol"], "1.0.0");
+        assert_eq!(reply["result"]["protocol"], earful_proto::PROTOCOL_VERSION);
     });
 }
 
@@ -402,7 +500,7 @@ fn version_and_status_do_not_start_the_service() {
     let (code, version) = env.run_json(&["version", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(version["version"], reported_version());
-    assert_eq!(version["protocol"], "1.0.0");
+    assert_eq!(version["protocol"], earful_proto::PROTOCOL_VERSION);
     assert!(version["cpu_features"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);
     assert_eq!(code, 0);
@@ -652,6 +750,115 @@ mod events {
                 .await
                 .is_empty()
         );
+    }
+
+    /// A session publishes its result, then ends it in the state. A client must get the result first, also
+    /// when its connection sees both at once with the next state event already due (a busy machine): a client
+    /// that stops listening when its session ends must already have the text.
+    #[tokio::test]
+    async fn the_result_comes_before_the_state_that_ends_its_session() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut ws = connect_hello_as(&info, "owner").await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["state", "result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "owner")
+            .expect("the owner is listed")
+            .id;
+        let outcome = Outcome {
+            id: "s1".into(),
+            code: OutcomeCode::Returned,
+            reason: None,
+            detail: None,
+            notes: vec![],
+            at: "2026-12-16T00:00:00Z".into(),
+        };
+        let result = DictationResult {
+            id: "s1".into(),
+            text: "hello world".into(),
+            raw: "hello world".into(),
+            sink: Sink::Return,
+            target: None,
+            outcome: outcome.clone(),
+        };
+        // No state event for longer than the gap, so the next one is due at once. This test runs on one thread:
+        // the connection cannot run between the two calls, and sees both together.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.publish_result(id, result);
+        hub.update_state(|s| s.last_outcome = Some(outcome));
+        let first = recv(&mut ws, SECOND).await.expect("an event");
+        assert_eq!(first["method"], "event.result", "{first}");
+        let second = recv(&mut ws, SECOND).await.expect("an event");
+        assert_eq!(second["method"], "event.state", "{second}");
+    }
+
+    /// A smoke test of the same on a multi-thread runtime, as in the service, with the session publishing from
+    /// another thread. It cannot aim at the few instructions where the order once went wrong; the regression test
+    /// for that is `server::tests::a_session_that_ends_between_the_two_steps_still_has_its_result_first`, which
+    /// runs the session at that point through a test hook.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn smoke_results_and_session_ends_across_threads() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut ws = connect_hello_as(&info, "owner").await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["state", "result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "owner")
+            .expect("the owner is listed")
+            .id;
+        for round in 0..40 {
+            let session = format!("s{round}");
+            let outcome = Outcome {
+                id: session.clone(),
+                code: OutcomeCode::Returned,
+                reason: None,
+                detail: None,
+                notes: vec![],
+                at: "2026-12-16T00:00:00Z".into(),
+            };
+            let result = DictationResult {
+                id: session.clone(),
+                text: "hello world".into(),
+                raw: "hello world".into(),
+                sink: Sink::Return,
+                target: None,
+                outcome: outcome.clone(),
+            };
+            // Vary where the two steps land against the 250 ms gap between state events.
+            tokio::time::sleep(Duration::from_millis(240 + (round % 5) * 5)).await;
+            let publisher = hub.clone();
+            std::thread::spawn(move || {
+                publisher.publish_result(id, result);
+                publisher.update_state(|s| s.last_outcome = Some(outcome));
+            });
+            let mut got_result = false;
+            loop {
+                let msg = recv(&mut ws, SECOND).await.expect("an event");
+                if msg["method"] == "event.result" {
+                    got_result = true;
+                } else if msg["params"]["last_outcome"]["id"] == session.as_str() {
+                    assert!(
+                        got_result,
+                        "round {round}: the state that ends {session} came before its result"
+                    );
+                    break;
+                }
+            }
+        }
     }
 
     #[tokio::test]

@@ -18,12 +18,14 @@ check that the target exists before recording starts.
 
 ### Requirement: Return sink
 With the `return` sink, the system SHALL deliver nothing itself and SHALL make the final text available to clients
-through the result event and the last-result request, with outcome `returned`.
+through the result event and the last-result request, with outcome `returned`. The owning client SHALL receive the
+result event before the state event that ends the dictation.
 
 #### Scenario: Native client
 - **GIVEN** a client subscribed to result events started a dictation with sink `return`
 - **WHEN** the dictation finishes
 - **THEN** the client receives the text in a result event and inserts it into its own input
+- **AND** the result event comes before the state event in which the dictation has ended
 
 ### Requirement: Clipboard sink
 With the `clipboard` sink, the system SHALL put the final text on the system clipboard, with outcome `copied`, and
