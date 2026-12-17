@@ -8,7 +8,7 @@ import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
-import { inUse, keyLabel, keyStatus, writeToggleKey } from "./lib/keys.js";
+import { inUse, keyErrorText, keyLabel, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
@@ -231,7 +231,7 @@ export class SetupFlow {
     try {
       await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
     } catch (e) {
-      this.error = `Couldn't change keys.json: ${e?.message ?? e}`;
+      this.error = keyErrorText(e);
     }
     cx.notify();
   }

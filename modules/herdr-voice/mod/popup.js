@@ -17,7 +17,8 @@ import { isCopy, micIn, withoutMic } from "./lib/placement.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { HEARTBEAT_MS } from "./lib/leader.js";
-import { keyChoices, keyLabel, writeToggleKey } from "./lib/keys.js";
+import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
+import { footerLines } from "./lib/footer.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -75,7 +76,7 @@ export class Popup {
     this.models = [];
     this.sessions = [];
     // The toggle key's list of free keys (spec "Change the key"): open or not, and the one the arrow keys are on.
-    this.keyList = { open: false, highlight: 0 };
+    this.keyList = { open: false, highlight: null };
     this.message = null;
     this.vocabulary = TextareaState.new({ placeholder: "One term per line", rows: 3 });
     this.rules = TextareaState.new({ placeholder: "from = to, one per line", rows: 3 });
@@ -143,7 +144,7 @@ export class Popup {
   /** Opens or closes the microphone list; its test runs while it is open. */
   togglePicker(cx) {
     this.handle.focus();
-    this.keyList = { open: false, highlight: 0 };
+    this.keyList = { open: false, highlight: null };
     cx.spawn(async (cx) => {
       if (this.picker.open) await this.link.hidePicker();
       else await this.showPicker();
@@ -211,11 +212,21 @@ export class Popup {
     });
   }
 
+  /** Whether the toggle key may change now: not while a dictation is active, as settings apply to the next one. */
+  keyLocked() {
+    return this.sessions.length > 0;
+  }
+
   /** Opens or closes the list of free keys for the toggle; the microphone list closes meanwhile. */
   toggleKeyList(cx) {
     this.handle.focus();
-    const open = !this.keyList.open;
-    this.keyList = { open, highlight: 0 };
+    if (!this.keyList.open && this.keyLocked()) {
+      this.message = { level: "info", text: "The toggle key can change once the dictation ends" };
+      cx.notify();
+      return;
+    }
+    const open = !this.keyList.open && !keyChoices(keys()).blocked;
+    this.keyList = { open, highlight: null };
     if (open && this.picker.open) {
       cx.spawn(async (cx) => {
         await this.link.hidePicker();
@@ -227,19 +238,27 @@ export class Popup {
 
   /**
    * Moves the toggle to `key`, as setup's key step binds it (lib/keys.js): only a free key, written into keys.json
-   * at once. The old key goes back to the terminal.
+   * at once. The old key goes back to the terminal once herdr has reloaded keys.json.
    */
   pickKey(key, cx) {
+    if (this.keyLocked()) return;
     const before = keyChoices(keys()).current;
-    this.keyList = { open: false, highlight: 0 };
+    this.keyList = { open: false, highlight: null };
+    this.message = null;
     cx.spawn(async (cx) => {
       try {
         await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
         // herdr reloads keys.json by itself; wait for it, so the popup shows the new key.
         for (let i = 0; i < 20 && keyChoices(keys()).current !== key; i++) await cx.sleep(100);
-        this.message = { level: "info", text: before ? `Toggle key: ${keyLabel(key)} · ${keyLabel(before)} goes back to the terminal` : `Toggle key: ${keyLabel(key)}` };
+        if (keyChoices(keys()).current !== key) {
+          this.message = { level: "warning", text: `keys.json is saved, but herdr hasn't loaded it yet; ${keyLabel(key)} works once it has` };
+        } else {
+          this.message = { level: "info", text: before ? `Toggle key: ${keyLabel(key)} · ${keyLabel(before)} goes back to the terminal` : `Toggle key: ${keyLabel(key)}` };
+        }
       } catch (e) {
-        this.message = { level: "error", text: `Couldn't change keys.json: ${e?.message ?? e}` };
+        // Another edit got in first twice: offer to try again; the edit is computed from the file as it is then.
+        const retry = e instanceof KeyError && e.kind === "changed" ? { label: "Try again", run: (cx) => this.pickKey(key, cx) } : null;
+        this.message = { level: "error", text: keyErrorText(e), action: retry };
       }
       cx.notify();
     });
@@ -247,22 +266,24 @@ export class Popup {
 
   /** The key list's keys: K opens it, ↑/↓ move, Enter picks, Esc closes. Returns whether it took the key. */
   keyListKey(key, cx) {
-    if (this.setupFlow || !this.config || !this.handle.is_focused()) return false;
+    if (this.setupFlow || !this.handle.is_focused()) return false;
     const k = String(key ?? "").toLowerCase();
     if (!this.keyList.open) {
       if (k !== "k") return false;
       this.toggleKeyList(cx);
       return true;
     }
-    const free = keyChoices(keys()).free;
-    if ((k === "down" || k === "up") && free.length) {
-      const n = free.length;
-      this.keyList.highlight = (this.keyList.highlight + (k === "down" ? 1 : n - 1)) % n;
+    const rows = this.keyWords().rows;
+    const at = rows.findIndex((r) => r.on);
+    if ((k === "down" || k === "up") && rows.length) {
+      const n = rows.length;
+      // The highlight is a key, not a place in the list, so a list that changes meanwhile picks what was shown.
+      this.keyList.highlight = rows[(at + (k === "down" ? 1 : n - 1)) % n].key;
       cx.notify();
       return true;
     }
-    if (k === "enter" && free[this.keyList.highlight]) {
-      this.pickKey(free[this.keyList.highlight], cx);
+    if (k === "enter" && rows[at]) {
+      this.pickKey(rows[at].key, cx);
       return true;
     }
     if (k === "escape" || k === "k") {
@@ -274,11 +295,16 @@ export class Popup {
 
   /** The toggle key section's words, as the popup shows them (record and render). */
   keyWords() {
-    const { current, free } = keyChoices(keys());
+    const { current, free, blocked } = keyChoices(keys());
+    const open = this.keyList.open && !blocked && !this.keyLocked();
+    // The first free key is highlighted until the arrows move, or when the highlighted one is no longer free.
+    const on = free.includes(this.keyList.highlight) ? this.keyList.highlight : free[0];
     return {
       current: current ? keyLabel(current) : "Not bound",
-      rows: this.keyList.open ? free.map((key, i) => ({ key, label: `Use ${keyLabel(key)}`, on: i === this.keyList.highlight })) : [],
-      none: this.keyList.open && free.length === 0 ? "No free key to offer; change it in keys.json" : null,
+      locked: this.keyLocked(),
+      blocked,
+      rows: open ? free.map((key) => ({ key, label: `Use ${keyLabel(key)}`, on: key === on })) : [],
+      none: open && free.length === 0 ? "No free key to offer; change it in keys.json" : null,
     };
   }
 
@@ -417,9 +443,10 @@ export class Popup {
           ...(this.result ? ["Copy", "Copy without replacements", "Insert again", "Clear"] : []),
           outcomeNote(this.result?.outcome),
           ...(this.config ? this.recordMic() : []),
-          ...(this.config ? this.recordKey() : []),
+          ...this.recordKey(),
           this.config && (this.sessions.length ? "Save disabled" : "Save"),
-          this.message?.text,
+          // Exactly the footer's lines, as render draws them.
+          ...this.footer().flatMap((line) => [line.text, line.action?.label]),
         ].filter(Boolean);
     const text = JSON.stringify(shown);
     if (text === this.recorded) return;
@@ -427,10 +454,17 @@ export class Popup {
     setShared(JOURNEY_KEY, { shown });
   }
 
+  /** The footer's lines (lib/footer.js): the last message, and the lock note while a dictation is active. */
+  footer() {
+    return footerLines({ active: this.sessions.length > 0, config: Boolean(this.config), message: this.message });
+  }
+
   /** The toggle key section's words for journeys: the key, and the free keys while the list is open. */
   recordKey() {
     const k = this.keyWords();
     const out = [`Toggle key: ${k.current}`];
+    if (k.blocked) out.push(k.blocked);
+    else out.push(k.locked ? "Change disabled" : "Change");
     for (const r of k.rows) {
       out.push(r.label);
       if (r.on) out.push(`on:${r.label}`);
@@ -555,20 +589,97 @@ export class Popup {
       body.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : "Loading…"));
     }
 
-    // The message (saved, copied, an error) sits beside Save, so it shows wherever the body is scrolled.
+    // The footer's lines (the last message, the lock note) sit beside Save, so they show wherever the body is
+    // scrolled; record() lists the same lines.
     const active = this.sessions.length > 0;
-    const note = active && this.config ? { level: "info", text: "Settings apply once the dictation ends" } : this.message;
+    const color = (level) => ({ error: t.blocked, warning: t.working })[level] ?? t.dim;
+    const lines = this.footer();
     const status = h_flex()
       .flex_1()
       .min_w_0()
       .gap(8)
       .items_center()
       .justify_end()
-      .when(Boolean(note), (el) => el.child(div().flex_1().min_w_0().text_size(11.5).whitespace_normal().text_color({ error: t.blocked, warning: t.working }[note?.level] ?? t.dim).child(note?.text ?? "")));
-    if (!this.config) return finish(note ? status : null);
+      .when(lines.length > 0, (el) =>
+        el.child(
+          v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(2)
+            .children(
+              lines.map((line, i) =>
+                h_flex()
+                  .gap(8)
+                  .items_center()
+                  .child(div().flex_1().min_w_0().text_size(11.5).whitespace_normal().text_color(color(line.level)).child(line.text))
+                  .when(Boolean(line.action), (row) => row.child(button(`hv-footer-action-${i}`, line.action.label, (cx) => line.action.run(cx)))),
+              ),
+            ),
+        ),
+      );
+
+    // The toggle key needs only keys.json, not Earful: it shows even when Earful's settings could not be loaded.
+    const key = this.keyWords();
+    const keyRow = h_flex()
+      .id("hv-key")
+      .h(30)
+      .px(8)
+      .items_center()
+      .justify_between()
+      .rounded(7)
+      .border_1()
+      .border_color(this.keyList.open ? t.accent : t.input)
+      .bg(t.background)
+      .child(div().text_size(12.5).truncate().child(key.current))
+      .when(!key.blocked, (row) =>
+        row
+          .when(!key.locked, (r) => r.cursor_pointer())
+          .on_click((_e, cx) => this.toggleKeyList(cx))
+          .child(
+            h_flex()
+              .gap(6)
+              .text_size(11)
+              .text_color(t.dim)
+              .when(key.locked, (el) => el.opacity(0.5))
+              .child(this.keyList.open ? "Close" : "Change")
+              .child(div().opacity(0.7).child("K")),
+          ),
+      );
+    const keySection = (el) =>
+      el
+        .child(heading("Toggle key"))
+        .child(keyRow)
+        .when(Boolean(key.blocked), (e) => e.child(div().pt(4).text_size(11.5).text_color(t.dim).whitespace_normal().child(key.blocked ?? "")))
+        .when(this.keyList.open, (e) =>
+          e.child(
+            v_flex()
+              .pt(6)
+              .gap(4)
+              .children(
+                key.rows.map((r, i) =>
+                  h_flex()
+                    .id(`hv-key-${i}`)
+                    .h(28)
+                    .px(8)
+                    .gap(8)
+                    .items_center()
+                    .rounded(7)
+                    .border_1()
+                    .border_color(r.on ? t.accent : t.input)
+                    .cursor_pointer()
+                    .on_click((_e, cx) => this.pickKey(r.key, cx))
+                    .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(r.label)),
+                ),
+              )
+              .when(Boolean(key.none), (list) => list.child(div().pt(2).text_size(11.5).text_color(t.dim).child(key.none ?? ""))),
+          ),
+        );
+    if (!this.config) {
+      keySection(body);
+      return finish(lines.length ? status : null);
+    }
     const footer = status.child(button("hv-save", "Save", (cx) => this.save(cx), { primary: true, disabled: active }));
     const mic = this.micWords();
-    const key = this.keyWords();
     const models = this.models.length ? this.models.map((m) => ({ value: m.id, label: m.id })) : [{ value: this.model, label: this.model }];
     body
       .child(heading("Microphone"))
@@ -615,48 +726,9 @@ export class Popup {
             .when(Boolean(mic.waiting), (list) => list.child(div().pt(2).text_size(11.5).text_color(t.dim).child(mic.waiting)))
             .when(mic.listenAgain, (list) => list.child(h_flex().pt(2).child(button("hv-listen", "Listen again", (cx) => this.listenAgain(cx))))),
         ),
-      )
-      .child(heading("Toggle key"))
-      .child(
-        h_flex()
-          .id("hv-key")
-          .h(30)
-          .px(8)
-          .items_center()
-          .justify_between()
-          .rounded(7)
-          .border_1()
-          .border_color(this.keyList.open ? t.accent : t.input)
-          .bg(t.background)
-          .cursor_pointer()
-          .on_click((_e, cx) => this.toggleKeyList(cx))
-          .child(div().text_size(12.5).truncate().child(key.current))
-          .child(h_flex().gap(6).text_size(11).text_color(t.dim).child(this.keyList.open ? "Close" : "Change").child(div().opacity(0.7).child("K"))),
-      )
-      .when(this.keyList.open, (el) =>
-        el.child(
-          v_flex()
-            .pt(6)
-            .gap(4)
-            .children(
-              key.rows.map((r, i) =>
-                h_flex()
-                  .id(`hv-key-${i}`)
-                  .h(28)
-                  .px(8)
-                  .gap(8)
-                  .items_center()
-                  .rounded(7)
-                  .border_1()
-                  .border_color(r.on ? t.accent : t.input)
-                  .cursor_pointer()
-                  .on_click((_e, cx) => this.pickKey(r.key, cx))
-                  .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(r.label)),
-              ),
-            )
-            .when(Boolean(key.none), (list) => list.child(div().pt(2).text_size(11.5).text_color(t.dim).child(key.none))),
-        ),
-      )
+      );
+    keySection(body);
+    body
       .child(heading("Model"))
       .child(choice("hv-model", "Model", models, this.model, (v) => (this.model = v)))
       .child(heading("Language"))

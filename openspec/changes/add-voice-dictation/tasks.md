@@ -67,7 +67,8 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   download; Busy for the key in another pane while our dictation transcribes; Starting and Transcribing held still
   in journeys (design 20, 21)
 - [x] 7.9 Live levels in the popup's microphone picker (spec "Choosing a microphone": "The popup SHALL list the input devices with a live level to test each"), with the device test of task 1.3
-- [x] 7.10 Change the toggle key in the popup (spec "Change the key"), with setup's key step: free keys only, the
+- [x] 7.10 The last J1 board gaps: change the toggle key in the popup (spec "Change the key", "Key locked while
+  active"), with setup's key step: free keys only, the
   toggle's keys.json entry moved in place; journey J1.5 "Change the key". With it, J1.2 "Earful too old" and the
   last wording from comparing the J1 boards: the install row says "Install the dictation service" once, a taken key
   says "is already in use" without the action id, the popup spells keys as setup does, and Save stays visible

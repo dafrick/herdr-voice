@@ -174,6 +174,13 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInMod(popup, "Levels show once the dictation ends");
       await expect(herdr).toShowInMod(popup, "levels:none");
     });
+    await journey.you("press-k-locked", "You press K to change the toggle key", () => herdr.key("k"));
+    await journey.check("key-locked", "The toggle key can't change during the dictation either: the popup says so above the lock note", async () => {
+      await expect(herdr).toShowInMod(popup, "Change disabled");
+      await expect(herdr).toShowInMod(popup, "The toggle key can change once the dictation ends");
+      await expect(herdr).toShowInMod(popup, "Settings apply once the dictation ends");
+      await expect(herdr).not.toShowInMod(popup, "Use Ctrl+Alt+Space");
+    });
     await journey.you("finish-from-key", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
     await journey.outcome("unlocked", "With the dictation done, Save works again and the microphone list offers “Listen again”", async () => {
       await expect(herdr).toShowInMod(popup, "Save");
@@ -220,9 +227,9 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).not.toShowOverlay(mod);
       await herdr.key("space", "Control_L");
     });
-    await journey.check("old-key-ignored", "Ctrl+Space no longer dictates: the mic stays idle", async () => {
-      // A start would show within a moment; give it that moment.
-      await new Promise((r) => setTimeout(r, 1000));
+    await journey.check("old-key-ignored", "Ctrl+Space no longer dictates: it reaches the agent (shown as ^@) and the mic stays idle", async () => {
+      // The key went to the program, not to herdr-voice.
+      await expect(herdr).toShowInTerminal(terminal, "> ^@");
       await expect(herdr).toShowInMod(mod, "mic");
       await expect(herdr).not.toShowInMod(mod, "recording");
     });
@@ -232,7 +239,7 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     });
     await journey.you("finish-new-key", "You press Ctrl+Alt+Space again", () => herdr.key("space", "Control_L", "Alt_L"));
     await journey.outcome("inserted-new-key", "The text is in the agent's input", async () => {
-      await expect(herdr).toShowInTerminal(terminal, "> With the new key");
+      await expect(herdr).toShowInTerminal(terminal, "> ^@With the new key");
       await expect(herdr).toShowInMod(mod, "inserted");
     });
   });

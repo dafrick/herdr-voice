@@ -277,9 +277,9 @@
       ]
     },
     {
-      "id": "finish-from-key",
+      "id": "press-k-locked",
       "kind": "you",
-      "title": "You press Ctrl+Space to finish",
+      "title": "You press K to change the toggle key",
       "checks": [],
       "column": 5,
       "row": 4,
@@ -355,12 +355,14 @@
       ]
     },
     {
-      "id": "unlocked",
-      "kind": "outcome",
-      "title": "With the dictation done, Save works again and the microphone list offers “Listen again”",
+      "id": "key-locked",
+      "kind": "check",
+      "title": "The toggle key can't change during the dictation either: the popup says so above the lock note",
       "checks": [
-        "herdr-voice/popup shows \"Save\"",
-        "herdr-voice/popup shows \"Listen again\""
+        "herdr-voice/popup shows \"Change disabled\"",
+        "herdr-voice/popup shows \"The toggle key can change once the dictation ends\"",
+        "herdr-voice/popup shows \"Settings apply once the dictation ends\"",
+        "herdr-voice/popup does not show \"Use Ctrl+Alt+Space\""
       ],
       "column": 6,
       "row": 4,
@@ -416,9 +418,9 @@
       ]
     },
     {
-      "id": "listen-again",
+      "id": "finish-from-key",
       "kind": "you",
-      "title": "You press L: “Listen again”",
+      "title": "You press Ctrl+Space to finish",
       "checks": [],
       "column": 7,
       "row": 4,
@@ -484,13 +486,12 @@
       ]
     },
     {
-      "id": "listening",
+      "id": "unlocked",
       "kind": "outcome",
-      "title": "The microphones show their live levels",
+      "title": "With the dictation done, Save works again and the microphone list offers “Listen again”",
       "checks": [
-        "herdr-voice/popup shows \"levels:live\"",
-        "herdr-voice/popup shows \"heard:Built-in Microphone\"",
-        "herdr-voice/popup does not show \"Listen again\""
+        "herdr-voice/popup shows \"Save\"",
+        "herdr-voice/popup shows \"Listen again\""
       ],
       "column": 8,
       "row": 4,
@@ -501,8 +502,9 @@
     {
       "id": "old-key-ignored",
       "kind": "check",
-      "title": "Ctrl+Space no longer dictates: the mic stays idle",
+      "title": "Ctrl+Space no longer dictates: it reaches the agent (shown as ^@) and the mic stays idle",
       "checks": [
+        "the terminal shows \"> ^@\"",
         "herdr-voice shows \"mic\"",
         "herdr-voice does not show \"recording\""
       ],
@@ -521,6 +523,17 @@
       "row": 1,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "listen-again",
+      "kind": "you",
+      "title": "You press L: “Listen again”",
+      "checks": [],
+      "column": 9,
+      "row": 2,
+      "paths": [
+        "settings-locked-while-recording"
       ]
     },
     {
@@ -545,6 +558,21 @@
       "row": 1,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "listening",
+      "kind": "outcome",
+      "title": "The microphones show their live levels",
+      "checks": [
+        "herdr-voice/popup shows \"levels:live\"",
+        "herdr-voice/popup shows \"heard:Built-in Microphone\"",
+        "herdr-voice/popup does not show \"Listen again\""
+      ],
+      "column": 10,
+      "row": 2,
+      "paths": [
+        "settings-locked-while-recording"
       ]
     },
     {
@@ -591,7 +619,7 @@
       "kind": "outcome",
       "title": "The text is in the agent's input",
       "checks": [
-        "the terminal shows \"> With the new key\"",
+        "the terminal shows \"> ^@With the new key\"",
         "herdr-voice shows \"inserted\""
       ],
       "column": 13,
@@ -884,6 +912,20 @@
     },
     {
       "from": "locked",
+      "to": "press-k-locked",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "press-k-locked",
+      "to": "key-locked",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "key-locked",
       "to": "finish-from-key",
       "paths": [
         "settings-locked-while-recording"
@@ -1024,6 +1066,8 @@
         "press-key",
         "open-settings",
         "locked",
+        "press-k-locked",
+        "key-locked",
         "finish-from-key",
         "unlocked",
         "listen-again",
