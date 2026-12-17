@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { HEARTBEAT_MS, LEADER_KEY, LEASE_MS, Leader, OWNER_KEY, practicing } from "../../mod/lib/leader.js";
+import { HEARTBEAT_MS, LEADER_KEY, LEASE_MS, Leader, OWNER_KEY, PRACTICE_KEY, practiceHold } from "../../mod/lib/leader.js";
 
 /** Shared state and a clock for several copies. */
 function world() {
@@ -90,11 +90,16 @@ test("with no focused window the leader acts", () => {
   assert.deepEqual(deliver([b, a]), ["a"], "the heartbeat keeps a's lead while it runs");
 });
 
-test("the practice hold runs out unless renewed", () => {
+test("the practice hold runs out unless renewed, and says whether the key practises now", () => {
   const w = world();
-  w.store.set("herdr-voice.practice", { until: w.clock.t + 10 });
-  assert.equal(practicing((k: string) => w.store.get(k), w.clock.t), true);
-  assert.equal(practicing((k: string) => w.store.get(k), w.clock.t + 11), false);
+  const get = (k: string) => w.store.get(k);
+  assert.equal(practiceHold(get, w.clock.t), null);
+  w.store.set(PRACTICE_KEY, { until: w.clock.t + 10, armed: true });
+  assert.deepEqual(practiceHold(get, w.clock.t), { armed: true });
+  assert.equal(practiceHold(get, w.clock.t + 11), null);
+  // Held but not armed (setup before "Try it", or the microphones listed): the key does nothing.
+  w.store.set(PRACTICE_KEY, { until: w.clock.t + 10 });
+  assert.deepEqual(practiceHold(get, w.clock.t), { armed: false });
 });
 
 test("several copies in the focused window: exactly one acts, every time", () => {
