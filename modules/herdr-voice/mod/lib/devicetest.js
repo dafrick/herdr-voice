@@ -56,9 +56,10 @@ export class DevicePicker {
     this.generation = 0;
   }
 
-  /** Opens the picker and starts its test, unless a dictation is `active`. */
-  async show(call, active) {
+  /** Opens the picker, on row `at` (the current device), and starts its test unless a dictation is `active`. */
+  async show(call, active, at = -1) {
     this.open = true;
+    this.highlight = at;
     await this.listen(call, active);
   }
 
@@ -120,5 +121,66 @@ export class DevicePicker {
   async pick(call, id) {
     await this.hide(call);
     return id;
+  }
+}
+
+/** What a key does in the open microphone list: `down`, `up`, `pick` (Enter), `listen` (L), `close` (Esc) or null. */
+export function pickerKeyAction(key) {
+  const actions = { down: "down", up: "up", enter: "pick", l: "listen", escape: "close" };
+  return actions[String(key ?? "").toLowerCase()] ?? null;
+}
+
+/**
+ * The popup's connection to Earful with its microphone picker: one connection at a time, and no test once the
+ * popup has closed. `client` is an RpcClient (`call`, `close`).
+ */
+export class PickerConnection {
+  constructor() {
+    this.picker = new DevicePicker();
+    this.client = null;
+    this.closed = false;
+    this.call = (method, params) => this.client.call(method, params);
+  }
+
+  /**
+   * Connects with `open()`, after stopping the previous connection's test and closing it (Earful stops a test only
+   * for the connection that started it). Returns the client, or null when the popup closed meanwhile.
+   */
+  async connect(open) {
+    this.drop();
+    const client = await open();
+    if (this.closed) {
+      client.close();
+      return null;
+    }
+    this.client = client;
+    return client;
+  }
+
+  /** Stops the picker's test and closes the connection. */
+  drop() {
+    const client = this.client;
+    if (!client) return;
+    this.client = null;
+    this.picker.hide((method, params) => client.call(method, params));
+    client.close();
+  }
+
+  /** Opens the picker (see DevicePicker.show), unless the popup has closed or is not connected. */
+  async showPicker(active, at) {
+    if (this.closed || !this.client) return;
+    await this.picker.show(this.call, active, at);
+  }
+
+  /** Closes the picker and stops its test, keeping the connection (for setup, which has its own). */
+  async hidePicker() {
+    if (this.client) await this.picker.hide(this.call);
+    else await this.picker.hide(async () => {});
+  }
+
+  /** The popup closes: the test stops and the connection closes, now or once it connects. */
+  close() {
+    this.closed = true;
+    this.drop();
   }
 }

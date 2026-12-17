@@ -106,9 +106,15 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     await journey.you("press-key-again-missing", "You speak, then press Ctrl+Space again", { branch: "picked mic missing" }, () => herdr.key("space", "Control_L"));
     await journey.outcome("using-default", "The text is in the agent's input; the mic notes “Using Built-in Microphone” with Change", async () => {
       await expect(herdr).toShowInTerminal(terminal, "> From the built-in one");
-      await expect(herdr).toShowInMod(mod, "Using Built-in Microphone");
-      await expect(herdr).toShowInMod(mod, "Change");
+      await expect(herdr).toShowInMod(mod, "Using Built-in Microphone", { keep: true });
+      await expect(herdr).toShowInMod(mod, "Change", { keep: true });
       await expect(herdr).toShowNoNotes();
+    });
+    await journey.you("click-change", "You click Change", () => clickMic(herdr, "right"));
+    await journey.outcome("change-list", "The popup opens at the microphone list, with the built-in microphone's live level", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "levels:live");
+      await expect(herdr).toShowInMod(popup, "heard:Built-in Microphone");
     });
   });
 
@@ -150,8 +156,9 @@ test.describe("J1.4 Microphone, model and service problems", () => {
         { name: "Built-in Microphone", default: true, level: 0 },
         { name: "USB Headset", level: 0.6 },
       ],
+      transcripts: [{ result: "text", text: "Through the headset", delay_ms: 300 }],
     });
-    await agentReady(herdr, journey);
+    const terminal = await agentReady(herdr, journey);
     await journey.you("right-click-mic", "You right-click the mic", { branch: "choose microphone" }, async () => {
       const [x, y, w, h] = await floatBounds(herdr);
       await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
@@ -159,20 +166,38 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     await journey.outcome("mic-list", "The popup lists the microphones with live levels: the headset's bars move, the built-in microphone's stay flat", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(popup, "levels:live");
+      await expect(herdr).toShowInMod(popup, "device test running");
       await expect(herdr).toShowInMod(popup, "System default (Built-in Microphone)");
+      await expect(herdr).toShowInMod(popup, "on:system");
       await expect(herdr).toShowInMod(popup, "heard:USB Headset");
       await expect(herdr).not.toShowInMod(popup, "heard:Built-in Microphone");
     });
-    await journey.you("down-to-headset", "You press ↓ three times, to USB Headset", async () => {
-      for (let i = 0; i < 3; i++) await herdr.key("Down");
+    await journey.you("down-to-headset", "You press ↓ twice, from the current microphone to USB Headset", async () => {
+      for (let i = 0; i < 2; i++) await herdr.key("Down");
       await expect(herdr).toShowInMod(popup, "on:USB Headset");
     });
     await journey.you("pick-headset", "You press Enter", () => herdr.key("Return"));
-    await journey.outcome("headset-picked", "The list closes and its test stops; the microphone setting says USB Headset, for Save", async () => {
+    await journey.outcome("headset-saved", "The headset is saved at once: “Saved · applies to the next dictation”; the list closes and its test stops", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved · applies to the next dictation");
       await expect(herdr).toShowInMod(popup, "microphone:USB Headset");
-      await expect(herdr).not.toShowInMod(popup, "levels:live");
+      await expect(herdr).not.toShowInMod(popup, "device test running");
       await expect(herdr).not.toShowInMod(popup, "System default (Built-in Microphone)");
-      await expect(herdr).toShowInMod(popup, "Save");
+    });
+    await journey.you("close-and-dictate", "You press Esc, then Ctrl+Space, and speak", async () => {
+      await herdr.key("Escape");
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("recording-headset", "The mic records, from the headset", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+      const status = JSON.parse(spawnSync(join(earfulBinDir(), "earful"), ["status", "--json"], { env: earful.env(), encoding: "utf8" }).stdout) as {
+        state: { sessions: { device: string }[] };
+      };
+      expect(status.state.sessions.map((x) => x.device)).toEqual(["USB Headset"]);
+    });
+    await journey.you("finish-headset", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.outcome("inserted-headset", "The text is in the agent's input", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> Through the headset");
+      await expect(herdr).toShowInMod(mod, "inserted");
     });
   });
 });

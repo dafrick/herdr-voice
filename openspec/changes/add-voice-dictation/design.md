@@ -641,15 +641,20 @@ Where decisions 9, 11 and 12 leave room, the mod (`modules/herdr-voice/mod/`) re
 - **Popup.** `openOverlay({kind: "popup"})` of the same mod with `props.view = "popup"` (380 × 560): the last
   result (with why it was not inserted, for a fallback or a kept result; Copy, Copy without replacements, Insert
   again to its first target, Clear), then microphone (a list of "System default" and `devices.list`, each with
-  live bars from a device test while the list is open, as in setup's "We can't hear you"), model (the installed
-  ones), language, the toggle key as `keys.json` binds it (changing it in the popup comes with setup), vocabulary
-  (one term per line), replacement rules (`from = to` per line) and the recording limit, and Save. While any
+  live bars from a device test while the list is open, as in setup's "We can't hear you"; a pick is saved at
+  once), model (the installed ones), language, the toggle key as `keys.json` binds it (changing it in the popup
+  comes with setup), vocabulary (one term per line), replacement rules (`from = to` per line) and the recording
+  limit, and Save. While any
   session is active Save is disabled and says "Settings apply once the dictation ends". A right-click on the mic,
   "Choose microphone" and "Change" open it with the microphone list open.
-- **Microphone list** (task 7.9). Opening it starts the test; closing it, picking a device (saved with Save) or
-  closing the popup stops it. During a dictation no test starts ("Levels show once the dictation ends"); after
+- **Microphone list** (task 7.9). Opening it starts the test; closing it (Esc closes only the list), picking a
+  device, "Set up…" or closing the popup stops it. A pick is saved at once, as in setup ("Saved · applies to the
+  next dictation"), so a person who opened the popup only to choose a microphone does not lose the choice; the
+  other settings wait for Save. During a dictation no test starts ("Levels show once the dictation ends"); after
   the test has ended (60 s, or a dictation started) "Listen again" (L) starts a new one. Only events with the
-  current test's `test_id` count. ↑/↓ and Enter pick, as in setup.
+  current test's `test_id` count. ↑/↓ (starting on the current device) and Enter pick, as in setup. Popups in
+  two windows each have their own connection, so opening the second list takes the test from the first, whose
+  bars then stop with "Listen again" (decision 17: a new test replaces the running one); that is intended.
 - **Journeys.** The mic is floated over the tab node by the journey layout with `props.journey`. With that prop
   and `HERDR_JOURNEY_SANDBOX=1` (set only by the journey fixture; the mod reads it once with `sh -c`), it records
   its shown words in shared state and holds its timed forms until released, so screenshots are deterministic;

@@ -10,11 +10,11 @@ test.use({ journeyOptions: options });
 
 /**
  * Earful with a tone as the microphone. `gated` holds states for the path to release (`earful.release`): the
- * transcription until "transcribed", the microphone's opening until "mic-open".
+ * transcription until "transcribed", the microphone's opening until "mic-open". `device` names the microphone.
  */
-async function start(earful: Earful, text: string, gated: { transcribing?: boolean; opening?: boolean } = {}) {
+async function start(earful: Earful, text: string, gated: { transcribing?: boolean; opening?: boolean; device?: string } = {}) {
   await earful.start({
-    audio: { source: "wav", path: earful.writeTone(120) },
+    audio: { source: "wav", path: earful.writeTone(120), ...(gated.device ? { device: gated.device } : {}) },
     ...(gated.opening ? { open_until: "mic-open" } : {}),
     transcripts: [{ result: "text", text, delay_ms: 300, ...(gated.transcribing ? { until: "transcribed" } : {}) }],
   });
@@ -157,11 +157,9 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
   });
 
   test("Settings locked while recording", async ({ herdr, journey, earful }) => {
-    // A named microphone, so the popup's microphone list reads the same on every run.
-    await earful.start({
-      devices: [{ name: "Built-in Microphone", default: true, level: 0.4 }],
-      transcripts: [{ result: "text", text: "Settings wait", delay_ms: 300 }],
-    });
+    // The popup lists the microphones by name; unnamed, the tone's is `file:` and its temporary path, which differs
+    // on every run.
+    await start(earful, "Settings wait", { device: "Built-in Microphone" });
     await agentReady(herdr, journey);
     await journey.you("press-key", "You press Ctrl+Space and keep talking", () => herdr.key("space", "Control_L"));
     await journey.you("open-settings", "You right-click the mic", { branch: "settings" }, async () => {

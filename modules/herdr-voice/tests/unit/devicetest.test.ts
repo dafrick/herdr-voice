@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { DevicePicker, takeDevices } from "../../mod/lib/devicetest.js";
+import { DevicePicker, PickerConnection, pickerKeyAction, takeDevices } from "../../mod/lib/devicetest.js";
 
 type Call = [string, unknown];
 
@@ -181,4 +181,72 @@ test("takeDevices keeps the levels of the test it names and notes its end", () =
   assert.equal(takeDevices(t, levels("t-2", 0, true)), true);
   assert.equal(t.testEnded, true);
   assert.equal(takeDevices({ testId: null, test: null, testEnded: false }, levels("t-1", 0.6)), false);
+});
+
+test("the highlight starts on the current device", async () => {
+  const { call } = fakeCall();
+  const p = new DevicePicker();
+  await p.show(call, false, 2);
+  assert.equal(p.highlight, 2);
+  p.move(3, true);
+  assert.equal(p.highlight, 0);
+});
+
+test("keys in the list: arrows, Enter, L or Shift+L, and Esc closes only the list", () => {
+  assert.deepEqual(["down", "up", "enter", "l", "L", "escape", "x", undefined].map(pickerKeyAction), ["down", "up", "pick", "listen", "listen", "close", null, null]);
+});
+
+/** A fake RpcClient: `call` as fakeCall, and whether it was closed. */
+function fakeClient(options = {}) {
+  const f = fakeCall(options);
+  return { ...f, closed: false, close() { this.closed = true; } };
+}
+
+test("connecting again closes the old connection, stopping its test there first", async () => {
+  const link = new PickerConnection();
+  const first = fakeClient();
+  await link.connect(async () => first);
+  await link.showPicker(false, -1);
+  const second = fakeClient();
+  await link.connect(async () => second);
+  assert.deepEqual(first.methods(), ["devices.monitor", "devices.unmonitor"], "the test is stopped on the connection that owns it");
+  assert.equal(first.closed, true);
+  assert.equal(link.client, second);
+  assert.equal(link.picker.open, false);
+  assert.deepEqual(second.methods(), []);
+});
+
+test("leaving for setup with the list open stops the test and keeps the connection", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  await link.connect(async () => client);
+  await link.showPicker(false, -1);
+  await link.hidePicker();
+  assert.deepEqual(client.methods(), ["devices.monitor", "devices.unmonitor"]);
+  assert.equal(link.picker.open, false);
+  assert.equal(client.closed, false);
+});
+
+test("a popup closed while it connects never starts a test, and its connection closes", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  let connected: () => void = () => {};
+  const opening = link.connect(() => new Promise((r) => (connected = () => r(client))));
+  link.close();
+  connected();
+  assert.equal(await opening, null);
+  assert.equal(client.closed, true);
+  await link.showPicker(false, -1);
+  assert.deepEqual(client.methods(), [], "no devices.monitor");
+  assert.equal(link.picker.open, false);
+});
+
+test("closing the popup stops the test and closes the connection", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  await link.connect(async () => client);
+  await link.showPicker(false, -1);
+  link.close();
+  assert.deepEqual(client.methods(), ["devices.monitor", "devices.unmonitor"]);
+  assert.equal(client.closed, true);
 });
