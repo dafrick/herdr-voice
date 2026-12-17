@@ -807,3 +807,119 @@ async fn a_device_test_at_its_limit_is_cleared() {
     })
     .await;
 }
+
+/// Silence whose release takes `release` (a sound server slow to close the stream): `finish` takes that long.
+struct SlowRelease {
+    release: Duration,
+}
+
+impl AudioSource for SlowRelease {
+    fn devices(&self) -> Result<Vec<Device>, crate::audio::AudioError> {
+        SilenceSource::new().devices()
+    }
+
+    fn open(
+        &self,
+        choice: &DeviceChoice,
+        sink: FrameSink,
+    ) -> Result<OpenInput, crate::audio::AudioError> {
+        struct Slow(
+            Duration,
+            #[expect(dead_code, reason = "held only to be dropped")] Box<dyn Send>,
+        );
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(self.0);
+            }
+        }
+        let inner = SilenceSource::new().open(choice, sink)?;
+        Ok(OpenInput {
+            info: inner.info,
+            guard: Box::new(Slow(self.release, inner.guard)),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_ends_the_session_while_recording_stops() {
+    let mic = Arc::new(SlowRelease {
+        release: Duration::from_secs(4),
+    });
+    let (engine, _stop) = engine(mic, vec![]);
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    wait_until(Duration::from_secs(2), || {
+        session_state(&engine) == Some(SessionState::Recording)
+    })
+    .await;
+    engine.finish(&id).unwrap();
+    wait_until(Duration::from_secs(2), || {
+        session_state(&engine) == Some(SessionState::Transcribing)
+    })
+    .await;
+    let cancelled = Instant::now();
+    engine.cancel(&id).unwrap();
+    wait_until(Duration::from_secs(1), || {
+        engine.status().sessions.is_empty()
+    })
+    .await;
+    assert!(cancelled.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        engine.status().last_outcome.unwrap().code,
+        OutcomeCode::Cancelled
+    );
+    assert_eq!(engine.last(), None, "a cancel keeps nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_first_audio_records_as_usual() {
+    let (counts, mic) = counting(Duration::from_millis(1500));
+    let results = vec![ScriptedResult::Text {
+        text: "late".into(),
+        delay_ms: 0,
+        until: None,
+    }];
+    let (engine, _stop) = engine(mic, results);
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    wait_until(Duration::from_secs(3), || {
+        session_state(&engine) == Some(SessionState::Recording)
+    })
+    .await;
+    engine.finish(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::Returned);
+    assert!(engine.status().last_outcome.unwrap().notes.is_empty());
+    assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_that_sends_no_audio_ends_with_error_mic() {
+    let (counts, mic) = counting(Duration::from_secs(10));
+    let (engine, _stop) = engine(mic, vec![]);
+    engine.set_hooks(run::TestHooks {
+        first_audio: Some(Duration::from_millis(300)),
+        ..Default::default()
+    });
+    engine.start(&owner(), start_params(None)).await.unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::ErrorMic);
+    let last = engine.status().last_outcome.unwrap();
+    assert_eq!(last.detail.as_deref(), Some("slow (it sent no audio)"));
+    assert!(last.notes.is_empty(), "{:?}", last.notes);
+    assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_faster_than_real_time_ends_with_error_mic_at_once() {
+    // ALSA's null device fills a 300 s limit in under a second.
+    let mic = Arc::new(
+        crate::audio::FileSource::new("null", vec![], 48_000).pace(crate::audio::Pace::Flood),
+    );
+    let (engine, _stop) = engine(mic, vec![]);
+    let started = Instant::now();
+    engine.start(&owner(), start_params(None)).await.unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::ErrorMic);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let last = engine.status().last_outcome.unwrap();
+    assert_eq!(
+        last.detail.as_deref(),
+        Some("null (it sent audio faster than real time)")
+    );
+}

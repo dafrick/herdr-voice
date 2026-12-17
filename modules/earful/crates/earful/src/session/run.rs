@@ -15,7 +15,9 @@ use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
 use super::{Command, Inner, time};
-use crate::audio::{self, AudioError, Capture, CaptureEvent, CaptureOptions, DeviceChoice};
+use crate::audio::{
+    self, AudioError, Capture, CaptureEvent, CaptureOptions, DeviceChoice, Failure,
+};
 use crate::events::ConnectionId;
 use crate::sink::DeliverOptions;
 use crate::text::apply_rules;
@@ -56,6 +58,8 @@ pub(super) struct TestHooks {
     pub panic_after_open: bool,
     /// Fail the capture (as a resampler error) after this many input samples.
     pub capture_fail_after: Option<usize>,
+    /// The first-audio time in place of the default (5 s).
+    pub first_audio: Option<Duration>,
 }
 
 /// Cancels the transcription when the session task is dropped (the runtime shutting down), so inference on its
@@ -72,7 +76,7 @@ impl Drop for CancelOnDrop {
 enum Stopped {
     Finish,
     Cancel,
-    Failed(String),
+    Failed(Failure),
 }
 
 struct Ending {
@@ -184,6 +188,9 @@ pub(super) async fn run(
     #[cfg(test)]
     {
         options.fail_after = spec.hooks.capture_fail_after;
+        if let Some(first_audio) = spec.hooks.first_audio {
+            options.first_audio = first_audio;
+        }
     }
     let choice = spec.choice.clone();
     let opened = tokio::task::spawn_blocking(move || {
@@ -286,7 +293,7 @@ pub(super) async fn run(
             end(
                 &inner,
                 &id,
-                Ending::detail(OutcomeCode::ErrorMic, device),
+                Ending::detail(OutcomeCode::ErrorMic, why.detail(&device)),
                 notes,
             );
             return;
@@ -297,7 +304,21 @@ pub(super) async fn run(
                 s.state = SessionState::Transcribing;
                 s.recorded_ms = ms;
             });
-            match tokio::task::spawn_blocking(move || capture.finish()).await {
+            // A cancel ends the session even while capture finishes; the worker drops the audio when it is done.
+            let mut finishing = tokio::task::spawn_blocking(move || capture.finish());
+            let finished = loop {
+                tokio::select! {
+                    biased;
+                    command = commands.recv() => {
+                        if matches!(command, Some(Command::Cancel) | None) {
+                            end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
+                            return;
+                        }
+                    }
+                    finished = &mut finishing => break finished,
+                }
+            };
+            match finished {
                 Ok(Ok(recording)) => recording,
                 Ok(Err(err)) => {
                     eprintln!("earful: {err}");
