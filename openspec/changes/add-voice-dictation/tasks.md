@@ -72,6 +72,12 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   toggle's keys.json entry moved in place; journey J1.5 "Change the key". With it, J1.2 "Earful too old" and the
   last wording from comparing the J1 boards: the install row says "Install the dictation service" once, a taken key
   says "is already in use" without the action id, the popup spells keys as setup does, and Save stays visible
+- [ ] 7.11 Owner feedback on rc.1 (design 21, "Owner feedback on rc.1"): the palette entries and titles start with
+  "Voice" ("Voice: start or finish", "Voice: cancel", "Voice: set up and settings"; the popup's title "Voice"); the
+  Earful step says why it is needed (local speech to text, no audio leaves the machine); "Try it" steps aside into a
+  window by the mic and practises with the real mic and key (the mic runs the practice dictation with sink `return`,
+  setup follows it and shows "I heard: “…”"; key only: the key alone, with the bars in setup); a "Done" button closes
+  setup at its end
 
 ## 8. Release
 
@@ -123,6 +129,9 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   levels and another microphone, text looks wrong, skip the practice, setup from the mic's badge; J1.3 the mic not
   on screen (a herdr notification); J1.4 picked microphone missing, microphone unplugged while recording; J1.5 ×
   on Busy, the key in another pane while transcribing
+- [ ] 10.7 J1.2 and J1.1 for task 7.11: the palette paths use the "Voice: …" names; the practice paths start and
+  finish with the key and with the mic (click and ■) while setup waits in its window, check the mic's real states and
+  "I heard", and end with Done; "Skip, use the key" practises with the key alone; storyboards regenerated
 
 ## 11. End-to-end check
 
