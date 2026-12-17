@@ -3,51 +3,52 @@
 ## Why
 
 The journeys (ADR 0018) prove the mod against a scripted Earful: no microphone, no model, no download. The owner's
-hand test of rc.1 found thirteen problems the journeys could not see, from "Try it" not using the mic to settings
-lost without saving. Agents do most of the work here, so agents should also test the product as a person uses it:
-real audio, real Earful, real models, the real mod in a clean herdr-app. On agentbox a virtual microphone works
-without root, and Earful rc.1 transcribed a clip played into it. What is missing is the tooling around that, and a
-routine for using it.
+hand test of rc.1 found problems the journeys could not see, from "Try it" not using the mic to settings lost
+without saving. Agents do most of the work here, so agents should also test the product as a person uses it: real
+audio, real Earful, real models, the real mod in a clean herdr-app. On agentbox a virtual microphone works without
+root, and Earful rc.1 transcribed a clip played into it. What is missing is the tooling around that, and a routine
+for using it.
 
 ## What Changes
 
-- **A virtual microphone** (`just vmic …`): start and stop a private PulseAudio with a null sink and a virtual
-  source as the default, ALSA routed to it; play a clip into it on cue; speak any text through espeak-ng.
-- **`just explore`**: a clean, isolated sandbox for an exploring agent, from a release (`--release <tag>`) or the
-  working tree, with real Earful, the virtual mic and a headless herdr-app. It prints how to drive it, take
-  screenshots, record a GIF and speak into the mic. It runs beside the journeys and cleans up after itself.
-- **Real-audio journeys**: a journey option for real Earful and the virtual mic, and a first journey: setup, model
-  download, "Try it" with the mic, real transcription, text in a pane. `just journey-real` runs them, outside
-  `just check`, with models cached; every release candidate runs them, once with a real model download.
+- **A virtual microphone**: a private sound server per sandbox whose default source plays what it is given, with
+  ALSA routed to it. It plays clips on cue and speaks any text through espeak-ng.
+- **An explore sandbox** (`just explore-run`): a clean, isolated herdr-app with the mod, real Earful and a virtual
+  mic, from the working tree or from a published release installed as a fresh user would. It prints how to drive
+  it, take screenshots, record a GIF and speak into the mic. It runs beside the journeys, and `just explore-clean`
+  removes it.
+- **Real-audio journeys** (`just audio-journey-run`): journeys with real Earful, real models and the virtual mic,
+  outside `just check`. A first journey covers setup, the model download, "Try it" with the mic, and text typed into
+  a pane. CI runs them on every herdr-voice release candidate, against its published release.
 - **Manual test plans that agents run**: Markdown next to the code they test, changed in the same pull request as
-  the behaviour. Each case has an id, steps and expected results, or a link to the journey that automates it, so the
-  plans shrink as journeys grow. `plans-check` (in `just check`) checks the format and the links. One plan is the
-  release-candidate plan: a fresh user installs the real release zip.
-- **Exploratory sessions**: a short charter format (mission, timebox, what to report). Findings become issues or
-  pull request comments; run reports go in one issue per release candidate, never in the repo. `just plan-run`
-  writes the report skeleton for a plan or a charter.
-- **A UX charter on every release candidate**, from rc.2 on. A blind trial on rc.1 found 9 of the owner's 13
-  findings plus new bugs, so agents test on their own taste: no UX checklist (design 7).
-- **CONTRIBUTING**: a short "Testing" section with the test layers and pointers, and a line in "Releases".
+  the behaviour. Each case has an id, and either steps with expected results or a link to the journey that
+  automates it, so the plans shrink as journeys grow. `plans-check` (in `just check`) checks the format and the
+  links. One plan is for release candidates: a fresh user installs the real release zip.
+- **Exploratory charters** (`*.charter.md`: mission, timebox, what to report), starting with a UX charter that relies
+  on the agent's own taste, not a checklist. Findings become issues or pull request comments. Run reports go in one
+  issue per release candidate, never in the repo, and `just plan-report` writes their skeleton.
+- **CONTRIBUTING**: a short "Testing" section with pointers, and a line in "Releases": every release candidate gets
+  a green real-audio CI run and an agent run of the release-candidate plan and the UX charter, reported in its
+  issue.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `repo/agent-testing`: the virtual mic, the explore sandbox, real-audio journeys, manual test plans and their
-  check, exploratory charters and release-candidate reports.
+- `repo/agent-testing`: the virtual mic, the explore sandbox, real-audio journeys and their isolation from the
+  regular journeys, manual test plans and their check, charters, and release-candidate reports.
 
 ### Modified Capabilities
 
-None. ("Executable user journeys" in `add-repo-foundation` stays as it is: real-audio journeys are a separate,
-unchecked-in kind; see design 3.)
+None. ADR 0018 and "Executable user journeys" (`add-repo-foundation`) stay as they are. The regular journey commands
+skipping `*.real.journey.ts` is a scenario of the new capability.
 
 ## Impact
 
-- New: `scripts/vmic/`, `scripts/explore/`, `scripts/plans/` (with `plans-check`), a journey option in
-  `scripts/journeys/`, `modules/herdr-voice/tests/plans/`, a real-audio journey in
-  `modules/herdr-voice/tests/journeys/`, recipes `vmic`, `explore`, `journey-real`, `plan-run`, `plans-check`.
-- Dev shell: PulseAudio tools, ALSA's PulseAudio plugin and espeak-ng. espeak-ng is a dev-shell tool in ADR 0020's
-  lowest tier (Proposed in #31).
-- CI: `journey-real` on release-candidate tags and by hand. `just check` gains only `plans-check`.
-- Depends on `add-repo-foundation` (runner, dev shell) and `add-voice-dictation` (the mod, Earful's release builds).
+- New: `scripts/vmic/` (the mic), `scripts/explore.ts` (built on `scripts/journeys/lib/herdr.ts`), `scripts/plans/`
+  (`plans-check`, `plan-report`), a journey option in `scripts/journeys/`, `modules/herdr-voice/tests/plans/`, a
+  real-audio journey in `modules/herdr-voice/tests/journeys/`, and a workflow for release candidates.
+- Changed: `scripts/dev.ts` (the reaper knows the new processes; `dev-clean` keeps the model cache), the Linux dev
+  shell (PulseAudio, ALSA's PulseAudio plugin, espeak-ng), and `check_steps` (`plans-check`).
+- Depends on `add-repo-foundation` (runner, dev shell, model cache) and `add-voice-dictation` (the mod, Earful's
+  releases).
