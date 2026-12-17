@@ -2,18 +2,22 @@
 // request", "Keyboard toggle", "Guided first dictation"; design 10, 11 and 15). Five steps, each done or waiting
 // for one click, in order: the dictation service (Earful), a speech model, the toggle key, the mic in the layout,
 // and a practice dictation. Only the first step not done is active.
+//
+// The practice is made with the real mic and key: "Try it" closes the setup dialog and opens setup again as a small
+// window by the mic (`window: true`), which does not dim herdr. The mic runs the practice dictation (main.js) and
+// names it in shared `herdr-voice.practice-session`; setup follows it on its own connection and shows what it heard.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
-import { inUse, keyErrorText, keyLabel, keyStatus, writeToggleKey } from "./lib/keys.js";
+import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
-import { PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
+import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
-import { FlatWatch, SENTENCE, acceptDevices, coach, downloadFailure, endPractice, largerModel, mayTestDevices } from "./lib/practice.js";
+import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, practiceArmed } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
@@ -43,9 +47,13 @@ export function levelBars(levels, color) {
 }
 
 export class SetupFlow {
-  /** `owner.notify(cx)` redraws the popup. */
-  constructor(owner) {
+  /**
+   * `owner`: the popup, which `tryIt(cx)` (setup steps aside for the practice), `closeSelf()` and `journey`.
+   * `window`: this is setup's window by the mic, showing only the practice.
+   */
+  constructor(owner, { window = false } = {}) {
     this.owner = owner;
+    this.window = window;
     this.found = null;
     this.lock = null;
     this.lockError = null;
@@ -55,13 +63,16 @@ export class SetupFlow {
     this.models = null;
     this.needs = [];
     this.pick = null;
+    /** The key the key step's arrows are on (lib/keys.js, keyPicks). */
+    this.keyPick = null;
     this.progress = null;
     /** The last model download that failed: `{id, detail}` (setup then offers Retry). */
     this.failed = null;
     // `test`: the latest `event.devices` of the device test "We can't hear you" runs; `highlight`: the device the
     // arrow keys are on; `offer`: the larger model offered when the text looks wrong; `lead`: a line before the
     // coaching after a new microphone or model.
-    this.practice = { phase: "idle", transcript: null, flat: false, devices: [], id: null, state: null, watch: null, test: null, testEnded: false, highlight: -1, offer: null, lead: null };
+    // `levels`: the practice's latest levels, which setup draws itself when no mic is on screen.
+    this.practice = { phase: "idle", transcript: null, flat: false, devices: [], id: null, state: null, watch: null, test: null, testEnded: false, highlight: -1, offer: null, lead: null, levels: [] };
     this.loaded = false;
   }
 
@@ -240,7 +251,7 @@ export class SetupFlow {
   async place(cx, { hidden = false } = {}) {
     this.error = null;
     try {
-      await placeMic({ run, layout, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
+      await placeMic({ run, layout, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, journey: Boolean(this.owner.journey) });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }
@@ -253,43 +264,46 @@ export class SetupFlow {
     return this.current() === "practice";
   }
 
-  /** Takes the toggle key from the mic while practice runs (design 15): the popup answers it instead. */
+  /**
+   * Holds the toggle key while the practice step shows (design 21, "Leader"): `armed` while setup waits for the key
+   * or the mic in its window, so the mic practises; not armed in the dialog or while the microphones are listed, so
+   * nothing is typed into the terminal under setup. `on`: the practice step shows. Writes shared state only when the
+   * hold changes (or another popup dropped it), as every write redraws every mod.
+   */
   holdKey(on) {
-    if (this.holding === on) return;
-    this.holding = on;
-    setShared(PRACTICE_KEY, on ? { until: Date.now() + PRACTICE_MS } : null);
+    const want = on ? { armed: practiceArmed(this.practice, { window: this.window }) } : null;
+    const now = shared(PRACTICE_KEY);
+    this.holding = want;
+    if (!want) {
+      if (this.held) setShared(PRACTICE_KEY, null);
+      this.held = false;
+      return;
+    }
+    if (now && now.armed === want.armed && now.until > Date.now()) return;
+    this.held = true;
+    setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS, armed: want.armed });
   }
 
   /** The popup's heartbeat: keeps the hold while practice runs, so a popup that is gone frees the key soon. */
   renewHold() {
-    if (this.holding) setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS });
+    if (this.holding) setShared(PRACTICE_KEY, { until: Date.now() + PRACTICE_MS, armed: this.holding.armed });
   }
 
-  async togglePractice(cx) {
+  /** Follows the practice dictation the mic started (shared `herdr-voice.practice-session`) while it is active. */
+  adopt(state) {
     const p = this.practice;
-    // While the microphones are tested the key waits for a pick (or Skip).
-    if (!this.client || p.flat) return;
-    if (p.id && (p.state === "starting" || p.state === "recording")) {
-      await this.client.call("dictation.finish", { id: p.id }).catch(() => {});
-      return;
-    }
-    if (p.id) return;
-    Object.assign(p, { phase: "running", transcript: null, flat: false, state: "starting", watch: new FlatWatch(), lastId: null });
-    try {
-      const { id } = await this.client.call("dictation.start", { sink: "return" });
-      p.id = id;
-    } catch (e) {
-      p.phase = "idle";
-      p.state = null;
-      this.error = e?.data?.owner ? `Busy · ${e.data.owner}` : `Couldn't start: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    const id = shared(PRACTICE_SESSION_KEY)?.id;
+    if (!this.window || !id || p.id || id === p.lastId || p.flat) return;
+    if (!(state?.sessions ?? []).some((s) => s.id === id)) return;
+    Object.assign(p, { id, phase: "running", transcript: null, state: "starting", watch: new FlatWatch(), lastId: null, levels: [] });
+    this.error = null;
   }
 
   onState(state, cx) {
     const p = this.practice;
     if (state?.needs) this.needs = state.needs;
     else this.needs = [];
+    this.adopt(state);
     if (p.id) {
       const s = (state?.sessions ?? []).find((x) => x.id === p.id);
       if (s) p.state = s.state;
@@ -329,6 +343,9 @@ export class SetupFlow {
   onLevel(level, cx) {
     const p = this.practice;
     if (!p.id || level?.id !== p.id || p.state !== "recording" || p.flat) return;
+    // Drawn by setup itself only with the key alone; the mic draws them otherwise.
+    p.levels = Array.isArray(level.levels) ? level.levels : [];
+    if (this.micPlaced() === "hidden") cx.notify();
     if (p.watch?.level(level.levels)) {
       // Flat for 4 s: the practice stops, and once it has ended each microphone is tested (onState).
       Object.assign(p, { flat: true, test: null, testEnded: false, highlight: -1, lead: null });
@@ -399,6 +416,12 @@ export class SetupFlow {
     cx.notify();
   }
 
+  /** Done: setup has ended and closes. */
+  done() {
+    if (this.current() !== "done") this.finishSetup("done");
+    this.owner.closeSelf();
+  }
+
   finishSetup(how) {
     const testing = this.practice.flat;
     // Forget the microphone list first, so a practice that ends later never starts a device test (endPractice).
@@ -419,10 +442,13 @@ export class SetupFlow {
   /** The words setup shows, for journeys (`herdr-voice/popup`). */
   words() {
     const p = this.practice;
-    const out = [`step:${this.current()}`, `practice:${p.flat ? "flat" : (p.state ?? p.phase)}`, `session:${p.id ? (p.state ?? "starting") : "none"}`];
-    for (const row of this.rows()) {
+    const out = [`view:${this.window ? "window" : "dialog"}`, `step:${this.current()}`, `practice:${p.flat ? "flat" : (p.state ?? p.phase)}`, `session:${p.id ? (p.state ?? "starting") : "none"}`];
+    if (this.pointsAtMic()) out.push("arrow:mic");
+    if (this.showsBars()) out.push("bars");
+    for (const row of this.shownRows()) {
       out.push(row.title);
       if (row.text) out.push(row.text);
+      if (row.sentence) out.push(`“${row.sentence}”`);
       for (const b of row.buttons ?? []) out.push(b.label);
       for (const item of row.list ?? []) {
         out.push(item.label);
@@ -431,13 +457,31 @@ export class SetupFlow {
       }
     }
     if (this.error) out.push(this.error);
-    if (this.current() === "done") out.push(this.doneLine());
+    if (this.current() === "done") out.push(this.doneLine(), "Done");
     return out.filter(Boolean);
   }
 
   /** The line under the steps once setup has ended. */
   doneLine() {
-    return `You're set. Press ${this.keyName()} in a terminal to dictate.`;
+    return doneLine(this.keyName());
+  }
+
+  /** The rows this view shows: every step in the dialog, the practice alone in the window. */
+  shownRows() {
+    const rows = this.rows();
+    return this.window ? rows.filter((r) => r.id === "practice") : rows;
+  }
+
+  /** The window points down at the mic while it waits for it to be used. */
+  pointsAtMic() {
+    const p = this.practice;
+    return this.window && this.micPlaced() === "shown" && this.current() === "practice" && (p.phase === "idle" || p.phase === "running") && !p.flat;
+  }
+
+  /** With the key alone, setup draws the practice's live level bars itself. */
+  showsBars() {
+    const p = this.practice;
+    return this.window && this.micPlaced() === "hidden" && Boolean(p.id) && p.state === "recording" && !p.flat;
   }
 
   /** The steps as rows: `{id, title, state: "done" | "active" | "waiting", text?, buttons?, list?}`. */
@@ -488,8 +532,13 @@ export class SetupFlow {
     const k = this.keyStatus();
     const keyRow = { id: "key", title: k.bound ? `Toggle key: ${keyLabel(k.bound)}` : "Choose the toggle key", state: state("key") };
     if (!k.bound && state("key") === "active") {
-      keyRow.text = k.taken ? inUse(k.taken.keys) : "Press it in a terminal to start and to finish.";
-      keyRow.buttons = k.free.slice(0, k.taken ? 3 : 1).map((key, i) => ({ id: `hv-key-${i}`, label: `Use ${keyLabel(key)}`, primary: i === 0, run: (cx) => this.bindKey(key, cx) }));
+      // A picker of every free key, as the popup offers (owner feedback on rc.1); Ctrl+Space suggested.
+      const picks = keyPicks(k, this.keyPick);
+      keyRow.text = `${k.taken ? `${inUse(k.taken.keys)} ` : ""}Press it in a terminal to start and to finish. Click one, or use ↑/↓ and Enter.`;
+      keyRow.list = picks.rows;
+      keyRow.pickKey = true;
+      keyRow.buttons = picks.pick ? [{ id: "hv-key", label: `Use ${keyLabel(picks.pick)}`, primary: true, run: (cx) => this.bindKey(picks.pick, cx) }] : [];
+      if (!picks.pick) keyRow.text = "No free key to offer; bind herdr-voice.toggle in keys.json.";
     }
     rows.push(keyRow);
 
@@ -535,13 +584,13 @@ export class SetupFlow {
             : `A larger model, ${offer.id} (${megabytes(offer.size)}), understands speech better than ${offer.now} but is slower. Download it and try again?`;
           practiceRow.buttons = [
             { id: "hv-larger", label: failed ? "Retry" : `Download ${offer.id}`, primary: true, run: (cx) => this.installModel(cx, offer.id) },
-            { id: "hv-keep", label: `Keep ${offer.now}`, key: "k", run: () => this.finishSetup("done") },
+            { id: "hv-keep", label: `Keep ${offer.now}`, key: "k", run: () => this.done() },
           ];
         }
       } else if (p.phase === "heard") {
-        practiceRow.text = `You said: “${p.transcript ?? ""}”`;
+        practiceRow.text = heardLine(p.transcript);
         const selected = this.models?.find((m) => m.selected && !m.companion);
-        practiceRow.buttons = [{ id: "hv-done", label: "Done", primary: true, run: () => this.finishSetup("done") }];
+        practiceRow.buttons = [{ id: "hv-done", label: "Done", primary: true, run: () => this.done() }];
         if (largerModel(this.models, selected?.id)) practiceRow.buttons.push({ id: "hv-wrong", label: "The text looks wrong", key: "w", run: () => this.offerLarger() });
       } else if (p.flat) {
         practiceRow.text = p.testEnded
@@ -555,12 +604,20 @@ export class SetupFlow {
           ...(p.testEnded ? [{ id: "hv-listen", label: "Listen again", primary: !picked, run: (cx) => this.testDevices(cx) }] : []),
           { id: "hv-skip", label: "Skip", run: () => this.finishSetup("skipped") },
         ];
-      } else {
-        practiceRow.text = `${p.lead && !p.id ? `${p.lead} ` : ""}${coach(p.state, this.keyName())} “${SENTENCE}”`;
+      } else if (!this.window) {
+        // In the dialog: the practice is made with the real mic and key, so setup steps aside for it.
+        const mic = this.micPlaced() === "shown";
+        practiceRow.text = mic
+          ? "Dictate once with the real mic and key. Setup steps aside and shows you where the mic is."
+          : `Dictate once with the real key, ${this.keyName()}. Setup steps aside while you do.`;
         practiceRow.buttons = [
-          { id: "hv-practice", label: p.id ? "Finish" : "Start", primary: true, run: (cx) => this.togglePractice(cx) },
+          { id: "hv-try", label: "Try it", primary: true, run: (cx) => this.owner.tryIt(cx) },
           { id: "hv-skip", label: "Skip", run: () => this.finishSetup("skipped") },
         ];
+      } else {
+        practiceRow.text = `${p.lead && !p.id ? `${p.lead} ` : ""}${coach(p.state, this.keyName(), { mic: this.micPlaced() === "shown" })}`;
+        if (p.state !== "transcribing" && p.state !== "delivering") practiceRow.sentence = SENTENCE;
+        practiceRow.buttons = [{ id: "hv-skip", label: "Skip", run: () => this.finishSetup("skipped") }];
       }
     }
     rows.push(practiceRow);
@@ -572,7 +629,11 @@ export class SetupFlow {
    * the arrow keys move through a list. Returns true when it used the key.
    */
   key(key, cx) {
-    const row = this.rows().find((r) => r.state === "active");
+    if (this.current() === "done" && key === "enter") {
+      this.owner.closeSelf();
+      return true;
+    }
+    const row = this.shownRows().find((r) => r.state === "active");
     if (!row) return false;
     const run = (b) => {
       if (!b) return false;
@@ -592,6 +653,9 @@ export class SetupFlow {
         // The arrows move through the microphones; Enter uses the one they are on.
         const i = this.practice.highlight;
         this.practice.highlight = i < 0 ? (key === "down" ? 0 : n - 1) : (i + (key === "down" ? 1 : n - 1)) % n;
+      } else if (row.pickKey) {
+        const i = row.list.findIndex((item) => item.on);
+        this.keyPick = row.list[(Math.max(0, i) + (key === "down" ? 1 : n - 1)) % n].id;
       } else {
         const i = row.list.findIndex((item) => item.on);
         this.pick = row.list[(Math.max(0, i) + (key === "down" ? 1 : n - 1)) % n].id;
@@ -631,7 +695,7 @@ export class SetupFlow {
         .when(!b.primary && Boolean(b.key), (el) => el.child(div().pl(8).text_size(10.5).opacity(0.7).child(b.key.toUpperCase())));
     const body = v_flex().gap(10);
     if (!this.loaded) return body.child(div().text_size(12.5).text_color(t.muted).child("Looking for Earful…"));
-    for (const row of this.rows()) {
+    for (const row of this.shownRows()) {
       const mark =
         row.state === "done"
           ? svg(ICON("check")).size(16).flex_none().text_color(t.done)
@@ -640,6 +704,20 @@ export class SetupFlow {
             : div().size(16).flex_none().rounded_full().border_1().border_color(row.state === "active" ? t.accent : t.border);
       const col = v_flex().flex_1().min_w_0().gap(6).child(div().text_size(13).font_medium().text_color(row.state === "waiting" ? t.dim : t.foreground).child(row.title));
       if (row.text) col.child(div().text_size(12).text_color(t.muted).whitespace_normal().child(row.text));
+      if (row.sentence) {
+        col.child(div().p(8).rounded(7).bg(t.raised).text_size(13).text_color(t.foreground).whitespace_normal().child(`“${row.sentence}”`));
+      }
+      if (row.id === "practice" && this.showsBars()) {
+        // The mic's own meter, as it would show it (main.js): eight bars, 3 px in silence, 16 px at full.
+        const levels = this.practice.levels.length ? this.practice.levels : new Array(8).fill(0);
+        col.child(
+          h_flex()
+            .h(20)
+            .gap(4)
+            .items_center()
+            .children(levels.map((l, i) => div().id(`hv-practice-bar-${i}`).w(4).h(Math.round(3 + 13 * Math.max(0, Math.min(1, Number(l) || 0)))).rounded(2).bg(t.foreground))),
+        );
+      }
       if (row.list) {
         col.child(
           v_flex().gap(4).children(
@@ -660,6 +738,9 @@ export class SetupFlow {
                       await this.useDevice(item.id, cx);
                       cx.notify();
                     });
+                  } else if (row.pickKey) {
+                    this.keyPick = item.id;
+                    cx.notify();
                   } else {
                     this.pick = item.id;
                     cx.notify();
@@ -674,10 +755,28 @@ export class SetupFlow {
         );
       }
       if (row.buttons?.length) col.child(h_flex().gap(6).flex_wrap().children(row.buttons.map(button)));
-      body.child(h_flex().gap(10).items_start().child(mark).child(col));
+      // The window shows one step: no step marks.
+      body.child(this.window ? col : h_flex().gap(10).items_start().child(mark).child(col));
     }
     if (this.error) body.child(div().text_size(12).text_color(t.blocked).whitespace_normal().child(this.error));
-    if (now === "done") body.child(div().text_size(12.5).text_color(t.muted).child(this.doneLine()));
+    if (now === "done") {
+      body.child(div().text_size(12.5).text_color(t.muted).whitespace_normal().child(this.doneLine()));
+      // In the dialog Done is in the footer, beside Settings (popup.js).
+      if (this.window) body.child(h_flex().child(button({ id: "hv-finish-setup", label: "Done", primary: true, run: () => this.done() })));
+    }
+    if (this.pointsAtMic()) {
+      // An arrow down to the mic, which sits just below this window's bottom right corner (lib/practice.js, coachAt).
+      body.child(
+        h_flex()
+          .justify_end()
+          .items_center()
+          .gap(6)
+          .text_size(11.5)
+          .text_color(t.accent)
+          .child("The mic")
+          .child(svg(ICON("arrow-down")).size(16).flex_none().text_color(t.accent)),
+      );
+    }
     return body;
   }
 }

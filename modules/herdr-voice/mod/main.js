@@ -5,6 +5,9 @@
 // WebSocket to Earful while it is used and follows `event.state` and `event.level`; it opens no connection and runs
 // no program while idle (no idle polling), and connects again on the next press after the service exits.
 //
+// While setup waits for its practice (shared `herdr-voice.practice`, armed), the mic's toggle and click run setup's
+// practice dictation (sink `return`) instead, so the person practises with the real control and key.
+//
 // Commands (keys.json, the palette, `herdr-app do herdr-voice.<command>`): `toggle`, `cancel`, `popup`. Other
 // commands are ignored, as the journey runner's readiness probe (`journey-ready`) needs.
 import { View, div, svg } from "gpui-kit";
@@ -27,7 +30,7 @@ import {
 import { BARS, Control, DURATION, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
-import { HEARTBEAT_MS, Leader, copyId, practicing } from "./lib/leader.js";
+import { HEARTBEAT_MS, Leader, PRACTICE_SESSION_KEY, copyId, practiceHold } from "./lib/leader.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
@@ -125,8 +128,10 @@ class Mic {
 
   async command(command, cx) {
     if (command === "toggle" || command === "cancel") {
-      // Setup's practice takes the toggle key; and one copy acts for all.
-      if (command === "toggle" && practicing(shared)) return;
+      // While setup shows its practice step, the key practises only when setup waits for it (lib/leader.js); and
+      // one copy acts for all.
+      const hold = practiceHold(shared);
+      if (command === "toggle" && hold && !hold.armed && !this.control.mine?.practice) return;
       if (!this.leader.claim()) return;
     } else if (command === "popup" && !this.leader.claimIdle()) return;
     switch (command) {
@@ -168,7 +173,8 @@ class Mic {
     if (!this.onScreen()) {
       // Without the control on screen, a dictation that did not insert is a herdr-app notification (spec
       // "Control not shown"); a successful insert never is.
-      if ((shown.kind === "note" || shown.kind === "busy") && !shown.delivered) notify({ title: shown.text, level: shown.level ?? "info" });
+      // Setup says how its practice ended, so that needs no notification.
+      if ((shown.kind === "note" || shown.kind === "busy") && !shown.delivered && !shown.practice) notify({ title: shown.text, level: shown.level ?? "info" });
       this.control.expire(shown.id);
       return;
     }
@@ -277,14 +283,17 @@ class Mic {
     if (form) this.show(form, cx);
   }
 
-  /** Key, click and palette: start in the focused terminal, or finish our dictation (spec "Keyboard toggle"). */
+  /**
+   * Key, click and palette: start in the focused terminal, or finish our dictation (spec "Keyboard toggle"). While
+   * setup waits for the practice, start setup's practice dictation instead (spec "Guided first dictation"): sink
+   * `return`, no terminal, so the control shows every real state and nothing is typed anywhere.
+   */
   async toggle(cx, source) {
     const c = this.control;
     if (c.starting) return;
     const session = c.session();
     if (c.mine) {
-      const here = focused()?.terminal ?? null;
-      const elsewhere = source !== "click" && here && here !== c.mine.terminal;
+      const elsewhere = c.elsewhere(focused()?.terminal ?? null, source);
       if (!session || session.state !== STATE.recording) {
         // A press while still starting cancels, in any pane: nothing was said yet (design 20).
         if (session?.state === STATE.starting) await this.call("dictation.cancel", { id: c.mine.id });
@@ -310,8 +319,10 @@ class Mic {
       this.show({ kind: "busy", text: this.busyText(other) }, cx);
       return;
     }
-    const terminal = focused()?.terminal ?? null;
-    if (!terminal) {
+    const practice = practiceHold(shared)?.armed === true;
+    if (!practice && practiceHold(shared)) return;
+    const terminal = practice ? null : (focused()?.terminal ?? null);
+    if (!terminal && !practice) {
       this.show({ kind: "note", level: "info", text: "Focus a terminal to dictate" }, cx);
       return;
     }
@@ -339,8 +350,11 @@ class Mic {
       return;
     }
     try {
-      const { id } = await withTimeout(client.call("dictation.start", { sink: SINK["herdr-terminal"], target: targetOf(terminal) }), "dictation.start", (ms) => cx.sleep(ms));
-      c.started(id, terminal);
+      const params = practice ? { sink: SINK.return } : { sink: SINK["herdr-terminal"], target: targetOf(terminal) };
+      const { id } = await withTimeout(client.call("dictation.start", params), "dictation.start", (ms) => cx.sleep(ms));
+      c.started(id, terminal, { practice });
+      // Setup follows the practice on its own connection.
+      if (practice) setShared(PRACTICE_SESSION_KEY, { id });
       // The reply can come after the state events of the session, even after the one that ended it.
       this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
     } catch (e) {
@@ -495,7 +509,7 @@ class Mic {
     const t = theme();
     // herdr renders when the focus moves: record it at once, so a key pressed right after reaches this window.
     if (!checking()) this.leader.sync();
-    const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered });
+    const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered, practice: practiceHold(shared)?.armed === true });
     // In journeys the countdown holds still until released, as timed forms do: it changes every second, and a
     // screenshot needs a still window.
     if (this.journey) {

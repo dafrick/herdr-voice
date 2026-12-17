@@ -10,10 +10,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, checking, closeOverlay, exec, keys, layout, nextCommand, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, keys, layout, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
 import { connectEarful, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { ERROR, EVENT, OUTCOME, REASON, SINK, TOPIC } from "./lib/known.js";
 import { isCopy, micIn, withoutMic } from "./lib/placement.js";
+import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { HEARTBEAT_MS } from "./lib/leader.js";
@@ -64,7 +65,8 @@ export class Popup {
     const p = props() ?? {};
     // From `mod.open` (the palette) there is no section: setup until it has ended, then the result.
     this.section = p.section ?? (shared(SETUP_DONE_KEY) === true ? "result" : "setup");
-    this.setupFlow = this.section === "setup" ? new SetupFlow(this) : null;
+    // "practice": setup's window by the mic, opened by "Try it" (setup.js).
+    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice" }) : null;
     this.result = null;
     this.config = null;
     this.devices = [];
@@ -97,11 +99,10 @@ export class Popup {
     });
     // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
     cx.timer.every(HEARTBEAT_MS, () => this.setupFlow?.renewHold());
-    // While setup's practice runs, the toggle key comes here (the mic leaves it to the popup, lib/leader.js).
+    // Commands reach the popup too; the mic acts on them, also for setup's practice (main.js).
     cx.spawn(async (cx) => {
       for (;;) {
-        const command = await nextCommand();
-        if (command === "toggle" && this.setupFlow?.practiceActive()) await this.setupFlow.togglePractice(cx);
+        await nextCommand();
         cx.notify();
       }
     });
@@ -116,6 +117,22 @@ export class Popup {
       await this.load(cx);
       cx.notify();
     });
+  }
+
+  /**
+   * "Try it": setup steps aside for the practice with the real mic and key. It opens again as a window by the mic
+   * (no dimming, the mic stays clickable) and this dialog closes.
+   */
+  tryIt() {
+    const mic = micIn(layout()) === "shown";
+    const at = coachAt(this.viewport, { mic });
+    openOverlay({ mod: "herdr-voice", kind: "window", width: COACH.width, height: COACH.height, ...(at ? { at } : {}), props: { view: "popup", section: "practice", journey: this.journey } });
+    this.closeSelf();
+  }
+
+  /** Closes this overlay (setup's Done). */
+  closeSelf() {
+    closeOverlay(props()?.overlay);
   }
 
   /** Leaves setup for the result and settings (its Done, or "Settings" while it runs). */
@@ -494,6 +511,12 @@ export class Popup {
   render() {
     const t = theme();
     const p = props() ?? {};
+    // herdr's window size, for where setup's window goes during the practice (lib/practice.js, coachAt).
+    try {
+      this.viewport = globalThis.window?.viewport_size?.() ?? this.viewport;
+    } catch {
+      // Not drawn in a window (herdr-app check).
+    }
     this.record();
     const heading = (text) => div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child(text);
     const button = (id, text, onClick, { primary = false, disabled = false } = {}) =>
@@ -555,7 +578,7 @@ export class Popup {
         .pt(16)
         .pb(4)
         .items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("Dictation"))
+        .child(div().flex_1().text_size(15).font_semibold().child("Voice"))
         .child(div().id("hv-close").text_size(11).text_color(t.dim).cursor_pointer().on_click(() => closeOverlay(p.overlay)).child("Esc")),
     );
     const body = v_flex().id("hv-body").flex_1().min_h(0).px(16).pb(8).overflow_y_scrollbar();
@@ -566,8 +589,15 @@ export class Popup {
       return root;
     };
     if (this.setupFlow) {
-      body.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up dictation")).child(this.setupFlow.render(t));
-      return finish(button("hv-settings", "Settings", (cx) => this.showSettings(cx)));
+      if (this.setupFlow.window) {
+        body.child(this.setupFlow.render(t));
+        return finish(null);
+      }
+      body.child(div().pt(4).pb(10).text_size(12).text_color(t.muted).child("Set up voice")).child(this.setupFlow.render(t));
+      const settings = button("hv-settings", "Settings", (cx) => this.showSettings(cx));
+      // Setup has ended: Done closes it (spec "A clear end to setup").
+      if (this.setupFlow.current() !== "done") return finish(settings);
+      return finish(h_flex().gap(8).child(settings).child(button("hv-setup-done", "Done", () => this.closeSelf(), { primary: true })));
     }
 
     body.child(heading("Last result"));

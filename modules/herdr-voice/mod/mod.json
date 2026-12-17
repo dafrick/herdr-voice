@@ -3,25 +3,25 @@
   "place": "none",
   "palette": [
     {
-      "title": "Dictate: start or finish",
+      "title": "Voice: start or finish",
       "command": "herdr-voice.toggle",
-      "words": "dictate dictation voice speech mic microphone talk"
+      "words": "voice dictate dictation speech mic microphone talk start finish"
     },
     {
-      "title": "Dictate: cancel",
+      "title": "Voice: cancel",
       "command": "herdr-voice.cancel",
-      "words": "dictate dictation voice discard stop"
+      "words": "voice dictate dictation discard stop"
     },
     {
-      "title": "Dictation: set up, last result and settings",
+      "title": "Voice: set up and settings",
       "command": "mod.open",
       "args": {
         "name": "herdr-voice"
       },
-      "words": "dictate dictation voice setup install settings vocabulary microphone model mic"
+      "words": "voice set up setup install settings last result vocabulary microphone model mic dictate dictation"
     }
   ],
-  "title": "Dictation",
+  "title": "Voice",
   "overlay": {
     "kind": "dialog",
     "width": 460,

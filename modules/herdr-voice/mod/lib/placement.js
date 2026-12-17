@@ -33,16 +33,16 @@ export function isCopy(name) {
  * does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, shared,
  * sleep}`. Rejects with the reason.
  */
-export async function placeMic(herdr, { hidden = false, waitMs = 2000 } = {}) {
+export async function placeMic(herdr, { hidden = false, journey = false, waitMs = 2000 } = {}) {
   const name = herdr.shared("layout");
   if (isCopy(name)) {
     // Our copy from an earlier setup: edited in place, its title saying what it now holds ("+ mic" or "+ key").
     const base = name.replace(/-(mic|key)$/, "");
-    herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden }), title: copyTitle(base, { hidden }) } });
+    herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden, journey }), title: copyTitle(base, { hidden }) } });
     return name;
   }
   if (!BUILT_IN.includes(name)) {
-    herdr.run("layout.set", { layout: withMic(herdr.layout(), { hidden }) });
+    herdr.run("layout.set", { layout: withMic(herdr.layout(), { hidden, journey }) });
     return name;
   }
   const copy = copyName(name, { hidden });
@@ -56,7 +56,7 @@ export async function placeMic(herdr, { hidden = false, waitMs = 2000 } = {}) {
     if (waited >= waitMs) throw new Error(`herdr did not switch to the copy “${copyTitle(name, { hidden })}”; nothing was changed`);
     await herdr.sleep(50);
   }
-  herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden }), title: copyTitle(name, { hidden }) } });
+  herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden, journey }), title: copyTitle(name, { hidden }) } });
   return copy;
 }
 
@@ -96,13 +96,14 @@ export function withoutMic(layout) {
 
 /**
  * A copy of `layout` with the mic floating at the bottom right of its tab node; `hidden` places the key-only copy.
- * Any mic already there is replaced. Throws when the layout shows no tab.
+ * `journey` (only in a journey sandbox) gives it the prop that lets it record what it shows, as the journeys' own
+ * mic has. Any mic already there is replaced. Throws when the layout shows no tab.
  */
-export function withMic(layout, { hidden = false } = {}) {
+export function withMic(layout, { hidden = false, journey = false } = {}) {
   const copy = withoutMic(layout);
   const node = tabNode(copy);
   if (!node) throw new Error("this layout shows no terminals to put the mic over");
-  const block = { id: MIC_ID, content: { mod: MOD, props: hidden ? { hidden: true } : {} }, edge: "bottom", align: "end" };
+  const block = { id: MIC_ID, content: { mod: MOD, props: { ...(hidden ? { hidden: true } : {}), ...(journey ? { journey: true } : {}) } }, edge: "bottom", align: "end" };
   node.floating = [...(node.floating ?? []), block];
   return copy;
 }
