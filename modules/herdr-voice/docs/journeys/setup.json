@@ -88,12 +88,25 @@
       ]
     },
     {
+      "id": "start-run-again",
+      "kind": "note",
+      "title": "Earful, a model, the key and the mic are there; only the practice is left",
+      "checks": [
+        "herdr-voice shows \"mic\""
+      ],
+      "column": 0,
+      "row": 7,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "start-badge",
       "kind": "note",
       "title": "The mic is placed, but there is no Earful yet",
       "checks": [],
       "column": 0,
-      "row": 7,
+      "row": 8,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -106,7 +119,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-the-practice"
       ]
@@ -117,7 +130,7 @@
       "title": "An agent runs; Earful, a model and the key are there; the mic is not placed",
       "checks": [],
       "column": 0,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-use-the-key"
       ]
@@ -175,6 +188,17 @@
       ]
     },
     {
+      "id": "open-palette-run-again",
+      "kind": "you",
+      "title": "You open the palette and type “Voice: set up”",
+      "checks": [],
+      "column": 1,
+      "row": 4,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "badge",
       "kind": "check",
       "title": "The mic shows a blue dot: dictation needs setting up",
@@ -182,7 +206,7 @@
         "herdr-voice shows \"badge:setup\""
       ],
       "column": 1,
-      "row": 4,
+      "row": 5,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -193,7 +217,7 @@
       "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
-      "row": 5,
+      "row": 6,
       "paths": [
         "skip-the-practice"
       ]
@@ -294,12 +318,25 @@
       ]
     },
     {
+      "id": "choose-setup-run-again",
+      "kind": "you",
+      "title": "You choose “Voice: set up and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 7,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "click-badge",
       "kind": "you",
       "title": "You click the mic",
       "checks": [],
       "column": 2,
-      "row": 7,
+      "row": 8,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -312,7 +349,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-the-practice"
       ]
@@ -325,7 +362,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-use-the-key"
       ]
@@ -443,6 +480,20 @@
       ]
     },
     {
+      "id": "skip-then-done",
+      "kind": "you",
+      "title": "You press S: “Skip”, then Enter: “Done”",
+      "checks": [
+        "herdr-voice/popup shows \"step:done\"",
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 3,
+      "row": 7,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "setup-from-badge",
       "kind": "outcome",
       "title": "Setup opens at “Install the dictation service”",
@@ -453,7 +504,7 @@
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
-      "row": 7,
+      "row": 8,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -467,7 +518,7 @@
         "herdr-voice/popup shows \"Skip\""
       ],
       "column": 3,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-the-practice"
       ]
@@ -481,7 +532,7 @@
         "herdr-voice/popup shows \"Skip, use the key\""
       ],
       "column": 3,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-use-the-key"
       ]
@@ -618,6 +669,17 @@
       ]
     },
     {
+      "id": "open-palette-done",
+      "kind": "you",
+      "title": "Later, you open the palette and type “Voice: set up”",
+      "checks": [],
+      "column": 4,
+      "row": 10,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "skip-practice",
       "kind": "you",
       "title": "You press S: “Skip”",
@@ -625,7 +687,7 @@
         "herdr-voice/popup shows \"step:done\""
       ],
       "column": 4,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-the-practice"
       ]
@@ -638,7 +700,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-use-the-key"
       ]
@@ -792,6 +854,19 @@
       ]
     },
     {
+      "id": "choose-settings",
+      "kind": "you",
+      "title": "You choose “Voice: set up and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 5,
+      "row": 10,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "setup-skipped",
       "kind": "outcome",
       "title": "Setup is done without the practice: “You're set”, the practice marked as skipped, and Done",
@@ -802,7 +877,7 @@
         "herdr-voice/popup shows \"Done\""
       ],
       "column": 5,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-the-practice"
       ]
@@ -816,7 +891,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-use-the-key"
       ]
@@ -901,6 +976,20 @@
       ]
     },
     {
+      "id": "settings-run-again",
+      "kind": "check",
+      "title": "Setup has ended, so the settings open, with “Run setup again” at the top",
+      "checks": [
+        "herdr-voice/popup shows \"Run setup again\"",
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
+      ],
+      "column": 6,
+      "row": 6,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "dictate-after-skip",
       "kind": "you",
       "title": "You press Enter: “Done”, then Ctrl+Space in the agent's pane",
@@ -908,7 +997,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-the-practice"
       ]
@@ -921,7 +1010,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 6,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-use-the-key"
       ]
@@ -934,7 +1023,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 6,
-      "row": 8,
+      "row": 9,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1004,6 +1093,19 @@
       ]
     },
     {
+      "id": "run-again",
+      "kind": "you",
+      "title": "You press S: “Run setup again”",
+      "checks": [
+        "herdr-voice/popup shows \"view:dialog\""
+      ],
+      "column": 7,
+      "row": 4,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "recording-after-skip",
       "kind": "check",
       "title": "The mic records as normal",
@@ -1011,7 +1113,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 7,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-the-practice"
       ]
@@ -1026,7 +1128,7 @@
         "herdr-voice/popup does not show \"arrow:mic\""
       ],
       "column": 7,
-      "row": 5,
+      "row": 6,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1040,7 +1142,7 @@
         "herdr-voice/popup shows \"practice:recording\""
       ],
       "column": 7,
-      "row": 6,
+      "row": 7,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1072,12 +1174,27 @@
       ]
     },
     {
+      "id": "setup-again",
+      "kind": "outcome",
+      "title": "Setup runs again: the done steps are ticked and it offers the practice",
+      "checks": [
+        "herdr-voice/popup shows \"step:practice\"",
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\"",
+        "herdr-voice/popup shows \"Try it\""
+      ],
+      "column": 8,
+      "row": 2,
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "id": "finish-after-skip",
       "kind": "you",
       "title": "You read the sentence and press Ctrl+Space again",
       "checks": [],
       "column": 8,
-      "row": 2,
+      "row": 3,
       "paths": [
         "skip-the-practice"
       ]
@@ -1088,7 +1205,7 @@
       "title": "You press Ctrl+Space and read the sentence aloud",
       "checks": [],
       "column": 8,
-      "row": 3,
+      "row": 4,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1099,7 +1216,7 @@
       "title": "You click ■ on the mic",
       "checks": [],
       "column": 8,
-      "row": 4,
+      "row": 5,
       "paths": [
         "text-looks-wrong"
       ]
@@ -2031,6 +2148,62 @@
       ]
     },
     {
+      "from": "start-run-again",
+      "to": "open-palette-run-again",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "open-palette-run-again",
+      "to": "choose-setup-run-again",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "choose-setup-run-again",
+      "to": "skip-then-done",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "skip-then-done",
+      "to": "open-palette-done",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "open-palette-done",
+      "to": "choose-settings",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "choose-settings",
+      "to": "settings-run-again",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "settings-run-again",
+      "to": "run-again",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
+      "from": "run-again",
+      "to": "setup-again",
+      "paths": [
+        "run-setup-again"
+      ]
+    },
+    {
       "from": "start-badge",
       "to": "badge",
       "paths": [
@@ -2448,6 +2621,21 @@
         "practice-recording-headset",
         "practice-retry-finish",
         "practice-heard-headset"
+      ]
+    },
+    {
+      "name": "Run setup again",
+      "slug": "run-setup-again",
+      "steps": [
+        "start-run-again",
+        "open-palette-run-again",
+        "choose-setup-run-again",
+        "skip-then-done",
+        "open-palette-done",
+        "choose-settings",
+        "settings-run-again",
+        "run-again",
+        "setup-again"
       ]
     },
     {

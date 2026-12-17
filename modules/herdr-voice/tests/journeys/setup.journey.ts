@@ -577,10 +577,10 @@ test.describe("J1.2 Install, first run and practice", () => {
 
 /** Setup ended (practice skipped, Done); later the palette opens the settings, and "Run setup again" reaches setup. */
 async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
-  await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
+  await journey.note("start-run-again", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
     await expect(herdr).toShowInMod(mod, "mic");
   });
-  await openSetup(herdr, journey, "choose-setup-practice", "run again", "open-palette-placed");
+  await openSetup(herdr, journey, "choose-setup-run-again", undefined, "open-palette-run-again");
   await journey.you("skip-then-done", "You press S: “Skip”, then Enter: “Done”", async () => {
     await herdr.key("s");
     await expect(herdr).toShowInMod(popup, "step:done");
