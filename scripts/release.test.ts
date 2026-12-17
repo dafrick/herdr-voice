@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantPath,
+  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -74,6 +74,15 @@ test("links against glibc 2.35 through zig, with the vulkan feature only for the
   assert.equal(args[args.indexOf("--target") + 1], "aarch64-unknown-linux-gnu.2.35");
   assert.equal(args[args.indexOf("--features") + 1], "vulkan");
   assert.ok(!buildArgs("x86_64", "v3").includes("--features"));
+});
+
+test("each variant's build and its test-mode check use the same features", () => {
+  for (const variant of ["baseline", "v3", "vulkan"] as const) {
+    const args = buildArgs("x86_64", variant);
+    const built = args.includes("--features") ? args[args.indexOf("--features") + 1].split(",") : [];
+    assert.deepEqual(built, variantFeatures(variant), variant);
+  }
+  assert.deepEqual(variantFeatures("vulkan"), ["vulkan"]);
 });
 
 const readelf = (opts: { needed?: string[]; interp?: string; runpath?: string; glibc?: string[]; machine?: string; stack?: string } = {}) => `

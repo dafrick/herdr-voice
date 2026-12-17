@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { WebSocketServer } from "ws";
 import type { WebSocket } from "ws";
-import { CONNECTION_CLOSED, EarfulClient, EarfulError, ERROR_NUMBERS, PROTOCOL_VERSION } from "../src/index.ts";
+import { CONNECTION_CLOSED, EarfulClient, EarfulError, ERROR_NUMBERS, NEEDED_PROTOCOL } from "../src/index.ts";
 import type { State } from "../src/index.ts";
 
 const TOKEN = "synthetic-test-token";
@@ -47,10 +47,10 @@ function fakeEarful(socket: WebSocket): void {
       case "hello":
         greeted = true;
         {
-          // This fake speaks 1.0.0: a client that needs 2.x needs a newer service (protocol_too_old); a client for
-          // 0.x is for an older major than the service speaks (protocol_too_new).
-          const major = Number(String(request.params.protocol).split(".")[0]);
-          const code = major > 1 ? "protocol_too_old" : major < 1 ? "protocol_too_new" : null;
+          // This fake speaks 1.0.0, as Earful 0.1.0-rc.1 does: a client that needs 1.1 or 2.x needs a newer service
+          // (protocol_too_old); a client for 0.x is for an older major than the service speaks (protocol_too_new).
+          const [major, minor] = String(request.params.protocol).split(".").map(Number);
+          const code = major > 1 || (major === 1 && minor > 0) ? "protocol_too_old" : major < 1 ? "protocol_too_new" : null;
           if (code) {
             return reply(request.id, {
               error: {
@@ -110,12 +110,12 @@ after(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
 const options = { token: TOKEN, client: { name: "test", version: "0.0.0" } };
 
-test("hello sends the token and this client's protocol version", async () => {
+test("hello sends the token and the protocol the client needs, which a 1.0.0 service accepts", async () => {
   const client = await EarfulClient.connect(url, options);
   assert.equal(client.hello?.protocol, "1.0.0");
   assert.deepEqual(client.hello?.sinks, ["return", "clipboard"]);
   const hello = received.findLast((r) => r.method === "hello");
-  assert.deepEqual(hello?.params, { token: TOKEN, client: options.client, protocol: PROTOCOL_VERSION });
+  assert.deepEqual(hello?.params, { token: TOKEN, client: options.client, protocol: NEEDED_PROTOCOL });
   client.close();
 });
 

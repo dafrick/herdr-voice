@@ -492,7 +492,8 @@ export interface ModelProgress {
 }
 
 /**
- * Where a model download is.
+ * Where a model install is. Installing an installed model sends `verifying` first; a file that fails that check
+ * is downloaded again (`downloading`, `verifying` again).
  */
 export type ModelProgressState = "downloading" | "verifying" | "installed" | "failed" | "cancelled";
 

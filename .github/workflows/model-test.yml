@@ -10,8 +10,21 @@ on:
   pull_request:
     paths:
       - 'modules/earful/tests/models/**'
-      - 'modules/earful/crates/earful/**'
+      - 'modules/earful/crates/earful/src/audio/**'
+      - 'modules/earful/crates/earful/src/transcribe/**'
+      - 'modules/earful/crates/earful/src/models/**'
+      - 'modules/earful/crates/earful/src/session/**'
+      - 'modules/earful/crates/earful/src/server.rs'
+      - 'modules/earful/crates/earful/src/events.rs'
+      - 'modules/earful/crates/earful/src/config.rs'
+      - 'modules/earful/crates/earful/src/text/**'
+      - 'modules/earful/crates/earful/src/sink/**'
+      - 'modules/earful/crates/earful-proto/src/**'
+      - 'modules/earful/crates/earful/tests/common/**'
+      - 'modules/earful/crates/earful/tests/fixture_http/**'
+      - 'modules/earful/crates/earful/Cargo.toml'
       - 'modules/earful/Cargo.lock'
+      - '.cargo/config.toml'
       - 'scripts/model-cache.ts'
   workflow_dispatch:
 

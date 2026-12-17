@@ -30,7 +30,7 @@ journey-run: earful-test-mode-build
 [group('dev')]
 model-test:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
-    EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --test model-tiny
+    EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features test-mode --test models
 
 # Open an issue labelled model-test for a failed nightly model test, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]

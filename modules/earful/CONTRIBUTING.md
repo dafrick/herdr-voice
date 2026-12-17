@@ -97,6 +97,11 @@ The protocol is defined in `crates/earful-proto` and nowhere else (ADR 0010).
    or a new required request field; minor for additions; patch for descriptions only.
 3. Run `just schema-gen`. It writes `schema/earful.openrpc.json` and then `clients/ts/src/generated/`; commit
    both with the change.
+4. Clients ask in `hello` for the version they *need*, set by hand, not the one they were built from:
+   `NEEDED_PROTOCOL` in `crates/earful/src/client.rs` (the CLI), `clients/ts/src/client.ts` and the mod's
+   `mod/lib/earful.js`. So a newer CLI or mod still reaches an older Earful that is running. When a client starts
+   using something a later minor added, raise its needed version in the same change. Nothing checks this yet
+   (add-voice-dictation task 9.0b).
 
 Clients must decode enum values they do not know, so a new value is a minor change: every enum the service
 sends has a `#[serde(other)] Unknown` variant, left out of the schema with `#[schemars(skip)]`. Add one to any new
@@ -104,8 +109,9 @@ enum the service sends. Enums only clients send stay strict. A new shape in a re
 `anyOf`/`oneOf` variant) is still major. Optional fields are left out, never sent as null. `config.set` patches
 use their own types, optional at every depth. Each method has its own params and result type.
 
-`compat-check` compares the schema with the one at the last `earful-vX.Y.Z` tag and fails when the version bump is
-smaller than the change needs; before the first release it is skipped, and in a shallow clone it fails. The
+`compat-check` compares the schema with the one at the newest `earful-v*` tag, pre-releases included (mods pin
+release candidates too), and fails when the version bump is smaller than the change needs; before the first release
+it is skipped, and in a shallow clone it fails. The
 TypeScript client has no runtime dependencies and needs only a `WebSocket`; it does not reconnect.
 
 ## Rules

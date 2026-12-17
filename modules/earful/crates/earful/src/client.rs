@@ -8,7 +8,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use earful_proto::PROTOCOL_VERSION;
 use earful_proto::rpc::{Hello, Method};
 use earful_proto::types::{ClientInfo, HelloParams, HelloResult};
 use futures_util::{SinkExt, StreamExt};
@@ -63,13 +62,11 @@ pub struct Client {
     pub info: ConnectionInfo,
 }
 
-/// The `MAJOR.MINOR` this client needs.
-fn wanted_protocol() -> String {
-    PROTOCOL_VERSION
-        .rsplit_once('.')
-        .map_or(PROTOCOL_VERSION, |(major_minor, _)| major_minor)
-        .to_string()
-}
+/// The protocol `MAJOR.MINOR` this client needs (ADR 0010): the oldest version that has every method, field and
+/// value the CLI uses, set by hand, not the version this build speaks. A newer CLI must still reach, show and
+/// stop an older service that is still running, such as 0.1.0-rc.1's (protocol 1.0.0). Raise it only when the CLI
+/// starts using something a later minor added (Earful's CONTRIBUTING, "Changing the protocol").
+pub const NEEDED_PROTOCOL: &str = "1.0";
 
 fn loopback_addr(url: &str) -> Option<SocketAddr> {
     let addr: SocketAddr = url.strip_prefix("ws://")?.parse().ok()?;
@@ -114,7 +111,7 @@ impl Client {
                 name: CLIENT_NAME.into(),
                 version: env!("CARGO_PKG_VERSION").into(),
             },
-            protocol: wanted_protocol(),
+            protocol: NEEDED_PROTOCOL.into(),
         };
         client.hello = client.call::<Hello>(&params).await?;
         Ok(client)

@@ -671,17 +671,15 @@ impl Connection {
             tokio::select! {
                 biased;
                 () = async { drop(closing.wait_for(|c| *c).await) } => {
-                    // The last state (a session cancelled by the stop) and a result that ended just before it
-                    // still reach the client.
+                    // A result that ended just before the stop, then the last state (a session cancelled by the
+                    // stop), still reach the client, in that order. The state is taken first: a result published
+                    // before it is then in the channel for the drain (see `send_published_results`).
                     let changed = self.state_pending
                         || self.state.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(false));
-                    if changed && let Some(state) = self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) {
+                    let state = if changed { self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) } else { None };
+                    let _ = self.send_published_results(&mut ws, limit.min(CLOSE_TIMEOUT)).await;
+                    if let Some(state) = state {
                         let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit.min(CLOSE_TIMEOUT)).await;
-                    }
-                    while let Some(Ok((to, result))) = self.results.as_mut().map(|rx| rx.try_recv()) {
-                        if to == self.me.id {
-                            let _ = send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result), limit.min(CLOSE_TIMEOUT)).await;
-                        }
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
                     return;
@@ -713,7 +711,15 @@ impl Connection {
                 () = sleep_until(self.state_next), if self.state_pending => {
                     self.state_pending = false;
                     self.state_next = Instant::now() + STATE_INTERVAL;
+                    // Take the state, then send the results published before it, then the state: it may end their
+                    // session. Taken in the other order, a session on another thread could publish its result and
+                    // end between the two, and the state would go first.
                     let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
+                    #[cfg(test)]
+                    tests::between_the_two_steps(self.me.id);
+                    if !self.send_published_results(&mut ws, limit).await {
+                        return;
+                    }
                     if let Some(state) = state
                         && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit).await
                     {
@@ -744,6 +750,39 @@ impl Connection {
                         return;
                     }
                 }
+            }
+        }
+    }
+
+    /// Sends this connection's results that are already published, so that none reaches the client after a state
+    /// that ends its session. A session publishes its result before it ends, so a result published before a state
+    /// that was taken is in the channel by then (the watch's and the channel's locks order the two). False when the
+    /// send fails.
+    async fn send_published_results(
+        &mut self,
+        ws: &mut WebSocketStream<TcpStream>,
+        limit: Duration,
+    ) -> bool {
+        let me = self.me.id;
+        let Some(rx) = self.results.as_mut() else {
+            return true;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok((to, result)) => {
+                    if to == me
+                        && !send(
+                            ws,
+                            jsonrpc::notification(rpc::EventResult::NAME, &result),
+                            limit,
+                        )
+                        .await
+                    {
+                        return false;
+                    }
+                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return true,
             }
         }
     }
@@ -985,6 +1024,86 @@ fn encode<M: Method>(result: M::Result) -> Result<Value, RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type Hook = Box<dyn FnMut(ConnectionId) + Send>;
+
+    /// What runs on a connection between taking the state and sending the published results, when it sends a
+    /// state event: where a session on another thread can publish its result and end.
+    static BETWEEN: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
+    pub(super) fn between_the_two_steps(me: ConnectionId) {
+        if let Some(hook) = BETWEEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            hook(me);
+        }
+    }
+
+    /// A session on another thread publishes its result and ends exactly between the connection's two steps for a
+    /// state event. The owner still gets the result before the state that ends the session.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_session_that_ends_between_the_two_steps_still_has_its_result_first() {
+        use earful_proto::types::{Outcome, OutcomeCode, Sink};
+        let server = Server::bind(Options::new(config::defaults()))
+            .await
+            .unwrap();
+        let info = server.connection_info();
+        let hub = server.hub();
+        tokio::spawn(server.run(std::future::pending(), || {}));
+        let mut client = crate::client::Client::connect(&info).await.unwrap();
+        client
+            .call::<rpc::EventsSubscribe>(&EventsSubscribeParams {
+                topics: vec![
+                    earful_proto::types::Topic::State,
+                    earful_proto::types::Topic::Result,
+                ],
+            })
+            .await
+            .unwrap();
+        let me = hub.connections()[0].id;
+        let outcome = Outcome {
+            id: "s1".into(),
+            code: OutcomeCode::Returned,
+            reason: None,
+            detail: None,
+            notes: vec![],
+            at: "2026-12-16T00:00:00Z".into(),
+        };
+        let result = DictationResult {
+            id: "s1".into(),
+            text: "hello world".into(),
+            raw: "hello world".into(),
+            sink: Sink::Return,
+            target: None,
+            outcome: outcome.clone(),
+        };
+        let session = hub.clone();
+        let mut fired = false;
+        *BETWEEN.lock().unwrap() = Some(Box::new(move |connection| {
+            if connection == me && !fired {
+                fired = true;
+                let (session, result, outcome) = (session.clone(), result.clone(), outcome.clone());
+                // On another thread, finished before the connection goes on.
+                std::thread::spawn(move || {
+                    session.publish_result(me, result);
+                    session.update_state(|s| s.last_outcome = Some(outcome));
+                })
+                .join()
+                .unwrap();
+            }
+        }));
+        // Any change makes the connection send a state event, and so take the two steps.
+        hub.update_state(|s| s.needs = vec![earful_proto::types::Need::Model]);
+        let mut order = Vec::new();
+        while let Some((method, params)) = client.next_event(Duration::from_secs(2)).await {
+            order.push(method.clone());
+            if method == rpc::EventState::NAME && params["last_outcome"]["id"] == "s1" {
+                break;
+            }
+        }
+        *BETWEEN.lock().unwrap() = None;
+        let result_at = order.iter().position(|m| m == rpc::EventResult::NAME);
+        let end_at = order.len() - 1;
+        assert!(result_at.is_some_and(|at| at < end_at), "{order:?}");
+    }
 
     fn code_of(result: Result<(), RpcError>) -> Option<ErrorCode> {
         result.err().and_then(|e| e.error_data()).map(|d| d.code)

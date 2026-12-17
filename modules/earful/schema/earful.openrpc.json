@@ -813,7 +813,7 @@
         "type": "object"
       },
       "ModelProgressState": {
-        "description": "Where a model download is.",
+        "description": "Where a model install is. Installing an installed model sends `verifying` first; a file that fails that check\nis downloaded again (`downloading`, `verifying` again).",
         "oneOf": [
           {
             "const": "downloading",
@@ -832,12 +832,12 @@
           },
           {
             "const": "failed",
-            "description": "The download or check failed; the file was deleted.",
+            "description": "The download or check failed; `detail` says why. No partial download is left. An installed file that did\nnot match its checksum was deleted, so the model is not installed, unless `detail` says it could not be\ndeleted; one that could not be read is kept.",
             "type": "string"
           },
           {
             "const": "cancelled",
-            "description": "`models.cancel` stopped the download; the file was deleted.",
+            "description": "`models.cancel` stopped it. No partial download is left. An installed file whose check was stopped is kept;\none that had already failed its check was deleted, so a reinstall cancelled during its new download leaves\nthe model not installed.",
             "type": "string"
           }
         ],
@@ -1368,7 +1368,7 @@
       "name": "Apache-2.0"
     },
     "title": "Earful protocol",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "methods": [
     {
@@ -1823,7 +1823,7 @@
           "$ref": "#/components/schemas/Empty"
         }
       },
-      "summary": "Download, verify and select a model; progress comes as `event.models`.",
+      "summary": "Download, verify and select a model; progress comes as `event.models`. An installed model is checked against its checksum first, and downloaded again when it fails.",
       "x-params": {
         "$ref": "#/components/schemas/ModelsInstallParams"
       }
@@ -1884,7 +1884,7 @@
           "$ref": "#/components/schemas/ModelsCancelResult"
         }
       },
-      "summary": "Cancel a model download.",
+      "summary": "Cancel a model download, or the check of an installed model.",
       "x-params": {
         "$ref": "#/components/schemas/ModelsCancelParams"
       }
@@ -1957,7 +1957,7 @@
     },
     {
       "name": "event.result",
-      "summary": "A finished dictation with its text, only to the client that started it.",
+      "summary": "A finished dictation with its text, only to the client that started it, always before the `event.state` in which that dictation has ended (since protocol 1.1.0).",
       "x-payload": {
         "$ref": "#/components/schemas/DictationResult"
       },

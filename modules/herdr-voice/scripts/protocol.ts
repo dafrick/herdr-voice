@@ -72,7 +72,7 @@ export function generate(schemaText: string): string {
     });
   return [
     BANNER,
-    "/** The protocol version the mod was generated for; `hello` asks for it. */",
+    "/** The protocol version of the schema these tables come from. `hello` asks for `NEEDED_PROTOCOL` (earful.js). */",
     `export const PROTOCOL_VERSION = ${js(doc.info.version)};`,
     "",
     "/** Every method, with the names of its params and which of them are required. */",

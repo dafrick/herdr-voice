@@ -286,12 +286,141 @@ async fn install_downloads_verifies_and_selects_with_throttled_progress() {
     );
     assert_eq!(fixture.requests(), [None]);
 
-    // Installing it again is safe: no new download, it is selected again.
+    // Installing it again is safe: the file is checked, not downloaded again, and it is selected again.
     let reply = call(&mut ws, 7, "models.install", json!({"id": "base"})).await;
     assert_eq!(reply["result"], json!({}));
     let again = progress_until_done(&mut ws, "base").await;
-    assert_eq!(states(&again), ["installed"]);
+    assert_eq!(states(&again), ["verifying", "installed"]);
     assert_eq!(fixture.requests().len(), 1);
+
+    // Damaged on disk, at its size: listed as installed (listing does not hash), but installing it again finds
+    // the damage and downloads it anew.
+    let mut damaged = base.clone();
+    damaged[1000] ^= 0xff;
+    fs::write(&installed, &damaged).unwrap();
+    let list = call(&mut ws, 8, "models.list", json!({})).await;
+    assert_eq!(list["result"][1]["installed"], true);
+    call(&mut ws, 9, "models.install", json!({"id": "base"})).await;
+    let repaired = progress_until_done(&mut ws, "base").await;
+    assert_eq!(
+        repaired.last().unwrap().1["state"],
+        "installed",
+        "{repaired:?}"
+    );
+    assert!(
+        states(&repaired).contains(&"downloading".to_string()),
+        "{repaired:?}"
+    );
+    assert_eq!(fixture.requests().len(), 2);
+    assert_eq!(
+        sha256_hex(&fs::read(&installed).unwrap()),
+        sha256_hex(&base)
+    );
+    assert_eq!(svc.model_files(), ["ggml-base.bin"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_model_is_removed_even_when_its_new_download_fails() {
+    let served = body(256 * 1024);
+    // Every attempt is cut off.
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        cut_after: vec![Some(1024), Some(1024), Some(1024)],
+        chunk: 1024,
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "damaged-fails",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    let mut damaged = served.clone();
+    damaged[1000] ^= 0xff;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    fs::write(svc.models_dir().join("ggml-base.bin"), &damaged).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    let list = call(&mut ws, 2, "models.list", json!({})).await;
+    assert_eq!(
+        list["result"][0]["installed"], true,
+        "listing does not hash"
+    );
+
+    call(&mut ws, 3, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "failed", "{events:?}");
+    // The check proved the file damaged: it is gone, so the model is not installed and a model is needed.
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+    let list = call(&mut ws, 4, "models.list", json!({})).await;
+    assert_eq!(list["result"][0]["installed"], false);
+    let status = call(&mut ws, 5, "dictation.status", json!({})).await;
+    assert_eq!(status["result"]["needs"], json!(["model"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installed_model_that_cannot_be_read_is_kept_and_the_install_fails() {
+    // Nothing proves a file that cannot be read damaged: it stays, and the install says why it failed.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "unreadable",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    let file = svc.models_dir().join("ggml-base.bin");
+    fs::write(&file, &served).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{events:?}");
+    assert!(
+        last["detail"].as_str().unwrap().contains("cannot be read"),
+        "{last}"
+    );
+    assert_eq!(svc.model_files(), ["ggml-base.bin"]);
+    assert!(fixture.requests().is_empty(), "nothing downloaded");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_model_that_cannot_be_deleted_fails_the_install() {
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let svc = start(
+        "undeletable",
+        vec![entry("base", &fixture.base, &served)],
+        "base",
+    )
+    .await;
+    fs::create_dir_all(svc.models_dir()).unwrap();
+    let mut damaged = served.clone();
+    damaged[10] ^= 0xff;
+    fs::write(svc.models_dir().join("ggml-base.bin"), &damaged).unwrap();
+    // A folder that cannot be written: the damaged file cannot be deleted.
+    fs::set_permissions(svc.models_dir(), fs::Permissions::from_mode(0o555)).unwrap();
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    fs::set_permissions(svc.models_dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{events:?}");
+    let detail = last["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("damaged") && detail.contains("could not be deleted"),
+        "{last}"
+    );
+    assert!(fixture.requests().is_empty(), "nothing downloaded");
 }
 
 #[tokio::test(flavor = "multi_thread")]
