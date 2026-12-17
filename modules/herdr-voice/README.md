@@ -6,21 +6,24 @@ press Enter yourself. The mod uses [Earful](../earful/README.md) to record and t
 
 ![herdr-voice: press a key, speak, and the text appears in the agent's prompt, unsent](docs/demo.gif)
 
-Status: the first pre-release, 0.1.0-rc.1, is prepared but not published yet. Setup installs the Earful it pins,
-0.1.0-rc.1; that install is not yet tested on a clean account.
-
 ## Install
 
-After the first release, ask the agent in Herdr: "add the mod at herdr.dev/mods/dafrick/herdr-voice". It follows
-`RECIPE.md`: it copies the mod into `mods/herdr-voice/` in your Herdr home and runs `herdr-app check` on it.
-Until then, do the same by hand with `modules/herdr-voice/mod/` from this repo. The folder must be called
-`herdr-voice`, as the mod loads its icons from that path.
+You need [Herdr App](https://herdr.dev/download) on Linux. Each release's notes, on the
+[releases page](https://github.com/dafrick/herdr-voice/releases) (tags `herdr-voice-v<version>`), say which
+herdr-app version it was tested with and how to verify the download. On NixOS, or to get exactly the herdr-app
+version this repo tests with: `nix profile add github:dafrick/herdr-voice#herdr-app`.
+
+1. Download `herdr-voice-<version>.zip` from the newest release and unzip it into `mods/herdr-voice/` in your Herdr
+   home (`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names):
+   `unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice`. The zip has no top folder. The
+   folder must be called `herdr-voice`, as the mod loads its icons and `earful.lock.json` from that path.
+2. `herdr-app check ~/.config/herdr-app/mods/herdr-voice` checks that herdr-app can load the mod.
+3. Open the palette and run "Dictation: set up, last result and settings" ([First run](#first-run)).
 
 The mod needs Earful (protocol 1). Setup installs the release the mod pins, or uses an `earful` on PATH when its
-version fits, so you need not install it yourself ([Earful's README](../earful/README.md#install) says how).
-
-On NixOS the downloaded Earful cannot find `libasound.so.2`. Install the repo's Nix package instead
-(`nix profile install github:dafrick/herdr-voice#earful`) and keep it on PATH.
+version fits, so you need not install it yourself. On NixOS the downloaded Earful cannot run (it needs
+`libasound.so.2`): install it with Nix first, as [Earful's README](../earful/README.md#install) says, and keep it on
+PATH.
 
 ## First run
 
@@ -101,4 +104,6 @@ Earful on `127.0.0.1`. Setup downloads Earful (from this project's GitHub releas
 ## More
 
 - Fit and design: [`docs/architecture.md`](../../docs/architecture.md); changing the mod: [CONTRIBUTING.md](CONTRIBUTING.md).
+- [`RECIPE.md`](RECIPE.md) describes the mod for the herdr.dev gallery: what it looks like, what it does and what it
+  needs. You don't need it to install the mod.
 - The whole project: the [root README](../../README.md).

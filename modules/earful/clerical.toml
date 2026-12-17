@@ -2,7 +2,7 @@
 # under .dev/cli-check/, so it never touches the person's real Earful. The options are in clerical's README.
 #
 # Only commands that read or take --dry-run are listed, plus `service connect`, which starts the service; the
-# teardown stops it. `config get` and `models list` start the service too.
+# teardown stops it. `config get`, `models list` and `devices list` start the service too.
 
 timeout = 10
 teardown = ["earful", "service", "stop", "--now"]
@@ -48,3 +48,6 @@ needs_args = true
 
 [[command]]
 args = ["last"]
+
+[[command]]
+args = ["devices", "list"]
