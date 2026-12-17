@@ -1,5 +1,6 @@
-// Journey J1.5 "Time limit, key in another pane, settings" (add-voice-dictation tasks 10.5, 10.6; herdr-app-ui spec
-// "Last 30 seconds", "Busy states", "Result and settings popup"). Earful in test mode with a tone as the microphone.
+// Journey J1.5 "Time limit, key in another pane, settings" (add-voice-dictation tasks 10.5, 10.6, 7.9; herdr-app-ui
+// spec "Last 30 seconds", "Busy states", "Result and settings popup", "Choosing a microphone"). Earful in test mode
+// with a tone as the microphone.
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
@@ -9,11 +10,11 @@ test.use({ journeyOptions: options });
 
 /**
  * Earful with a tone as the microphone. `gated` holds states for the path to release (`earful.release`): the
- * transcription until "transcribed", the microphone's opening until "mic-open".
+ * transcription until "transcribed", the microphone's opening until "mic-open". `device` names the microphone.
  */
-async function start(earful: Earful, text: string, gated: { transcribing?: boolean; opening?: boolean } = {}) {
+async function start(earful: Earful, text: string, gated: { transcribing?: boolean; opening?: boolean; device?: string } = {}) {
   await earful.start({
-    audio: { source: "wav", path: earful.writeTone(120) },
+    audio: { source: "wav", path: earful.writeTone(120), ...(gated.device ? { device: gated.device } : {}) },
     ...(gated.opening ? { open_until: "mic-open" } : {}),
     transcripts: [{ result: "text", text, delay_ms: 300, ...(gated.transcribing ? { until: "transcribed" } : {}) }],
   });
@@ -156,20 +157,31 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
   });
 
   test("Settings locked while recording", async ({ herdr, journey, earful }) => {
-    await start(earful, "Settings wait");
+    // The popup lists the microphones by name; unnamed, the tone's is `file:` and its temporary path, which differs
+    // on every run.
+    await start(earful, "Settings wait", { device: "Built-in Microphone" });
     await agentReady(herdr, journey);
     await journey.you("press-key", "You press Ctrl+Space and keep talking", () => herdr.key("space", "Control_L"));
     await journey.you("open-settings", "You right-click the mic", { branch: "settings" }, async () => {
       const [x, y, w, h] = await floatBounds(herdr);
       await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
     });
-    await journey.outcome("locked", "The popup's Save is disabled: settings apply once the dictation ends", async () => {
+    await journey.outcome("locked", "The popup's Save is disabled: settings apply once the dictation ends. The microphone list tests no microphone meanwhile", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(popup, "Save disabled");
+      await expect(herdr).toShowInMod(popup, "Levels show once the dictation ends");
+      await expect(herdr).toShowInMod(popup, "levels:none");
     });
     await journey.you("finish-from-key", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
-    await journey.outcome("unlocked", "With the dictation done, Save works again", async () => {
+    await journey.outcome("unlocked", "With the dictation done, Save works again and the microphone list offers “Listen again”", async () => {
       await expect(herdr).toShowInMod(popup, "Save");
+      await expect(herdr).toShowInMod(popup, "Listen again");
+    });
+    await journey.you("listen-again", "You press L: “Listen again”", () => herdr.key("l"));
+    await journey.outcome("listening", "The microphones show their live levels", async () => {
+      await expect(herdr).toShowInMod(popup, "levels:live");
+      await expect(herdr).toShowInMod(popup, "heard:Built-in Microphone");
+      await expect(herdr).not.toShowInMod(popup, "Listen again");
     });
   });
 });

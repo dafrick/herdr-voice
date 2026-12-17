@@ -157,10 +157,12 @@
     {
       "id": "locked",
       "kind": "outcome",
-      "title": "The popup's Save is disabled: settings apply once the dictation ends",
+      "title": "The popup's Save is disabled: settings apply once the dictation ends. The microphone list tests no microphone meanwhile",
       "checks": [
         "shows overlay \"herdr-voice\"",
-        "herdr-voice/popup shows \"Save disabled\""
+        "herdr-voice/popup shows \"Save disabled\"",
+        "herdr-voice/popup shows \"Levels show once the dictation ends\"",
+        "herdr-voice/popup shows \"levels:none\""
       ],
       "column": 4,
       "row": 2,
@@ -289,9 +291,10 @@
     {
       "id": "unlocked",
       "kind": "outcome",
-      "title": "With the dictation done, Save works again",
+      "title": "With the dictation done, Save works again and the microphone list offers “Listen again”",
       "checks": [
-        "herdr-voice/popup shows \"Save\""
+        "herdr-voice/popup shows \"Save\"",
+        "herdr-voice/popup shows \"Listen again\""
       ],
       "column": 6,
       "row": 3,
@@ -330,6 +333,17 @@
       "row": 2,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "listen-again",
+      "kind": "you",
+      "title": "You press L: “Listen again”",
+      "checks": [],
+      "column": 7,
+      "row": 3,
+      "paths": [
+        "settings-locked-while-recording"
       ]
     },
     {
@@ -374,6 +388,21 @@
       "row": 2,
       "paths": [
         "key-in-another-pane-while-transcribing"
+      ]
+    },
+    {
+      "id": "listening",
+      "kind": "outcome",
+      "title": "The microphones show their live levels",
+      "checks": [
+        "herdr-voice/popup shows \"levels:live\"",
+        "herdr-voice/popup shows \"heard:Built-in Microphone\"",
+        "herdr-voice/popup does not show \"Listen again\""
+      ],
+      "column": 8,
+      "row": 3,
+      "paths": [
+        "settings-locked-while-recording"
       ]
     },
     {
@@ -626,6 +655,20 @@
       ]
     },
     {
+      "from": "unlocked",
+      "to": "listen-again",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
+      "from": "listen-again",
+      "to": "listening",
+      "paths": [
+        "settings-locked-while-recording"
+      ]
+    },
+    {
       "from": "press-key-limit",
       "to": "countdown",
       "paths": [
@@ -720,7 +763,9 @@
         "open-settings",
         "locked",
         "finish-from-key",
-        "unlocked"
+        "unlocked",
+        "listen-again",
+        "listening"
       ]
     },
     {

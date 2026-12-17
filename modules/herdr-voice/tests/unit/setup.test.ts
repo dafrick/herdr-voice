@@ -8,7 +8,9 @@ import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMi
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { keyLabel, keyStatus, withBinding } from "../../mod/lib/keys.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { FLAT_MS, FlatWatch, acceptDevices, coach, deviceRows, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
+import { FLAT_MS, FlatWatch, acceptDevices, coach, downloadFailure, endPractice, largerModel, mayTestDevices } from "../../mod/lib/practice.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { deviceRows } from "../../mod/lib/devicetest.js";
 
 const sha = "a".repeat(64);
 const lock = {

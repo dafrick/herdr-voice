@@ -66,7 +66,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   starting the practice over; "The text looks wrong" offering the next larger model; Retry after a failed model
   download; Busy for the key in another pane while our dictation transcribes; Starting and Transcribing held still
   in journeys (design 20, 21)
-- [ ] 7.9 Live levels in the popup's microphone picker (spec "Choosing a microphone": "The popup SHALL list the input devices with a live level to test each"), with the device test of task 1.3
+- [x] 7.9 Live levels in the popup's microphone picker (spec "Choosing a microphone": "The popup SHALL list the input devices with a live level to test each"), with the device test of task 1.3
 
 ## 8. Release
 
