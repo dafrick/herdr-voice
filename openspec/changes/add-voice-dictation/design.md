@@ -431,9 +431,18 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   of audio never sends more than 12 a second; the newest series wins.
 - **Device loss.** cpal errors that end the stream (device not available, stream invalidated) mark the device
   lost. Others (xruns, ALSA backend errors, route changes), which cpal survives, are counted, and the count is
-  logged at the end. A device that delivers nothing for 1 s also counts as lost: behind PipeWire or PulseAudio an
-  unplugged USB mic often goes quiet rather than failing. Either way capture keeps what it has and reports it
-  once, so the session finishes with `mic_lost`.
+  logged at the end. A device that delivers nothing for 1 s after its first audio also counts as lost: behind
+  PipeWire or PulseAudio an unplugged USB mic often goes quiet rather than failing. Either way capture keeps what
+  it has and reports it once, so the session finishes with `mic_lost`.
+- **First audio and pace** (rc.1 trial). The 1 s watch starts with the first audio, as a Bluetooth headset
+  switching profile, a source waking from suspend-on-idle or a loaded machine can take over a second to send it.
+  The first audio gets 5 s; a device that sends none by then fails capture (`error_mic`, the detail saying it sent
+  no audio). A device that sends audio much faster than real time (over 2 s ahead of the clock since it opened,
+  as ALSA's `null` does) fails capture too, before it can fill the limit. `null` and similar pseudo-devices are
+  not listed or opened; a configured one falls back to the default.
+- **Stopping capture.** The worker checks for a stop between every block it drains, so `finish` returns at once
+  even when audio arrives faster than it drains. A cancel while capture finishes ends the session at once; the
+  audio is dropped when the worker is done.
 - **Failures and limits.** A capture error (the resampler) releases the device, sends a failure event and makes
   `finish` fail (`error_mic`). Samples dropped because the worker fell behind are counted and the count logged.
   Capture keeps at most the recording limit plus 5 s, whatever the session does, then reports that it is full.
