@@ -14,7 +14,7 @@
 // reporter (reporter.ts) merges the paths into the storyboard.
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
-import type { StepKind, StepRecord } from "./lib/graph.ts";
+import type { FrameRecord, StepKind, StepRecord } from "./lib/graph.ts";
 import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
 import { Herdr, waitMs } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
@@ -29,6 +29,8 @@ export interface JourneyProject {
   docs: string;
   /** The mods installed in the sandbox before it starts. */
   mods: Mod[];
+  /** Where the reporter writes the demo GIF: the module's docs/demo.gif. */
+  demo: string;
 }
 
 export interface StepOptions {
@@ -36,6 +38,8 @@ export interface StepOptions {
   sub?: string;
   /** The name of the choice that led to this step, shown on the edge into it. */
   branch?: string;
+  /** Demo journeys only: how long the step's screenshot shows in the demo GIF, in ms (default 1000, at least 20). */
+  hold?: number;
 }
 
 type StepBody = () => unknown | Promise<unknown>;
@@ -43,7 +47,14 @@ type StepFn = {
   (id: string, title: string, body: StepBody): Promise<void>;
   (id: string, title: string, options: StepOptions, body: StepBody): Promise<void>;
 };
-export type Journey = Record<StepKind, StepFn>;
+export type Journey = Record<StepKind, StepFn> & {
+  /**
+   * Demo journeys only (the reporter refuses it elsewhere, after the run): takes a screenshot inside a step, shown in the demo GIF before the step's own (after each
+   * typed character, say), with its own caption (default the step's title) and time in ms (default 1000).
+   */
+  frame(options?: FrameRecord): Promise<void>;
+};
+
 
 /**
  * Per-journey settings, set with `test.use({ journeyOptions: {...} })` in a journey file.
@@ -53,15 +64,25 @@ export type Journey = Record<StepKind, StepFn>;
  *   Earful on PATH, for setup journeys that install it (`earful.serveRelease`). Either way a service the window
  *   starts reads the path's script (`EARFUL_TEST_SCRIPT`, see `earful.script`).
  * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
+ * - `demo`: this journey, of one path, is the module's README demo: its path is also written to the module's
+ *   `docs/demo.gif`, with the frames and times of `journey.frame()` and `hold`, cropped to `crop` (window pixels of
+ *   the 1100 px wide screenshot).
  */
 export interface JourneyOptions {
   floating?: StartOptions["floating"];
   earful?: boolean | "installable";
   mergeKeys?: boolean;
+  demo?: DemoOptions;
+}
+
+export interface DemoOptions {
+  crop?: { x: number; y: number; width: number; height: number };
 }
 
 export const annotationType = "journey-step";
 export const shotPrefix = "journey-shot:";
+/** The annotation that marks the demo journey; its description is the JSON of its `DemoOptions`. */
+export const demoAnnotation = "journey-demo";
 const idPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** A note's identity across re-posts (journey-toast gives a held note a new overlay id). */
@@ -72,6 +93,11 @@ const noteKey = (n: { title: string; body: string }) => `${n.title}\n${n.body}`;
  * whose shown words they checked (released after the step's screenshot, see `toShowInMod`).
  */
 let current: { record: StepRecord; notes: Set<string>; mods: Set<string> } | null = null;
+
+/** A GIF frame's time: browsers show a delay under 20 ms as 100 ms. */
+export function checkHold(hold: number | undefined, what: string): void {
+  if (hold !== undefined && !(Number.isInteger(hold) && hold >= 20)) throw new Error(`${what}: hold ${hold}: give whole milliseconds, at least 20`);
+}
 
 function recordCheck(text: string): void {
   current?.record.checks.push(text);
@@ -87,6 +113,8 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
       const record: StepRecord = { id, kind, title, checks: [] };
       if (options.sub !== undefined) record.sub = options.sub;
       if (options.branch !== undefined) record.branch = options.branch;
+      checkHold(options.hold, `step "${id}"`);
+      if (options.hold !== undefined) record.hold = options.hold;
       count++;
       await base.step(title, async () => {
         const notes = new Set<string>();
@@ -115,7 +143,18 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
     }) as StepFn;
-  return { you: step("you"), service: step("service"), check: step("check"), outcome: step("outcome"), note: step("note") };
+  const frame = async (options: FrameRecord = {}) => {
+    if (!current) throw new Error("journey.frame() takes a frame inside a step; call it in a step's body");
+    const record = current.record;
+    checkHold(options.hold, `a frame of step "${record.id}"`);
+    const frames = (record.frames ??= []);
+    frames.push({ ...options });
+    const key = `${record.id}.${frames.length}`;
+    const file = testInfo.outputPath(`${String(count).padStart(2, "0")}-${key}.png`);
+    await herdr.shot(file);
+    await testInfo.attach(`${shotPrefix}${key}`, { path: file, contentType: "image/png" });
+  };
+  return { you: step("you"), service: step("service"), check: step("check"), outcome: step("outcome"), note: step("note"), frame };
 }
 
 export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; journey: Journey; earful: Earful }>({
@@ -146,7 +185,8 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
       await herdr.stop();
     }
   },
-  journey: async ({ herdr }, use, testInfo) => {
+  journey: async ({ herdr, journeyOptions }, use, testInfo) => {
+    if (journeyOptions.demo) testInfo.annotations.push({ type: demoAnnotation, description: JSON.stringify(journeyOptions.demo) });
     await use(makeJourney(herdr, testInfo));
   },
   // Earful in test mode (ADR 0018): the path starts it with its script (`earful.start(...)`); stopped at the end.

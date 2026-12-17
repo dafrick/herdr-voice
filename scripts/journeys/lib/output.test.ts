@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
 import { differences, explainDifference, journeyOf, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
-import type { Tools } from "./output.ts";
+import type { Demo, GifLook, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
 const paths = (lastTitle = "Shows Hello") => [
@@ -16,14 +16,16 @@ const paths = (lastTitle = "Shows Hello") => [
 ];
 
 /** Fake tools: "screenshots" are text files, similar when their first line matches; a GIF lists its frames' text. */
-const fake: Tools & { gifs: number; captions: string[] } = {
+const fake: Tools & { gifs: number; captions: string[]; looks: (GifLook | undefined)[] } = {
   gifs: 0,
   similar: (a, b) => readFileSync(a, "utf8").split("\n")[0] === readFileSync(b, "utf8").split("\n")[0],
   captions: [] as string[],
-  gif(frames, out) {
+  looks: [] as (GifLook | undefined)[],
+  gif(frames, out, look) {
     this.gifs++;
     this.captions.push(...frames.map((f) => f.caption));
-    writeFileSync(out, frames.map((f) => readFileSync(f.file, "utf8")).join("|"));
+    this.looks.push(look);
+    writeFileSync(out, frames.map((f) => `${readFileSync(f.file, "utf8")}${f.hold ? `@${f.hold}` : ""}`).join("|"));
   },
 };
 
@@ -142,4 +144,51 @@ test("a screenshot difference is explained: pixel count, where, and both shots w
   const text = explainDifference(a, b, join(dir, "out"), "sample-start");
   assert.match(text, /^22000 of 775500 pixels differ within x 880-1099, y 0-99 \(of 1100 x 705\); saved /);
   for (const k of ["a", "b", "diff"]) assert.ok(existsSync(join(dir, "out", `sample-start-${k}.png`)), k);
+});
+
+/** The demo of the sample journey's first path: a frame inside "hello" for 80 ms, then its screenshot for 2 s. */
+function sampleDemo(out: string): Demo {
+  const frames = [{ shot: "open", caption: "Open" }, { shot: "hello.1", caption: "Typing", hold: 80 }, { shot: "hello", caption: "Hello", hold: 2000 }];
+  return { out, journey: { name: "sample", look: { width: 800 }, frames } };
+}
+
+test("the demo GIF has the frames inside steps with their times, and its frames are kept next to the screenshots", () => {
+  const out = makeTree({});
+  const demo = sampleDemo(join(out, "../demo.gif"));
+  const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
+  const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
+  assert.ok(changed.includes("sample/hello.1.png") && changed.includes("../demo.gif"), changed.join(", "));
+  assert.equal(readFileSync(demo.out, "utf8"), "o|t@80|h@2000");
+  assert.deepEqual(fake.looks.at(-1), { width: 800 });
+  // Within tolerance: nothing changes, the demo GIF included.
+  const again = shotsDir({ open: "o", hello: "h\nnoise", "hello.1": "t\nnoise", waved: "w" });
+  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], again, fake, demo), []);
+  // A changed frame is replaced, and the demo GIF with it.
+  const changedFrame = shotsDir({ open: "o", hello: "h", "hello.1": "T", waved: "w" });
+  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], changedFrame, fake, demo), ["../demo.gif", "sample/hello.1.png"]);
+});
+
+test("without a demo journey, a demo GIF left over is removed", () => {
+  const out = makeTree({});
+  mkdirSync(join(out, "docs"));
+  const gif = join(out, "demo.gif");
+  writeFileSync(gif, "old");
+  const changed = writeJourneys(join(out, "docs"), "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake, { out: gif, journey: null });
+  assert.ok(changed.includes("../demo.gif"));
+  assert.ok(!existsSync(gif));
+});
+
+test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, () => {
+  const dir = makeTree({});
+  const img = (name: string, color: string) => {
+    const f = join(dir, name);
+    spawnSync("magick", ["-size", "1100x705", `xc:${color}`, f]);
+    return f;
+  };
+  const out = join(dir, "demo.gif");
+  realTools.gif([{ file: img("a.png", "white"), caption: "A", hold: 1500 }, { file: img("b.png", "black"), caption: "B", hold: 70 }], out,
+    { width: 800, crop: { x: 230, y: 0, width: 870, height: 705 } });
+  const frames = spawnSync("magick", ["identify", "-format", "%T %W\n", out], { encoding: "utf8" }).stdout.trim().split("\n");
+  // Delays in hundredths of a second, exact; the page is 800 px wide.
+  assert.deepEqual(frames.slice(0, 2), ["150 800", "7 800"]);
 });

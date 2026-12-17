@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 
@@ -20,16 +20,28 @@ export const tolerance = {
 export interface Frame {
   file: string;
   caption: string;
+  /** How long it shows, in ms (default 1000). */
+  hold?: number;
 }
+
+/** How the demo GIF differs from a storyboard GIF: each frame's own time, a crop of the window, a width. */
+export interface GifLook {
+  width: number;
+  crop?: { x: number; y: number; width: number; height: number };
+}
+
+/** The demo GIF's look: README width. */
+export const demoWidth = 800;
 
 export interface Tools {
   /** True when two PNG files show the same picture within `tolerance`. */
   similar(a: string, b: string): boolean;
   /**
    * Writes an animated GIF of the frames, about one second each, each with its caption below it (the step's number
-   * and title, so what the person does shows even when the screen looks the same after it).
+   * and title, so what the person does shows even when the screen looks the same after it). With `look` (the demo
+   * GIF), each frame shows for its `hold`, cropped and scaled as it says.
    */
-  gif(frames: Frame[], out: string): void;
+  gif(frames: Frame[], out: string, look?: GifLook): void;
 }
 
 function tool(cmd: string, args: string[]): { status: number; output: string } {
@@ -81,7 +93,7 @@ export const realTools: Tools = {
     const d = differentPixels(a, b);
     return d !== null && d.different <= tolerance.maxDifferentPixels * d.total;
   },
-  gif(frames, out) {
+  gif(frames, out, look) {
     const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
     try {
       // The caption band, in the dev shell's pinned font (nix/shell.nix), so every machine draws it the same.
@@ -89,17 +101,23 @@ export const realTools: Tools = {
       if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
       const files = frames.map((f, i) => {
         const file = join(dir, `frame-${i}.png`);
-        const r = tool("magick", [f.file, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+        const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
+        const r = tool("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
           "-splice", "0x40", "-annotate", "+0+11", f.caption, file]);
         if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
         return file;
       });
       // The concat demuxer ignores the last duration, so the last frame is listed twice.
-      const list = [...files, files[files.length - 1]].map((f) => `file '${f.replace(/'/g, "'\\''")}'\nduration 1\n`).join("");
+      const seconds = [...frames, frames[frames.length - 1]].map((f) => (f.hold ?? 1000) / 1000);
+      // A frame's time counts in 1/25 s unless its file is read at 100 frames a second (GIF delays are in 1/100 s).
+      const rate = look ? "option framerate 100\n" : "";
+      const list = [...files, files[files.length - 1]].map((f, i) => `file '${f.replace(/'/g, "'\\''")}'\n${rate}duration ${seconds[i]}\n`).join("");
       writeFileSync(join(dir, "frames.txt"), list);
-      const filter = "fps=1,scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none";
+      // Storyboard GIFs: one frame a second. The demo GIF keeps each frame's own time (passthrough).
+      const timing = look ? "" : "fps=1,";
+      const filter = `${timing}scale=${look?.width ?? 880}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none`;
       const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
-        "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
+        ...(look ? ["-fps_mode", "passthrough"] : []), "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
       if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -127,12 +145,39 @@ function writeIfChanged(file: string, text: string, changed: string[], rel: stri
   return true;
 }
 
+/** A module's demo GIF: where it goes, and the demo journey's frames, or null when the module has none. */
+export interface Demo {
+  /** The module's docs/demo.gif (in `journey-check`, a copy of it). */
+  out: string;
+  journey: { name: string; look: GifLook; frames: DemoFrame[] } | null;
+}
+
+/** One frame of the demo: a step's screenshot (`shot` is its id) or a frame inside it (`<step>.<n>`). */
+export interface DemoFrame {
+  shot: string;
+  caption: string;
+  hold?: number;
+}
+
+/** Copies a screenshot into `outDir` unless the one there is within tolerance; true when it copied. */
+function keepShot(src: string, outDir: string, rel: string, changed: string[], tools: Tools): boolean {
+  const dest = join(outDir, rel);
+  if (existsSync(dest) && tools.similar(src, dest)) return false;
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(src, dest);
+  changed.push(rel);
+  return true;
+}
+
 /**
  * Writes the journeys' graphs, storyboards, screenshots, GIFs and the index into `outDir`, and removes every other
- * file there. `shots` maps each journey to the screenshot file of each of its steps. Returns the files it wrote or
- * removed, relative to `outDir`.
+ * file there. `shots` maps each journey to the screenshot file of each of its steps (and, for the demo journey, of
+ * each frame inside a step, as `<step>.<n>`). With `demo`, also writes the demo GIF, or removes it when the module
+ * has no demo journey. Returns the files it wrote or removed, relative to `outDir`.
  */
-export function writeJourneys(outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools): string[] {
+export function writeJourneys(
+  outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools, demo?: Demo,
+): string[] {
   const changed: string[] = [];
   const expected = new Set<string>([files.index]);
   for (const g of graphs) {
@@ -147,12 +192,7 @@ export function writeJourneys(outDir: string, title: string, graphs: Graph[], sh
       expected.add(rel);
       const src = shots.get(g.journey)?.get(n.id);
       if (!src) throw new Error(`journey ${g.journey}: no screenshot for step "${n.id}"`);
-      const dest = join(outDir, rel);
-      if (existsSync(dest) && tools.similar(src, dest)) continue;
-      mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(src, dest);
-      changed.push(rel);
-      newShots.add(n.id);
+      if (keepShot(src, outDir, rel, changed, tools)) newShots.add(n.id);
     }
     for (const p of g.paths) {
       const rel = files.gif(g.journey, p.slug);
@@ -165,6 +205,7 @@ export function writeJourneys(outDir: string, title: string, graphs: Graph[], sh
     }
   }
   writeIfChanged(join(outDir, files.index), renderIndex(title, graphs), changed, files.index);
+  if (demo) writeDemo(outDir, demo, shots, expected, changed, tools);
 
   for (const rel of listFiles(outDir)) {
     if (expected.has(rel)) continue;
@@ -173,6 +214,45 @@ export function writeJourneys(outDir: string, title: string, graphs: Graph[], sh
   }
   removeEmptyDirs(outDir);
   return changed.sort();
+}
+
+/**
+ * The demo GIF: frames inside steps are kept like step screenshots, then the GIF is made from the kept files and
+ * written only when its bytes differ, so a rerun within tolerance changes nothing.
+ */
+function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): void {
+  const shown = relative(outDir, demo.out);
+  if (!demo.journey) {
+    if (existsSync(demo.out)) {
+      rmSync(demo.out);
+      changed.push(shown);
+    }
+    return;
+  }
+  const { name, look } = demo.journey;
+  const frames: Frame[] = demo.journey.frames.map((f) => {
+    const [step, n] = f.shot.split(".");
+    const rel = n === undefined ? files.shot(name, step) : files.frame(name, step, Number(n));
+    if (n !== undefined) {
+      const src = shots.get(name)?.get(f.shot);
+      if (!src) throw new Error(`journey ${name}: no screenshot for frame ${n} of step "${step}"`);
+      keepShot(src, outDir, rel, changed, tools);
+      expected.add(rel);
+    }
+    return { file: join(outDir, rel), caption: f.caption, ...(f.hold === undefined ? {} : { hold: f.hold }) };
+  });
+  // Made in a folder of its own, so a failure leaves nothing next to the committed GIF.
+  const tmp = mkdtempSync(join(tmpdir(), "journey-demo-"));
+  try {
+    const next = join(tmp, "demo.gif");
+    tools.gif(frames, next, look);
+    if (existsSync(demo.out) && readFileSync(demo.out).equals(readFileSync(next))) return;
+    mkdirSync(dirname(demo.out), { recursive: true });
+    copyFileSync(next, demo.out);
+    changed.push(shown);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 function removeEmptyDirs(dir: string): void {

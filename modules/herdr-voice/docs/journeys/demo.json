@@ -1,0 +1,162 @@
+{
+  "journey": "demo",
+  "title": "Demo: dictate a prompt",
+  "nodes": [
+    {
+      "id": "demo-agent",
+      "kind": "note",
+      "title": "Your agent waits for a prompt",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-press",
+      "kind": "you",
+      "title": "You press Ctrl+Space: the mic starts",
+      "checks": [
+        "herdr-voice shows \"Starting\""
+      ],
+      "column": 1,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-speak",
+      "kind": "you",
+      "title": "You say “Add a test for the login flow”",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-finish",
+      "kind": "you",
+      "title": "You press Ctrl+Space again: it transcribes",
+      "checks": [
+        "herdr-voice shows \"Transcribing\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-inserted",
+      "kind": "outcome",
+      "title": "The text is in the prompt, not sent",
+      "checks": [
+        "herdr-voice shows \"inserted\"",
+        "the terminal shows \"▸ Add a test for the login flow\"",
+        "the terminal does not show \"» Add a test for the login flow\"",
+        "no notification"
+      ],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-edit",
+      "kind": "you",
+      "title": "You add to it",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "the terminal shows \"▸ Add a test for the login flow with\"",
+        "the terminal shows \"▸ Add a test for the login flow with a\"",
+        "the terminal shows \"▸ Add a test for the login flow with a wrong\"",
+        "the terminal shows \"▸ Add a test for the login flow with a wrong password\""
+      ],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "id": "demo-sent",
+      "kind": "outcome",
+      "title": "You press Enter yourself, and the agent starts",
+      "checks": [
+        "the terminal shows \"» Add a test for the login flow with a wrong password\"",
+        "the terminal shows \"Working…\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "readme"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "demo-agent",
+      "to": "demo-press",
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "from": "demo-press",
+      "to": "demo-speak",
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "from": "demo-speak",
+      "to": "demo-finish",
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "from": "demo-finish",
+      "to": "demo-inserted",
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "from": "demo-inserted",
+      "to": "demo-edit",
+      "paths": [
+        "readme"
+      ]
+    },
+    {
+      "from": "demo-edit",
+      "to": "demo-sent",
+      "paths": [
+        "readme"
+      ]
+    }
+  ],
+  "paths": [
+    {
+      "name": "README",
+      "slug": "readme",
+      "steps": [
+        "demo-agent",
+        "demo-press",
+        "demo-speak",
+        "demo-finish",
+        "demo-inserted",
+        "demo-edit",
+        "demo-sent"
+      ]
+    }
+  ]
+}
