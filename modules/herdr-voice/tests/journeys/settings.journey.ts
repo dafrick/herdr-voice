@@ -213,6 +213,8 @@ test.describe("J1.6 Settings and the mic", () => {
       // keep: a release after this step would end "Saved ✓" before the next step sees it.
       await expect(herdr).toShowInMod(popup, "language:English", { keep: true });
       await herdr.key("Return");
+      // The step's picture waits for the save, so it never shows Save and Saved ✓ by turns.
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
     });
     await journey.outcome("saved", "The button says “Saved ✓”, and the language is saved", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");

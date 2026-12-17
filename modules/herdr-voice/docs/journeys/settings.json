@@ -643,7 +643,8 @@
       "kind": "you",
       "title": "You pick English as the language and press Enter: “Save”",
       "checks": [
-        "herdr-voice/popup shows \"language:English\""
+        "herdr-voice/popup shows \"language:English\"",
+        "herdr-voice/popup shows \"Saved ✓\""
       ],
       "column": 7,
       "row": 0,
