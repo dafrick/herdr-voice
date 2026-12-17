@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { listAdrs, newAdr, slugify } from "./adr.ts";
+import { listAdrs, newAdr, nextSteps, slugify } from "./adr.ts";
 import { makeTree } from "./lib/fixture.ts";
 
 const template = readFileSync(join(import.meta.dirname, "..", "docs", "adrs", "template.md"), "utf8");
@@ -134,5 +134,11 @@ test("the CLI exits 2 on an unknown flag or subcommand", () => {
     const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
     assert.equal(r.status, 2, args.join(" "));
     assert.match(r.stderr, /usage/i);
+  }
+});
+
+test("adr new's next steps name the rules a new record most often misses", () => {
+  for (const word of ["ADR 0000", "Authors", "never an agent", "Proposed", "Accepted or Rejected", "Overrides", "adr-list"]) {
+    assert.ok(nextSteps.includes(word), word);
   }
 });

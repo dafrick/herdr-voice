@@ -1,6 +1,14 @@
 //! Test mode's script (ADR 0018, design 16, task 9.0): where the audio comes from and what each transcription
-//! returns, after what delay. The format is part of Earful's published interface, documented in Earful's
-//! CONTRIBUTING.md ("Test scripts"); journeys write these files.
+//! returns, after what delay. The format is part of Earful's published interface (Earful's CONTRIBUTING.md, "Test
+//! scripts"), and this file is where it is documented: [`Script`] and the types it uses. Journeys write these files.
+//!
+//! - `earful serve --test-script <file>` reads one in a build with the `test-mode` feature. A service the CLI starts
+//!   for a client reads the one `EARFUL_TEST_SCRIPT` names instead, and so does `earful version`, to report
+//!   `earful_version`.
+//! - A release build has no test mode: given `--test-script` it exits 2 (a usage error). A script that cannot be
+//!   read stops `serve` with exit 1, before it takes the lock.
+//! - Unknown fields are refused; relative paths are relative to the script's folder.
+//! - The energy gate and the model are skipped, so scripted results do not depend on the audio.
 //!
 //! ```json
 //! {
@@ -63,7 +71,8 @@ pub struct Script {
     #[serde(default)]
     pub audio: ScriptAudio,
     /// Several input devices, each a steady tone, in place of `audio` (which must then be left out): dictations
-    /// record from the configured device or the default, and a device test hears each one at its level.
+    /// record from the configured device, or from the default with note `device_fallback` when that one is not
+    /// listed, and a device test hears each one at its level. An empty list is a machine without an input device.
     #[serde(default)]
     pub devices: Option<Vec<ScriptDevice>>,
     /// How long opening the microphone takes, in milliseconds (default 0): a dictation stays `starting` that long.
@@ -144,11 +153,14 @@ pub enum ScriptAudio {
     /// Silence, in real time (the default).
     #[default]
     Silence,
-    /// A WAV file, in real time; `path` is relative to the script's folder.
+    /// A WAV file, in real time; `path` is relative to the script's folder. Any channel count, rate and integer or
+    /// float sample format works.
     Wav {
         /// The WAV file.
         path: PathBuf,
-        /// What the microphone does after the file ends: `silence` (default), `stop` or `lost` (unplugged).
+        /// What the microphone does after the file ends: `silence` (default), `stop` (no more audio, which capture
+        /// reports as a lost microphone after 1 s) or `lost` (unplugged at once). Both `stop` and `lost` give note
+        /// `mic_lost`.
         #[serde(default = "default_at_end")]
         at_end: AtEnd,
         /// The device's name, as `devices.list` and `Session.device` show it (default `file:<path>`).

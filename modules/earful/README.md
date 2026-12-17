@@ -87,48 +87,32 @@ Without a model, `earful start` fails with `error_model` and tells you the comma
 
 ## Commands
 
-`earful` never prompts. In a terminal it prints text; otherwise TOON; with `--json`, JSON (the stable format for
-scripts). Text and TOON end with suggested next commands.
+`earful help` lists every command, and `earful <command> --help` shows its flags and examples. A few to start with:
 
-| Command | What it does |
-|---|---|
-| `earful` | Home view: whether the service runs, and what to run next. Never starts it. |
-| `earful start [--sink clipboard\|return\|herdr-terminal] [--terminal ID [--machine NAME]] [--limit S] [--json]` | Start a dictation; prints `{id}` at once. Starts the service. |
-| `earful finish [ID] [--json]` | Stop recording (the active dictation without an id); the text is transcribed and delivered. |
-| `earful cancel [ID] [--json]` | Discard a dictation while it records or transcribes; nothing is delivered or kept. Once it is delivering it is too late: the text is delivered and kept as usual, and the command says so. |
-| `earful last [--json]` | The last result with its text (`DictationResult`), or null. Never starts the service. |
-| `earful status [--json]` | `{running, pid, service_version, protocol, state}`, or `{running: false}`. Never starts it. |
-| `earful version [--json]` | `{version, protocol}`. Never starts the service. |
-| `earful service connect [--json]` | `{url, token}` for a WebSocket client, starting the service if none runs. |
-| `earful service stop [--now] [--json]` | Stop once active dictations finish; `--now` cancels them first. Succeeds when none runs. |
-| `earful config get [--json]` | The settings (`{model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients}`). |
-| `earful config set KEY=VALUE... [--dry-run] [--json]` | Change settings; a value is TOML (`limit_s=120`, `'vocabulary=["PostgreSQL"]'`, `'rules=[{from = "cloud code", to = "Claude Code"}]'`) or plain text (`language=de`). `--dry-run` checks and prints the result without writing or starting the service. Refused while a dictation is active (`busy`). |
-| `earful models list [--json]` | `{models: [{id, size_bytes, english_only, installed, selected, companion}], total, installed, needs}`. The voice activity model is listed last as a companion: installed with any model, never selected. |
-| `earful models install ID [--wait [--timeout S] \| --dry-run] [--json]` | Download, check and select a model (with the voice activity model the first time). Returns at once; `--wait` waits until it is installed, cancelled or failed, however long that takes, or `--timeout` seconds; `--dry-run` prints the URL, SHA-256, size and path without downloading or starting the service. Safe to repeat. |
-| `earful models cancel ID [--json]` | Cancel a download: `{id, cancelled}`, false when none was running or it was already being installed. |
-| `earful models remove ID [--dry-run] [--json]` | Delete a model. Refused while it downloads (cancel it first) and for the selected model while a dictation is active. |
-| `earful serve [--detach]` | Run the service in the foreground. Clients start it themselves, with `--detach` (no controlling terminal); a second one exits at once. |
+```sh
+earful                                       # is the service running, and what to run next
+earful config get                            # the settings
+earful config set language=de limit_s=120    # change settings; values are TOML or plain text
+earful config set 'rules=[{from = "cloud code", to = "Claude Code"}]' --dry-run
+```
 
-A failure prints `{error: {code, message, hint}}` on stdout in the selected format and one line on stderr.
+`earful` never prompts. In a terminal it prints text; otherwise TOON; with `--json`, JSON, the stable format for
+scripts. A failure prints `{error: {code, message, hint}}` on stdout and one line on stderr, and exits 1 (2 for a
+usage error). Scripts can branch on `code`: the protocol's codes, such as `busy` and `model_not_found`, are in
+[the schema](schema/earful.openrpc.json); the CLI's own, such as `no_runtime_dir` and `start_failed`, are in
+[`crates/earful/src/cli.rs`](crates/earful/src/cli.rs).
 
-| Exit code | Meaning |
-|---|---|
-| 0 | Success. |
-| 1 | An error, such as no runtime folder (`no_runtime_dir`), a runtime folder that is not yours or not 0700 (`runtime_dir_unsafe`), a running Earful of another protocol (`protocol_too_old`, `protocol_too_new`) or a service that did not start (`start_failed`), a setting that is not valid (`invalid_config`, naming it), an unknown model (`model_not_found`), a dictation in progress (`busy`) or a failed or cancelled download (`install_failed`, `install_cancelled`). |
-| 2 | Usage error, such as an unknown flag. |
+## Files
 
-The service exits after `idle_exit_s` (default 600) without a dictation, even with clients connected, and closes
-their connections. Its files are in `$XDG_RUNTIME_DIR/earful/` (0700): `connection.json` (`{url, token, pid}`,
-0600), `earful.lock` and, after a dictation with text, `last.json` (0600), which stays until logout or
-`result.clear`. Settings are in `$XDG_CONFIG_HOME/earful/config.toml` (0600), which Earful writes; change
-it with `earful config set` or `config.set`. An invalid file, or one with a key it may not hold, stops the service
-from starting, with a message naming the setting. Models are in `$XDG_DATA_HOME/earful/models/` (`ggml-<id>.bin`, 0644), downloaded only from the
-compiled-in catalogue (the official whisper.cpp files on Hugging Face, pinned to one commit) over HTTPS and checked
-against their SHA-256. `earful status` lists `needs: ["model"]` while the selected model is not installed.
-The models are not part of Earful's release: the Whisper models (MIT, from OpenAI) and the Silero VAD model
-(`ggml-silero-v6.2.0.bin`, MIT) come with their own licences from where they are downloaded. What the release
-binaries contain besides Earful (whisper.cpp, ggml, the Rust crates, the runtimes linked in) and their licences
-are listed in `THIRD-PARTY-NOTICES` in each tarball ([`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES) here).
+The service starts when a client needs it and exits after `idle_exit_s` (default 600) without a dictation. Its
+files are in `$XDG_RUNTIME_DIR/earful/` (0700): `connection.json` (`{url, token, pid}`) and, after a dictation with
+text, `last.json`, which stays until logout or `result.clear`. Settings are in `$XDG_CONFIG_HOME/earful/config.toml`,
+which Earful writes; change it with `earful config set`. An invalid file stops the service from starting, with a
+message naming the setting.
+
+The models are not part of Earful's release: the Whisper models (MIT, from OpenAI) and the Silero VAD model (MIT)
+come with their own licences from where they are downloaded. What the release binaries contain besides Earful, and
+their licences, is in [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), which each tarball carries.
 
 ## For client authors
 
@@ -152,15 +136,14 @@ last result's text is kept in `last.json` until you log out or clear it (`result
 only if you turn on a remote cleanup provider yourself; none is built yet.
 
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
-other host, also after a redirect). If your network needs a proxy, Earful uses the one your environment names, in
-this order: `ALL_PROXY`, `HTTPS_PROXY`, then `HTTP_PROXY` (each before its lowercase form), except for hosts in
-`NO_PROXY`. Unlike curl, which uses `HTTP_PROXY` only for plain-HTTP URLs, Earful also uses it for its HTTPS
-downloads when the other two are unset. Only HTTP CONNECT proxies (`http://` or `https://`) work. A SOCKS proxy is
-skipped in favour of the next variable, and when only SOCKS proxies are set the download fails and says so; Earful
-never quietly connects directly instead. Set these where the service starts, as it reads its own environment. The
-proxy sees which host Earful connects to, but not the files' paths or contents, since TLS runs through it to
-Hugging Face. When a download uses a proxy, the service logs its host and port (never a user name or password) on
-stderr, which `earful serve` shows.
+other host, also after a redirect).
+
+**Proxies.** Earful uses the HTTP CONNECT proxy its environment names, in this order: `ALL_PROXY`, `HTTPS_PROXY`,
+then `HTTP_PROXY` (each before its lowercase form), except for hosts in `NO_PROXY`. Unlike curl, it also uses
+`HTTP_PROXY` for HTTPS when the other two are unset. A SOCKS proxy is skipped, and when only SOCKS proxies are set
+the download fails and says so; Earful never quietly connects directly instead. Set these where the service starts,
+as it reads its own environment. The proxy sees the host, not the files, since TLS runs through it. The service
+logs the proxy's host and port (never a user name or password) on stderr.
 
 ## More
 

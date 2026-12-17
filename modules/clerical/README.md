@@ -11,8 +11,10 @@ depend on anything else in this repo.
 clerical check --config clerical.toml -- earful
 clerical check --config clerical.toml --json -- ./target/debug/mytool --verbose
 clerical rules               # every rule: ID, level, summary
-clerical rules list. --fields id,source --full
 ```
+
+`clerical --help` and `clerical <command> --help` show every flag. The words after `--` are the command; clerical
+adds its arguments after them.
 
 `check` runs the command many times: bare, with `--help`, `--json`, an unknown flag, and each subcommand the
 config lists. It runs each once without a terminal (stdin is an open, empty pipe, so a command that waits for
@@ -28,21 +30,14 @@ new session with `env -i`), or one that a service manager such as systemd starts
 must stop those (for Earful, `earful service stop --now`). Finding processes reads `/proc`, so on other systems
 the rule fails with "unsupported platform"; turn it off there with a reason.
 
-The words after `--` are the command; clerical adds its arguments after them.
-
 ### Output and exit codes
 
 clerical follows the rules it checks. In a terminal it prints text; otherwise TOON; with `--json`, JSON (the
 stable format). The failures are a list with `rule`, `command` and `message` by default; `--fields` adds `level`
 and `source`, and `--full` stops long messages being cut. With failures, the output also has an `error` field
 and stderr has one line. An error has `message` and `hint`, and `detail` when there is more (for a usage error,
-clap's tip and usage lines).
-
-| Exit code | Meaning |
-|---|---|
-| 0 | Every rule that is on passed. |
-| 1 | A rule failed, or the config or the command could not be used. |
-| 2 | Usage error, such as an unknown flag. |
+clap's tip and usage lines). It exits 0 when every rule that is on passed, 1 when one failed or the config or the
+command could not be used, and 2 for a usage error.
 
 ### Config
 
@@ -78,29 +73,9 @@ The bare command is always checked.
 
 ## Rules
 
-Every rule left on blocks; there are no warnings. Level is the requirement level in the source (all are MUST in
-ADR 0004).
-
-| ID | Level | What it checks | Source |
-|---|---|---|---|
-| `exit.unknown-flag` | must | An unknown flag exits 2, on the command and every listed subcommand. | [AXI 6: Structured errors & exit codes](https://axi.md) |
-| `exit.success` | must | Every listed subcommand exits 0, with and without `--json`. | [clig.dev: The Basics](https://clig.dev/#the-basics) |
-| `out.json-valid` | must | `--json` prints valid JSON, without a terminal and in one. | [clig.dev: Output](https://clig.dev/#output) |
-| `out.toon-valid` | must | Without a terminal, output is TOON that parses to an object or a list. | [AXI 1: Token-efficient output](https://axi.md) |
-| `out.stdout-data` | must | A successful run prints on stdout and puts no JSON data on stderr. | [clig.dev: The Basics](https://clig.dev/#the-basics) |
-| `err.structured` | must | A failure prints an object with an `error` field on stdout (TOON, or JSON with `--json`) and one line on stderr. | [ADR 0004: Errors](../../docs/adrs/0004-discoverable-commands.md#decision) |
-| `out.no-ansi` | must | No ANSI escape codes without a terminal, or in one with `NO_COLOR` set. | [clig.dev: Output](https://clig.dev/#output) |
-| `help.example` | must | `--help` exits 0 and has an examples section: a line starting with "Example" (any case) with an example after its colon or on a following line. The word alone in a sentence does not count. | [clig.dev: Help](https://clig.dev/#help) |
-| `home.bare-run` | must | The bare command shows a home view: it exits 0 (so not 2), does not print its help, and prints at least one line that is not a usage line (`Usage: …`). | [AXI 8: Content first](https://axi.md) |
-| `list.empty-state` | must | An empty list says `empty_text` as a whole phrase (`10 results` does not count), without a terminal and in one. | [AXI 5: Definitive empty states](https://axi.md) |
-| `list.fields` | must | The list at `items` is not empty, its items show at most `max_fields` fields, and `--fields` gives the ones asked for. | [AXI 2: Minimal default schemas](https://axi.md) |
-| `list.truncate` | must | By default, text is at most `max_text` long; text that `--full` shows longer counts as cut and must state its full size (in characters or bytes); something must be cut; the output mentions `--full`. | [AXI 3: Content truncation](https://axi.md) |
-| `list.totals` | must | `--json` list output has a number at `total`. | [AXI 4: Pre-computed aggregates](https://axi.md) |
-| `input.no-prompt` | must | Every run, made by any rule, ends before the timeout, without a terminal and in one. | [clig.dev: Interactivity](https://clig.dev/#interactivity) |
-| `proc.no-leftover` | must | After the teardown, no process a run started is still running; the teardown itself succeeds. | [ADR 0004: Changes](../../docs/adrs/0004-discoverable-commands.md#decision) |
-
-`clerical rules --fields id,source` prints the same from the binary. AXI has no section links; the number is the
-principle's number on axi.md.
+Every rule left on blocks; there are no warnings. `clerical rules` lists them, and
+`clerical rules --fields id,level,source --full` adds where each comes from (a clig.dev section, an
+[AXI principle](https://axi.md) by its number, or [ADR 0004](../../docs/adrs/0004-discoverable-commands.md#decision)).
 
 ## More
 
