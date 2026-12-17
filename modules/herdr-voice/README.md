@@ -50,8 +50,8 @@ active step's main button, and you can run setup again any time.
 
 ## The key and the palette
 
-Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, edit
-your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
+Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
+"Toggle key" in the popup's settings, or edit your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
 `herdr-voice.popup`, also in the palette as "Dictate: start or finish", "Dictate: cancel" and "Dictation: set up,
 last result and settings".
 
