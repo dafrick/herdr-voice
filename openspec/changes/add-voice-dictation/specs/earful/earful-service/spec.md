@@ -107,7 +107,11 @@ only read (bare `earful`, `status`, `version`, `--help`) SHALL NOT start the ser
 
 #### Scenario: Start from the CLI
 - **WHEN** a client runs `earful start --sink herdr-terminal --terminal t3 --json`
-- **THEN** a dictation starts and the command prints its id and returns
+- **THEN** a dictation starts and, once it records, the command prints its id and returns
+
+#### Scenario: List devices from the CLI
+- **WHEN** a client runs `earful devices list --json`
+- **THEN** it prints each input device's name and which one is the default
 
 #### Scenario: Version without service
 - **GIVEN** the service is not running
@@ -118,6 +122,18 @@ only read (bare `earful`, `status`, `version`, `--help`) SHALL NOT start the ser
 - **GIVEN** the service is not running
 - **WHEN** a client runs `earful status --json`
 - **THEN** it reports that the service is not running and no service is started
+
+### Requirement: CLI start waits for the microphone
+`earful start` SHALL return only once the dictation records or has ended, waiting at most 3 seconds for the
+microphone. When the dictation ends before it records (such as `error_mic` or `error_no_mic`), it SHALL print that
+outcome as its error code, with the outcome's detail, and exit 1. When the microphone is still opening after 3
+seconds, it SHALL say the dictation is still starting.
+
+#### Scenario: Start without a working microphone
+- **GIVEN** the input device cannot be opened
+- **WHEN** a client runs `earful start --json`
+- **THEN** the command prints the error code `error_mic` with the device's name and a hint to run
+  `earful devices list`, and exits 1
 
 ### Requirement: Stopping the service
 The system SHALL provide `earful service stop`, which stops the service once active and queued sessions finish, and

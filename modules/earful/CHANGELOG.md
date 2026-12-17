@@ -2,6 +2,33 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+Rename this heading to the version when it is released; the sections below carry over into its notes.
+
+### Changes since 0.1.0-rc.1
+
+- `earful start` returns once the microphone records (it waits up to 3 seconds). When the microphone cannot be
+  used, it fails with `error_mic` or `error_no_mic`, naming the device, instead of printing an id.
+- `earful devices list` lists the input devices.
+
+### Install
+
+- Not on NixOS: unpack the tarball as [the README](https://github.com/dafrick/herdr-voice/blob/main/modules/earful/README.md#install)
+  says. On NixOS it does not run, as it cannot find `libasound.so.2`.
+- With Nix, and on NixOS: `nix profile add github:dafrick/herdr-voice/earful-v<version>#earful`. It builds from
+  source, which takes a few minutes.
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-<version>-linux-<arch>.tar.gz -R dafrick/herdr-voice && echo verified
+```
+
 ## 0.1.0-rc.1
 
 First pre-release of Earful.

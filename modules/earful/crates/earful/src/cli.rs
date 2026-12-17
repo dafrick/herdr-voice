@@ -11,11 +11,12 @@ use clap::{Parser, Subcommand};
 use earful_proto::PROTOCOL_VERSION;
 use earful_proto::errors::ErrorCode;
 use earful_proto::rpc::{
-    DictationCancel, DictationFinish, DictationStart, DictationStatus, ResultLast, ServiceStop,
+    DevicesList, DictationCancel, DictationFinish, DictationStart, DictationStatus, ResultLast,
+    ServiceStop,
 };
 use earful_proto::types::{
     DictationCancelParams, DictationFinishParams, DictationResult, DictationStartParams, Empty,
-    OutcomeCode, ServiceStopParams, Sink, State, Target,
+    Outcome, OutcomeCode, ServiceStopParams, SessionState, Sink, State, Target,
 };
 use serde_json::json;
 
@@ -37,6 +38,7 @@ use crate::serve;
   earful finish
   earful last --json
   earful models install base
+  earful devices list
   earful config set language=de
   earful status
 
@@ -52,7 +54,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Start a dictation and print its id; the text goes to the sink once you finish. Starts the service.
+    /// Start a dictation and print its id once the microphone records; the text goes to the sink once you
+    /// finish. Fails when the microphone cannot be used. Starts the service.
     #[command(
         after_help = "Examples:\n  earful start --sink clipboard\n  earful start --sink herdr-terminal --terminal t7 --json\n  earful start --sink return --limit 60"
     )]
@@ -109,6 +112,12 @@ enum Command {
         after_help = "Examples:\n  earful models list\n  earful models install base --wait"
     )]
     Models(settings::ModelsCommand),
+    /// List the input devices (microphones).
+    #[command(
+        subcommand,
+        after_help = "Examples:\n  earful devices list\n  earful devices list --json"
+    )]
+    Devices(DevicesCommand),
     /// Run the service in the foreground. Clients start it on their own; run this only to watch it.
     #[command(after_help = "Examples:\n  earful serve\n  earful serve --detach")]
     Serve {
@@ -157,6 +166,13 @@ enum ServiceCommand {
         #[arg(long)]
         now: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum DevicesCommand {
+    /// List the input devices and which one is the system's default. Starts the service.
+    #[command(after_help = "Examples:\n  earful devices list\n  earful devices list --json")]
+    List,
 }
 
 /// Runs the CLI with the process's arguments.
@@ -329,6 +345,7 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
         Some(Command::Service(ServiceCommand::Stop { now })) => stop(now),
         Some(Command::Config(command)) => settings::config(command),
         Some(Command::Models(command)) => settings::models(command),
+        Some(Command::Devices(DevicesCommand::List)) => devices(),
     }
 }
 
@@ -476,6 +493,9 @@ fn sink_name(sink: Sink) -> String {
         .unwrap_or_default()
 }
 
+/// How long `earful start` waits for the microphone to record before it returns anyway.
+const START_WAIT: Duration = Duration::from_secs(3);
+
 fn start(params: DictationStartParams) -> Result<Output, Failure> {
     let paths = paths()?;
     let sink = sink_name(params.sink);
@@ -483,19 +503,122 @@ fn start(params: DictationStartParams) -> Result<Output, Failure> {
         let mut client = client::connect_or_start(&paths)
             .await
             .map_err(start_failure)?;
-        let started = client
+        let id = client
             .call::<DictationStart>(&params)
             .await
-            .map_err(service_failure)?;
-        Ok(Output::new(
-            json!({"id": started.id}),
-            format!(
-                "Dictating ({}), text to {sink}. Speak, then run `earful finish`.",
-                started.id
-            ),
-        )
-        .next(&["earful finish", "earful cancel", "earful status"]))
+            .map_err(service_failure)?
+            .id;
+        // The microphone opens after the start is accepted: wait until it records, or the dictation ends.
+        let deadline = tokio::time::Instant::now() + START_WAIT;
+        let recording = loop {
+            let state = client
+                .call::<DictationStatus>(&Empty {})
+                .await
+                .map_err(service_failure)?;
+            match state.sessions.iter().find(|s| s.id == id) {
+                Some(session) if session.state != SessionState::Starting => break true,
+                Some(_) => {}
+                None => return ended_at_start(&id, state.last_outcome.filter(|o| o.id == id)),
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break false;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        };
+        let output = if recording {
+            Output::new(
+                json!({"id": id, "state": "recording"}),
+                format!("Dictating ({id}), text to {sink}. Speak, then run `earful finish`."),
+            )
+        } else {
+            Output::new(
+                json!({"id": id, "state": "starting"}),
+                format!(
+                    "Started {id}, text to {sink}, but the microphone has not delivered audio yet. Run `earful status`; speak once it says recording."
+                ),
+            )
+        };
+        Ok(output.next(&["earful finish", "earful cancel", "earful status"]))
     })
+}
+
+/// The dictation `id` ended before it recorded: say why. An outcome that delivered something is no failure.
+fn ended_at_start(id: &str, outcome: Option<Outcome>) -> Result<Output, Failure> {
+    let devices_hint = "Run `earful devices list` to see the microphones, pick one with `earful config set device=NAME`, or check the system's sound settings.";
+    let Some(outcome) = outcome else {
+        return Err(Failure::new(
+            "error_internal",
+            format!("Dictation {id} ended before it recorded"),
+            "Run `earful status` to see what the service is doing.",
+        ));
+    };
+    let detail = outcome
+        .detail
+        .as_deref()
+        .map(|d| format!(": {d}"))
+        .unwrap_or_default();
+    let code = serde_json::to_value(outcome.code)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| "error_internal".into());
+    let (message, hint) = match outcome.code {
+        OutcomeCode::ErrorNoMic => (format!("No microphone found{detail}"), devices_hint),
+        OutcomeCode::ErrorMic => (format!("Couldn't use the microphone{detail}"), devices_hint),
+        OutcomeCode::ErrorModel => (
+            format!("The speech model failed{detail}"),
+            "Run `earful models list`; install one with `earful models install base --wait`.",
+        ),
+        OutcomeCode::Cancelled => (
+            format!("Dictation {id} was cancelled before it recorded"),
+            "Start again with `earful start`.",
+        ),
+        OutcomeCode::ErrorInternal | OutcomeCode::Unknown => (
+            format!("Dictation {id} failed before it recorded{detail}"),
+            "Run `earful status` to see what the service is doing.",
+        ),
+        OutcomeCode::Inserted
+        | OutcomeCode::Returned
+        | OutcomeCode::Copied
+        | OutcomeCode::FallbackCopied
+        | OutcomeCode::Kept
+        | OutcomeCode::NoSpeech => {
+            return Ok(Output::new(
+                json!({"id": id, "state": "ended", "outcome": code}),
+                format!("Dictation {id} already ended ({code})."),
+            )
+            .next(&["earful last", "earful status"]));
+        }
+    };
+    Err(Failure::new(&code, message, hint))
+}
+
+fn devices() -> Result<Output, Failure> {
+    let paths = paths()?;
+    let devices = runtime()?.block_on(async {
+        let mut client = client::connect_or_start(&paths)
+            .await
+            .map_err(start_failure)?;
+        client
+            .call::<DevicesList>(&Empty {})
+            .await
+            .map_err(service_failure)
+    })?;
+    let text = if devices.is_empty() {
+        "No input devices found. Check that a microphone is connected and that the system's sound settings show it."
+            .to_string()
+    } else {
+        let mut out = format!("{} input device(s):", devices.len());
+        for device in &devices {
+            out.push_str(&format!(
+                "\n  {}{}",
+                device.name,
+                if device.default { "  (default)" } else { "" }
+            ));
+        }
+        out
+    };
+    Ok(Output::new(json!({"devices": devices}), text)
+        .next(&["earful config set device=NAME", "earful start"]))
 }
 
 fn no_session(why: &str) -> Failure {
