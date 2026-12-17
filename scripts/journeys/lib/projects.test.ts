@@ -14,12 +14,14 @@ test("every module with tests/journeys/ is a project with its docs and its mod; 
       name: "journey-sample",
       testDir: "scripts/journeys/sample/tests/journeys",
       docs: "scripts/journeys/sample/docs/journeys",
+      demo: "scripts/journeys/sample/docs/demo.gif",
       mods: [{ name: "journey-sample", dir: "scripts/journeys/sample/mod" }],
     },
     {
       name: "herdr-voice",
       testDir: "modules/herdr-voice/tests/journeys",
       docs: "modules/herdr-voice/docs/journeys",
+      demo: "modules/herdr-voice/docs/demo.gif",
       mods: [{ name: "herdr-voice", dir: "modules/herdr-voice/mod" }],
     },
   ]);

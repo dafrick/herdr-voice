@@ -9,7 +9,7 @@
 // screenshot that is within tolerance of the committed one. So the copy matches byte for byte unless a graph, an
 // assertion, a storyboard or a screenshot beyond the tolerance changed, or a file is missing or left over.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { formatProblem, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
@@ -49,6 +49,19 @@ export function staleProblems(project: JourneyProjectSpec, committed: string, fr
     };
   });
 }
+
+/** The problem journey-check reports for the demo GIF (`committed`, and `fresh` from the run), or null. */
+export function demoProblem(project: JourneyProjectSpec, committed: string, fresh: string): Problem | null {
+  const has = [existsSync(committed), existsSync(fresh)];
+  const what = has[0] && !has[1] ? "is left over; delete it"
+    : !has[0] && has[1] ? "is not committed"
+    : has[0] && !readFileSync(committed).equals(readFileSync(fresh)) ? "is out of date"
+    : null;
+  return what && { file: project.demo, rule: "journey.stale", message: `the demo GIF ${what}; run \`just journey-run\` and commit the result` };
+}
+
+/** Where journey-check writes a project's demo GIF (playwright.config.ts). */
+const freshDemo = (out: string, p: JourneyProjectSpec) => join(out, `${p.name}.demo.gif`);
 
 /** Journey names in a docs/journeys/ folder: its graph files. */
 function listJourneys(dir: string): string[] {
@@ -91,13 +104,17 @@ function main(mode: string | undefined): number {
     mkdirSync(join(out, p.name), { recursive: true });
     const committed = join(repoRoot, p.docs);
     if (existsSync(committed)) cpSync(committed, join(out, p.name), { recursive: true });
+    if (existsSync(join(repoRoot, p.demo))) copyFileSync(join(repoRoot, p.demo), freshDemo(out, p));
   }
   const status = playwright({ JOURNEY_WRITE: "1", JOURNEY_OUT_DIR: out });
   if (status !== 0) {
     console.error("journey-check: a journey failed (above); the UI no longer matches it, or it could not run");
     return 1;
   }
-  const problems = projects.flatMap((p) => staleProblems(p, join(repoRoot, p.docs), join(out, p.name)));
+  const problems = projects.flatMap((p) => [
+    ...staleProblems(p, join(repoRoot, p.docs), join(out, p.name)),
+    ...[demoProblem(p, join(repoRoot, p.demo), freshDemo(out, p))].filter((x) => x !== null),
+  ]);
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length) return 1;
   console.log("journey-check: every storyboard is up to date");

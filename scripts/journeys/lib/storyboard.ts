@@ -13,6 +13,8 @@ export const files = {
   storyboard: (journey: string) => `${journey}.html`,
   graph: (journey: string) => `${journey}.json`,
   shot: (journey: string, step: string) => `${journey}/${step}.png`,
+  /** A frame taken inside a step (`journey.frame()`), the `n`th; a step id has no dot, so no name is taken twice. */
+  frame: (journey: string, step: string, n: number) => `${journey}/${step}.${n}.png`,
   gif: (journey: string, path: string) => `${journey}-${path}.gif`,
   index: "index.html",
 };
