@@ -1,8 +1,9 @@
 // Finding Earful and its protocol fit (mod/lib/earful.js, design 9, ADR 0010, ADR 0016).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { protocolFit, resolveEarful } from "../../mod/lib/earful.js";
+import { MOD_VERSION, protocolFit, resolveEarful } from "../../mod/lib/earful.js";
 
 test("protocol fit: same major and at least our minor", () => {
   assert.equal(protocolFit("1.0.0", "1.0.0"), "ok");
@@ -108,4 +109,9 @@ test("the popup subscribes to the topics it asks for", async () => {
   const { client } = await connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => socket, bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep: never, topics: ["state"] });
   assert.deepEqual(sent.find((m) => m.method === "events.subscribe")?.params.topics, ["state"]);
   client.close();
+});
+
+test("the version the mod says in hello is the version in mod.json", () => {
+  const mod = JSON.parse(readFileSync(new URL("../../mod/mod.json", import.meta.url), "utf8"));
+  assert.equal(MOD_VERSION, mod.version);
 });

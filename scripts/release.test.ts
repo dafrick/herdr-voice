@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, parseReadelf, tarballFiles, variantPath,
+  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -127,6 +127,12 @@ test("finds x86-64-v3 in /proc/cpuinfo flags", () => {
 test("an Earful release attaches a tarball per architecture and the schema; the mod a zip", () => {
   assert.deepEqual(expectedAssets("earful", "0.1.0"), ["earful-0.1.0-linux-x86_64.tar.gz", "earful-0.1.0-linux-aarch64.tar.gz", "earful.openrpc.json"]);
   assert.deepEqual(expectedAssets("herdr-voice", "0.2.0"), ["herdr-voice-0.2.0.zip"]);
+});
+
+test("a mod zip needs RECIPE.md, preview.png, the licence and the lock file", () => {
+  const all = ["RECIPE.md", "preview.png", "LICENSE", "earful.lock.json", "mod.json"];
+  assert.deepEqual(modZipMissing(all), []);
+  assert.deepEqual(modZipMissing(all.filter((f) => f !== "LICENSE")), ["LICENSE"]);
 });
 
 test("SHA256SUMS is written in the form sha256sum -c reads, and read back", () => {

@@ -1,6 +1,6 @@
 # The mod's release (add-repo-foundation design 5, task 4.2; ADR 0016). On a `herdr-voice-vX.Y.Z` tag: `pack` runs
 # `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the mod
-# with herdr-app and zips it with RECIPE.md and preview.png; `publish` creates the release with SHA256SUMS and a
+# with herdr-app and zips it with RECIPE.md, preview.png and LICENSE; `publish` creates the release with SHA256SUMS and a
 # build attestation, only if `pack` passed, and refuses a mod without a lock file. Run by hand (workflow_dispatch),
 # or on a pull request that changes the release files, it is a dry run with a read-only token. Like Earful's release
 # it restores no cache.

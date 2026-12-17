@@ -8,7 +8,8 @@ import { EarfulError, RpcClient } from "./rpc.js";
 
 /** Who the mod says it is in `hello`; Earful shows it to other clients as the owner of a dictation. */
 export const CLIENT_NAME = "herdr-voice";
-export const MOD_VERSION = "0.0.0";
+/** `version` in mod.json; a test keeps the two equal (a mod cannot read its own mod.json cheaply). */
+export const MOD_VERSION = "0.1.0-rc.1";
 
 /** The events the mic follows; the popup follows only `state`. */
 export const TOPICS = [TOPIC.state, TOPIC.level, TOPIC.result];
