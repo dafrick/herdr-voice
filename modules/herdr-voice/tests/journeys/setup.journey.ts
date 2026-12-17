@@ -529,6 +529,11 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
     });
 
+    test("Run setup again", async ({ herdr, journey, earful }) => {
+      await prepare(earful);
+      await setupDoneThenAgain(herdr, journey);
+    });
+
     test("Skip the practice", async ({ herdr, journey, earful }) => {
       await prepare(earful);
       let terminal = "";
@@ -569,6 +574,42 @@ test.describe("J1.2 Install, first run and practice", () => {
     });
   });
 });
+
+/** Setup ended (practice skipped, Done); later the palette opens the settings, and "Run setup again" reaches setup. */
+async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
+  await journey.note("start-placed", "Earful, a model, the key and the mic are there; only the practice is left", async () => {
+    await expect(herdr).toShowInMod(mod, "mic");
+  });
+  await openSetup(herdr, journey, "choose-setup-practice", "run again", "open-palette-placed");
+  await journey.you("skip-then-done", "You press S: “Skip”, then Enter: “Done”", async () => {
+    await herdr.key("s");
+    await expect(herdr).toShowInMod(popup, "step:done");
+    await herdr.key("Return");
+    await expect(herdr).not.toShowOverlay(mod);
+  });
+  await journey.you("open-palette-done", "Later, you open the palette and type “Voice: set up”", async () => {
+    await herdr.key("p", "Control_L", "Shift_L");
+    await herdr.type("Voice: set up");
+  });
+  await journey.you("choose-settings", "You choose “Voice: set up and settings”", async () => {
+    await herdr.key("Return");
+    await expect(herdr).toShowOverlay(mod);
+  });
+  await journey.check("settings-run-again", "Setup has ended, so the settings open, with “Run setup again” at the top", async () => {
+    await expect(herdr).toShowInMod(popup, "Run setup again");
+    await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
+  });
+  await journey.you("run-again", "You press S: “Run setup again”", async () => {
+    await herdr.key("s");
+    await expect(herdr).toShowInMod(popup, "view:dialog");
+  });
+  await journey.outcome("setup-again", "Setup runs again: the done steps are ticked and it offers the practice", async () => {
+    await expect(herdr).toShowInMod(popup, "step:practice");
+    await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
+    await expect(herdr).toShowInMod(popup, "Try it");
+    expect(herdr.shared("herdr-voice.setup-done")).toBe(false);
+  });
+}
 
 /** The first steps of a path where only the practice is left: setup opened from the palette at "Try it". */
 async function practiceOffered(herdr: Herdr, journey: Journey, branch: string) {

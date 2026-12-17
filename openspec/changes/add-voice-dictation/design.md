@@ -715,7 +715,8 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   settings" opens it with `mod.open`, which needs no copy of the mod in the layout, so setup can
   start before the mic is placed; the mic opens it from its setup badge. After setup has ended (shared
   `herdr-voice.setup-done`) the palette entry opens the last result and settings, whose "Mic" row has "Remove the
-  mic" or "Set up…". Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
+  mic" or "Set up…", and whose header has "Run setup again" (S), which clears `herdr-voice.setup-done` and shows
+  setup, so the palette opens setup again until it ends. Enter runs the active step's main button, S its Skip, the arrow keys move through a list.
 - **Install.** The lock file is read from the mod's folder; its URLs must be Earful's GitHub releases (journeys
   also allow `http://127.0.0.1:<port>/`, and only with `HERDR_JOURNEY_SANDBOX=1`). `uname -m` picks the asset;
   each install works in a new folder of its own (`mktemp -d bin/.install-XXXXXX`), so a crashed run's leftovers are

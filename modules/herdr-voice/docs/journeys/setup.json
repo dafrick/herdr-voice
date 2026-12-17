@@ -125,7 +125,7 @@
     {
       "id": "open-palette",
       "kind": "you",
-      "title": "You open the palette and type “Dictation”",
+      "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
       "row": 0,
@@ -141,7 +141,7 @@
     {
       "id": "open-palette-agent",
       "kind": "you",
-      "title": "You open the palette and type “Dictation”",
+      "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
       "row": 1,
@@ -153,7 +153,7 @@
     {
       "id": "open-palette-main",
       "kind": "you",
-      "title": "You open the palette and type “Dictation”",
+      "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
       "row": 2,
@@ -165,7 +165,7 @@
     {
       "id": "open-palette-placed",
       "kind": "you",
-      "title": "You open the palette and type “Dictation”",
+      "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
       "row": 3,
@@ -190,7 +190,7 @@
     {
       "id": "open-palette-placed-agent",
       "kind": "you",
-      "title": "You open the palette and type “Dictation”",
+      "title": "You open the palette and type “Voice: set up”",
       "checks": [],
       "column": 1,
       "row": 5,
@@ -201,7 +201,7 @@
     {
       "id": "choose-setup-install",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -216,7 +216,7 @@
     {
       "id": "choose-setup-key-taken",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -229,7 +229,7 @@
     {
       "id": "choose-setup-path",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -242,7 +242,7 @@
     {
       "id": "choose-setup-old",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -255,7 +255,7 @@
     {
       "id": "choose-setup-main",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -269,7 +269,7 @@
     {
       "id": "choose-setup-no-model",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -282,7 +282,7 @@
     {
       "id": "choose-setup-practice",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -307,7 +307,7 @@
     {
       "id": "choose-setup-practice-agent",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -320,7 +320,7 @@
     {
       "id": "choose-setup-skip",
       "kind": "you",
-      "title": "You choose “Dictation: set up, last result and settings”",
+      "title": "You choose “Voice: set up and settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
@@ -333,10 +333,10 @@
     {
       "id": "install-offered",
       "kind": "check",
-      "title": "Setup offers to install the dictation service",
+      "title": "Setup offers to install the dictation service and says why: speech to text on this machine, no audio leaves it",
       "checks": [
         "herdr-voice/popup shows \"Install the dictation service\"",
-        "herdr-voice/popup shows \"Downloads Earful 0.1.0 and checks it. No root needed.\"",
+        "herdr-voice/popup shows \"Earful, a separate local service, turns your speech into text on this machine. No audio leaves it. Downloads Earful 0.1.0 and checks it. No root needed.\"",
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
@@ -350,13 +350,15 @@
     {
       "id": "key-taken",
       "kind": "check",
-      "title": "Setup says Ctrl+Space is taken and offers three other keys",
+      "title": "Setup says Ctrl+Space is taken and lists the three other free keys to pick from",
       "checks": [
-        "herdr-voice/popup shows \"Ctrl+Space is already in use; pick another key.\"",
+        "herdr-voice/popup shows \"Ctrl+Space is already in use; pick another key. Press it in a terminal to start and to finish. Click one, or use ↑/↓ and Enter.\"",
         "herdr-voice/popup does not show \"space.select:1\"",
-        "herdr-voice/popup shows \"Use Ctrl+Alt+Space\"",
-        "herdr-voice/popup shows \"Use Alt+Shift+Space\"",
-        "herdr-voice/popup shows \"Use F8\""
+        "herdr-voice/popup does not show \"Ctrl+Space · suggested\"",
+        "herdr-voice/popup shows \"Ctrl+Alt+Space\"",
+        "herdr-voice/popup shows \"Alt+Shift+Space\"",
+        "herdr-voice/popup shows \"F8\"",
+        "herdr-voice/popup shows \"Use Ctrl+Alt+Space\""
       ],
       "column": 3,
       "row": 1,
@@ -372,6 +374,8 @@
         "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
         "herdr-voice/popup shows \"Speech model: base\"",
         "herdr-voice/popup shows \"step:key\"",
+        "herdr-voice/popup shows \"Ctrl+Space · suggested\"",
+        "herdr-voice/popup shows \"F8\"",
         "herdr-voice/popup shows \"Use Ctrl+Space\""
       ],
       "column": 3,
@@ -426,9 +430,10 @@
     {
       "id": "practice-offered",
       "kind": "check",
-      "title": "Setup asks you to try it",
+      "title": "Setup asks you to try it with the real mic",
       "checks": [
-        "herdr-voice/popup shows \"step:practice\""
+        "herdr-voice/popup shows \"step:practice\"",
+        "herdr-voice/popup shows \"Try it\""
       ],
       "column": 3,
       "row": 6,
@@ -495,11 +500,11 @@
       ]
     },
     {
-      "id": "use-other-key",
+      "id": "pick-f8",
       "kind": "you",
-      "title": "You press Enter: “Use Ctrl+Alt+Space”",
+      "title": "You press ↓ twice, to F8",
       "checks": [
-        "herdr-voice/popup shows \"Toggle key: Ctrl+Alt+Space\""
+        "herdr-voice/popup shows \"Use F8\""
       ],
       "column": 4,
       "row": 1,
@@ -599,14 +604,17 @@
       ]
     },
     {
-      "id": "practice-silent",
+      "id": "try-it",
       "kind": "you",
-      "title": "You press Ctrl+Space and speak, but the default microphone hears nothing",
-      "checks": [],
+      "title": "You press Enter: “Try it”",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
       "column": 4,
       "row": 9,
       "paths": [
-        "practice-not-heard"
+        "practice-not-heard",
+        "text-looks-wrong"
       ]
     },
     {
@@ -636,17 +644,6 @@
       ]
     },
     {
-      "id": "practice-start-placed",
-      "kind": "you",
-      "title": "You press Ctrl+Space and read the sentence aloud",
-      "checks": [],
-      "column": 4,
-      "row": 12,
-      "paths": [
-        "text-looks-wrong"
-      ]
-    },
-    {
       "id": "verify-failed",
       "kind": "outcome",
       "title": "The download fails verification and nothing is installed",
@@ -660,12 +657,11 @@
       ]
     },
     {
-      "id": "other-key-set",
-      "kind": "outcome",
-      "title": "Ctrl+Alt+Space toggles dictation; your Ctrl+Space binding is kept",
+      "id": "use-other-key",
+      "kind": "you",
+      "title": "You press Enter: “Use F8”",
       "checks": [
-        "herdr-voice/popup shows \"Toggle key: Ctrl+Alt+Space\"",
-        "herdr-voice/popup shows \"step:mic\""
+        "herdr-voice/popup shows \"Toggle key: F8\""
       ],
       "column": 5,
       "row": 1,
@@ -779,32 +775,31 @@
       ]
     },
     {
-      "id": "cant-hear",
-      "kind": "outcome",
-      "title": "After 4 seconds of silence setup says it can't hear you and lists the microphones with their live levels",
+      "id": "coach",
+      "kind": "check",
+      "title": "Setup steps aside to a window above the mic: press Ctrl+Space or click the mic, and read the sentence",
       "checks": [
-        "herdr-voice/popup shows \"We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.\"",
-        "herdr-voice/popup shows \"practice:flat\"",
-        "herdr-voice/popup shows \"session:none\"",
-        "herdr-voice/popup shows \"System default (Built-in Microphone)\"",
-        "herdr-voice/popup shows \"Built-in Microphone\"",
-        "herdr-voice/popup shows \"heard:USB Headset\"",
-        "herdr-voice/popup does not show \"heard:Built-in Microphone\""
+        "herdr-voice/popup shows \"Press Ctrl+Space or click the mic, then read aloud:\"",
+        "herdr-voice/popup shows \"“Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"arrow:mic\"",
+        "herdr-voice shows \"mic\""
       ],
       "column": 5,
       "row": 9,
       "paths": [
-        "practice-not-heard"
+        "practice-not-heard",
+        "text-looks-wrong"
       ]
     },
     {
       "id": "setup-skipped",
       "kind": "outcome",
-      "title": "Setup is done without the practice: “You're set”, the practice marked as skipped",
+      "title": "Setup is done without the practice: “You're set”, the practice marked as skipped, and Done",
       "checks": [
         "herdr-voice/popup shows \"You're set. Press Ctrl+Space in a terminal to dictate.\"",
         "herdr-voice/popup shows \"Practice skipped\"",
-        "herdr-voice/popup does not show \"That's it\""
+        "herdr-voice/popup does not show \"That's it\"",
+        "herdr-voice/popup shows \"Done\""
       ],
       "column": 5,
       "row": 10,
@@ -827,16 +822,17 @@
       ]
     },
     {
-      "id": "practice-recording-placed",
-      "kind": "check",
-      "title": "Setup coaches you while it records",
+      "id": "other-key-set",
+      "kind": "outcome",
+      "title": "F8 toggles dictation; your Ctrl+Space binding is kept",
       "checks": [
-        "herdr-voice/popup shows \"practice:recording\""
+        "herdr-voice/popup shows \"Toggle key: F8\"",
+        "herdr-voice/popup shows \"step:mic\""
       ],
-      "column": 5,
-      "row": 12,
+      "column": 6,
+      "row": 0,
       "paths": [
-        "text-looks-wrong"
+        "ctrl-space-already-taken"
       ]
     },
     {
@@ -847,7 +843,7 @@
         "herdr-voice/popup shows \"Speech model: base\""
       ],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "download-and-model-pick"
       ]
@@ -860,7 +856,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "earful-on-path-reused-practice-heard"
       ]
@@ -874,7 +870,7 @@
         "no floating block \"herdr-voice-mic\""
       ],
       "column": 6,
-      "row": 2,
+      "row": 3,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -888,20 +884,18 @@
         "herdr-voice/popup shows \"Download tiny\""
       ],
       "column": 6,
-      "row": 3,
+      "row": 4,
       "paths": [
         "model-download-fails"
       ]
     },
     {
-      "id": "pick-headset",
+      "id": "practice-silent",
       "kind": "you",
-      "title": "You press ↓ three times, to USB Headset",
-      "checks": [
-        "herdr-voice/popup shows \"Use USB Headset\""
-      ],
+      "title": "You press Ctrl+Space and speak, but the default microphone hears nothing",
+      "checks": [],
       "column": 6,
-      "row": 4,
+      "row": 5,
       "paths": [
         "practice-not-heard"
       ]
@@ -909,36 +903,38 @@
     {
       "id": "dictate-after-skip",
       "kind": "you",
-      "title": "You close setup with Esc and press Ctrl+Space in the agent's pane",
-      "checks": [
-        "no overlay \"herdr-voice\""
-      ],
-      "column": 6,
-      "row": 5,
-      "paths": [
-        "skip-the-practice"
-      ]
-    },
-    {
-      "id": "close-setup",
-      "kind": "you",
-      "title": "You close setup with Esc and press Ctrl+Space in the agent's pane",
+      "title": "You press Enter: “Done”, then Ctrl+Space in the agent's pane",
       "checks": [
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
       "row": 6,
       "paths": [
+        "skip-the-practice"
+      ]
+    },
+    {
+      "id": "try-it-key",
+      "kind": "you",
+      "title": "You press Enter: “Try it”",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
+      "column": 6,
+      "row": 7,
+      "paths": [
         "skip-use-the-key"
       ]
     },
     {
-      "id": "practice-finish-placed",
+      "id": "practice-click",
       "kind": "you",
-      "title": "You press Ctrl+Space again",
-      "checks": [],
+      "title": "You click the mic and read the sentence aloud",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
       "column": 6,
-      "row": 7,
+      "row": 8,
       "paths": [
         "text-looks-wrong"
       ]
@@ -960,11 +956,12 @@
     {
       "id": "mic-added",
       "kind": "outcome",
-      "title": "The mic is at the bottom right; setup asks you to try it",
+      "title": "The mic is at the bottom right; setup asks you to try it with the real mic",
       "checks": [
         "shows floating block \"herdr-voice-mic\", drawn",
         "herdr-voice/popup shows \"The mic is at the bottom right\"",
-        "herdr-voice/popup shows \"step:practice\""
+        "herdr-voice/popup shows \"step:practice\"",
+        "herdr-voice/popup shows \"Try it\""
       ],
       "column": 7,
       "row": 1,
@@ -987,11 +984,18 @@
       ]
     },
     {
-      "id": "use-headset",
-      "kind": "you",
-      "title": "You press Enter: “Use USB Headset”",
+      "id": "cant-hear",
+      "kind": "outcome",
+      "title": "After 4 seconds of silence setup stops the practice, says it can't hear you and lists the microphones with their live levels",
       "checks": [
-        "herdr-voice/popup shows \"practice:idle\""
+        "herdr-voice/popup shows \"We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.\"",
+        "herdr-voice shows \"Discarded\"",
+        "herdr-voice/popup shows \"practice:flat\"",
+        "herdr-voice/popup shows \"session:none\"",
+        "herdr-voice/popup shows \"System default (Built-in Microphone)\"",
+        "herdr-voice/popup shows \"Built-in Microphone\"",
+        "herdr-voice/popup shows \"heard:USB Headset\"",
+        "herdr-voice/popup does not show \"heard:Built-in Microphone\""
       ],
       "column": 7,
       "row": 3,
@@ -1013,10 +1017,14 @@
       ]
     },
     {
-      "id": "finish-key-only",
-      "kind": "you",
-      "title": "You read the sentence and press Ctrl+Space again",
-      "checks": [],
+      "id": "coach-key",
+      "kind": "check",
+      "title": "Setup steps aside and teaches the key alone: press Ctrl+Space and read the sentence",
+      "checks": [
+        "herdr-voice/popup shows \"Press Ctrl+Space, then read aloud:\"",
+        "herdr-voice/popup does not show \"Press Ctrl+Space or click the mic, then read aloud:\"",
+        "herdr-voice/popup does not show \"arrow:mic\""
+      ],
       "column": 7,
       "row": 5,
       "paths": [
@@ -1024,13 +1032,12 @@
       ]
     },
     {
-      "id": "practice-heard-placed",
-      "kind": "outcome",
-      "title": "Setup shows what you said and “That's it”",
+      "id": "practice-recording-click",
+      "kind": "check",
+      "title": "The mic records, its bars following your voice; setup tells you to speak",
       "checks": [
-        "herdr-voice/popup shows \"That's it\"",
-        "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\"",
-        "herdr-voice/popup shows \"The text looks wrong\""
+        "herdr-voice shows \"recording\"",
+        "herdr-voice/popup shows \"practice:recording\""
       ],
       "column": 7,
       "row": 6,
@@ -1039,10 +1046,12 @@
       ]
     },
     {
-      "id": "practice-start",
+      "id": "try-it-agent",
       "kind": "you",
-      "title": "You press Ctrl+Space and read the sentence aloud",
-      "checks": [],
+      "title": "You press Enter: “Try it”",
+      "checks": [
+        "herdr-voice/popup shows \"view:window\""
+      ],
       "column": 8,
       "row": 0,
       "paths": [
@@ -1050,11 +1059,11 @@
       ]
     },
     {
-      "id": "headset-picked",
-      "kind": "check",
-      "title": "Setup uses the headset and asks you to try again",
+      "id": "pick-headset",
+      "kind": "you",
+      "title": "You press ↓ three times, to USB Headset",
       "checks": [
-        "herdr-voice/popup shows \"Microphone: USB Headset. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\""
+        "herdr-voice/popup shows \"Use USB Headset\""
       ],
       "column": 8,
       "row": 1,
@@ -1074,13 +1083,10 @@
       ]
     },
     {
-      "id": "key-only-inserted",
-      "kind": "outcome",
-      "title": "The text is in the agent's input, not sent",
-      "checks": [
-        "the terminal shows \"> Open the settings file and add a test for the parser.\"",
-        "the terminal does not show \"sent:\""
-      ],
+      "id": "practice-start-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space and read the sentence aloud",
+      "checks": [],
       "column": 8,
       "row": 3,
       "paths": [
@@ -1088,12 +1094,10 @@
       ]
     },
     {
-      "id": "text-wrong",
+      "id": "practice-finish-click",
       "kind": "you",
-      "title": "The text is not what you said: you press W, “The text looks wrong”",
-      "checks": [
-        "herdr-voice/popup shows \"Try a larger model\""
-      ],
+      "title": "You click ■ on the mic",
+      "checks": [],
       "column": 8,
       "row": 4,
       "paths": [
@@ -1101,11 +1105,15 @@
       ]
     },
     {
-      "id": "practice-recording",
+      "id": "coach-agent",
       "kind": "check",
-      "title": "Setup coaches you while it records",
+      "title": "Setup steps aside to a window above the mic: press Ctrl+Space or click the mic, and read the sentence",
       "checks": [
-        "herdr-voice/popup shows \"practice:recording\""
+        "herdr-voice/popup shows \"view:window\"",
+        "herdr-voice/popup shows \"Press Ctrl+Space or click the mic, then read aloud:\"",
+        "herdr-voice/popup shows \"“Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"arrow:mic\"",
+        "herdr-voice shows \"mic\""
       ],
       "column": 9,
       "row": 0,
@@ -1114,10 +1122,12 @@
       ]
     },
     {
-      "id": "practice-retry",
+      "id": "use-headset",
       "kind": "you",
-      "title": "You press Ctrl+Space and read the sentence aloud",
-      "checks": [],
+      "title": "You press Enter: “Use USB Headset”",
+      "checks": [
+        "herdr-voice/popup shows \"practice:idle\""
+      ],
       "column": 9,
       "row": 1,
       "paths": [
@@ -1140,6 +1150,124 @@
       ]
     },
     {
+      "id": "practice-recording-key",
+      "kind": "check",
+      "title": "With no mic on screen, setup shows the bars following your voice",
+      "checks": [
+        "herdr-voice/popup shows \"practice:recording\"",
+        "herdr-voice/popup shows \"bars\""
+      ],
+      "column": 9,
+      "row": 3,
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "id": "practice-heard-placed",
+      "kind": "outcome",
+      "title": "Setup shows what you said and “That's it”",
+      "checks": [
+        "herdr-voice/popup shows \"That's it\"",
+        "herdr-voice/popup shows \"I heard: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"The text looks wrong\"",
+        "herdr-voice shows \"inserted\""
+      ],
+      "column": 9,
+      "row": 4,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "practice-start",
+      "kind": "you",
+      "title": "You press Ctrl+Space and read the sentence aloud",
+      "checks": [],
+      "column": 10,
+      "row": 0,
+      "paths": [
+        "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "headset-picked",
+      "kind": "check",
+      "title": "Setup uses the headset and asks you to try again",
+      "checks": [
+        "herdr-voice/popup shows \"Microphone: USB Headset. Press Ctrl+Space or click the mic, then read aloud:\""
+      ],
+      "column": 10,
+      "row": 1,
+      "paths": [
+        "practice-not-heard"
+      ]
+    },
+    {
+      "id": "practice-finish-key",
+      "kind": "you",
+      "title": "You press Ctrl+Space again",
+      "checks": [],
+      "column": 10,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "id": "text-wrong",
+      "kind": "you",
+      "title": "The text is not what you said: you press W, “The text looks wrong”",
+      "checks": [
+        "herdr-voice/popup shows \"Try a larger model\""
+      ],
+      "column": 10,
+      "row": 3,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "practice-recording",
+      "kind": "check",
+      "title": "The mic records, its bars following your voice; setup tells you to speak",
+      "checks": [
+        "herdr-voice shows \"recording\"",
+        "herdr-voice/popup shows \"practice:recording\""
+      ],
+      "column": 11,
+      "row": 0,
+      "paths": [
+        "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "id": "practice-retry",
+      "kind": "you",
+      "title": "You press Ctrl+Space and read the sentence aloud",
+      "checks": [],
+      "column": 11,
+      "row": 1,
+      "paths": [
+        "practice-not-heard"
+      ]
+    },
+    {
+      "id": "practice-heard-key",
+      "kind": "outcome",
+      "title": "Setup shows what it heard; nothing is typed anywhere",
+      "checks": [
+        "herdr-voice/popup shows \"I heard: “Open the settings file and add a test for the parser.”\"",
+        "the terminal does not show \"Open the settings\"",
+        "no notification"
+      ],
+      "column": 11,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
       "id": "larger-offered",
       "kind": "check",
       "title": "Setup offers the next model up, small, with its size, or to keep base",
@@ -1148,7 +1276,7 @@
         "herdr-voice/popup shows \"Download small\"",
         "herdr-voice/popup shows \"Keep base\""
       ],
-      "column": 9,
+      "column": 11,
       "row": 3,
       "paths": [
         "text-looks-wrong"
@@ -1159,7 +1287,7 @@
       "kind": "you",
       "title": "You press Ctrl+Space again",
       "checks": [],
-      "column": 10,
+      "column": 12,
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
@@ -1168,14 +1296,28 @@
     {
       "id": "practice-recording-headset",
       "kind": "check",
-      "title": "Setup coaches you while it records from the headset",
+      "title": "The mic records from the headset, its bars following your voice",
       "checks": [
+        "herdr-voice shows \"recording\"",
         "herdr-voice/popup shows \"practice:recording\""
       ],
-      "column": 10,
+      "column": 12,
       "row": 1,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "close-setup",
+      "kind": "you",
+      "title": "You press Enter: “Done”, then Ctrl+Space in the agent's pane",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 12,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -1183,10 +1325,10 @@
       "kind": "you",
       "title": "You press Enter: “Download small”",
       "checks": [
-        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\""
+        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space or click the mic, then read aloud:\""
       ],
-      "column": 10,
-      "row": 2,
+      "column": 12,
+      "row": 3,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1194,15 +1336,17 @@
     {
       "id": "practice-heard",
       "kind": "outcome",
-      "title": "Setup shows what you said and “That's it”; nothing is typed anywhere",
+      "title": "The mic shows its check mark; setup shows “I heard” and “That's it”; nothing is typed anywhere",
       "checks": [
         "herdr-voice/popup shows \"That's it\"",
-        "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice/popup shows \"I heard: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice shows \"inserted\"",
         "the terminal does not show \"Open the settings\"",
+        "herdr-voice/popup shows \"Done\"",
         "herdr-voice/popup shows \"The text looks wrong\"",
         "no notification"
       ],
-      "column": 11,
+      "column": 13,
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
@@ -1213,10 +1357,21 @@
       "kind": "you",
       "title": "You press Ctrl+Space again",
       "checks": [],
-      "column": 11,
+      "column": 13,
       "row": 1,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "finish-key-only",
+      "kind": "you",
+      "title": "You read the sentence and press Ctrl+Space again",
+      "checks": [],
+      "column": 13,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -1224,11 +1379,10 @@
       "kind": "outcome",
       "title": "The larger model is installed and selected; setup asks you to try again",
       "checks": [
-        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “Open the settings file and add a test for the parser.”\"",
-        "herdr-voice/popup shows \"Speech model: small\""
+        "herdr-voice/popup shows \"Now try again with the larger model. Press Ctrl+Space or click the mic, then read aloud:\""
       ],
-      "column": 11,
-      "row": 2,
+      "column": 13,
+      "row": 3,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1238,7 +1392,7 @@
       "kind": "you",
       "title": "You press Enter: “Done”",
       "checks": [],
-      "column": 12,
+      "column": 14,
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
@@ -1250,12 +1404,27 @@
       "title": "Setup heard you: it shows what you said and “That's it”",
       "checks": [
         "herdr-voice/popup shows \"That's it\"",
-        "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\""
+        "herdr-voice/popup shows \"I heard: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice shows \"inserted\""
       ],
-      "column": 12,
+      "column": 14,
       "row": 1,
       "paths": [
         "practice-not-heard"
+      ]
+    },
+    {
+      "id": "key-only-inserted",
+      "kind": "outcome",
+      "title": "The text is in the agent's input, not sent",
+      "checks": [
+        "the terminal shows \"> Open the settings file and add a test for the parser.\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 14,
+      "row": 2,
+      "paths": [
+        "skip-use-the-key"
       ]
     },
     {
@@ -1263,8 +1432,8 @@
       "kind": "you",
       "title": "You press Ctrl+Space and read the sentence aloud",
       "checks": [],
-      "column": 12,
-      "row": 2,
+      "column": 14,
+      "row": 3,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1272,11 +1441,11 @@
     {
       "id": "set",
       "kind": "outcome",
-      "title": "Setup is done: press Ctrl+Space in a terminal to dictate",
+      "title": "Setup closes: Ctrl+Space in a terminal dictates",
       "checks": [
-        "herdr-voice/popup shows \"step:done\""
+        "no overlay \"herdr-voice\""
       ],
-      "column": 13,
+      "column": 15,
       "row": 0,
       "paths": [
         "earful-on-path-reused-practice-heard"
@@ -1285,11 +1454,12 @@
     {
       "id": "practice-recording-small",
       "kind": "check",
-      "title": "Setup records with the larger model",
+      "title": "The mic records with the larger model",
       "checks": [
+        "herdr-voice shows \"recording\"",
         "herdr-voice/popup shows \"practice:recording\""
       ],
-      "column": 13,
+      "column": 15,
       "row": 1,
       "paths": [
         "text-looks-wrong"
@@ -1300,7 +1470,7 @@
       "kind": "you",
       "title": "You press Ctrl+Space again",
       "checks": [],
-      "column": 14,
+      "column": 16,
       "row": 0,
       "paths": [
         "text-looks-wrong"
@@ -1312,10 +1482,34 @@
       "title": "Setup shows what you said with the larger model and “That's it”",
       "checks": [
         "herdr-voice/popup shows \"That's it\"",
-        "herdr-voice/popup shows \"You said: “Open the settings file and add a test for the parser.”\"",
-        "herdr-voice/popup shows \"Speech model: small\""
+        "herdr-voice/popup shows \"I heard: “Open the settings file and add a test for the parser.”\"",
+        "herdr-voice shows \"inserted\""
       ],
-      "column": 15,
+      "column": 17,
+      "row": 0,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "done-small",
+      "kind": "you",
+      "title": "You press Enter: “Done”",
+      "checks": [],
+      "column": 18,
+      "row": 0,
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "id": "closed-small",
+      "kind": "outcome",
+      "title": "Setup closes",
+      "checks": [
+        "no overlay \"herdr-voice\""
+      ],
+      "column": 19,
       "row": 0,
       "paths": [
         "text-looks-wrong"
@@ -1420,11 +1614,18 @@
     },
     {
       "from": "key-taken",
-      "to": "use-other-key",
+      "to": "pick-f8",
       "paths": [
         "ctrl-space-already-taken"
       ],
       "branch": "taken"
+    },
+    {
+      "from": "pick-f8",
+      "to": "use-other-key",
+      "paths": [
+        "ctrl-space-already-taken"
+      ]
     },
     {
       "from": "use-other-key",
@@ -1520,6 +1721,20 @@
     },
     {
       "from": "mic-added",
+      "to": "try-it-agent",
+      "paths": [
+        "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "from": "try-it-agent",
+      "to": "coach-agent",
+      "paths": [
+        "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "from": "coach-agent",
       "to": "practice-start",
       "paths": [
         "earful-on-path-reused-practice-heard"
@@ -1729,14 +1944,30 @@
     },
     {
       "from": "practice-offered",
+      "to": "try-it",
+      "paths": [
+        "practice-not-heard",
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "try-it",
+      "to": "coach",
+      "paths": [
+        "practice-not-heard",
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "coach",
       "to": "practice-silent",
       "paths": [
         "practice-not-heard"
       ]
     },
     {
-      "from": "practice-offered",
-      "to": "practice-start-placed",
+      "from": "coach",
+      "to": "practice-click",
       "paths": [
         "text-looks-wrong"
       ],
@@ -1918,6 +2149,48 @@
     },
     {
       "from": "key-only",
+      "to": "try-it-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "try-it-key",
+      "to": "coach-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "coach-key",
+      "to": "practice-start-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "practice-start-key",
+      "to": "practice-recording-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "practice-recording-key",
+      "to": "practice-finish-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "practice-finish-key",
+      "to": "practice-heard-key",
+      "paths": [
+        "skip-use-the-key"
+      ]
+    },
+    {
+      "from": "practice-heard-key",
       "to": "close-setup",
       "paths": [
         "skip-use-the-key"
@@ -1938,21 +2211,21 @@
       ]
     },
     {
-      "from": "practice-start-placed",
-      "to": "practice-recording-placed",
+      "from": "practice-click",
+      "to": "practice-recording-click",
       "paths": [
         "text-looks-wrong"
       ]
     },
     {
-      "from": "practice-recording-placed",
-      "to": "practice-finish-placed",
+      "from": "practice-recording-click",
+      "to": "practice-finish-click",
       "paths": [
         "text-looks-wrong"
       ]
     },
     {
-      "from": "practice-finish-placed",
+      "from": "practice-finish-click",
       "to": "practice-heard-placed",
       "paths": [
         "text-looks-wrong"
@@ -2014,6 +2287,20 @@
       "paths": [
         "text-looks-wrong"
       ]
+    },
+    {
+      "from": "practice-heard-small",
+      "to": "done-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
+    },
+    {
+      "from": "done-small",
+      "to": "closed-small",
+      "paths": [
+        "text-looks-wrong"
+      ]
     }
   ],
   "paths": [
@@ -2037,6 +2324,7 @@
         "open-palette",
         "choose-setup-key-taken",
         "key-taken",
+        "pick-f8",
         "use-other-key",
         "other-key-set"
       ]
@@ -2079,6 +2367,8 @@
         "key-set",
         "add-mic",
         "mic-added",
+        "try-it-agent",
+        "coach-agent",
         "practice-start",
         "practice-recording",
         "practice-finish",
@@ -2147,6 +2437,8 @@
         "open-palette-placed",
         "choose-setup-practice",
         "practice-offered",
+        "try-it",
+        "coach",
         "practice-silent",
         "cant-hear",
         "pick-headset",
@@ -2194,6 +2486,12 @@
         "mic-offered",
         "skip-mic",
         "key-only",
+        "try-it-key",
+        "coach-key",
+        "practice-start-key",
+        "practice-recording-key",
+        "practice-finish-key",
+        "practice-heard-key",
         "close-setup",
         "finish-key-only",
         "key-only-inserted"
@@ -2207,9 +2505,11 @@
         "open-palette-placed",
         "choose-setup-practice",
         "practice-offered",
-        "practice-start-placed",
-        "practice-recording-placed",
-        "practice-finish-placed",
+        "try-it",
+        "coach",
+        "practice-click",
+        "practice-recording-click",
+        "practice-finish-click",
         "practice-heard-placed",
         "text-wrong",
         "larger-offered",
@@ -2218,7 +2518,9 @@
         "practice-start-small",
         "practice-recording-small",
         "practice-finish-small",
-        "practice-heard-small"
+        "practice-heard-small",
+        "done-small",
+        "closed-small"
       ]
     }
   ]
