@@ -215,7 +215,11 @@ async fn cancel_while_recording_releases_the_mic() {
     engine.cancel(&id).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
     assert_eq!(counts.opened.load(Ordering::SeqCst), 1);
-    assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+    // Released in the background, after the outcome.
+    wait_until(Duration::from_secs(2), || {
+        counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
     assert_eq!(engine.last(), None, "a cancel keeps nothing");
 }
 
@@ -273,7 +277,11 @@ async fn stop_now_cancels_and_releases_the_mic() {
     .await;
     stop.send(Stop::Now).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
-    assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+    // Released in the background, after the outcome.
+    wait_until(Duration::from_secs(2), || {
+        counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -808,9 +816,22 @@ async fn a_device_test_at_its_limit_is_cleared() {
     .await;
 }
 
-/// Silence whose release takes `release` (a sound server slow to close the stream): `finish` takes that long.
+/// Silence whose release takes `release` (a sound server slow to close the stream): `finish` and a release take
+/// that long. Counts opens and releases, and notes when it is opened while still open.
 struct SlowRelease {
     release: Duration,
+    counts: Arc<Counts>,
+    open: Arc<std::sync::atomic::AtomicBool>,
+    overlapped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn slow_release(release: Duration) -> Arc<SlowRelease> {
+    Arc::new(SlowRelease {
+        release,
+        counts: Arc::default(),
+        open: Arc::default(),
+        overlapped: Arc::default(),
+    })
 }
 
 impl AudioSource for SlowRelease {
@@ -823,41 +844,50 @@ impl AudioSource for SlowRelease {
         choice: &DeviceChoice,
         sink: FrameSink,
     ) -> Result<OpenInput, crate::audio::AudioError> {
-        struct Slow(
-            Duration,
-            #[expect(dead_code, reason = "held only to be dropped")] Box<dyn Send>,
-        );
+        struct Slow {
+            release: Duration,
+            counts: Arc<Counts>,
+            open: Arc<std::sync::atomic::AtomicBool>,
+            inner: Option<Box<dyn Send>>,
+        }
         impl Drop for Slow {
             fn drop(&mut self) {
-                std::thread::sleep(self.0);
+                drop(self.inner.take());
+                std::thread::sleep(self.release);
+                self.open.store(false, Ordering::SeqCst);
+                self.counts.released.fetch_add(1, Ordering::SeqCst);
             }
         }
+        if self.open.swap(true, Ordering::SeqCst) {
+            self.overlapped.store(true, Ordering::SeqCst);
+        }
+        self.counts.opened.fetch_add(1, Ordering::SeqCst);
         let inner = SilenceSource::new().open(choice, sink)?;
         Ok(OpenInput {
             info: inner.info,
-            guard: Box::new(Slow(self.release, inner.guard)),
+            guard: Box::new(Slow {
+                release: self.release,
+                counts: Arc::clone(&self.counts),
+                open: Arc::clone(&self.open),
+                inner: Some(inner.guard),
+            }),
         })
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_cancel_ends_the_session_while_recording_stops() {
-    let mic = Arc::new(SlowRelease {
-        release: Duration::from_secs(4),
-    });
-    let (engine, _stop) = engine(mic, vec![]);
+async fn recording(engine: &Engine) -> String {
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
     wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Recording)
+        session_state(engine) == Some(SessionState::Recording)
     })
     .await;
-    engine.finish(&id).unwrap();
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Transcribing)
-    })
-    .await;
+    id
+}
+
+/// Cancels `id` and checks that the session ends with `cancelled` within a second.
+async fn cancel_at_once(engine: &Engine, id: &str) {
     let cancelled = Instant::now();
-    engine.cancel(&id).unwrap();
+    engine.cancel(id).unwrap();
     wait_until(Duration::from_secs(1), || {
         engine.status().sessions.is_empty()
     })
@@ -868,6 +898,101 @@ async fn a_cancel_ends_the_session_while_recording_stops() {
         OutcomeCode::Cancelled
     );
     assert_eq!(engine.last(), None, "a cancel keeps nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_ends_the_session_while_recording_stops() {
+    let mic = slow_release(Duration::from_secs(3));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    let id = recording(&engine).await;
+    engine.finish(&id).unwrap();
+    wait_until(Duration::from_secs(2), || {
+        session_state(&engine) == Some(SessionState::Transcribing)
+    })
+    .await;
+    cancel_at_once(&engine, &id).await;
+    // The device is still released, in the background.
+    wait_until(Duration::from_secs(5), || {
+        mic.counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_while_recording_ends_at_once_and_releases_the_mic_after() {
+    let mic = slow_release(Duration::from_secs(3));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    let id = recording(&engine).await;
+    cancel_at_once(&engine, &id).await;
+    assert_eq!(mic.counts.released.load(Ordering::SeqCst), 0);
+    wait_until(Duration::from_secs(5), || {
+        mic.counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_right_after_a_cancel_waits_for_the_release() {
+    let mic = slow_release(Duration::from_secs(1));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    let id = recording(&engine).await;
+    engine.finish(&id).unwrap();
+    wait_until(Duration::from_secs(2), || {
+        session_state(&engine) == Some(SessionState::Transcribing)
+    })
+    .await;
+    cancel_at_once(&engine, &id).await;
+    // Starts at once, and opens the microphone only once the last one is released.
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    assert_eq!(session_state(&engine), Some(SessionState::Starting));
+    wait_until(Duration::from_secs(4), || {
+        session_state(&engine) == Some(SessionState::Recording)
+    })
+    .await;
+    assert!(!mic.overlapped.load(Ordering::SeqCst), "opened twice");
+    assert_eq!(mic.counts.released.load(Ordering::SeqCst), 1);
+    cancel_at_once(&engine, &id).await;
+    wait_until(Duration::from_secs(3), || {
+        mic.counts.released.load(Ordering::SeqCst) == 2
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_that_takes_too_long_fails_the_next_start_and_device_test() {
+    let mic = slow_release(Duration::from_secs(2));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    *engine.inner.release_wait.lock().unwrap() = Some(Duration::from_millis(200));
+    let id = recording(&engine).await;
+    cancel_at_once(&engine, &id).await;
+    engine.start(&owner(), start_params(None)).await.unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::ErrorMic);
+    assert_eq!(
+        engine.status().last_outcome.unwrap().detail.as_deref(),
+        Some("silence (it is still being released)")
+    );
+    let refused = engine
+        .test_devices(
+            ConnectionId::next(),
+            earful_proto::types::DevicesMonitorParams { devices: None },
+        )
+        .await
+        .unwrap_err();
+    let data = refused.error_data().unwrap();
+    assert_eq!(data.code, ErrorCode::Busy);
+    assert_eq!(
+        data.detail.as_deref(),
+        Some("the microphone is still being released")
+    );
+    assert!(!mic.overlapped.load(Ordering::SeqCst), "opened twice");
+    // Once it is released, the next dictation records.
+    wait_until(Duration::from_secs(4), || {
+        mic.counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let id = recording(&engine).await;
+    engine.cancel(&id).unwrap();
+    outcome(&engine).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -920,6 +1045,6 @@ async fn a_microphone_faster_than_real_time_ends_with_error_mic_at_once() {
     let last = engine.status().last_outcome.unwrap();
     assert_eq!(
         last.detail.as_deref(),
-        Some("null (it sent audio faster than real time)")
+        Some("null (it isn't a working microphone)")
     );
 }

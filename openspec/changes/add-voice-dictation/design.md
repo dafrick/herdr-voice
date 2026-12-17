@@ -436,13 +436,20 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   it has and reports it once, so the session finishes with `mic_lost`.
 - **First audio and pace** (rc.1 trial). The 1 s watch starts with the first audio, as a Bluetooth headset
   switching profile, a source waking from suspend-on-idle or a loaded machine can take over a second to send it.
-  The first audio gets 5 s; a device that sends none by then fails capture (`error_mic`, the detail saying it sent
-  no audio). A device that sends audio much faster than real time (over 2 s ahead of the clock since it opened,
-  as ALSA's `null` does) fails capture too, before it can fill the limit. `null` and similar pseudo-devices are
-  not listed or opened; a configured one falls back to the default.
+  The first audio gets 8 s (HFP and mSBC negotiation can be slow; too long only keeps `starting` longer, which
+  the person can cancel), and `earful start` waits 10 s, so it reports the failure itself. A device that sends
+  none by then fails capture (`error_mic`, detail `<device> (it sent no audio)`). A device more than 2 s ahead of
+  the clock since it opened, within 3 s of its first audio, fails capture too (`<device> (it isn't a working
+  microphone)`): ALSA's `null` gets there within milliseconds, before it can fill the limit. Later, running ahead
+  (a device whose real rate is not the one it reports) only stops the recording, as the limit does, so a long
+  dictation is never lost to the check. `null` is not listed or opened, also as the default (then `error_no_mic`);
+  a configured one falls back to the default.
 - **Stopping capture.** The worker checks for a stop between every block it drains, so `finish` returns at once
-  even when audio arrives faster than it drains. A cancel while capture finishes ends the session at once; the
-  audio is dropped when the worker is done.
+  even when audio arrives faster than it drains. A cancel, while recording or while capture finishes, ends the
+  session at once and leaves the device to close on a blocking thread, which `Inner.releasing` tracks. The next
+  dictation (in `starting`) and device test wait for it up to 5 s; past that they fail, saying the microphone is
+  still being released, rather than open it twice (ADR 0015: one microphone). As nothing opens the microphone
+  while a release is pending, a release that never ends holds one thread, not one per cancel.
 - **Failures and limits.** A capture error (the resampler) releases the device, sends a failure event and makes
   `finish` fail (`error_mic`). Samples dropped because the worker fell behind are counted and the count logged.
   Capture keeps at most the recording limit plus 5 s, whatever the session does, then reports that it is full.
@@ -562,7 +569,8 @@ follows:
   `hello` client name, `target_label` = the terminal, `machine/terminal`, `clipboard`, or the client for
   `return`); the sink and target (`sink_unavailable`, `target_not_found`, invalid params without a target); no
   installed model is `error_model`. Nothing records when a check fails. Microphone errors come after the reply:
-  the session ends at once with `error_no_mic`, or `error_mic` with the device name as `detail`.
+  the session ends at once with `error_no_mic`, or `error_mic` with the device name as `detail`, and what the
+  device did when that helps (it sent no audio, it isn't a working microphone, it is still being released).
 - **States.** `starting` until the capture's first audio, then `recording`; the model's preload starts with the
   session, so loading overlaps with speech. `finish` from any client sets `transcribing` before the capture is
   stopped; the microphone is released before transcription runs. `delivering` while the sink runs. A finish while
