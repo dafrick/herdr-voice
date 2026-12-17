@@ -286,12 +286,37 @@ async fn install_downloads_verifies_and_selects_with_throttled_progress() {
     );
     assert_eq!(fixture.requests(), [None]);
 
-    // Installing it again is safe: no new download, it is selected again.
+    // Installing it again is safe: the file is checked, not downloaded again, and it is selected again.
     let reply = call(&mut ws, 7, "models.install", json!({"id": "base"})).await;
     assert_eq!(reply["result"], json!({}));
     let again = progress_until_done(&mut ws, "base").await;
-    assert_eq!(states(&again), ["installed"]);
+    assert_eq!(states(&again), ["verifying", "installed"]);
     assert_eq!(fixture.requests().len(), 1);
+
+    // Damaged on disk, at its size: listed as installed (listing does not hash), but installing it again finds
+    // the damage and downloads it anew.
+    let mut damaged = base.clone();
+    damaged[1000] ^= 0xff;
+    fs::write(&installed, &damaged).unwrap();
+    let list = call(&mut ws, 8, "models.list", json!({})).await;
+    assert_eq!(list["result"][1]["installed"], true);
+    call(&mut ws, 9, "models.install", json!({"id": "base"})).await;
+    let repaired = progress_until_done(&mut ws, "base").await;
+    assert_eq!(
+        repaired.last().unwrap().1["state"],
+        "installed",
+        "{repaired:?}"
+    );
+    assert!(
+        states(&repaired).contains(&"downloading".to_string()),
+        "{repaired:?}"
+    );
+    assert_eq!(fixture.requests().len(), 2);
+    assert_eq!(
+        sha256_hex(&fs::read(&installed).unwrap()),
+        sha256_hex(&base)
+    );
+    assert_eq!(svc.model_files(), ["ggml-base.bin"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

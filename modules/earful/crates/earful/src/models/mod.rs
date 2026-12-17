@@ -273,8 +273,9 @@ impl Models {
         });
     }
 
-    /// Starts installing model `id` and returns at once. Installing a model that is installed selects it;
-    /// installing one that is downloading does nothing more.
+    /// Starts installing model `id` and returns at once. Installing a model that is installed checks its SHA-256
+    /// and selects it, or downloads it again when the file is damaged; installing one that is downloading does
+    /// nothing more.
     pub fn install(&self, id: &str) -> Result<(), ModelError> {
         let (entry, companion) = self.entry(id)?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -406,7 +407,16 @@ impl Models {
             }
         }
         drop(one_at_a_time);
-        let installed = self.is_installed(entry);
+        // An installed file is checked against its SHA-256 here, not when listed or at a start: one damaged in
+        // place, at its size, is downloaded again (into its partial file, then renamed over it at the commit).
+        let installed = self.is_installed(entry) && {
+            self.publish(entry, ModelProgressState::Verifying, entry.size_bytes, None);
+            match download::hash_file(&self.final_path(entry), cancel) {
+                Ok(sum) => sum == entry.sha256,
+                Err(DownloadError::Cancelled) => return End::Cancelled(0),
+                Err(_) => false,
+            }
+        };
         if !installed {
             self.publish(entry, ModelProgressState::Downloading, 0, None);
             let mut progress = |received: u64| {

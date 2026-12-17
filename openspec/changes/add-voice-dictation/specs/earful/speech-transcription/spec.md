@@ -30,6 +30,11 @@ verification SHALL NOT be used.
 - **GIVEN** a downloaded model does not match its checksum
 - **THEN** the file is deleted, the install request fails with the reason and no model is selected
 
+#### Scenario: Damaged installed model
+- **GIVEN** an installed model's file no longer matches its checksum
+- **WHEN** a client asks to install that model
+- **THEN** it is downloaded again, verified and selected
+
 ### Requirement: Model downloads through a proxy
 Model downloads SHALL go through the first HTTP CONNECT proxy the environment names (`ALL_PROXY`, then
 `HTTPS_PROXY`, then `HTTP_PROXY`, minus `NO_PROXY`), with the same HTTPS and host checks for every URL and redirect.

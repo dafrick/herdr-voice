@@ -116,15 +116,8 @@ pub async fn dictate(info: &ConnectionInfo, then: Then) -> Ended {
                 let state = &msg["params"];
                 transcribing |= state["sessions"][0]["state"] == "transcribing";
                 if state["sessions"] == json!([]) && state["last_outcome"]["id"] == id.as_str() {
+                    // The result comes before the state that ends the session.
                     let outcome = state["last_outcome"].clone();
-                    // The result may come just after the session's end.
-                    while text.is_none()
-                        && let Some(msg) = recv(&mut ws, Duration::from_secs(1)).await
-                    {
-                        if msg["method"] == "event.result" {
-                            text = msg["params"]["text"].as_str().map(str::to_owned);
-                        }
-                    }
                     return Ended { outcome, text };
                 }
             }

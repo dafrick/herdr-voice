@@ -671,17 +671,13 @@ impl Connection {
             tokio::select! {
                 biased;
                 () = async { drop(closing.wait_for(|c| *c).await) } => {
-                    // The last state (a session cancelled by the stop) and a result that ended just before it
-                    // still reach the client.
+                    // A result that ended just before the stop, then the last state (a session cancelled by the
+                    // stop), still reach the client, in that order.
+                    let _ = self.send_published_results(&mut ws, limit.min(CLOSE_TIMEOUT)).await;
                     let changed = self.state_pending
                         || self.state.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(false));
                     if changed && let Some(state) = self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) {
                         let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit.min(CLOSE_TIMEOUT)).await;
-                    }
-                    while let Some(Ok((to, result))) = self.results.as_mut().map(|rx| rx.try_recv()) {
-                        if to == self.me.id {
-                            let _ = send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result), limit.min(CLOSE_TIMEOUT)).await;
-                        }
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
                     return;
@@ -711,6 +707,10 @@ impl Connection {
                     }
                 }
                 () = sleep_until(self.state_next), if self.state_pending => {
+                    // A result published before this state goes first: the state may end its session.
+                    if !self.send_published_results(&mut ws, limit).await {
+                        return;
+                    }
                     self.state_pending = false;
                     self.state_next = Instant::now() + STATE_INTERVAL;
                     let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
@@ -744,6 +744,37 @@ impl Connection {
                         return;
                     }
                 }
+            }
+        }
+    }
+
+    /// Sends this connection's results that are already published, so that none reaches the client after a state
+    /// that ends its session (the session publishes its result before it ends). False when the send fails.
+    async fn send_published_results(
+        &mut self,
+        ws: &mut WebSocketStream<TcpStream>,
+        limit: Duration,
+    ) -> bool {
+        let me = self.me.id;
+        let Some(rx) = self.results.as_mut() else {
+            return true;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok((to, result)) => {
+                    if to == me
+                        && !send(
+                            ws,
+                            jsonrpc::notification(rpc::EventResult::NAME, &result),
+                            limit,
+                        )
+                        .await
+                    {
+                        return false;
+                    }
+                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return true,
             }
         }
     }

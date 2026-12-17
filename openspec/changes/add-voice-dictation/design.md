@@ -152,7 +152,9 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   failure ends with `failed`, a `detail`, and no partial file.
 - **Commit.** Once verified, the install waits until no dictation is active. Then, holding the lock of the
   installs in progress and the hub's state lock, it renames the file into place (0644) and selects the model.
-  Installing an installed model only selects it; installing one that is downloading does nothing more.
+  Installing an installed model first checks its SHA-256 (`verifying`): a match only selects it, a damaged file is
+  downloaded again into `.partial` and renamed over it at the commit. Installing one that is downloading does
+  nothing more. Listing and starts never hash a Whisper model (a few seconds for the large ones).
 - **Voice activity model.** The catalogue also holds a companion: Silero VAD v6.2.0 (`ggml-org/whisper-vad` at
   `9ffd54a`, MIT, 885 kB, design 18), whose URL, SHA-256 and size are public constants in `models::catalogue`
   for the transcriber. Every Whisper install first fetches it the same way (`.partial`, SHA-256, rename) when it
@@ -522,8 +524,9 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   hint. The service's tests run each outcome (text, no speech from silence and from typing, a model that fails to
   load, a lost microphone, a cancel while Whisper runs) once scripted and once with Whisper on the same recorded
   audio, and require the same outcome code, notes and result (ADR 0018); they need the `test-mode` feature, which
-  `just model-test` turns on. A damaged model of the right size counts as installed, so `models.install` only
-  selects it: it has to be removed first.
+  `just model-test` turns on. A damaged model of the right size still counts as installed until `models.install`
+  checks it, so a dictation with it ends `error_model`; and a model already loaded stays in use when its file is
+  damaged on disk, since the worker reloads only another path.
 
 ### 19. Session readings (tasks 5.1–5.4, 9.0)
 Where decisions 3, 8, 13 and 16 leave room, the session engine (`crates/earful/src/session/`) reads them as
@@ -559,7 +562,9 @@ follows:
   named device missing → note `device_fallback`. Delivered outcomes are the sink's `Delivery` with these notes.
 - **Last result.** Every dictation that produced text (any delivered outcome, `kept` included) replaces
   `last.json`: the `DictationResult`, written 0600 to a temporary file, synced and renamed, before `event.result`
-  goes to the owning connection and the session ends. Cancelled, no-speech and failed dictations leave the
+  goes to the owning connection and the session ends. A connection sends the results already published before
+  each `event.state`, also when the service stops, so the owner always gets the result before the state that ends
+  its session, even when it sees both at once (tested). Cancelled, no-speech and failed dictations leave the
   previous result. `result.copy`, `result.deliver` and `result.clear` work on it; an `id` other than its own is
   `no_result`. `result.deliver` with the dictation's own sink and no target uses its original target; it does not
   change `last.json`. `earful last` reads the file directly when no service runs, so it never starts one.

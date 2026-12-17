@@ -207,7 +207,7 @@ fn a_cut_download_resumes_and_the_model_transcribes() {
 }
 
 #[test]
-fn a_damaged_model_fails_until_it_is_installed_again() {
+fn a_damaged_model_fails_until_installing_it_again_replaces_it() {
     let Some((tiny, vad)) = served_models() else {
         return;
     };
@@ -242,21 +242,21 @@ fn a_damaged_model_fails_until_it_is_installed_again() {
         let detail = ended.outcome["detail"].as_str().unwrap_or_default();
         assert!(detail.contains("cannot load model"), "{detail}");
 
-        // Installing it again only selects it, as it counts as installed: it has to be removed first. Removed, the
-        // service asks for a model and refuses to start.
-        ok(&svc.info, "models.remove", json!({"id": "tiny"})).await;
-        let status = ok(&svc.info, "dictation.status", json!({})).await;
-        assert_eq!(status["needs"], json!(["model"]), "{status}");
-        assert_eq!(start_error(&svc.info).await, "error_model");
-
-        // Installed again, it works.
+        // Installing it again checks it, finds the damage and downloads it anew; then it works.
         assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
+        assert_eq!(tiny_server.requests().len(), 1);
         let ended = dictate(&svc.info, Then::Finish(AFTER_SPEECH)).await;
         assert_eq!(ended.outcome["code"], "returned", "{ended:?}");
         assert!(
             heard(&ended).contains(crate::engine::FIXTURE_WORD),
             "{ended:?}"
         );
+
+        // Removed: the service asks for a model and refuses to start.
+        ok(&svc.info, "models.remove", json!({"id": "tiny"})).await;
+        let status = ok(&svc.info, "dictation.status", json!({})).await;
+        assert_eq!(status["needs"], json!(["model"]), "{status}");
+        assert_eq!(start_error(&svc.info).await, "error_model");
     });
 }
 

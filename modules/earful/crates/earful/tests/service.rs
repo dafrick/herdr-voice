@@ -654,6 +654,53 @@ mod events {
         );
     }
 
+    /// A session publishes its result, then ends it in the state. A client must get the result first, also
+    /// when its connection sees both at once with the next state event already due (a busy machine): a client
+    /// that stops listening when its session ends must already have the text.
+    #[tokio::test]
+    async fn the_result_comes_before_the_state_that_ends_its_session() {
+        let (info, hub, _) = start(|_| {}).await;
+        let mut ws = connect_hello_as(&info, "owner").await;
+        call(
+            &mut ws,
+            2,
+            "events.subscribe",
+            json!({"topics": ["state", "result"]}),
+        )
+        .await;
+        let id = hub
+            .connections()
+            .into_iter()
+            .find(|c| c.client == "owner")
+            .expect("the owner is listed")
+            .id;
+        let outcome = Outcome {
+            id: "s1".into(),
+            code: OutcomeCode::Returned,
+            reason: None,
+            detail: None,
+            notes: vec![],
+            at: "2026-12-16T00:00:00Z".into(),
+        };
+        let result = DictationResult {
+            id: "s1".into(),
+            text: "hello world".into(),
+            raw: "hello world".into(),
+            sink: Sink::Return,
+            target: None,
+            outcome: outcome.clone(),
+        };
+        // No state event for longer than the gap, so the next one is due at once. This test runs on one thread:
+        // the connection cannot run between the two calls, and sees both together.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        hub.publish_result(id, result);
+        hub.update_state(|s| s.last_outcome = Some(outcome));
+        let first = recv(&mut ws, SECOND).await.expect("an event");
+        assert_eq!(first["method"], "event.result", "{first}");
+        let second = recv(&mut ws, SECOND).await.expect("an event");
+        assert_eq!(second["method"], "event.state", "{second}");
+    }
+
     #[tokio::test]
     async fn state_is_published_within_250_ms_and_at_most_every_250_ms() {
         let (info, hub, _) = start(|_| {}).await;
