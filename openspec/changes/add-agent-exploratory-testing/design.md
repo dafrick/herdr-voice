@@ -35,13 +35,12 @@ when the clip has played, so a caller can `finish` right after. `stop` kills it 
 Clips: the fixtures under `modules/earful/tests/models/fixtures/` (public domain, `SOURCES.md`), referred to by
 name. Synthetic speech fits the privacy rule; a person's recording never goes in.
 
-### 2. Speaking any text: piper, after an assessment
-`vmic say <text>` renders text to a WAV with a local text-to-speech engine and plays it, so an exploring agent can
-say "add a test for the login flow" instead of picking among a few clips. Candidate: piper (nixpkgs
-`piper-tts`) with one English voice, fetched and checksummed like the test models (`scripts/model-cache.ts`).
-espeak-ng is the fallback: smaller and robotic, but the rc.1 trial (design 7) used it and Whisper understood it. Either is a new
-dependency of the dev shell and the voice a new download, so task 1.3 starts with the assessment ADR 0020 asks for
-(Proposed in #31) and records the voice's licence next to it. Until then `say` is absent and clips are used.
+### 2. Speaking any text: espeak-ng
+`vmic say <text>` renders text to a WAV with espeak-ng and plays it into the mic. An exploring agent can then say
+"add a test for the login flow" instead of picking from a few clips. espeak-ng is small and ships its own voices,
+so there is nothing extra to download. It sounds robotic, but in the rc.1 trial (design 7) Whisper understood it.
+piper sounds more natural, but needs a downloaded voice model, so we don't use it. espeak-ng is a dev-shell tool
+and is never shipped. Under ADR 0020 (Proposed in #31) it takes the lowest tier. Task 1.3 records that.
 
 ### 3. Real-audio journeys are a separate kind
 ADR 0018 requires journeys to run against Earful's test mode and to check in storyboards. Real audio and real models
@@ -56,10 +55,11 @@ With `earful: "real"` the fixture starts a virtual mic for the sandbox, gives th
 release build of Earful (from this commit, or the lock file's release with `--release`) where the mod installs it
 from: a local copy of the release served as the test-mode fixture already serves one (`serveRelease`).
 
-Models: the first journey downloads one small model through the mod's setup, from Earful's real catalogue. To keep
-runs fast, `journey-real` keeps a cache in `.dev/cache/earful-real-models/` and the fixture copies a cached,
-checksum-checked model into the sandbox's data folder for every path that starts after setup. The setup path
-downloads for real, so the catalogue's URLs are exercised on every release candidate.
+Models come from a cache. `journey-real` keeps the models in `.dev/cache/earful-real-models/`, and the fixture
+copies a cached model, checked against its checksum, into the sandbox's data folder. The setup path then finds the
+model already installed. `just journey-real --download` leaves the folder empty, so the mod's setup downloads the
+model from Earful's real catalogue. It runs once per release candidate, so the catalogue's URLs are tested on
+every release candidate.
 
 CI runs `journey-real` on every `*-rc.*` tag and by hand (a workflow like `model-test.yml`, caching the models).
 
@@ -139,7 +139,7 @@ espeak-ng speech was good enough for Whisper.
   `add-repo-foundation`.
 - [Real-audio journeys are slow and can flake on timing] → Not in `just check`; generous timeouts; a flake is a bug,
   as for every test.
-- [The real setup path depends on the network and the model host] → Only that path downloads; a failure names the
+- [The download run depends on the network and the model host] → Only the `--download` run downloads; a failure names the
   URL so it is told apart from a product bug.
 - [Plans drift from the product] → Same pull request rule, the link check, and the release-candidate run that uses
   them.
@@ -149,7 +149,4 @@ espeak-ng speech was good enough for Whisper.
 ## Open Questions
 
 - Does a real-audio journey kind need ADR 0018 amended, or is design 3 enough?
-- piper or espeak-ng, and does ADR 0020 (crates) also cover dev-shell tools and voice files?
-- Is downloading for real on the setup path acceptable, or should every model come from the cache?
 - `journey-real` in CI on release-candidate tags, or only the agent run?
-- Should a missing release-candidate report block the release by a check, or is review enough?

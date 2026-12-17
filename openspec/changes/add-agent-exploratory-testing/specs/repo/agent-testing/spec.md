@@ -47,13 +47,19 @@ behind once stopped. It SHALL run beside the journeys and other sandboxes withou
 ### Requirement: Real-audio journeys
 The journey runner SHALL offer journeys that use real Earful, real models and the virtual mic, run by
 `just journey-real` and not by `just check`. They SHALL assert what the person sees, assert transcripts by their
-words, check in no output, and keep downloaded models in a cache. CI SHALL run them for every release-candidate tag.
+words, and check in no output. They SHALL take models from a cache, except in `just journey-real --download`,
+which downloads them from Earful's catalogue and runs once per release candidate. CI SHALL run them for every release-candidate tag.
 
 #### Scenario: First dictation for real
 - **GIVEN** a fresh sandbox with no Earful and no model
-- **WHEN** `just journey-real` runs the setup journey
+- **WHEN** `just journey-real --download` runs the setup journey
 - **THEN** it installs Earful through the mod, downloads a model, dictates a clip through "Try it", and sees the
   clip's words in a terminal pane, unsent
+
+#### Scenario: Cached model
+- **GIVEN** a cached model
+- **WHEN** `just journey-real` runs the setup journey
+- **THEN** no model is downloaded, and setup shows the model as installed
 
 #### Scenario: Not in the check
 - **GIVEN** a pull request that changes only the mod
@@ -95,4 +101,4 @@ an agent run of the UX charter, reported in its issue, before the release it lea
 #### Scenario: Release without a report
 - **GIVEN** `herdr-voice-v0.1.0-rc.2` has no report in its issue
 - **WHEN** the owner reviews the pull request that sets version `0.1.0`
-- **THEN** the review asks for the report first
+- **THEN** the review asks for the report first, and no check blocks the release
