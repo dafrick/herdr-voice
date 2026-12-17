@@ -89,8 +89,8 @@ issue or a pull request comment, citing the case id when there is one.
   command that posts it to that tag's issue
 
 ### Requirement: Release candidates are tested by agents
-Every release candidate SHALL get a passing `just journey-real` run and an agent run of the release-candidate plan,
-reported in its issue, before the release it leads to.
+Every release candidate SHALL get a passing `just journey-real` run, an agent run of the release-candidate plan and
+an agent run of the UX charter, reported in its issue, before the release it leads to.
 
 #### Scenario: Release without a report
 - **GIVEN** `herdr-voice-v0.1.0-rc.2` has no report in its issue
