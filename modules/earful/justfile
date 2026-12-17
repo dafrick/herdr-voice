@@ -64,3 +64,8 @@ earful-test-mode-build:
     cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode
     mkdir -p {{source_directory()}}/target/journey
     cp {{source_directory()}}/target/debug/earful {{source_directory()}}/target/journey/earful
+
+# Run Earful's service in the foreground from the dev build, with its config, models and runtime files under .dev/ (design 2i); Ctrl-C stops it, `just dev-clean` removes them
+[group('dev')]
+earful-run: earful-build
+    node {{justfile_directory()}}/scripts/dev.ts env -- {{source_directory()}}/target/debug/earful serve
