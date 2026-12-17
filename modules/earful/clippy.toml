@@ -1,0 +1,5 @@
+# whisper.cpp's system info is one unsynchronised static string: calls from two threads at once corrupt the heap.
+# `variant::cpu_features` reads it once per process; everything else goes through that.
+disallowed-methods = [
+    { path = "whisper_rs::print_system_info", reason = "not thread-safe; use variant::cpu_features" },
+]
