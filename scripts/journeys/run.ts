@@ -1,7 +1,8 @@
 // `just journey-run` and `just journey-check` (ADR 0018, design 2g). Run through scripts/dev.ts, so herdr-app's
 // files stay under .dev/ (design 2i).
 //
-//   node scripts/journeys/run.ts run     run every journey and write each module's docs/journeys/
+//   node scripts/journeys/run.ts run     check that two sandboxes at once share nothing (isolation-check.ts), then run
+//                                        every journey and write each module's docs/journeys/
 //   node scripts/journeys/run.ts check   run every journey into a copy of docs/journeys/ and fail on any difference
 //
 // journey-check writes into a copy of the committed output with the same writer as journey-run, which keeps a
@@ -63,7 +64,15 @@ export function cannotRun(env: NodeJS.ProcessEnv, platform: string = process.pla
 }
 
 function main(mode: string | undefined): number {
-  if (mode === "run") return playwright({ JOURNEY_WRITE: "1" });
+  if (mode === "run") {
+    // The fixture's own check that parallel runs cannot collide; here, not in `just test`, as it starts two windows.
+    const isolation = spawnSync("node", ["--test", join(repoRoot, "scripts/journeys/isolation-check.ts")], { cwd: repoRoot, stdio: "inherit" });
+    if (isolation.status !== 0) {
+      console.error("journey-run: two sandboxes started at once collided (above)");
+      return 1;
+    }
+    return playwright({ JOURNEY_WRITE: "1" });
+  }
   if (mode !== "check") {
     console.error("usage: node scripts/journeys/run.ts run | check");
     return 2;

@@ -47,7 +47,9 @@ start_display() {
   weston --backend=headless --xwayland --socket="herdr-app-$name" --width=1400 --height=900 \
     --log="$root/weston.log" >/dev/null 2>&1 &
   echo $! >"$root/xpid"
-  for _ in $(seq 50); do
+  # herdr-voice patch: wait up to 60 s while Weston runs, not 5 s, and stop at once if it exits (see UPSTREAM.md).
+  local until=$((SECONDS + 60))
+  while ((SECONDS < until)); do
     local d
     d=$(grep -o 'xserver listening on display :[0-9]*' "$root/weston.log" 2>/dev/null | grep -o ':[0-9]*$' || true)
     if [[ -n $d ]]; then
@@ -55,6 +57,7 @@ start_display() {
       export DISPLAY=$d
       return 0
     fi
+    alive "$(cat "$root/xpid")" || break
     sleep 0.1
   done
   echo "the sandbox display did not start; see $root/weston.log" >&2
@@ -85,7 +88,9 @@ start_window() {
   done
   HOME=${HERDR_APP_SANDBOX_USER_HOME:-$HOME} PATH=$root/bin:$PATH WAYLAND_DISPLAY= setsid "$bin" >"$root/app.log" 2>&1 </dev/null &
   echo $! >"$root/pid"
-  for _ in $(seq 100); do
+  # herdr-voice patch: wait up to 60 s by the clock, not 100 tries (see UPSTREAM.md).
+  local until=$((SECONDS + 60))
+  while ((SECONDS < until)); do
     "$bin" status >/dev/null 2>&1 && { echo "sandbox $name is up on $DISPLAY (log: $root/app.log)"; return 0; }
     # herdr-voice patch: alive, not ours: until the child has exec'd, its environ lacks HERDR_APP_HOME (see UPSTREAM.md).
     alive "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }

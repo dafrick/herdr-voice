@@ -12,7 +12,7 @@ Upstream files (sha256):
 
 ## Our changes
 
-Three changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to
+Four changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to
 take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch.
 
 1. `start_window` runs `cargo build` in the herdr-app source tree on every `up`, which we do not have; it now skips
@@ -27,6 +27,10 @@ take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch
    on the first start of a fresh CI runner, whose cold Nix store makes that exec slow. The start loop now asks
    whether the pid still runs and is not a zombie (`alive`); `ours` stays where it guards a kill.
 
+4. `start_display` gave Weston 5 s to start Xwayland and `start_window` gave the window 100 tries (about 20 s) to
+   answer `status`. On a machine under load (several journey runs at once) both can take longer. Both now wait up
+   to 60 s by the clock, and `start_display` stops waiting as soon as Weston exits.
+
 ```diff
 -ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -qx "HERDR_APP_HOME=$HERDR_APP_HOME"; }
 +ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -x "HERDR_APP_HOME=$HERDR_APP_HOME" >/dev/null; }
@@ -37,7 +41,19 @@ take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch
 ...
 -    ours "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
 +    alive "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
+...
+-  for _ in $(seq 50); do
++  local until=$((SECONDS + 60))
++  while ((SECONDS < until)); do
+...
++    alive "$(cat "$root/xpid")" || break
+...
+-  for _ in $(seq 100); do
++  local until=$((SECONDS + 60))
++  while ((SECONDS < until)); do
 ```
+
+Weston picks a free X display itself; its "failed to bind ... Address already in use" lines are that search.
 
 `down` can also fail to delete the sandbox folder while the closing window still writes to it, and the sandbox's
 herdr-core can outlive `hc server stop`. The fixture covers both without a patch: after `down` it stops every

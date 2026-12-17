@@ -15,6 +15,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import { repoRoot } from "../../lib/repo.ts";
+import { waitMs } from "./herdr.ts";
 import type { Herdr } from "./herdr.ts";
 
 /** Where `just earful-test-mode-build` puts the test-mode binary; `EARFUL_JOURNEY_BIN` overrides it. */
@@ -226,7 +227,7 @@ export class Earful {
     child.stderr?.on("data", (d) => (this.log += String(d)));
     this.child = child;
     const connection = join(env.XDG_RUNTIME_DIR!, "earful", "connection.json");
-    await this.herdr.waitFor(() => existsSync(connection) || child.exitCode !== null, 15_000, "Earful to listen");
+    await this.herdr.waitFor(() => existsSync(connection) || child.exitCode !== null, waitMs, "Earful to listen");
     if (child.exitCode !== null) throw new Error(`earful serve exited with ${child.exitCode}:\n${this.log}`);
   }
 

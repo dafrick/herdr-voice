@@ -131,7 +131,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("download-model-fails", "You press Enter: “Download base”; the download fails", { branch: "download fails" }, async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "Retry", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Retry");
       });
       await journey.outcome("model-failed", "Setup says dictation is unavailable: the server refused the download; Retry, or pick another model", async () => {
         await expect(herdr).toShowInMod(popup, "Dictation unavailable: the speech model base couldn't be downloaded. The download server refused it. Try again later or pick another model.");
@@ -168,20 +168,20 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.you("install", "You press Enter: “Install”", { branch: "checksum matches" }, async () => {
         await herdr.key("Return");
         // The model row is listed all along; the step moving on is what says the install is done.
-        await expect(herdr).toShowInMod(popup, "step:model", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "step:model");
       });
       await journey.outcome("installed", "Earful is downloaded, verified and installed; setup asks for a model", async () => {
-        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`, { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
         await expect(herdr).toShowInMod(popup, "Pick a speech model");
         await expect(herdr).toShowInMod(popup, "Download base");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current/earful"))).toBe(true);
       });
       await journey.you("download-model", "You press Enter: “Download base”", async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "Speech model: base", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Speech model: base");
       });
       await journey.outcome("model-installed", "The model and its voice activity model are installed; setup moves on", async () => {
-        await expect(herdr).toShowInMod(popup, "Speech model: base", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "Speech model: base");
         await expect(herdr).toShowInMod(popup, "step:mic");
       });
     });
@@ -197,10 +197,10 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("install-bad", "You press Enter: “Install”", { branch: "checksum differs" }, async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed");
       });
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
-        await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
       });
     });
@@ -242,10 +242,10 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("install-unreachable", "You press Enter: “Install”", { branch: "download fails" }, async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, "The download failed", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "The download failed");
       });
       await journey.outcome("download-failed", "The download fails; nothing is installed and Install is offered again", async () => {
-        await expect(herdr).toShowInMod(popup, "The download failed", { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, "The download failed");
         await expect(herdr).toShowInMod(popup, "Install");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
       });
@@ -353,14 +353,14 @@ test.describe("J1.2 Install, first run and practice", () => {
       await practiceOffered(herdr, journey, "not practised");
       await journey.you("practice-silent", "You press Ctrl+Space and speak, but the default microphone hears nothing", () => herdr.key("space", "Control_L"));
       await journey.outcome("cant-hear", "After 4 seconds of silence setup says it can't hear you and lists the microphones with their live levels", async () => {
-        await expect(herdr).toShowInMod(popup, "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.", { timeout: 15_000 });
+        await expect(herdr).toShowInMod(popup, "We can't hear you. Speak and watch which bars move, then pick that microphone: click it, or use ↑/↓ and Enter.");
         await expect(herdr).toShowInMod(popup, "practice:flat");
         // The practice dictation has stopped: no session is left.
         await expect(herdr).toShowInMod(popup, "session:none");
         await expect(herdr).toShowInMod(popup, "System default (Built-in Microphone)");
         await expect(herdr).toShowInMod(popup, "Built-in Microphone");
         // The headset's bars move as you speak; the built-in microphone's stay flat.
-        await expect(herdr).toShowInMod(popup, "heard:USB Headset", { timeout: 5_000 });
+        await expect(herdr).toShowInMod(popup, "heard:USB Headset");
         await expect(herdr).not.toShowInMod(popup, "heard:Built-in Microphone");
       });
       await journey.you("pick-headset", "You press ↓ three times, to USB Headset", { branch: "not heard" }, async () => {
@@ -410,10 +410,10 @@ test.describe("J1.2 Install, first run and practice", () => {
       const again = `Now try again with the larger model. Press Ctrl+Space and read the sentence aloud. “${sentence}”`;
       await journey.you("download-small", "You press Enter: “Download small”", async () => {
         await herdr.key("Return");
-        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, again);
       });
       await journey.outcome("small-installed", "The larger model is installed and selected; setup asks you to try again", async () => {
-        await expect(herdr).toShowInMod(popup, again, { timeout: 30_000 });
+        await expect(herdr).toShowInMod(popup, again);
         await expect(herdr).toShowInMod(popup, "Speech model: small");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/models/ggml-small.bin"))).toBe(true);
       });

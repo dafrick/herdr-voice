@@ -85,7 +85,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
     await journey.you("press-key-restart", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
     await journey.check("recording-again", "The mod starts Earful again and records", async () => {
-      await expect(herdr).toShowInMod(mod, "recording", { timeout: 20_000 });
+      await expect(herdr).toShowInMod(mod, "recording");
     });
     await journey.you("finish-restarted", "You speak, then press Ctrl+Space", () => herdr.key("space", "Control_L"));
     await journey.outcome("inserted-again", "The text is in the agent's input", async () => {
@@ -125,14 +125,14 @@ test.describe("J1.4 Microphone, model and service problems", () => {
       await expect(herdr).toShowInMod(mod, "recording");
     });
     await journey.service("unplugged", "You unplug the USB mic while you speak: Earful stops recording and transcribes what it heard", { branch: "mic unplugged" }, async () => {
-      await expect(herdr).toShowInMod(mod, "Transcribing", { timeout: 20_000, keep: true });
+      await expect(herdr).toShowInMod(mod, "Transcribing", { keep: true });
     });
     await journey.check("transcribing-unplugged", "The mic shrinks to “Transcribing”", async () => {
       await expect(herdr).toShowInMod(mod, "Transcribing");
     });
     await journey.outcome("delivered-mic-lost", "The text is pasted; the mic shows the check mark only, no note (the outcome notes the lost mic)", async () => {
       earful.release("transcribed");
-      await expect(herdr).toShowInMod(mod, "inserted", { timeout: 15_000 });
+      await expect(herdr).toShowInMod(mod, "inserted");
       await expect(herdr).toShowInTerminal(terminal, "> What it heard");
       await expect(herdr).toShowNoNotes();
       const last = JSON.parse(spawnSync(join(earfulBinDir(), "earful"), ["last", "--json"], { env: earful.env(), encoding: "utf8" }).stdout) as {
