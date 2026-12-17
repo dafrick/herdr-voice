@@ -5,7 +5,7 @@ and the text lands in the agent's input box in the pane you started in. It is on
 transcribed on your machine with OpenAI's open Whisper models.
 
 Status: Earful has a pre-release, 0.1.0-rc.1, on the [GitHub release page](https://github.com/dafrick/herdr-voice/releases).
-The herdr-voice mod is not released yet. Specs and changes live
+The herdr-voice mod's first pre-release, 0.1.0-rc.1, is being prepared and is not published yet. Specs and changes live
 in [`openspec/`](openspec/); the architecture is in [`docs/architecture.md`](docs/architecture.md).
 
 ## Modules
