@@ -1,6 +1,8 @@
 // Journey J1.5 "Time limit, key in another pane, settings" (add-voice-dictation tasks 10.5, 10.6, 7.9; herdr-app-ui
-// spec "Last 30 seconds", "Busy states", "Result and settings popup", "Choosing a microphone"). Earful in test mode
-// with a tone as the microphone.
+// spec "Last 30 seconds", "Busy states", "Result and settings popup", "Choosing a microphone", "Keyboard toggle").
+// Earful in test mode with a tone as the microphone.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
@@ -172,6 +174,13 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInMod(popup, "Levels show once the dictation ends");
       await expect(herdr).toShowInMod(popup, "levels:none");
     });
+    await journey.you("press-k-locked", "You press K to change the toggle key", () => herdr.key("k"));
+    await journey.check("key-locked", "The toggle key can't change during the dictation either: the popup says so above the lock note", async () => {
+      await expect(herdr).toShowInMod(popup, "Change disabled");
+      await expect(herdr).toShowInMod(popup, "The toggle key can change once the dictation ends");
+      await expect(herdr).toShowInMod(popup, "Settings apply once the dictation ends");
+      await expect(herdr).not.toShowInMod(popup, "Use Ctrl+Alt+Space");
+    });
     await journey.you("finish-from-key", "You press Ctrl+Space to finish", () => herdr.key("space", "Control_L"));
     await journey.outcome("unlocked", "With the dictation done, Save works again and the microphone list offers “Listen again”", async () => {
       await expect(herdr).toShowInMod(popup, "Save");
@@ -182,6 +191,56 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
       await expect(herdr).toShowInMod(popup, "levels:live");
       await expect(herdr).toShowInMod(popup, "heard:Built-in Microphone");
       await expect(herdr).not.toShowInMod(popup, "Listen again");
+    });
+  });
+
+  test("Change the key", async ({ herdr, journey, earful }) => {
+    await start(earful, "With the new key", { device: "Built-in Microphone" });
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("open-settings-idle", "You right-click the mic", { branch: "change the key" }, async () => {
+      const [x, y, w, h] = await floatBounds(herdr);
+      await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
+    });
+    await journey.check("settings-key", "The popup shows the toggle key, Ctrl+Space", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
+    });
+    await journey.you("change-key", "You press K: “Change” the toggle key", () => herdr.key("k"));
+    await journey.check("free-keys", "The popup offers the keys nothing else uses", async () => {
+      await expect(herdr).toShowInMod(popup, "Use Ctrl+Alt+Space");
+      await expect(herdr).toShowInMod(popup, "Use Alt+Shift+Space");
+      await expect(herdr).toShowInMod(popup, "Use F8");
+      await expect(herdr).toShowInMod(popup, "on:Use Ctrl+Alt+Space");
+      // The microphone list closed for it.
+      await expect(herdr).not.toShowInMod(popup, "device test running");
+    });
+    await journey.you("pick-key", "You press Enter: “Use Ctrl+Alt+Space”", () => herdr.key("Return"));
+    await journey.outcome("key-changed", "Ctrl+Alt+Space toggles dictation now, and Ctrl+Space goes back to the terminal", async () => {
+      await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Alt+Space · Ctrl+Space goes back to the terminal");
+      await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Alt+Space");
+      const keys = JSON.parse(readFileSync(join(herdr.home, "keys.json"), "utf8")) as { global: Record<string, string> };
+      expect(keys.global["ctrl-alt-space"]).toBe("herdr-voice.toggle");
+      expect(keys.global["ctrl-space"]).toBeUndefined();
+    });
+    await journey.you("old-key", "You close the popup with Esc and press Ctrl+Space in the agent's pane", async () => {
+      await herdr.key("Escape");
+      await expect(herdr).not.toShowOverlay(mod);
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("old-key-ignored", "Ctrl+Space no longer dictates: it reaches the agent (shown as ^@) and the mic stays idle", async () => {
+      // The key went to the program, not to herdr-voice.
+      await expect(herdr).toShowInTerminal(terminal, "> ^@");
+      await expect(herdr).toShowInMod(mod, "mic");
+      await expect(herdr).not.toShowInMod(mod, "recording");
+    });
+    await journey.you("new-key", "You press Ctrl+Alt+Space", () => herdr.key("space", "Control_L", "Alt_L"));
+    await journey.check("recording-new-key", "The mic records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("finish-new-key", "You press Ctrl+Alt+Space again", () => herdr.key("space", "Control_L", "Alt_L"));
+    await journey.outcome("inserted-new-key", "The text is in the agent's input", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> ^@With the new key");
+      await expect(herdr).toShowInMod(mod, "inserted");
     });
   });
 });

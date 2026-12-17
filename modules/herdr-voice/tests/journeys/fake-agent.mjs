@@ -1,5 +1,6 @@
 // A stand-in for a coding agent in journeys: an input line that shows what is typed or pasted and says when Enter
-// sends it, so a journey can see that dictated text lands in the input and is not submitted. Run by Node in a
+// sends it, so a journey can see that dictated text lands in the input and is not submitted. Control keys show as
+// ^X. Run by Node in a
 // sandbox terminal: `node fake-agent.mjs [--no-paste]`. With bracketed paste on (the default) it asks the terminal
 // for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would. `--demo`
 // draws it as the README demo shows it: an earlier exchange and an input line between two rules, plain on purpose,
@@ -69,6 +70,10 @@ process.stdin.on("data", (data) => {
       rest = rest.slice(1);
     } else if (rest[0] === "\x7f") {
       input = input.slice(0, -1);
+      rest = rest.slice(1);
+    } else if (rest[0] < " " && rest[0] !== "\r" && rest[0] !== "\n" && rest[0] !== "\t" && rest[0] !== "\x1b") {
+      // Other control keys show as ^X (Ctrl+Space as ^@), so a journey can see a key reached the program.
+      input += `^${String.fromCharCode(rest.charCodeAt(0) + 64)}`;
       rest = rest.slice(1);
     } else {
       input += rest[0] === "\r" ? "\n" : rest[0];

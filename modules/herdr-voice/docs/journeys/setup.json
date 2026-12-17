@@ -38,6 +38,17 @@
       ]
     },
     {
+      "id": "start-old",
+      "kind": "note",
+      "title": "herdr-voice is installed but not placed; Earful 0.0.9 is installed, older than herdr-voice needs",
+      "checks": [],
+      "column": 0,
+      "row": 3,
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
       "id": "start-main",
       "kind": "note",
       "title": "herdr-app shows its own layout, “Herdr”; the mic is not placed",
@@ -45,7 +56,7 @@
         "shows layout \"main\""
       ],
       "column": 0,
-      "row": 3,
+      "row": 4,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -57,7 +68,7 @@
       "title": "Earful is on PATH; no speech model is installed yet",
       "checks": [],
       "column": 0,
-      "row": 4,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -70,7 +81,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard",
         "text-looks-wrong"
@@ -82,7 +93,7 @@
       "title": "The mic is placed, but there is no Earful yet",
       "checks": [],
       "column": 0,
-      "row": 6,
+      "row": 7,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -95,7 +106,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-the-practice"
       ]
@@ -106,7 +117,7 @@
       "title": "An agent runs; Earful, a model and the key are there; the mic is not placed",
       "checks": [],
       "column": 0,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-use-the-key"
       ]
@@ -123,6 +134,7 @@
         "ctrl-space-already-taken",
         "download-and-model-pick",
         "download-fails",
+        "earful-too-old",
         "model-download-fails"
       ]
     },
@@ -228,7 +240,7 @@
       ]
     },
     {
-      "id": "choose-setup-main",
+      "id": "choose-setup-old",
       "kind": "you",
       "title": "You choose “Dictation: set up, last result and settings”",
       "checks": [
@@ -236,6 +248,19 @@
       ],
       "column": 2,
       "row": 3,
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
+      "id": "choose-setup-main",
+      "kind": "you",
+      "title": "You choose “Dictation: set up, last result and settings”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 2,
+      "row": 4,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -249,7 +274,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 4,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -262,7 +287,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard",
         "text-looks-wrong"
@@ -274,7 +299,7 @@
       "title": "You click the mic",
       "checks": [],
       "column": 2,
-      "row": 6,
+      "row": 7,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -287,7 +312,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-the-practice"
       ]
@@ -300,7 +325,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-use-the-key"
       ]
@@ -311,6 +336,7 @@
       "title": "Setup offers to install the dictation service",
       "checks": [
         "herdr-voice/popup shows \"Install the dictation service\"",
+        "herdr-voice/popup shows \"Downloads Earful 0.1.0 and checks it. No root needed.\"",
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
@@ -326,7 +352,8 @@
       "kind": "check",
       "title": "Setup says Ctrl+Space is taken and offers three other keys",
       "checks": [
-        "herdr-voice/popup shows \"Ctrl+Space already runs space.select:1; pick another key.\"",
+        "herdr-voice/popup shows \"Ctrl+Space is already in use; pick another key.\"",
+        "herdr-voice/popup does not show \"space.select:1\"",
         "herdr-voice/popup shows \"Use Ctrl+Alt+Space\"",
         "herdr-voice/popup shows \"Use Alt+Shift+Space\"",
         "herdr-voice/popup shows \"Use F8\""
@@ -354,6 +381,21 @@
       ]
     },
     {
+      "id": "update-offered",
+      "kind": "check",
+      "title": "Setup says Earful is too old, names the version it needs and offers “Update Earful”",
+      "checks": [
+        "herdr-voice/popup shows \"step:earful\"",
+        "herdr-voice/popup shows \"Earful 0.0.9 is too old; herdr-voice needs Earful 0.1.0\"",
+        "herdr-voice/popup shows \"Update Earful\""
+      ],
+      "column": 3,
+      "row": 3,
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
       "id": "copy-offered",
       "kind": "check",
       "title": "Setup explains it makes a copy of Herdr's layout",
@@ -361,7 +403,7 @@
         "herdr-voice/popup shows \"Make my copy with the mic\""
       ],
       "column": 3,
-      "row": 3,
+      "row": 4,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -376,7 +418,7 @@
         "herdr-voice/popup shows \"Download base\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -389,7 +431,7 @@
         "herdr-voice/popup shows \"step:practice\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 6,
       "paths": [
         "practice-not-heard",
         "text-looks-wrong"
@@ -406,7 +448,7 @@
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
-      "row": 6,
+      "row": 7,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -420,7 +462,7 @@
         "herdr-voice/popup shows \"Skip\""
       ],
       "column": 3,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-the-practice"
       ]
@@ -434,7 +476,7 @@
         "herdr-voice/popup shows \"Skip, use the key\""
       ],
       "column": 3,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-use-the-key"
       ]
@@ -505,6 +547,19 @@
       ]
     },
     {
+      "id": "update",
+      "kind": "you",
+      "title": "You press Enter: “Update Earful”",
+      "checks": [
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\""
+      ],
+      "column": 4,
+      "row": 5,
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
       "id": "make-copy",
       "kind": "you",
       "title": "You press Enter: “Make my copy with the mic”",
@@ -512,7 +567,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 4,
-      "row": 5,
+      "row": 6,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -525,7 +580,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 6,
+      "row": 7,
       "paths": [
         "herdr-s-own-layout-key-only"
       ]
@@ -538,7 +593,7 @@
         "herdr-voice/popup shows \"Retry\""
       ],
       "column": 4,
-      "row": 7,
+      "row": 8,
       "paths": [
         "model-download-fails"
       ]
@@ -549,7 +604,7 @@
       "title": "You press Ctrl+Space and speak, but the default microphone hears nothing",
       "checks": [],
       "column": 4,
-      "row": 8,
+      "row": 9,
       "paths": [
         "practice-not-heard"
       ]
@@ -562,7 +617,7 @@
         "herdr-voice/popup shows \"step:done\""
       ],
       "column": 4,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-the-practice"
       ]
@@ -575,7 +630,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-use-the-key"
       ]
@@ -586,7 +641,7 @@
       "title": "You press Ctrl+Space and read the sentence aloud",
       "checks": [],
       "column": 4,
-      "row": 11,
+      "row": 12,
       "paths": [
         "text-looks-wrong"
       ]
@@ -663,6 +718,21 @@
       ]
     },
     {
+      "id": "updated",
+      "kind": "outcome",
+      "title": "The new Earful is installed beside the old one and used; setup moves on",
+      "checks": [
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
+        "herdr-voice/popup shows \"Speech model: base\"",
+        "herdr-voice/popup shows \"step:mic\""
+      ],
+      "column": 5,
+      "row": 5,
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
       "id": "copy-made",
       "kind": "outcome",
       "title": "herdr shows the copy, “Herdr + mic”, with the mic",
@@ -672,7 +742,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 5,
-      "row": 5,
+      "row": 6,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -686,7 +756,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 6,
+      "row": 7,
       "paths": [
         "herdr-s-own-layout-key-only"
       ]
@@ -703,7 +773,7 @@
         "herdr-voice/popup shows \"small · 500 kB\""
       ],
       "column": 5,
-      "row": 7,
+      "row": 8,
       "paths": [
         "model-download-fails"
       ]
@@ -722,7 +792,7 @@
         "herdr-voice/popup does not show \"heard:Built-in Microphone\""
       ],
       "column": 5,
-      "row": 8,
+      "row": 9,
       "paths": [
         "practice-not-heard"
       ]
@@ -737,7 +807,7 @@
         "herdr-voice/popup does not show \"That's it\""
       ],
       "column": 5,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-the-practice"
       ]
@@ -751,7 +821,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-use-the-key"
       ]
@@ -764,7 +834,7 @@
         "herdr-voice/popup shows \"practice:recording\""
       ],
       "column": 5,
-      "row": 11,
+      "row": 12,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1281,6 +1351,13 @@
     },
     {
       "from": "open-palette",
+      "to": "choose-setup-old",
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
+      "from": "open-palette",
       "to": "choose-setup-no-model",
       "paths": [
         "model-download-fails"
@@ -1481,6 +1558,35 @@
       "to": "set",
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "from": "start-old",
+      "to": "open-palette",
+      "paths": [
+        "earful-too-old"
+      ],
+      "branch": "Earful too old"
+    },
+    {
+      "from": "choose-setup-old",
+      "to": "update-offered",
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
+      "from": "update-offered",
+      "to": "update",
+      "paths": [
+        "earful-too-old"
+      ]
+    },
+    {
+      "from": "update",
+      "to": "updated",
+      "paths": [
+        "earful-too-old"
       ]
     },
     {
@@ -1979,6 +2085,18 @@
         "practice-heard",
         "done",
         "set"
+      ]
+    },
+    {
+      "name": "Earful too old",
+      "slug": "earful-too-old",
+      "steps": [
+        "start-old",
+        "open-palette",
+        "choose-setup-old",
+        "update-offered",
+        "update",
+        "updated"
       ]
     },
     {
