@@ -26,6 +26,13 @@ import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
 import { FLASH_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
 
+/**
+ * The overlay id of the open popup, so "Voice: settings" chosen again closes it (and close() asks about unsaved
+ * settings) rather than opening a second one over it. close() clears it, also when herdr quits; only a crash leaves
+ * it behind, and then the next "Voice: settings" clears it and the one after opens the popup.
+ */
+export const POPUP_OPEN_KEY = "herdr-voice.popup-open";
+
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
 
@@ -49,8 +56,8 @@ export function outcomeNote(outcome) {
 export class Popup {
   init(_props, cx) {
     const p = props() ?? {};
-    // From `mod.open` (the palette's "Voice: start or finish") there is no section: the mic's toggle when the mic is
-    // in the layout, else setup until it has ended, then the settings, which can add it (lib/palette.js).
+    // From `mod.open` (the palette's "Voice: start or finish") there is no section: setup until it has ended, then
+    // the mic's toggle when the mic is in the layout, else the settings, which can add it (lib/palette.js).
     const start = p.section === undefined && p.view === undefined ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) }) : null;
     /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
     this.forward = start === "toggle";
@@ -105,6 +112,8 @@ export class Popup {
       run("herdr-voice.toggle");
       return;
     }
+    this.overlay = p.overlay ?? null;
+    if (this.overlay) setShared(POPUP_OPEN_KEY, this.overlay);
     if (start === "settings") {
       this.message = { level: "info", text: "This layout has no mic, so dictation can't start here", action: { label: "Add the mic", run: (cx) => this.placeMic(cx, { hidden: false }) } };
     }
@@ -215,7 +224,7 @@ export class Popup {
     this.message = null;
     cx.spawn(async (cx) => {
       try {
-        await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, journey: Boolean(this.journey) });
+        await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
       } catch (e) {
         this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
       }
@@ -656,6 +665,7 @@ export class Popup {
   }
 
   async close() {
+    if (this.overlay && shared(POPUP_OPEN_KEY) === this.overlay) setShared(POPUP_OPEN_KEY, null);
     // herdr closes a popup on Esc, a click beside it or a second `mod.open` without asking the mod. Unsaved settings
     // are not lost then: the popup opens again with them and asks "Save changes?"; closed while it asks, it opens
     // again without asking, which is "Keep editing" (design 22).

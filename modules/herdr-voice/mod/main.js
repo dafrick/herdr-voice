@@ -17,6 +17,7 @@ import { h_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import {
   checking,
+  closeOverlay,
   exec,
   focused,
   nextCommand,
@@ -32,7 +33,7 @@ import { BARS, Control, DURATION, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenF
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, PRACTICE_SESSION_KEY, copyId, practiceHold } from "./lib/leader.js";
-import { Popup } from "./popup.js";
+import { POPUP_OPEN_KEY, Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -143,7 +144,13 @@ class Mic {
       case "cancel":
         return this.cancel(cx);
       case "popup":
-        // The palette's "Voice: settings": the centred dialog the palette used to open with `mod.open`.
+        // The palette's "Voice: settings": the centred dialog the palette used to open with `mod.open`. Chosen again
+        // while it is open, it closes it, as `mod.open` did, and the popup asks about unsaved settings.
+        if (typeof shared(POPUP_OPEN_KEY) === "string") {
+          closeOverlay(shared(POPUP_OPEN_KEY));
+          setShared(POPUP_OPEN_KEY, null);
+          return;
+        }
         return this.openPopup(undefined, { dialog: true });
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
