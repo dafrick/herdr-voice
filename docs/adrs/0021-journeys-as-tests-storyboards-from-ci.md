@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-18
 - Authors: @dafrick
-- Scope: `modules/**`, `scripts/journeys/**`, `.github/workflows/ci.yml`, `openspec/changes/**`
+- Scope: `modules/**`, `scripts/journeys/**`, `.github/workflows/ci.yml`, `.github/workflows/journeys.yml`, `openspec/changes/**`
 - Change: storyboards-as-artifacts
 - Supersedes: [0018](0018-executable-user-journeys.md)
 - Overrides: none

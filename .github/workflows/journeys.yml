@@ -1,0 +1,112 @@
+# Every user journey on main, nightly and by hand (ADR 0021, storyboards-as-artifacts design 6). `just
+# journey-nightly-run` stops when main has not moved since the last run whose journeys job passed; otherwise it runs
+# `just journey-check all`. The deploy job publishes a fresh run's storyboards to GitHub Pages as the reference of
+# main; it alone may write to Pages, and the `github-pages` environment allows only main. A failed nightly run opens
+# one issue labelled `journeys`, or comments on the open one; the site keeps the last good reference.
+name: Journeys
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  journeys:
+    name: journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # journey-nightly-run finds the last run whose journeys passed
+    outputs:
+      ran: ${{ steps.run.outputs.ran }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      # CI's Cargo caches (ci.yml), only restored: the check job on main saves them.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('modules/*/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            modules/*/target
+            !modules/*/target/*/incremental
+          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}
+      - id: run
+        name: Run every journey unless main has not moved
+        run: nix develop -c just journey-nightly-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storyboards
+          path: |
+            .dev/journeys/storyboards/
+            .dev/journeys/failures/
+          if-no-files-found: ignore
+          retention-days: 14
+      - if: steps.run.outputs.ran == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: .dev/journeys/storyboards/
+
+  deploy:
+    name: deploy
+    needs: journeys
+    if: needs.journeys.outputs.ran == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the storyboards
+      id-token: write # deploy-pages proves the deployment came from this run
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Only for the nightly run: a run by hand is watched.
+  report:
+    name: report
+    needs: journeys
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `journeys` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Open or update the journeys issue
+        run: nix develop -c just journey-failure-report
+        env:
+          GH_TOKEN: ${{ github.token }}

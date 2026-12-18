@@ -36,7 +36,17 @@ model-test:
 # Open an issue labelled model-test for a failed nightly model test, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 model-failure-report:
-    node scripts/ci-issue.ts model-test "Nightly model test failed"
+    node scripts/ci-issue.ts model-test "Nightly model test failed" 'Run `just model-test` to reproduce it (modules/earful/CONTRIBUTING.md, "Real-model tests").'
+
+# Open an issue labelled journeys for a failed nightly journey run, or comment on the open one (CI, with GH_TOKEN)
+[group('dev')]
+journey-failure-report:
+    node scripts/ci-issue.ts journeys "Nightly journeys failed" 'Run `just journey-check all` to reproduce it; the storyboards artifact of the run has screenshots of the failing paths.'
+
+# Run every journey on main unless it has not moved since the last run whose journeys passed (CI's journeys.yml, with GH_TOKEN; ADR 0021)
+[group('dev')]
+journey-nightly-run:
+    node scripts/journeys/nightly.ts
 
 # Stop leftover journey sandboxes and remove .dev/, where recipes that start herdr-app or Earful keep their files
 [group('dev')]
