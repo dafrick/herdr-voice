@@ -14,7 +14,11 @@ import { ERROR_NUMBERS, METHODS } from "./protocol.js";
 /** The number used for calls that fail because the connection closed (as the TypeScript client). */
 export const CONNECTION_CLOSED = -32099;
 
-/** A failed call. `code` is the JSON-RPC number; protocol errors also carry `data.code`, such as `busy`. */
+/**
+ * A failed call. `code` is the JSON-RPC number; protocol errors also carry `data.code`, such as `busy`. A
+ * CONNECTION_CLOSED error has `unsent` true when the request never left the mod (so Earful did not run it); without
+ * it the request was sent and may have run before the connection closed.
+ */
 export class EarfulError extends Error {
   constructor(code, message, data) {
     super(message);
@@ -27,6 +31,11 @@ export class EarfulError extends Error {
   is(name) {
     return this.data?.code === name || (name in ERROR_NUMBERS && this.code === ERROR_NUMBERS[name]);
   }
+}
+
+function unsent(error) {
+  error.unsent = true;
+  return error;
 }
 
 /**
@@ -50,13 +59,13 @@ export class RpcClient {
     if (!spec) return Promise.reject(new Error(`unknown Earful method ${method}`));
     const missing = spec.required.filter((name) => !(name in params));
     if (missing.length) return Promise.reject(new Error(`${method}: missing ${missing.join(", ")}`));
-    if (this.closed) return Promise.reject(new EarfulError(CONNECTION_CLOSED, "the connection is closed"));
+    if (this.closed) return Promise.reject(unsent(new EarfulError(CONNECTION_CLOSED, "the connection is closed")));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       Promise.resolve(this.socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))).catch((error) => {
         this.pending.delete(id);
-        reject(new EarfulError(CONNECTION_CLOSED, `could not send ${method}: ${error?.message ?? error}`));
+        reject(unsent(new EarfulError(CONNECTION_CLOSED, `could not send ${method}: ${error?.message ?? error}`)));
       });
     });
   }

@@ -829,23 +829,38 @@ export class Popup {
 
   /**
    * Runs `action(client)` for a button: connecting when needed, and once more on a new connection when the old one
-   * closed under it (#47). False when Earful could not be reached (the footer then says so, with Retry).
+   * closed under it (#47). `repeatable` false (Insert again): once more only if the request was never sent, since
+   * one sent may have pasted before the close. False when Earful could not be reached (the footer then says so, with
+   * Retry). While it waits for a connection the footer says "Connecting to Earful…".
    */
-  async withEarful(cx, action) {
+  async withEarful(cx, action, { repeatable = true } = {}) {
     let ran = false;
+    const connecting = { level: "info", text: "Connecting to Earful…" };
+    const getClient = async () => {
+      if (!this.link.client || this.link.client.closed || this.loading) {
+        this.message = connecting;
+        cx.notify();
+      }
+      const c = await this.client(cx);
+      if (this.message === connecting) this.message = null;
+      return c;
+    };
     try {
       await withReconnect(
-        () => this.client(cx),
+        getClient,
         async (c) => {
           ran = true;
           await action(c);
         },
+        { repeatable },
       );
       if (!ran) this.message ??= this.unreachable("");
       return ran;
     } catch (e) {
+      if (this.message === connecting) this.message = null;
       if (e?.code !== CONNECTION_CLOSED) throw e;
-      this.message = this.unreachable("the connection closed");
+      // Sent, then the connection closed: it may have pasted. The person looks before inserting again.
+      this.message = this.unreachable(repeatable || e.unsent ? "the connection closed" : "the connection closed; check the pane before you insert again");
       return false;
     }
   }
@@ -888,7 +903,7 @@ export class Popup {
           await c.call("result.clear", {});
           this.result = null;
         }
-      });
+      }, { repeatable: what !== "insert" });
     } catch (e) {
       const known = e?.is?.(ERROR.clipboard_unavailable) ? "Couldn't copy: no clipboard" : e?.is?.(ERROR.no_result) ? "Nothing to insert" : null;
       this.message = { level: "error", text: known ?? (e?.message ?? String(e)) };

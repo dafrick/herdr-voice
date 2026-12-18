@@ -88,3 +88,16 @@ test("a closed connection fails pending calls and calls the close handlers once"
   await assert.rejects(c.call("dictation.status", {}), (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED);
   assert.equal(closed, 1);
 });
+
+test("a close says whether the request was sent: a pending call may have run, an unsent one did not (review of #51)", async () => {
+  const s = fakeSocket();
+  const c = new RpcClient(s);
+  const running = c.run();
+  const pending = c.call("result.deliver", { sink: "herdr-terminal" });
+  s.push(null);
+  await running;
+  await assert.rejects(pending, (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED && e.unsent !== true);
+  await assert.rejects(c.call("result.deliver", { sink: "herdr-terminal" }), (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED && e.unsent === true);
+  const broken = new RpcClient({ ...fakeSocket(), write: async () => Promise.reject(new Error("broken pipe")) });
+  await assert.rejects(broken.call("result.copy", {}), (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED && e.unsent === true);
+});

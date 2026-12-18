@@ -80,16 +80,17 @@ export function reconnectAfterDrop(connectedAt, now) {
 
 /**
  * Runs `action(client)` on the connection `getClient()` gives (connecting when there is none). When the connection
- * closed under it, it runs once more on a new one (#47); any other error, or a second close, rejects. Null when no
- * connection could be had (the action did not run).
+ * closed under it, it runs once more on a new one (#47); any other error, or a second close, rejects. `repeatable`
+ * false (Insert again, which would paste twice): only when the request was never sent (rpc.js `unsent`), as one sent
+ * may have run before the close. Null when no connection could be had (the action did not run).
  */
-export async function withReconnect(getClient, action) {
+export async function withReconnect(getClient, action, { repeatable = true } = {}) {
   const client = await getClient();
   if (!client) return null;
   try {
     return await action(client);
   } catch (e) {
-    if (e?.code !== CONNECTION_CLOSED) throw e;
+    if (e?.code !== CONNECTION_CLOSED || (!repeatable && e.unsent !== true)) throw e;
     const again = await getClient();
     if (!again) throw e;
     return await action(again);
