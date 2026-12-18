@@ -1,7 +1,10 @@
 # Tasks
 
-Each task writes its failing test first, then the code that makes it pass. Implemented after `add-repo-foundation`
-is archived (its "Executable user journeys" requirement is what this change modifies).
+Each task writes its failing test first, then the code that makes it pass. Sections 1 to 7 are one implementation
+pull request, made right after this proposal merges; section 8 is the archive pull request. The archive needs
+`add-repo-foundation` archived first (its "Executable user journeys" requirement is what this change modifies).
+Rewriting the git history to drop the old pictures is not a task here: the coordinator does it after the
+implementation merges.
 
 ## 1. Selection
 
@@ -30,11 +33,11 @@ is archived (its "Executable user journeys" requirement is what this change modi
 - [ ] 4.2 `journeys.yml` (design 7): main pushes on `PATHS` and the module rules, and by hand; `just journey-run all`; `actions/upload-pages-artifact` and `actions/deploy-pages` in a deploy job with only `pages: write` and `id-token: write`; on failure one `journeys` issue; both actions added to `actions-check`'s allowed list with their reason; zizmor clean
 - [ ] 4.3 `journeys-comment.yml` and `just journey-comment <run-id>` (design 9): `workflow_run`, default branch, `actions: read` and `pull-requests: write`; the summary downloaded, size-capped and validated; one comment, updated in place; tests with a fake `gh` first, for a valid summary, an oversized one and one with a foreign URL; the zizmor ignore with its reason
 - [ ] 4.4 Owner: turn on GitHub Pages with "GitHub Actions" as its source (agents' tokens cannot); then a dispatch of `journeys.yml` publishes the first reference
-- [ ] 4.5 Measure and record in this design: the check job for a docs-only pull request, a `mod/setup/` one and a full run; the comment's job time
+- [ ] 4.5 Measure on the implementation pull request and record in this design: the full run, and with `journey-check` run locally on a docs-only and a `mod/setup/` diff, the selection and its time
 
-## 5. Delete the committed storyboards
+## 5. Removal of the committed storyboards (its own commit, after sections 1 to 4 pass)
 
-- [ ] 5.1 `git rm -r modules/herdr-voice/docs/journeys scripts/journeys/sample/docs/journeys`, keeping `modules/herdr-voice/docs/demo.gif`; `.gitignore` entries (design 1); `just check` passes. Removing them from the history is not part of this task
+- [ ] 5.1 **Remove the committed storyboards** in one commit of its own, so the history rewrite can find it: `git rm -r modules/herdr-voice/docs/journeys scripts/journeys/sample/docs/journeys`, keeping `modules/herdr-voice/docs/demo.gif`; the `.gitignore` entries (design 1); `just check` passes. The history rewrite comes later, outside this change
 
 ## 6. Docs
 
