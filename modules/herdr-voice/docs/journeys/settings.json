@@ -118,10 +118,11 @@
     {
       "id": "open-settings-reach",
       "kind": "you",
-      "title": "You open the settings from the palette",
+      "title": "You open the settings and pick German (G, ↓ twice, Enter), without saving",
       "checks": [
         "shows overlay \"herdr-voice\"",
-        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\"",
+        "herdr-voice/popup shows \"language:German\""
       ],
       "column": 2,
       "row": 3,
@@ -286,7 +287,7 @@
     {
       "id": "earful-killed",
       "kind": "service",
-      "title": "Earful stops all at once (it crashed, or dropped a slow connection, #47); the popup connects again, which starts it",
+      "title": "A while later Earful stops all at once (it crashed, or dropped the connection, #47); the popup connects again, which starts it",
       "checks": [],
       "column": 3,
       "row": 3,
@@ -449,10 +450,10 @@
     {
       "id": "reconnected",
       "kind": "check",
-      "title": "Nothing changed for you: the settings are there, no error",
+      "title": "Nothing changed for you: German is still there, not saved yet, and no error",
       "checks": [
-        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\"",
-        "herdr-voice/popup shows \"language:Auto-detect\"",
+        "herdr-voice/popup shows \"language:German\"",
+        "herdr-voice/popup shows \"Save\"",
         "herdr-voice/popup does not show \"Retry\""
       ],
       "column": 4,
@@ -575,12 +576,10 @@
       ]
     },
     {
-      "id": "earful-gone",
-      "kind": "service",
-      "title": "Earful stops again, and this time it can't start",
-      "checks": [
-        "herdr-voice/popup shows \"Retry\""
-      ],
+      "id": "save-after-reconnect",
+      "kind": "you",
+      "title": "You press Enter: “Save”",
+      "checks": [],
       "column": 5,
       "row": 3,
       "paths": [
@@ -718,12 +717,11 @@
       ]
     },
     {
-      "id": "unreachable",
-      "kind": "check",
-      "title": "The popup says “Couldn't reach Earful”, with Retry",
+      "id": "saved-after-reconnect",
+      "kind": "outcome",
+      "title": "Save goes through the new connection: German is saved",
       "checks": [
-        "herdr-voice/popup shows \"Couldn't reach Earful: it didn't start\"",
-        "herdr-voice/popup shows \"Retry\""
+        "herdr-voice/popup shows \"Saved ✓\""
       ],
       "column": 6,
       "row": 3,
@@ -808,10 +806,12 @@
       ]
     },
     {
-      "id": "retry",
-      "kind": "you",
-      "title": "Whatever stopped it is fixed; you press Enter: “Retry”",
-      "checks": [],
+      "id": "earful-gone",
+      "kind": "service",
+      "title": "Later Earful stops again, and this time it can't start",
+      "checks": [
+        "herdr-voice/popup shows \"Retry\""
+      ],
       "column": 7,
       "row": 2,
       "paths": [
@@ -902,13 +902,12 @@
       ]
     },
     {
-      "id": "reached-again",
-      "kind": "outcome",
-      "title": "Earful runs again; the popup has its settings back, no error",
+      "id": "unreachable",
+      "kind": "check",
+      "title": "The popup says “Couldn't reach Earful”, with Retry",
       "checks": [
-        "herdr-voice/popup does not show \"Couldn't reach Earful: it didn't start\"",
-        "herdr-voice/popup does not show \"Retry\"",
-        "herdr-voice/popup shows \"language:Auto-detect\""
+        "herdr-voice/popup shows \"Couldn't reach Earful: it didn't start\"",
+        "herdr-voice/popup shows \"Retry\""
       ],
       "column": 8,
       "row": 2,
@@ -968,6 +967,17 @@
       ]
     },
     {
+      "id": "retry",
+      "kind": "you",
+      "title": "Whatever stopped it is fixed; you press Enter: “Retry”",
+      "checks": [],
+      "column": 9,
+      "row": 1,
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
       "id": "recording-on-copy",
       "kind": "check",
       "title": "The control appears at the mic's spot while it records",
@@ -975,7 +985,7 @@
         "shows floating block \"herdr-voice-mic\", drawn"
       ],
       "column": 9,
-      "row": 1,
+      "row": 2,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -989,7 +999,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 9,
-      "row": 2,
+      "row": 3,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -1007,9 +1017,24 @@
         "herdr-voice/popup shows \"language:German\""
       ],
       "column": 9,
-      "row": 3,
+      "row": 4,
       "paths": [
         "unsaved-settings"
+      ]
+    },
+    {
+      "id": "reached-again",
+      "kind": "outcome",
+      "title": "Earful runs again; the popup has its settings back, no error",
+      "checks": [
+        "herdr-voice/popup does not show \"Couldn't reach Earful: it didn't start\"",
+        "herdr-voice/popup does not show \"Retry\"",
+        "herdr-voice/popup shows \"language:German\""
+      ],
+      "column": 10,
+      "row": 0,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -1018,7 +1043,7 @@
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 10,
-      "row": 0,
+      "row": 1,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -1033,7 +1058,7 @@
         "herdr-voice/popup shows \"Add the mic\""
       ],
       "column": 10,
-      "row": 1,
+      "row": 2,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -1044,7 +1069,7 @@
       "title": "You press Esc: that means “Keep editing”",
       "checks": [],
       "column": 10,
-      "row": 2,
+      "row": 3,
       "paths": [
         "unsaved-settings"
       ]
@@ -1518,6 +1543,20 @@
     },
     {
       "from": "reconnected",
+      "to": "save-after-reconnect",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "save-after-reconnect",
+      "to": "saved-after-reconnect",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "saved-after-reconnect",
       "to": "earful-gone",
       "paths": [
         "earful-unreachable"
@@ -1993,6 +2032,8 @@
         "open-settings-reach",
         "earful-killed",
         "reconnected",
+        "save-after-reconnect",
+        "saved-after-reconnect",
         "earful-gone",
         "unreachable",
         "retry",
