@@ -95,7 +95,11 @@ test.describe("J1.1 Dictate into an agent", () => {
     const terminal = await agentReady(herdr, journey);
     await journey.you("press-key", "You press Ctrl+Space in the agent's pane", { branch: "key" }, () => herdr.key("space", "Control_L"));
     await recording(herdr, journey);
-    await journey.you("click-cancel", "You click ×", { branch: "cancel" }, () => clickMic(herdr, "left"));
+    await journey.you("click-cancel", "You click ×", { branch: "cancel" }, async () => {
+      await clickMic(herdr, "left");
+      // The step's picture waits for the discard, as the mic's "Discarded" is brief.
+      await expect(herdr).toShowInMod(mod, "Discarded", { keep: true });
+    });
     await journey.outcome("discarded", "The mic says Discarded, nothing is typed and nothing is notified", async () => {
       await expect(herdr).toShowInMod(mod, "Discarded");
       await expect(herdr).not.toShowInTerminal(terminal, "Add a test");
@@ -144,7 +148,11 @@ test.describe("J1.1 Dictate into an agent", () => {
     await journey.you("press-key", "You press Ctrl+Space in the agent's pane", { branch: "key" }, () => herdr.key("space", "Control_L"));
     await recording(herdr, journey);
     await transcribing(herdr, journey);
-    await journey.you("click-cancel-transcribing", "You point at the mic and click ×", { branch: "changed mind" }, () => clickHoverCancel(herdr));
+    await journey.you("click-cancel-transcribing", "You point at the mic and click ×", { branch: "changed mind" }, async () => {
+      await clickHoverCancel(herdr);
+      // The step's picture waits for the discard, as the mic's "Discarded" is brief.
+      await expect(herdr).toShowInMod(mod, "Discarded", { keep: true });
+    });
     await journey.outcome("discarded-transcribing", "The mic says Discarded; nothing is typed and nothing is notified", async () => {
       await expect(herdr).toShowInMod(mod, "Discarded");
       await expect(herdr).not.toShowInTerminal(terminal, "Add a test");

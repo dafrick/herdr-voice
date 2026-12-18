@@ -374,7 +374,9 @@
       "id": "click-cancel-busy",
       "kind": "you",
       "title": "You click × on “Busy · in agent”",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Discarded\""
+      ],
       "column": 7,
       "row": 0,
       "paths": [

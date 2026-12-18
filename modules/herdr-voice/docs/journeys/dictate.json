@@ -253,7 +253,9 @@
       "id": "click-cancel",
       "kind": "you",
       "title": "You click ×",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Discarded\""
+      ],
       "column": 5,
       "row": 2,
       "paths": [
@@ -379,7 +381,9 @@
       "id": "click-cancel-transcribing",
       "kind": "you",
       "title": "You point at the mic and click ×",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"Discarded\""
+      ],
       "column": 7,
       "row": 2,
       "paths": [
