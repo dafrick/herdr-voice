@@ -14,8 +14,8 @@ import { failuresDir, storyboardsDir } from "./lib/projects.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
 import { demoWidth, explainDifference, realTools, sharedStepDifferences, writeJourneys } from "./lib/output.ts";
 import type { Demo } from "./lib/output.ts";
-import { readPlan, trafficFile } from "./lib/plan.ts";
-import type { PathTraffic } from "./lib/plan.ts";
+import { readPlan, resultsFile } from "./lib/plan.ts";
+import type { PathResult } from "./lib/plan.ts";
 import { renderTopIndex } from "./lib/storyboard.ts";
 import type { RunInfo } from "./lib/storyboard.ts";
 
@@ -73,24 +73,27 @@ export function demoFrames(name: string, j: Pick<Collected, "paths" | "demo">): 
 export default class JourneyReporter implements Reporter {
   private readonly projects = new Map<string, { out: string; demo: string; journeys: Map<string, Collected> }>();
   private failed: string[] = [];
-  private readonly traffic: PathTraffic[] = [];
+  private readonly results: PathResult[] = [];
   /** `<project>/<journey>` of every journey with a failed path. */
   private readonly failedJourneys = new Set<string>();
 
   onTestEnd(test: TestCase, result: TestResult): void {
     const project = test.parent.project();
+    if (project) {
+      const body = result.attachments.find((a) => a.name === trafficAttachment)?.body;
+      this.results.push({
+        id: [project.name, relative(repoRoot, test.location.file), ...test.titlePath().slice(3)].join(" › "),
+        status: result.status === "passed" ? "passed" : "failed",
+        tags: test.tags,
+        traffic: body ? (JSON.parse(body.toString("utf8")) as PathResult["traffic"]) : null,
+      });
+    }
     if (result.status !== "passed") {
       this.failed.push(test.titlePath().filter(Boolean).join(" › "));
       if (project) this.failedJourneys.add(`${project.name}/${journeyName(test.location.file)}`);
       return;
     }
     if (!project) return;
-    const body = result.attachments.find((a) => a.name === trafficAttachment)?.body;
-    this.traffic.push({
-      id: [project.name, relative(repoRoot, test.location.file), ...test.titlePath().slice(3)].join(" › "),
-      tags: test.tags,
-      traffic: body ? (JSON.parse(body.toString("utf8")) as PathTraffic["traffic"]) : null,
-    });
     const meta = project.metadata as JourneyProject;
     const entry = this.projects.get(project.name) ?? { out: meta.out, demo: meta.demo, journeys: new Map<string, Collected>() };
     this.projects.set(project.name, entry);
@@ -147,7 +150,7 @@ export default class JourneyReporter implements Reporter {
     }
     const top = storyboardsDir();
     mkdirSync(top, { recursive: true });
-    writeFileSync(trafficFile(), `${JSON.stringify(this.traffic, null, 2)}\n`);
+    writeFileSync(resultsFile(), `${JSON.stringify(this.results, null, 2)}\n`);
     writeFileSync(join(top, "index.html"), renderTopIndex(written, { commit: plan.commit }, this.failed));
     console.log(`\njourneys: storyboards in ${relative(repoRoot, join(top, "index.html"))}`);
     if (this.failed.length || result.status !== "passed") {

@@ -25,8 +25,8 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 2. CI
 
-- [ ] 2.1 `ci.yml`, check job: `actions/upload-artifact` of the storyboards and failures (`if: always()`, nothing when no journey ran), then `just journey-summary` (`if: always()`, `actions: read`), the recipe added here; a test of `journey-summary` with a fake `gh` that the summary links the artifact and names each path's result and reason, for a passing and a failing run
-- [ ] 2.2 `journeys.yml` (design 6): nightly and by hand, no path filter; `just journey-nightly`, added here, runs `journey-check all` and stops when main has not moved since the last run whose journeys job passed (test with a fake `gh`, including a run whose deploy failed); the deploy job only on `refs/heads/main`, alone with `pages: write` and `id-token: write`; on failure one `journeys` issue; the Pages actions added to `actions-check` with their reason; zizmor clean; ADR 0021's Scope gains the file
+- [x] 2.1 `ci.yml`, check job: `actions/upload-artifact` of the storyboards and failures (`if: always()`, nothing when no journey ran), then `just journey-summary-report` (named so for `just.name`; `if: always()`, `actions: read`), the recipe added here; a test of it with a fake `gh` that the summary links the artifact and names each path's result and reason, for a passing and a failing run
+- [ ] 2.2 `journeys.yml` (design 6): nightly and by hand, no path filter; `just journey-nightly-run`, added here, runs `journey-check all` and stops when main has not moved since the last run whose journeys job passed (test with a fake `gh`, including a run whose deploy failed); the deploy job only on `refs/heads/main`, alone with `pages: write` and `id-token: write`; on failure one `journeys` issue; the Pages actions added to `actions-check` with their reason; zizmor clean; ADR 0021's Scope gains the file
 - [ ] 2.3 The release gate (design 6): a `journeys` job running `just journey-check all` in `earful-release.yml` and `herdr-voice-release.yml`, only for a pushed tag, that the publish job `needs:`; review checks the `needs:` (no new check: it is two lines of YAML)
 - [ ] 2.4 Owner, after the merge: turn on GitHub Pages with "GitHub Actions" as its source and limit the `github-pages` environment to `main` (agents' tokens cannot); then dispatch `journeys.yml` to publish the first reference
 
@@ -42,7 +42,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 5. Review
 
-- [ ] 5.1 Security review (ADR 0005): the deploy job's permissions and its guard to main, the token of `journey-summary`, the stamp's inputs, and that no pull request job can write to the repo or the site; measure the full run, a docs-only, an Earful-only and a smoke run, and record them in the design
+- [ ] 5.1 Security review (ADR 0005): the deploy job's permissions and its guard to main, the token of `journey-summary-report`, the stamp's inputs, and that no pull request job can write to the repo or the site; measure the full run, a docs-only, an Earful-only and a smoke run, and record them in the design
 
 ## 6. Archive
 

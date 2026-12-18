@@ -5,7 +5,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
+import { cannotRun, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -108,12 +108,23 @@ test("the smoke set: no @smoke path fails before a run; after a run of every @sm
   assert.deepEqual(smokeTagProblems(all, projects, root), []);
   assert.match(smokeTagProblems(all.map((p) => ({ ...p, tags: [] })), projects, root)[0].message, /no journey path is tagged @smoke/);
   const id = "m › modules/m/tests/journeys/a.journey.ts › J › One";
-  const covered = [{ id, tags: ["@smoke"], traffic: { methods: ["config.set", "hello"], events: ["event.state"] } }];
+  const covered = [{ id, status: "passed" as const, tags: ["@smoke"], traffic: { methods: ["config.set", "hello"], events: ["event.state"] } }];
   assert.deepEqual(smokeCoverageProblems(all, all, covered, projects, root), []);
-  const partly = [{ id, tags: ["@smoke"], traffic: { methods: ["hello"], events: ["event.state"] } }];
+  const partly = [{ id, status: "passed" as const, tags: ["@smoke"], traffic: { methods: ["hello"], events: ["event.state"] } }];
   assert.match(smokeCoverageProblems(all, all, partly, projects, root)[0].message, /do not use config\.set/);
   // A run without every @smoke path says nothing about coverage.
   assert.deepEqual(smokeCoverageProblems(all, [all[2]], partly, projects, root), []);
+});
+
+test("the run's summary: each path that ran, its result (failed, or not run when the run stopped first) and why it ran", () => {
+  const b = "modules/m/tests/journeys/b.journey.ts";
+  const s = { all: null, smoke: "modules/earful/src/x.rs", journeys: new Map([[b, b]]) };
+  const results = [{ id: "m › modules/m/tests/journeys/a.journey.ts › J › One", status: "failed" as const, tags: ["@smoke"], traffic: null }];
+  const summary = runSummary(s, [all[0], all[2]], results, "abc");
+  assert.deepEqual(summary.paths.map((p) => [p.status, p.reason]), [["failed", "@smoke: modules/earful/src/x.rs changed"], ["not run", "its journey changed"]]);
+  assert.match(summary.selection, /the @smoke paths/);
+  const everything = runSummary({ all: "`all` was asked for", smoke: null, journeys: new Map() }, [all[1]], [], "abc");
+  assert.equal(everything.paths[0].reason, "`all` was asked for");
 });
 
 test("journey-check takes `all` or nothing; any other argument is refused, not ignored", () => {
