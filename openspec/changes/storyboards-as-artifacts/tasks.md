@@ -21,7 +21,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
   - `journey.smoke-coverage`, required set from the method names in `mod/` outside `lib/protocol.js` plus the subscribed topics. Failing fixtures first: a missing method, a missing topic, an empty log, a missing log, a call from a non-mod client (the CLI's `service.stop`), no `@smoke` path at all;
   - the selector: a journey file with `@smoke` before or after the change also selects the smoke set; a test that removes a tag;
   - the `@smoke` tags, through Playwright's `tag` option, on the thirteen paths of design 3 (twelve planned, plus "Insert again after the pane closed" for `result.deliver`), and the new "clear the result" step in "Buttons say they worked"
-- [ ] 1.4 The local stamp (design 5), by path: failing tests first that a doc change keeps it, a mod change voids it, a changed environment voids it, a file changed during the run writes none, and a smoke stamp leaves the other paths to run in a full selection
+- [x] 1.4 The local stamp (design 5), by path: failing tests first that a doc change keeps it, a mod change voids it, a changed environment voids it, a file changed during the run writes none, and a smoke stamp leaves the other paths to run in a full selection
 
 ## 2. CI
 

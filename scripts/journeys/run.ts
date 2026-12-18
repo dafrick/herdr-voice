@@ -5,8 +5,10 @@
 //                                                    what the changes select;
 //                                                    write their storyboards to .dev/journeys/storyboards/, and
 //                                                    rewrite a module's docs/demo.gif when its demo changed
-//   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails or a demo
-//                                                    GIF is stale; `all` runs every journey and needs no git history
+//   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails, a demo
+//                                                    GIF is stale or the smoke set misses a call; `all` runs every
+//                                                    journey and needs no git history. Locally it skips the paths
+//                                                    that passed with the same files (stamp.ts).
 //   node scripts/journeys/run.ts plan [all]          print the selection and run nothing
 //
 // Journeys pass or fail as tests: their pictures are never compared with committed ones, except the demo GIF.
@@ -23,6 +25,7 @@ import { coverageProblems, requiredSet } from "./lib/coverage.ts";
 import { trafficFile } from "./lib/plan.ts";
 import type { PathTraffic, Plan } from "./lib/plan.ts";
 import { describeSelection, selectChanged, smokeTag } from "./select.ts";
+import { pathsToRun, readStamp, stampHash, writeStampAfter } from "./stamp.ts";
 import type { Selection } from "./select.ts";
 
 const configDir = join(repoRoot, "scripts/journeys");
@@ -259,9 +262,18 @@ function main(mode: string | undefined, args: string[]): number {
     for (const p of untagged) console.error(formatProblem(p));
     if (untagged.length) return 1;
   }
-  const paths = pathsFor(selection, all());
+  const selected = pathsFor(selection, all());
+  // The local stamp (stamp.ts): journey-check skips the paths that passed with the same files; never in CI.
+  const useStamp = mode === "check" && !process.env.CI;
+  const stampFile = join(process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev"), "journeys/passed.json");
+  const before = useStamp ? stampHash(repoRoot) : "";
+  const left = useStamp ? new Set(pathsToRun(selected.map(pathId), readStamp(stampFile), before)) : null;
+  const paths = left ? selected.filter((p) => left.has(pathId(p))) : selected;
+  if (paths.length < selected.length) {
+    console.log(`journey-check: ${selected.length - paths.length} of ${selected.length} selected paths passed before with these files (.dev/journeys/passed.json); skipped`);
+  }
   if (paths.length === 0) {
-    console.log(`journey-${mode}: the selection has no paths`);
+    console.log(`journey-${mode}: no selected path is left to run`);
     return 0;
   }
   if (mode === "run") {
@@ -302,6 +314,10 @@ function main(mode: string | undefined, args: string[]): number {
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length) return 1;
   console.log(`journey-check: ${paths.length} paths passed`);
+  if (useStamp) {
+    const written = writeStampAfter(stampFile, before, stampHash(repoRoot), paths.map(pathId));
+    if (!written) console.log("journey-check: files changed during the run, so no stamp: the next run runs these paths again");
+  }
   return 0;
 }
 

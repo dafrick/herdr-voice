@@ -125,7 +125,7 @@ journey; with nothing selected it says so and passes. `just journey-check all` r
 ### 5. The local stamp
 After a green run, `journey-check` writes `.dev/journeys/passed.json`: a hash, and the paths (not journeys) that
 passed with it, so a smoke run that passed one setup path never lets a full selection skip the other eighteen. The hash covers the content of every tracked and untracked file not in groups 1 and 2 of decision 2, plus the
-environment the run depends on (`HERDR_APP_BIN`, `EARFUL_JOURNEY_VK_ICD`, `HERDR_VOICE_DEV_DIR` and the dev shell's
+environment the run depends on (`HERDR_APP_BIN`, `EARFUL_JOURNEY_BIN_DIR`, `EARFUL_JOURNEY_VK_ICD`, `HERDR_VOICE_DEV_DIR` and the dev shell's
 store path). It is taken before the run and again after it; when they differ (a file changed during the run), no
 stamp is written. A later run skips the stamped paths while the hash is the same, so a push after review that
 only fixes a doc runs no journeys. Journeys cannot run outside the dev shell, so the stamp is only ever written
