@@ -196,11 +196,55 @@ test("keys in the list: arrows, Enter, L or Shift+L, and Esc closes only the lis
   assert.deepEqual(["down", "up", "enter", "l", "L", "escape", "x", undefined].map(pickerKeyAction), ["down", "up", "pick", "listen", "listen", "close", null, null]);
 });
 
-/** A fake RpcClient: `call` as fakeCall, and whether it was closed. */
+/** A fake RpcClient: `call` as fakeCall, whether it was closed, and `drop()`, Earful closing the connection. */
 function fakeClient(options = {}) {
   const f = fakeCall(options);
-  return { ...f, closed: false, close() { this.closed = true; } };
+  const handlers: (() => void)[] = [];
+  const client = {
+    ...f,
+    closed: false,
+    onClose(h: () => void) {
+      handlers.push(h);
+    },
+    finish() {
+      if (client.closed) return;
+      client.closed = true;
+      for (const h of handlers.splice(0)) h();
+    },
+    close() {
+      client.finish();
+    },
+    drop() {
+      client.finish();
+    },
+  };
+  return client;
 }
+
+test("a connection Earful drops is noticed: no client is kept, the list closes and the popup hears of it (#47)", async () => {
+  const drops: string[] = [];
+  const link = new PickerConnection({ onDrop: () => drops.push("dropped") });
+  const client = fakeClient();
+  await link.connect(async () => client);
+  await link.showPicker(false, -1);
+  client.drop();
+  assert.equal(link.client, null);
+  assert.equal(link.picker.open, false);
+  assert.deepEqual(drops, ["dropped"]);
+  await assert.rejects(link.call("result.last", {}), /not connected/i, "a call without a connection fails plainly");
+  const again = fakeClient();
+  await link.connect(async () => again);
+  assert.equal(link.client, again, "connecting again works");
+});
+
+test("closing or replacing the connection on purpose is not a drop", async () => {
+  const drops: string[] = [];
+  const link = new PickerConnection({ onDrop: () => drops.push("dropped") });
+  await link.connect(async () => fakeClient());
+  await link.connect(async () => fakeClient());
+  link.close();
+  assert.deepEqual(drops, []);
+});
 
 test("connecting again closes the old connection, stopping its test there first", async () => {
   const link = new PickerConnection();

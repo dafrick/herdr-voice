@@ -60,6 +60,8 @@ function machine(over: (cmd: string, args: string[]) => { code?: number; stdout?
     const o = over(cmd, args);
     if (o) return o;
     if (cmd === "uname") return { stdout: "x86_64\n" };
+    // Not NixOS: no /etc/NIXOS.
+    if (cmd === "test") return { code: 1 };
     if (cmd === "mktemp") return { stdout: `${work}\n` };
     if (cmd === "sha256sum") return { stdout: `${sha}  ${work}/earful.tar.gz\n` };
     if (cmd === "tar" && args[0] === "-tvzf") return { stdout: listing };
@@ -116,6 +118,19 @@ test("install: a missing shared library is named, with what to install", async (
       e.kind === "check" && /Earful needs libasound\.so\.2\. Install your distribution's ALSA library \(alsa-lib, libasound2\)\./.test(e.message),
   );
   assert.ok(!calls.some((c) => c[0] === "ln"));
+});
+
+test("install: on NixOS a missing ALSA library gets the Nix install line, not a distribution package", async () => {
+  const { exec } = machine((cmd, args) => {
+    if (cmd === "test" && args.join(" ") === "-e /etc/NIXOS") return { code: 0 };
+    if (cmd.endsWith("/earful")) return { code: 127, stderr: "earful: error while loading shared libraries: libasound.so.2: cannot open shared object file\n" };
+  });
+  await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
+    assert.equal(e.kind, "check");
+    assert.match(e.message, /On NixOS, install Earful with Nix: nix profile add github:dafrick\/herdr-voice\/earful-v0\.2\.0#earful/);
+    assert.doesNotMatch(e.message, /alsa-lib/);
+    return true;
+  });
 });
 
 test("install: a binary that reports another version is not made current", async () => {

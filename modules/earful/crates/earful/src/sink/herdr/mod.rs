@@ -12,7 +12,7 @@ pub mod conn;
 pub mod paste;
 pub mod wire;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use earful_proto::types::{
@@ -53,6 +53,27 @@ pub struct HerdrSink<C = HcConnector> {
     connector: C,
     clipboard: Arc<dyn Clipboard>,
     timeouts: Timeouts,
+    /// The last text this sink typed into a terminal, for the space between back-to-back dictations.
+    last: Mutex<Option<Last>>,
+}
+
+/// The last text the sink typed: into which terminal, and whether it ended in whitespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Last {
+    /// The terminal's address (`t3`, `vps/t7`).
+    pub address: String,
+    /// The text ended in whitespace.
+    pub ends_in_space: bool,
+}
+
+/// Whether `text`, going to the terminal at `address`, gets a space in front (text-delivery spec "Back-to-back
+/// dictations"): the last text typed went to the same terminal and did not end in whitespace, and `text` starts
+/// with a word character, so two dictations in a row do not run together ("first.Second").
+pub fn needs_space(last: Option<&Last>, address: &str, text: &str) -> bool {
+    let Some(last) = last else { return false };
+    last.address == address
+        && !last.ends_in_space
+        && text.chars().next().is_some_and(char::is_alphanumeric)
 }
 
 impl<C: Connector> HerdrSink<C> {
@@ -62,6 +83,7 @@ impl<C: Connector> HerdrSink<C> {
             connector,
             clipboard,
             timeouts: Timeouts::default(),
+            last: Mutex::new(None),
         }
     }
 
@@ -270,12 +292,25 @@ impl<C: Connector> Sink for HerdrSink<C> {
         if clean.is_empty() {
             return delivery(OutcomeCode::Inserted);
         }
-        match self.insert(&address, &clean) {
-            Ok(notes) => Delivery {
-                code: OutcomeCode::Inserted,
-                reason: None,
-                notes,
-            },
+        let last = || self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let typed = if needs_space(last().as_ref(), &address, &clean) {
+            format!(" {clean}")
+        } else {
+            clean
+        };
+        match self.insert(&address, &typed) {
+            Ok(notes) => {
+                // Only text that reached the terminal counts; a fallback leaves the last delivery as it was.
+                *last() = Some(Last {
+                    ends_in_space: typed.ends_with(char::is_whitespace),
+                    address,
+                });
+                Delivery {
+                    code: OutcomeCode::Inserted,
+                    reason: None,
+                    notes,
+                }
+            }
             Err(e) => fallback(self.clipboard.as_ref(), text, e.reason()),
         }
     }

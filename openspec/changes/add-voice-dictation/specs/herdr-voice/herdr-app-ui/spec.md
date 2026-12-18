@@ -101,6 +101,10 @@ SHALL a successful insert, unless its line breaks were joined into one line.
 - **WHEN** a dictation ends with outcome `no_speech`
 - **THEN** the control shows "Didn't hear anything" and then returns to the mic
 
+#### Scenario: Microphone lost before any speech
+- **WHEN** a dictation ends with outcome `no_speech` and note `mic_lost`
+- **THEN** the control shows the warning "Lost the microphone" with "Choose microphone", not "Didn't hear anything"
+
 
 ### Requirement: Readable words on the control
 The system SHALL draw the control's words (Starting, Transcribing, Discarded, Busy, notes, their actions and the
@@ -217,6 +221,13 @@ and to add it whenever it does not, so it can always come back. The key and pale
 - **WHEN** the person clicks "Add the mic" in the popup
 - **THEN** the mic appears at the bottom right, in place or, on a built-in layout, in our copy of it
 
+#### Scenario: Our copy is already there
+- **GIVEN** herdr shows its built-in "Herdr" layout, and our copy of it from an earlier setup exists without the
+  mic (as rc.1's "Remove the mic" left it)
+- **WHEN** the person clicks "Add the mic"
+- **THEN** herdr switches to that copy, the mic appears in it, and its title is "Herdr + mic"; no second copy is
+  made and no error shows
+
 ### Requirement: Keyboard toggle
 The system SHALL provide a toggle command bound by default to Ctrl+Space, which the person can change in the popup
 or in `keys.json`. It SHALL NOT replace a binding the person already has for that key.
@@ -246,17 +257,25 @@ or in `keys.json`. It SHALL NOT replace a binding the person already has for tha
 - **THEN** the popup does not change the toggle key and says it can change once the dictation ends
 
 ### Requirement: Palette entries
-The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup, each
-titled with "Voice: " first, so the person finds them all under the mod's name: "Voice: start or finish",
-"Voice: cancel" and "Voice: set up and settings".
+The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup's
+settings, each titled with "Voice: " first, so the person finds them all under the mod's name: "Voice: start or
+finish", "Voice: cancel" and "Voice: settings". "Voice: start or finish" SHALL work without a copy of the mod in
+the layout, and SHALL never show herdr's "unknown command" error (design 23).
 
 #### Scenario: From the palette
-- **WHEN** the person opens the palette and types "voice"
-- **THEN** the three entries are offered, and running "Voice: start or finish" toggles dictation
+- **GIVEN** setup has ended and the shown layout has the mic (or the hidden copy)
+- **WHEN** the person opens the palette, types "voice" and runs "Voice: start or finish"
+- **THEN** the three entries are offered, and dictation starts in the focused terminal, or finishes
 
-#### Scenario: Set up voice
-- **WHEN** the person types "set up voice" in the palette
-- **THEN** "Voice: set up and settings" is offered, and it opens setup until setup has ended
+#### Scenario: Before setup
+- **GIVEN** setup has not ended, so no copy of the mod is in the layout
+- **WHEN** the person runs "Voice: start or finish"
+- **THEN** setup opens, not an error
+
+#### Scenario: A layout without the mic
+- **GIVEN** setup has ended, but the shown layout has no copy of the mic
+- **WHEN** the person runs "Voice: start or finish"
+- **THEN** the settings open and say the layout has no mic, with "Add the mic"
 
 ### Requirement: Result and settings popup
 The system SHALL provide a popup with the last result (copy, copy without replacements, insert again, clear),
@@ -269,10 +288,24 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 - **THEN** the next dictation uses the updated list
 
 #### Scenario: Run setup again
-- **GIVEN** setup has ended, so the palette entry opens the settings
+- **GIVEN** setup has ended, so "Voice: settings" opens the settings
 - **WHEN** the person clicks "Run setup again" (or presses S)
-- **THEN** setup shows again from the start, its done steps ticked, and offers the practice; until it ends again the
-  palette entry opens setup
+- **THEN** setup shows again from the start, its done steps ticked, and offers the practice; until it ends again
+  "Voice: start or finish" opens setup
+
+#### Scenario: Insert again after the pane closed
+- **GIVEN** the last result's pane has closed
+- **WHEN** the person clicks "Insert again"
+- **THEN** the text goes into the focused terminal; with no terminal focused the popup says "Focus a terminal, then
+  Insert again", never Earful's own error
+
+#### Scenario: Earful unreachable
+- **WHEN** the popup cannot connect to Earful, or Earful does not answer within 10 seconds, or the connection drops
+  and connecting once more fails
+- **THEN** the popup says "Couldn't reach Earful" with "Retry", not "Loading…" for ever; Retry connects again, and
+  the settings typed but not saved stay
+- **AND** when Earful drops the connection while the popup is open (it stopped, or it dropped a client that read
+  too slowly), the popup connects again by itself once, and the next action uses the new connection
 
 #### Scenario: Button feedback
 - **WHEN** the person clicks Copy
@@ -317,6 +350,12 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 - **THEN** setup shows the Earful step as "Start the dictation service" with "Start Earful", and setup's practice
   window names that step, not the model's
 
+#### Scenario: Earful stops while setup is open
+- **GIVEN** setup is open and connected
+- **WHEN** Earful stops (its idle exit, or `pkill earful`)
+- **THEN** setup connects once more by itself, which starts Earful again; only when that fails does it show "Start
+  the dictation service"
+
 #### Scenario: Model download fails
 - **GIVEN** setup is at the model step
 - **WHEN** the model download fails (offline, or the server refuses it)
@@ -345,6 +384,11 @@ PATH. It SHALL use an `earful` already on PATH instead when that one's protocol 
 #### Scenario: Checksum mismatch
 - **GIVEN** the downloaded file does not match the lock file's checksum
 - **THEN** nothing is installed and setup says the download failed verification
+
+#### Scenario: A library missing on NixOS
+- **GIVEN** the machine runs NixOS (`/etc/NIXOS` exists) and the downloaded Earful cannot find `libasound.so.2`
+- **THEN** setup names the library and gives the Nix install line from the README
+  (`nix profile add github:dafrick/herdr-voice/earful-v<version>#earful`), not a distribution package
 
 #### Scenario: Already on PATH
 - **GIVEN** an `earful` installed with Nix is on PATH and its protocol is new enough

@@ -10,6 +10,13 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 - The popup's microphone setting is a list of the microphones with live levels ("Listen again"); picking one saves
   it. Right-click on the mic, "Choose microphone" and "Change" open it.
 - The mod works with Earful protocol 1.0 and 1.1.
+- "Voice: start or finish" in the palette opens setup before setup instead of an error, and the settings entry is
+  now "Voice: settings".
+- "Add the mic" works again after the mic was removed on rc.1 (it switches to your "Herdr + mic" copy).
+- "Insert again" after the pane closed inserts into the focused terminal.
+- A microphone lost before you spoke says "Lost the microphone", not "Didn't hear anything".
+- The popup's "Couldn't reach Earful" has Retry, and the popup connects again by itself when Earful drops it.
+- On NixOS, setup gives the Nix install line when the downloaded Earful can't find `libasound.so.2`.
 
 ### What you need
 
@@ -24,9 +31,9 @@ unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
 herdr-app check ~/.config/herdr-app/mods/herdr-voice
 ```
 
-Then open the palette and run "Dictation: set up, last result and settings". Another Herdr home, NixOS and the
-details: [Install](https://github.com/dafrick/herdr-voice/blob/main/modules/herdr-voice/README.md#install) in the
-mod's README.
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and the details: [Install](https://github.com/dafrick/herdr-voice/blob/main/modules/herdr-voice/README.md#install)
+in the mod's README.
 
 ### Verify your download
 

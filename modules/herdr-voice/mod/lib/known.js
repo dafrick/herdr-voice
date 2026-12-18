@@ -34,7 +34,7 @@ export const OUTCOME = known("OutcomeCode", [
   "error_mic",
   "error_model",
 ]);
-export const NOTE = known("NoteCode", ["joined_lines", "device_fallback"]);
+export const NOTE = known("NoteCode", ["joined_lines", "device_fallback", "mic_lost"]);
 export const REASON = known("Reason", ["target_gone", "insert_failed", "too_large", "clipboard_unavailable"]);
 export const STATE = known("SessionState", ["starting", "recording"]);
 export const NEED = known("Need", ["model"]);

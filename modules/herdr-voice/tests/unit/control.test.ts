@@ -72,6 +72,11 @@ test("outcomes: none on success or cancel; the fallbacks say where the text went
   assert.equal(out("something_new").text, "Dictation failed");
 });
 
+test("a microphone lost before any speech says so, not that nothing was heard (rc.1 UX trial)", () => {
+  const lost = outcomeForm({ id: "d-1", code: "no_speech", notes: [{ code: "mic_lost" }], at: "" });
+  assert.deepEqual([lost.kind, lost.text, lost.level, lost.action], ["note", "Lost the microphone", "warning", { label: "Choose microphone", command: "microphone" }]);
+});
+
 test("our outcome ends the dictation and shows its form once", () => {
   const c = started();
   c.applyState({ sessions: [session("recording")], last_outcome: null });

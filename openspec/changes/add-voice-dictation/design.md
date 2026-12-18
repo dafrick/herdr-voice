@@ -893,6 +893,43 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   may not read Earful's source (ADR 0003), so the list is Whisper's languages that have such a code, and a code
   Earful refuses comes back as `config.set`'s error.
 
+### 23. UX trial of rc.1, the mod (task 7.16)
+
+A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and why:
+
+- **"Voice: start or finish" before setup.** herdr-app 0.1.21 delivers `herdr-voice.<command>` only to copies of
+  the mod that run; before setup (`"place": "none"`) or in a layout without the mic there is none, and the palette
+  showed `unknown command "herdr-voice.toggle"`. Only `mod.open` works without a copy, and it takes no argument but
+  `name`, while the palette drops a second entry with the same command and arguments. So "Voice: start or finish"
+  is now `mod.open`: the popup it opens has no section and decides (`lib/palette.js`): setup until setup has
+  ended; with a copy of the mic in the shown layout (shown or hidden) it closes at once and runs
+  `herdr-voice.toggle`, which that copy takes; else the settings, saying the layout has no mic, with "Add the mic".
+  The settings entry becomes "Voice: settings" (`herdr-voice.popup`, the centred dialog `mod.open` used to open).
+  Left: before setup, "Voice: settings" and "Voice: cancel" still meet herdr's error, as no copy runs; "Voice:
+  start or finish" opens setup there, and the README sends people to it. A real fix needs herdr-app to let
+  `mod.open` pass props, or deliver a mod's commands without a copy.
+- **Adding the mic when our copy exists.** herdr refuses `layout.clone` onto an existing name with a toast, not
+  an error, so `placeMic` never reached its fallback and waited for a switch that did not come. It now looks in
+  `layouts()` first and switches to our copy when it is there (rc.1's "Remove the mic" left `main-mic` without
+  the mic), then edits it and sets its title.
+- **Insert again after the pane closed.** `result.deliver` without a target goes to the dictation's own pane (ADR
+  0012). When Earful answers `target_not_found`, the popup delivers to the focused terminal instead, or says
+  "Focus a terminal, then Insert again" (`lib/result.js`).
+- **`mic_lost` with `no_speech`.** "Lost the microphone" with "Choose microphone", as for `error_mic`: the person
+  did nothing wrong. With text delivered, the check mark stays (the text is there).
+- **Earful unreachable in the popup (#47).** Earful drops a client that has not taken in a message within its
+  write timeout (10 s, `server.rs`); under load a mod's reads can stall that long while the microphone list streams
+  levels. The popup now lets a dropped client go (`PickerConnection` hears `onClose`), connects once more by
+  itself, and otherwise says "Couldn't reach Earful" with Retry; its first calls have the same 10 s timeout as
+  connecting. Unsaved settings stay through a reconnect. Setup connects once more the same way when its connection
+  drops (Earful's idle exit), and shows "Start the dictation service" only when that fails.
+- **Back-to-back dictations** (text-delivery spec "Back-to-back dictations"). The space goes in Earful's
+  herdr-terminal sink, not the mod: only the sink sees both texts and knows whether the last one reached the
+  terminal (a clipboard fallback did not); the mod sees neither before it is typed. It holds for every client of
+  that sink; `return` and `clipboard` leave inserting to the client.
+- **NixOS.** A missing `libasound.so.2` on NixOS (`/etc/NIXOS`) gets the README's Nix install line, since no
+  package puts the library where the release looks.
+
 ## Risks / Trade-offs
 
 - [The attach path is meant for viewers] → Attach at the current size, never FOCUS or RESIZE, integration test per

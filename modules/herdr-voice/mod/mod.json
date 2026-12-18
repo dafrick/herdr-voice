@@ -4,8 +4,11 @@
   "palette": [
     {
       "title": "Voice: start or finish",
-      "command": "herdr-voice.toggle",
-      "words": "voice dictate dictation speech mic microphone talk start finish"
+      "command": "mod.open",
+      "args": {
+        "name": "herdr-voice"
+      },
+      "words": "voice dictate dictation speech mic microphone talk start finish set up setup install"
     },
     {
       "title": "Voice: cancel",
@@ -13,12 +16,9 @@
       "words": "voice dictate dictation discard stop"
     },
     {
-      "title": "Voice: set up and settings",
-      "command": "mod.open",
-      "args": {
-        "name": "herdr-voice"
-      },
-      "words": "voice set up setup install settings last result vocabulary microphone model mic dictate dictation"
+      "title": "Voice: settings",
+      "command": "herdr-voice.popup",
+      "words": "voice settings last result vocabulary microphone model language key mic dictation"
     }
   ],
   "title": "Voice",
