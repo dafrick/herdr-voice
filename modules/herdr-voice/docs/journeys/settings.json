@@ -355,7 +355,9 @@
       "id": "copy",
       "kind": "you",
       "title": "You press C: “Copy”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Copied ✓\""
+      ],
       "column": 4,
       "row": 0,
       "paths": [
