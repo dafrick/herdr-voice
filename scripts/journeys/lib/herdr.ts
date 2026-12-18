@@ -1,4 +1,4 @@
-// Drives one headless herdr-app through the vendored sandbox script (ADR 0018, design 2g): the flake's pinned
+// Drives one headless herdr-app through the vendored sandbox script (ADR 0021, design 2g): the flake's pinned
 // herdr-app and herdr-core on their own Weston display, core and home, with the mods under test installed before the
 // window starts. Every use of the sandbox script goes through here, so a change upstream is absorbed in one place.
 //
@@ -223,7 +223,7 @@ export class Herdr {
 
   /** Starts a fresh sandbox with `mods` installed and the journey layout shown. */
   static async start(mods: Mod[], base: NodeJS.ProcessEnv = process.env, options: StartOptions = {}): Promise<Herdr> {
-    if (process.platform !== "linux") throw new Error("journeys run on Linux only (ADR 0018); on macOS and Windows use the dev container");
+    if (process.platform !== "linux") throw new Error("journeys run on Linux only (ADR 0021); on macOS and Windows use the dev container");
     required(base, "XDG_RUNTIME_DIR", "set by scripts/dev.ts, so the sandbox core has its own socket folder");
     const app = await which("herdr-app", base);
     const core = await which("herdr-core", base);

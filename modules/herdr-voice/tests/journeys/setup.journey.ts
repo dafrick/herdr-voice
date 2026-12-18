@@ -791,7 +791,7 @@ function takeCtrlSpace(herdr: Herdr): string {
  * An Earful the mod installed earlier, now too old: `bin/<version>/earful`, made current. It is a stand-in, not
  * Earful: setup judges an Earful by the protocol `earful version --json` reports, and the test-mode build always
  * reports this commit's protocol (a script's `earful_version` changes only the version), so no build of this
- * commit can be too old. ADR 0018's "real Earful built from the same commit" still holds for the Earful setup
+ * commit can be too old. ADR 0021's "real Earful built from the same commit" still holds for the Earful setup
  * installs and then uses; the stand-in plays only the past. It reports `version` and protocol 0.9.0 (older than
  * the mod's 1.0) and does nothing else, as setup only asks its version and asks it to stop, so stopping an old
  * running service is not exercised here.

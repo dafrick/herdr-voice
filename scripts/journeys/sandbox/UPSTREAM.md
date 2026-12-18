@@ -3,7 +3,7 @@
 `sandbox` and `sandbox-input.py` are copied from herdr-app (https://github.com/herdrdev/herdr-app), tag `v0.1.21`,
 commit `4e6c8b3b3a146925aeae9069d4c06d328c2c44a1`, the release pinned in `nix/herdr.nix`. herdr-app is licensed
 under the Apache License 2.0; its licence is in [LICENSE](LICENSE). They are a herdr-app development tool, not a
-published interface (ADR 0018), so only the `herdr` fixture (`../lib/herdr.ts`) uses them.
+published interface (ADR 0021), so only the `herdr` fixture (`../lib/herdr.ts`) uses them.
 
 Upstream files (sha256):
 

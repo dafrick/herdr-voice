@@ -1,4 +1,4 @@
-//! Test mode against real input (ADR 0018, task 9.0): the same dictation through the service in process, once
+//! Test mode against real input (ADR 0021, task 9.0): the same dictation through the service in process, once
 //! with test mode's scripted transcription and once with Whisper, from the same recorded audio, must reach the
 //! same outcome. Journeys rely on scripted results, so this keeps them to what real input can give.
 

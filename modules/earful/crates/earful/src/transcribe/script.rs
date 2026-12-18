@@ -1,4 +1,4 @@
-//! Test mode's script (ADR 0018, design 16, task 9.0): where the audio comes from and what each transcription
+//! Test mode's script (ADR 0021, design 16, task 9.0): where the audio comes from and what each transcription
 //! returns, after what delay. The format is part of Earful's published interface (Earful's CONTRIBUTING.md, "Test
 //! scripts"), and this file is where it is documented: [`Script`] and the types it uses. Journeys write these files.
 //!

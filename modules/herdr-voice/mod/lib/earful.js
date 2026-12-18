@@ -258,7 +258,7 @@ export function protocolMessage(kind, serviceProtocol) {
 
 /**
  * Whether this window runs in a journey sandbox: the journey fixture sets HERDR_JOURNEY_SANDBOX=1 for it (ADR
- * 0018). Journey mode needs this as well as the layout's `journey` prop, so neither alone changes the mod.
+ * 0021). Journey mode needs this as well as the layout's `journey` prop, so neither alone changes the mod.
  */
 export async function journeySandbox(exec) {
   try {

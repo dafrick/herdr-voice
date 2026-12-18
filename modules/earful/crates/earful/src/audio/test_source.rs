@@ -1,4 +1,4 @@
-//! Audio sources for tests and test mode (ADR 0018): a WAV file or silence instead of the microphone.
+//! Audio sources for tests and test mode (ADR 0021): a WAV file or silence instead of the microphone.
 
 use std::path::Path;
 use std::sync::Arc;
