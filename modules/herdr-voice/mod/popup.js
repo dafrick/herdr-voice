@@ -12,7 +12,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, journeySandbox, resolveEarful, withTimeout } from "./lib/earful.js";
+import { connectEarful, journeySandbox, loadSettings, protocolMessage, reconnectAfterDrop, resolveEarful, withReconnect } from "./lib/earful.js";
+import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { micIn, placeMic } from "./lib/placement.js";
 import { paletteStart } from "./lib/palette.js";
@@ -20,18 +21,11 @@ import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
-import { HEARTBEAT_MS, PRACTICE_KEY, PRACTICE_MS } from "./lib/leader.js";
+import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, popupLeaseLow, practiceHold } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
 import { FLASH_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
-
-/**
- * The overlay id of the open popup, so "Voice: settings" chosen again closes it (and close() asks about unsaved
- * settings) rather than opening a second one over it. close() clears it, also when herdr quits; only a crash leaves
- * it behind, and then the next "Voice: settings" clears it and the one after opens the popup.
- */
-export const POPUP_OPEN_KEY = "herdr-voice.popup-open";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -58,7 +52,10 @@ export class Popup {
     const p = props() ?? {};
     // From `mod.open` (the palette's "Voice: start or finish") there is no section: setup until it has ended, then
     // the mic's toggle when the mic is in the layout, else the settings, which can add it (lib/palette.js).
-    const start = p.section === undefined && p.view === undefined ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) }) : null;
+    const start =
+      p.section === undefined && p.view === undefined
+        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()), practice: practiceHold(shared)?.armed === true })
+        : null;
     /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
     this.forward = start === "toggle";
     this.section = p.section ?? (start === "setup" ? "setup" : "result");
@@ -75,7 +72,7 @@ export class Popup {
     this.link = new PickerConnection({ onDrop: () => (this.dropped = true) });
     this.dropped = false;
     /** Connecting and loading the settings now. */
-    this.loading = false;
+    this.loading = null;
     this.picker = this.link.picker;
     this.call = this.link.call;
     this.models = [];
@@ -113,7 +110,7 @@ export class Popup {
       return;
     }
     this.overlay = p.overlay ?? null;
-    if (this.overlay) setShared(POPUP_OPEN_KEY, this.overlay);
+    this.renewOpen();
     if (start === "settings") {
       this.message = { level: "info", text: "This layout has no mic, so dictation can't start here", action: { label: "Add the mic", run: (cx) => this.placeMic(cx, { hidden: false }) } };
     }
@@ -129,7 +126,10 @@ export class Popup {
       cx.notify();
     });
     // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
-    cx.timer.every(HEARTBEAT_MS, () => this.setupFlow?.renewHold());
+    cx.timer.every(HEARTBEAT_MS, () => {
+      this.setupFlow?.renewHold();
+      this.renewOpen();
+    });
     // Commands reach the popup too; the mic acts on them, also for setup's practice (main.js). At the practice step
     // the setup dialog that holds the key takes the toggle key as "Try it".
     cx.spawn(async (cx) => {
@@ -665,7 +665,8 @@ export class Popup {
   }
 
   async close() {
-    if (this.overlay && shared(POPUP_OPEN_KEY) === this.overlay) setShared(POPUP_OPEN_KEY, null);
+    this.closedAt = Date.now();
+    if (this.overlay && shared(POPUP_OPEN_KEY)?.id === this.overlay) setShared(POPUP_OPEN_KEY, null);
     // herdr closes a popup on Esc, a click beside it or a second `mod.open` without asking the mod. Unsaved settings
     // are not lost then: the popup opens again with them and asks "Save changes?"; closed while it asks, it opens
     // again without asking, which is "Keep editing" (design 22).
@@ -691,21 +692,19 @@ export class Popup {
    * Connects and loads the last result and the settings. `again`: after a dropped connection or Retry, settings the
    * person has not saved yet stay as they are. A failure says "Couldn't reach Earful" with Retry.
    */
-  async load(cx, { again = false } = {}) {
-    if (this.loading || this.link.closed) return;
-    this.loading = true;
-    try {
-      await this.connectAndLoad(cx, { again });
-    } finally {
-      this.loading = false;
-    }
+  load(cx, { again = false } = {}) {
+    if (this.link.closed) return Promise.resolve();
+    // One at a time: a caller during a reconnect waits for it (client(), so an action is not lost).
+    this.loading ??= this.connectAndLoad(cx, { again }).finally(() => (this.loading = null));
+    return this.loading;
   }
 
   async connectAndLoad(cx, { again }) {
     const found = await resolveEarful(exec);
     if (!found.ok) {
       if (again) {
-        this.message = this.unreachable("Earful is not installed");
+        // An update can leave an Earful that does not fit (main.js resolve() says the same).
+        this.message = this.unreachable(found.found ? protocolMessage(found.found.fit, found.found.protocol) : "Earful is not installed");
         return;
       }
       this.setupFlow = new SetupFlow(this);
@@ -736,37 +735,33 @@ export class Popup {
               if (this.picker.accept(levels)) cx.notify();
             });
             await client.run();
-            // Earful dropped the connection (PickerConnection let it go): connect once more, quietly.
+            // Earful dropped the connection (PickerConnection let it go). One that had worked a while is made again,
+            // quietly; one that dropped soon after it was made is left to Retry, so a broken Earful is not started
+            // over and over (lib/earful.js reconnectAfterDrop).
             if (this.dropped) {
               this.dropped = false;
               this.sessions = [];
-              cx.notify();
-              await this.load(cx, { again: true });
+              const connectedAt = this.connectedAt;
+              await this.loading;
+              if (this.link.client || this.link.closed) return;
+              if (reconnectAfterDrop(connectedAt, Date.now())) await this.load(cx, { again: true });
+              else this.message ??= this.unreachable("the connection closed");
             }
             cx.notify();
           }),
       })).client);
       // The popup closed while it connected.
       if (!client) return;
+      this.connectedAt = Date.now();
       // A service that took the connection but does not answer must not leave the popup at "Loading…".
-      const [state, result, config, devices, models] = await withTimeout(
-        Promise.all([
-          client.call("dictation.status", {}),
-          client.call("result.last", {}),
-          client.call("config.get", {}),
-          client.call("devices.list", {}).catch(() => []),
-          client.call("models.list", {}).catch(() => []),
-        ]),
-        "loading the settings",
-        sleep,
-      ).catch((e) => {
+      const { state, result, config, devices, models } = await loadSettings(client, sleep).catch((e) => {
         this.link.drop();
         throw e;
       });
       this.sessions = state?.sessions ?? [];
       this.result = result;
-      this.devices = devices ?? [];
-      this.models = models ?? [];
+      this.devices = devices;
+      this.models = models;
       // Settings typed but not saved stay when the popup connects again.
       const typed = again && this.config && this.unsaved() ? this.fields() : null;
       this.setConfig(config);
@@ -791,6 +786,18 @@ export class Popup {
     }
   }
 
+  /**
+   * The lease that says the result and settings popup is open (lib/leader.js), so "Voice: settings" chosen again
+   * closes it. Setup and its practice window hold none: that entry must not close them.
+   */
+  renewOpen() {
+    if (!this.overlay || this.closedAt) return;
+    const mine = shared(POPUP_OPEN_KEY)?.id === this.overlay;
+    if (this.setupFlow) {
+      if (mine) setShared(POPUP_OPEN_KEY, null);
+    } else if (!mine || popupLeaseLow(shared(POPUP_OPEN_KEY))) setShared(POPUP_OPEN_KEY, popupLease(this.overlay));
+  }
+
   /** The footer's "Couldn't reach Earful", with Retry (rc.1 UX trial). */
   unreachable(detail) {
     return {
@@ -813,8 +820,34 @@ export class Popup {
 
   /** The connection, connecting again when Earful dropped it; null when it can't. */
   async client(cx) {
+    // A connection that closed but was not let go yet (the close and the failed call race) is let go here.
+    if (this.link.client?.closed) this.link.drop();
+    if (this.loading) await this.loading;
     if (!this.link.client && this.config) await this.load(cx, { again: true });
     return this.link.client;
+  }
+
+  /**
+   * Runs `action(client)` for a button: connecting when needed, and once more on a new connection when the old one
+   * closed under it (#47). False when Earful could not be reached (the footer then says so, with Retry).
+   */
+  async withEarful(cx, action) {
+    let ran = false;
+    try {
+      await withReconnect(
+        () => this.client(cx),
+        async (c) => {
+          ran = true;
+          await action(c);
+        },
+      );
+      if (!ran) this.message ??= this.unreachable("");
+      return ran;
+    } catch (e) {
+      if (e?.code !== CONNECTION_CLOSED) throw e;
+      this.message = this.unreachable("the connection closed");
+      return false;
+    }
   }
 
   setConfig(config) {
@@ -839,26 +872,23 @@ export class Popup {
   }
 
   async act(cx, what) {
-    const c = await this.client(cx);
-    if (!c) {
-      cx.notify();
-      return;
-    }
-    this.message = null;
     try {
-      if (what === "copy" || what === "copy-raw") {
-        await c.call("result.copy", { variant: what === "copy" ? "final" : "raw" });
-        this.flash(what, cx);
-      } else if (what === "insert") {
-        // Into the dictation's pane, or the focused terminal once that pane has closed (lib/result.js).
-        const { delivery: d, message } = await insertAgain((method, params) => c.call(method, params), focused()?.terminal ?? null);
-        if (message) this.message = { level: "info", text: message };
-        else if (d?.code === OUTCOME.inserted) this.flash("insert", cx);
-        else this.message = { level: "warning", text: d?.code === OUTCOME.fallback_copied ? "Copied to clipboard" : "Couldn't insert" };
-      } else if (what === "clear") {
-        await c.call("result.clear", {});
-        this.result = null;
-      }
+      await this.withEarful(cx, async (c) => {
+        this.message = null;
+        if (what === "copy" || what === "copy-raw") {
+          await c.call("result.copy", { variant: what === "copy" ? "final" : "raw" });
+          this.flash(what, cx);
+        } else if (what === "insert") {
+          // Into the dictation's pane, or the focused terminal once that pane has closed (lib/result.js).
+          const { delivery: d, message } = await insertAgain((method, params) => c.call(method, params), focused()?.terminal ?? null);
+          if (message) this.message = { level: "info", text: message };
+          else if (d?.code === OUTCOME.inserted) this.flash("insert", cx);
+          else this.message = { level: "warning", text: d?.code === OUTCOME.fallback_copied ? "Copied to clipboard" : "Couldn't insert" };
+        } else if (what === "clear") {
+          await c.call("result.clear", {});
+          this.result = null;
+        }
+      });
     } catch (e) {
       const known = e?.is?.(ERROR.clipboard_unavailable) ? "Couldn't copy: no clipboard" : e?.is?.(ERROR.no_result) ? "Nothing to insert" : null;
       this.message = { level: "error", text: known ?? (e?.message ?? String(e)) };
@@ -869,10 +899,6 @@ export class Popup {
   /** Saves the settings that wait for Save; returns whether they were saved. Save says "Saved ✓" on itself. */
   async save(cx) {
     if (this.sessions.length || !this.unsaved()) return false;
-    if (!(await this.client(cx))) {
-      cx.notify();
-      return false;
-    }
     const rules = textToRules(this.rules.value());
     const error = rules.error ?? limitError(this.limit.value());
     if (error) {
@@ -891,10 +917,13 @@ export class Popup {
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     let saved = false;
     try {
-      this.setConfig(await this.link.client.call("config.set", { patch }));
-      this.message = null;
-      this.flash("save", cx);
-      saved = true;
+      // A connection that closed under Save is made again and Save runs once more (#47).
+      await this.withEarful(cx, async (c) => {
+        this.setConfig(await c.call("config.set", { patch }));
+        this.message = null;
+        this.flash("save", cx);
+        saved = true;
+      });
     } catch (e) {
       this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
     }

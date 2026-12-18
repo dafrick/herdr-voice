@@ -163,6 +163,8 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "step:key");
       });
       await journey.service("idle-exit", "Earful stops by itself (its idle exit); setup connects again, which starts it", async () => {
+        // Only a connection that worked a while is made again on its own (mod/lib/earful.js RECONNECT_AFTER_MS).
+        await new Promise((r) => setTimeout(r, 5_500));
         stopService(earful);
         await herdr.waitFor(() => serviceRunning(earful), waitMs, "setup to start Earful again");
         await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
@@ -174,6 +176,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       let mend = () => {};
       await journey.service("cannot-start", "Earful stops again, and this time it can't start", { branch: "can't start" }, async () => {
         mend = breakScript(herdr);
+        await new Promise((r) => setTimeout(r, 5_500));
         stopService(earful);
         await expect(herdr).toShowInMod(popup, "Start Earful");
       });

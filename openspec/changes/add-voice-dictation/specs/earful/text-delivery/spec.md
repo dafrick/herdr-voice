@@ -63,22 +63,6 @@ any herdr or herdr-core operation that submits.
 - **WHEN** a dictation is inserted
 - **THEN** the text appears in the agent's input and the agent has not received a message
 
-### Requirement: Back-to-back dictations
-The herdr-terminal sink SHALL put one space before the text it types when the last text it typed went to the same
-terminal and did not end in whitespace, and the new text starts with a word character (a letter or a digit), so
-dictations in a row do not run together. Text that did not reach the terminal (a clipboard fallback) SHALL NOT
-count as the last text typed.
-
-#### Scenario: Two dictations in a row
-- **GIVEN** a dictation typed "Add a test." into terminal t3
-- **WHEN** the next dictation into t3 gives "Then run it"
-- **THEN** t3 receives " Then run it", so its input reads "Add a test. Then run it"
-
-#### Scenario: No space where none is needed
-- **WHEN** the last text typed into the terminal ended in whitespace, the new text starts with punctuation such as
-  ",", or the last text went to another terminal
-- **THEN** the new text is typed as it is
-
 ### Requirement: Inserted text is a paste
 The system SHALL deliver text as a single bracketed paste when the target program has enabled bracketed
 paste mode, so multi-line dictation stays one draft.

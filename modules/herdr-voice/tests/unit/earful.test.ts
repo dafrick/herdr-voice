@@ -142,3 +142,73 @@ test("the version the mod says in hello is the version in mod.json", () => {
   const mod = JSON.parse(readFileSync(new URL("../../mod/mod.json", import.meta.url), "utf8"));
   assert.equal(MOD_VERSION, mod.version);
 });
+
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { RECONNECT_AFTER_MS, loadSettings, reconnectAfterDrop, withReconnect } from "../../mod/lib/earful.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { CONNECTION_CLOSED, EarfulError } from "../../mod/lib/rpc.js";
+
+test("loadSettings: an Earful that takes the connection but never answers times out (review of #51)", async () => {
+  const silent = { call: () => never() };
+  await assert.rejects(loadSettings(silent, now), (e: Error) => e instanceof TimeoutError);
+});
+
+test("loadSettings: the popup's first calls, with a missing device or model list read as empty", async () => {
+  const answers: Record<string, unknown> = { "dictation.status": { sessions: [] }, "result.last": null, "config.get": { model: "base" } };
+  const client = {
+    call: (method: string) => (method in answers ? Promise.resolve(answers[method]) : Promise.reject(new Error(`${method} failed`))),
+  };
+  assert.deepEqual(await loadSettings(client, never), { state: { sessions: [] }, result: null, config: { model: "base" }, devices: [], models: [] });
+});
+
+test("a connection that dropped soon after it was made is not made again by itself; one that worked a while is", () => {
+  assert.equal(reconnectAfterDrop(1_000, 1_000 + RECONNECT_AFTER_MS - 1), false);
+  assert.equal(reconnectAfterDrop(1_000, 1_000 + RECONNECT_AFTER_MS), true);
+  assert.equal(reconnectAfterDrop(null, 50_000), false);
+});
+
+const closed = () => new EarfulError(CONNECTION_CLOSED, "the connection closed");
+
+test("withReconnect: an action the dropped connection failed runs once more on a new connection (#47)", async () => {
+  const first = { name: "first" };
+  const second = { name: "second" };
+  const clients = [first, second];
+  const used: string[] = [];
+  const value = await withReconnect(
+    async () => clients.shift() ?? null,
+    async (c: { name: string }) => {
+      used.push(c.name);
+      if (c === first) throw closed();
+      return "copied";
+    },
+  );
+  assert.equal(value, "copied");
+  assert.deepEqual(used, ["first", "second"]);
+});
+
+test("withReconnect: only once, and only for a closed connection", async () => {
+  let calls = 0;
+  await assert.rejects(
+    withReconnect(async () => ({}), async () => {
+      calls += 1;
+      throw closed();
+    }),
+    (e: { code: number }) => e.code === CONNECTION_CLOSED,
+  );
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(
+    withReconnect(async () => ({}), async () => {
+      calls += 1;
+      throw new Error("busy");
+    }),
+    /busy/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("withReconnect: no connection to be had gives null, and the action does not run", async () => {
+  let ran = false;
+  assert.equal(await withReconnect(async () => null, async () => (ran = true)), null);
+  assert.equal(ran, false);
+});

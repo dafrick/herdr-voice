@@ -155,6 +155,29 @@ export function practiceHold(get, now = Date.now()) {
   return fresh(hold, now) ? { armed: hold.armed === true } : null;
 }
 
+/**
+ * The result and settings popup while it is open, `{id, until}`: "Voice: settings" chosen again closes it rather
+ * than opening a second one. A lease the popup renews on its heartbeat, so one a crash left behind runs out.
+ */
+export const POPUP_OPEN_KEY = "herdr-voice.popup-open";
+const POPUP_LEASE_MS = 4 * HEARTBEAT_MS;
+
+/** The lease the popup `id` writes at `now`, and renews when less than half of it is left. */
+export function popupLease(id, now = Date.now()) {
+  return { id, until: now + POPUP_LEASE_MS };
+}
+
+/** Whether the popup's lease `lease` should be renewed at `now`. */
+export function popupLeaseLow(lease, now = Date.now()) {
+  return !fresh(lease, now) || lease.until - now < POPUP_LEASE_MS / 2;
+}
+
+/** The overlay id of the open result and settings popup, or null. */
+export function openPopupId(get, now = Date.now()) {
+  const lease = get(POPUP_OPEN_KEY);
+  return fresh(lease, now) && typeof lease.id === "string" ? lease.id : null;
+}
+
 /** A copy's id: random enough to tell copies apart. */
 export function copyId() {
   return `c-${Math.random().toString(36).slice(2, 10)}`;

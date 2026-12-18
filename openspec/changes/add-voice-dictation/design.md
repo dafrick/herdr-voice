@@ -906,8 +906,12 @@ A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and 
   the mic in the shown layout (shown or hidden), it closes at once and runs `herdr-voice.toggle`, which that copy
   takes; else the settings, saying the layout has no mic, with "Add the mic".
   The settings entry becomes "Voice: settings" (`herdr-voice.popup`, the centred dialog `mod.open` used to open).
-  Left: before setup, "Voice: settings" and "Voice: cancel" still meet herdr's error, as no copy runs; "Voice:
-  start or finish" opens setup there, and the README sends people to it. A real fix needs herdr-app to let
+  During setup's practice the mic takes it, as it takes the key. "Voice: settings" chosen again while the result
+  and settings popup is open closes it (a lease, `herdr-voice.popup-open`, renewed on the popup's heartbeat, so
+  one a crash left behind runs out; setup and its practice window hold none).
+  Left: in any layout without a copy of the mod (before setup, or a layout the mic was never added to),
+  "Voice: settings" and "Voice: cancel" still meet herdr's error, as no copy runs; "Voice: start or finish" opens
+  setup or the settings with "Add the mic" there, and the README sends people to it. A real fix needs herdr-app to let
   `mod.open` pass props, or deliver a mod's commands without a copy.
 - **Adding the mic when our copy exists.** herdr refuses `layout.clone` onto an existing name with a toast, not
   an error, so `placeMic` never reached its fallback and waited for a switch that did not come. It now looks in
@@ -918,16 +922,21 @@ A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and 
   "Focus a terminal, then Insert again" (`lib/result.js`).
 - **`mic_lost` with `no_speech`.** "Lost the microphone" with "Choose microphone", as for `error_mic`: the person
   did nothing wrong. With text delivered, the check mark stays (the text is there).
-- **Earful unreachable in the popup (#47).** Earful drops a client that has not taken in a message within its
-  write timeout (10 s, `server.rs`); under load a mod's reads can stall that long while the microphone list streams
-  levels. The popup now lets a dropped client go (`PickerConnection` hears `onClose`), connects once more by
-  itself, and otherwise says "Couldn't reach Earful" with Retry; its first calls have the same 10 s timeout as
-  connecting. Unsaved settings stay through a reconnect. Setup connects once more the same way when its connection
-  drops (Earful's idle exit), and shows "Start the dictation service" only when that fails.
-- **Back-to-back dictations** (text-delivery spec "Back-to-back dictations"). The space goes in Earful's
-  herdr-terminal sink, not the mod: only the sink sees both texts and knows whether the last one reached the
-  terminal (a clipboard fallback did not); the mod sees neither before it is typed. It holds for every client of
-  that sink; `return` and `clipboard` leave inserting to the client.
+- **Earful unreachable in the popup (#47).** What closed the connection in #47 is not known yet: Earful's write
+  timeout (10 s, `server.rs`), its idle exit, or the mod are all possible. Whatever the cause, the popup now lets a
+  dropped client go (`PickerConnection` hears `onClose`) and says "Couldn't reach Earful" with Retry rather than
+  failing the next action. A connection that had worked for 5 s or more (`RECONNECT_AFTER_MS`) is made again by
+  itself after a drop; one that drops sooner is left to Retry, so an Earful that dies at once is not started over
+  and over. An action (Copy, Insert again, Clear, Save) the closed connection failed runs once more on a new one
+  (`withReconnect`); one pressed during a reconnect waits for it. The first calls have the same 10 s timeout as
+  connecting (`loadSettings`). Unsaved settings stay through a reconnect. Setup connects again the same way when
+  its connection drops (Earful's idle exit; with setup left open that starts Earful again every idle period, which
+  setup needs), and shows "Start the dictation service" only when that fails.
+- **Back-to-back dictations stay as they are.** The trial found two dictations in a row glued together. A space
+  needs to know what is left of the cursor, and neither the mod nor Earful's sink does: the person may have sent
+  the first text (Enter) or typed after it, and a space then starts the next prompt, or keeps a shell command out of
+  history (`HISTCONTROL=ignorespace`). A missing space is fixed by hand; a wrong one is worse (review of #51), so
+  none is added until the sink can read the cell before the cursor.
 - **NixOS.** A missing `libasound.so.2` on NixOS (`/etc/NIXOS`) gets the README's Nix install line, since no
   package puts the library where the release looks.
 
