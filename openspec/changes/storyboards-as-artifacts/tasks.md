@@ -42,7 +42,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 5. Review
 
-- [ ] 5.1 Security review (ADR 0005): the deploy job's permissions and its guard to main, the token of `journey-summary-report`, the stamp's inputs, and that no pull request job can write to the repo or the site; measure the full run, a docs-only, an Earful-only and a smoke run, and record them in the design
+- [x] 5.1 Security review (ADR 0005): the deploy job's permissions and its guard to main, the token of `journey-summary-report`, the stamp's inputs, and that no pull request job can write to the repo or the site; measure the full run, a docs-only, an Earful-only and a smoke run, and record them in the design
 
 ## 6. Archive
 
