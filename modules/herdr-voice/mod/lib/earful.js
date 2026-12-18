@@ -189,7 +189,7 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
   let info;
   try {
     const r = await exec(bin, ["service", "connect", "--json"], { timeout: 15_000 });
-    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
+    if (r.code !== 0) throw new Error(cliError(r));
     info = JSON.parse(r.stdout);
     if (typeof info?.url !== "string" || typeof info?.token !== "string") throw new Error("no url and token");
     // The token goes only to Earful's own loopback address.
@@ -222,6 +222,30 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
     }
     throw new ConnectError("hello", "Couldn't start Earful", e?.message ?? String(e));
   }
+}
+
+/** Why an Earful command failed: the message of its `--json` error, else its error output, else its exit code. */
+function cliError(r) {
+  try {
+    const message = JSON.parse(r.stdout)?.error?.message;
+    if (typeof message === "string" && message) return message;
+  } catch {
+    // Not Earful's JSON (a crash, or not Earful at all).
+  }
+  return (r.stderr || r.stdout).trim() || `exit ${r.code}`;
+}
+
+/**
+ * What setup says when connecting failed: "Couldn't start Earful" and why, once. A ConnectError's message is
+ * already "Couldn't start Earful" and its detail is why (Earful's own message, such as that it did not start in
+ * time); a protocol mismatch says itself what is wrong.
+ */
+export function connectFailure(e) {
+  if (e instanceof ConnectError) {
+    if (e.kind !== "start" && e.kind !== "hello") return `Couldn't start Earful: ${e.message}`;
+    return e.detail ? `${e.message}: ${e.detail}` : e.message;
+  }
+  return `Couldn't start Earful: ${e?.message ?? e}`;
 }
 
 /** What the person reads when the running Earful speaks another protocol (ADR 0010; updates: add-earful-updates). */

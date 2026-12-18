@@ -106,7 +106,10 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   the popup's first calls time out, a dropped connection is noticed and made again (#47), and setup connects once
   more after Earful's idle exit (only after a connection that worked a while; an action the drop failed runs once
   more); back-to-back dictations stay without a space (design 23); NixOS
-  gets the Nix install line; journeys for each, and for "Start the dictation service"
+  gets the Nix install line; journeys for each, and for "Start the dictation service". A service that starts
+  slowly (a busy machine) is waited for: the CLI waits up to 10 s for a service it started instead of 2 s, and stops
+  at once when that service exits with an error; setup says why a start failed, once (test script
+  `start_delay_ms`)
 
 ## 8. Release
 

@@ -16,6 +16,8 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 - "Insert again" after the pane closed inserts into the focused terminal.
 - A microphone lost before you spoke says "Lost the microphone", not "Didn't hear anything".
 - The popup's "Couldn't reach Earful" has Retry, and the popup connects again by itself when Earful drops it.
+- When setup can't start Earful, it says why ("Couldn't start Earful: The service did not start within 10
+  seconds"), not "Couldn't start Earful" twice.
 - On NixOS, setup gives the Nix install line when the downloaded Earful can't find `libasound.so.2`.
 
 ### What you need

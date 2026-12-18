@@ -22,7 +22,8 @@ idle; a protocol a second UI can use without changes.
 ### 1. One binary, CLI and service
 `earful` is the CLI; `earful serve` is the service. CLI commands read `connection.json` and connect to the WebSocket;
 if no service answers and the command needs one, they spawn `earful serve --detach` (output discarded) and retry
-for up to 2 s; `--detach` makes the service call `setsid` first, so it has no controlling terminal. The
+for up to 10 s (a service starts in under 2 s; the margin keeps a busy machine from reporting a failure while the
+service still comes up), stopping at once when the service they spawned exits with an error; `--detach` makes the service call `setsid` first, so it has no controlling terminal. The
 service takes `flock` on `earful.lock` in the runtime folder before it listens; a second instance exits at once.
 Once listening on `127.0.0.1:0`, it writes `connection.json` (`{url, token, pid}`, 0600) atomically. Idle exit after
 10 minutes with no session, closing any connections (ADR 0007). WebSocket server: `tokio-tungstenite`, which checks
