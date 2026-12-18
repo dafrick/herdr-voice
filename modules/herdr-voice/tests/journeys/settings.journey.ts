@@ -140,7 +140,7 @@ test.describe("J1.6 Settings and the mic", () => {
       await herdr.key("Return");
       await expect(herdr).toShowInMod(popup, "language:English");
     });
-    await journey.you("palette-again", "You choose the palette's entry again, which closes the popup", () => herdr.do("mod.open", { name: mod }));
+    await journey.you("palette-again", "You choose “Voice: settings” in the palette again, which closes the popup", () => herdr.do(`${mod}.popup`));
     await journey.outcome("asked-palette", "The popup comes back with English and asks “Save changes?”", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(popup, "Save changes?");
