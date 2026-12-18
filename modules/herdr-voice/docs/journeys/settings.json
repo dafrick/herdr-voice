@@ -579,7 +579,9 @@
       "id": "save-after-reconnect",
       "kind": "you",
       "title": "You press Enter: “Save”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Saved ✓\""
+      ],
       "column": 5,
       "row": 3,
       "paths": [
