@@ -196,7 +196,11 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowInTerminal(terminal, "> Copy me");
     });
     await journey.you("open-result", "You open the settings from the palette", { branch: "feedback" }, () => openSettings(herdr));
-    await journey.you("copy", "You press C: “Copy”", () => herdr.key("c"));
+    await journey.you("copy", "You press C: “Copy”", async () => {
+      await herdr.key("c");
+      // The step's picture waits for the copy, so it never shows Copy and Copied ✓ by turns.
+      await expect(herdr).toShowInMod(popup, "Copied ✓", { keep: true });
+    });
     await journey.outcome("copied", "The button says “Copied ✓”; the text is on the clipboard", async () => {
       await expect(herdr).toShowInMod(popup, "Copied ✓");
       await expect(herdr).not.toShowInMod(popup, "Copied to clipboard");
