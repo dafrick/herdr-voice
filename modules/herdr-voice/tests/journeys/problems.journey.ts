@@ -22,7 +22,7 @@ async function tone(earful: Earful) {
 }
 
 test.describe("J1.4 Microphone, model and service problems", () => {
-  test("No microphone", async ({ herdr, journey, earful }) => {
+  test("No microphone", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await earful.start({ audio: { source: "none" } });
     await agentReady(herdr, journey);
     await press(herdr, journey, "press-key-no-mic");
@@ -58,7 +58,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
-  test("Transcription fails", async ({ herdr, journey, earful }) => {
+  test("Transcription fails", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await earful.start({ audio: await tone(earful), transcripts: [{ result: "error", detail: "model crashed", delay_ms: 300 }] });
     await agentReady(herdr, journey);
     await press(herdr, journey);
@@ -86,7 +86,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
-  test("Service stops while recording", async ({ herdr, journey, earful }) => {
+  test("Service stops while recording", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await earful.start({ audio: await tone(earful), transcripts: [{ result: "text", text: "Back again", delay_ms: 300 }] });
     const terminal = await agentReady(herdr, journey);
     await press(herdr, journey);
@@ -186,7 +186,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
-  test("Choose another microphone", async ({ herdr, journey, earful }) => {
+  test("Choose another microphone", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     // The default microphone hears nothing; a USB headset does.
     await earful.start({
       devices: [

@@ -20,7 +20,7 @@ test: earful-test clerical-test herdr-voice-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
-# Run user journeys (Linux): the named ones, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite a stale demo GIF (ADR 0021)
+# Run user journeys (Linux): the named ones, `smoke`, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite a stale demo GIF (ADR 0021)
 [group('dev')]
 [positional-arguments]
 journey-run *journeys: earful-test-mode-build

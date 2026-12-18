@@ -1,4 +1,4 @@
-// Earful in test mode for journeys (ADR 0018, add-voice-dictation design 16): the real service, built from this
+// Earful in test mode for journeys (ADR 0021, add-voice-dictation design 16): the real service, built from this
 // commit with the `test-mode` feature (`just earful-test-mode-build`), started with a test script per path, so the
 // microphone and the model are scripted and everything else is real. The script format is Earful's published
 // interface, documented on `Script` in modules/earful/crates/earful/src/transcribe/script.rs.
@@ -280,6 +280,16 @@ export class Earful {
   /** What the scripted clipboard holds, or null when nothing was copied. */
   clipboard(): string | null {
     return existsSync(this.clipboardFile) ? readFileSync(this.clipboardFile, "utf8") : null;
+  }
+
+  /** Where Earful's test mode logs each connection's calls and events (next to the script; modules/earful's testmode.rs). */
+  get protocolLogFile(): string {
+    return join(this.dir, "protocol-log.jsonl");
+  }
+
+  /** The protocol log, or null when no test-mode Earful ran in this sandbox. */
+  protocolLog(): string | null {
+    return existsSync(this.protocolLogFile) ? readFileSync(this.protocolLogFile, "utf8") : null;
   }
 
   /** What Earful printed, for a failed path's log. */

@@ -58,7 +58,7 @@ async function inserted(herdr: Herdr, journey: Journey, terminal: string) {
 }
 
 test.describe("J1.1 Dictate into an agent", () => {
-  test("By key", async ({ herdr, journey, earful }) => {
+  test("By key", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey);
     await journey.you("press-key", "You press Ctrl+Space in the agent's pane", { branch: "key" }, () => herdr.key("space", "Control_L"));
@@ -95,7 +95,7 @@ test.describe("J1.1 Dictate into an agent", () => {
     });
   });
 
-  test("Cancel", async ({ herdr, journey, earful }) => {
+  test("Cancel", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey);
     await journey.you("press-key", "You press Ctrl+Space in the agent's pane", { branch: "key" }, () => herdr.key("space", "Control_L"));
@@ -127,7 +127,7 @@ test.describe("J1.1 Dictate into an agent", () => {
     });
   });
 
-  test("Cold start", async ({ herdr, journey, earful }) => {
+  test("Cold start", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await setUpNotRunning(earful);
     const terminal = await agentReady(herdr, journey);
     await journey.you("press-key-cold", "You press Ctrl+Space; Earful is not running yet", { branch: "not running" }, async () => {

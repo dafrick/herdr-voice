@@ -15,7 +15,11 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { FrameRecord, StepKind, StepRecord } from "./lib/graph.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { clientName, modTraffic } from "./lib/coverage.ts";
 import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
+import { smokeTag } from "./select.ts";
 import { Herdr, waitMs } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
 
@@ -84,6 +88,8 @@ export interface DemoOptions {
 }
 
 export const annotationType = "journey-step";
+/** The attachment with a path's protocol traffic from the mod's connections (lib/coverage.ts `Traffic`). */
+export const trafficAttachment = "earful-traffic";
 export const shotPrefix = "journey-shot:";
 /** The annotation that marks the demo journey; its description is the JSON of its `DemoOptions`. */
 export const demoAnnotation = "journey-demo";
@@ -195,7 +201,9 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     if (journeyOptions.demo) testInfo.annotations.push({ type: demoAnnotation, description: JSON.stringify(journeyOptions.demo) });
     await use(makeJourney(herdr, testInfo));
   },
-  // Earful in test mode (ADR 0018): the path starts it with its script (`earful.start(...)`); stopped at the end.
+  // Earful in test mode (ADR 0021): the path starts it with its script (`earful.start(...)`); stopped at the end.
+  // Then the mod's own protocol traffic from Earful's log is attached for the smoke set's coverage check
+  // (storyboards-as-artifacts design 3); a `@smoke` path without it fails.
   earful: async ({ herdr }, use, testInfo) => {
     const earful = new Earful(herdr);
     try {
@@ -206,6 +214,14 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
         await testInfo.attach("earful-diagnostics", { body: earful.diagnostics(), contentType: "text/plain" });
       }
       await earful.stop();
+    }
+    const project = testInfo.project.metadata as JourneyProject;
+    const client = project.mods.map((m) => (existsSync(join(m.dir, "lib/earful.js")) ? clientName(m.dir) : null)).find(Boolean);
+    if (!client) return;
+    const traffic = modTraffic(earful.protocolLog(), client);
+    await testInfo.attach(trafficAttachment, { body: JSON.stringify(traffic), contentType: "application/json" });
+    if (testInfo.tags.includes(smokeTag) && !traffic?.methods.length) {
+      throw new Error(`a @smoke path must reach Earful from the mod: ${traffic ? "the mod made no call" : "Earful wrote no protocol log"} (${earful.protocolLogFile})`);
     }
   },
 });

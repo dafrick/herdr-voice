@@ -40,7 +40,7 @@ const devices = [
 test("the test starts when the picker opens and its levels show", async () => {
   const { call, calls } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   assert.deepEqual(calls, [["devices.monitor", {}]]);
   assert.equal(p.open, true);
   assert.equal(p.accept(levels("t-1", 0.6)), true);
@@ -59,7 +59,7 @@ test("the test starts when the picker opens and its levels show", async () => {
 test("closing the picker stops the test; its late levels are ignored", async () => {
   const { call, methods } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   await p.hide(call);
   assert.deepEqual(methods(), ["devices.monitor", "devices.unmonitor"]);
   assert.equal(p.open, false);
@@ -72,7 +72,7 @@ test("closing the picker stops the test; its late levels are ignored", async () 
 test("picking a device closes the picker and stops the test", async () => {
   const { call, methods } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   assert.equal(await p.pick(call, "USB Headset"), "USB Headset");
   assert.equal(p.open, false);
   assert.deepEqual(methods(), ["devices.monitor", "devices.unmonitor"]);
@@ -81,7 +81,7 @@ test("picking a device closes the picker and stops the test", async () => {
 test("after the 60 s end the bars stand still and Listen again starts a new test", async () => {
   const { call, methods } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   p.accept(levels("t-1", 0.6));
   assert.equal(p.accept(levels("t-1", 0, true)), true);
   assert.equal(p.listenAgain(false), true);
@@ -97,7 +97,7 @@ test("after the 60 s end the bars stand still and Listen again starts a new test
 test("nothing starts during a dictation; Listen again waits for its end", async () => {
   const { call, calls } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, true);
+  await p.present(call, true);
   assert.deepEqual(calls, [], "no test while a dictation is active");
   assert.equal(p.open, true);
   assert.equal(p.listenAgain(true), false);
@@ -115,7 +115,7 @@ test("nothing starts during a dictation; Listen again waits for its end", async 
 test("a dictation that starts during the test ends it; a refused start counts as ended", async () => {
   const { call } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   // Earful ends the test when a dictation starts; its last event says so.
   p.accept(levels("t-1", 0, true));
   assert.equal(p.listenAgain(true), false, "not while the dictation runs");
@@ -123,7 +123,7 @@ test("a dictation that starts during the test ends it; a refused start counts as
 
   const refused = fakeCall({ refuse: true });
   const q = new DevicePicker();
-  await q.show(refused.call, false);
+  await q.present(refused.call, false);
   assert.equal(q.listenAgain(false), true);
   await q.hide(refused.call);
   assert.deepEqual(refused.methods(), ["devices.monitor"], "a refused test holds nothing to stop");
@@ -134,7 +134,7 @@ test("only this test's events count, matched by its test_id", async () => {
   const p = new DevicePicker();
   // Before `devices.monitor` has answered, no test is ours.
   assert.equal(p.accept(levels("t-1", 0.6)), false);
-  await p.show(call, false);
+  await p.present(call, false);
   // Another client's test, or one this one replaced: its late `ended` must not stop ours.
   assert.equal(p.accept(levels("t-9", 0, true)), false);
   assert.equal(p.listenAgain(false), false);
@@ -145,7 +145,7 @@ test("only this test's events count, matched by its test_id", async () => {
 test("closed while the test was starting: it is stopped once it has started", async () => {
   const f = fakeCall({ hold: true });
   const p = new DevicePicker();
-  const showing = p.show(f.call, false);
+  const showing = p.present(f.call, false);
   await p.hide(f.call);
   f.release();
   await showing;
@@ -157,7 +157,7 @@ test("closed while the test was starting: it is stopped once it has started", as
 test("the arrow keys move through the list, wrapping; it starts on nothing", async () => {
   const { call } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false);
+  await p.present(call, false);
   assert.equal(p.highlight, -1);
   p.move(3, true);
   assert.equal(p.highlight, 0);
@@ -186,7 +186,7 @@ test("takeDevices keeps the levels of the test it names and notes its end", () =
 test("the highlight starts on the current device", async () => {
   const { call } = fakeCall();
   const p = new DevicePicker();
-  await p.show(call, false, 2);
+  await p.present(call, false, 2);
   assert.equal(p.highlight, 2);
   p.move(3, true);
   assert.equal(p.highlight, 0);

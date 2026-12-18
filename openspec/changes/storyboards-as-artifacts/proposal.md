@@ -15,7 +15,7 @@ check job's 26 minutes, even for a change to a doc. The owner decided that story
 - **Journeys pass or fail as tests.** `journey-check` stops comparing pictures with committed ones. It still fails
   on a failing journey, on shared steps that differ between paths, and on a stale demo GIF.
 - **Selection:** a short list of paths (docs, specs, other tools and tests) runs no journeys; a journey file alone
-  runs itself; Earful code alone runs twelve `@smoke` paths that a check keeps covering every protocol call the mod
+  runs itself; Earful code alone runs thirteen `@smoke` paths that a check keeps covering every protocol call the mod
   makes; everything else, unknown files included, and Earful's protocol and test mode run every journey. One selector serves `just check` and CI.
 - **Local stamp:** `just check` skips journeys that already passed with the same inputs.
 - **CI:** a pull request run uploads its storyboards as an artifact and links it from the job summary. A nightly

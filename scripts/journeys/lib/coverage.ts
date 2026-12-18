@@ -1,0 +1,424 @@
+// The smoke set's coverage check, `journey.smoke-coverage` (ADR 0021, storyboards-as-artifacts design 3): the paths
+// tagged `@smoke` must together make every protocol call the mod's code names and receive every event it handles,
+// counting only the mod's own connection (its `hello` names the mod's client) and calls that reached a handler.
+//
+// What must be covered is read from the mod's source: the method and event names that appear as string literals in
+// `mod/` outside the generated `lib/protocol.js`. A name built at runtime would drop out of that set unseen, so the
+// derivation refuses one (`requiredSet`): every `call(` must name its method as a literal or be a whole forwarder,
+// `(method, params) => x.call(method, params)` or a `call(method, params)` method that returns `x.call(method,
+// params)`; a forwarder must stay named `call` (stored as `call`, or passed where every definition of the callee
+// names that parameter `call`), so the calls made through it are checked the same way; `call` or `.call` used other
+// than by calling it is refused (bound, applied, destructured, copied or passed on), unless it stays named `call`: a
+// parameter, an argument to such a parameter, or a copy into another `call`; `["call"]` is refused; every
+// `.on(` must name its event as `EVENT["…"]` or a literal; `EVENT[` must be indexed with a literal; and no template,
+// concatenation or `[…].join` may build a name from a method's namespace (`` `models.${x}` ``, `"models." + x`).
+// The mod has no such name today, which the test on the real mod confirms.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import type { Problem } from "../../lib/repo.ts";
+
+/** A piece of JavaScript source: a string or template literal (its text), or code with literals left out. */
+interface Token {
+  kind: "string" | "template" | "code";
+  text: string;
+  /** For a template: true when it has `${…}`. */
+  dynamic?: boolean;
+  line: number;
+}
+
+/** Splits JavaScript into code, string literals and templates, dropping comments. Regex literals stay code. */
+export function tokenize(src: string): Token[] {
+  const out: Token[] = [];
+  let code = "";
+  let line = 1;
+  let codeLine = 1;
+  const flush = () => {
+    if (code) out.push({ kind: "code", text: code, line: codeLine });
+    code = "";
+  };
+  // The last code character that is not a space: a `/` after one of these starts a regex, not a division.
+  const regexAfter = (c: string | undefined) => c === undefined || "=(,:[!&|?{};+-*%<>~^".includes(c) || /\breturn\s*$/.test(code);
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "\n") line++;
+    if (c === "/" && src[i + 1] === "/") {
+      while (i < src.length && src[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      const stop = end < 0 ? src.length : end + 2;
+      const lines = (src.slice(i, stop).match(/\n/g) ?? []).length;
+      // Its line breaks stay in the code, so lines counted within it stay right.
+      line += lines;
+      code += "\n".repeat(lines);
+      i = stop;
+      continue;
+    }
+    if (c === "/" && regexAfter(code.trimEnd().at(-1))) {
+      // A regex literal: up to the closing `/` outside a class, then its flags.
+      let j = i + 1;
+      let inClass = false;
+      while (j < src.length && src[j] !== "\n") {
+        if (src[j] === "\\") j++;
+        else if (src[j] === "[") inClass = true;
+        else if (src[j] === "]") inClass = false;
+        else if (src[j] === "/" && !inClass) break;
+        j++;
+      }
+      j++;
+      while (/[a-z]/i.test(src[j] ?? "")) j++;
+      code += " /re/ ";
+      i = j;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      flush();
+      let j = i + 1;
+      let text = "";
+      while (j < src.length && src[j] !== c) {
+        if (src[j] === "\\") {
+          text += src[j + 1];
+          j += 2;
+          continue;
+        }
+        text += src[j++];
+      }
+      out.push({ kind: "string", text, line });
+      i = j + 1;
+      codeLine = line;
+      continue;
+    }
+    if (c === "`") {
+      flush();
+      let j = i + 1;
+      let text = "";
+      let dynamic = false;
+      const start = line;
+      while (j < src.length && src[j] !== "`") {
+        if (src[j] === "\\") {
+          text += src[j + 1];
+          j += 2;
+          continue;
+        }
+        if (src[j] === "$" && src[j + 1] === "{") {
+          // The expression inside is code; its own literals are rare in the mod and skipped with it.
+          dynamic = true;
+          let depth = 1;
+          j += 2;
+          while (j < src.length && depth > 0) {
+            if (src[j] === "{") depth++;
+            if (src[j] === "}") depth--;
+            if (src[j] === "\n") line++;
+            j++;
+          }
+          text += "${}";
+          continue;
+        }
+        if (src[j] === "\n") line++;
+        text += src[j++];
+      }
+      out.push({ kind: "template", text, dynamic, line: start });
+      i = j + 1;
+      codeLine = line;
+      continue;
+    }
+    if (!code) codeLine = line;
+    code += c;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+/** The method names and event names of the protocol, read from the mod's generated `lib/protocol.js`. */
+export function protocolNames(protocolJs: string): { methods: string[]; events: string[] } {
+  const block = (name: string) => {
+    const m = protocolJs.match(new RegExp(`export const ${name} = \\{([\\s\\S]*?)\\n\\};`));
+    if (!m) throw new Error(`lib/protocol.js has no ${name}; run \`just mod-protocol-gen\``);
+    return [...m[1].matchAll(/^\s*"([^"]+)":/gm)].map((x) => x[1]);
+  };
+  return { methods: block("METHODS"), events: block("EVENT_TOPICS") };
+}
+
+/** The mod's client name, as its `hello` gives it: `CLIENT_NAME` in `lib/earful.js`. */
+export function clientName(modDir: string): string {
+  const file = join(modDir, "lib/earful.js");
+  const m = existsSync(file) ? readFileSync(file, "utf8").match(/export const CLIENT_NAME = "([^"]+)"/) : null;
+  if (!m) throw new Error(`${file}: no \`export const CLIENT_NAME = "…"\`; the coverage check needs the mod's client name`);
+  return m[1];
+}
+
+function jsFiles(dir: string, rel = ""): string[] {
+  return readdirSync(join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((e) => {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    return e.isDirectory() ? jsFiles(dir, r) : e.name.endsWith(".js") ? [r] : [];
+  });
+}
+
+/** What the smoke set must cover: the protocol names the mod's source uses, and the names it builds at runtime. */
+export interface Required {
+  methods: string[];
+  events: string[];
+  /** Places where a name is built at runtime or a call's method is not a literal: the derivation cannot trust them. */
+  problems: Problem[];
+}
+
+/** The text of the code token after `index`, the literal tokens skipped as their placeholders. */
+function codeAfter(tokens: Token[], index: number, chars = 200): string {
+  return tokens.slice(index).map((t) => (t.kind === "code" ? t.text : t.kind === "string" ? ` $S ` : ` $T `)).join("").slice(0, chars);
+}
+
+/** The source with each literal replaced by ` $S<token>$ ` (or `$T` for a template), and a way back to lines. */
+function placeheld(tokens: Token[]) {
+  const starts: number[] = [];
+  let full = "";
+  tokens.forEach((t, i) => {
+    starts.push(full.length);
+    full += t.kind === "code" ? t.text : ` $${t.kind === "string" ? "S" : "T"}${i}$ `;
+  });
+  const lineAt = (offset: number): number => {
+    let i = starts.length - 1;
+    while (i > 0 && starts[i] > offset) i--;
+    const t = tokens[i];
+    return t.kind === "code" ? t.line + (t.text.slice(0, offset - starts[i]).match(/\n/g) ?? []).length : t.line;
+  };
+  /** The literal at the start of `text`, if there is one. */
+  const literal = (text: string) => {
+    const m = /^\s*\$[ST](\d+)\$ ?/.exec(text);
+    return m ? { index: Number(m[1]), token: tokens[Number(m[1])], length: m[0].length } : null;
+  };
+  return { full, lineAt, literal };
+}
+
+/** An object path such as `c`, `this.client` or `this.client?.inner`. */
+const receiver = String.raw`[\w$]+(?:\??\.[\w$]+)*`;
+/** The text before `call(method, params)` in a whole arrow forwarder: `(method, params) => x.` or `=> (x ? x.`. */
+const arrowForwarder = new RegExp(String.raw`\(\s*method\s*,\s*params\s*\)\s*=>\s*\(?\s*(?:${receiver}\s*\?\s*)?${receiver}\??\.$`);
+/** The text before it in a forwarding method: `call(method, params) { [try {] return [await] x.`. */
+const methodForwarder = new RegExp(String.raw`(?:^|[\s;{}])(?:async\s+)?call\s*\(\s*method\s*,\s*params\s*\)\s*\{\s*(?:try\s*\{\s*)?return\s+(?:await\s+)?${receiver}\??\.$`);
+
+/** Each function or method the mod defines, by name: the parameter names of every definition. */
+function functionParams(sources: string[]): Map<string, string[][]> {
+  const defs = new Map<string, string[][]>();
+  const add = (name: string, params: string) => defs.set(name, [...(defs.get(name) ?? []), params.split(",").map((p) => p.split("=")[0].trim())]);
+  for (const src of sources) {
+    for (const m of src.matchAll(/(?:\bfunction\s+|(?:^|[\s;{}])(?:async\s+)?)([\w$]+)\s*\(([^()]*)\)\s*\{/g)) add(m[1], m[2]);
+    for (const m of src.matchAll(/([\w$]+)\s*=\s*(?:async\s+)?\(([^()]*)\)\s*=>/g)) add(m[1], m[2]);
+  }
+  return defs;
+}
+
+/**
+ * Where a value passed as an argument goes, given the text before it (ending in `(` or `,`): the callee, and whether
+ * every definition of it in the mod names that parameter `call`; null when the text does not end inside a call.
+ */
+function passedTo(before: string, definitions: Map<string, string[][]>): { callee: string | null; named: boolean } | null {
+  if (!/[(,]\s*$/.test(before)) return null;
+  let depth = 0;
+  let position = 0;
+  for (let j = before.length - 1; j >= 0; j--) {
+    const c = before[j];
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (c !== "(") return null;
+      const callee = /([\w$]+)\s*$/.exec(before.slice(0, j))?.[1] ?? null;
+      const defs = callee ? definitions.get(callee) : undefined;
+      return { callee, named: !!defs && defs.every((params) => params[position] === "call") };
+    } else if (c === "," && depth === 0) position++;
+  }
+  return null;
+}
+
+/**
+ * Where a forwarder goes, given the text before it: null when its calls stay named `call` (it is stored as `call`, or
+ * passed to a function whose parameter there is `call` in every definition), else the problem.
+ */
+function forwarderDestination(before: string, definitions: Map<string, string[][]>): string | null {
+  if (/(?:^|[^\w$])call\s*[=:]\s*$/.test(before)) return null;
+  const to = passedTo(before, definitions);
+  if (!to) return "a (method, params) forwarder held by something not named `call`; the calls made through it would not be checked";
+  if (to.named) return null;
+  if (!to.callee || !definitions.has(to.callee)) {
+    return `a (method, params) forwarder passed to ${to.callee ?? "an expression"}, which the mod does not define, so the calls made through it cannot be checked`;
+  }
+  return `a (method, params) forwarder passed to ${to.callee}, whose parameter is not named \`call\`; the calls made through it would not be checked`;
+}
+
+/** The text after a parameter list's or argument list's closing `)`, given the text inside it after a point. */
+function afterGroup(after: string): string | null {
+  let depth = 0;
+  for (let j = 0; j < after.length; j++) {
+    const c = after[j];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) return c === ")" ? after.slice(j + 1) : null;
+      depth--;
+    }
+  }
+  return null;
+}
+
+/** An object path ending in `call`, such as `call`, `this.call` or `this.link.call`. */
+const callPath = String.raw`(?:[\w$]+\??\.)*call`;
+
+/**
+ * The problem with a reference to `call` (`call` or `.call`) that is not called right there, given the text around
+ * it; null for the forms that keep it named `call`, so that every call made through it is still a `call(` the check
+ * reads: a parameter named `call`; an argument where every definition of the callee names that parameter `call`; a
+ * whole forwarder assigned to `call`; and a copy from one `call` to another (`this.call = this.link.call`).
+ */
+function referenceProblem(before: string, after: string, dotted: boolean, definitions: Map<string, string[][]>): string | null {
+  const name = dotted ? "`.call`" : "`call`";
+  if (/^\s*[=:]\s*(?:async\s*)?\(\s*method\s*,\s*params\s*\)\s*=>/.test(after)) return null;
+  if (new RegExp(String.raw`^\s*=\s*${callPath}\s*(?:;|\n|$)`).test(after)) return null;
+  if (/(?:^|[^\w$.])(?:[\w$]+\??\.)*call\s*=\s*$/.test(before) && /^\s*(?:;|\n|$)/.test(after)) return null;
+  if (/^\s*[,)]/.test(after)) {
+    // A parameter: the list is followed by a body. Its uses are each a `call(` the check reads.
+    if (!dotted && /^\s*(?:\{|=>)/.test(afterGroup(after) ?? "")) return null;
+    const to = passedTo(before, definitions);
+    if (to?.named) return null;
+    if (to?.callee && definitions.has(to.callee)) {
+      return `${name} passed to ${to.callee}, whose parameter is not named \`call\`; the calls made through it would not be checked`;
+    }
+    if (to?.callee) return `${name} passed to ${to.callee}, which the mod does not define, so the calls made through it cannot be checked`;
+  }
+  return `${name} used without calling it (bound, applied, renamed or passed on); call it as \`call("…", …)\` so the check sees the method`;
+}
+
+/** Every protocol name the mod's source uses (outside `lib/protocol.js`), and every place one is built at runtime. */
+export function requiredSet(modDir: string, root: string): Required {
+  const names = protocolNames(readFileSync(join(modDir, "lib/protocol.js"), "utf8"));
+  const known = new Set([...names.methods, ...names.events]);
+  const namespaces = [...new Set([...names.methods, ...names.events].filter((n) => n.includes(".")).map((n) => n.split(".")[0]))];
+  const prefix = new RegExp(`^(${namespaces.join("|")})\\.`);
+  const methods = new Set<string>();
+  const events = new Set<string>();
+  const problems: Problem[] = [];
+  const files = jsFiles(modDir).filter((f) => f !== "lib/protocol.js");
+  const definitions = functionParams(files.map((rel) => placeheld(tokenize(readFileSync(join(modDir, rel), "utf8"))).full));
+  for (const rel of files) {
+    const file = relative(root, join(modDir, rel));
+    const problem = (line: number, what: string) => problems.push({
+      file, line, rule: "journey.smoke-coverage",
+      message: `${what}; the coverage check reads protocol names from literals, so name the method or event as a string literal`,
+    });
+    const tokens = tokenize(readFileSync(join(modDir, rel), "utf8"));
+    /** Literal tokens already reported as a name built at runtime. */
+    const built = new Set<number>();
+    tokens.forEach((t, i) => {
+      if (t.kind === "string" && names.methods.includes(t.text)) methods.add(t.text);
+      if (t.kind === "string" && names.events.includes(t.text)) events.add(t.text);
+      if (t.kind === "template" && t.dynamic && prefix.test(t.text)) {
+        built.add(i);
+        problem(t.line, `a protocol name built at runtime (\`${t.text}\`)`);
+      }
+      if (t.kind === "string" && !known.has(t.text) && prefix.test(t.text) && /^\s*\+/.test(codeAfter(tokens, i + 1, 20))) {
+        built.add(i);
+        problem(t.line, `a protocol name built at runtime ("${t.text}" + …)`);
+      }
+    });
+    const { full, lineAt, literal } = placeheld(tokens);
+    for (const m of full.matchAll(/\[\s*\$S(\d+)\$\s*,[^\]]*\]\s*\.join\s*\(/g)) {
+      const t = tokens[Number(m[1])];
+      if (namespaces.includes(t.text)) problem(t.line, `a protocol name built at runtime (["${t.text}", …].join)`);
+    }
+    for (const m of full.matchAll(/\[\s*\$S(\d+)\$\s*\]/g)) {
+      if (tokens[Number(m[1])].text === "call") problem(lineAt(m.index), 'a call through ["call"]; write `.call(` so the check sees its method');
+    }
+    for (const m of full.matchAll(/(?<![\w$])call\s*\(/g)) {
+      const before = full.slice(0, m.index);
+      const after = full.slice(m.index + m[0].length);
+      // A definition, `call(method, params) {`: its body is checked like every other call.
+      if (/^\s*method\s*,\s*params(\s*=\s*\{\s*\})?\s*\)\s*\{/.test(after) && /(^|[\s;{}])(async\s+)?$/.test(before)) continue;
+      const first = literal(after);
+      if (first && /^\s*[,)]/.test(after.slice(first.length))) {
+        if (first.token.kind === "string" && !names.methods.includes(first.token.text)) problem(first.token.line, `call("${first.token.text}"): no such protocol method`);
+        // A name built from a namespace is reported above, once.
+        continue;
+      }
+      if (first && built.has(first.index)) continue;
+      if (/^\s*method\s*,\s*params\s*\)/.test(after)) {
+        if (methodForwarder.test(before)) continue;
+        const arrow = arrowForwarder.exec(before);
+        if (arrow) {
+          const where = forwarderDestination(full.slice(0, arrow.index), definitions);
+          if (where) problem(lineAt(arrow.index), where);
+          continue;
+        }
+      }
+      problem(lineAt(m.index), `a call whose method is not a literal (call(${after.trim().split(/[,)]/)[0]}…)), other than a whole (method, params) forwarder`);
+    }
+    // `call` itself must only ever be called (or handed on under the same name): a reference that escapes could
+    // carry a method name built anywhere.
+    // Each match is the whole path (`this.link.call`, `x?.call`, `call`), so the text before it is what it sits in.
+    for (const m of full.matchAll(/(?<![\w$])((?:[\w$]+\s*\??\.\s*)*)(\??\.\s*)?call(?![\w$])/g)) {
+      const after = full.slice(m.index + m[0].length);
+      if (/^\s*\(/.test(after)) continue;
+      const why = referenceProblem(full.slice(0, m.index), after, Boolean(m[1] || m[2]), definitions);
+      if (why) problem(lineAt(m.index), why);
+    }
+    for (const m of full.matchAll(/\.on\s*\(/g)) {
+      const after = full.slice(m.index + m[0].length);
+      // `EVENT[…]` is checked on its own, below.
+      if (/^\s*\$S\d+\$\s*,/.test(after) || /^\s*EVENT\s*\[/.test(after)) continue;
+      problem(lineAt(m.index), `an event handler whose event is not a literal (.on(${after.trim().split(",")[0]}…))`);
+    }
+    for (const m of full.matchAll(/(?<![\w$])EVENT\s*\[/g)) {
+      if (/^\s*\$S\d+\$\s*\]/.test(full.slice(m.index + m[0].length))) continue;
+      problem(lineAt(m.index), "EVENT[…] indexed with something other than a literal");
+    }
+  }
+  return { methods: [...methods].sort(), events: [...events].sort(), problems };
+}
+
+/** One logged line of Earful's test-mode protocol log (`protocol-log.jsonl`). */
+interface LogLine {
+  pid: number;
+  connection: number;
+  client: string;
+  request?: string;
+  event?: string;
+}
+
+/** What one path's mod connections used: the methods that reached a handler and the events received. */
+export interface Traffic {
+  methods: string[];
+  events: string[];
+}
+
+/** The mod's own traffic in a protocol log: only connections whose `hello` named `client`; null when there is no log. */
+export function modTraffic(log: string | null, client: string): Traffic | null {
+  if (log === null) return null;
+  const lines = log.split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine);
+  const mine = new Set(lines.filter((l) => l.request === "hello" && l.client === client).map((l) => `${l.pid}/${l.connection}`));
+  const ours = lines.filter((l) => mine.has(`${l.pid}/${l.connection}`));
+  return {
+    methods: [...new Set(ours.flatMap((l) => (l.request ? [l.request] : [])))].sort(),
+    events: [...new Set(ours.flatMap((l) => (l.event ? [l.event] : [])))].sort(),
+  };
+}
+
+/** The problems of a run that included every `@smoke` path: what the paths' traffic together left out. */
+export function coverageProblems(required: Required, smoke: { id: string; traffic: Traffic | null }[], modFile: string): Problem[] {
+  const problem = (message: string): Problem => ({ file: modFile, rule: "journey.smoke-coverage", message });
+  if (smoke.length === 0) return [problem("no journey path is tagged @smoke; tag the smoke set (ADR 0021) with Playwright's `tag` option")];
+  const out: Problem[] = [...required.problems];
+  for (const p of smoke) {
+    if (!p.traffic) out.push(problem(`@smoke path ${p.id} has no protocol log: Earful's test mode did not write protocol-log.jsonl`));
+    else if (p.traffic.methods.length === 0) out.push(problem(`@smoke path ${p.id} logged no call from the mod's connection`));
+  }
+  const used = { methods: new Set(smoke.flatMap((p) => p.traffic?.methods ?? [])), events: new Set(smoke.flatMap((p) => p.traffic?.events ?? [])) };
+  const missingMethods = required.methods.filter((m) => !used.methods.has(m));
+  const missingEvents = required.events.filter((e) => !used.events.has(e));
+  if (missingMethods.length || missingEvents.length) {
+    const what = [...missingMethods, ...missingEvents.map((e) => `${e} (event)`)].join(", ");
+    out.push(problem(`the @smoke paths do not use ${what}, which the mod's code names; tag a path that does @smoke, or add a step`));
+  }
+  return out;
+}

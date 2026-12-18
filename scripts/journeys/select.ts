@@ -4,7 +4,8 @@
 // Each changed file falls into the first group that matches, and the selection is the union over the files:
 //   1. never run:       real-audio journeys (`*.real.journey.ts`);
 //   2. runs nothing:    `runsNothing` below, kept short: a wrong entry hides a broken journey until the nightly run;
-//   3. that journey:    a journey file of a project, added or changed (a deleted one runs nothing);
+//   3. that journey:    a journey file of a project, added or changed (a deleted one runs nothing), and the smoke
+//                       set too when the file has or had a `@smoke` tag;
 //   4. the smoke set:   any other Earful file, except its protocol and its test mode (group 5);
 //   5. every journey:   everything else, including every file the groups above do not name.
 import { spawnSync } from "node:child_process";
@@ -62,6 +63,8 @@ export const earfulRunsAll = [
 ];
 
 const testModeMark = 'feature = "test-mode"';
+/** The tag of the smoke set's paths (Playwright's `tag` option). */
+export const smokeTag = "@smoke";
 
 const matchesAny = (globs: string[], path: string) => globs.some((g) => globMatches(g, path));
 
@@ -124,6 +127,8 @@ export function select(changes: Change[], ctx: SelectContext): Selection {
     const journey = journeyFile(c.path, ctx.projects);
     if (journey) {
       if (c.after() !== null && !s.journeys.has(journey)) s.journeys.set(journey, c.path);
+      // A tag added or removed changes the smoke set, so its coverage check runs in the same change.
+      if ([c.before(), c.after()].some((text) => text?.includes(smokeTag))) s.smoke ??= c.path;
       continue;
     }
     if (c.path.startsWith("modules/earful/") && !earfulTestModeOrProtocol(c, ctx.read)) {

@@ -1,7 +1,8 @@
 // `just journey-run` and `just journey-check` (ADR 0021, storyboards-as-artifacts designs 4, 7 and 8). Run through
 // scripts/dev.ts, so herdr-app's files stay under .dev/ (design 2i).
 //
-//   node scripts/journeys/run.ts run [journey…|all]  run the selected journeys (default: what the changes select),
+//   node scripts/journeys/run.ts run [journey…|smoke|all]  run the named journeys, the @smoke paths, or by default
+//                                                    what the changes select;
 //                                                    write their storyboards to .dev/journeys/storyboards/, and
 //                                                    rewrite a module's docs/demo.gif when its demo changed
 //   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails or a demo
@@ -18,8 +19,10 @@ import { cleanGitEnv } from "../lib/tools.ts";
 import { gifDifference } from "./lib/output.ts";
 import { failuresDir, journeyProjects, storyboardsDir } from "./lib/projects.ts";
 import type { JourneyProjectSpec } from "./lib/projects.ts";
-import type { Plan } from "./reporter.ts";
-import { describeSelection, selectChanged } from "./select.ts";
+import { coverageProblems, requiredSet } from "./lib/coverage.ts";
+import { trafficFile } from "./lib/plan.ts";
+import type { PathTraffic, Plan } from "./lib/plan.ts";
+import { describeSelection, selectChanged, smokeTag } from "./select.ts";
 import type { Selection } from "./select.ts";
 
 const configDir = join(repoRoot, "scripts/journeys");
@@ -154,10 +157,12 @@ export function selectionFor(args: string[], root = repoRoot, env: NodeJS.Proces
   return selectChanged(root, { projects, read: (p) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null) }, env);
 }
 
-/** The selection for `run` arguments: journey names, `all`, or nothing for what the changes select. */
+/** The selection for `run` arguments: journey names, `smoke` (the @smoke paths), `all`, or nothing for what the changes select. */
 function runSelection(args: string[], all: () => JourneyPath[]): Selection {
   if (args.length === 0) return selectionFor([]);
   if (args.includes("all")) return everything("`all` was asked for");
+  const smoke = args.includes("smoke") ? "`smoke` was asked for" : null;
+  args = args.filter((a) => a !== "smoke");
   const files = [...new Set(all().map((p) => p.file))];
   const journeys = new Map<string, string>();
   for (const name of args) {
@@ -165,7 +170,7 @@ function runSelection(args: string[], all: () => JourneyPath[]): Selection {
     if (hits.length === 0) throw new Error(`no journey named ${name}; journeys: ${[...new Set(files.map(journeyOfFile))].sort().join(", ")}`);
     for (const f of hits) journeys.set(f, `${name} was asked for`);
   }
-  return { all: null, smoke: null, journeys };
+  return { all: null, smoke, journeys };
 }
 
 /** Runs the paths, writing the storyboards from scratch; returns Playwright's exit status. */
@@ -200,6 +205,31 @@ export function problemsAfterRun(
   return projects.flatMap((p) => [demoProblem(p, join(root, p.demo), freshDemo(p, out), ranAllOf(p.name, all, ran), differ)].filter((x) => x !== null));
 }
 
+/** The projects whose mod speaks Earful's protocol: their smoke set must cover it (`journey.smoke-coverage`). */
+function protocolMods(projects: JourneyProjectSpec[], root: string): { project: string; dir: string }[] {
+  return projects.flatMap((p) => p.mods.filter((m) => existsSync(join(root, m.dir, "lib/protocol.js"))).map((m) => ({ project: p.name, dir: m.dir })));
+}
+
+/** Before a run that includes the smoke set: each protocol mod's project must have @smoke paths. */
+export function smokeTagProblems(all: JourneyPath[], projects: JourneyProjectSpec[], root = repoRoot): Problem[] {
+  return protocolMods(projects, root).flatMap((m) =>
+    all.some((p) => p.project === m.project && p.tags.includes(smokeTag)) ? [] : coverageProblems({ methods: [], events: [], problems: [] }, [], m.dir));
+}
+
+/**
+ * After a passing run: when it ran every @smoke path of a protocol mod's project, those paths together must cover
+ * what the mod's code names (lib/coverage.ts).
+ */
+export function smokeCoverageProblems(all: JourneyPath[], ran: JourneyPath[], traffic: PathTraffic[], projects: JourneyProjectSpec[], root = repoRoot): Problem[] {
+  const ranIds = new Set(ran.map(pathId));
+  const byId = new Map(traffic.map((t) => [t.id, t.traffic]));
+  return protocolMods(projects, root).flatMap((m) => {
+    const smoke = all.filter((p) => p.project === m.project && p.tags.includes(smokeTag));
+    if (smoke.length === 0 || !smoke.every((p) => ranIds.has(pathId(p)))) return [];
+    return coverageProblems(requiredSet(join(root, m.dir), root), smoke.map((p) => ({ id: pathId(p), traffic: byId.get(pathId(p)) ?? null })), m.dir);
+  });
+}
+
 function main(mode: string | undefined, args: string[]): number {
   if (mode !== "run" && mode !== "check" && mode !== "plan") {
     console.error("usage: node scripts/journeys/run.ts run [journey…|all] | check [all] | plan [all]");
@@ -223,6 +253,12 @@ function main(mode: string | undefined, args: string[]): number {
     console.log(`journey-${mode}: nothing to run`);
     return 0;
   }
+  const projects = journeyProjects(repoRoot);
+  if (selection.all || selection.smoke) {
+    const untagged = smokeTagProblems(all(), projects);
+    for (const p of untagged) console.error(formatProblem(p));
+    if (untagged.length) return 1;
+  }
   const paths = pathsFor(selection, all());
   if (paths.length === 0) {
     console.log(`journey-${mode}: the selection has no paths`);
@@ -237,9 +273,12 @@ function main(mode: string | undefined, args: string[]): number {
     }
   }
   const status = runPaths(paths, all());
-  const projects = journeyProjects(repoRoot);
   if (mode === "run") {
     if (status !== 0) return status;
+    const traffic = existsSync(trafficFile()) ? (JSON.parse(readFileSync(trafficFile(), "utf8")) as PathTraffic[]) : [];
+    const uncovered = smokeCoverageProblems(all(), paths, traffic, projects);
+    for (const p of uncovered) console.error(formatProblem(p));
+    if (uncovered.length) return 1;
     for (const p of projects) {
       const committed = join(repoRoot, p.demo);
       const problem = demoProblem(p, committed, freshDemo(p), ranAllOf(p.name, all(), paths));
@@ -256,6 +295,10 @@ function main(mode: string | undefined, args: string[]): number {
     return 0;
   }
   const problems = problemsAfterRun(status, projects, all(), paths);
+  if (problems.length === 0) {
+    const traffic = existsSync(trafficFile()) ? (JSON.parse(readFileSync(trafficFile(), "utf8")) as PathTraffic[]) : [];
+    problems.push(...smokeCoverageProblems(all(), paths, traffic, projects));
+  }
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length) return 1;
   console.log(`journey-check: ${paths.length} paths passed`);

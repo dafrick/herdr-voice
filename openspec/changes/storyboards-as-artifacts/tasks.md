@@ -15,12 +15,12 @@ drop the old pictures is not a task here: the coordinator does it after the impl
   - `lib/output.test.ts` and `lib/storyboard.test.ts` for a full and a partial journey, "k of n paths", the commit on every page;
   - a GIF one pixel off passes, one beyond the tolerance and one a frame short fail; `journey-run` rewrites the GIF only beyond the tolerance;
   - then remove the comparison with committed output (`staleProblems`, the `JOURNEY_OUT_DIR` copy) and its tests; keep the shared-step comparison
-- [ ] 1.3 One commit for the smoke set (design 3), green because its required set is what the mod calls and the tagged paths cover it:
+- [x] 1.3 One commit for the smoke set (design 3), green because its required set is what the mod calls and the tagged paths cover it:
   - Earful's test mode logs, per connection, the methods that reached a handler and the event topics sent, with an Earful test first;
   - the fixture keeps only connections whose `hello` names the mod's client and fails a `@smoke` path with no log;
   - `journey.smoke-coverage`, required set from the method names in `mod/` outside `lib/protocol.js` plus the subscribed topics. Failing fixtures first: a missing method, a missing topic, an empty log, a missing log, a call from a non-mod client (the CLI's `service.stop`), no `@smoke` path at all;
   - the selector: a journey file with `@smoke` before or after the change also selects the smoke set; a test that removes a tag;
-  - the `@smoke` tags, through Playwright's `tag` option, on the twelve paths of design 3, and the new "clear the result" step in "Buttons say they worked"
+  - the `@smoke` tags, through Playwright's `tag` option, on the thirteen paths of design 3 (twelve planned, plus "Insert again after the pane closed" for `result.deliver`), and the new "clear the result" step in "Buttons say they worked"
 - [ ] 1.4 The local stamp (design 5), by path: failing tests first that a doc change keeps it, a mod change voids it, a changed environment voids it, a file changed during the run writes none, and a smoke stamp leaves the other paths to run in a full selection
 
 ## 2. CI
