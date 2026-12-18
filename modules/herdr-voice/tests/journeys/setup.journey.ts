@@ -45,7 +45,7 @@ test.describe("J1.2 Install, first run and practice", () => {
   test.describe("with Earful on PATH", () => {
     test.use({ journeyOptions: { earful: true, mergeKeys: false } });
 
-    test("Earful on PATH reused, practice heard", async ({ herdr, journey, earful }) => {
+    test("Earful on PATH reused, practice heard", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
       const release = await prepare(earful);
       let terminal = "";
       await journey.note("start-path", "An agent runs; herdr-voice is installed but not placed; Earful is on PATH", async () => {
@@ -232,7 +232,7 @@ test.describe("J1.2 Install, first run and practice", () => {
   test.describe("installing Earful", () => {
     test.use({ journeyOptions: { earful: "installable" } });
 
-    test("Download and model pick", async ({ herdr, journey, earful }) => {
+    test("Download and model pick", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
       const release = await prepare(earful, { installed: false });
       writeLock(herdr, release.lock);
       await journey.note("start-installable", "herdr-voice is installed but not placed; there is no Earful", () => {});

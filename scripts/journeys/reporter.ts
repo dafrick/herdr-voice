@@ -3,33 +3,21 @@
 // a top index.html (ADR 0021, storyboards-as-artifacts design 1). A journey with a failed path gets no storyboard;
 // its failure screenshots are in .dev/journeys/failures/. run.ts names the commit and each journey's number of paths
 // in the plan file `JOURNEY_PLAN`, so a run of some paths says "k of n paths".
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
 import { repoRoot } from "../lib/repo.ts";
 import type { DemoOptions, JourneyProject } from "./journey.ts";
-import { annotationType, demoAnnotation, shotPrefix } from "./journey.ts";
+import { annotationType, demoAnnotation, shotPrefix, trafficAttachment } from "./journey.ts";
 import { mergeGraph, slug } from "./lib/graph.ts";
 import { failuresDir, storyboardsDir } from "./lib/projects.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
 import { demoWidth, explainDifference, realTools, sharedStepDifferences, writeJourneys } from "./lib/output.ts";
 import type { Demo } from "./lib/output.ts";
+import { readPlan, trafficFile } from "./lib/plan.ts";
+import type { PathTraffic } from "./lib/plan.ts";
 import { renderTopIndex } from "./lib/storyboard.ts";
 import type { RunInfo } from "./lib/storyboard.ts";
-
-/** What run.ts tells the reporter about a run (`JOURNEY_PLAN` names the file). */
-export interface Plan {
-  commit: string;
-  /** Per project, per journey name: how many paths it has in all. */
-  totals: Record<string, Record<string, number>>;
-}
-
-/** The plan of this run, or a plan that names no commit when the run did not come from run.ts. */
-export function readPlan(env: NodeJS.ProcessEnv = process.env): Plan {
-  const file = env.JOURNEY_PLAN;
-  if (file && existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as Plan;
-  return { commit: "(not from run.ts)", totals: {} };
-}
 
 interface Collected {
   title: string;
@@ -85,6 +73,7 @@ export function demoFrames(name: string, j: Pick<Collected, "paths" | "demo">): 
 export default class JourneyReporter implements Reporter {
   private readonly projects = new Map<string, { out: string; demo: string; journeys: Map<string, Collected> }>();
   private failed: string[] = [];
+  private readonly traffic: PathTraffic[] = [];
   /** `<project>/<journey>` of every journey with a failed path. */
   private readonly failedJourneys = new Set<string>();
 
@@ -96,6 +85,12 @@ export default class JourneyReporter implements Reporter {
       return;
     }
     if (!project) return;
+    const body = result.attachments.find((a) => a.name === trafficAttachment)?.body;
+    this.traffic.push({
+      id: [project.name, relative(repoRoot, test.location.file), ...test.titlePath().slice(3)].join(" › "),
+      tags: test.tags,
+      traffic: body ? (JSON.parse(body.toString("utf8")) as PathTraffic["traffic"]) : null,
+    });
     const meta = project.metadata as JourneyProject;
     const entry = this.projects.get(project.name) ?? { out: meta.out, demo: meta.demo, journeys: new Map<string, Collected>() };
     this.projects.set(project.name, entry);
@@ -152,6 +147,7 @@ export default class JourneyReporter implements Reporter {
     }
     const top = storyboardsDir();
     mkdirSync(top, { recursive: true });
+    writeFileSync(trafficFile(), `${JSON.stringify(this.traffic, null, 2)}\n`);
     writeFileSync(join(top, "index.html"), renderTopIndex(written, { commit: plan.commit }, this.failed));
     console.log(`\njourneys: storyboards in ${relative(repoRoot, join(top, "index.html"))}`);
     if (this.failed.length || result.status !== "passed") {

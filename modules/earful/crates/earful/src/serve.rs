@@ -103,6 +103,8 @@ struct Parts {
     catalogue: Option<crate::models::catalogue::Catalogue>,
     /// The version to report, when a test script sets it (test mode only).
     version: Option<String>,
+    /// Test mode's log of the protocol traffic, next to the script.
+    traffic: Option<std::sync::Arc<dyn crate::server::Traffic>>,
 }
 
 /// The parts for `engine`; a test script that cannot be read stops `serve` before it locks.
@@ -113,6 +115,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             deps: Deps::system(runtime_dir),
             catalogue: None,
             version: None,
+            traffic: None,
         }),
         #[cfg(feature = "test-mode")]
         Engine::Script(file) => {
@@ -120,7 +123,11 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             let script = crate::transcribe::Script::load(file).map_err(invalid)?;
             eprintln!("earful: test mode, script {}", file.display());
             std::thread::sleep(Duration::from_millis(script.start_delay_ms));
+            let log = file.with_file_name(crate::session::testmode::PROTOCOL_LOG);
+            let traffic = crate::session::testmode::ProtocolLog::open(&log)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", log.display())))?;
             Ok(Parts {
+                traffic: Some(std::sync::Arc::new(traffic)),
                 version: Some(script.reported_version()),
                 catalogue: script.catalogue().map_err(invalid)?,
                 deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
@@ -144,6 +151,7 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
     let exit = rt.block_on(async {
         let mut options = Options {
             engine: parts.deps,
+            traffic: parts.traffic,
             ..Options::for_paths(config, paths)
         };
         if let Some(version) = parts.version {

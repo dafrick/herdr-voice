@@ -37,6 +37,9 @@ async function catalogue(earful: Earful, { hold = [], broken = [] }: { hold?: st
  */
 const CLOSE_BUTTON = [836, 158] as const;
 
+/** The same dialog's "Clear" button under the last result, at (671, 270) in the screenshots. */
+const CLEAR_BUTTON = [781, 314] as const;
+
 /**
  * Opens the popup as the palette's "Voice: settings" does (`herdr-voice.popup`), at the last result and settings,
  * since setup has ended. Not with a right-click: that opens the microphone list, whose live levels a loaded machine
@@ -198,7 +201,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
   });
 
-  test("Buttons say they worked", async ({ herdr, journey, earful }) => {
+  test("Buttons say they worked", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await start(earful, "Copy me");
     const terminal = await agentReady(herdr, journey);
     await journey.you("dictate-for-result", "You dictate “Copy me” with Ctrl+Space", async () => {
@@ -239,6 +242,11 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.check("save-off", "Then Save is off again: nothing is unsaved", async () => {
       await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
     });
+    await journey.you("clear", "You click “Clear”", () => herdr.click(...CLEAR_BUTTON));
+    await journey.outcome("cleared", "The last result is gone: “Nothing dictated yet”", async () => {
+      await expect(herdr).toShowInMod(popup, "no result");
+      await expect(herdr).not.toShowInMod(popup, "result:Copy me");
+    });
   });
 
   test("Every model size", async ({ herdr, journey, earful }) => {
@@ -272,7 +280,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
   });
 
-  test("Cancel a model download", async ({ herdr, journey, earful }) => {
+  test("Cancel a model download", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     // small's download stops half-way and stays under way until it is cancelled.
     await start(earful, "Unused", { models: await catalogue(earful, { hold: ["small"] }) });
     await agentReady(herdr, journey);

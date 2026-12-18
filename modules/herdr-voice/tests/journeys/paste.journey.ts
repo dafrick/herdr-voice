@@ -45,7 +45,7 @@ async function closePane(herdr: Herdr, journey: Journey, terminal: string, clipb
 }
 
 test.describe("J1.3 When it can't paste as is", () => {
-  test("Pasted", async ({ herdr, journey, earful }) => {
+  test("Pasted", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey);
     await record(herdr, journey);
@@ -119,7 +119,7 @@ test.describe("J1.3 When it can't paste as is", () => {
   test.describe("after setup", () => {
     test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
 
-    test("Insert again after the pane closed", async ({ herdr, journey, earful }) => {
+    test("Insert again after the pane closed", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
       await startEarful(earful, { clipboard: { to: "unavailable" } });
       const terminal = await agentReady(herdr, journey);
       await record(herdr, journey);

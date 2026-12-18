@@ -215,3 +215,14 @@ test("a shallow checkout has no merge base: an error in CI", () => {
   git(shallow, "fetch", "-q", "--depth", "1", "origin", "main:refs/remotes/origin/main");
   assert.throws(() => selectChanged(shallow, { projects, read: () => null }, { CI: "1" }), /cannot find the merge base/);
 });
+
+test("a journey file that has or had a @smoke tag also selects the smoke set, so removing a tag runs the coverage check", () => {
+  const settings = "modules/herdr-voice/tests/journeys/settings.journey.ts";
+  const tagged = 'test("Buttons say they worked", { tag: "@smoke" }, async () => {});\n';
+  const untagged = 'test("Buttons say they worked", async () => {});\n';
+  assert.deepEqual(run(change(settings, tagged, untagged)), [`smoke <- ${settings}`, `${settings} <- ${settings}`]);
+  assert.deepEqual(run(change(settings, untagged, tagged)), [`smoke <- ${settings}`, `${settings} <- ${settings}`]);
+  assert.deepEqual(run(change(settings, untagged, untagged)), [`${settings} <- ${settings}`]);
+  // A deleted journey that had tagged paths: nothing of it runs, but the smoke set does.
+  assert.deepEqual(run(change(settings, tagged, null)), [`smoke <- ${settings}`]);
+});

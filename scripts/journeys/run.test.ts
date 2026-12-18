@@ -5,7 +5,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, demoProblem, selectionFor, parseListing, pathsFor, planOf, problemsAfterRun, testList } from "./run.ts";
+import { cannotRun, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -97,6 +97,23 @@ test("`check all` needs no merge base and no history: it plans in a shallow chec
   const selected = plan();
   assert.equal(selected.status, 1);
   assert.match(selected.stderr, /cannot find the merge base/);
+});
+
+test("the smoke set: no @smoke path fails before a run; after a run of every @smoke path, their traffic must cover the mod", () => {
+  const root = makeTree({
+    "modules/m/mod/lib/protocol.js": 'export const METHODS = {\n  "hello": {},\n  "config.set": {},\n};\n\nexport const EVENT_TOPICS = {\n  "event.state": "state",\n};\n',
+    "modules/m/mod/main.js": 'c.call("hello"); c.call("config.set"); c.on(EVENT["event.state"], f);\n',
+  });
+  const projects = [{ ...project, mods: [{ name: "m", dir: "modules/m/mod" }] }];
+  assert.deepEqual(smokeTagProblems(all, projects, root), []);
+  assert.match(smokeTagProblems(all.map((p) => ({ ...p, tags: [] })), projects, root)[0].message, /no journey path is tagged @smoke/);
+  const id = "m › modules/m/tests/journeys/a.journey.ts › J › One";
+  const covered = [{ id, tags: ["@smoke"], traffic: { methods: ["config.set", "hello"], events: ["event.state"] } }];
+  assert.deepEqual(smokeCoverageProblems(all, all, covered, projects, root), []);
+  const partly = [{ id, tags: ["@smoke"], traffic: { methods: ["hello"], events: ["event.state"] } }];
+  assert.match(smokeCoverageProblems(all, all, partly, projects, root)[0].message, /do not use config\.set/);
+  // A run without every @smoke path says nothing about coverage.
+  assert.deepEqual(smokeCoverageProblems(all, [all[2]], partly, projects, root), []);
 });
 
 test("journey-check takes `all` or nothing; any other argument is refused, not ignored", () => {

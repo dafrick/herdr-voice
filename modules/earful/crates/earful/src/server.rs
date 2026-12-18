@@ -95,6 +95,22 @@ pub struct Options {
     /// How long the whole send of one message to a client may take ([`WRITE_TIMEOUT`]); a client that has not
     /// taken it in by then is disconnected. Tests shorten it.
     pub write_timeout: Duration,
+    /// Watches each connection's requests and events; test mode logs them ([`Traffic`]). `None` in releases.
+    pub traffic: Option<Arc<dyn Traffic>>,
+}
+
+/// Watches the protocol traffic of the connections past `hello`. Test mode logs it, so journeys can check which
+/// calls and events a client's own connection used (storyboards-as-artifacts design 3).
+pub trait Traffic: Send + Sync + std::fmt::Debug {
+    /// A request on `connection` that reached its handler: not an unknown method, invalid params or a second `hello`.
+    fn request(&self, connection: &ClientConnection, method: &str);
+    /// An event sent to `connection`.
+    fn event(&self, connection: &ClientConnection, event: &str);
+}
+
+/// True when a reply is from the method's handler, whatever it answered, and not a refusal before it.
+fn reached_handler(reply: &Result<Value, RpcError>) -> bool {
+    !matches!(reply, Err(e) if [METHOD_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST].contains(&e.code))
 }
 
 impl Options {
@@ -111,6 +127,7 @@ impl Options {
             backend: crate::variant::backend(),
             engine: Deps::system(None),
             write_timeout: WRITE_TIMEOUT,
+            traffic: None,
         }
     }
 
@@ -190,6 +207,8 @@ struct Shared {
     clients: Arc<Semaphore>,
     /// [`Options::write_timeout`].
     write_timeout: Duration,
+    /// [`Options::traffic`].
+    traffic: Option<Arc<dyn Traffic>>,
 }
 
 /// A bound server, ready to run.
@@ -340,6 +359,7 @@ impl Server {
             pending: Arc::new(Semaphore::new(MAX_PENDING)),
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
             write_timeout: options.write_timeout,
+            traffic: options.traffic,
         };
         Ok(Server {
             listener,
@@ -479,6 +499,22 @@ pub fn ws_config() -> WebSocketConfig {
         .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
 }
 
+/// Sends the event `name` to the connection `me` and tells `traffic`; false when the send fails.
+async fn send_event<T: serde::Serialize>(
+    ws: &mut WebSocketStream<TcpStream>,
+    traffic: Option<&Arc<dyn Traffic>>,
+    me: &ClientConnection,
+    name: &str,
+    payload: &T,
+    limit: Duration,
+) -> bool {
+    let sent = send(ws, jsonrpc::notification(name, payload), limit).await;
+    if sent && let Some(traffic) = traffic {
+        traffic.event(me, name);
+    }
+    sent
+}
+
 /// Sends one message and waits until it is written to the socket, for at most `limit` in all. False when it failed
 /// or did not finish in time; the caller then drops the connection with whatever it buffered.
 async fn send(ws: &mut WebSocketStream<TcpStream>, text: String, limit: Duration) -> bool {
@@ -505,6 +541,9 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, pending: Owned
         id: ConnectionId::next(),
         client,
     };
+    if let Some(traffic) = &shared.traffic {
+        traffic.request(&me, rpc::Hello::NAME);
+    }
     let _listed = shared.hub.register(me.clone());
     Connection::new(me, shared).run(ws).await;
     drop(slot);
@@ -679,7 +718,7 @@ impl Connection {
                     let state = if changed { self.state.as_mut().map(|rx| rx.borrow_and_update().clone()) } else { None };
                     let _ = self.send_published_results(&mut ws, limit.min(CLOSE_TIMEOUT)).await;
                     if let Some(state) = state {
-                        let _ = send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit.min(CLOSE_TIMEOUT)).await;
+                        let _ = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventState::NAME, &state, limit.min(CLOSE_TIMEOUT)).await;
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
                     return;
@@ -721,31 +760,31 @@ impl Connection {
                         return;
                     }
                     if let Some(state) = state
-                        && !send(&mut ws, jsonrpc::notification(rpc::EventState::NAME, &state), limit).await
+                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventState::NAME, &state, limit).await
                     {
                         return;
                     }
                 }
                 Some(level) = next_event(&mut self.level) => {
-                    if !send(&mut ws, jsonrpc::notification(rpc::EventLevel::NAME, &level), limit).await {
+                    if !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventLevel::NAME, &level, limit).await {
                         return;
                     }
                 }
                 Some(progress) = next_event(&mut self.models) => {
-                    if !send(&mut ws, jsonrpc::notification(rpc::EventModels::NAME, &progress), limit).await {
+                    if !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventModels::NAME, &progress, limit).await {
                         return;
                     }
                 }
                 Some((to, result)) = next_event(&mut self.results) => {
                     if to == self.me.id
-                        && !send(&mut ws, jsonrpc::notification(rpc::EventResult::NAME, &result), limit).await
+                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventResult::NAME, &result, limit).await
                     {
                         return;
                     }
                 }
                 Some((to, levels)) = next_event(&mut self.devices) => {
                     if to == self.me.id
-                        && !send(&mut ws, jsonrpc::notification(rpc::EventDevices::NAME, &levels), limit).await
+                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventDevices::NAME, &levels, limit).await
                     {
                         return;
                     }
@@ -763,17 +802,20 @@ impl Connection {
         ws: &mut WebSocketStream<TcpStream>,
         limit: Duration,
     ) -> bool {
-        let me = self.me.id;
+        let me = self.me.clone();
         let Some(rx) = self.results.as_mut() else {
             return true;
         };
         loop {
             match rx.try_recv() {
                 Ok((to, result)) => {
-                    if to == me
-                        && !send(
+                    if to == me.id
+                        && !send_event(
                             ws,
-                            jsonrpc::notification(rpc::EventResult::NAME, &result),
+                            self.shared.traffic.as_ref(),
+                            &me,
+                            rpc::EventResult::NAME,
+                            &result,
                             limit,
                         )
                         .await
@@ -794,7 +836,13 @@ impl Connection {
             Err(response) => return Some(*response),
         };
         let id = request.id?;
-        Some(match self.dispatch(&request.method, request.params).await {
+        let reply = self.dispatch(&request.method, request.params).await;
+        if reached_handler(&reply)
+            && let Some(traffic) = &self.shared.traffic
+        {
+            traffic.request(&self.me, &request.method);
+        }
+        Some(match reply {
             Ok(result) => Response::ok(id, result),
             Err(error) => Response::err(id, error),
         })
@@ -1197,5 +1245,96 @@ mod tests {
             &["https://app.example", "https://x.example"],
         );
         assert!(check_headers(&two, 4000, &allowed).is_err());
+    }
+
+    /// Remembers what a [`Traffic`] saw, as `client request|event name`.
+    #[derive(Debug, Default)]
+    struct Recorded(std::sync::Mutex<Vec<String>>);
+
+    impl Traffic for Recorded {
+        fn request(&self, connection: &ClientConnection, method: &str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} request {method}", connection.client));
+        }
+        fn event(&self, connection: &ClientConnection, event: &str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} event {event}", connection.client));
+        }
+    }
+
+    #[test]
+    fn only_replies_from_a_handler_count_as_reaching_it() {
+        assert!(reached_handler(&Ok(Value::Null)));
+        let busy = RpcError::protocol(ErrorData::new(ErrorCode::Busy));
+        assert!(reached_handler(&Err(busy)));
+        for code in [METHOD_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST] {
+            assert!(
+                !reached_handler(&Err(RpcError::standard(code, "no"))),
+                "{code}"
+            );
+        }
+    }
+
+    /// The traffic of a connection, named by its client: `hello`, calls that reached a handler, and events sent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn traffic_sees_hello_handled_calls_and_events_per_client() {
+        let recorded = Arc::new(Recorded::default());
+        let options = Options {
+            traffic: Some(recorded.clone()),
+            ..Options::new(config::defaults())
+        };
+        let server = Server::bind(options).await.unwrap();
+        let info = server.connection_info();
+        let hub = server.hub();
+        tokio::spawn(server.run(std::future::pending(), || {}));
+        let mut client = crate::client::Client::connect(&info).await.unwrap();
+        client
+            .call::<rpc::EventsSubscribe>(&EventsSubscribeParams {
+                topics: vec![Topic::Models],
+            })
+            .await
+            .unwrap();
+        client
+            .call::<rpc::DictationStatus>(&Empty {})
+            .await
+            .unwrap();
+        // No such session: the handler answers with an error, which still counts.
+        let _ = client
+            .call::<rpc::DictationFinish>(&DictationFinishParams { id: "none".into() })
+            .await;
+        // Without a models folder `models.*` is "not found", which does not.
+        let _ = client
+            .call::<rpc::ModelsInstall>(&ModelsInstallParams { id: "base".into() })
+            .await;
+        hub.publish_models(earful_proto::types::ModelProgress {
+            id: "base".into(),
+            state: earful_proto::types::ModelProgressState::Downloading,
+            received_bytes: 0,
+            total_bytes: 1,
+            detail: None,
+        });
+        assert!(client.next_event(Duration::from_secs(5)).await.is_some());
+        // The event is told after its send returns, which may be after the client read it.
+        for _ in 0..50 {
+            if recorded.0.lock().unwrap().len() >= 5 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let seen = recorded.0.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            [
+                "cli request hello",
+                "cli request events.subscribe",
+                "cli request dictation.status",
+                "cli request dictation.finish",
+                "cli event event.models",
+            ]
+        );
     }
 }

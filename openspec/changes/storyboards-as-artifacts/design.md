@@ -85,6 +85,7 @@ keys storyboards on the title. The first set:
 |---|---|---|---|
 | `dictate` | By key, Cancel, Cold start | 43 | |
 | `paste` | Pasted | 13 | |
+| `paste` | Insert again after the pane closed | | `result.deliver` |
 | `problems` | No microphone, Transcription fails, Service stops while recording | 44 | |
 | `problems` | Choose another microphone | 22 | `devices.*`, `event.devices` |
 | `setup` | Earful on PATH reused, practice heard | 35 | |
@@ -93,7 +94,8 @@ keys storyboards on the title. The first set:
 | `settings` | Cancel a model download | 48 | `models.cancel` |
 
 About 4.3 minutes for 12 paths. No journey clears the last result today, though the popup can (`result.clear`), so
-the set needs that new step; the coverage check is what found the gap.
+the set needs that new step; the coverage check is what found the gap. Its first run found one more: no path of the
+set inserted a result again (`result.deliver`), so "Insert again after the pane closed" joined it, 13 paths.
 
 **What must be covered** is derived from the mod, not from the whole protocol: the method names that appear as
 strings in `mod/` outside the generated `lib/protocol.js` (today 18 of its 20: the mod never calls

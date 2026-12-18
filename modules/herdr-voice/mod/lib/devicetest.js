@@ -57,7 +57,7 @@ export class DevicePicker {
   }
 
   /** Opens the picker, on row `at` (the current device), and starts its test unless a dictation is `active`. */
-  async show(call, active, at = -1) {
+  async present(call, active, at = -1) {
     this.open = true;
     this.highlight = at;
     await this.listen(call, active);
@@ -177,10 +177,10 @@ export class PickerConnection {
     client.close();
   }
 
-  /** Opens the picker (see DevicePicker.show), unless the popup has closed or is not connected. */
+  /** Opens the picker (see DevicePicker.present), unless the popup has closed or is not connected. */
   async showPicker(active, at) {
     if (this.closed || !this.client) return;
-    await this.picker.show(this.call, active, at);
+    await this.picker.present(this.call, active, at);
   }
 
   /** Closes the picker and stops its test, keeping the connection (for setup, which has its own). */
