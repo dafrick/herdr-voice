@@ -723,7 +723,7 @@ fn cli_start_waits_until_the_microphone_records() {
 /// recording after the command returns, and `earful finish` ends it as usual.
 #[test]
 fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
-    let script = json!({"version": 1, "open_delay_ms": 11_000,
+    let script = json!({"version": 1, "open_delay_ms": 16_000,
         "transcripts": [{"result": "text", "text": "slow mic", "delay_ms": 0}]});
     let (env, _info) = serve_script("clislower", script, None);
     let begun = Instant::now();
@@ -732,7 +732,7 @@ fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
     assert_eq!(code, 0, "{started}");
     assert_eq!(started["state"], "starting", "{started}");
     assert!(
-        waited >= Duration::from_secs(10) && waited < Duration::from_millis(10_900),
+        waited >= Duration::from_secs(15) && waited < Duration::from_millis(15_900),
         "waited {waited:?}"
     );
     let text = env.run(&["start", "--help"]);

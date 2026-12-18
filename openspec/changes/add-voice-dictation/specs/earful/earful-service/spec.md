@@ -103,7 +103,7 @@ started the dictation or asked for it, and device-test events go only to the con
 ### Requirement: CLI mirrors the protocol
 The system SHALL provide an `earful` command whose subcommands map one to one onto the protocol methods, print JSON
 with `--json`, start the service only for commands that need it, and return within about one second, except that
-`earful start` may wait up to 10 seconds for the microphone (see "CLI start waits for the microphone"). Commands that
+`earful start` may wait up to 15 seconds for the microphone (see "CLI start waits for the microphone"). Commands that
 only read (bare `earful`, `status`, `version`, `--help`) SHALL NOT start the service.
 
 #### Scenario: Start from the CLI
@@ -125,10 +125,10 @@ only read (bare `earful`, `status`, `version`, `--help`) SHALL NOT start the ser
 - **THEN** it reports that the service is not running and no service is started
 
 ### Requirement: CLI start waits for the microphone
-`earful start` SHALL return only once the dictation records or has ended, waiting at most 10 seconds for the
+`earful start` SHALL return only once the dictation records or has ended, waiting at most 15 seconds for the
 microphone. When the dictation ends before it records (such as `error_mic`, with the device's name, or
 `error_no_mic`), it SHALL print that outcome as its error code, with the outcome's detail when there is one, and exit
-1. When the microphone is still opening after 10 seconds, it SHALL exit 0 with `state` `starting`, and the dictation
+1. When the microphone is still opening after 15 seconds, it SHALL exit 0 with `state` `starting`, and the dictation
 SHALL go on and record once the microphone opens.
 
 #### Scenario: Start without a working microphone
@@ -143,9 +143,9 @@ SHALL go on and record once the microphone opens.
 - **THEN** the command prints the error code `error_mic`, with the device's name and that it sent no audio, and exits 1
 
 #### Scenario: Microphone slower than the wait
-- **GIVEN** the input device takes 11 seconds to open
+- **GIVEN** the input device takes 16 seconds to open
 - **WHEN** a client runs `earful start --json`
-- **THEN** after 10 seconds the command prints `state` `starting` and exits 0, the dictation records once the device
+- **THEN** after 15 seconds the command prints `state` `starting` and exits 0, the dictation records once the device
   opens, and `earful finish` ends it as usual
 
 ### Requirement: Stopping the service
