@@ -437,7 +437,8 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
 - **First audio and pace** (rc.1 trial). The 1 s watch starts with the first audio, as a Bluetooth headset
   switching profile, a source waking from suspend-on-idle or a loaded machine can take over a second to send it.
   The first audio gets 8 s (HFP and mSBC negotiation can be slow; too long only keeps `starting` longer, which
-  the person can cancel), and `earful start` waits 10 s, so it reports the failure itself. A device that sends
+  the person can cancel), and `earful start` waits 15 s (a pending release, the first audio and the open), so it reports the
+  failure itself. A device that sends
   none by then fails capture (`error_mic`, detail `<device> (it sent no audio)`). A device more than 2 s ahead of
   the clock since it opened, within 3 s of its first audio, fails capture too (`<device> (it isn't a working
   microphone)`): ALSA's `null` gets there within milliseconds, before it can fill the limit. Later, running ahead
@@ -449,7 +450,9 @@ Where decisions 4, 5 and 16 leave room, the engine reads them as follows:
   session at once and leaves the device to close on a blocking thread, which `Inner.releasing` tracks. The next
   dictation (in `starting`) and device test wait for it up to 5 s; past that they fail, saying the microphone is
   still being released, rather than open it twice (ADR 0015: one microphone). As nothing opens the microphone
-  while a release is pending, a release that never ends holds one thread, not one per cancel.
+  while a release is pending, a release that never ends holds one thread, not one per cancel. A device test checks
+  again under the session lock before it opens. At exit, `earful serve` waits at most 3 s for blocking tasks
+  (`shutdown_timeout`), so a stuck release cannot keep it from stopping.
 - **Failures and limits.** A capture error (the resampler) releases the device, sends a failure event and makes
   `finish` fail (`error_mic`). Samples dropped because the worker fell behind are counted and the count logged.
   Capture keeps at most the recording limit plus 5 s, whatever the session does, then reports that it is full.

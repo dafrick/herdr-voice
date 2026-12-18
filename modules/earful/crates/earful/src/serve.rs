@@ -140,7 +140,7 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    rt.block_on(async {
+    let exit = rt.block_on(async {
         let mut options = Options {
             engine: parts.deps,
             ..Options::for_paths(config, paths)
@@ -188,5 +188,43 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
             .run(shutdown, move || runtime::remove_connection(&dir, &token))
             .await;
         Ok(exit)
-    })
+    });
+    shut_down(rt, SHUTDOWN_WAIT);
+    exit
+}
+
+/// How long the exit waits for blocking tasks still running, such as a microphone release (a cancel does not
+/// wait for one) or a transcription stopping. A sound server that never closes the stream cannot keep the process.
+const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Shuts `rt` down, waiting at most `wait` for its blocking tasks; the process exits anyway after that.
+fn shut_down(rt: tokio::runtime::Runtime, wait: std::time::Duration) {
+    rt.shutdown_timeout(wait);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn shutting_down_does_not_wait_for_a_release_that_never_ends() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            // A release stuck in the sound server, which only the process exit ends.
+            drop(tokio::task::spawn_blocking(|| {
+                std::thread::sleep(Duration::from_secs(3600))
+            }));
+        });
+        let started = Instant::now();
+        super::shut_down(rt, Duration::from_millis(200));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 }

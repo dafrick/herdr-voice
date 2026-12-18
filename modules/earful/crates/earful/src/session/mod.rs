@@ -17,6 +17,8 @@ pub mod last;
 mod quiet;
 mod release;
 mod run;
+
+pub use release::RELEASE_WAIT;
 #[cfg(feature = "test-mode")]
 pub mod testmode;
 pub mod time;
@@ -202,6 +204,9 @@ pub(super) struct DeviceHooks {
     pub panic_on_drop: bool,
     /// The next test's time limit instead of `MONITOR_MAX_S`.
     pub limit: Option<std::time::Duration>,
+    /// A release that turns up between the next test's wait for releases and its open, as one of a dictation
+    /// started and cancelled meanwhile would.
+    pending_after_wait: Option<Arc<release::Release>>,
 }
 
 #[cfg(test)]
@@ -271,6 +276,15 @@ impl Inner {
     /// Hands the microphone `device` to a pending release: the next start or device test waits for it.
     fn releasing(&self, release: Arc<release::Release>) {
         *self.releasing.lock().unwrap_or_else(|e| e.into_inner()) = Some(release);
+    }
+
+    /// Whether a release of the microphone is still pending. Does not block.
+    fn release_pending(&self) -> bool {
+        self.releasing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|r| !r.is_done())
     }
 
     /// Waits for a pending release of the microphone, at most [`release::RELEASE_WAIT`]. Blocks. Fails with the
@@ -706,6 +720,17 @@ impl Engine {
                 "the microphone is still being released",
             ));
         }
+        #[cfg(test)]
+        if let Some(release) = self
+            .inner
+            .device_hooks
+            .lock()
+            .unwrap()
+            .pending_after_wait
+            .take()
+        {
+            self.inner.releasing(release);
+        }
         let id = random_id("t")?;
         #[cfg(test)]
         let (limit, panic) = {
@@ -725,6 +750,14 @@ impl Engine {
             let active = self.active();
             if let Some(busy) = Self::busy(&active) {
                 return Err(busy);
+            }
+            // A dictation may have started and been cancelled since the wait: under the lock, no release is
+            // pending when the test opens, as a release is registered only while a dictation is active.
+            if self.inner.release_pending() {
+                return Err(protocol_error(
+                    ErrorCode::Busy,
+                    "the microphone is still being released",
+                ));
             }
             let hub = self.inner.hub.clone();
             // At its end (the limit, or being closed) the test leaves the slot, if it is still the one there.
