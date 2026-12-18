@@ -89,7 +89,11 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     await start(earful, "Only for the first pane");
     const [first, second] = await twoAgents(herdr, journey);
     await busyInApi(herdr, journey, second);
-    await journey.you("click-cancel-busy", "You click × on “Busy · in agent”", { branch: "×" }, () => clickMic(herdr, "right"));
+    await journey.you("click-cancel-busy", "You click × on “Busy · in agent”", { branch: "×" }, async () => {
+      await clickMic(herdr, "right");
+      // The step's picture waits for the discard, as the mic's "Discarded" is brief.
+      await expect(herdr).toShowInMod(mod, "Discarded", { keep: true });
+    });
     await journey.outcome("busy-discarded", "The first agent's dictation is discarded: the mic says Discarded, nothing is typed anywhere", async () => {
       await expect(herdr).toShowInMod(mod, "Discarded");
       await expect(herdr).not.toShowInTerminal(first, "Only for the first pane");
