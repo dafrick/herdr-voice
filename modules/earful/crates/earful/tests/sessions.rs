@@ -853,6 +853,47 @@ fn unreadable_script_stops_serve() {
     assert!(env.connection().is_none());
 }
 
+/// `earful service connect` with the script `script` named by `EARFUL_TEST_SCRIPT`, so the service it starts
+/// reads it.
+fn connect_with_script(env: &TestEnv, script: &str) -> (i32, Value) {
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script).unwrap();
+    let output = env
+        .command(&["service", "connect", "--json"])
+        .env("EARFUL_TEST_SCRIPT", &file)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|_| panic!("not JSON: {stdout:?}"));
+    (output.status.code().unwrap_or(-1), value)
+}
+
+/// A service slower to start than usual (a loaded or slow machine): the CLI that started it waits for it, rather
+/// than report that it did not start while it is still coming up.
+#[test]
+fn cli_waits_for_a_service_slow_to_start() {
+    let env = TestEnv::new("ses-slowstart");
+    let (code, value) = connect_with_script(&env, r#"{"version": 1, "start_delay_ms": 3000}"#);
+    assert_eq!(code, 0, "{value}");
+    let info = env.connection().expect("the service runs");
+    assert_eq!(value, json!({"url": info.url, "token": info.token}));
+}
+
+/// A service that stops with an error before it serves is reported as such, not waited for until the time runs out.
+#[test]
+fn cli_reports_a_service_that_stops_before_it_serves() {
+    let env = TestEnv::new("ses-failstart");
+    let (code, value) = connect_with_script(&env, r#"{"version": 9}"#);
+    assert_eq!(code, 1, "{value}");
+    assert_eq!(value["error"]["code"], "start_failed");
+    assert_eq!(
+        value["error"]["message"],
+        "The service stopped before it started"
+    );
+    assert!(env.connection().is_none());
+}
+
 /// Starts a dictation whose transcription takes 10 s and waits until it is transcribing.
 async fn long_transcription(info: &ConnectionInfo) -> Ws {
     let mut ws = connect_hello(info).await;

@@ -72,7 +72,9 @@
       "id": "press-key-lost-early",
       "kind": "you",
       "title": "You press Ctrl+Space in the agent's pane",
-      "checks": [],
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
       "column": 2,
       "row": 2,
       "paths": [

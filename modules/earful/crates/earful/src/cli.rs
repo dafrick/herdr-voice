@@ -302,9 +302,17 @@ fn start_failure(err: StartError) -> Failure {
             format!("Cannot start the service: {why}"),
             "Run `earful serve` to see why it fails.",
         ),
+        StartError::Exited => Failure::new(
+            "start_failed",
+            "The service stopped before it started",
+            "Run `earful serve` to see why it fails.",
+        ),
         StartError::Timeout => Failure::new(
             "start_failed",
-            "The service did not start within 2 seconds",
+            format!(
+                "The service did not start within {} seconds",
+                client::START_TIMEOUT.as_secs()
+            ),
             "Run `earful serve` to see why it fails.",
         ),
     }

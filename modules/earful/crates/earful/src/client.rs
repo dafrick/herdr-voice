@@ -21,8 +21,9 @@ use crate::jsonrpc::{Response, RpcError};
 use crate::paths::Paths;
 use crate::runtime::{self, ConnectionInfo, DirError};
 
-/// How long a command waits for a service it started (design 1).
-pub const START_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a command waits for a service it started (design 1). A service starts in well under 2 s, but on a slow
+/// or busy machine it can take longer; giving up sooner would report a failure while it still comes up.
+pub const START_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one connection attempt may take; a stale connection file may name a port nobody answers on.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long a call may take.
@@ -244,12 +245,15 @@ pub enum StartError {
     Spawn(io::Error),
     /// A service answered but refused this client.
     Rpc(RpcError),
+    /// The service it started stopped with an error before it served.
+    Exited,
     /// It did not answer within [`START_TIMEOUT`].
     Timeout,
 }
 
 /// Connects to the service, starting it first if no service answers, and retries for up to [`START_TIMEOUT`].
-/// A service that exits without serving (it found the lock of one that was stopping) is started again.
+/// A service that exits without serving but without an error (it found the lock of one that was stopping) is
+/// started again; one that exits with an error ends the wait at once.
 pub async fn connect_or_start(paths: &Paths) -> Result<Client, StartError> {
     if let Some(client) = connect_running(paths).await.map_err(StartError::Rpc)? {
         return Ok(client);
@@ -263,9 +267,12 @@ pub async fn connect_or_start(paths: &Paths) -> Result<Client, StartError> {
             let _ = child.try_wait();
             return Ok(client);
         }
-        if matches!(child.try_wait(), Ok(Some(_)))
+        if let Ok(Some(status)) = child.try_wait()
             && runtime::read_connection(&paths.runtime_dir).is_none()
         {
+            if !status.success() {
+                return Err(StartError::Exited);
+            }
             child = spawn_service().map_err(StartError::Spawn)?;
         }
     }

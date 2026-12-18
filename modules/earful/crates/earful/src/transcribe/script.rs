@@ -86,6 +86,9 @@ pub struct Script {
     /// headset switching profile does: a dictation stays `starting` that long. Past 8 s it ends with `error_mic`.
     #[serde(default)]
     pub first_audio_delay_ms: u64,
+    /// How long `serve` takes before it listens, in milliseconds (default 0), as on a slow or busy machine.
+    #[serde(default)]
+    pub start_delay_ms: u64,
     /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
     /// transcription returns no speech.
     #[serde(default)]

@@ -121,7 +121,7 @@ always carry one: `target_gone`, `insert_failed`, `too_large` or `clipboard_unav
 `earful <noun> <verb> [--json]` maps one to one onto the methods: `earful start --sink herdr-terminal
 --terminal t7`, `earful finish`, `earful cancel`, `earful status --json`, `earful last --json`, `earful models
 install base`, `earful config set …`, `earful version --json` → `{version, protocol}`, `earful service connect --json` → `{url, token}`,
-`earful service stop [--now]`. The CLI is a WebSocket client: if no service is running, commands that need one start `earful serve` detached and wait up to 2 s; commands
+`earful service stop [--now]`. The CLI is a WebSocket client: if no service is running, commands that need one start `earful serve` detached and wait up to 10 s (it starts in under 2 s; the margin is for a busy machine), or until it exits with an error; commands
 that only read report that it is not running (`earful last` reads `last.json` itself). Every command returns within
 about 1 s; long work (model download) reports progress through events.
 

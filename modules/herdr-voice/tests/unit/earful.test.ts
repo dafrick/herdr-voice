@@ -43,7 +43,7 @@ test("no Earful means install; only an unfitting one means update", async () => 
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { ConnectError, TimeoutError, connectEarful, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
+import { ConnectError, TimeoutError, connectEarful, connectFailure, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
 
 const now = () => Promise.resolve();
 const never = () => new Promise<never>(() => {});
@@ -78,6 +78,17 @@ test("a connection that never opens times out too", async () => {
     connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: never, bin: "earful", spawn: () => {}, sleep: now }),
     (e: InstanceType<typeof ConnectError>) => e.message === "Couldn't start Earful",
   );
+});
+
+test("a start that fails says why, once: Earful's own message, not “Couldn't start Earful” twice", async () => {
+  const error = { error: { code: "start_failed", message: "The service did not start within 10 seconds", hint: "Run `earful serve` to see why it fails." } };
+  const exec = async () => ({ code: 1, stdout: JSON.stringify(error), stderr: "earful: The service did not start within 10 seconds\n" });
+  const e = await connectEarful({ exec, connect: never, bin: "earful", spawn: () => {}, sleep: now }).catch((e: unknown) => e);
+  assert.equal(connectFailure(e), "Couldn't start Earful: The service did not start within 10 seconds");
+  // Without Earful's JSON (an Earful that crashed), its error output; anything else, its message.
+  const crashed = await connectEarful({ exec: async () => ({ code: 101, stdout: "", stderr: "thread 'main' panicked\n" }), connect: never, bin: "earful", spawn: () => {}, sleep: now }).catch((e: unknown) => e);
+  assert.equal(connectFailure(crashed), "Couldn't start Earful: thread 'main' panicked");
+  assert.equal(connectFailure(new Error("boom")), "Couldn't start Earful: boom");
 });
 
 test("a URL that is not loopback is refused before connecting", async () => {

@@ -26,6 +26,10 @@ One `## <version>` section per release, exactly the version (no date). The secti
   suspend) no longer ends the dictation at once with `no_speech` and `mic_lost`. It has 8 seconds; one that sends
   nothing by then ends with `error_mic`, saying it sent no audio, and `earful start` reports that itself.
 - Test scripts have `first_audio_delay_ms`: the microphone opens at once and sends its first audio that late.
+- A command that starts the service (`earful service connect`, `earful start`, …) waits up to 10 seconds for it,
+  not 2, so a busy machine no longer reports "The service did not start within 2 seconds" while it comes up. A
+  service that exits with an error before it serves is reported at once: "The service stopped before it started".
+- Test scripts have `start_delay_ms`: `earful serve` takes that long before it listens.
 
 ### Install
 
