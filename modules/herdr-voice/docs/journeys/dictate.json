@@ -16,7 +16,8 @@
         "cancel-while-transcribing",
         "cold-start",
         "from-the-palette",
-        "switch-panes-while-transcribing"
+        "switch-panes-while-transcribing",
+        "two-dictations-in-a-row"
       ]
     },
     {
@@ -48,7 +49,8 @@
         "cancel-while-transcribing",
         "cold-start",
         "from-the-palette",
-        "switch-panes-while-transcribing"
+        "switch-panes-while-transcribing",
+        "two-dictations-in-a-row"
       ]
     },
     {
@@ -135,6 +137,20 @@
       ]
     },
     {
+      "id": "first-dictation",
+      "kind": "you",
+      "title": "You dictate “Add a test for the parser” with Ctrl+Space",
+      "checks": [
+        "herdr-voice shows \"recording\"",
+        "the terminal shows \"> Add a test for the parser\""
+      ],
+      "column": 2,
+      "row": 6,
+      "paths": [
+        "two-dictations-in-a-row"
+      ]
+    },
+    {
       "id": "starting",
       "kind": "check",
       "title": "The mic says “Starting”: Earful starts and opens the microphone; wait",
@@ -183,6 +199,19 @@
       ]
     },
     {
+      "id": "second-dictation",
+      "kind": "you",
+      "title": "Right after, you dictate “and run it”",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 3,
+      "row": 4,
+      "paths": [
+        "two-dictations-in-a-row"
+      ]
+    },
+    {
       "id": "recording",
       "kind": "check",
       "title": "The mic grows into × · level meter · ■ and records",
@@ -223,6 +252,21 @@
       "row": 2,
       "paths": [
         "switch-panes-while-transcribing"
+      ]
+    },
+    {
+      "id": "spaced",
+      "kind": "outcome",
+      "title": "The second text follows the first with a space between, not glued to it",
+      "checks": [
+        "the terminal shows \"> Add a test for the parser and run it\"",
+        "the terminal does not show \"parserand\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 4,
+      "row": 3,
+      "paths": [
+        "two-dictations-in-a-row"
       ]
     },
     {
@@ -446,7 +490,8 @@
         "cancel-while-transcribing",
         "cold-start",
         "from-the-palette",
-        "switch-panes-while-transcribing"
+        "switch-panes-while-transcribing",
+        "two-dictations-in-a-row"
       ]
     },
     {
@@ -489,6 +534,14 @@
       "paths": [
         "switch-panes-while-transcribing"
       ]
+    },
+    {
+      "from": "idle",
+      "to": "first-dictation",
+      "paths": [
+        "two-dictations-in-a-row"
+      ],
+      "branch": "two in a row"
     },
     {
       "from": "click-mic",
@@ -702,6 +755,20 @@
       "paths": [
         "switch-panes-while-transcribing"
       ]
+    },
+    {
+      "from": "first-dictation",
+      "to": "second-dictation",
+      "paths": [
+        "two-dictations-in-a-row"
+      ]
+    },
+    {
+      "from": "second-dictation",
+      "to": "spaced",
+      "paths": [
+        "two-dictations-in-a-row"
+      ]
     }
   ],
   "paths": [
@@ -809,6 +876,17 @@
         "transcribing-first",
         "focus-api-transcribing",
         "start-pane-inserted"
+      ]
+    },
+    {
+      "name": "Two dictations in a row",
+      "slug": "two-dictations-in-a-row",
+      "steps": [
+        "start",
+        "idle",
+        "first-dictation",
+        "second-dictation",
+        "spaced"
       ]
     }
   ]
