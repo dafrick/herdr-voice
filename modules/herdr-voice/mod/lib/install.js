@@ -127,11 +127,15 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       // The dynamic loader's own words when a library is missing (on NixOS, `libasound.so.2`).
       const missing = /error while loading shared libraries: ([^:\s]+)/.exec(`${r?.stderr ?? ""}`)?.[1];
       if (missing) {
+        // On NixOS no package puts the library where the release looks: Earful comes from Nix there (README).
+        const nixos = (await exec("test", ["-e", "/etc/NIXOS"], { timeout: 5_000 }).catch(() => null))?.code === 0;
         const alsa = missing.startsWith("libasound");
-        throw new InstallError(
-          "check",
-          `Earful needs ${missing}. ${alsa ? "Install your distribution's ALSA library (alsa-lib, libasound2)." : "Install the package that provides it."}`,
-        );
+        const advice = nixos
+          ? `On NixOS, install Earful with Nix: ${nixInstall(lock.version)}, then run setup again.`
+          : alsa
+            ? "Install your distribution's ALSA library (alsa-lib, libasound2)."
+            : "Install the package that provides it.";
+        throw new InstallError("check", `Earful needs ${missing}. ${advice}`);
       }
       let v = {};
       try {
@@ -161,6 +165,11 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
   } finally {
     await exec("rm", ["-rf", work], { timeout: 60_000 }).catch(() => {});
   }
+}
+
+/** The command that installs Earful `version` with Nix, as Earful's README gives it (the way on NixOS). */
+export function nixInstall(version) {
+  return `nix profile add github:dafrick/herdr-voice/earful-v${version}#earful`;
 }
 
 /** Why setup installs a service of its own (owner feedback on rc.1): one or two short lines. */

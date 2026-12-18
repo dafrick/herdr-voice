@@ -30,8 +30,8 @@ export function isCopy(name) {
 /**
  * Puts the mic (or, with `hidden`, the key-only copy) into the shown layout. On a built-in layout it first makes
  * our copy (or switches to the one an earlier setup made) and edits only once herdr shows the copy: if the switch
- * does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, shared,
- * sleep}`. Rejects with the reason.
+ * does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, layouts,
+ * shared, sleep}`. Rejects with the reason.
  */
 export async function placeMic(herdr, { hidden = false, journey = false, waitMs = 2000 } = {}) {
   const name = herdr.shared("layout");
@@ -46,11 +46,16 @@ export async function placeMic(herdr, { hidden = false, journey = false, waitMs 
     return name;
   }
   const copy = copyName(name, { hidden });
-  try {
-    herdr.run("layout.clone", { name, as: copy });
-  } catch {
-    // A copy from an earlier setup: use it.
-    herdr.run("layout.switch", { name: copy });
+  // A copy from an earlier setup (on rc.1, "Remove the mic" left one without the mic) is used, not cloned again:
+  // herdr refuses a clone onto an existing name with a toast, not an error (rc.1 UX trial).
+  const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
+  if (Array.isArray(existing) && existing.includes(copy)) herdr.run("layout.switch", { name: copy });
+  else {
+    try {
+      herdr.run("layout.clone", { name, as: copy });
+    } catch {
+      herdr.run("layout.switch", { name: copy });
+    }
   }
   for (let waited = 0; herdr.shared("layout") !== copy; waited += 50) {
     if (waited >= waitMs) throw new Error(`herdr did not switch to the copy “${copyTitle(name, { hidden })}”; nothing was changed`);

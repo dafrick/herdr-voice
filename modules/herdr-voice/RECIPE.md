@@ -39,8 +39,8 @@ and dark.
 
 ## How it behaves
 
-- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Voice: start or finish". It starts with
-  the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
+- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Voice: start or finish" (before setup it
+  opens setup). It starts with the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
   nothing. If another dictation is running (here or from another app) it says "Busy · in <pane>" or
   "Busy · <app>".
 - **Finish:** click ■, or press Ctrl+Space again (in the same pane; from another pane it says "Busy · in <pane>"
@@ -51,8 +51,8 @@ and dark.
   the pane closed or the paste failed, the text is put on the clipboard ("Copied to clipboard", with Insert to
   paste it into the focused terminal); if that fails too it is kept in the popup ("Couldn't copy · text kept",
   Show). Line breaks are joined into one line ("Joined into one line") so nothing is submitted by accident.
-- **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: set up and
-  settings", which opens setup until it has ended (done or skipped), then the last result.
+- **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: settings",
+  which opens setup until it has ended (done or skipped), then the last result and the settings.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
   again on the next press after the service exits.
 - **Setup:** with no usable Earful or no speech model, the mic shows the accent dot and a press opens setup, a
@@ -77,11 +77,12 @@ and dark.
   overlay dialog), `main.js` (a `View` that is the mic, or the popup when `props.view == "popup"` or opened as an
   overlay), `popup.js`, `setup.js` (the five setup steps), `lib/*.js` (plain
   JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
-  client, `install.js` the Earful installer, `keys.js`, `placement.js`, `practice.js`, `leader.js` which copy of the
+  client, `install.js` the Earful installer, `keys.js`, `placement.js`, `palette.js`, `result.js`, `practice.js`, `leader.js` which copy of the
   mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
   warning, arrow-down), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
-- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `mod.open` for the popup (palette titles start with "Voice: ";
-  words: voice, dictate, speech, mic).
+- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `herdr-voice.popup`; the palette's "Voice: start or
+  finish" is `mod.open`, which works before any copy of the mod is placed and passes the toggle on to the mic
+  (palette titles start with "Voice: "; words: voice, dictate, speech, mic).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
   `WebSocket` from `websocket`, and gpui-kit's `div`, `svg`, `h_flex`, `View`.
 - **It runs programs, writes files and uses the network.** Through `exec` it runs:
