@@ -7,7 +7,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 1. Selection and journey-check
 
-- [ ] 1.1 `scripts/journeys/select.ts`, a pure function, and the git wrapper (design 2), not yet used by `journey-check`. Failing tests first:
+- [x] 1.1 `scripts/journeys/select.ts`, a pure function, and the git wrapper (design 2), not yet used by `journey-check`. Failing tests first:
   - for a listed doc, root `docs/` and `modules/herdr-voice/docs/demo.gif` (all), an unknown file (`scripts/lib/tools.ts`), a mod file, a journey file alone, a deleted journey file (nothing runs, Playwright is not asked for it), a real-audio journey, an Earful source file (smoke), the protocol schema, `crates/earful/Cargo.toml`, a file that gains or loses `feature = "test-mode"` (all), a move from the mod to `docs/` (all), and several files at once (the union);
   - on a temporary repo: the `--no-renames` diff from the merge base with `origin/main` plus untracked files, a rename, and git failing (everything locally with the reason, an error with `CI` set)
 - [ ] 1.2 One commit, since each part needs the others: `journey-check [all]` and `journey-run [journey…|all]` as in designs 4 and 8, using the selector; output to `.dev/journeys/storyboards/<project>/` with a top index (design 1); the demo GIF compared frame by frame (design 7). Failing tests first:
