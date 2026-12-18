@@ -119,6 +119,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
             let script = crate::transcribe::Script::load(file).map_err(invalid)?;
             eprintln!("earful: test mode, script {}", file.display());
+            std::thread::sleep(Duration::from_millis(script.start_delay_ms));
             Ok(Parts {
                 version: Some(script.reported_version()),
                 catalogue: script.catalogue().map_err(invalid)?,

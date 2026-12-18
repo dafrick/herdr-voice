@@ -10,7 +10,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
-import { connectEarful, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
+import { connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
@@ -143,7 +143,7 @@ export class SetupFlow {
       this.connectedAt = Date.now();
       await this.refreshModels();
     } catch (e) {
-      this.error = `Couldn't start Earful: ${e?.message ?? e}`;
+      this.error = connectFailure(e);
     }
   }
 
