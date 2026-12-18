@@ -2,8 +2,6 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
-
 ## 0.1.0-rc.2
 
 Second pre-release of Earful.
@@ -29,6 +27,8 @@ Second pre-release of Earful.
 - A microphone slow to send its first audio (a Bluetooth headset switching profile, a sound server waking from
   suspend) no longer ends the dictation at once with `no_speech` and `mic_lost`. It has 8 seconds; one that sends
   nothing by then ends with `error_mic`, saying it sent no audio, and `earful start` reports that itself.
+- Fix: whisper.cpp's system info is read once. Concurrent calls to read it could corrupt the heap, which affected
+  anyone loading models concurrently, not only tests.
 - Test scripts have `first_audio_delay_ms`: the microphone opens at once and sends its first audio that late.
 - A command that starts the service (`earful service connect`, `earful start`, …) waits up to 10 seconds for it,
   not 2, so a busy machine no longer reports "The service did not start within 2 seconds" while it comes up. A
@@ -59,9 +59,9 @@ gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice &
 
 ### Supply-chain audits
 
-Unchanged since 0.1.0-rc.1: every dependency is covered by cargo-vet, but 64 crates are still exempted rather than
-audited, among them the eight critical ones the owner accepted on 2026-12-16 (cpal, alsa, alsa-sys, whisper-rs,
-whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). The full list is in
+Unchanged since 0.1.0-rc.1: every dependency is covered by cargo-vet, but 64 crates (65 exemptions; `jni-sys` has two
+versions) are still exempted rather than audited, among them the eight critical ones the owner accepted on
+2026-12-16 (cpal, alsa, alsa-sys, whisper-rs, whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). The full list is in
 [`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0-rc.2/modules/earful/supply-chain/config.toml).
 Audits written by AI agents are labelled as such and still await human review.
 
