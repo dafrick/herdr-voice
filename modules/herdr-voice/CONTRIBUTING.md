@@ -11,7 +11,6 @@ This guide is for anyone who changes the herdr-voice mod, person or agent. The r
 | `mod/lib/` | The parts that import nothing from herdr, so Node tests them (`tests/unit/`). `protocol.js` is generated. |
 | `scripts/` | `protocol.ts`, which generates `mod/lib/protocol.js` from Earful's schema. |
 | `tests/journeys/` | The user journeys; how to run them is in [their README](tests/journeys/README.md). |
-| `docs/journeys/` | Storyboards and GIFs generated from the journeys by `just journey-run`; do not edit. |
 | `docs/demo.gif` | The README demo, generated from `demo.journey.ts` by `just journey-run`; do not edit. |
 
 To try the mod from a clone, copy `mod/` to `mods/herdr-voice/` in your Herdr home instead of unzipping a release

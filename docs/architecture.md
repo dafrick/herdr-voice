@@ -217,14 +217,13 @@ herdr-voice/                (the repo)
    herdr-voice/             module: herdr-voice mod
     README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, CODEOWNERS
     mod/                    main.js, mod.json, keys.json, earful.lock.json (released as folder herdr-voice/)
-    tests/journeys/         user journeys as Playwright tests (ADR 0018)
-    docs/journeys/          storyboards and GIFs generated from them (checked in)
+    tests/journeys/         user journeys as Playwright tests (ADR 0021)
    clerical/                module: clerical, a general CLI checker, standalone crate (ADR 0004)
     README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, CODEOWNERS
   docs/                     this file, ADRs (docs/adrs/), research, install guides
   openspec/                 specs and changes for all modules (ADR 0001)
   scripts/check/            custom checks (ADR 0002)
-  scripts/journeys/         journey runner: step helper, herdr fixture, reporter (ADR 0018)
+  scripts/journeys/         journey runner: selection, step helper, herdr fixture, reporter (ADR 0021)
   flake.nix, justfile       the one environment and entry point, locally and in CI (ADR 0019)
   .devcontainer/            enters the Nix dev shell; nothing of its own
   .github/workflows/, .github/CODEOWNERS (module sections generated)

@@ -1,19 +1,26 @@
 # The journey runner
 
-Runs the user journeys (ADR 0018): Playwright Test files at `modules/<module>/tests/journeys/<journey>.journey.ts`,
-one test per path, each in a fresh headless herdr-app with the module's `mod/` installed. It writes each module's
-storyboards to `modules/<module>/docs/journeys/`.
+Runs the user journeys (ADR 0021): Playwright Test files at `modules/<module>/tests/journeys/<journey>.journey.ts`,
+one test per path, each in a fresh headless herdr-app with the module's `mod/` installed. A journey is a test that
+passes or fails; its storyboard is built from the run into `.dev/journeys/storyboards/` (a folder per module and a
+top `index.html`), never committed.
 
-## Run and update
+## Run
 
-- `just journey-run` runs every journey and rewrites the storyboards, GIFs and screenshots. Commit them with the
-  change.
-- `just journey-check` (part of `just check`) runs them into a copy and fails, naming the journey, when one fails
-  or a file differs. Screenshots may differ by a small per-pixel tolerance (`lib/output.ts`), and `journey-run` keeps
-  a screenshot that is within it, so reruns change nothing. A screenshot beyond it is kept, with the new one, in
-  `.dev/journeys/failures/` for a look.
+- `just journey-check` (part of `just check`) runs only the journeys your changes since `origin/main` can affect
+  (`select.ts`; `just journey-check all` runs every one, and needs no git history) and fails, naming the path, when
+  one fails. `node scripts/journeys/run.ts plan` prints the selection and why. Locally it skips the paths that
+  passed with the same files and environment (`stamp.ts`, `.dev/journeys/passed.json`); CI never does.
+- `just journey-run` runs the same selection, or the journeys you name, `smoke` or `all`, and always runs them.
+- Screenshots that explain a failure go to `.dev/journeys/failures/`; the log names each.
+- A path tagged `@smoke` (`{ tag: "@smoke" }`) is in the smoke set, which a change to Earful that is neither its
+  protocol nor its test mode runs. Together the smoke paths must use every protocol method and event the mod's code
+  names (`journey.smoke-coverage`, `lib/coverage.ts`); a method name built at runtime fails that check, so name
+  methods as literals. A callback that takes the client's `call` must keep the parameter name `call`, or the calls
+  made through it go unchecked and the check fails.
 - A journey of one path marked `demo` in its options is also written to the module's `docs/demo.gif` (the README
-  demo), which `journey-check` compares too.
+  demo), the one committed file. `journey-run` rewrites it when a run of every path of its journey makes a GIF that
+  differs; `journey-check` fails while it is stale.
 - Journeys run on Linux only, in the dev shell; on macOS and Windows, use the dev container. `just dev-clean`
   stops sandboxes left behind.
 

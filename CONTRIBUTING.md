@@ -14,7 +14,8 @@ run it again. When it is green, open a pull request.
 
 **Pull request checks.** CI runs `just check` in the same environment. A pull request cannot merge while it fails,
 while it adds a Proposed ADR, or without a code owner's approval. Typical fixes: generated files out of date
-(`just schema-gen`, `just journey-run`), a spec that does not validate, a recipe without a description.
+(`just schema-gen`), a spec that does not validate, a recipe without a description. The check job's summary lists
+the user journeys your change ran, why each ran, and a link to their storyboards.
 
 **Releasing.** Earful first, then the mod that pins it; the steps are in [Releases](#releases).
 
@@ -62,7 +63,8 @@ never publish.
    section's prose (outside code) still holds a `<…>` placeholder.
 2. Tag the merge commit and push the tag: `git tag earful-vX.Y.Z && git push origin earful-vX.Y.Z`. A version
    with a pre-release part (`earful-v0.2.0-rc.1`) becomes a pre-release.
-3. `earful-release.yml` does the rest. If a job fails, fix it and run the workflow again for the tag. How the
+3. `earful-release.yml` does the rest: it runs every user journey at the tag first, and publishes only when they
+   pass. If a job fails, fix it and run the workflow again for the tag. How the
    builds work: [Earful's CONTRIBUTING](modules/earful/CONTRIBUTING.md#release-builds).
 
 **The mod**, after the Earful release it needs:
@@ -71,7 +73,8 @@ never publish.
    and `linux-aarch64`, the tarball's URL and its SHA-256 from `SHA256SUMS`. `lock-check` fails until all of it
    matches the published release. Set `version` in `mod/mod.json`, and turn `## Unreleased` into the release's
    `## <version>` section in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
-2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest.
+2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest, every user journey
+   first, as for Earful.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
 tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). Anyone can check
@@ -141,8 +144,12 @@ tests the merge with `main`.
 
 ## User journeys
 
-How to run them and update their storyboards: [the mod's journeys README](modules/herdr-voice/tests/journeys/README.md).
-How to write one, and the runner's traps: [`scripts/journeys/README.md`](scripts/journeys/README.md).
+How to run them: [the mod's journeys README](modules/herdr-voice/tests/journeys/README.md). How to write one, and
+the runner's traps: [`scripts/journeys/README.md`](scripts/journeys/README.md).
+
+Storyboards are built, never committed (ADR 0021): a local run writes them to `.dev/journeys/storyboards/`, a pull
+request's check job uploads them as its `storyboards` artifact, and `journeys.yml` publishes main's every night to
+the repository's GitHub Pages site, the reference to compare a change with.
 
 ## Architecture decision records
 
