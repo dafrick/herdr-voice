@@ -10,7 +10,7 @@ One `## <version>` section per release, exactly the version (no date). The secti
   its dictation ends, so clients need not wait for the result after the end.
 - Installing a model that is already installed (`models.install`, `earful models install`) checks its SHA-256 and
   downloads it again when it is damaged; `models.cancel` also cancels that check.
-- `earful start` returns once the microphone records (it waits up to 10 seconds). When the microphone cannot be used,
+- `earful start` returns once the microphone records (it waits up to 15 seconds). When the microphone cannot be used,
   it fails with `error_mic` or `error_no_mic` and the detail, instead of printing an id.
 - `earful start --json` has a new field, `state`: `recording`, `starting` (the microphone is still opening) or
   `ended`. `earful start --help` says what each means.

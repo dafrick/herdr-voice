@@ -1048,3 +1048,57 @@ async fn a_microphone_faster_than_real_time_ends_with_error_mic_at_once() {
         Some("null (it isn't a working microphone)")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_while_a_start_waits_for_a_release_ends_it_at_once() {
+    let mic = slow_release(Duration::from_secs(2));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    let id = recording(&engine).await;
+    cancel_at_once(&engine, &id).await;
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    assert_eq!(session_state(&engine), Some(SessionState::Starting));
+    cancel_at_once(&engine, &id).await;
+    wait_until(Duration::from_secs(4), || {
+        mic.counts.released.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    assert_eq!(
+        mic.counts.opened.load(Ordering::SeqCst),
+        1,
+        "never opened again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finish_while_a_start_waits_for_a_release_stops_once_it_opens() {
+    let mic = slow_release(Duration::from_millis(800));
+    let (engine, _stop) = engine(mic.clone(), vec![]);
+    let id = recording(&engine).await;
+    cancel_at_once(&engine, &id).await;
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    engine.finish(&id).unwrap();
+    // As a finish in `starting` does: it opens once the last release is done, then stops with what it heard.
+    assert_eq!(outcome(&engine).await, OutcomeCode::NoSpeech);
+    assert_eq!(mic.counts.opened.load(Ordering::SeqCst), 2);
+    assert!(!mic.overlapped.load(Ordering::SeqCst), "opened twice");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_pending_by_the_time_a_device_test_opens_refuses_it() {
+    // A dictation started and cancelled between the device test's wait and its open: checked again under the lock.
+    let (counts, mic) = slow_mic();
+    let (engine, _stop) = engine(mic, vec![]);
+    engine.inner.device_hooks.lock().unwrap().pending_after_wait =
+        Some(release::Release::new("slow"));
+    let refused = engine
+        .test_devices(ConnectionId::next(), slow_device())
+        .await
+        .unwrap_err();
+    let data = refused.error_data().unwrap();
+    assert_eq!(data.code, ErrorCode::Busy);
+    assert_eq!(
+        data.detail.as_deref(),
+        Some("the microphone is still being released")
+    );
+    assert_eq!(counts.opened.load(Ordering::SeqCst), 0);
+}

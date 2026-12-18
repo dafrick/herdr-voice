@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// A pending release of the microphone `device`.
+#[derive(Debug)]
 pub(super) struct Release {
     device: String,
     done: Mutex<bool>,
@@ -34,6 +35,11 @@ impl Release {
     pub(super) fn done(&self) {
         *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.ended.notify_all();
+    }
+
+    /// Whether the device is released.
+    pub(super) fn is_done(&self) -> bool {
+        *self.done.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Waits until the device is released, at most `limit`; returns whether it was. Blocks.
