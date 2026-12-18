@@ -3,7 +3,7 @@
 //
 // The herdr functions come in as arguments (`exec`, `connect`), so this file runs in Node for its tests.
 import { ERROR, TOPIC } from "./known.js";
-import { EarfulError, RpcClient } from "./rpc.js";
+import { CONNECTION_CLOSED, EarfulError, RpcClient } from "./rpc.js";
 
 /**
  * The protocol the mod needs: the oldest version that has everything it uses (ADR 0010). It asks for this in
@@ -43,6 +43,57 @@ export function withTimeout(promise, what, sleep, ms = TIMEOUT_MS) {
     if (!done) throw new TimeoutError(what);
   });
   return Promise.race([settled, timer.then(() => new Promise(() => {}))]);
+}
+
+/**
+ * The popup's first calls on a new connection: the state, the last result, the settings, the microphones and the
+ * models (the last two read as empty when they fail). A service that took the connection but does not answer
+ * rejects with a TimeoutError after TIMEOUT_MS, so the popup never stays at "Loading…".
+ */
+export async function loadSettings(client, sleep, ms = TIMEOUT_MS) {
+  const [state, result, config, devices, models] = await withTimeout(
+    Promise.all([
+      client.call("dictation.status", {}),
+      client.call("result.last", {}),
+      client.call("config.get", {}),
+      client.call("devices.list", {}).catch(() => []),
+      client.call("models.list", {}).catch(() => []),
+    ]),
+    "loading the settings",
+    sleep,
+    ms,
+  );
+  return { state, result, config, devices: devices ?? [], models: models ?? [] };
+}
+
+/**
+ * How long a connection must have worked before its drop is followed by connecting again on its own. One that
+ * drops sooner (an Earful that answers `hello` and then dies) is left to the person's Retry, so a broken Earful is
+ * not started again and again (review of #51).
+ */
+export const RECONNECT_AFTER_MS = 5_000;
+
+/** Whether a connection made at `connectedAt` (ms) that dropped at `now` is made again on its own. */
+export function reconnectAfterDrop(connectedAt, now) {
+  return typeof connectedAt === "number" && now - connectedAt >= RECONNECT_AFTER_MS;
+}
+
+/**
+ * Runs `action(client)` on the connection `getClient()` gives (connecting when there is none). When the connection
+ * closed under it, it runs once more on a new one (#47); any other error, or a second close, rejects. Null when no
+ * connection could be had (the action did not run).
+ */
+export async function withReconnect(getClient, action) {
+  const client = await getClient();
+  if (!client) return null;
+  try {
+    return await action(client);
+  } catch (e) {
+    if (e?.code !== CONNECTION_CLOSED) throw e;
+    const again = await getClient();
+    if (!again) throw e;
+    return await action(again);
+  }
 }
 
 /** Whether `url` is Earful's loopback WebSocket (ADR 0009): `ws://127.0.0.1:<port>/` or `ws://[::1]:<port>/`. */

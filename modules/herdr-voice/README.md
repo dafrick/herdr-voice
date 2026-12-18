@@ -55,10 +55,10 @@ settings; "Run setup again" at their top brings setup back.
 Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
 "Toggle key" in the popup's settings, or edit your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
 `herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: settings".
-Back-to-back dictations into one pane get a space between them.
 
 The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out, "Add the mic"
-brings it back). The key and the palette work without it. It is dimmed when no terminal is focused.
+brings it back). The key and the palette work without it while the layout has the key-only copy ("Remove the mic"
+leaves it); in a layout without any copy, only "Voice: start or finish" works, and offers "Add the mic". It is dimmed when no terminal is focused.
 
 | You see | It means |
 |---|---|
@@ -90,7 +90,7 @@ appears in its place while you dictate and for the note, then goes away. Success
 | This Earful can't type into herdr | The Earful in use is too old or built without the herdr terminal sink. | Update Earful (run setup again; it offers "Update Earful" when the one in use is too old). |
 | Nothing to insert / Couldn't insert | In the popup, Insert again found no kept result, or the paste failed. | Dictate again, or copy the text from the popup. |
 | Focus a terminal, then Insert again | In the popup, the result's pane has closed and no terminal is focused. | Click a terminal, then Insert again. |
-| Couldn't reach Earful (Retry) | In the popup, Earful did not answer or its connection dropped twice. | Click Retry; `earful status` in a terminal shows why. |
+| Couldn't reach Earful (Retry) | In the popup, Earful did not answer in time, or its connection dropped and connecting again failed. | Click Retry; `earful status` in a terminal shows why. |
 | Couldn't start Earful | The service did not start in 10 seconds. | `earful status` in a terminal shows why. |
 | Dictation lost · Earful stopped | The service exited during a recording. | Dictate again. |
 | Busy · in <pane> / Busy · <app> | A dictation is already running, in that pane or for that app. | Finish it there (or press the key in that pane), then start yours. |

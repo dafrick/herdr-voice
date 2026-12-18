@@ -104,7 +104,8 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   switches to our copy when it exists (a stale `main-mic` from rc.1); "Insert again" after the pane closed goes to
   the focused terminal; `mic_lost` with `no_speech` says "Lost the microphone"; "Couldn't reach Earful" has Retry,
   the popup's first calls time out, a dropped connection is noticed and made again (#47), and setup connects once
-  more after Earful's idle exit; back-to-back dictations get a space between (Earful's herdr-terminal sink); NixOS
+  more after Earful's idle exit (only after a connection that worked a while; an action the drop failed runs once
+  more); back-to-back dictations stay without a space (design 23); NixOS
   gets the Nix install line; journeys for each, and for "Start the dictation service"
 
 ## 8. Release

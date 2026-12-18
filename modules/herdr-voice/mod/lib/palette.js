@@ -7,9 +7,12 @@
 /**
  * What "Voice: start or finish" does: `setup` until setup has ended (`setupDone`), `toggle` (forwarded to the mic,
  * which starts or finishes) when a copy of the mic is in the shown layout (`mic`: `shown` or `hidden`, from
- * placement.js `micIn`), else `settings`, which offer "Add the mic".
+ * placement.js `micIn`), else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold
+ * is armed) the mic takes it too, as it takes the key, and starts the practice dictation.
  */
-export function paletteStart({ setupDone, mic }) {
+export function paletteStart({ setupDone, mic, practice = false }) {
+  // Setup's practice waits for the key or a click on the mic: the entry does the same (review of #51).
+  if (practice && mic) return "toggle";
   if (!setupDone) return "setup";
   return mic ? "toggle" : "settings";
 }

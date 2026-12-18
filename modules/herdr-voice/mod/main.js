@@ -32,8 +32,8 @@ import {
 import { BARS, Control, DURATION, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
-import { HEARTBEAT_MS, Leader, PRACTICE_SESSION_KEY, copyId, practiceHold } from "./lib/leader.js";
-import { POPUP_OPEN_KEY, Popup } from "./popup.js";
+import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
+import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -146,8 +146,9 @@ class Mic {
       case "popup":
         // The palette's "Voice: settings": the centred dialog the palette used to open with `mod.open`. Chosen again
         // while it is open, it closes it, as `mod.open` did, and the popup asks about unsaved settings.
-        if (typeof shared(POPUP_OPEN_KEY) === "string") {
-          closeOverlay(shared(POPUP_OPEN_KEY));
+        // The popup's lease runs out without renewal (lib/leader.js), so one a crash left behind counts as closed.
+        if (openPopupId(shared)) {
+          closeOverlay(openPopupId(shared));
           setShared(POPUP_OPEN_KEY, null);
           return;
         }
