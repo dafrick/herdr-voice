@@ -32,7 +32,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 3. Docs
 
-- [ ] 3.1 CONTRIBUTING ("Pull request checks", "User journeys", the release step of design 6), the two journey READMEs, `modules/herdr-voice/CONTRIBUTING.md`, `docs/architecture.md` (design 10)
+- [x] 3.1 CONTRIBUTING ("Pull request checks", "User journeys", the release step of design 6), the two journey READMEs, `modules/herdr-voice/CONTRIBUTING.md`, `docs/architecture.md` (design 10)
 - [ ] 3.2 "ADR 0018" in code comments, recipe descriptions and Earful's CONTRIBUTING becomes "ADR 0021"; afterwards `grep -rn "0018"` finds only ADR 0018 itself, ADR 0019's link and archived changes
 - [ ] 3.3 AGENTS.md, the design-canvas item; the open changes' "regenerate its storyboard" tasks and `add-agent-exploratory-testing` design 3 (design 10, 11)
 

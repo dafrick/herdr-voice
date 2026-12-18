@@ -1,16 +1,17 @@
 # herdr-voice's user journeys
 
-Each `*.journey.ts` here is one user journey (ADR 0018), and each test in it one path. `helpers.ts` holds the shared
+Each `*.journey.ts` here is one user journey (ADR 0021), and each test in it one path. `helpers.ts` holds the shared
 setup; `fake-agent.mjs` is a stand-in agent with an input line. `demo.journey.ts` makes the README demo,
 `../../docs/demo.gif`, with the stand-in agent's `--demo` look.
 
-## Run and update
+## Run
 
 From the repo root, in the dev shell, on Linux (or in the dev container):
 
-- `just journey-run` runs every journey and rewrites the storyboards, GIFs and screenshots in `../../docs/journeys/`.
-  Commit them with the change; never edit them by hand.
-- `just journey-check` (part of `just check`) fails when a journey fails or its committed storyboard is out of date.
+- `just journey-run` runs the journeys your changes select, or those you name (`just journey-run dictate`, `smoke`,
+  `all`), and writes their storyboards to `.dev/journeys/storyboards/`; open its `index.html`. Main's are on the
+  repository's GitHub Pages site.
+- `just journey-check` (part of `just check`) fails when a selected journey fails or the demo GIF is stale.
 
 How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../../../scripts/journeys/README.md).
 
