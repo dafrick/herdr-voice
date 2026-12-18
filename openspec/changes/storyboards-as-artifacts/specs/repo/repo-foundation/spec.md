@@ -41,7 +41,7 @@ a module's `docs/journeys/`.
 `journey-check` SHALL select journeys from the files changed since the merge base with `origin/main`, working
 tree included, renames counted on both sides. Files on an explicit list SHALL select nothing; a changed journey
 file SHALL select that journey; other Earful files SHALL select the `@smoke` paths, except Earful's protocol and
-test mode; every other file SHALL select every journey.
+test mode (any file containing `feature = "test-mode"`); every other file SHALL select every journey.
 
 #### Scenario: A docs change
 - **GIVEN** a change to `CONTRIBUTING.md` and an ADR only
@@ -73,8 +73,16 @@ test mode; every other file SHALL select every journey.
 - **THEN** the paths tagged `@smoke` run, and no other
 
 #### Scenario: Earful's protocol or test mode
-- **GIVEN** a change to `modules/earful/schema/earful.openrpc.json` or `modules/earful/crates/earful/src/session/testmode.rs`
+- **GIVEN** a change to `modules/earful/schema/earful.openrpc.json`, `modules/earful/crates/earful/Cargo.toml` or `modules/earful/crates/earful/src/session/testmode.rs`
 - **THEN** every journey runs
+
+#### Scenario: A file with test-mode code
+- **GIVEN** a change to `modules/earful/crates/earful/src/models/download.rs`, which contains `feature = "test-mode"`
+- **THEN** every journey runs
+
+#### Scenario: The demo GIF by hand
+- **GIVEN** a change to `modules/herdr-voice/docs/demo.gif` only
+- **THEN** every journey runs, the demo's included
 
 #### Scenario: Real-audio journeys are never selected
 - **GIVEN** a change to `modules/herdr-voice/tests/journeys/setup.real.journey.ts` only
@@ -86,7 +94,6 @@ test mode; every other file SHALL select every journey.
 
 ### Requirement: Selection fails safe
 When the changed files cannot be found, `journey-check` SHALL run every journey locally and SHALL fail in CI.
-`journey-check` SHALL fail when no path is tagged `@smoke`.
 
 #### Scenario: No main branch locally
 - **GIVEN** a clone without `origin/main`
@@ -97,8 +104,23 @@ When the changed files cannot be found, `journey-check` SHALL run every journey 
 - **GIVEN** a CI checkout without history
 - **THEN** `journey-check` fails and says it cannot find the merge base
 
+### Requirement: The smoke set covers the protocol
+After every run that includes all `@smoke` paths, `journey-check` SHALL fail unless those paths together used every
+method and event topic of the protocol the mod is generated from, naming what is missing, and SHALL fail when no
+path is tagged `@smoke`.
+
+#### Scenario: A new method
+- **GIVEN** a protocol change that adds a method the mod calls only from a path not tagged `@smoke`
+- **WHEN** `just check` runs
+- **THEN** `journey-check` fails and names the method
+
+#### Scenario: Full coverage
+- **GIVEN** the `@smoke` paths use every method and event topic
+- **WHEN** a smoke run passes
+- **THEN** `journey-check` passes
+
 ### Requirement: Journeys that passed are not run again locally
-`journey-check` SHALL skip the journeys that passed before with the same hash of every file the selection does not
+`journey-check` SHALL skip the paths that passed before with the same hash of every file the selection does not
 ignore and of the run's environment. The hash SHALL be taken before and after the run, and no stamp written when
 they differ. CI SHALL keep no stamp.
 
@@ -106,6 +128,11 @@ they differ. CI SHALL keep no stamp.
 - **GIVEN** `just check` passed with every journey selected
 - **WHEN** only a doc changes and `just check` runs again
 - **THEN** no journey runs
+
+#### Scenario: A smoke run does not stand for a full one
+- **GIVEN** `just check` passed with only the `@smoke` paths selected
+- **WHEN** `just journey-check all` runs with nothing changed
+- **THEN** only the paths not tagged `@smoke` run
 
 #### Scenario: A file changed during the run
 - **GIVEN** `modules/herdr-voice/mod/popup.js` is edited while `journey-check` runs
@@ -124,7 +151,7 @@ that runs a pull request's code SHALL hold a token that can write to the repo.
 
 #### Scenario: A failing journey
 - **GIVEN** a pull request whose `dictate` journey fails
-- **THEN** the artifact holds the failure screenshots and the summary names the failing path
+- **THEN** the artifact holds the failure screenshots, and the job summary names the failing path and links them
 
 #### Scenario: A pull request without UI changes
 - **GIVEN** a pull request that changes only docs
@@ -132,7 +159,7 @@ that runs a pull request's code SHALL hold a token that can write to the repo.
 
 ### Requirement: Main's storyboard reference
 CI SHALL run every journey on main every night that main has moved since the last successful full run, and on
-request before a release, and SHALL publish the storyboards on the repo's GitHub Pages site. Only a run on main
+request, and SHALL publish the storyboards on the repo's GitHub Pages site. Only a run on main
 SHALL deploy. A failing full run SHALL keep the last good reference and open or update one issue.
 
 #### Scenario: Main moved
@@ -151,3 +178,15 @@ SHALL deploy. A failing full run SHALL keep the last good reference and open or 
 #### Scenario: A journey fails on main
 - **GIVEN** a journey that fails in main's full run
 - **THEN** the Pages site keeps the last good reference, and an issue labelled `journeys` is opened or commented on
+
+### Requirement: Releases need a full journey run
+The release workflows SHALL refuse a tag whose commit has no successful full journey run at that exact commit.
+
+#### Scenario: Tag without a run
+- **GIVEN** a merge commit that only the smoke set ran on
+- **WHEN** a maintainer pushes `earful-v0.2.0` on it
+- **THEN** the release workflow fails before building and says to run the full journeys at that commit
+
+#### Scenario: Tag with a run
+- **GIVEN** a successful dispatched full journey run at the tagged commit
+- **THEN** the release continues
