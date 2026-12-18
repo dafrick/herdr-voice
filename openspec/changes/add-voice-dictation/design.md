@@ -901,9 +901,10 @@ A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and 
   the mod that run; before setup (`"place": "none"`) or in a layout without the mic there is none, and the palette
   showed `unknown command "herdr-voice.toggle"`. Only `mod.open` works without a copy, and it takes no argument but
   `name`, while the palette drops a second entry with the same command and arguments. So "Voice: start or finish"
-  is now `mod.open`: the popup it opens has no section and decides (`lib/palette.js`): setup until setup has
-  ended; with a copy of the mic in the shown layout (shown or hidden) it closes at once and runs
-  `herdr-voice.toggle`, which that copy takes; else the settings, saying the layout has no mic, with "Add the mic".
+  is now `mod.open`: the popup it opens has no section and decides (`lib/palette.js`): with a copy of the mic in
+  the shown layout (shown or hidden) it closes at once and runs `herdr-voice.toggle`, which that copy takes (and
+  which opens setup itself when Earful or a model is missing, as the key does); else setup until setup has ended,
+  then the settings, saying the layout has no mic, with "Add the mic".
   The settings entry becomes "Voice: settings" (`herdr-voice.popup`, the centred dialog `mod.open` used to open).
   Left: before setup, "Voice: settings" and "Voice: cancel" still meet herdr's error, as no copy runs; "Voice:
   start or finish" opens setup there, and the README sends people to it. A real fix needs herdr-app to let

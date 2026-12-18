@@ -90,6 +90,33 @@ test.describe("J1.1 Dictate into an agent", () => {
     await inserted(herdr, journey, terminal);
   });
 
+  test("Two dictations in a row", async ({ herdr, journey, earful }) => {
+    await earful.start({
+      audio: { source: "wav", path: earful.writeTone() },
+      transcripts: [
+        { result: "text", text: "Add a test for the parser", delay_ms: 300 },
+        { result: "text", text: "and run it", delay_ms: 300 },
+      ],
+    });
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("first-dictation", "You dictate “Add a test for the parser” with Ctrl+Space", { branch: "two in a row" }, async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInTerminal(terminal, "> Add a test for the parser");
+    });
+    await journey.you("second-dictation", "Right after, you dictate “and run it”", async () => {
+      await herdr.key("space", "Control_L");
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.outcome("spaced", "The second text follows the first with a space between, not glued to it", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> Add a test for the parser and run it");
+      await expect(herdr).not.toShowInTerminal(terminal, "parserand");
+      await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+    });
+  });
+
   test("Cancel", async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey);
