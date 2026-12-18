@@ -150,6 +150,20 @@ export function cannotRun(env: NodeJS.ProcessEnv, platform: string = process.pla
   return found ? null : "herdr-app not found; enter the dev shell (nix develop)";
 }
 
+/** Where storyboards were committed before ADR 0021; .gitignore keeps them out, this rule catches a forced add. */
+export const committedStoryboards = ["modules/*/docs/journeys/**", "scripts/journeys/sample/docs/journeys/**"];
+
+/** journey.committed: every tracked file under a module's (or the sample's) docs/journeys/. */
+export function committedProblems(root = repoRoot): Problem[] {
+  const r = spawnSync("git", ["ls-files", "-z", "--", ...committedStoryboards.map((g) => `:(glob)${g}`)], { cwd: root, encoding: "utf8", env: cleanGitEnv() });
+  if (r.status !== 0) throw new Error(`git ls-files failed: ${r.stderr}`);
+  return r.stdout
+    .split("\0")
+    .filter(Boolean)
+    .sort()
+    .map((file) => ({ file, rule: "journey.committed", message: "storyboards are built, never committed (ADR 0021); git rm it, and see .dev/journeys/storyboards/ after a run" }));
+}
+
 const everything = (why: string): Selection => ({ all: why, smoke: null, journeys: new Map() });
 
 /** The selection for `check`/`plan` arguments: `all` needs no git at all, so shallow checkouts can run it. */
@@ -267,6 +281,11 @@ function main(mode: string | undefined, args: string[]): number {
   if (mode === "plan") {
     console.log(describeSelection(selectionFor(args)));
     return 0;
+  }
+  if (mode === "check") {
+    const committed = committedProblems();
+    for (const p of committed) console.error(formatProblem(p));
+    if (committed.length) return 1;
   }
   const why = cannotRun(process.env);
   if (why) {

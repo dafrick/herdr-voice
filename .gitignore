@@ -11,3 +11,6 @@ node_modules/
 /modules/herdr-voice/mod/jsconfig.json
 # Release builds (scripts/release.ts)
 /dist/
+# Storyboards are built into .dev/journeys/storyboards/, never committed (ADR 0021; journey.committed)
+/modules/*/docs/journeys/
+/scripts/journeys/sample/docs/journeys/
