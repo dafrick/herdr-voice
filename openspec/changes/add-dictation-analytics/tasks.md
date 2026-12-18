@@ -12,7 +12,7 @@
 - [ ] 2.1 Add the Analytics view (range switch, bar chart, wpm, time saved with its typing speed); verify with seeded stats
 - [ ] 2.2 Add the typing speed and stats on/off settings
 
-## 3. Journeys (ADR 0018)
+## 3. Journeys (ADR 0021)
 
-- [ ] 3.1 Journey J5.1 "see your numbers" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
-- [ ] 3.2 Journey J5.2 "clear or turn off stats" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
+- [ ] 3.1 Journey J5.1 "see your numbers" as Playwright tests in `modules/herdr-voice/tests/journeys/`
+- [ ] 3.2 Journey J5.2 "clear or turn off stats" as Playwright tests in `modules/herdr-voice/tests/journeys/`

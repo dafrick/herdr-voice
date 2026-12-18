@@ -2,7 +2,7 @@
 
 ## Why
 
-The journeys (ADR 0018) prove the mod against a scripted Earful: no microphone, no model, no download. The owner's
+The journeys (ADR 0021) prove the mod against a scripted Earful: no microphone, no model, no download. The owner's
 hand test of rc.1 found problems the journeys could not see, from "Try it" not using the mic to settings lost
 without saving. Agents do most of the work here, so agents should also test the product as a person uses it: real
 audio, real Earful, real models, the real mod in a clean herdr-app. On agentbox a virtual microphone works without
@@ -40,7 +40,7 @@ for using it.
 
 ### Modified Capabilities
 
-None. ADR 0018 and "Executable user journeys" (`add-repo-foundation`) stay as they are. The regular journey commands
+None. ADR 0021 and "Executable user journeys" (`add-repo-foundation`) stay as they are. The regular journey commands
 skipping `*.real.journey.ts` is a scenario of the new capability.
 
 ## Impact

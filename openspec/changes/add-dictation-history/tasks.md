@@ -14,7 +14,7 @@
 - [ ] 2.1 Add the History view (day groups, filter, Copy, Copy original, Insert, Delete) loaded on open; verify with 200 entries
 - [ ] 2.2 Add the retention setting with the off confirmation
 
-## 3. Journeys (ADR 0018)
+## 3. Journeys (ADR 0021)
 
-- [ ] 3.1 Journey J4.1 "find, compare and reuse a dictation" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: filter, Copy, Copy original, Insert into a closed pane; regenerate its storyboard
-- [ ] 3.2 Journey J4.2 "delete, clear, retention, off" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
+- [ ] 3.1 Journey J4.1 "find, compare and reuse a dictation" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: filter, Copy, Copy original, Insert into a closed pane
+- [ ] 3.2 Journey J4.2 "delete, clear, retention, off" as Playwright tests in `modules/herdr-voice/tests/journeys/`

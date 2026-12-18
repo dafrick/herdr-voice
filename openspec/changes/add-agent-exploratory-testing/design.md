@@ -59,8 +59,8 @@ with the product (GPL-3.0-or-later and PulseAudio's LGPL concern only these sepa
 but in the rc.1 trial (decision 7) Whisper understood it. Synthetic speech fits the privacy rule.
 
 ### 3. Real-audio journeys are a separate kind
-ADR 0018 covers the user journeys: they run against Earful's test mode and check in storyboards. Real-audio runs are
-a separate kind of test, outside that record, so ADR 0018 stays as it is. Real audio and real models give varying
+ADR 0021 covers the user journeys: they run against Earful's test mode, and CI builds their storyboards. Real-audio
+runs are a separate kind of test, outside that record, so ADR 0021 stays as it is. Real audio and real models give varying
 text and timing, so real-audio journeys:
 - are journey files named `*.real.journey.ts` with the option `earful: "real"`; `journey-run` and `journey-check`
   never run them, and `just audio-journey-run` runs only them;

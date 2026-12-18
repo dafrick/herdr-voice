@@ -8,6 +8,6 @@
 - [ ] 1.6 Setup message for a too-old PATH install with "Use the bundled copy"
 - [ ] 1.7 Handle `protocol_too_old` (switch to the pinned copy once idle) and `protocol_too_new` ("Update herdr-voice")
 
-## 2. Journeys (ADR 0018)
+## 2. Journeys (ADR 0021)
 
-- [ ] 2.1 Journey J7.1 "Earful updates with the mod" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: update while recording, failed start and rollback, `protocol_too_old`, `protocol_too_new`; regenerate its storyboard
+- [ ] 2.1 Journey J7.1 "Earful updates with the mod" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: update while recording, failed start and rollback, `protocol_too_old`, `protocol_too_new`
