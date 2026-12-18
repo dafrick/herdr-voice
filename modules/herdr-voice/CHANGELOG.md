@@ -3,26 +3,47 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.0-rc.2
+
+Second pre-release of herdr-voice, with fixes from the first trial of rc.1.
 
 ### Changes since 0.1.0-rc.1
 
 - The popup's microphone setting is a list of the microphones with live levels ("Listen again"); picking one saves
   it. Right-click on the mic, "Choose microphone" and "Change" open it.
-- The mod works with Earful protocol 1.0 and 1.1.
-- "Voice: start or finish" in the palette opens setup before setup instead of an error, and the settings entry is
-  now "Voice: settings".
+- The settings have a "Toggle key" row to pick another key; before, only `keys.json` could change it.
+- "Run setup again" in the settings goes through setup once more. It asks first if you have unsaved settings or a
+  model download running.
+- Setup says why it installs Earful, lets you pick the toggle key from a list, and has you practise with the real
+  mic and key in a small window above the mic. It ends with Done.
+- Earful stopping mid-dictation says "Dictation lost · Earful stopped", not "Discarded".
+- The palette entries are now "Voice: start or finish", "Voice: cancel" and "Voice: settings" (were "Dictate: …"
+  and "Dictation: set up, last result and settings"). Until setup has ended, "Voice: start or finish" opens setup
+  instead of an error.
 - "Add the mic" works again after the mic was removed on rc.1 (it switches to your "Herdr + mic" copy).
 - "Insert again" after the pane closed inserts into the focused terminal.
 - A microphone lost before you spoke says "Lost the microphone", not "Didn't hear anything".
 - The popup's "Couldn't reach Earful" has Retry, and the popup connects again by itself when Earful drops it.
-- When setup can't start Earful, it says why ("Couldn't start Earful: The service did not start within 10
-  seconds"), not "Couldn't start Earful" twice.
+- Setup waits up to 10 seconds for Earful to start (was 2), and if it still can't, says why once ("Couldn't start
+  Earful: The service did not start within 10 seconds").
 - On NixOS, setup gives the Nix install line when the downloaded Earful can't find `libasound.so.2`.
+- "Remove the mic" keeps the key working: a dictation's progress and messages show where the mic was, then go
+  away, instead of as herdr notifications. The settings offer "Add the mic" whenever the mic isn't shown.
+- The mic's words (Starting, Transcribing, messages and their buttons) are larger: 14 px, up from 12.
+- In the settings, Model is a list of every size with its download size. Picking one that isn't installed
+  downloads it, with progress and Cancel download. Language is a list of names.
+- Closing the settings with unsaved changes asks "Save changes?". Save is off while nothing has changed, and
+  Copy, Insert again and Save say "Copied ✓", "Inserted ✓" and "Saved ✓" when they work.
+- If you set up with rc.1, dictation keeps working on Earful 0.1.0-rc.1, and the settings (and setup) offer "Update
+  Earful" to move to 0.1.0-rc.2 and restart the service once it is idle. An `earful` on your PATH is still left to
+  you.
 
 ### What you need
 
-- herdr-app <tested version> (the version this release was tested with), from https://herdr.dev/download.
+- herdr-app 0.1.21 (the version this release was tested with), from https://herdr.dev/download.
+- Earful 0.1.0-rc.2, the local dictation service. On a new install, setup installs it for you and checks the
+  download against a pinned checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+  If you set up rc.1, the settings offer to update it.
 - Linux only (x86_64 and aarch64), glibc 2.35 or newer, with ALSA (`libasound.so.2`).
 
 ### Install
