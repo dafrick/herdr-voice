@@ -1288,7 +1288,8 @@ export class Popup {
           button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.save(cx), {
             primary: true,
             disabled: active || (!this.unsaved() && this.flashed !== "save"),
-            key: "Enter",
+            // While Earful can't be reached, Enter is Retry.
+            key: this.message?.retry ? null : "Enter",
           }),
         );
     const mic = this.micWords();

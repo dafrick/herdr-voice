@@ -3,12 +3,27 @@
   "title": "J1.3 When it can't paste as is",
   "nodes": [
     {
+      "id": "start",
+      "kind": "note",
+      "title": "An agent runs; the mic sits at the bottom right",
+      "checks": [],
+      "column": 0,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "no-speech",
+        "pane-closed",
+        "pasted"
+      ]
+    },
+    {
       "id": "start-no-paste",
       "kind": "note",
       "title": "An agent without bracketed paste runs; the mic sits at the bottom right",
       "checks": [],
       "column": 0,
-      "row": 0,
+      "row": 1,
       "paths": [
         "line-breaks-joined"
       ]
@@ -19,19 +34,24 @@
       "title": "An agent runs; you skipped the mic, so only the key dictates",
       "checks": [],
       "column": 0,
-      "row": 1,
+      "row": 2,
       "paths": [
         "mic-not-on-screen"
       ]
     },
     {
-      "id": "start",
-      "kind": "note",
-      "title": "An agent runs; the mic sits at the bottom right",
-      "checks": [],
-      "column": 0,
-      "row": 2,
+      "id": "idle",
+      "kind": "check",
+      "title": "The mic is idle and the agent's input is empty",
+      "checks": [
+        "herdr-voice shows \"mic\"",
+        "the terminal shows \"bracketed paste\"",
+        "herdr-app reports no error"
+      ],
+      "column": 1,
+      "row": 0,
       "paths": [
+        "insert-again-after-the-pane-closed",
         "no-clipboard",
         "no-speech",
         "pane-closed",
@@ -48,7 +68,7 @@
         "herdr-app reports no error"
       ],
       "column": 1,
-      "row": 0,
+      "row": 1,
       "paths": [
         "line-breaks-joined"
       ]
@@ -62,47 +82,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 1,
-      "row": 1,
-      "paths": [
-        "mic-not-on-screen"
-      ]
-    },
-    {
-      "id": "idle",
-      "kind": "check",
-      "title": "The mic is idle and the agent's input is empty",
-      "checks": [
-        "herdr-voice shows \"mic\"",
-        "the terminal shows \"bracketed paste\"",
-        "herdr-app reports no error"
-      ],
-      "column": 1,
       "row": 2,
-      "paths": [
-        "no-clipboard",
-        "no-speech",
-        "pane-closed",
-        "pasted"
-      ]
-    },
-    {
-      "id": "press-key-no-paste",
-      "kind": "you",
-      "title": "You press Ctrl+Space in its pane",
-      "checks": [],
-      "column": 2,
-      "row": 0,
-      "paths": [
-        "line-breaks-joined"
-      ]
-    },
-    {
-      "id": "press-key-key-only",
-      "kind": "you",
-      "title": "You press Ctrl+Space in the agent's pane",
-      "checks": [],
-      "column": 2,
-      "row": 1,
       "paths": [
         "mic-not-on-screen"
       ]
@@ -113,11 +93,34 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 2,
+      "row": 0,
       "paths": [
+        "insert-again-after-the-pane-closed",
         "no-clipboard",
         "pane-closed",
         "pasted"
+      ]
+    },
+    {
+      "id": "press-key-no-paste",
+      "kind": "you",
+      "title": "You press Ctrl+Space in its pane",
+      "checks": [],
+      "column": 2,
+      "row": 1,
+      "paths": [
+        "line-breaks-joined"
+      ]
+    },
+    {
+      "id": "press-key-key-only",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 2,
+      "paths": [
+        "mic-not-on-screen"
       ]
     },
     {
@@ -132,7 +135,7 @@
       ]
     },
     {
-      "id": "recording-no-paste",
+      "id": "recording",
       "kind": "check",
       "title": "The mic grows into × · level meter · ■ and records",
       "checks": [
@@ -140,6 +143,22 @@
       ],
       "column": 3,
       "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "pane-closed",
+        "pasted"
+      ]
+    },
+    {
+      "id": "recording-no-paste",
+      "kind": "check",
+      "title": "The mic grows into × · level meter · ■ and records",
+      "checks": [
+        "herdr-voice shows \"recording\""
+      ],
+      "column": 3,
+      "row": 1,
       "paths": [
         "line-breaks-joined"
       ]
@@ -153,24 +172,9 @@
         "shows floating block \"herdr-voice-mic\", drawn"
       ],
       "column": 3,
-      "row": 1,
-      "paths": [
-        "mic-not-on-screen"
-      ]
-    },
-    {
-      "id": "recording",
-      "kind": "check",
-      "title": "The mic grows into × · level meter · ■ and records",
-      "checks": [
-        "herdr-voice shows \"recording\""
-      ],
-      "column": 3,
       "row": 2,
       "paths": [
-        "no-clipboard",
-        "pane-closed",
-        "pasted"
+        "mic-not-on-screen"
       ]
     },
     {
@@ -187,12 +191,25 @@
       ]
     },
     {
+      "id": "close-pane",
+      "kind": "you",
+      "title": "The agent's pane closes while you speak",
+      "checks": [],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "pane-closed"
+      ]
+    },
+    {
       "id": "finish-no-paste",
       "kind": "you",
       "title": "You speak two sentences, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 0,
+      "row": 1,
       "paths": [
         "line-breaks-joined"
       ]
@@ -203,21 +220,9 @@
       "title": "The agent's pane closes while you speak",
       "checks": [],
       "column": 4,
-      "row": 1,
-      "paths": [
-        "mic-not-on-screen"
-      ]
-    },
-    {
-      "id": "close-pane",
-      "kind": "you",
-      "title": "The agent's pane closes while you speak",
-      "checks": [],
-      "column": 4,
       "row": 2,
       "paths": [
-        "no-clipboard",
-        "pane-closed"
+        "mic-not-on-screen"
       ]
     },
     {
@@ -243,6 +248,18 @@
       ]
     },
     {
+      "id": "finish-no-clipboard",
+      "kind": "you",
+      "title": "You press Ctrl+Space to finish, on a desktop without a clipboard",
+      "checks": [],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard"
+      ]
+    },
+    {
       "id": "joined",
       "kind": "outcome",
       "title": "The text is typed as one line, never as Enter; the mic says “Joined into one line”",
@@ -253,7 +270,7 @@
         "the terminal does not show \"sent:\""
       ],
       "column": 5,
-      "row": 0,
+      "row": 1,
       "paths": [
         "line-breaks-joined"
       ]
@@ -264,20 +281,9 @@
       "title": "You press Ctrl+Space to finish",
       "checks": [],
       "column": 5,
-      "row": 1,
-      "paths": [
-        "mic-not-on-screen"
-      ]
-    },
-    {
-      "id": "finish-no-clipboard",
-      "kind": "you",
-      "title": "You press Ctrl+Space to finish, on a desktop without a clipboard",
-      "checks": [],
-      "column": 5,
       "row": 2,
       "paths": [
-        "no-clipboard"
+        "mic-not-on-screen"
       ]
     },
     {
@@ -323,6 +329,21 @@
       ]
     },
     {
+      "id": "show-kept",
+      "kind": "you",
+      "title": "The mic says “Couldn't copy · text kept”; you click Show",
+      "checks": [
+        "herdr-voice shows \"Couldn't copy · text kept\"",
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"Insert again\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
       "id": "copied-note",
       "kind": "outcome",
       "title": "The control says “Copied to clipboard”, as the mic would; no herdr notification; the text is on the clipboard",
@@ -332,7 +353,7 @@
         "no notification"
       ],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "mic-not-on-screen"
       ]
@@ -346,7 +367,7 @@
         "herdr-voice shows \"Show\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard"
       ]
@@ -360,9 +381,20 @@
         "herdr-voice shows \"Insert\""
       ],
       "column": 6,
-      "row": 2,
+      "row": 3,
       "paths": [
         "pane-closed"
+      ]
+    },
+    {
+      "id": "insert-nowhere",
+      "kind": "you",
+      "title": "You press I: “Insert again”, with no terminal focused",
+      "checks": [],
+      "column": 7,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
       ]
     },
     {
@@ -374,7 +406,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 7,
-      "row": 0,
+      "row": 1,
       "paths": [
         "mic-not-on-screen"
       ]
@@ -385,7 +417,7 @@
       "title": "You click Show",
       "checks": [],
       "column": 7,
-      "row": 1,
+      "row": 2,
       "paths": [
         "no-clipboard"
       ]
@@ -396,9 +428,23 @@
       "title": "You open another agent",
       "checks": [],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "pane-closed"
+      ]
+    },
+    {
+      "id": "focus-first",
+      "kind": "outcome",
+      "title": "The popup says “Focus a terminal, then Insert again”; the text stays",
+      "checks": [
+        "herdr-voice/popup shows \"Focus a terminal, then Insert again\"",
+        "herdr-voice/popup shows \"result:Rename the config loader\nthen run the tests\""
+      ],
+      "column": 8,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
       ]
     },
     {
@@ -413,7 +459,7 @@
         "herdr-voice/popup shows \"Insert again\""
       ],
       "column": 8,
-      "row": 0,
+      "row": 1,
       "paths": [
         "no-clipboard"
       ]
@@ -424,9 +470,24 @@
       "title": "You click Insert on the mic's warning",
       "checks": [],
       "column": 8,
-      "row": 1,
+      "row": 2,
       "paths": [
         "pane-closed"
+      ]
+    },
+    {
+      "id": "open-other-popup",
+      "kind": "you",
+      "title": "You open another agent, then the settings from the palette",
+      "checks": [
+        "no overlay \"herdr-voice\"",
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"Insert again\""
+      ],
+      "column": 9,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
       ]
     },
     {
@@ -439,13 +500,162 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 9,
-      "row": 0,
+      "row": 1,
       "paths": [
         "pane-closed"
+      ]
+    },
+    {
+      "id": "insert-focused",
+      "kind": "you",
+      "title": "You press I: “Insert again”",
+      "checks": [],
+      "column": 10,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
+      "id": "inserted-focused",
+      "kind": "outcome",
+      "title": "The text is in the focused agent's input, not sent; the button says “Inserted ✓”",
+      "checks": [
+        "the terminal shows \"> Rename the config loader\"",
+        "the terminal does not show \"sent:\"",
+        "herdr-voice/popup shows \"Inserted ✓\""
+      ],
+      "column": 11,
+      "row": 0,
+      "paths": [
+        "insert-again-after-the-pane-closed"
       ]
     }
   ],
   "edges": [
+    {
+      "from": "start",
+      "to": "idle",
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "no-speech",
+        "pane-closed",
+        "pasted"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key",
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "pane-closed",
+        "pasted"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-silent",
+      "paths": [
+        "no-speech"
+      ]
+    },
+    {
+      "from": "press-key",
+      "to": "recording",
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "pane-closed",
+        "pasted"
+      ]
+    },
+    {
+      "from": "recording",
+      "to": "close-pane",
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard",
+        "pane-closed"
+      ],
+      "branch": "pane closed"
+    },
+    {
+      "from": "recording",
+      "to": "finish",
+      "paths": [
+        "pasted"
+      ],
+      "branch": "pane open"
+    },
+    {
+      "from": "close-pane",
+      "to": "finish-no-clipboard",
+      "paths": [
+        "insert-again-after-the-pane-closed",
+        "no-clipboard"
+      ],
+      "branch": "no clipboard"
+    },
+    {
+      "from": "close-pane",
+      "to": "finish-elsewhere",
+      "paths": [
+        "pane-closed"
+      ],
+      "branch": "clipboard"
+    },
+    {
+      "from": "finish-no-clipboard",
+      "to": "show-kept",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ],
+      "branch": "insert again"
+    },
+    {
+      "from": "finish-no-clipboard",
+      "to": "kept",
+      "paths": [
+        "no-clipboard"
+      ]
+    },
+    {
+      "from": "show-kept",
+      "to": "insert-nowhere",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
+      "from": "insert-nowhere",
+      "to": "focus-first",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
+      "from": "focus-first",
+      "to": "open-other-popup",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
+      "from": "open-other-popup",
+      "to": "insert-focused",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
+    {
+      "from": "insert-focused",
+      "to": "inserted-focused",
+      "paths": [
+        "insert-again-after-the-pane-closed"
+      ]
+    },
     {
       "from": "start-no-paste",
       "to": "idle-no-paste",
@@ -532,81 +742,6 @@
       ]
     },
     {
-      "from": "start",
-      "to": "idle",
-      "paths": [
-        "no-clipboard",
-        "no-speech",
-        "pane-closed",
-        "pasted"
-      ]
-    },
-    {
-      "from": "idle",
-      "to": "press-key",
-      "paths": [
-        "no-clipboard",
-        "pane-closed",
-        "pasted"
-      ]
-    },
-    {
-      "from": "idle",
-      "to": "press-key-silent",
-      "paths": [
-        "no-speech"
-      ]
-    },
-    {
-      "from": "press-key",
-      "to": "recording",
-      "paths": [
-        "no-clipboard",
-        "pane-closed",
-        "pasted"
-      ]
-    },
-    {
-      "from": "recording",
-      "to": "close-pane",
-      "paths": [
-        "no-clipboard",
-        "pane-closed"
-      ],
-      "branch": "pane closed"
-    },
-    {
-      "from": "recording",
-      "to": "finish",
-      "paths": [
-        "pasted"
-      ],
-      "branch": "pane open"
-    },
-    {
-      "from": "close-pane",
-      "to": "finish-no-clipboard",
-      "paths": [
-        "no-clipboard"
-      ],
-      "branch": "no clipboard"
-    },
-    {
-      "from": "close-pane",
-      "to": "finish-elsewhere",
-      "paths": [
-        "pane-closed"
-      ],
-      "branch": "clipboard"
-    },
-    {
-      "from": "finish-no-clipboard",
-      "to": "kept",
-      "paths": [
-        "no-clipboard"
-      ]
-    },
-    {
       "from": "kept",
       "to": "click-show",
       "paths": [
@@ -681,6 +816,24 @@
     }
   ],
   "paths": [
+    {
+      "name": "Insert again after the pane closed",
+      "slug": "insert-again-after-the-pane-closed",
+      "steps": [
+        "start",
+        "idle",
+        "press-key",
+        "recording",
+        "close-pane",
+        "finish-no-clipboard",
+        "show-kept",
+        "insert-nowhere",
+        "focus-first",
+        "open-other-popup",
+        "insert-focused",
+        "inserted-focused"
+      ]
+    },
     {
       "name": "Line breaks joined",
       "slug": "line-breaks-joined",

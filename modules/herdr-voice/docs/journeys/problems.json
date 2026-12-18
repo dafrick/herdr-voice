@@ -12,6 +12,7 @@
       "paths": [
         "choose-another-microphone",
         "microphone-fails-to-open",
+        "microphone-unplugged-before-you-spoke",
         "microphone-unplugged-while-recording",
         "no-microphone",
         "no-model",
@@ -35,6 +36,7 @@
       "paths": [
         "choose-another-microphone",
         "microphone-fails-to-open",
+        "microphone-unplugged-before-you-spoke",
         "microphone-unplugged-while-recording",
         "no-microphone",
         "no-model",
@@ -67,12 +69,23 @@
       ]
     },
     {
-      "id": "press-key-unplug",
+      "id": "press-key-lost-early",
       "kind": "you",
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
       "row": 2,
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
+      ]
+    },
+    {
+      "id": "press-key-unplug",
+      "kind": "you",
+      "title": "You press Ctrl+Space in the agent's pane",
+      "checks": [],
+      "column": 2,
+      "row": 3,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -83,7 +96,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 3,
+      "row": 4,
       "paths": [
         "no-microphone"
       ]
@@ -94,7 +107,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 4,
+      "row": 5,
       "paths": [
         "no-model"
       ]
@@ -105,7 +118,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 5,
+      "row": 6,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -116,7 +129,7 @@
       "title": "You press Ctrl+Space in the agent's pane",
       "checks": [],
       "column": 2,
-      "row": 6,
+      "row": 7,
       "paths": [
         "service-stopped-while-recording",
         "service-stops-while-recording",
@@ -157,6 +170,19 @@
       ]
     },
     {
+      "id": "unplugged-early",
+      "kind": "service",
+      "title": "The USB mic is unplugged before you say anything",
+      "checks": [
+        "herdr-voice shows \"Lost the microphone\""
+      ],
+      "column": 3,
+      "row": 2,
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
+      ]
+    },
+    {
       "id": "recording-usb",
       "kind": "check",
       "title": "The mic records from the USB mic",
@@ -164,7 +190,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 2,
+      "row": 3,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -178,7 +204,7 @@
         "no notification"
       ],
       "column": 3,
-      "row": 3,
+      "row": 4,
       "paths": [
         "no-microphone"
       ]
@@ -192,7 +218,7 @@
         "herdr-voice shows \"Set up\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 5,
       "paths": [
         "no-model"
       ]
@@ -205,7 +231,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 6,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -218,7 +244,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 3,
-      "row": 6,
+      "row": 7,
       "paths": [
         "service-stopped-while-recording",
         "service-stops-while-recording",
@@ -239,6 +265,22 @@
       ]
     },
     {
+      "id": "lost-early",
+      "kind": "outcome",
+      "title": "The mic says “Lost the microphone” with “Choose microphone”, not “Didn't hear anything”",
+      "checks": [
+        "herdr-voice shows \"Lost the microphone\"",
+        "herdr-voice shows \"Choose microphone\"",
+        "herdr-voice does not show \"Didn't hear anything\"",
+        "the terminal does not show \"sent:\""
+      ],
+      "column": 4,
+      "row": 1,
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
+      ]
+    },
+    {
       "id": "unplugged",
       "kind": "service",
       "title": "You unplug the USB mic while you speak: Earful stops recording and transcribes what it heard",
@@ -246,7 +288,7 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 4,
-      "row": 1,
+      "row": 2,
       "paths": [
         "microphone-unplugged-while-recording"
       ]
@@ -257,7 +299,7 @@
       "title": "You click the crossed-out mic",
       "checks": [],
       "column": 4,
-      "row": 2,
+      "row": 3,
       "paths": [
         "no-microphone"
       ]
@@ -268,7 +310,7 @@
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 3,
+      "row": 4,
       "paths": [
         "picked-microphone-missing"
       ]
@@ -279,7 +321,7 @@
       "title": "Earful is stopped while you speak (pkill earful)",
       "checks": [],
       "column": 4,
-      "row": 4,
+      "row": 5,
       "paths": [
         "service-stopped-while-recording"
       ]
@@ -290,7 +332,7 @@
       "title": "Earful dies while you speak",
       "checks": [],
       "column": 4,
-      "row": 5,
+      "row": 6,
       "paths": [
         "service-stops-while-recording"
       ]
@@ -301,7 +343,7 @@
       "title": "You speak, then press Ctrl+Space again",
       "checks": [],
       "column": 4,
-      "row": 6,
+      "row": 7,
       "paths": [
         "transcription-fails"
       ]
@@ -564,6 +606,7 @@
       "paths": [
         "choose-another-microphone",
         "microphone-fails-to-open",
+        "microphone-unplugged-before-you-spoke",
         "microphone-unplugged-while-recording",
         "no-microphone",
         "no-model",
@@ -586,6 +629,13 @@
       "to": "press-key-usb",
       "paths": [
         "microphone-fails-to-open"
+      ]
+    },
+    {
+      "from": "idle",
+      "to": "press-key-lost-early",
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
       ]
     },
     {
@@ -686,6 +736,21 @@
       "to": "mic-failed",
       "paths": [
         "microphone-fails-to-open"
+      ]
+    },
+    {
+      "from": "press-key-lost-early",
+      "to": "unplugged-early",
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
+      ],
+      "branch": "mic lost before speech"
+    },
+    {
+      "from": "unplugged-early",
+      "to": "lost-early",
+      "paths": [
+        "microphone-unplugged-before-you-spoke"
       ]
     },
     {
@@ -889,6 +954,17 @@
         "idle",
         "press-key-usb",
         "mic-failed"
+      ]
+    },
+    {
+      "name": "Microphone unplugged before you spoke",
+      "slug": "microphone-unplugged-before-you-spoke",
+      "steps": [
+        "start",
+        "idle",
+        "press-key-lost-early",
+        "unplugged-early",
+        "lost-early"
       ]
     },
     {

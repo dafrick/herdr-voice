@@ -10,8 +10,10 @@
       "column": 0,
       "row": 0,
       "paths": [
+        "a-copy-left-without-the-mic",
         "buttons-say-they-worked",
         "cancel-a-model-download",
+        "earful-unreachable",
         "every-model-size",
         "model-download-fails",
         "model-locked-while-dictating",
@@ -44,8 +46,10 @@
       "column": 1,
       "row": 0,
       "paths": [
+        "a-copy-left-without-the-mic",
         "buttons-say-they-worked",
         "cancel-a-model-download",
+        "earful-unreachable",
         "every-model-size",
         "model-download-fails",
         "model-locked-while-dictating",
@@ -70,6 +74,20 @@
       ]
     },
     {
+      "id": "stale-copy",
+      "kind": "note",
+      "title": "An earlier version left your copy “Herdr + mic” without the mic; herdr's own “Herdr” is shown",
+      "checks": [
+        "shows layout \"main\"",
+        "shows layout \"main\""
+      ],
+      "column": 2,
+      "row": 0,
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ]
+    },
+    {
       "id": "dictate-for-result",
       "kind": "you",
       "title": "You dictate “Copy me” with Ctrl+Space",
@@ -78,7 +96,7 @@
         "the terminal shows \"> Copy me\""
       ],
       "column": 2,
-      "row": 0,
+      "row": 1,
       "paths": [
         "buttons-say-they-worked"
       ]
@@ -92,9 +110,23 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 2,
-      "row": 1,
+      "row": 2,
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "id": "open-settings-reach",
+      "kind": "you",
+      "title": "You open the settings from the palette",
+      "checks": [
+        "shows overlay \"herdr-voice\"",
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
+      ],
+      "column": 2,
+      "row": 3,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -106,7 +138,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 2,
-      "row": 2,
+      "row": 4,
       "paths": [
         "every-model-size"
       ]
@@ -120,7 +152,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 2,
-      "row": 3,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -135,7 +167,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 2,
-      "row": 4,
+      "row": 6,
       "paths": [
         "model-locked-while-dictating"
       ]
@@ -149,7 +181,7 @@
         "shows layout \"main\""
       ],
       "column": 2,
-      "row": 5,
+      "row": 7,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -162,7 +194,7 @@
         "shows overlay \"herdr-voice\""
       ],
       "column": 2,
-      "row": 6,
+      "row": 8,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -177,7 +209,7 @@
         "herdr-voice/popup shows \"language:German\""
       ],
       "column": 2,
-      "row": 7,
+      "row": 9,
       "paths": [
         "run-setup-again-with-unsaved-settings"
       ]
@@ -191,7 +223,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 2,
-      "row": 8,
+      "row": 10,
       "paths": [
         "unsaved-settings"
       ]
@@ -204,9 +236,22 @@
         "herdr-voice shows \"Transcribing\""
       ],
       "column": 2,
-      "row": 9,
+      "row": 11,
       "paths": [
         "words-in-the-dark-theme"
+      ]
+    },
+    {
+      "id": "palette-no-mic",
+      "kind": "you",
+      "title": "You open the palette, type “Voice: start” and choose “Voice: start or finish”",
+      "checks": [
+        "shows overlay \"herdr-voice\""
+      ],
+      "column": 3,
+      "row": 0,
+      "paths": [
+        "a-copy-left-without-the-mic"
       ]
     },
     {
@@ -218,7 +263,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 3,
-      "row": 0,
+      "row": 1,
       "paths": [
         "buttons-say-they-worked"
       ]
@@ -233,9 +278,20 @@
         "herdr-voice/popup does not show \"model-row:tiny · 120 kB\""
       ],
       "column": 3,
-      "row": 1,
+      "row": 2,
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "id": "earful-killed",
+      "kind": "service",
+      "title": "Earful stops all at once (it crashed, or dropped a slow connection, #47); the popup connects again, which starts it",
+      "checks": [],
+      "column": 3,
+      "row": 3,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -250,7 +306,7 @@
         "herdr-voice/popup does not show \"model-row:silero · 40 kB\""
       ],
       "column": 3,
-      "row": 2,
+      "row": 4,
       "paths": [
         "every-model-size"
       ]
@@ -264,7 +320,7 @@
         "herdr-voice/popup shows \"model:base\""
       ],
       "column": 3,
-      "row": 3,
+      "row": 5,
       "paths": [
         "model-download-fails"
       ]
@@ -280,7 +336,7 @@
         "herdr-voice/popup shows \"model:base\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 6,
       "paths": [
         "model-locked-while-dictating"
       ]
@@ -294,7 +350,7 @@
         "herdr-voice/popup shows \"Add the mic\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 7,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -305,7 +361,7 @@
       "title": "You press R: “Remove the mic”",
       "checks": [],
       "column": 3,
-      "row": 6,
+      "row": 8,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -319,7 +375,7 @@
         "herdr-voice/popup shows \"confirm:Discard\""
       ],
       "column": 3,
-      "row": 7,
+      "row": 9,
       "paths": [
         "run-setup-again-with-unsaved-settings"
       ]
@@ -333,7 +389,7 @@
         "herdr-voice/popup shows \"Save (nothing unsaved)\""
       ],
       "column": 3,
-      "row": 8,
+      "row": 10,
       "paths": [
         "unsaved-settings"
       ]
@@ -346,9 +402,24 @@
         "the terminal shows \"> In the dark\""
       ],
       "column": 3,
-      "row": 9,
+      "row": 11,
       "paths": [
         "words-in-the-dark-theme"
+      ]
+    },
+    {
+      "id": "no-mic-here",
+      "kind": "check",
+      "title": "No error: the settings say this layout has no mic, and offer to add it",
+      "checks": [
+        "herdr-app reports no error",
+        "herdr-voice/popup shows \"This layout has no mic, so dictation can't start here\"",
+        "herdr-voice/popup shows \"Add the mic\""
+      ],
+      "column": 4,
+      "row": 0,
+      "paths": [
+        "a-copy-left-without-the-mic"
       ]
     },
     {
@@ -359,7 +430,7 @@
         "herdr-voice/popup shows \"Copied ✓\""
       ],
       "column": 4,
-      "row": 0,
+      "row": 1,
       "paths": [
         "buttons-say-they-worked"
       ]
@@ -370,9 +441,24 @@
       "title": "You press Esc to close the popup",
       "checks": [],
       "column": 4,
-      "row": 1,
+      "row": 2,
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "id": "reconnected",
+      "kind": "check",
+      "title": "Nothing changed for you: the settings are there, no error",
+      "checks": [
+        "herdr-voice/popup shows \"Toggle key: Ctrl+Space\"",
+        "herdr-voice/popup shows \"language:Auto-detect\"",
+        "herdr-voice/popup does not show \"Retry\""
+      ],
+      "column": 4,
+      "row": 3,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -381,7 +467,7 @@
       "title": "You press ↓ twice and Enter: small, not installed",
       "checks": [],
       "column": 4,
-      "row": 2,
+      "row": 4,
       "paths": [
         "every-model-size"
       ]
@@ -392,7 +478,7 @@
       "title": "You press A: “Add the mic”",
       "checks": [],
       "column": 4,
-      "row": 3,
+      "row": 5,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -406,7 +492,7 @@
         "herdr-voice/popup shows \"Add the mic\""
       ],
       "column": 4,
-      "row": 4,
+      "row": 6,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -417,7 +503,7 @@
       "title": "You press D: “Discard”",
       "checks": [],
       "column": 4,
-      "row": 5,
+      "row": 7,
       "paths": [
         "run-setup-again-with-unsaved-settings"
       ]
@@ -428,7 +514,7 @@
       "title": "You press G to change the language",
       "checks": [],
       "column": 4,
-      "row": 6,
+      "row": 8,
       "paths": [
         "unsaved-settings"
       ]
@@ -441,9 +527,20 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 4,
-      "row": 7,
+      "row": 9,
       "paths": [
         "words-in-the-dark-theme"
+      ]
+    },
+    {
+      "id": "add-to-copy",
+      "kind": "you",
+      "title": "You press A: “Add the mic”",
+      "checks": [],
+      "column": 5,
+      "row": 0,
+      "paths": [
+        "a-copy-left-without-the-mic"
       ]
     },
     {
@@ -455,7 +552,7 @@
         "herdr-voice/popup does not show \"Copied to clipboard\""
       ],
       "column": 5,
-      "row": 0,
+      "row": 1,
       "paths": [
         "buttons-say-they-worked"
       ]
@@ -472,9 +569,22 @@
         "herdr-voice/popup shows \"Downloading small · 50%\""
       ],
       "column": 5,
-      "row": 1,
+      "row": 2,
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "id": "earful-gone",
+      "kind": "service",
+      "title": "Earful stops again, and this time it can't start",
+      "checks": [
+        "herdr-voice/popup shows \"Retry\""
+      ],
+      "column": 5,
+      "row": 3,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -486,7 +596,7 @@
         "herdr-voice/popup shows \"Save (nothing unsaved)\""
       ],
       "column": 5,
-      "row": 2,
+      "row": 4,
       "paths": [
         "every-model-size"
       ]
@@ -501,7 +611,7 @@
         "herdr-voice/popup shows \"Remove the mic\""
       ],
       "column": 5,
-      "row": 3,
+      "row": 5,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -514,7 +624,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 5,
-      "row": 4,
+      "row": 6,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -529,7 +639,7 @@
         "herdr-voice/popup does not show \"Save changes?\""
       ],
       "column": 5,
-      "row": 5,
+      "row": 7,
       "paths": [
         "run-setup-again-with-unsaved-settings"
       ]
@@ -545,7 +655,7 @@
         "herdr-voice/popup shows \"lang:Yoruba\""
       ],
       "column": 5,
-      "row": 6,
+      "row": 8,
       "paths": [
         "unsaved-settings"
       ]
@@ -558,9 +668,25 @@
         "herdr-voice shows \"Didn't hear anything\""
       ],
       "column": 5,
-      "row": 7,
+      "row": 9,
       "paths": [
         "words-in-the-dark-theme"
+      ]
+    },
+    {
+      "id": "copy-mended",
+      "kind": "outcome",
+      "title": "herdr switches to your copy, the mic is on it, and Settings name it “Herdr + mic”",
+      "checks": [
+        "shows layout \"main-mic\"",
+        "shows floating block \"herdr-voice-mic\", drawn",
+        "herdr-voice/popup shows \"Remove the mic\"",
+        "herdr-voice/popup does not show \"Couldn't change the layout\""
+      ],
+      "column": 6,
+      "row": 0,
+      "paths": [
+        "a-copy-left-without-the-mic"
       ]
     },
     {
@@ -572,7 +698,7 @@
         "herdr-voice/popup does not show \"Copied ✓\""
       ],
       "column": 6,
-      "row": 0,
+      "row": 1,
       "paths": [
         "buttons-say-they-worked"
       ]
@@ -586,9 +712,23 @@
         "herdr-voice/popup shows \"Downloading small · 50%\""
       ],
       "column": 6,
-      "row": 1,
+      "row": 2,
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "id": "unreachable",
+      "kind": "check",
+      "title": "The popup says “Couldn't reach Earful”, with Retry",
+      "checks": [
+        "herdr-voice/popup shows \"Couldn't reach Earful: it didn't start\"",
+        "herdr-voice/popup shows \"Retry\""
+      ],
+      "column": 6,
+      "row": 3,
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -597,7 +737,7 @@
       "title": "You press M again",
       "checks": [],
       "column": 6,
-      "row": 2,
+      "row": 4,
       "paths": [
         "every-model-size"
       ]
@@ -608,7 +748,7 @@
       "title": "You press R: “Remove the mic”",
       "checks": [],
       "column": 6,
-      "row": 3,
+      "row": 5,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -622,7 +762,7 @@
         "shows floating block \"herdr-voice-mic\", drawn"
       ],
       "column": 6,
-      "row": 4,
+      "row": 6,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -635,7 +775,7 @@
         "herdr-voice/popup shows \"language:German\""
       ],
       "column": 6,
-      "row": 5,
+      "row": 7,
       "paths": [
         "unsaved-settings"
       ]
@@ -668,6 +808,17 @@
       ]
     },
     {
+      "id": "retry",
+      "kind": "you",
+      "title": "Whatever stopped it is fixed; you press Enter: “Retry”",
+      "checks": [],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
       "id": "small-listed",
       "kind": "check",
       "title": "small is installed now",
@@ -676,7 +827,7 @@
         "herdr-voice/popup shows \"on:model-row:small · 500 kB · installed\""
       ],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "every-model-size"
       ]
@@ -692,7 +843,7 @@
         "herdr-voice/popup does not show \"Couldn't change the layout\""
       ],
       "column": 7,
-      "row": 3,
+      "row": 4,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -703,7 +854,7 @@
       "title": "You press Ctrl+Space again",
       "checks": [],
       "column": 7,
-      "row": 4,
+      "row": 5,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -717,7 +868,7 @@
         "herdr-voice/popup shows \"Save\""
       ],
       "column": 7,
-      "row": 5,
+      "row": 6,
       "paths": [
         "unsaved-settings"
       ]
@@ -751,6 +902,21 @@
       ]
     },
     {
+      "id": "reached-again",
+      "kind": "outcome",
+      "title": "Earful runs again; the popup has its settings back, no error",
+      "checks": [
+        "herdr-voice/popup does not show \"Couldn't reach Earful: it didn't start\"",
+        "herdr-voice/popup does not show \"Retry\"",
+        "herdr-voice/popup shows \"language:Auto-detect\""
+      ],
+      "column": 8,
+      "row": 2,
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
       "id": "dictate-on-copy",
       "kind": "you",
       "title": "You close the popup and press Ctrl+Space in the agent's pane",
@@ -758,7 +924,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 8,
-      "row": 2,
+      "row": 3,
       "paths": [
         "remove-and-add-the-mic-on-herdr-s-own-layout"
       ]
@@ -772,7 +938,7 @@
         "the terminal shows \"> Without the mic\""
       ],
       "column": 8,
-      "row": 3,
+      "row": 4,
       "paths": [
         "remove-the-mic-and-add-it-again"
       ]
@@ -783,7 +949,7 @@
       "title": "You click beside the popup, on the terminal",
       "checks": [],
       "column": 8,
-      "row": 4,
+      "row": 5,
       "paths": [
         "unsaved-settings"
       ]
@@ -1024,7 +1190,7 @@
     {
       "id": "palette-again",
       "kind": "you",
-      "title": "You choose the palette's entry again, which closes the popup",
+      "title": "You choose “Voice: settings” in the palette again, which closes the popup",
       "checks": [],
       "column": 17,
       "row": 0,
@@ -1116,8 +1282,10 @@
       "from": "start",
       "to": "idle",
       "paths": [
+        "a-copy-left-without-the-mic",
         "buttons-say-they-worked",
         "cancel-a-model-download",
+        "earful-unreachable",
         "every-model-size",
         "model-download-fails",
         "model-locked-while-dictating",
@@ -1126,6 +1294,14 @@
         "run-setup-again-with-unsaved-settings",
         "unsaved-settings"
       ]
+    },
+    {
+      "from": "idle",
+      "to": "stale-copy",
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ],
+      "branch": "copy left without the mic"
     },
     {
       "from": "idle",
@@ -1141,6 +1317,14 @@
         "cancel-a-model-download"
       ],
       "branch": "cancel the download"
+    },
+    {
+      "from": "idle",
+      "to": "open-settings-reach",
+      "paths": [
+        "earful-unreachable"
+      ],
+      "branch": "Earful unreachable"
     },
     {
       "from": "idle",
@@ -1197,6 +1381,34 @@
         "unsaved-settings"
       ],
       "branch": "unsaved settings"
+    },
+    {
+      "from": "stale-copy",
+      "to": "palette-no-mic",
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ]
+    },
+    {
+      "from": "palette-no-mic",
+      "to": "no-mic-here",
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ]
+    },
+    {
+      "from": "no-mic-here",
+      "to": "add-to-copy",
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ]
+    },
+    {
+      "from": "add-to-copy",
+      "to": "copy-mended",
+      "paths": [
+        "a-copy-left-without-the-mic"
+      ]
     },
     {
       "from": "dictate-for-result",
@@ -1288,6 +1500,48 @@
       "to": "download-cancelled",
       "paths": [
         "cancel-a-model-download"
+      ]
+    },
+    {
+      "from": "open-settings-reach",
+      "to": "earful-killed",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "earful-killed",
+      "to": "reconnected",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "reconnected",
+      "to": "earful-gone",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "earful-gone",
+      "to": "unreachable",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "unreachable",
+      "to": "retry",
+      "paths": [
+        "earful-unreachable"
+      ]
+    },
+    {
+      "from": "retry",
+      "to": "reached-again",
+      "paths": [
+        "earful-unreachable"
       ]
     },
     {
@@ -1687,6 +1941,19 @@
   ],
   "paths": [
     {
+      "name": "A copy left without the mic",
+      "slug": "a-copy-left-without-the-mic",
+      "steps": [
+        "start",
+        "idle",
+        "stale-copy",
+        "palette-no-mic",
+        "no-mic-here",
+        "add-to-copy",
+        "copy-mended"
+      ]
+    },
+    {
       "name": "Buttons say they worked",
       "slug": "buttons-say-they-worked",
       "steps": [
@@ -1715,6 +1982,21 @@
         "keep-downloading",
         "cancel-download",
         "download-cancelled"
+      ]
+    },
+    {
+      "name": "Earful unreachable",
+      "slug": "earful-unreachable",
+      "steps": [
+        "start",
+        "idle",
+        "open-settings-reach",
+        "earful-killed",
+        "reconnected",
+        "earful-gone",
+        "unreachable",
+        "retry",
+        "reached-again"
       ]
     },
     {

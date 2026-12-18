@@ -38,12 +38,23 @@
       ]
     },
     {
+      "id": "start-stops",
+      "kind": "note",
+      "title": "Earful and a model are there; you start setup",
+      "checks": [],
+      "column": 0,
+      "row": 3,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "start-old",
       "kind": "note",
       "title": "herdr-voice is installed but not placed; Earful 0.0.9 is installed, older than herdr-voice needs",
       "checks": [],
       "column": 0,
-      "row": 3,
+      "row": 4,
       "paths": [
         "earful-too-old"
       ]
@@ -56,7 +67,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 4,
+      "row": 5,
       "paths": [
         "esc-while-the-practice-records",
         "practice-not-heard",
@@ -73,7 +84,7 @@
         "shows layout \"main\""
       ],
       "column": 0,
-      "row": 5,
+      "row": 6,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -87,7 +98,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 6,
+      "row": 7,
       "paths": [
         "key-during-the-hand-off-then-esc"
       ]
@@ -98,7 +109,7 @@
       "title": "Earful is on PATH; no speech model is installed yet",
       "checks": [],
       "column": 0,
-      "row": 7,
+      "row": 8,
       "paths": [
         "model-download-fails"
       ]
@@ -111,7 +122,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 8,
+      "row": 9,
       "paths": [
         "run-setup-again"
       ]
@@ -122,7 +133,7 @@
       "title": "The mic is placed, but there is no Earful yet",
       "checks": [],
       "column": 0,
-      "row": 9,
+      "row": 10,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -135,7 +146,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 0,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-the-practice"
       ]
@@ -146,7 +157,7 @@
       "title": "An agent runs; Earful, a model and the key are there; the mic is not placed",
       "checks": [],
       "column": 0,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-use-the-key"
       ]
@@ -154,7 +165,7 @@
     {
       "id": "open-palette",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 0,
@@ -163,6 +174,7 @@
         "ctrl-space-already-taken",
         "download-and-model-pick",
         "download-fails",
+        "earful-stops-while-setup-is-open",
         "earful-too-old",
         "model-download-fails"
       ]
@@ -170,7 +182,7 @@
     {
       "id": "open-palette-agent",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 1,
@@ -182,7 +194,7 @@
     {
       "id": "open-palette-placed",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 2,
@@ -197,7 +209,7 @@
     {
       "id": "open-palette-main",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 3,
@@ -209,7 +221,7 @@
     {
       "id": "open-palette-handoff",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 4,
@@ -220,7 +232,7 @@
     {
       "id": "open-palette-run-again",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 5,
@@ -244,7 +256,7 @@
     {
       "id": "open-palette-placed-agent",
       "kind": "you",
-      "title": "You open the palette and type “set up voice”",
+      "title": "You open the palette and type “Voice: start”",
       "checks": [],
       "column": 1,
       "row": 7,
@@ -255,9 +267,10 @@
     {
       "id": "choose-setup-install",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
       "row": 0,
@@ -270,9 +283,10 @@
     {
       "id": "choose-setup-key-taken",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
       "row": 1,
@@ -283,9 +297,10 @@
     {
       "id": "choose-setup-path",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
       "row": 2,
@@ -294,14 +309,29 @@
       ]
     },
     {
-      "id": "choose-setup-old",
+      "id": "choose-setup-stops",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
       "row": 3,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "id": "choose-setup-old",
+      "kind": "you",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
+      "checks": [
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
+      ],
+      "column": 2,
+      "row": 4,
       "paths": [
         "earful-too-old"
       ]
@@ -309,12 +339,13 @@
     {
       "id": "choose-setup-practice",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 4,
+      "row": 5,
       "paths": [
         "esc-while-the-practice-records",
         "practice-not-heard",
@@ -326,12 +357,13 @@
     {
       "id": "choose-setup-main",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 5,
+      "row": 6,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -340,12 +372,13 @@
     {
       "id": "choose-setup-handoff",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 6,
+      "row": 7,
       "paths": [
         "key-during-the-hand-off-then-esc"
       ]
@@ -353,12 +386,13 @@
     {
       "id": "choose-setup-no-model",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 7,
+      "row": 8,
       "paths": [
         "model-download-fails"
       ]
@@ -366,12 +400,13 @@
     {
       "id": "choose-setup-run-again",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 8,
+      "row": 9,
       "paths": [
         "run-setup-again"
       ]
@@ -382,7 +417,7 @@
       "title": "You click the mic",
       "checks": [],
       "column": 2,
-      "row": 9,
+      "row": 10,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -390,12 +425,13 @@
     {
       "id": "choose-setup-practice-agent",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-the-practice"
       ]
@@ -403,12 +439,13 @@
     {
       "id": "choose-setup-skip",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: start or finish”: setup opens, as setup has not ended",
       "checks": [
-        "shows overlay \"herdr-voice\""
+        "shows overlay \"herdr-voice\"",
+        "herdr-app reports no error"
       ],
       "column": 2,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-use-the-key"
       ]
@@ -468,6 +505,20 @@
       ]
     },
     {
+      "id": "setup-at-key",
+      "kind": "check",
+      "title": "Setup uses Earful and asks for the key",
+      "checks": [
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
+        "herdr-voice/popup shows \"step:key\""
+      ],
+      "column": 3,
+      "row": 3,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "update-offered",
       "kind": "check",
       "title": "Setup says Earful is too old, names the version it needs and offers “Update Earful”",
@@ -477,7 +528,7 @@
         "herdr-voice/popup shows \"Update Earful\""
       ],
       "column": 3,
-      "row": 3,
+      "row": 4,
       "paths": [
         "earful-too-old"
       ]
@@ -491,7 +542,7 @@
         "herdr-voice/popup shows \"Try it\""
       ],
       "column": 3,
-      "row": 4,
+      "row": 5,
       "paths": [
         "esc-while-the-practice-records",
         "practice-not-heard",
@@ -508,7 +559,7 @@
         "herdr-voice/popup shows \"Make my copy with the mic\""
       ],
       "column": 3,
-      "row": 5,
+      "row": 6,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -522,7 +573,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 3,
-      "row": 6,
+      "row": 7,
       "paths": [
         "key-during-the-hand-off-then-esc"
       ]
@@ -536,7 +587,7 @@
         "herdr-voice/popup shows \"Download base\""
       ],
       "column": 3,
-      "row": 7,
+      "row": 8,
       "paths": [
         "model-download-fails"
       ]
@@ -550,7 +601,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 3,
-      "row": 8,
+      "row": 9,
       "paths": [
         "run-setup-again"
       ]
@@ -566,7 +617,7 @@
         "herdr-voice/popup shows \"Install\""
       ],
       "column": 3,
-      "row": 9,
+      "row": 10,
       "paths": [
         "setup-from-the-mic-s-badge"
       ]
@@ -580,7 +631,7 @@
         "herdr-voice/popup shows \"Skip\""
       ],
       "column": 3,
-      "row": 10,
+      "row": 11,
       "paths": [
         "skip-the-practice"
       ]
@@ -594,7 +645,7 @@
         "herdr-voice/popup shows \"Skip, use the key\""
       ],
       "column": 3,
-      "row": 11,
+      "row": 12,
       "paths": [
         "skip-use-the-key"
       ]
@@ -665,6 +716,19 @@
       ]
     },
     {
+      "id": "idle-exit",
+      "kind": "service",
+      "title": "Earful stops by itself (its idle exit); setup connects again, which starts it",
+      "checks": [
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\""
+      ],
+      "column": 4,
+      "row": 5,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "update",
       "kind": "you",
       "title": "You press Enter: “Update Earful”",
@@ -672,7 +736,7 @@
         "herdr-voice/popup shows \"Earful 0.1.0 is ready\""
       ],
       "column": 4,
-      "row": 5,
+      "row": 6,
       "paths": [
         "earful-too-old"
       ]
@@ -685,7 +749,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 4,
-      "row": 6,
+      "row": 7,
       "paths": [
         "esc-while-the-practice-records",
         "practice-not-heard",
@@ -701,7 +765,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 4,
-      "row": 7,
+      "row": 8,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -714,7 +778,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 8,
+      "row": 9,
       "paths": [
         "herdr-s-own-layout-key-only"
       ]
@@ -727,7 +791,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 4,
-      "row": 9,
+      "row": 10,
       "paths": [
         "key-during-the-hand-off-then-esc"
       ]
@@ -740,7 +804,7 @@
         "herdr-voice/popup shows \"Retry\""
       ],
       "column": 4,
-      "row": 10,
+      "row": 11,
       "paths": [
         "model-download-fails"
       ]
@@ -748,10 +812,10 @@
     {
       "id": "open-palette-done",
       "kind": "you",
-      "title": "Later, you open the palette and type “set up voice”",
+      "title": "Later, you open the palette and type “Voice: settings”",
       "checks": [],
       "column": 4,
-      "row": 11,
+      "row": 12,
       "paths": [
         "run-setup-again"
       ]
@@ -764,7 +828,7 @@
         "herdr-voice/popup shows \"step:done\""
       ],
       "column": 4,
-      "row": 12,
+      "row": 13,
       "paths": [
         "skip-the-practice"
       ]
@@ -777,7 +841,7 @@
         "herdr-voice/popup shows \"No mic: the key dictates\""
       ],
       "column": 4,
-      "row": 13,
+      "row": 14,
       "paths": [
         "skip-use-the-key"
       ]
@@ -790,7 +854,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 4,
-      "row": 14,
+      "row": 15,
       "paths": [
         "the-key-at-the-practice-step"
       ]
@@ -866,6 +930,20 @@
       ]
     },
     {
+      "id": "still-at-key",
+      "kind": "check",
+      "title": "Nothing changed for you: setup still asks for the key",
+      "checks": [
+        "herdr-voice/popup shows \"step:key\"",
+        "herdr-voice/popup does not show \"Start Earful\""
+      ],
+      "column": 5,
+      "row": 5,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "updated",
       "kind": "outcome",
       "title": "The new Earful is installed beside the old one and used; setup moves on",
@@ -875,7 +953,7 @@
         "herdr-voice/popup shows \"step:mic\""
       ],
       "column": 5,
-      "row": 5,
+      "row": 6,
       "paths": [
         "earful-too-old"
       ]
@@ -891,7 +969,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 5,
-      "row": 6,
+      "row": 7,
       "paths": [
         "esc-while-the-practice-records",
         "practice-not-heard",
@@ -909,7 +987,7 @@
         "herdr-voice/popup shows \"The mic is at the bottom right\""
       ],
       "column": 5,
-      "row": 7,
+      "row": 8,
       "paths": [
         "herdr-s-own-layout"
       ]
@@ -923,7 +1001,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 8,
+      "row": 9,
       "paths": [
         "herdr-s-own-layout-key-only"
       ]
@@ -937,7 +1015,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 5,
-      "row": 9,
+      "row": 10,
       "paths": [
         "key-during-the-hand-off-then-esc"
       ]
@@ -954,7 +1032,7 @@
         "herdr-voice/popup shows \"small · 500 kB\""
       ],
       "column": 5,
-      "row": 10,
+      "row": 11,
       "paths": [
         "model-download-fails"
       ]
@@ -962,12 +1040,12 @@
     {
       "id": "choose-settings",
       "kind": "you",
-      "title": "You choose “Voice: set up and settings”",
+      "title": "You choose “Voice: settings”",
       "checks": [
         "shows overlay \"herdr-voice\""
       ],
       "column": 5,
-      "row": 11,
+      "row": 12,
       "paths": [
         "run-setup-again"
       ]
@@ -983,7 +1061,7 @@
         "herdr-voice/popup shows \"Done\""
       ],
       "column": 5,
-      "row": 12,
+      "row": 13,
       "paths": [
         "skip-the-practice"
       ]
@@ -997,7 +1075,7 @@
         "shows floating block \"herdr-voice-mic\", drawing nothing"
       ],
       "column": 5,
-      "row": 13,
+      "row": 14,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1011,7 +1089,7 @@
         "herdr-voice shows \"mic\""
       ],
       "column": 5,
-      "row": 14,
+      "row": 15,
       "paths": [
         "the-key-at-the-practice-step"
       ]
@@ -1057,6 +1135,19 @@
       ]
     },
     {
+      "id": "cannot-start",
+      "kind": "service",
+      "title": "Earful stops again, and this time it can't start",
+      "checks": [
+        "herdr-voice/popup shows \"Start Earful\""
+      ],
+      "column": 6,
+      "row": 3,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "practice-start-esc",
       "kind": "you",
       "title": "You press Ctrl+Space and start reading",
@@ -1064,7 +1155,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 6,
-      "row": 3,
+      "row": 4,
       "paths": [
         "esc-while-the-practice-records"
       ]
@@ -1078,7 +1169,7 @@
         "no floating block \"herdr-voice-mic\""
       ],
       "column": 6,
-      "row": 4,
+      "row": 5,
       "paths": [
         "herdr-s-own-layout",
         "herdr-s-own-layout-key-only"
@@ -1092,7 +1183,7 @@
         "herdr-voice/popup shows \"Download tiny\""
       ],
       "column": 6,
-      "row": 5,
+      "row": 6,
       "paths": [
         "model-download-fails"
       ]
@@ -1103,7 +1194,7 @@
       "title": "You press Ctrl+Space and speak, but the default microphone hears nothing",
       "checks": [],
       "column": 6,
-      "row": 6,
+      "row": 7,
       "paths": [
         "practice-not-heard"
       ]
@@ -1117,7 +1208,7 @@
         "herdr-voice/popup shows \"Toggle key: Ctrl+Space\""
       ],
       "column": 6,
-      "row": 7,
+      "row": 8,
       "paths": [
         "run-setup-again"
       ]
@@ -1130,7 +1221,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 6,
-      "row": 8,
+      "row": 9,
       "paths": [
         "skip-the-practice"
       ]
@@ -1143,7 +1234,7 @@
         "herdr-voice/popup shows \"view:window\""
       ],
       "column": 6,
-      "row": 9,
+      "row": 10,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1156,7 +1247,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 6,
-      "row": 10,
+      "row": 11,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1169,7 +1260,7 @@
         "no floating block \"herdr-voice-mic\""
       ],
       "column": 6,
-      "row": 11,
+      "row": 12,
       "paths": [
         "the-mic-removed-while-setup-waits"
       ]
@@ -1205,6 +1296,22 @@
       ]
     },
     {
+      "id": "start-service",
+      "kind": "check",
+      "title": "Setup shows “Start the dictation service” with “Start Earful”, and why it couldn't",
+      "checks": [
+        "herdr-voice/popup shows \"step:earful\"",
+        "herdr-voice/popup shows \"Start the dictation service\"",
+        "herdr-voice/popup shows \"Earful 0.1.0 is installed but not running.\"",
+        "herdr-voice/popup shows \"Start Earful\""
+      ],
+      "column": 7,
+      "row": 2,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "esc-recording",
       "kind": "you",
       "title": "You press Esc",
@@ -1212,7 +1319,7 @@
         "no overlay \"herdr-voice\""
       ],
       "column": 7,
-      "row": 2,
+      "row": 3,
       "paths": [
         "esc-while-the-practice-records"
       ]
@@ -1226,7 +1333,7 @@
         "herdr-voice/popup does not show \"Retry\""
       ],
       "column": 7,
-      "row": 3,
+      "row": 4,
       "paths": [
         "model-download-fails"
       ]
@@ -1247,7 +1354,7 @@
         "herdr-voice/popup does not show \"heard:Built-in Microphone\""
       ],
       "column": 7,
-      "row": 4,
+      "row": 5,
       "paths": [
         "practice-not-heard"
       ]
@@ -1260,7 +1367,7 @@
         "herdr-voice/popup shows \"view:dialog\""
       ],
       "column": 7,
-      "row": 5,
+      "row": 6,
       "paths": [
         "run-setup-again"
       ]
@@ -1273,7 +1380,7 @@
         "herdr-voice shows \"recording\""
       ],
       "column": 7,
-      "row": 6,
+      "row": 7,
       "paths": [
         "skip-the-practice"
       ]
@@ -1288,7 +1395,7 @@
         "herdr-voice/popup does not show \"arrow:mic\""
       ],
       "column": 7,
-      "row": 7,
+      "row": 8,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1302,7 +1409,7 @@
         "herdr-voice/popup shows \"practice:recording\""
       ],
       "column": 7,
-      "row": 8,
+      "row": 9,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1316,7 +1423,7 @@
         "herdr-voice/popup shows \"Back to setup\""
       ],
       "column": 7,
-      "row": 9,
+      "row": 10,
       "paths": [
         "the-mic-removed-while-setup-waits"
       ]
@@ -1335,6 +1442,19 @@
       ]
     },
     {
+      "id": "start-earful",
+      "kind": "you",
+      "title": "Whatever stopped it is fixed; you press Enter: “Start Earful”",
+      "checks": [
+        "herdr-voice/popup shows \"step:key\""
+      ],
+      "column": 8,
+      "row": 1,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "esc-cancelled",
       "kind": "outcome",
       "title": "Setup closes and the practice is cancelled: the mic is idle, nothing kept running",
@@ -1343,7 +1463,7 @@
         "herdr-voice does not show \"Discarded\""
       ],
       "column": 8,
-      "row": 1,
+      "row": 2,
       "paths": [
         "esc-while-the-practice-records"
       ]
@@ -1356,7 +1476,7 @@
         "herdr-voice/popup shows \"Use USB Headset\""
       ],
       "column": 8,
-      "row": 2,
+      "row": 3,
       "paths": [
         "practice-not-heard"
       ]
@@ -1371,7 +1491,7 @@
         "herdr-voice/popup shows \"Try it\""
       ],
       "column": 8,
-      "row": 3,
+      "row": 4,
       "paths": [
         "run-setup-again"
       ]
@@ -1382,7 +1502,7 @@
       "title": "You read the sentence and press Ctrl+Space again",
       "checks": [],
       "column": 8,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-the-practice"
       ]
@@ -1393,7 +1513,7 @@
       "title": "You press Ctrl+Space and read the sentence aloud",
       "checks": [],
       "column": 8,
-      "row": 5,
+      "row": 6,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1404,7 +1524,7 @@
       "title": "You click ■ on the mic",
       "checks": [],
       "column": 8,
-      "row": 6,
+      "row": 7,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1417,7 +1537,7 @@
         "herdr-voice/popup shows \"view:dialog\""
       ],
       "column": 8,
-      "row": 7,
+      "row": 8,
       "paths": [
         "the-mic-removed-while-setup-waits"
       ]
@@ -1440,12 +1560,26 @@
       ]
     },
     {
+      "id": "started-again",
+      "kind": "outcome",
+      "title": "Earful runs again and setup goes on at the key",
+      "checks": [
+        "herdr-voice/popup shows \"Earful 0.1.0 is ready\"",
+        "herdr-voice/popup shows \"step:key\""
+      ],
+      "column": 9,
+      "row": 1,
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
       "id": "key-after-esc",
       "kind": "you",
       "title": "You press Ctrl+Space",
       "checks": [],
       "column": 9,
-      "row": 1,
+      "row": 2,
       "paths": [
         "esc-while-the-practice-records"
       ]
@@ -1458,7 +1592,7 @@
         "herdr-voice/popup shows \"practice:idle\""
       ],
       "column": 9,
-      "row": 2,
+      "row": 3,
       "paths": [
         "practice-not-heard"
       ]
@@ -1473,7 +1607,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 9,
-      "row": 3,
+      "row": 4,
       "paths": [
         "skip-the-practice"
       ]
@@ -1487,7 +1621,7 @@
         "herdr-voice/popup shows \"bars\""
       ],
       "column": 9,
-      "row": 4,
+      "row": 5,
       "paths": [
         "skip-use-the-key"
       ]
@@ -1503,7 +1637,7 @@
         "herdr-voice shows \"inserted\""
       ],
       "column": 9,
-      "row": 5,
+      "row": 6,
       "paths": [
         "text-looks-wrong"
       ]
@@ -1517,7 +1651,7 @@
         "herdr-voice/popup shows \"Add the mic\""
       ],
       "column": 9,
-      "row": 6,
+      "row": 7,
       "paths": [
         "the-mic-removed-while-setup-waits"
       ]
@@ -1901,6 +2035,13 @@
     },
     {
       "from": "open-palette",
+      "to": "choose-setup-stops",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "open-palette",
       "to": "choose-setup-old",
       "paths": [
         "earful-too-old"
@@ -2129,6 +2270,64 @@
       "to": "set",
       "paths": [
         "earful-on-path-reused-practice-heard"
+      ]
+    },
+    {
+      "from": "start-stops",
+      "to": "open-palette",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ],
+      "branch": "Earful stops"
+    },
+    {
+      "from": "choose-setup-stops",
+      "to": "setup-at-key",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "setup-at-key",
+      "to": "idle-exit",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "idle-exit",
+      "to": "still-at-key",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "still-at-key",
+      "to": "cannot-start",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ],
+      "branch": "can't start"
+    },
+    {
+      "from": "cannot-start",
+      "to": "start-service",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "start-service",
+      "to": "start-earful",
+      "paths": [
+        "earful-stops-while-setup-is-open"
+      ]
+    },
+    {
+      "from": "start-earful",
+      "to": "started-again",
+      "paths": [
+        "earful-stops-while-setup-is-open"
       ]
     },
     {
@@ -2916,6 +3115,22 @@
         "practice-heard",
         "done",
         "set"
+      ]
+    },
+    {
+      "name": "Earful stops while setup is open",
+      "slug": "earful-stops-while-setup-is-open",
+      "steps": [
+        "start-stops",
+        "open-palette",
+        "choose-setup-stops",
+        "setup-at-key",
+        "idle-exit",
+        "still-at-key",
+        "cannot-start",
+        "start-service",
+        "start-earful",
+        "started-again"
       ]
     },
     {
