@@ -9,11 +9,11 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, exec, keys, layout, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
+import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
-import { EVENT, NEED, OUTCOME, TOPIC } from "./lib/known.js";
+import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
@@ -85,6 +85,8 @@ export class SetupFlow {
     // `levels`: the practice's latest levels, which setup draws itself when no mic is on screen.
     this.practice = { phase: "idle", transcript: null, flat: false, devices: [], id: null, state: null, watch: null, test: null, testEnded: false, highlight: -1, offer: null, lead: null, levels: [] };
     this.loaded = false;
+    /** Setup's view has closed: its connection is not made again. */
+    this.closed = false;
   }
 
   /** Looks at what is there: Earful, the lock file, and (with Earful) the models. */
@@ -127,6 +129,10 @@ export class SetupFlow {
               this.client = null;
               // Earful went away: its models are unknown until setup starts it again (review of #46, new 2).
               this.models = null;
+              cx.notify();
+              // It stopped by itself (idle) or was stopped: setup connects once more, which starts it again; only
+              // if that fails does it show "Start the dictation service" (review of #46).
+              if (!this.closed) await this.connect(cx);
             }
             cx.notify();
           }),
@@ -282,7 +288,7 @@ export class SetupFlow {
   async place(cx, { hidden = false } = {}) {
     this.error = null;
     try {
-      await placeMic({ run, layout, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, journey: Boolean(this.owner.journey) });
+      await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, journey: Boolean(this.owner.journey) });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }
@@ -369,8 +375,9 @@ export class SetupFlow {
         }
         else {
           p.phase = "idle";
+          const lost = (state.last_outcome.notes ?? []).some((n) => n.code === NOTE.mic_lost);
           this.error =
-            code === OUTCOME.no_speech ? "Didn't hear anything. Try again." : code === OUTCOME.error_no_mic ? "No microphone found" : code === OUTCOME.cancelled ? null : "The practice dictation failed. Try again.";
+            code === OUTCOME.no_speech ? (lost ? "Lost the microphone. Try again." : "Didn't hear anything. Try again.") : code === OUTCOME.error_no_mic ? "No microphone found" : code === OUTCOME.cancelled ? null : "The practice dictation failed. Try again.";
           // "We can't hear you": with the practice over, the microphones are free. A microphone picked meanwhile is
           // used now; otherwise each one is tested, unless setup ended meanwhile (Skip).
           if (p.pendingDevice) {
@@ -478,6 +485,7 @@ export class SetupFlow {
   }
 
   close() {
+    this.closed = true;
     this.endPracticeSession();
     this.releaseKey();
     this.client?.close();

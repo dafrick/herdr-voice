@@ -24,7 +24,7 @@ version that release was tested with, and say how to verify the download. On Nix
 
    The folder must be called `herdr-voice`, as the mod loads its icons and `earful.lock.json` from that path.
 2. `herdr-app check ~/.config/herdr-app/mods/herdr-voice` checks that herdr-app can load the mod.
-3. Open the palette and run "Voice: set up and settings" ([First run](#first-run)).
+3. Open the palette and run "Voice: start or finish": the first time, it opens setup ([First run](#first-run)).
 
 The mod needs Earful (protocol 1). Setup installs the release the mod pins, or uses an `earful` on PATH when its
 version fits, so you need not install it yourself. On NixOS the downloaded Earful cannot run (it needs
@@ -33,9 +33,9 @@ PATH.
 
 ## First run
 
-Open the palette and run "Voice: set up and settings". Setup has five steps; Enter runs the active step's main
-button, Done closes it at the end. Once it has ended, the same entry opens the settings; "Run setup again" at
-their top brings setup back.
+Open the palette and run "Voice: start or finish". Until setup has ended it opens setup. Setup has five steps;
+Enter runs the active step's main button, Done closes it at the end. After that, "Voice: settings" opens the
+settings; "Run setup again" at their top brings setup back.
 
 1. **Dictation service.** Uses the `earful` on your PATH when it fits. Otherwise it offers to install the release
    the mod pins, checked against its SHA-256, into `~/.local/share/earful/`, without root and without touching PATH.
@@ -54,8 +54,8 @@ their top brings setup back.
 
 Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
 "Toggle key" in the popup's settings, or edit your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
-`herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: set up and
-settings".
+`herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: settings".
+Back-to-back dictations into one pane get a space between them.
 
 The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out, "Add the mic"
 brings it back). The key and the palette work without it. It is dimmed when no terminal is focused.
@@ -78,6 +78,7 @@ appears in its place while you dictate and for the note, then goes away. Success
 |---|---|---|
 | Focus a terminal to dictate | No terminal is focused. | Click a terminal, try again. |
 | Didn't hear anything | The recording had no speech. | Speak closer or louder; check the microphone. |
+| Lost the microphone (Choose microphone) | The microphone went away before you said anything. | Plug it in again, or pick another. |
 | Copied to clipboard (Insert) | The pane you started in closed, or the paste failed. The text is on the clipboard. | Focus a terminal and click Insert, or paste it yourself. |
 | Couldn't copy · text kept (Show) | The text could not be inserted or copied. It is kept in the popup. | Click Show; copy from the popup. |
 | Joined into one line | The text had line breaks; they became spaces so no line is sent. | Nothing. |
@@ -88,6 +89,8 @@ appears in its place while you dictate and for the note, then goes away. Success
 | Couldn't start dictation (Show) | Earful refused to start for a reason the mod has no words for. | Click Show; `earful status` in a terminal. |
 | This Earful can't type into herdr | The Earful in use is too old or built without the herdr terminal sink. | Update Earful (run setup again; it offers "Update Earful" when the one in use is too old). |
 | Nothing to insert / Couldn't insert | In the popup, Insert again found no kept result, or the paste failed. | Dictate again, or copy the text from the popup. |
+| Focus a terminal, then Insert again | In the popup, the result's pane has closed and no terminal is focused. | Click a terminal, then Insert again. |
+| Couldn't reach Earful (Retry) | In the popup, Earful did not answer or its connection dropped twice. | Click Retry; `earful status` in a terminal shows why. |
 | Couldn't start Earful | The service did not start in 10 seconds. | `earful status` in a terminal shows why. |
 | Dictation lost · Earful stopped | The service exited during a recording. | Dictate again. |
 | Busy · in <pane> / Busy · <app> | A dictation is already running, in that pane or for that app. | Finish it there (or press the key in that pane), then start yours. |
@@ -98,7 +101,7 @@ carry the same three levels as a dot or, for warnings, a warning icon.
 
 ## The popup
 
-The palette entry and a note's Show button open it at the last result; a right-click on the mic opens it at the
+"Voice: settings" and a note's Show button open it at the last result; a right-click on the mic opens it at the
 microphone. It has the last result (Copy, Copy without replacements, Insert again, Clear) and Earful's settings:
 microphone, model, language, vocabulary (terms Whisper should know), replacement rules (`from = to`, one per line)
 and the recording limit. Changes apply to the next dictation; closing the popup with unsaved changes asks first.

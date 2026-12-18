@@ -132,14 +132,17 @@ export function pickerKeyAction(key) {
 
 /**
  * The popup's connection to Earful with its microphone picker: one connection at a time, and no test once the
- * popup has closed. `client` is an RpcClient (`call`, `close`).
+ * popup has closed. `client` is an RpcClient (`call`, `close`, `onClose`). When Earful closes the connection (it
+ * stopped, or dropped a client that read too slowly, #47), the client is let go, so the next action connects again,
+ * and `onDrop()` tells the popup.
  */
 export class PickerConnection {
-  constructor() {
+  constructor({ onDrop = null } = {}) {
     this.picker = new DevicePicker();
     this.client = null;
     this.closed = false;
-    this.call = (method, params) => this.client.call(method, params);
+    this.onDrop = onDrop;
+    this.call = (method, params) => (this.client ? this.client.call(method, params) : Promise.reject(new Error("Not connected to Earful")));
   }
 
   /**
@@ -154,6 +157,14 @@ export class PickerConnection {
       return null;
     }
     this.client = client;
+    client.onClose?.(() => {
+      // Closed on purpose (drop, close) or replaced: nothing to tell.
+      if (this.client !== client) return;
+      this.client = null;
+      // Earful ends a device test with its connection; nothing is left to stop.
+      this.picker.hide(async () => {});
+      if (!this.closed) this.onDrop?.();
+    });
     return client;
   }
 

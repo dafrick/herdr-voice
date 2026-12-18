@@ -95,6 +95,10 @@ export function outcomeForm(outcome, device) {
     case OUTCOME.cancelled:
       return { kind: "discarded" };
     case OUTCOME.no_speech:
+      // The microphone went away before anything was said: not the person's fault (rc.1 UX trial).
+      if (notes.includes(NOTE.mic_lost)) {
+        return { kind: "note", level: "warning", text: "Lost the microphone", action: { label: "Choose microphone", command: "microphone" } };
+      }
       return { kind: "note", level: "info", text: "Didn't hear anything" };
     case OUTCOME.fallback_copied:
       // The same words for every reason (ADR 0012: the reason is shown on request, in the popup).

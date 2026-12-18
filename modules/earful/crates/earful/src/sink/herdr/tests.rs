@@ -717,3 +717,71 @@ fn check_needs_a_target_and_hc() {
     });
     assert_eq!(s.sink.check(Some(&t7())), Err(CheckError::SinkUnavailable));
 }
+
+fn t9() -> Target {
+    Target {
+        terminal: "t9".into(),
+        machine: None,
+    }
+}
+
+#[test]
+fn back_to_back_dictations_into_one_terminal_get_a_space_between() {
+    let s = setup(Fake::bracketed());
+    assert_eq!(s.deliver("Add a test."), inserted(vec![]));
+    assert_eq!(s.deliver("Then run it"), inserted(vec![]));
+    assert_eq!(
+        s.typed(),
+        "\x1b[200~Add a test.\x1b[201~\x1b[200~ Then run it\x1b[201~"
+    );
+}
+
+#[test]
+fn no_space_after_whitespace_before_punctuation_or_in_another_terminal() {
+    let s = setup(Fake::bracketed());
+    s.deliver("one ");
+    s.deliver("two");
+    s.deliver(", three");
+    s.sink.deliver(
+        "four",
+        &DeliverOptions {
+            target: Some(&t9()),
+        },
+    );
+    assert_eq!(
+        s.typed(),
+        "\x1b[200~one \x1b[201~\x1b[200~two\x1b[201~\x1b[200~, three\x1b[201~\x1b[200~four\x1b[201~"
+    );
+}
+
+#[test]
+fn text_that_did_not_reach_the_terminal_does_not_count() {
+    let s = setup(Fake::bracketed());
+    s.deliver("first");
+    s.fake.lock().unwrap().data_fails = true;
+    assert_eq!(s.deliver("lost"), fallback_copied(Reason::InsertFailed));
+    s.fake.lock().unwrap().data_fails = false;
+    s.deliver("second");
+    assert!(
+        s.typed().ends_with("\x1b[200~ second\x1b[201~"),
+        "{:?}",
+        s.typed()
+    );
+}
+
+#[test]
+fn the_space_rule_looks_at_word_characters_only() {
+    let last = |ends_in_space| Last {
+        address: "t7".into(),
+        ends_in_space,
+    };
+    assert!(needs_space(Some(&last(false)), "t7", "Hello"));
+    assert!(needs_space(Some(&last(false)), "t7", "42 files"));
+    assert!(needs_space(Some(&last(false)), "t7", "Ärger"));
+    assert!(!needs_space(Some(&last(true)), "t7", "Hello"));
+    assert!(!needs_space(Some(&last(false)), "t7", "(aside)"));
+    assert!(!needs_space(Some(&last(false)), "t7", " already"));
+    assert!(!needs_space(Some(&last(false)), "t7", ""));
+    assert!(!needs_space(Some(&last(false)), "vps/t7", "Hello"));
+    assert!(!needs_space(None, "t7", "Hello"));
+}

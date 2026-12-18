@@ -99,6 +99,13 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
     "Mic not on screen" now shows the control instead of a herdr notification. The model row was the one that
     cycled through values on a click; the microphone row already opened a list. On rc.1, "Remove the mic" took
     the mic out entirely, so no copy was left to answer the key.
+- [x] 7.16 Mod fixes from the UX trial of rc.1 (design 23): "Voice: start or finish" opens setup before setup and
+  passes the toggle on to the mic otherwise (`mod.open`; "Voice: settings" opens the settings); "Add the mic"
+  switches to our copy when it exists (a stale `main-mic` from rc.1); "Insert again" after the pane closed goes to
+  the focused terminal; `mic_lost` with `no_speech` says "Lost the microphone"; "Couldn't reach Earful" has Retry,
+  the popup's first calls time out, a dropped connection is noticed and made again (#47), and setup connects once
+  more after Earful's idle exit; back-to-back dictations get a space between (Earful's herdr-terminal sink); NixOS
+  gets the Nix install line; journeys for each, and for "Start the dictation service"
 
 ## 8. Release
 

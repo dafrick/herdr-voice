@@ -9,7 +9,9 @@
 // practice dictation (sink `return`) instead, so the person practises with the real control and key.
 //
 // Commands (keys.json, the palette, `herdr-app do herdr-voice.<command>`): `toggle`, `cancel`, `popup`. Other
-// commands are ignored, as the journey runner's readiness probe (`journey-ready`) needs.
+// commands are ignored, as the journey runner's readiness probe (`journey-ready`) needs. herdr delivers them only to
+// copies that run, so the palette's "Voice: start or finish" opens the popup (`mod.open`), which passes `toggle` on
+// to the copy in the layout (lib/palette.js).
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { WebSocket } from "websocket";
@@ -141,7 +143,8 @@ class Mic {
       case "cancel":
         return this.cancel(cx);
       case "popup":
-        return this.openPopup();
+        // The palette's "Voice: settings": the centred dialog the palette used to open with `mod.open`.
+        return this.openPopup(undefined, { dialog: true });
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
         if (this.journey) {
@@ -477,14 +480,18 @@ class Mic {
     }
   }
 
-  /** The popup at `section` (`result`, `microphone`, `setup`); without one, setup until it has ended. */
-  openPopup(section) {
+  /**
+   * The popup at `section` (`result`, `microphone`, `setup`); without one, setup until it has ended. `dialog`: a
+   * centred dialog, as setup always is, rather than a popup at the pointer.
+   */
+  openPopup(section, { dialog = false } = {}) {
     const at = section ?? (this.control.setup || shared(SETUP_DONE_KEY) !== true ? "setup" : "result");
     if (this.control.badge === "kept" && at === "result") this.control.badge = null;
+    const centred = dialog || at === "setup";
     openOverlay({
       mod: "herdr-voice",
-      kind: at === "setup" ? "dialog" : "popup",
-      width: at === "setup" ? 460 : 380,
+      kind: centred ? "dialog" : "popup",
+      width: centred ? 460 : 380,
       height: 560,
       props: { view: "popup", section: at, journey: this.journey },
     });
