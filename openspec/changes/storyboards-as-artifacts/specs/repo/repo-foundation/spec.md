@@ -37,42 +37,43 @@ a module's `docs/journeys/`.
 
 ## ADDED Requirements
 
-### Requirement: Journeys declare their areas
-Each journey SHALL declare the UI areas it goes through as tags, and each area SHALL be a folder of the module's
-`mod/`. A file in one area SHALL import only from its own area and the shared `lib/`, except a declared host.
-`journey-check` SHALL validate this map on every run, whatever changed.
-
-#### Scenario: A journey without areas
-- **GIVEN** a journey file whose top `describe` has no area tag, or a tag that names no folder of `mod/`
-- **WHEN** `just check` runs, whatever changed
-- **THEN** `journey-check` fails and names the file
-
-#### Scenario: An area imports another
-- **GIVEN** a file in `mod/control/` that imports from `mod/popup/`
-- **THEN** `journey-check` fails and names the import
-
 ### Requirement: Selective journey runs
-`journey-check` SHALL run only the journeys that the files changed since the merge base with `origin/main`,
-working tree included, select: an area's file its tagged journeys, a journey file itself, other mod or journey
-files all the module's journeys. The runner, the environment and Earful SHALL select every journey, as SHALL
-changed files that cannot be found; other files SHALL select none.
+`journey-check` SHALL select journeys from the files changed since the merge base with `origin/main`, working
+tree included, renames counted on both sides. Files on an explicit list SHALL select nothing; a changed journey
+file SHALL select that journey; other Earful files SHALL select the `@smoke` paths, except Earful's protocol and
+test mode; every other file SHALL select every journey.
 
 #### Scenario: A docs change
 - **GIVEN** a change to `CONTRIBUTING.md` and an ADR only
 - **WHEN** `just check` runs
 - **THEN** `journey-check` runs no journey and says nothing was selected
 
-#### Scenario: A change in one area
-- **GIVEN** a change to `modules/herdr-voice/mod/setup/install.js`
-- **WHEN** `just check` runs
-- **THEN** `journey-check` runs the journeys tagged `@setup` and no other, naming the file that selected them
+#### Scenario: A journey file alone
+- **GIVEN** a change to `modules/herdr-voice/tests/journeys/paste.journey.ts` only
+- **THEN** only the paste journey runs
 
-#### Scenario: Shared code
+#### Scenario: A deleted journey file
+- **GIVEN** a change that deletes `modules/herdr-voice/tests/journeys/limits.journey.ts` only
+- **THEN** no journey runs and `journey-check` passes
+
+#### Scenario: A mod change
 - **GIVEN** a change to `modules/herdr-voice/mod/lib/rpc.js`
-- **THEN** every herdr-voice journey runs
+- **THEN** every journey runs
 
-#### Scenario: Earful changes
-- **GIVEN** a change to `modules/earful/crates/earful/src/session/run.rs` or to Earful's protocol schema
+#### Scenario: An unknown file
+- **GIVEN** a change to `scripts/lib/tools.ts`, which no list names
+- **THEN** every journey runs
+
+#### Scenario: A move
+- **GIVEN** a change that moves `modules/herdr-voice/mod/lib/footer.js` to `docs/footer.js`
+- **THEN** every journey runs
+
+#### Scenario: Earful code
+- **GIVEN** a change to `modules/earful/crates/earful/src/session/run.rs` only
+- **THEN** the paths tagged `@smoke` run, and no other
+
+#### Scenario: Earful's protocol or test mode
+- **GIVEN** a change to `modules/earful/schema/earful.openrpc.json` or `modules/earful/crates/earful/src/session/testmode.rs`
 - **THEN** every journey runs
 
 #### Scenario: Real-audio journeys are never selected
@@ -83,43 +84,69 @@ changed files that cannot be found; other files SHALL select none.
 - **WHEN** a contributor runs `just journey-check all`
 - **THEN** every journey runs, whatever changed
 
-### Requirement: Journeys that passed are not run again
-`journey-check` SHALL skip the journeys that passed before with the same content of every file the selection
-reads, locally and within one pull request in CI.
+### Requirement: Selection fails safe
+When the changed files cannot be found, `journey-check` SHALL run every journey locally and SHALL fail in CI.
+`journey-check` SHALL fail when no path is tagged `@smoke`.
+
+#### Scenario: No main branch locally
+- **GIVEN** a clone without `origin/main`
+- **WHEN** `just check` runs on a contributor's machine
+- **THEN** every journey runs and the reason is printed
+
+#### Scenario: Shallow clone in CI
+- **GIVEN** a CI checkout without history
+- **THEN** `journey-check` fails and says it cannot find the merge base
+
+### Requirement: Journeys that passed are not run again locally
+`journey-check` SHALL skip the journeys that passed before with the same hash of every file the selection does not
+ignore and of the run's environment. The hash SHALL be taken before and after the run, and no stamp written when
+they differ. CI SHALL keep no stamp.
 
 #### Scenario: A second push
-- **GIVEN** `just check` passed with the setup journeys selected
+- **GIVEN** `just check` passed with every journey selected
 - **WHEN** only a doc changes and `just check` runs again
 - **THEN** no journey runs
 
+#### Scenario: A file changed during the run
+- **GIVEN** `modules/herdr-voice/mod/popup.js` is edited while `journey-check` runs
+- **WHEN** the run passes
+- **THEN** no stamp is written, and the next `just check` runs the journeys again
+
 ### Requirement: Pull request storyboards
-CI SHALL keep the storyboards of every pull request run that ran journeys as a workflow artifact, and SHALL keep
-one comment on the pull request that links them, names the journeys that ran and their result, links main's
-reference for the others, and lists the steps that look different from main's. No job that runs a pull request's
-code SHALL hold a token that can write to the repo.
+A CI run of a pull request that ran journeys SHALL keep their storyboards and failure screenshots as a workflow
+artifact, and its job summary SHALL list the journeys, their results, why each ran, and link the artifact. No job
+that runs a pull request's code SHALL hold a token that can write to the repo.
 
 #### Scenario: A pull request with UI changes
-- **GIVEN** a pull request that changes `modules/herdr-voice/mod/popup/settings.js`
+- **GIVEN** a pull request that changes `modules/herdr-voice/mod/popup.js`
 - **WHEN** CI completes
-- **THEN** the pull request has one comment linking its storyboards artifact, with the journeys tagged `@popup` and
-  their results
+- **THEN** the check job's summary links a `storyboards` artifact with every journey's storyboard
+
+#### Scenario: A failing journey
+- **GIVEN** a pull request whose `dictate` journey fails
+- **THEN** the artifact holds the failure screenshots and the summary names the failing path
 
 #### Scenario: A pull request without UI changes
 - **GIVEN** a pull request that changes only docs
-- **THEN** no journey runs, no artifact is kept and no comment is posted
-
-#### Scenario: Comment updated, not repeated
-- **GIVEN** a pull request with a storyboards comment
-- **WHEN** a new push runs journeys again
-- **THEN** the same comment is updated
+- **THEN** no journey runs and no artifact is kept
 
 ### Requirement: Main's storyboard reference
-After a UI-relevant change lands on main, CI SHALL run every journey and publish the storyboards on the repo's
-GitHub Pages site. Storyboards made by a pull request SHALL NOT be published there.
+CI SHALL run every journey on main every night that main has moved since the last successful full run, and on
+request before a release, and SHALL publish the storyboards on the repo's GitHub Pages site. Only a run on main
+SHALL deploy. A failing full run SHALL keep the last good reference and open or update one issue.
 
-#### Scenario: Main's reference
-- **GIVEN** a merge to main that changes the mod
+#### Scenario: Main moved
+- **GIVEN** a merge to main since the last full run
+- **WHEN** the nightly run starts
 - **THEN** every journey runs and the Pages site shows each journey's storyboard, naming the commit
+
+#### Scenario: Main did not move
+- **GIVEN** no commit on main since the last successful full run
+- **THEN** the nightly run stops without running journeys
+
+#### Scenario: Started from another branch
+- **GIVEN** a maintainer starts the workflow by hand on a branch
+- **THEN** the journeys run and nothing is deployed
 
 #### Scenario: A journey fails on main
 - **GIVEN** a journey that fails in main's full run
