@@ -1,6 +1,6 @@
 # 0018. Write user journeys as tests and generate the storyboards from them
 
-- Status: Accepted
+- Status: Superseded by [0021](0021-journeys-as-tests-storyboards-from-ci.md)
 - Date: 2026-12-15
 - Authors: @dafrick
 - Scope: `modules/**`, `openspec/changes/**`
