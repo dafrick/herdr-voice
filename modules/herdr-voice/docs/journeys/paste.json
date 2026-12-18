@@ -390,7 +390,9 @@
       "id": "insert-nowhere",
       "kind": "you",
       "title": "You press I: “Insert again”, with no terminal focused",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Focus a terminal, then Insert again\""
+      ],
       "column": 7,
       "row": 0,
       "paths": [
@@ -509,7 +511,9 @@
       "id": "insert-focused",
       "kind": "you",
       "title": "You press I: “Insert again”",
-      "checks": [],
+      "checks": [
+        "herdr-voice/popup shows \"Inserted ✓\""
+      ],
       "column": 10,
       "row": 0,
       "paths": [
