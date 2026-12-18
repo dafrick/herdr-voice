@@ -38,7 +38,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 ## 4. Removal of the committed storyboards (one commit of its own, last)
 
-- [ ] 4.1 **Remove the committed storyboards**, in one commit that also adds what guards against their return, so the rule never fails on files still there: `git rm -r modules/herdr-voice/docs/journeys scripts/journeys/sample/docs/journeys`, keeping `modules/herdr-voice/docs/demo.gif`; the `.gitignore` lines; the `journey.committed` rule in `journey-check` with its failing fixture (a tracked file under `docs/journeys/`); `just check` passes
+- [x] 4.1 **Remove the committed storyboards**, in one commit that also adds what guards against their return, so the rule never fails on files still there: `git rm -r modules/herdr-voice/docs/journeys scripts/journeys/sample/docs/journeys`, keeping `modules/herdr-voice/docs/demo.gif`; the `.gitignore` lines; the `journey.committed` rule in `journey-check` with its failing fixture (a tracked file under `docs/journeys/`); `just check` passes
 
 ## 5. Review
 

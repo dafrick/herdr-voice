@@ -5,7 +5,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
+import { cannotRun, committedProblems, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -125,6 +125,30 @@ test("the run's summary: each path that ran, its result (failed, or not run when
   assert.match(summary.selection, /the @smoke paths/);
   const everything = runSummary({ all: "`all` was asked for", smoke: null, journeys: new Map() }, [all[1]], [], "abc");
   assert.equal(everything.paths[0].reason, "`all` was asked for");
+});
+
+test("journey.committed: a tracked file under a docs/journeys/ fails; an untracked one, ignored, or the demo GIF does not", () => {
+  const root = makeTree({
+    "modules/m/docs/demo.gif": "gif",
+    "modules/m/docs/journeys/a.html": "storyboard",
+    "scripts/journeys/sample/docs/journeys/index.html": "storyboard",
+    "docs/journeys-plan.md": "a doc",
+  });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env: cleanGitEnv() });
+  git("init", "-q", "-b", "main");
+  git("add", "modules/m/docs/demo.gif", "docs/journeys-plan.md");
+  assert.deepEqual(committedProblems(root), []);
+  git("add", "-f", "modules/m/docs/journeys/a.html", "scripts/journeys/sample/docs/journeys/index.html");
+  const problems = committedProblems(root);
+  assert.deepEqual(problems.map((p) => [p.file, p.rule]), [
+    ["modules/m/docs/journeys/a.html", "journey.committed"],
+    ["scripts/journeys/sample/docs/journeys/index.html", "journey.committed"],
+  ]);
+  assert.match(problems[0].message, /storyboards are built, never committed \(ADR 0021\)/);
+});
+
+test("the repo commits no storyboards", () => {
+  assert.deepEqual(committedProblems(repoRoot), []);
 });
 
 test("journey-check takes `all` or nothing; any other argument is refused, not ignored", () => {
