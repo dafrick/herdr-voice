@@ -49,8 +49,8 @@ export function outcomeNote(outcome) {
 export class Popup {
   init(_props, cx) {
     const p = props() ?? {};
-    // From `mod.open` (the palette's "Voice: start or finish") there is no section: setup until it has ended, then
-    // the mic's toggle when the mic is in the layout, else the settings, which can add it (lib/palette.js).
+    // From `mod.open` (the palette's "Voice: start or finish") there is no section: the mic's toggle when the mic is
+    // in the layout, else setup until it has ended, then the settings, which can add it (lib/palette.js).
     const start = p.section === undefined && p.view === undefined ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) }) : null;
     /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
     this.forward = start === "toggle";
@@ -775,8 +775,9 @@ export class Popup {
       // "Choose microphone", "Change" and a right-click on the mic open the popup at the microphone list.
       if (this.section === "microphone" && !again) await this.showPicker();
     } catch (e) {
-      console.error(`herdr-voice: couldn't reach Earful: ${e?.message ?? e}`);
-      this.message = this.unreachable(e?.message ?? String(e));
+      console.error(`herdr-voice: couldn't reach Earful: ${e?.message ?? e}${e?.detail ? ` (${e.detail})` : ""}`);
+      // The service that did not start says why in `earful status`; the README sends people there.
+      this.message = this.unreachable(e?.kind === "start" ? "it didn't start" : (e?.message ?? String(e)));
     }
   }
 
@@ -1059,7 +1060,11 @@ export class Popup {
       .id("hv-popup")
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (this.settingsKey(e.key, cx) || this.pickerKey(e.key, cx) || this.keyListKey(e.key, cx)) cx.stop_propagation();
+        // Not connected: Enter is Retry, the only thing that can help (Save needs Earful).
+        if (!this.setupFlow && this.message?.retry && String(e.key).toLowerCase() === "enter" && this.handle.is_focused()) {
+          this.message.action.run(cx);
+          cx.stop_propagation();
+        } else if (this.settingsKey(e.key, cx) || this.pickerKey(e.key, cx) || this.keyListKey(e.key, cx)) cx.stop_propagation();
         else if (e.key === "escape") {
           // herdr closes the popup on Esc in any case; close() asks about unsaved settings (design 22).
           closeOverlay(p.overlay);
@@ -1180,7 +1185,7 @@ export class Popup {
                   .gap(8)
                   .items_center()
                   .child(div().flex_1().min_w_0().text_size(11.5).whitespace_normal().text_color(color(line.level)).child(line.text))
-                  .when(Boolean(line.action), (row) => row.child(button(`hv-footer-action-${i}`, line.action.label, (cx) => line.action.run(cx)))),
+                  .when(Boolean(line.action), (row) => row.child(button(`hv-footer-action-${i}`, line.action.label, (cx) => line.action.run(cx), { key: line.retry ? "Enter" : null }))),
               ),
             ),
         ),

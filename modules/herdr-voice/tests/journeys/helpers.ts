@@ -1,10 +1,12 @@
 // Shared setup of the herdr-voice journeys: the mic floating where design 11 puts it (bottom right of the terminal
 // area; placing it is task 7.7's "Add the mic", so the journeys put it there themselves), Earful's test mode on
 // PATH, and a space with the fake agent.
-import { writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, waitMs } from "../../../../scripts/journeys/journey.ts";
-import type { Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
+import { earfulBinDir, scriptPath } from "../../../../scripts/journeys/lib/earful.ts";
+import type { Earful, Herdr, Journey, JourneyOptions } from "../../../../scripts/journeys/journey.ts";
 
 export const mod = "herdr-voice";
 /** What the popup (and setup in it) shows, for `toShowInMod`. */
@@ -103,17 +105,49 @@ export function writeLock(herdr: Herdr, lock: unknown): void {
 }
 
 /**
- * Opens setup from the palette, as a person does before the mic is placed: two steps, typing (the palette shows)
- * and choosing. `choose` is the id of the second step, whose screenshot is the setup dialog; `palette` the first's,
- * which differs when the mic is on screen.
+ * Opens setup from the palette, as a person does before setup has ended: two steps, typing (the palette shows) and
+ * choosing "Voice: start or finish", which opens setup until it has ended. `choose` is the id of the second step,
+ * whose screenshot is the setup dialog; `palette` the first's, which differs when the mic is on screen.
  */
 export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string, palette = "open-palette"): Promise<void> {
-  await journey.you(palette, "You open the palette and type “set up voice”", branch ? { branch } : {}, async () => {
+  await journey.you(palette, "You open the palette and type “Voice: start”", branch ? { branch } : {}, async () => {
     await herdr.key("p", "Control_L", "Shift_L");
-    await herdr.type("set up voice");
+    await herdr.type("Voice: start");
   });
-  await journey.you(choose, "You choose “Voice: set up and settings”", async () => {
+  await journey.you(choose, "You choose “Voice: start or finish”: setup opens, as setup has not ended", async () => {
     await herdr.key("Return");
     await expect(herdr).toShowOverlay(mod);
+    // Never herdr's "unknown command" (rc.1 UX trial): no copy of the mod runs before setup.
+    await expect(herdr).toReportNoErrors();
   });
+}
+
+/** Stops the Earful service, whoever started it, as its idle exit or `pkill earful` would. */
+export function stopService(earful: Earful): void {
+  spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: earful.env(), timeout: 10_000 });
+}
+
+/** Whether an Earful service runs (its connection file is there). */
+export function serviceRunning(earful: Earful): boolean {
+  return existsSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"));
+}
+
+/** The pid in Earful's connection file, or null; a service killed outright leaves its file behind. */
+export function servicePid(earful: Earful): number | null {
+  try {
+    return (JSON.parse(readFileSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"), "utf8")) as { pid?: number }).pid ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Breaks the path's test script, so a service started from now on fails to start; returns a function that mends
+ * it. `earful version` still answers, so the mod still finds Earful.
+ */
+export function breakScript(herdr: Herdr): () => void {
+  const file = scriptPath(herdr.root);
+  const good = readFileSync(file, "utf8");
+  writeFileSync(file, "not a test script\n");
+  return () => writeFileSync(file, good);
 }

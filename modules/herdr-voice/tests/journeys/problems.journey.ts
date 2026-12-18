@@ -132,6 +132,25 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
+  test("Microphone unplugged before you spoke", async ({ herdr, journey, earful }) => {
+    // Two seconds from "USB Mic", then it is unplugged; nothing was said, so the transcription hears no speech.
+    await earful.start({
+      audio: { source: "wav", path: earful.writeTone(2), at_end: "lost", device: "USB Mic" },
+      transcripts: [{ result: "no_speech", delay_ms: 300 }],
+    });
+    const terminal = await agentReady(herdr, journey);
+    await press(herdr, journey, "press-key-lost-early");
+    await journey.service("unplugged-early", "The USB mic is unplugged before you say anything", { branch: "mic lost before speech" }, async () => {
+      await expect(herdr).toShowInMod(mod, "Lost the microphone", { keep: true });
+    });
+    await journey.outcome("lost-early", "The mic says “Lost the microphone” with “Choose microphone”, not “Didn't hear anything”", async () => {
+      await expect(herdr).toShowInMod(mod, "Lost the microphone");
+      await expect(herdr).toShowInMod(mod, "Choose microphone");
+      await expect(herdr).not.toShowInMod(mod, "Didn't hear anything");
+      await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+    });
+  });
+
   test("Microphone unplugged while recording", async ({ herdr, journey, earful }) => {
     // Twelve seconds of speech from "USB Mic", then it is unplugged; transcription ends only when the path releases
     // the gate "transcribed", so that moment shows.

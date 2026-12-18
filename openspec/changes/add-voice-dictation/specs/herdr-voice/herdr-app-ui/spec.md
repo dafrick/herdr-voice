@@ -268,7 +268,7 @@ the layout, and SHALL never show herdr's "unknown command" error (design 23).
 - **THEN** the three entries are offered, and dictation starts in the focused terminal, or finishes
 
 #### Scenario: Before setup
-- **GIVEN** setup has not ended, so no copy of the mod is in the layout
+- **GIVEN** setup has not ended, and no copy of the mod is in the layout
 - **WHEN** the person runs "Voice: start or finish"
 - **THEN** setup opens, not an error
 

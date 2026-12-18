@@ -116,6 +116,45 @@ test.describe("J1.3 When it can't paste as is", () => {
     });
   });
 
+  test.describe("after setup", () => {
+    test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
+
+    test("Insert again after the pane closed", async ({ herdr, journey, earful }) => {
+      await startEarful(earful, { clipboard: { to: "unavailable" } });
+      const terminal = await agentReady(herdr, journey);
+      await record(herdr, journey);
+      await closePane(herdr, journey, terminal, false);
+      await journey.you("show-kept", "The mic says “Couldn't copy · text kept”; you click Show", { branch: "insert again" }, async () => {
+        await expect(herdr).toShowInMod(mod, "Couldn't copy · text kept", { keep: true });
+        await clickMic(herdr, "right");
+        await expect(herdr).toShowOverlay(mod);
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Insert again", { keep: true });
+        await new Promise((r) => setTimeout(r, 500));
+      });
+      await journey.you("insert-nowhere", "You press I: “Insert again”, with no terminal focused", () => herdr.key("i"));
+      await journey.outcome("focus-first", "The popup says “Focus a terminal, then Insert again”; the text stays", async () => {
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Focus a terminal, then Insert again");
+        await expect(herdr).toShowInMod(`${mod}/popup`, `result:${lines}`);
+      });
+      let other = "";
+      await journey.you("open-other-popup", "You open another agent, then the settings from the palette", async () => {
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+        other = await openAgent(herdr);
+        await herdr.do(`${mod}.popup`);
+        await expect(herdr).toShowOverlay(mod);
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Insert again", { keep: true });
+        await new Promise((r) => setTimeout(r, 500));
+      });
+      await journey.you("insert-focused", "You press I: “Insert again”", () => herdr.key("i"));
+      await journey.outcome("inserted-focused", "The text is in the focused agent's input, not sent; the button says “Inserted ✓”", async () => {
+        await expect(herdr).toShowInTerminal(other, "> Rename the config loader");
+        await expect(herdr).not.toShowInTerminal(other, "sent:");
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓");
+      });
+    });
+  });
+
   test("Line breaks joined", async ({ herdr, journey, earful }) => {
     await startEarful(earful);
     const terminal = await agentReady(herdr, journey, { paste: false });

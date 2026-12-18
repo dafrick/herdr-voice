@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
+import { agentReady, breakScript, floatBounds, mod, openAgent, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
@@ -38,12 +38,12 @@ async function catalogue(earful: Earful, { hold = [], broken = [] }: { hold?: st
 const CLOSE_BUTTON = [836, 158] as const;
 
 /**
- * Opens the popup from the palette's entry (`mod.open`), at the last result and settings, since setup has ended.
- * Not with a right-click: that opens the microphone list, whose live levels a loaded machine may not read fast
- * enough, and Earful then drops the popup's connection.
+ * Opens the popup as the palette's "Voice: settings" does (`herdr-voice.popup`), at the last result and settings,
+ * since setup has ended. Not with a right-click: that opens the microphone list, whose live levels a loaded machine
+ * may not read fast enough, and Earful then drops the popup's connection.
  */
 async function openSettings(herdr: Herdr): Promise<void> {
-  await herdr.do("mod.open", { name: mod });
+  await herdr.do(`${mod}.popup`);
   await expect(herdr).toShowOverlay(mod);
   await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space", { keep: true });
   // The popup takes the keyboard once it is drawn (it focuses itself again after 300 ms).
@@ -56,6 +56,15 @@ async function rightClickMic(herdr: Herdr): Promise<void> {
   await herdr.click(Math.round(x + w / 2), Math.round(y + h / 2), 3);
   await expect(herdr).toShowOverlay(mod);
   await new Promise((r) => setTimeout(r, 500));
+}
+
+/** A layout's title, from the file herdr keeps it in (empty until it is there). */
+function layoutTitle(herdr: Herdr, name: string): string {
+  try {
+    return (JSON.parse(readFileSync(join(herdr.home, "layouts", `${name}.json`), "utf8")) as { title?: string }).title ?? "";
+  } catch {
+    return "";
+  }
 }
 
 /** Waits until Earful's config.toml sets `key` to the string `value`. */
@@ -426,6 +435,75 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowLayout("main-mic");
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
       await expect(herdr).toShowInMod(popup, "Remove the mic");
+    });
+  });
+
+  test("Earful unreachable", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-settings-reach", "You open the settings from the palette", { branch: "Earful unreachable" }, () => openSettings(herdr));
+    const first = servicePid(earful);
+    await journey.service("earful-killed", "Earful stops all at once (it crashed, or dropped a slow connection, #47); the popup connects again, which starts it", async () => {
+      earful.kill();
+      await herdr.waitFor(() => ![null, first].includes(servicePid(earful)), waitMs, "the popup to start Earful again");
+    });
+    await journey.check("reconnected", "Nothing changed for you: the settings are there, no error", async () => {
+      await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
+      await expect(herdr).toShowInMod(popup, "language:Auto-detect");
+      await expect(herdr).not.toShowInMod(popup, "Retry");
+    });
+    let mend = () => {};
+    await journey.service("earful-gone", "Earful stops again, and this time it can't start", async () => {
+      mend = breakScript(herdr);
+      const pid = servicePid(earful);
+      if (pid) process.kill(pid, "SIGKILL");
+      await expect(herdr).toShowInMod(popup, "Retry");
+    });
+    await journey.check("unreachable", "The popup says “Couldn't reach Earful”, with Retry", async () => {
+      await expect(herdr).toShowInMod(popup, "Couldn't reach Earful: it didn't start");
+      await expect(herdr).toShowInMod(popup, "Retry");
+    });
+    await journey.you("retry", "Whatever stopped it is fixed; you press Enter: “Retry”", async () => {
+      mend();
+      await herdr.key("Return");
+    });
+    await journey.outcome("reached-again", "Earful runs again; the popup has its settings back, no error", async () => {
+      await expect(herdr).not.toShowInMod(popup, "Couldn't reach Earful: it didn't start");
+      await expect(herdr).not.toShowInMod(popup, "Retry");
+      await expect(herdr).toShowInMod(popup, "language:Auto-detect");
+      expect(servicePid(earful)).not.toBeNull();
+    });
+  });
+
+  test("A copy left without the mic", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.note("stale-copy", "An earlier version left your copy “Herdr + mic” without the mic; herdr's own “Herdr” is shown", { branch: "copy left without the mic" }, async () => {
+      await herdr.do("layout.switch", { name: "main" });
+      await expect(herdr).toShowLayout("main");
+      await herdr.do("layout.clone", { name: "main", as: "main-mic" });
+      await herdr.do("layout.switch", { name: "main" });
+      await expect(herdr).toShowLayout("main");
+    });
+    await journey.you("palette-no-mic", "You open the palette, type “Voice: start” and choose “Voice: start or finish”", async () => {
+      await herdr.key("p", "Control_L", "Shift_L");
+      await herdr.type("Voice: start");
+      await herdr.key("Return");
+      await expect(herdr).toShowOverlay(mod);
+    });
+    await journey.check("no-mic-here", "No error: the settings say this layout has no mic, and offer to add it", async () => {
+      await expect(herdr).toReportNoErrors();
+      await expect(herdr).toShowInMod(popup, "This layout has no mic, so dictation can't start here");
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    await journey.you("add-to-copy", "You press A: “Add the mic”", () => herdr.key("a"));
+    await journey.outcome("copy-mended", "herdr switches to your copy, the mic is on it, and Settings name it “Herdr + mic”", async () => {
+      await expect(herdr).toShowLayout("main-mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+      await herdr.waitFor(() => layoutTitle(herdr, "main-mic") === "Herdr + mic", waitMs, "the copy's title to be “Herdr + mic”");
+      await expect(herdr).toShowInMod(popup, "Remove the mic");
+      await expect(herdr).not.toShowInMod(popup, "Couldn't change the layout");
     });
   });
 

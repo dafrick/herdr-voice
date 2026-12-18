@@ -5,9 +5,9 @@
 // with a model catalogue served the same way (the test-script format, documented on `Script` in Earful's script.rs).
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { clickMic, mod, openAgent, openSetup, options, popup, writeLock } from "./helpers.ts";
+import { breakScript, clickMic, mod, openAgent, openSetup, options, popup, serviceRunning, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -151,6 +151,47 @@ test.describe("J1.2 Install, first run and practice", () => {
         const keys = JSON.parse(readFileSync(join(herdr.home, "keys.json"), "utf8")) as { global: Record<string, string> };
         expect(keys.global["ctrl-space"]).toBe(action);
         expect(keys.global.f8).toBe("herdr-voice.toggle");
+      });
+    });
+
+    test("Earful stops while setup is open", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful);
+      await journey.note("start-stops", "Earful and a model are there; you start setup", () => {});
+      await openSetup(herdr, journey, "choose-setup-stops", "Earful stops");
+      await journey.check("setup-at-key", "Setup uses Earful and asks for the key", async () => {
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+        await expect(herdr).toShowInMod(popup, "step:key");
+      });
+      await journey.service("idle-exit", "Earful stops by itself (its idle exit); setup connects again, which starts it", async () => {
+        stopService(earful);
+        await herdr.waitFor(() => serviceRunning(earful), waitMs, "setup to start Earful again");
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+      });
+      await journey.check("still-at-key", "Nothing changed for you: setup still asks for the key", async () => {
+        await expect(herdr).toShowInMod(popup, "step:key");
+        await expect(herdr).not.toShowInMod(popup, "Start Earful");
+      });
+      let mend = () => {};
+      await journey.service("cannot-start", "Earful stops again, and this time it can't start", { branch: "can't start" }, async () => {
+        mend = breakScript(herdr);
+        stopService(earful);
+        await expect(herdr).toShowInMod(popup, "Start Earful");
+      });
+      await journey.check("start-service", "Setup shows “Start the dictation service” with “Start Earful”, and why it couldn't", async () => {
+        await expect(herdr).toShowInMod(popup, "step:earful");
+        await expect(herdr).toShowInMod(popup, "Start the dictation service");
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is installed but not running.`);
+        await expect(herdr).toShowInMod(popup, "Start Earful");
+      });
+      await journey.you("start-earful", "Whatever stopped it is fixed; you press Enter: “Start Earful”", async () => {
+        mend();
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "step:key");
+      });
+      await journey.outcome("started-again", "Earful runs again and setup goes on at the key", async () => {
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+        await expect(herdr).toShowInMod(popup, "step:key");
+        expect(serviceRunning(earful)).toBe(true);
       });
     });
 
@@ -681,11 +722,11 @@ async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
     await herdr.key("Return");
     await expect(herdr).not.toShowOverlay(mod);
   });
-  await journey.you("open-palette-done", "Later, you open the palette and type “set up voice”", async () => {
+  await journey.you("open-palette-done", "Later, you open the palette and type “Voice: settings”", async () => {
     await herdr.key("p", "Control_L", "Shift_L");
-    await herdr.type("set up voice");
+    await herdr.type("Voice: settings");
   });
-  await journey.you("choose-settings", "You choose “Voice: set up and settings”", async () => {
+  await journey.you("choose-settings", "You choose “Voice: settings”", async () => {
     await herdr.key("Return");
     await expect(herdr).toShowOverlay(mod);
   });

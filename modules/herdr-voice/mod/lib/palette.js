@@ -5,11 +5,12 @@
 // herdr imports, so Node tests it (tests/unit/palette.test.ts).
 
 /**
- * What "Voice: start or finish" does: `setup` until setup has ended (`setupDone`), `toggle` (forwarded to the mic,
- * which starts or finishes) when a copy of the mic is in the shown layout (`mic`: `shown` or `hidden`, from
- * placement.js `micIn`), else `settings`, which offer "Add the mic".
+ * What "Voice: start or finish" does: `toggle` (forwarded to the mic, which starts or finishes, or opens setup when
+ * Earful or a model is missing, as the key does) when a copy of the mic is in the shown layout (`mic`: `shown` or
+ * `hidden`, from placement.js `micIn`); else `setup` until setup has ended (`setupDone`), then `settings`, which
+ * offer "Add the mic".
  */
 export function paletteStart({ setupDone, mic }) {
-  if (!setupDone) return "setup";
-  return mic ? "toggle" : "settings";
+  if (mic) return "toggle";
+  return setupDone ? "settings" : "setup";
 }
