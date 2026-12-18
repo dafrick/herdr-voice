@@ -464,7 +464,11 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowInMod(popup, "Save");
       await expect(herdr).not.toShowInMod(popup, "Retry");
     });
-    await journey.you("save-after-reconnect", "You press Enter: “Save”", () => herdr.key("Return"));
+    await journey.you("save-after-reconnect", "You press Enter: “Save”", async () => {
+      await herdr.key("Return");
+      // The step's picture waits for the save, so it never shows Save and Saved ✓ by turns.
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
     await journey.outcome("saved-after-reconnect", "Save goes through the new connection: German is saved", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");
       await savedAs(herdr, earful, "language", "de");
