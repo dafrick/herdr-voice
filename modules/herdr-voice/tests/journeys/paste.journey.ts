@@ -131,7 +131,11 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Insert again", { keep: true });
         await new Promise((r) => setTimeout(r, 500));
       });
-      await journey.you("insert-nowhere", "You press I: “Insert again”, with no terminal focused", () => herdr.key("i"));
+      await journey.you("insert-nowhere", "You press I: “Insert again”, with no terminal focused", async () => {
+        await herdr.key("i");
+        // The step's picture waits for the answer, so it never shows the popup before or after it by turns.
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Focus a terminal, then Insert again", { keep: true });
+      });
       await journey.outcome("focus-first", "The popup says “Focus a terminal, then Insert again”; the text stays", async () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Focus a terminal, then Insert again");
         await expect(herdr).toShowInMod(`${mod}/popup`, `result:${lines}`);
@@ -146,7 +150,10 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Insert again", { keep: true });
         await new Promise((r) => setTimeout(r, 500));
       });
-      await journey.you("insert-focused", "You press I: “Insert again”", () => herdr.key("i"));
+      await journey.you("insert-focused", "You press I: “Insert again”", async () => {
+        await herdr.key("i");
+        await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓", { keep: true });
+      });
       await journey.outcome("inserted-focused", "The text is in the focused agent's input, not sent; the button says “Inserted ✓”", async () => {
         await expect(herdr).toShowInTerminal(other, "> Rename the config loader");
         await expect(herdr).not.toShowInTerminal(other, "sent:");
