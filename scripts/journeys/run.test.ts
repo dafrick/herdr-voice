@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { makeTree } from "../lib/fixture.ts";
-import { cannotRun, demoProblem } from "./run.ts";
+import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
+import { repoRoot } from "../lib/repo.ts";
+import { cannotRun, demoProblem, selectionFor, parseListing, pathsFor, planOf, problemsAfterRun, testList } from "./run.ts";
+import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
   assert.match(cannotRun({}, "darwin")!, /Linux only/);
@@ -11,18 +14,99 @@ test("journeys need Linux and the dev shell; elsewhere journey-check says why", 
   assert.match(cannotRun({ EARFUL_JOURNEY_VK_ICD: "/x.json", PATH: "/nonexistent" }, "linux")!, /herdr-app not found/);
 });
 
-test("journey-check names the demo GIF when it is out of date, not committed or left over", () => {
+const project = { name: "m", testDir: "modules/m/tests/journeys", demo: "modules/m/docs/demo.gif", mods: [] };
+const path = (file: string, title: string, tags: string[] = []): JourneyPath => ({ project: "m", file: `modules/m/tests/journeys/${file}`, titles: ["J", title], tags });
+const all = [path("a.journey.ts", "One", ["@smoke"]), path("a.journey.ts", "Two"), path("b.journey.ts", "Three")];
+
+test("the demo GIF: not committed, out of date beyond the tolerance, or left over when no journey made one", () => {
   const dir = makeTree({});
-  const project = { name: "m", testDir: "t", docs: "modules/m/docs/journeys", demo: "modules/m/docs/demo.gif", mods: [] };
   const [committed, fresh] = [join(dir, "committed.gif"), join(dir, "fresh.gif")];
-  const message = () => demoProblem(project, committed, fresh)?.message ?? null;
-  assert.equal(message(), null);
+  const same = () => null;
+  const off = () => "frame 2 differs beyond the screenshot tolerance";
+  assert.equal(demoProblem(project, committed, fresh, true, same), null);
   writeFileSync(fresh, "gif");
-  assert.match(message()!, /is not committed/);
+  assert.match(demoProblem(project, committed, fresh, true, same)!.message, /is not committed/);
   writeFileSync(committed, "gif");
-  assert.equal(message(), null);
-  writeFileSync(fresh, "other");
-  assert.match(message()!, /is out of date; run `just journey-run`/);
-  assert.equal(demoProblem(project, committed, fresh)?.file, "modules/m/docs/demo.gif");
-  assert.match(demoProblem(project, committed, join(dir, "none.gif"))!.message, /is left over/);
+  assert.equal(demoProblem(project, committed, fresh, true, same), null);
+  assert.match(demoProblem(project, committed, fresh, true, off)!.message, /is out of date: frame 2 differs/);
+  assert.equal(demoProblem(project, committed, fresh, true, off)!.file, "modules/m/docs/demo.gif");
+  const none = join(dir, "none.gif");
+  assert.match(demoProblem(project, committed, none, true, same)!.message, /is left over/);
+  // A run of some paths says nothing about a demo it did not run.
+  assert.equal(demoProblem(project, committed, none, false, same), null);
+});
+
+test("journey-check fails on a failing journey and a stale demo GIF, never on pictures that moved", () => {
+  const root = makeTree({
+    // A committed storyboard whose screenshot no longer matches: no longer compared.
+    "modules/m/docs/journeys/a/step.png": "old pixels",
+    "modules/m/docs/demo.gif": "gif",
+  });
+  const out = makeTree({ "m/demo.gif": "gif", "m/a/step.png": "moved pixels" });
+  assert.deepEqual(problemsAfterRun(0, [project], all, all, root, out, () => null), []);
+  assert.deepEqual(problemsAfterRun(1, [project], all, all, root, out, () => null).map((p) => p.rule), ["journey.failed"]);
+  assert.deepEqual(problemsAfterRun(0, [project], all, all, root, out, () => "frame 1 differs").map((p) => p.rule), ["journey.demo"]);
+});
+
+test("the paths of a selection: everything, the @smoke paths, journey files, or their union", () => {
+  const ids = (s: Parameters<typeof pathsFor>[0]) => pathsFor(s, all).map((p) => p.titles[1]);
+  assert.deepEqual(ids({ all: "x", smoke: null, journeys: new Map() }), ["One", "Two", "Three"]);
+  assert.deepEqual(ids({ all: null, smoke: "x", journeys: new Map() }), ["One"]);
+  assert.deepEqual(ids({ all: null, smoke: "x", journeys: new Map([["modules/m/tests/journeys/b.journey.ts", "x"]]) }), ["One", "Three"]);
+});
+
+test("the test list names each path by project, file and titles; the plan counts each journey's paths", () => {
+  assert.equal(testList([all[0]]), "[m] › ../../modules/m/tests/journeys/a.journey.ts › J › One\n");
+  assert.throws(() => testList([path("a.journey.ts", "A > B")]), /cannot hold/);
+  assert.deepEqual(planOf(all, "abc").totals, { m: { a: 2, b: 1 } });
+});
+
+test("Playwright's listing becomes paths, with the tags of each test", () => {
+  const json = JSON.stringify({
+    suites: [{
+      title: "../../modules/m/tests/journeys/a.journey.ts",
+      specs: [],
+      suites: [{ title: "J", specs: [{ title: "One", file: "../../modules/m/tests/journeys/a.journey.ts", tags: ["smoke"], tests: [{ projectName: "m" }] }] }],
+    }],
+  });
+  assert.deepEqual(parseListing(json), [{ project: "m", file: "modules/m/tests/journeys/a.journey.ts", titles: ["J", "One"], tags: ["@smoke"] }]);
+});
+
+function git(root: string, ...args: string[]): void {
+  execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: root, stdio: "ignore", env: cleanGitEnv() });
+}
+
+test("`check all` needs no merge base and no history: it plans in a shallow checkout in CI; without `all` it fails there", () => {
+  // A repo with these scripts, main at its first commit and a branch one commit ahead.
+  const origin = makeTree({ "README.md": "x\n", "modules/m/tests/journeys/a.journey.ts": "" });
+  cpSync(join(repoRoot, "scripts"), join(origin, "scripts"), { recursive: true });
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "add", ".");
+  git(origin, "commit", "-q", "-m", "first");
+  git(origin, "checkout", "-q", "-b", "release");
+  writeTree(origin, { "modules/m/mod/a.js": "a\n" });
+  git(origin, "add", ".");
+  git(origin, "commit", "-q", "-m", "second");
+  const shallow = makeTree({});
+  git(shallow, "clone", "-q", "--depth", "1", "--branch", "release", `file://${origin}`, ".");
+  git(shallow, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/main:refs/remotes/origin/main");
+  const plan = (...args: string[]) => spawnSync("node", ["scripts/journeys/run.ts", "plan", ...args], { cwd: shallow, encoding: "utf8", env: { ...cleanGitEnv(), CI: "true" } });
+  const all = plan("all");
+  assert.equal(all.status, 0, all.stderr);
+  assert.match(all.stdout, /every journey \(`all` was asked for\)/);
+  const selected = plan();
+  assert.equal(selected.status, 1);
+  assert.match(selected.stderr, /cannot find the merge base/);
+});
+
+test("journey-check takes `all` or nothing; any other argument is refused, not ignored", () => {
+  assert.equal(selectionFor(["all"]).all, "`all` was asked for");
+  assert.throws(() => selectionFor(["dictate"]), /journey-check takes only `all`.*just journey-run dictate/);
+  assert.throws(() => selectionFor(["all", "smoke"]), /journey-check takes only `all`/);
+});
+
+test("Playwright itself never runs a real-audio journey, even for `all`", async () => {
+  const config = (await import("./playwright.config.ts")).default;
+  assert.equal(config.testMatch, "**/*.journey.ts");
+  assert.equal(config.testIgnore, "**/*.real.journey.ts");
 });

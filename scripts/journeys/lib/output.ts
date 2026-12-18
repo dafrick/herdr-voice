@@ -1,12 +1,13 @@
-// Writes a module's docs/journeys/ from the journey graphs and the screenshots of a run (design 2g), and compares two
-// such folders for `journey-check`. Output is deterministic: no timestamps, sorted keys and lists, and a screenshot
-// within the tolerance of the one already there is kept as it is, so a rerun on another machine changes nothing.
+// Writes a project's storyboards from the journey graphs and the screenshots of a run (design 2g), and compares the
+// demo GIF with the committed one frame by frame (storyboards-as-artifacts design 7). Output is deterministic: no
+// timestamps, sorted keys and lists, and a screenshot within the tolerance of the one already there is kept as it is.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
+import type { RunInfo } from "./storyboard.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
@@ -125,7 +126,7 @@ export const realTools: Tools = {
   },
 };
 
-/** JSON with a newline at the end: the graph file, which `journey-check` compares exactly. */
+/** JSON with a newline at the end: the graph file. */
 export function graphJson(g: Graph): string {
   return `${JSON.stringify(g, null, 2)}\n`;
 }
@@ -147,7 +148,7 @@ function writeIfChanged(file: string, text: string, changed: string[], rel: stri
 
 /** A module's demo GIF: where it goes, and the demo journey's frames, or null when the module has none. */
 export interface Demo {
-  /** The module's docs/demo.gif (in `journey-check`, a copy of it). */
+  /** Where the run writes the demo GIF (run.ts compares it with the committed docs/demo.gif). */
   out: string;
   journey: { name: string; look: GifLook; frames: DemoFrame[] } | null;
 }
@@ -177,13 +178,14 @@ function keepShot(src: string, outDir: string, rel: string, changed: string[], t
  */
 export function writeJourneys(
   outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools, demo?: Demo,
+  run?: RunInfo,
 ): string[] {
   const changed: string[] = [];
   const expected = new Set<string>([files.index]);
   for (const g of graphs) {
     const graphChanged = writeIfChanged(join(outDir, files.graph(g.journey)), graphJson(g), changed, files.graph(g.journey));
     expected.add(files.graph(g.journey));
-    writeIfChanged(join(outDir, files.storyboard(g.journey)), renderStoryboard(g), changed, files.storyboard(g.journey));
+    writeIfChanged(join(outDir, files.storyboard(g.journey)), renderStoryboard(g, run), changed, files.storyboard(g.journey));
     expected.add(files.storyboard(g.journey));
 
     const newShots = new Set<string>();
@@ -204,7 +206,7 @@ export function writeJourneys(
       changed.push(rel);
     }
   }
-  writeIfChanged(join(outDir, files.index), renderIndex(title, graphs), changed, files.index);
+  writeIfChanged(join(outDir, files.index), renderIndex(title, graphs, run), changed, files.index);
   if (demo) writeDemo(outDir, demo, shots, expected, changed, tools);
 
   for (const rel of listFiles(outDir)) {
@@ -222,6 +224,7 @@ export function writeJourneys(
  */
 function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): void {
   const shown = relative(outDir, demo.out);
+  if (!shown.startsWith("..")) expected.add(shown);
   if (!demo.journey) {
     if (existsSync(demo.out)) {
       rmSync(demo.out);
@@ -263,26 +266,6 @@ function removeEmptyDirs(dir: string): void {
     removeEmptyDirs(sub);
     if (readdirSync(sub).length === 0) rmdirSync(sub);
   }
-}
-
-/** The files that differ between two docs/journeys/ folders: missing, extra or with other bytes. */
-export function differences(expectedDir: string, actualDir: string): { file: string; problem: "missing" | "extra" | "changed" }[] {
-  const exp = listFiles(expectedDir);
-  const act = new Set(listFiles(actualDir));
-  const out: { file: string; problem: "missing" | "extra" | "changed" }[] = [];
-  for (const f of exp) {
-    if (!act.has(f)) out.push({ file: f, problem: "extra" });
-    else if (!readFileSync(join(expectedDir, f)).equals(readFileSync(join(actualDir, f)))) out.push({ file: f, problem: "changed" });
-    act.delete(f);
-  }
-  for (const f of act) out.push({ file: f, problem: "missing" });
-  return out.sort((a, b) => (a.file < b.file ? -1 : 1));
-}
-
-/** The journey a generated file belongs to: the longest journey name it starts with, or null (the index). */
-export function journeyOf(file: string, journeys: string[]): string | null {
-  const hits = journeys.filter((j) => file === `${j}.json` || file === `${j}.html` || file.startsWith(`${j}/`) || file.startsWith(`${j}-`));
-  return hits.sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
 /**
@@ -336,4 +319,34 @@ export function explainDifference(a: string, b: string, dir: string, name: strin
     ? "the screenshots have different sizes"
     : `${d.different} of ${d.total} pixels differ${d.box ? ` within x ${d.box.x0}-${d.box.x1}, y ${d.box.y0}-${d.box.y1} (of 1100 x ${Math.round(d.total / 1100)})` : ""}`;
   return `${what}; saved ${fa}, ${fb} and ${fd}`;
+}
+
+/** A GIF's frames, coalesced into full pictures in `dir`, and each frame's time in 1/100 s. */
+function gifFrames(file: string, dir: string): { files: string[]; delays: number[] } {
+  const delays = tool("magick", ["identify", "-format", "%T\n", file]);
+  if (delays.status !== 0) throw new Error(`magick could not read ${file}: ${delays.output}`);
+  mkdirSync(dir, { recursive: true });
+  const r = tool("magick", [file, "-coalesce", join(dir, "frame-%04d.png")]);
+  if (r.status !== 0) throw new Error(`magick could not split ${file}: ${r.output}`);
+  return { files: readdirSync(dir).filter((f) => f.endsWith(".png")).sort().map((f) => join(dir, f)), delays: delays.output.trim().split("\n").map(Number) };
+}
+
+/**
+ * How a fresh demo GIF differs from the committed one, or null when it does not: the frame count and each frame's
+ * time must be equal, and each frame the same picture within `tolerance` (GIF palettes may round colours apart).
+ */
+export function gifDifference(committed: string, fresh: string, tools: Pick<Tools, "similar"> = realTools): string | null {
+  const dir = mkdtempSync(join(tmpdir(), "journey-gif-compare-"));
+  try {
+    const a = gifFrames(committed, join(dir, "a"));
+    const b = gifFrames(fresh, join(dir, "b"));
+    if (a.files.length !== b.files.length) return `it had ${a.files.length} frames, now ${b.files.length}`;
+    for (let i = 0; i < a.files.length; i++) {
+      if (a.delays[i] !== b.delays[i]) return `frame ${i + 1} shows for ${a.delays[i] * 10} ms, now ${b.delays[i] * 10} ms`;
+      if (!tools.similar(a.files[i], b.files[i])) return `frame ${i + 1} differs beyond the screenshot tolerance`;
+    }
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

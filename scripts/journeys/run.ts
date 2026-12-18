@@ -1,124 +1,272 @@
-// `just journey-run` and `just journey-check` (ADR 0018, design 2g). Run through scripts/dev.ts, so herdr-app's
-// files stay under .dev/ (design 2i).
+// `just journey-run` and `just journey-check` (ADR 0021, storyboards-as-artifacts designs 4, 7 and 8). Run through
+// scripts/dev.ts, so herdr-app's files stay under .dev/ (design 2i).
 //
-//   node scripts/journeys/run.ts run     check that two sandboxes at once share nothing (isolation-check.ts), then run
-//                                        every journey and write each module's docs/journeys/
-//   node scripts/journeys/run.ts check   run every journey into a copy of docs/journeys/ and fail on any difference
+//   node scripts/journeys/run.ts run [journey…|all]  run the selected journeys (default: what the changes select),
+//                                                    write their storyboards to .dev/journeys/storyboards/, and
+//                                                    rewrite a module's docs/demo.gif when its demo changed
+//   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails or a demo
+//                                                    GIF is stale; `all` runs every journey and needs no git history
+//   node scripts/journeys/run.ts plan [all]          print the selection and run nothing
 //
-// journey-check writes into a copy of the committed output with the same writer as journey-run, which keeps a
-// screenshot that is within tolerance of the committed one. So the copy matches byte for byte unless a graph, an
-// assertion, a storyboard or a screenshot beyond the tolerance changed, or a file is missing or left over.
+// Journeys pass or fail as tests: their pictures are never compared with committed ones, except the demo GIF.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { formatProblem, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
-import { differences, explainDifference, journeyOf } from "./lib/output.ts";
-import { failuresDir, journeyProjects } from "./lib/projects.ts";
+import { cleanGitEnv } from "../lib/tools.ts";
+import { gifDifference } from "./lib/output.ts";
+import { failuresDir, journeyProjects, storyboardsDir } from "./lib/projects.ts";
 import type { JourneyProjectSpec } from "./lib/projects.ts";
+import type { Plan } from "./reporter.ts";
+import { describeSelection, selectChanged } from "./select.ts";
+import type { Selection } from "./select.ts";
 
-const config = join(repoRoot, "scripts/journeys/playwright.config.ts");
+const configDir = join(repoRoot, "scripts/journeys");
+const config = join(configDir, "playwright.config.ts");
 
-function playwright(env: Record<string, string>): number {
-  const r = spawnSync("pnpm", ["exec", "playwright", "test", "-c", config], {
+/** One path of a journey: one test, as Playwright lists it. */
+export interface JourneyPath {
+  project: string;
+  /** The journey file, relative to the repo root. */
+  file: string;
+  /** The titles of its describes and the test. */
+  titles: string[];
+  tags: string[];
+}
+
+/** A path's name in logs, the test list and the stamp: `project › file › describe › title`. */
+export const pathId = (p: JourneyPath) => [p.project, p.file, ...p.titles].join(" › ");
+
+/** The journey's name: its file name without `.journey.ts`. */
+export const journeyOfFile = (file: string) => basename(file).replace(/\.journey\.ts$/, "");
+
+function pnpmPlaywright(args: string[], env: Record<string, string>, capture: boolean): { status: number; stdout: string; stderr: string } {
+  const r = spawnSync("pnpm", ["exec", "playwright", "test", "-c", config, ...args], {
     cwd: repoRoot,
-    stdio: "inherit",
+    stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
     env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", ...env },
   });
-  if (r.error) {
-    console.error(`pnpm: ${r.error.message}; enter the dev shell (nix develop)`);
-    return 127;
+  if (r.error) return { status: 127, stdout: "", stderr: `pnpm: ${r.error.message}; enter the dev shell (nix develop)` };
+  return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+interface ListedSuite {
+  title: string;
+  file?: string;
+  specs?: { title: string; file: string; tags?: string[]; tests: { projectName: string; tags?: string[] }[] }[];
+  suites?: ListedSuite[];
+}
+
+/** Every path of every journey, from Playwright's JSON listing (`--list`), which loads the files and runs nothing. */
+export function parseListing(json: string): JourneyPath[] {
+  const out: JourneyPath[] = [];
+  const walk = (s: ListedSuite, titles: string[]) => {
+    for (const spec of s.specs ?? []) {
+      for (const t of spec.tests) {
+        const file = relative(repoRoot, join(configDir, spec.file)).split("\\").join("/");
+        out.push({ project: t.projectName, file, titles: [...titles, spec.title], tags: [...new Set([...(spec.tags ?? []), ...(t.tags ?? [])])].map((x) => x.replace(/^@?/, "@")) });
+      }
+    }
+    for (const c of s.suites ?? []) walk(c, [...titles, c.title]);
+  };
+  for (const fileSuite of (JSON.parse(json) as { suites: ListedSuite[] }).suites) walk(fileSuite, []);
+  return out;
+}
+
+function listPaths(): JourneyPath[] {
+  const r = pnpmPlaywright(["--list", "--reporter=json"], {}, true);
+  if (r.status !== 0) throw new Error(`playwright could not list the journeys:\n${r.stderr}${r.stdout.slice(0, 4000)}`);
+  return parseListing(r.stdout);
+}
+
+/** The paths a selection takes. */
+export function pathsFor(s: Selection, paths: JourneyPath[]): JourneyPath[] {
+  if (s.all) return paths;
+  return paths.filter((p) => (s.smoke !== null && p.tags.includes("@smoke")) || s.journeys.has(p.file));
+}
+
+/** Playwright's `--test-list` file: one path per line, its file relative to the config's folder. */
+export function testList(paths: JourneyPath[]): string {
+  return paths.map((p) => {
+    for (const t of p.titles) if (/[›>]/.test(t)) throw new Error(`${p.file}: title "${t}" has › or >, which a test list cannot hold`);
+    return [`[${p.project}]`, relative(configDir, join(repoRoot, p.file)).split("\\").join("/"), ...p.titles].join(" › ");
+  }).join("\n") + "\n";
+}
+
+/** What the pages name as their commit: the short hash, with "and local changes" when the tree differs from it. */
+export function commitName(root = repoRoot): string {
+  const head = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: root, encoding: "utf8", env: cleanGitEnv() });
+  if (head.status !== 0) return "an unknown commit";
+  const dirty = spawnSync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: root, encoding: "utf8", env: cleanGitEnv() });
+  return `${head.stdout.trim()}${dirty.stdout.trim() ? " and local changes" : ""}`;
+}
+
+/** The plan for the reporter: the commit and each journey's number of paths in all. */
+export function planOf(all: JourneyPath[], commit: string): Plan {
+  const totals: Plan["totals"] = {};
+  for (const p of all) {
+    const j = journeyOfFile(p.file);
+    (totals[p.project] ??= {})[j] = (totals[p.project][j] ?? 0) + 1;
   }
-  return r.status ?? 1;
+  return { commit, totals };
 }
 
-/** The problems journey-check reports: each differing file, named by its journey. */
-export function staleProblems(project: JourneyProjectSpec, committed: string, fresh: string): Problem[] {
-  const journeys = [...new Set([...listJourneys(committed), ...listJourneys(fresh)])];
-  const what = { missing: "is not committed", extra: "is left over; delete it", changed: "is out of date" };
-  return differences(committed, fresh).map((d) => {
-    const j = journeyOf(d.file, journeys);
-    // A screenshot beyond the tolerance: say what changed, and keep both for a look.
-    const why = d.problem === "changed" && d.file.endsWith(".png")
-      ? ` (${explainDifference(join(committed, d.file), join(fresh, d.file), join(failuresDir(), project.name), d.file.replace(/[/.]/g, "-"))})`
-      : "";
-    return {
-      file: `${project.docs}/${d.file}`,
-      rule: "journey.stale",
-      message: `${j ? `journey ${j}: ` : ""}${what[d.problem]}${why}; run \`just journey-run\` and commit the result`,
-    };
-  });
-}
+/** Where a run writes a project's demo GIF; run.ts compares it with the committed `docs/demo.gif`. */
+export const freshDemo = (p: JourneyProjectSpec, out = storyboardsDir()) => join(out, p.name, "demo.gif");
 
-/** The problem journey-check reports for the demo GIF (`committed`, and `fresh` from the run), or null. */
-export function demoProblem(project: JourneyProjectSpec, committed: string, fresh: string): Problem | null {
-  const has = [existsSync(committed), existsSync(fresh)];
-  const what = has[0] && !has[1] ? "is left over; delete it"
-    : !has[0] && has[1] ? "is not committed"
-    : has[0] && !readFileSync(committed).equals(readFileSync(fresh)) ? "is out of date"
-    : null;
-  return what && { file: project.demo, rule: "journey.stale", message: `the demo GIF ${what}; run \`just journey-run\` and commit the result` };
-}
-
-/** Where journey-check writes a project's demo GIF (playwright.config.ts). */
-const freshDemo = (out: string, p: JourneyProjectSpec) => join(out, `${p.name}.demo.gif`);
-
-/** Journey names in a docs/journeys/ folder: its graph files. */
-function listJourneys(dir: string): string[] {
-  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
+/**
+ * The problem with a project's demo GIF after a passing run, or null. `ranAll` says every path of the project ran,
+ * so a committed GIF without a demo journey is left over.
+ */
+export function demoProblem(
+  project: JourneyProjectSpec, committed: string, fresh: string, ranAll: boolean, differ: (a: string, b: string) => string | null = gifDifference,
+): Problem | null {
+  const fix = "run `just journey-run demo` and commit docs/demo.gif";
+  if (existsSync(fresh)) {
+    if (!existsSync(committed)) return { file: project.demo, rule: "journey.demo", message: `the demo GIF is not committed; ${fix}` };
+    const why = differ(committed, fresh);
+    return why ? { file: project.demo, rule: "journey.demo", message: `the demo GIF is out of date: ${why}; ${fix}` } : null;
+  }
+  if (ranAll && existsSync(committed)) return { file: project.demo, rule: "journey.demo", message: "the demo GIF is left over: no journey is the demo; delete it" };
+  return null;
 }
 
 /** Why journeys cannot run here, or null when they can: Linux, in the dev shell (herdr-app and lavapipe). */
 export function cannotRun(env: NodeJS.ProcessEnv, platform: string = process.platform): string | null {
-  if (platform !== "linux") return "journeys run on Linux only (ADR 0018); run them in the dev container";
+  if (platform !== "linux") return "journeys run on Linux only (ADR 0021); run them in the dev container";
   if (!env.EARFUL_JOURNEY_VK_ICD) return "EARFUL_JOURNEY_VK_ICD is not set; enter the dev shell (nix develop)";
   const found = spawnSync("sh", ["-c", "command -v herdr-app"], { env }).status === 0;
   return found ? null : "herdr-app not found; enter the dev shell (nix develop)";
 }
 
-function main(mode: string | undefined): number {
-  if (mode === "run") {
-    // The fixture's own check that parallel runs cannot collide; here, not in `just test`, as it starts two windows.
-    const isolation = spawnSync("node", ["--test", join(repoRoot, "scripts/journeys/isolation-check.ts")], { cwd: repoRoot, stdio: "inherit" });
-    if (isolation.status !== 0) {
-      console.error("journey-run: two sandboxes started at once collided (above)");
-      return 1;
-    }
-    return playwright({ JOURNEY_WRITE: "1" });
+const everything = (why: string): Selection => ({ all: why, smoke: null, journeys: new Map() });
+
+/** The selection for `check`/`plan` arguments: `all` needs no git at all, so shallow checkouts can run it. */
+export function selectionFor(args: string[], root = repoRoot, env: NodeJS.ProcessEnv = process.env): Selection {
+  if (args.length > 1 || (args.length === 1 && args[0] !== "all")) {
+    throw new Error(`journey-check takes only \`all\`, not ${args.join(" ")}; to run named journeys, use \`just journey-run ${args.join(" ")}\``);
   }
-  if (mode !== "check") {
-    console.error("usage: node scripts/journeys/run.ts run | check");
+  if (args[0] === "all") return everything("`all` was asked for");
+  const projects = journeyProjects(root);
+  return selectChanged(root, { projects, read: (p) => (existsSync(join(root, p)) ? readFileSync(join(root, p), "utf8") : null) }, env);
+}
+
+/** The selection for `run` arguments: journey names, `all`, or nothing for what the changes select. */
+function runSelection(args: string[], all: () => JourneyPath[]): Selection {
+  if (args.length === 0) return selectionFor([]);
+  if (args.includes("all")) return everything("`all` was asked for");
+  const files = [...new Set(all().map((p) => p.file))];
+  const journeys = new Map<string, string>();
+  for (const name of args) {
+    const hits = files.filter((f) => journeyOfFile(f) === name);
+    if (hits.length === 0) throw new Error(`no journey named ${name}; journeys: ${[...new Set(files.map(journeyOfFile))].sort().join(", ")}`);
+    for (const f of hits) journeys.set(f, `${name} was asked for`);
+  }
+  return { all: null, smoke: null, journeys };
+}
+
+/** Runs the paths, writing the storyboards from scratch; returns Playwright's exit status. */
+function runPaths(paths: JourneyPath[], all: JourneyPath[]): number {
+  const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
+  for (const dir of [storyboardsDir(), failuresDir()]) rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dev, "journeys"), { recursive: true });
+  const listFile = join(dev, "journeys/test-list.txt");
+  const planFile = join(dev, "journeys/plan.json");
+  writeFileSync(listFile, testList(paths));
+  writeFileSync(planFile, `${JSON.stringify(planOf(all, commitName()), null, 2)}\n`);
+  console.log(`journeys: running ${paths.length} of ${all.length} paths`);
+  const r = pnpmPlaywright(["--test-list", listFile], { JOURNEY_PLAN: planFile }, false);
+  if (r.stderr) console.error(r.stderr);
+  return r.status;
+}
+
+/** True when every path of the project is in `ran`. */
+const ranAllOf = (project: string, all: JourneyPath[], ran: JourneyPath[]) => {
+  const ids = new Set(ran.map(pathId));
+  return all.filter((p) => p.project === project).every((p) => ids.has(pathId(p)));
+};
+
+/** journey-check's problems after a run: a failing journey, then each stale demo GIF. Pictures are not compared. */
+export function problemsAfterRun(
+  status: number, projects: JourneyProjectSpec[], all: JourneyPath[], ran: JourneyPath[], root = repoRoot, out = storyboardsDir(),
+  differ?: (a: string, b: string) => string | null,
+): Problem[] {
+  if (status !== 0) {
+    return [{ file: "scripts/journeys", rule: "journey.failed", message: "a journey failed (above); the UI no longer matches it, or it could not run. Screenshots: .dev/journeys/failures/" }];
+  }
+  return projects.flatMap((p) => [demoProblem(p, join(root, p.demo), freshDemo(p, out), ranAllOf(p.name, all, ran), differ)].filter((x) => x !== null));
+}
+
+function main(mode: string | undefined, args: string[]): number {
+  if (mode !== "run" && mode !== "check" && mode !== "plan") {
+    console.error("usage: node scripts/journeys/run.ts run [journey…|all] | check [all] | plan [all]");
     return 2;
+  }
+  if (mode === "plan") {
+    console.log(describeSelection(selectionFor(args)));
+    return 0;
   }
   const why = cannotRun(process.env);
   if (why) {
     // As for every check that cannot run here: a note locally, a failure in CI (CONTRIBUTING.md, Commands).
-    console.log(`journey-check: ${process.env.CI ? "cannot run" : "skipped"}: ${why}`);
+    console.log(`journey-${mode}: ${process.env.CI ? "cannot run" : "skipped"}: ${why}`);
     return process.env.CI ? 1 : 0;
   }
-  const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
-  const out = join(dev, "journey-check");
-  rmSync(out, { recursive: true, force: true });
+  let cached: JourneyPath[] | null = null;
+  const all = () => (cached ??= listPaths());
+  const selection = mode === "run" ? runSelection(args, all) : selectionFor(args);
+  console.log(describeSelection(selection));
+  if (!selection.all && !selection.smoke && selection.journeys.size === 0) {
+    console.log(`journey-${mode}: nothing to run`);
+    return 0;
+  }
+  const paths = pathsFor(selection, all());
+  if (paths.length === 0) {
+    console.log(`journey-${mode}: the selection has no paths`);
+    return 0;
+  }
+  if (mode === "run") {
+    // The fixture's own check that parallel runs cannot collide; here, not in `just test`, as it starts two windows.
+    const isolation = spawnSync("node", ["--test", join(configDir, "isolation-check.ts")], { cwd: repoRoot, stdio: "inherit" });
+    if (isolation.status !== 0) {
+      console.error("journey-run: two sandboxes started at once collided (above)");
+      return 1;
+    }
+  }
+  const status = runPaths(paths, all());
   const projects = journeyProjects(repoRoot);
-  for (const p of projects) {
-    mkdirSync(join(out, p.name), { recursive: true });
-    const committed = join(repoRoot, p.docs);
-    if (existsSync(committed)) cpSync(committed, join(out, p.name), { recursive: true });
-    if (existsSync(join(repoRoot, p.demo))) copyFileSync(join(repoRoot, p.demo), freshDemo(out, p));
+  if (mode === "run") {
+    if (status !== 0) return status;
+    for (const p of projects) {
+      const committed = join(repoRoot, p.demo);
+      const problem = demoProblem(p, committed, freshDemo(p), ranAllOf(p.name, all(), paths));
+      if (!problem) continue;
+      if (existsSync(freshDemo(p))) {
+        mkdirSync(dirname(committed), { recursive: true });
+        copyFileSync(freshDemo(p), committed);
+        console.log(`journey-run: rewrote ${p.demo}; commit it`);
+      } else {
+        rmSync(committed);
+        console.log(`journey-run: removed ${p.demo}, which no journey makes`);
+      }
+    }
+    return 0;
   }
-  const status = playwright({ JOURNEY_WRITE: "1", JOURNEY_OUT_DIR: out });
-  if (status !== 0) {
-    console.error("journey-check: a journey failed (above); the UI no longer matches it, or it could not run");
-    return 1;
-  }
-  const problems = projects.flatMap((p) => [
-    ...staleProblems(p, join(repoRoot, p.docs), join(out, p.name)),
-    ...[demoProblem(p, join(repoRoot, p.demo), freshDemo(out, p))].filter((x) => x !== null),
-  ]);
+  const problems = problemsAfterRun(status, projects, all(), paths);
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length) return 1;
-  console.log("journey-check: every storyboard is up to date");
+  console.log(`journey-check: ${paths.length} paths passed`);
   return 0;
 }
 
-if (import.meta.main) process.exit(main(process.argv[2]));
+if (import.meta.main) {
+  try {
+    process.exit(main(process.argv[2], process.argv.slice(3)));
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(1);
+  }
+}

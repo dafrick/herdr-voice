@@ -20,11 +20,12 @@ test: earful-test clerical-test herdr-voice-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
-# Run the user journeys (Linux) and write their storyboards and GIFs to each module's docs/journeys/ (ADR 0018)
+# Run user journeys (Linux): the named ones, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite a stale demo GIF (ADR 0021)
 [group('dev')]
-journey-run: earful-test-mode-build
+[positional-arguments]
+journey-run *journeys: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
-    node scripts/dev.ts env -- node scripts/journeys/run.ts run
+    node scripts/dev.ts env -- node scripts/journeys/run.ts run "$@"
 
 # Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/
 [group('dev')]
@@ -156,11 +157,12 @@ module-check:
 mod-check:
     node scripts/check/mod.ts
 
-# Run the user journeys (Linux) and fail when a journey fails or its committed storyboard is out of date (ADR 0018)
+# Run the journeys the changes since origin/main select (Linux; `all` for every one) and fail when one fails or the demo GIF is stale (ADR 0021)
 [group('check')]
-journey-check: earful-test-mode-build
+[positional-arguments]
+journey-check *all: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
-    node scripts/dev.ts env -- node scripts/journeys/run.ts check
+    node scripts/dev.ts env -- node scripts/journeys/run.ts check "$@"
 
 # Check that every recipe has a doc comment and a group, is named noun-verb (ADR 0004; a new verb goes in scripts/check/just.ts), and that check runs every check
 [group('check')]
