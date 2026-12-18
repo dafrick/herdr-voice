@@ -946,7 +946,7 @@ export class Popup {
     return saved;
   }
 
-  /** In journeys: the words the popup shows, as a test checks them (ADR 0018). */
+  /** In journeys: the words the popup shows, as a test checks them (ADR 0021). */
   record() {
     if (!this.journey) return;
     const shown = this.setupFlow

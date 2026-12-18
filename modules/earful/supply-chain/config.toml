@@ -27,7 +27,7 @@ url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/
 
 [policy.earful]
 dependency-criteria = { hound = "safe-to-run" }
-notes = "hound (a WAV reader) is a dev-dependency and the optional dependency of the test-mode feature only (ADR 0018); test-mode is never in a release build (release-features-check fails if test-mode or hound appears there), so safe-to-run is enough for it."
+notes = "hound (a WAV reader) is a dev-dependency and the optional dependency of the test-mode feature only (ADR 0021); test-mode is never in a release build (release-features-check fails if test-mode or hound appears there), so safe-to-run is enough for it."
 
 [[exemptions.alsa]]
 version = "0.11.0"

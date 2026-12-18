@@ -39,7 +39,7 @@ import { SETUP_DONE_KEY } from "./setup.js";
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Shortest time between two meter redraws: at most 12 a second (spec "Input level meter"). */
 const METER_MS = 83;
-/** In journeys the mod records what the control shows here, for `expect(herdr).toShowInMod` (ADR 0018). */
+/** In journeys the mod records what the control shows here, for `expect(herdr).toShowInMod` (ADR 0021). */
 const JOURNEY_KEY = "journey.shown.herdr-voice";
 
 export default class HerdrVoice extends View {
@@ -525,7 +525,7 @@ class Mic {
     });
   }
 
-  /** In journeys: what the control shows, as words a test can check (ADR 0018). */
+  /** In journeys: what the control shows, as words a test can check (ADR 0021). */
   record(view) {
     if (!this.journey) return;
     const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]

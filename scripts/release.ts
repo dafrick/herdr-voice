@@ -232,7 +232,7 @@ export function earfulBuild(root: string, variant: Variant): void {
   if (!archVariants(arch).includes(variant)) fail(`there is no ${variant} variant on ${arch}`);
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
-  // Test mode must not be in it (ADR 0018): the same check as `release-features-check`, for this variant's features.
+  // Test mode must not be in it (ADR 0021): the same check as `release-features-check`, for this variant's features.
   const testMode = checkRelease(root, { featureSets: [variantFeatures(variant)] });
   if (testMode.length) fail(testMode.map(formatProblem).join("\n"));
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";

@@ -71,7 +71,7 @@ pub enum Engine {
     /// The microphone and Whisper.
     #[default]
     System,
-    /// Test mode (ADR 0018): the audio and results of this test script.
+    /// Test mode (ADR 0021): the audio and results of this test script.
     #[cfg(feature = "test-mode")]
     Script(std::path::PathBuf),
 }

@@ -1,5 +1,5 @@
 //! The version Earful reports (`earful version`, `hello`). A release build reports the crate's version. A
-//! test-mode build (ADR 0018) reports a fixed one, from the test script's `earful_version` (default
+//! test-mode build (ADR 0021) reports a fixed one, from the test script's `earful_version` (default
 //! `transcribe::script::DEFAULT_EARFUL_VERSION`), so what journeys show stays the same when the crate's version
 //! changes. Test mode is never in a release build (`just release-features-check`).
 

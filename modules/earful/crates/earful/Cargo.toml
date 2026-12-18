@@ -16,7 +16,7 @@ default = ["sink-herdr"]
 sink-herdr = []
 # whisper.cpp's Vulkan backend (design 5). Links libvulkan.so.1; the default build is CPU only.
 vulkan = ["whisper-rs/vulkan"]
-# Earful's test mode (ADR 0018, design 16): audio from a WAV file or silence and scripted transcription. Never in
+# Earful's test mode (ADR 0021, design 16): audio from a WAV file or silence and scripted transcription. Never in
 # release builds.
 test-mode = ["dep:hound"]
 

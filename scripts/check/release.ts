@@ -1,4 +1,4 @@
-// `just release-features-check`: release builds of Earful leave out test mode (ADR 0018, add-voice-dictation task
+// `just release-features-check`: release builds of Earful leave out test mode (ADR 0021, add-voice-dictation task
 // 9.0). Test mode replaces the microphone and Whisper with a script, so a release build that had it would accept a
 // test script. `cargo tree` resolves the `earful` package with each feature set a release builds (the defaults, and
 // the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature or

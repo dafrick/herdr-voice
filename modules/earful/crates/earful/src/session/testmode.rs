@@ -1,4 +1,4 @@
-//! Test mode's engine (ADR 0018, task 9.0): the script's audio and transcription results instead of the
+//! Test mode's engine (ADR 0021, task 9.0): the script's audio and transcription results instead of the
 //! microphone and Whisper, and its clipboard; every other part of the service is unchanged. Only in builds with
 //! the `test-mode` feature.
 

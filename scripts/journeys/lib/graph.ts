@@ -1,4 +1,4 @@
-// The journey graph (ADR 0018, design 2g): each test of a journey is one path of described steps; the paths are
+// The journey graph (ADR 0021, design 2g): each test of a journey is one path of described steps; the paths are
 // merged by step id into one graph, so steps they share appear once and a step reached by different branches is one
 // node with several incoming edges. Pure and deterministic: the same paths give the same graph in any order.
 
