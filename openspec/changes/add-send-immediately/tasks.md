@@ -13,7 +13,7 @@
 - [ ] 2.2 ■ shows ⏎ when send is the default; processing badge on the mic
 - [ ] 2.3 Outcome notifications naming the target when not focused; verify with screenshots
 
-## 3. Journeys (ADR 0018)
+## 3. Journeys (ADR 0021)
 
-- [ ] 3.1 Journey J6.1 "talk, send, move on" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: send to an unfocused pane, fallback never presses Enter; regenerate its storyboard
-- [ ] 3.2 Journey J6.2 "make send the default" as Playwright tests in `modules/herdr-voice/tests/journeys/`; regenerate its storyboard
+- [ ] 3.1 Journey J6.1 "talk, send, move on" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: send to an unfocused pane, fallback never presses Enter
+- [ ] 3.2 Journey J6.2 "make send the default" as Playwright tests in `modules/herdr-voice/tests/journeys/`

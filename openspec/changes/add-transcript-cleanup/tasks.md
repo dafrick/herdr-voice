@@ -18,7 +18,7 @@
 - [ ] 3.1 Show the cleaning state in the control; add "Copy original" and the skipped-cleanup note to the popup
 - [ ] 3.2 Add the cleanup settings section (on/off, provider, model download, timeout) with a remote badge
 
-## 4. Journeys (ADR 0018)
+## 4. Journeys (ADR 0021)
 
-- [ ] 4.1 Journey J3.1 "turn on cleanup" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: local model download, remote provider with the remote badge; regenerate its storyboard
-- [ ] 4.2 Journey J3.2 "dictate with cleanup" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: cleaned, skipped on timeout, Copy original; regenerate its storyboard
+- [ ] 4.1 Journey J3.1 "turn on cleanup" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: local model download, remote provider with the remote badge
+- [ ] 4.2 Journey J3.2 "dictate with cleanup" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: cleaned, skipped on timeout, Copy original

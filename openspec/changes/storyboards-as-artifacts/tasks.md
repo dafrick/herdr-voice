@@ -34,7 +34,7 @@ drop the old pictures is not a task here: the coordinator does it after the impl
 
 - [x] 3.1 CONTRIBUTING ("Pull request checks", "User journeys", the release step of design 6), the two journey READMEs, `modules/herdr-voice/CONTRIBUTING.md`, `docs/architecture.md` (design 10)
 - [x] 3.2 "ADR 0018" in code comments, recipe descriptions and Earful's CONTRIBUTING becomes "ADR 0021"; afterwards `grep -rn "0018"` finds only ADR 0018 itself, ADR 0019's link and ADR 0021's Supersedes line, archived changes, this change, and, kept as history of work done under ADR 0018, `add-repo-foundation` (proposal, design 2g) and `add-voice-dictation` (design, tasks 9.0 and 10); a RUSTSEC id in Earful's supply-chain audits and a checksum in its `Cargo.lock` also match
-- [ ] 3.3 AGENTS.md, the design-canvas item; the open changes' "regenerate its storyboard" tasks and `add-agent-exploratory-testing` design 3 (design 10, 11)
+- [x] 3.3 AGENTS.md, the design-canvas item; the open changes' "regenerate its storyboard" tasks and `add-agent-exploratory-testing` design 3 (design 10, 11)
 
 ## 4. Removal of the committed storyboards (one commit of its own, last)
 

@@ -19,6 +19,6 @@
 
 - [ ] 3.1 Dictate real prompts with pauses; pick the default quiet time and the line-break threshold; record both in design.md
 
-## 4. Journeys (ADR 0018)
+## 4. Journeys (ADR 0021)
 
-- [ ] 4.1 Journey J2.1 "going quiet and speaking again" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: pause after quiet, resume on speech, finish while paused, pause limit; regenerate its storyboard
+- [ ] 4.1 Journey J2.1 "going quiet and speaking again" as Playwright tests in `modules/herdr-voice/tests/journeys/`; paths: pause after quiet, resume on speech, finish while paused, pause limit
