@@ -55,7 +55,8 @@ group that matches:
    - Earful's supply chain and metadata: `modules/earful/supply-chain/**`, `modules/earful/about.toml`,
      `modules/earful/clerical.toml`, `modules/earful/clippy.toml`, `modules/earful/THIRD-PARTY-NOTICES`;
    - workflows the journeys do not run in: `.github/workflows/{codeql,scorecard,model-test,earful-release,herdr-voice-release}.yml`.
-3. **Runs that journey:** `modules/<m>/tests/journeys/<j>.journey.ts`, added or changed. A deleted journey file
+3. **Runs that journey:** `modules/<m>/tests/journeys/<j>.journey.ts`, added or changed; and the smoke set too
+   when the file contains `@smoke` before or after the change. A deleted journey file
    runs nothing (there is nothing left to run, and Playwright must not be asked for a missing file).
 4. **Runs the smoke set** (decision 3): any other file under `modules/earful/`, except the protocol and test
    mode, which fall through to group 5: `modules/earful/schema/**`, `modules/earful/crates/earful-proto/**`,
@@ -76,9 +77,9 @@ What this gives on the last 40 merged pull requests (#9 to #52, mostly the build
 about 10 run nothing, 1 only its journey files, 7 the smoke set, and 22 everything.
 
 ### 3. The smoke set for Earful changes, and its coverage check
-Paths tagged `@smoke` that together drive every protocol method and event topic with real Earful. The tag is set
-with Playwright's `tag` option, never in the title, since the reporter keys storyboards on the title. The first
-set:
+Paths tagged `@smoke` that together make every protocol call the mod makes and receive every event topic it
+handles, with real Earful. The tag is set with Playwright's `tag` option, never in the title, since the reporter
+keys storyboards on the title. The first set:
 
 | Journey | Paths | CI seconds | Covers, beyond the dictation core |
 |---|---|---|---|
@@ -88,18 +89,28 @@ set:
 | `problems` | Choose another microphone | 22 | `devices.*`, `event.devices` |
 | `setup` | Earful on PATH reused, practice heard | 35 | |
 | `setup` | Download and model pick | 22 | `models.list`, `models.install`, `event.models` |
-| `settings` | Buttons say they worked | 25 | `config.set`, `result.copy` |
+| `settings` | Buttons say they worked, with a new last step that clears the result | 25 | `config.set`, `result.copy`, `result.clear` |
+| `settings` | Cancel a model download | 48 | `models.cancel` |
 
-About 3.4 minutes for 11 paths. Methods the table may still miss (`models.cancel`, `models.remove`,
-`result.clear`) are found by the check below; the implementation adds the shortest path that covers each (for
-`models.cancel`, "Cancel a model download", 48 s).
+About 4.3 minutes for 12 paths. No journey clears the last result today, though the popup can (`result.clear`), so
+the set needs that new step; the coverage check is what found the gap.
 
-**The coverage check** (rule `journey.smoke-coverage`, ADR 0002): Earful's test mode appends the name of every
-method it answers and every event topic it sends to a file in the sandbox, and the fixture collects them per path.
-After any run that includes every `@smoke` path (a smoke run or a full one), `journey-check` fails unless the smoke
-paths together cover every key of `METHODS` and `EVENT_TOPICS` in the mod's generated `lib/protocol.js`, and names
-what is missing. So the set grows with the protocol. It also fails when no path is tagged `@smoke`. The nightly
-full run (decision 6) catches what the smoke set's paths do not assert.
+**What must be covered** is derived from the mod, not from the whole protocol: the method names that appear as
+strings in `mod/` outside the generated `lib/protocol.js` (today 18 of its 20: the mod never calls
+`service.stop` or `models.remove`; the CLI does), and the event topics the mod subscribes to. A method the mod
+starts calling is then required at once; one it stops calling drops out.
+
+**What counts** is only the mod's own traffic: Earful's test mode logs, per connection, the methods that reached a
+handler (not "method not found" or invalid parameters) and the event topics it sent, and the fixture keeps the
+entries of connections whose `hello` names the mod's client (`CLIENT_NAME`). The fixture's own CLI calls, such as
+`earful service stop --now` at the end of every path, never count. Each path has a fresh sandbox, so its log starts
+empty; a `@smoke` path with no log fails.
+
+**When it runs** (rule `journey.smoke-coverage`, ADR 0002): after every run that includes every `@smoke` path,
+which is every smoke run and every full run (the nightly and the release runs use `journey-check all`).
+`journey-check` fails, naming what is missing, unless the `@smoke` paths together cover the required set. Before
+running anything it also fails when no path is tagged `@smoke`. A changed journey file that has, or had, a `@smoke`
+tag selects the smoke set too (decision 2, group 3), so removing a tag runs the check in the same pull request.
 
 ### 4. `journey-check`: tests, not pictures
 `journey-check` (still in `check_steps`) selects (decision 2), skips what the stamp covers (decision 5), runs the
@@ -127,17 +138,17 @@ its artifact.
   the `storyboards` artifact, looked up from the run's artifact list. No other workflow, and no write token.
 - **Main:** `journeys.yml` runs nightly and by hand, with no path filter. `just journey-nightly` compares main's
   head with the commit of the last successful full run (from the Actions API) and stops when they are the same;
-  otherwise it runs `just journey-run all`. A deploy job, `if: github.ref == 'refs/heads/main'`, publishes the
+  otherwise it runs `just journey-check all`, which writes the storyboards and runs the coverage check. "Successful"
+  means the journeys job passed, whatever the deploy job did, so a Pages outage does not make every night rerun. A deploy job, `if: github.ref == 'refs/heads/main'`, publishes the
   output with `actions/upload-pages-artifact` and `actions/deploy-pages`; it alone has `pages: write` and
   `id-token: write`, and the `github-pages` environment allows only `main`. When a journey fails, the site keeps
   the last good reference and the job opens or comments on one issue labelled `journeys`, like `model-test.yml`.
-- **Releases:** `earful-release.yml` and `herdr-voice-release.yml` refuse a tag whose commit has no successful
-  `journeys.yml` run at exactly that commit: the release recipe (`just release-journeys-check <tag>`, run first
-  in each workflow with `actions: read`) makes one `gh api` lookup of `journeys.yml` runs by `head_sha`. CONTRIBUTING's
-  release steps say to dispatch `journeys.yml` on main at the commit to tag and wait for it. Chosen over "a later
-  green run on a descendant": the exact-commit lookup is one API call with no ancestry walk, and it proves what
-  ships was tested, where a descendant's green run would not (a later commit can fix or hide a break). The cost is
-  one dispatch, about 25 minutes, before tagging; dry runs on pull requests skip the check.
+- **Releases:** `earful-release.yml` and `herdr-voice-release.yml` each get a `journeys` job that runs
+  `just journey-check all` at the tagged commit, and the publish job `needs:` it. It is the same run as the nightly
+  one, from the release workflow's own definition, with no lookup of another workflow's runs and no dependence on
+  Pages. It runs only for a pushed tag; pull request and dispatch dry runs skip it. A branch could only bypass it by
+  changing the release workflow itself, which the release environment and the tag ruleset already guard (as for
+  every other release step). The cost is about 25 minutes per release.
 - `actions-check` allows the two Pages actions, each with its reason.
 
 ### 7. The demo GIF without committed frames
@@ -149,7 +160,7 @@ in full runs (group 5) or when its own file changes.
 ### 8. Recipes
 `just journey-run [journey…|all]` runs the named journeys (default: the selection), writes the storyboards and
 prints the path of `index.html`; it rewrites `docs/demo.gif` when the demo ran and changed. `just journey-check
-[all]` as in decision 4. `just journey-summary`, `just journey-nightly` and `just release-journeys-check <tag>` as in decision 6.
+[all]` as in decision 4. `just journey-summary` and `just journey-nightly` as in decision 6. Each recipe lands in the commit that adds its code.
 
 ### 9. Order inside the one implementation pull request
 The commits keep `just check` green at every push: first the selector; then one commit that switches
@@ -162,8 +173,7 @@ so the rule never fails on files still there. That commit is the one the history
 
 ### 10. Docs that change (found with `grep -rn "docs/journeys\|storyboard\|0018"`)
 - CONTRIBUTING: "Pull request checks" drops `just journey-run` from the typical fixes; "User journeys" says where
-  storyboards are (the run's summary, main's site, `.dev/journeys/storyboards/`); "Releases" gains the step of
-  decision 6.
+  storyboards are (the run's summary, main's site, `.dev/journeys/storyboards/`); "Releases" says a release runs every journey first (decision 6).
 - `scripts/journeys/README.md` and `modules/herdr-voice/tests/journeys/README.md`: "Run and update" becomes "Run":
   the selection, the smoke tag, where output goes; the demo GIF is the one committed file.
 - `modules/herdr-voice/CONTRIBUTING.md`: the `docs/journeys/` row goes.
