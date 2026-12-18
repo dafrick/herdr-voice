@@ -132,3 +132,18 @@ test("a focus switch is never routed to the window that had it", () => {
   b.leader.sync();
   assert.deepEqual(deliver([a, b]), ["b"], "a holds the lease but its window lost the focus");
 });
+
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { POPUP_OPEN_KEY, openPopupId, popupLease } from "../../mod/lib/leader.js";
+
+test("the open popup's lease: fresh while renewed, absent once it ran out (a crash leaves none behind; review of #51)", () => {
+  const store = new Map<string, unknown>();
+  const get = (k: string) => store.get(k);
+  assert.equal(openPopupId(get, 1_000), null);
+  store.set(POPUP_OPEN_KEY, popupLease("o7", 1_000));
+  assert.equal(openPopupId(get, 1_000 + HEARTBEAT_MS), "o7");
+  assert.equal(openPopupId(get, 1_000 + 10 * HEARTBEAT_MS), null);
+  // An id left by an older version (a bare string) counts as absent.
+  store.set(POPUP_OPEN_KEY, "o7");
+  assert.equal(openPopupId(get, 1_000), null);
+});

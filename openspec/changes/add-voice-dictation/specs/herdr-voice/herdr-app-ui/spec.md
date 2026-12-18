@@ -301,11 +301,13 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 
 #### Scenario: Earful unreachable
 - **WHEN** the popup cannot connect to Earful, or Earful does not answer within 10 seconds, or the connection drops
-  and connecting once more fails
+  and connecting again fails, or it drops within 5 seconds of being made
 - **THEN** the popup says "Couldn't reach Earful" with "Retry", not "Loading…" for ever; Retry connects again, and
   the settings typed but not saved stay
-- **AND** when Earful drops the connection while the popup is open (it stopped, or it dropped a client that read
-  too slowly), the popup connects again by itself once, and the next action uses the new connection
+- **AND** when a connection that had worked for 5 seconds or more drops while the popup is open, the popup connects
+  again by itself, the settings typed but not saved stay, and the next action uses the new connection
+- **AND** an action the dropped connection failed runs once more on a new connection, and one pressed while the
+  popup connects again waits for it
 
 #### Scenario: Button feedback
 - **WHEN** the person clicks Copy
@@ -353,8 +355,8 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 #### Scenario: Earful stops while setup is open
 - **GIVEN** setup is open and connected
 - **WHEN** Earful stops (its idle exit, or `pkill earful`)
-- **THEN** setup connects once more by itself, which starts Earful again; only when that fails does it show "Start
-  the dictation service"
+- **THEN** setup connects again by itself, which starts Earful again, when the connection had worked for 5 seconds
+  or more; only when that fails, or the connection dropped sooner, does it show "Start the dictation service"
 
 #### Scenario: Model download fails
 - **GIVEN** setup is at the model step

@@ -16,3 +16,10 @@ test("after setup, start or finish goes to the mic in the layout, shown or key o
 test("after setup, in a layout without the mic, start or finish opens the settings, which can add it", () => {
   assert.equal(paletteStart({ setupDone: true, mic: null }), "settings");
 });
+
+test("during setup's practice, start or finish goes to the mic, which starts the practice dictation (review of #51)", () => {
+  assert.equal(paletteStart({ setupDone: false, mic: "shown", practice: true }), "toggle");
+  assert.equal(paletteStart({ setupDone: false, mic: "hidden", practice: true }), "toggle");
+  // No copy to take it: setup, as before.
+  assert.equal(paletteStart({ setupDone: false, mic: null, practice: true }), "setup");
+});

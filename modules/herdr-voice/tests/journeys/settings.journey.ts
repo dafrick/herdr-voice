@@ -58,6 +58,9 @@ async function rightClickMic(herdr: Herdr): Promise<void> {
   await new Promise((r) => setTimeout(r, 500));
 }
 
+/** Waits past mod/lib/earful.js RECONNECT_AFTER_MS, so the connection counts as one that worked a while. */
+const settle = () => new Promise((r) => setTimeout(r, 5_500));
+
 /** A layout's title, from the file herdr keeps it in (empty until it is there). */
 function layoutTitle(herdr: Herdr, name: string): string {
   try {
@@ -441,20 +444,35 @@ test.describe("J1.6 Settings and the mic", () => {
   test("Earful unreachable", async ({ herdr, journey, earful }) => {
     await start(earful, "Unused");
     await agentReady(herdr, journey);
-    await journey.you("open-settings-reach", "You open the settings from the palette", { branch: "Earful unreachable" }, () => openSettings(herdr));
+    await journey.you("open-settings-reach", "You open the settings and pick German (G, ↓ twice, Enter), without saving", { branch: "Earful unreachable" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("g");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
     const first = servicePid(earful);
-    await journey.service("earful-killed", "Earful stops all at once (it crashed, or dropped a slow connection, #47); the popup connects again, which starts it", async () => {
+    await journey.service("earful-killed", "A while later Earful stops all at once (it crashed, or dropped the connection, #47); the popup connects again, which starts it", async () => {
+      // Only a connection that worked a while is made again on its own (mod/lib/earful.js RECONNECT_AFTER_MS).
+      await settle();
       earful.kill();
       await herdr.waitFor(() => ![null, first].includes(servicePid(earful)), waitMs, "the popup to start Earful again");
     });
-    await journey.check("reconnected", "Nothing changed for you: the settings are there, no error", async () => {
-      await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space");
-      await expect(herdr).toShowInMod(popup, "language:Auto-detect");
+    await journey.check("reconnected", "Nothing changed for you: German is still there, not saved yet, and no error", async () => {
+      await expect(herdr).toShowInMod(popup, "language:German");
+      await expect(herdr).toShowInMod(popup, "Save");
       await expect(herdr).not.toShowInMod(popup, "Retry");
     });
+    await journey.you("save-after-reconnect", "You press Enter: “Save”", () => herdr.key("Return"));
+    await journey.outcome("saved-after-reconnect", "Save goes through the new connection: German is saved", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await savedAs(herdr, earful, "language", "de");
+    });
     let mend = () => {};
-    await journey.service("earful-gone", "Earful stops again, and this time it can't start", async () => {
+    await journey.service("earful-gone", "Later Earful stops again, and this time it can't start", async () => {
       mend = breakScript(herdr);
+      await settle();
       const pid = servicePid(earful);
       if (pid) process.kill(pid, "SIGKILL");
       await expect(herdr).toShowInMod(popup, "Retry");
@@ -470,7 +488,7 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.outcome("reached-again", "Earful runs again; the popup has its settings back, no error", async () => {
       await expect(herdr).not.toShowInMod(popup, "Couldn't reach Earful: it didn't start");
       await expect(herdr).not.toShowInMod(popup, "Retry");
-      await expect(herdr).toShowInMod(popup, "language:Auto-detect");
+      await expect(herdr).toShowInMod(popup, "language:German");
       expect(servicePid(earful)).not.toBeNull();
     });
   });

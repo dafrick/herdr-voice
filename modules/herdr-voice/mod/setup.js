@@ -10,7 +10,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
-import { connectEarful, dataHome, journeySandbox, resolveEarful } from "./lib/earful.js";
+import { connectEarful, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
 import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
@@ -131,13 +131,16 @@ export class SetupFlow {
               this.models = null;
               cx.notify();
               // It stopped by itself (idle) or was stopped: setup connects once more, which starts it again; only
-              // if that fails does it show "Start the dictation service" (review of #46).
-              if (!this.closed) await this.connect(cx);
+              // if that fails does it show "Start the dictation service" (review of #46). Not for a connection that
+              // dropped soon after it was made: an Earful that dies at once is left to "Start Earful", rather than
+              // started over and over (review of #51).
+              if (!this.closed && reconnectAfterDrop(this.connectedAt, Date.now())) await this.connect(cx);
             }
             cx.notify();
           }),
       });
       this.client = client;
+      this.connectedAt = Date.now();
       await this.refreshModels();
     } catch (e) {
       this.error = `Couldn't start Earful: ${e?.message ?? e}`;

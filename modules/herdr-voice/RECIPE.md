@@ -52,7 +52,8 @@ and dark.
   paste it into the focused terminal); if that fails too it is kept in the popup ("Couldn't copy · text kept",
   Show). Line breaks are joined into one line ("Joined into one line") so nothing is submitted by accident.
 - **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: settings",
-  which opens setup until it has ended (done or skipped), then the last result and the settings.
+  which, in a layout with a copy of the mod, opens setup until it has ended (done or skipped), then the last result
+  and the settings; without a copy herdr reports an unknown command, and "Voice: start or finish" is the way in.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
   again on the next press after the service exits.
 - **Setup:** with no usable Earful or no speech model, the mic shows the accent dot and a press opens setup, a
