@@ -167,7 +167,32 @@ test("a connection that dropped soon after it was made is not made again by itse
   assert.equal(reconnectAfterDrop(null, 50_000), false);
 });
 
+/** A close that failed a call already sent (it may have run), and one before the call left the mod. */
 const closed = () => new EarfulError(CONNECTION_CLOSED, "the connection closed");
+const unsent = () => Object.assign(new EarfulError(CONNECTION_CLOSED, "the connection is closed"), { unsent: true });
+
+test("withReconnect: an action that is not safe to repeat (Insert again) runs again only if it was never sent (review of #51)", async () => {
+  let delivered = 0;
+  const deliver = async () => {
+    delivered += 1;
+    if (delivered === 1) throw closed();
+    return "inserted";
+  };
+  await assert.rejects(withReconnect(async () => ({}), deliver, { repeatable: false }), (e: { code: number }) => e.code === CONNECTION_CLOSED);
+  assert.equal(delivered, 1);
+  let tries = 0;
+  const value = await withReconnect(
+    async () => ({}),
+    async () => {
+      tries += 1;
+      if (tries === 1) throw unsent();
+      return "inserted";
+    },
+    { repeatable: false },
+  );
+  assert.equal(value, "inserted");
+  assert.equal(tries, 2);
+});
 
 test("withReconnect: an action the dropped connection failed runs once more on a new connection (#47)", async () => {
   const first = { name: "first" };

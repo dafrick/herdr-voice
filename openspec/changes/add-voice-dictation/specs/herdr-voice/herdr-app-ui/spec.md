@@ -306,8 +306,9 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
   the settings typed but not saved stay
 - **AND** when a connection that had worked for 5 seconds or more drops while the popup is open, the popup connects
   again by itself, the settings typed but not saved stay, and the next action uses the new connection
-- **AND** an action the dropped connection failed runs once more on a new connection, and one pressed while the
-  popup connects again waits for it
+- **AND** an action the dropped connection failed runs once more on a new connection, except Insert again once its
+  request was sent (it may have pasted), and one pressed while the popup connects again waits for it, saying
+  "Connecting to Earful…"
 
 #### Scenario: Button feedback
 - **WHEN** the person clicks Copy

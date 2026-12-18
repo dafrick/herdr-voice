@@ -928,7 +928,9 @@ A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and 
   failing the next action. A connection that had worked for 5 s or more (`RECONNECT_AFTER_MS`) is made again by
   itself after a drop; one that drops sooner is left to Retry, so an Earful that dies at once is not started over
   and over. An action (Copy, Insert again, Clear, Save) the closed connection failed runs once more on a new one
-  (`withReconnect`); one pressed during a reconnect waits for it. The first calls have the same 10 s timeout as
+  (`withReconnect`), except that Insert again runs once more only when its request was never sent: one sent may
+  have pasted before the close, so the popup says so and the person looks before inserting again. One pressed
+  during a reconnect waits for it, and the footer says "Connecting to Earful…". The first calls have the same 10 s timeout as
   connecting (`loadSettings`). Unsaved settings stay through a reconnect. Setup connects again the same way when
   its connection drops (Earful's idle exit; with setup left open that starts Earful again every idle period, which
   setup needs), and shows "Start the dictation service" only when that fails.
