@@ -70,11 +70,14 @@ Pages serves one static site per repo, deployed from a workflow without a branch
   explicit list of paths known not to affect journeys (docs, specs, decisions, tools the journeys do not use) MAY
   run none; anything else, including a file the rule does not know, MUST run every journey. Two narrower cases:
   - a change made only of journey files MAY run only those journeys;
-  - a change to Earful alone MAY run a small marked set of core journeys that exercise the protocol end to end,
-    except a change to its protocol or its test mode, which MUST run every journey.
-- Every night that main has moved since the last full run, and before each release, CI MUST run every journey on
-  main and publish the storyboards on the project's GitHub Pages site as the reference for main. Only main MAY
-  deploy to the site. A failing full run MUST be reported where the maintainers see it.
+  - a change to Earful alone MAY run a small marked set of journey paths that together use every method and event
+    of the protocol, which a check MUST confirm; a change to Earful's protocol or its test mode MUST run every
+    journey.
+- Every night that main has moved since the last successful full run, CI MUST run every journey on main and
+  publish the storyboards on the project's GitHub Pages site as the reference for main. Only main MAY deploy to the
+  site. A failing full run MUST be reported where the maintainers see it.
+- A release MUST NOT be published from a commit that has no successful full journey run at that commit, and the
+  release workflows MUST refuse such a tag.
 - A pull request run that runs journeys MUST keep their storyboards as a workflow artifact and link it from the run's
   summary. Storyboards made by a pull request MUST NOT be published on the project's site, and jobs that run a
   pull request's code MUST NOT hold a token that can write to the repo.
