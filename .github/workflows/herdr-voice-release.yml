@@ -1,9 +1,9 @@
 # The mod's release (add-repo-foundation design 5, task 4.2; ADR 0016). On a `herdr-voice-vX.Y.Z` tag: `pack` runs
-# `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the mod
-# with herdr-app and zips it with RECIPE.md, preview.png and LICENSE; `publish` creates the release with SHA256SUMS and a
-# build attestation, only if `pack` passed, and refuses a mod without a lock file. Run by hand (workflow_dispatch),
-# or on a pull request that changes the release files, it is a dry run with a read-only token. Like Earful's release
-# it restores no cache.
+# `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the
+# mod with herdr-app and zips it with RECIPE.md, preview.png and LICENSE; `journeys` runs every user journey (ADR
+# 0021); `publish` creates the release with SHA256SUMS and a build attestation, only if both passed, and refuses a mod
+# without a lock file. Run by hand (workflow_dispatch), or on a pull request that changes the release files, it is a
+# dry run with a read-only token. Like Earful's release it restores no cache.
 name: herdr-voice release
 
 on:
@@ -74,10 +74,32 @@ jobs:
       - name: Check the release without publishing it
         run: nix develop -c just release-publish herdr-voice
 
+  # Every user journey at the tagged commit, which the release needs (ADR 0021): the same run as the nightly one,
+  # from this workflow's own definition. Dry runs run it too, so a release is not the first time it runs here.
+  journeys:
+    name: journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Run every journey
+        run: nix develop -c just journey-check all
+      # The screenshots that explain a failure, the only output worth keeping from a release's journeys.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-failures
+          path: .dev/journeys/failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
   publish:
     name: publish
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/herdr-voice-v')
-    needs: pack
+    needs: [pack, journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release

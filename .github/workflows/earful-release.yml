@@ -1,9 +1,10 @@
 # Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0017). On an `earful-vX.Y.Z` tag: each
 # variant is built on its architecture's runner (`build`), packed into one tarball per architecture and run there
-# (`pack`), and `publish` creates the release, with SHA256SUMS, the protocol schema and build attestations, only
-# when every other job passed: as a draft first, published once every file is up. Run by hand (workflow_dispatch),
-# or on a pull request that changes the release files, it is a dry run: the same builds and packs, then `dry-run`
-# checks the release and lists what would be published, with a read-only token, so it can never create one.
+# (`pack`), `journeys` runs every user journey (ADR 0021), and `publish` creates the release, with SHA256SUMS, the
+# protocol schema and build attestations, only when every other job passed: as a draft first, published once every
+# file is up. Run by hand (workflow_dispatch), or on a pull request that changes the release files, it is a dry run:
+# the same builds, packs and journeys, then `dry-run` checks the release and lists what would be published, with a
+# read-only token, so it can never create one.
 #
 # Builds run on Ubuntu 22.04 runners, whose glibc is 2.35, so `pack` runs the tarball on the oldest glibc we
 # support. The binaries themselves are linked for glibc 2.35 by zig inside the Nix shell (scripts/release.ts), not
@@ -142,10 +143,32 @@ jobs:
       - name: Check the release without publishing it
         run: nix develop -c just release-publish earful
 
+  # Every user journey at the tagged commit, which the release needs (ADR 0021): the same run as the nightly one,
+  # from this workflow's own definition. Dry runs run it too, so a release is not the first time it runs here.
+  journeys:
+    name: journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Run every journey
+        run: nix develop -c just journey-check all
+      # The screenshots that explain a failure, the only output worth keeping from a release's journeys.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-failures
+          path: .dev/journeys/failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
   publish:
     name: publish
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/earful-v')
-    needs: pack
+    needs: [pack, journeys]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release

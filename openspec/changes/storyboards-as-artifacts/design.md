@@ -148,9 +148,11 @@ its artifact.
 - **Releases:** `earful-release.yml` and `herdr-voice-release.yml` each get a `journeys` job that runs
   `just journey-check all` at the tagged commit, and the publish job `needs:` it. It is the same run as the nightly
   one, from the release workflow's own definition, with no lookup of another workflow's runs and no dependence on
-  Pages. It runs only for a pushed tag; pull request and dispatch dry runs skip it. A branch could only bypass it by
-  changing the release workflow itself, which the release environment and the tag ruleset already guard (as for
-  every other release step). The cost is about 25 minutes per release.
+  Pages. Dry runs (a pull request that changes the release, or a dispatch) run it too, so a real release is never the
+  first time it runs in that workflow; when it fails, it uploads the failures' screenshots. Only `publish` is gated on
+  the pushed tag. A branch could only bypass the gate by changing the release workflow itself, which the release
+  environment and the tag ruleset already guard (as for every other release step). The cost is about 25 minutes per
+  release, and per dry run.
 - `actions-check` allows the two Pages actions, each with its reason.
 
 ### 7. The demo GIF without committed frames
