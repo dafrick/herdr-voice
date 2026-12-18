@@ -8,13 +8,13 @@ import { makeTree } from "./lib/fixture.ts";
 const script = new URL("./ci-issue.ts", import.meta.url).pathname;
 
 /** Runs the script with a fake `gh` that logs its arguments and lists `open` as the open issue numbers. */
-function report(open: string, env: Record<string, string> = {}) {
+function report(open: string, env: Record<string, string> = {}, args = ["model-test", "Nightly model test failed", "Run `just model-test` to reproduce it."]) {
   const dir = makeTree({
     "bin/gh": `#!/bin/sh\necho "$*" >> "$GH_LOG"\ncase "$1 $2" in "issue list") printf '%s' "${open}";; esac\n`,
   });
   chmodSync(join(dir, "bin/gh"), 0o755);
   const log = join(dir, "gh.log");
-  const r = spawnSync("node", [script, "model-test", "Nightly model test failed"], {
+  const r = spawnSync("node", [script, ...args], {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -27,13 +27,15 @@ function report(open: string, env: Record<string, string> = {}) {
     },
   });
   let calls: string[] = [];
+  let log_ = "";
   try {
     // One line per call; the issue body's further lines are not calls.
-    calls = readFileSync(log, "utf8").trim().split("\n").filter((l) => /^(label|issue) /.test(l));
+    log_ = readFileSync(log, "utf8");
+    calls = log_.trim().split("\n").filter((l) => /^(label|issue) /.test(l));
   } catch {
     // no gh call
   }
-  return { r, calls };
+  return { r, calls, log: log_ };
 }
 
 test("opens one labelled issue naming the run when none is open", () => {
@@ -56,5 +58,17 @@ test("refuses to run outside GitHub Actions", () => {
   const { r, calls } = report("", { GITHUB_RUN_ID: "" });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /GITHUB_RUN_ID/);
+  assert.deepEqual(calls, []);
+});
+
+test("the issue says how to reproduce the failure, as the recipe gives it", () => {
+  const { r, log } = report("", {}, ["journeys", "Nightly journeys failed", "Run `just journey-check all` to reproduce it."]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(log, /issue create --title Nightly journeys failed --label journeys --body .*\n\nRun `just journey-check all` to reproduce it\. Close this issue when it passes again\./s);
+});
+
+test("refuses to run without how to reproduce", () => {
+  const { r, calls } = report("", {}, ["journeys", "Nightly journeys failed"]);
+  assert.equal(r.status, 2);
   assert.deepEqual(calls, []);
 });

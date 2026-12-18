@@ -45,6 +45,10 @@ export const allowedActions = new Set([
   "actions/download-artifact",
   // Signed build provenance for release files (ADR 0005).
   "actions/attest-build-provenance",
+  // main's storyboards as the reference on GitHub Pages (ADR 0021): the first packs a folder, the second publishes
+  // it from a job that alone has `pages: write`.
+  "actions/upload-pages-artifact",
+  "actions/deploy-pages",
 ]);
 
 /**
