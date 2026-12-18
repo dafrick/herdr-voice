@@ -45,7 +45,8 @@ group that matches:
 
 1. **Never run:** `*.real.journey.ts` (the real-audio journeys of `add-agent-exploratory-testing`).
 2. **Runs nothing** (the list in `scripts/journeys/select.ts`, kept short):
-   - docs and plans: `**/*.md`, `docs/**`, `openspec/**`, `LICENSE`, `**/CODEOWNERS`;
+   - docs and plans: `**/*.md`, `docs/**` at the root only (so `modules/*/docs/demo.gif` is not on it),
+     `openspec/**`, `LICENSE`, `**/CODEOWNERS`;
    - other modules and tools the journeys do not use: `modules/clerical/**`, `scripts/check/**`, `scripts/adr.ts`,
      `scripts/release*.ts`, `scripts/notices*.ts`, `scripts/protocol-needs*.ts`, `scripts/model-cache.ts`,
      `scripts/codeowners.ts`, every `*.test.ts` outside `modules/*/tests/journeys/`;
@@ -57,10 +58,11 @@ group that matches:
 3. **Runs that journey:** `modules/<m>/tests/journeys/<j>.journey.ts`, added or changed. A deleted journey file
    runs nothing (there is nothing left to run, and Playwright must not be asked for a missing file).
 4. **Runs the smoke set** (decision 3): any other file under `modules/earful/`, except the protocol and test
-   mode: `modules/earful/schema/**`, `modules/earful/crates/earful-proto/**`, the test-mode sources
-   (`crates/earful/src/session/testmode.rs`, `crates/earful/src/transcribe/script.rs`,
-   `crates/earful/src/audio/test_source.rs`) and `modules/earful/justfile` (the test-mode build), which fall
-   through to group 5.
+   mode, which fall through to group 5: `modules/earful/schema/**`, `modules/earful/crates/earful-proto/**`,
+   `modules/earful/justfile` (the test-mode build), `modules/earful/crates/earful/Cargo.toml` (which defines the
+   feature), and every changed file whose content, before or after the change, contains `feature = "test-mode"`.
+   Reading the content instead of keeping a list means a new test-mode file cannot be missed; today seven source
+   files have such code, among them the fake download in `models/download.rs`.
 5. **Runs every journey of every project:** everything else, including every file the groups above do not name.
 
 The selection is the union over the changed files. Changed files are
@@ -73,18 +75,31 @@ where it selects journeys still selects them. The merge base is with `origin/mai
 What this gives on the last 40 merged pull requests (#9 to #52, mostly the build-out of Earful and the runner):
 about 10 run nothing, 1 only its journey files, 7 the smoke set, and 22 everything.
 
-### 3. The smoke set for Earful changes
-Paths tagged `@smoke` (a Playwright tag on the test) that drive the protocol end to end with real Earful:
+### 3. The smoke set for Earful changes, and its coverage check
+Paths tagged `@smoke` that together drive every protocol method and event topic with real Earful. The tag is set
+with Playwright's `tag` option, never in the title, since the reporter keys storyboards on the title. The first
+set:
 
-| Journey | Paths | CI seconds |
-|---|---|---|
-| `dictate` | By key, Cancel, Cold start | 43 |
-| `paste` | Pasted | 13 |
-| `problems` | No microphone, Transcription fails, Service stops while recording | 44 |
-| `setup` | Earful on PATH reused, practice heard | 35 |
+| Journey | Paths | CI seconds | Covers, beyond the dictation core |
+|---|---|---|---|
+| `dictate` | By key, Cancel, Cold start | 43 | |
+| `paste` | Pasted | 13 | |
+| `problems` | No microphone, Transcription fails, Service stops while recording | 44 | |
+| `problems` | Choose another microphone | 22 | `devices.*`, `event.devices` |
+| `setup` | Earful on PATH reused, practice heard | 35 | |
+| `setup` | Download and model pick | 22 | `models.list`, `models.install`, `event.models` |
+| `settings` | Buttons say they worked | 25 | `config.set`, `result.copy` |
 
-About 2.3 minutes for 8 paths. The nightly full run (decision 6) catches what they miss. `journey-check` fails
-when no path is tagged `@smoke`, so the set cannot silently become empty.
+About 3.4 minutes for 11 paths. Methods the table may still miss (`models.cancel`, `models.remove`,
+`result.clear`) are found by the check below; the implementation adds the shortest path that covers each (for
+`models.cancel`, "Cancel a model download", 48 s).
+
+**The coverage check** (rule `journey.smoke-coverage`, ADR 0002): Earful's test mode appends the name of every
+method it answers and every event topic it sends to a file in the sandbox, and the fixture collects them per path.
+After any run that includes every `@smoke` path (a smoke run or a full one), `journey-check` fails unless the smoke
+paths together cover every key of `METHODS` and `EVENT_TOPICS` in the mod's generated `lib/protocol.js`, and names
+what is missing. So the set grows with the protocol. It also fails when no path is tagged `@smoke`. The nightly
+full run (decision 6) catches what the smoke set's paths do not assert.
 
 ### 4. `journey-check`: tests, not pictures
 `journey-check` (still in `check_steps`) selects (decision 2), skips what the stamp covers (decision 5), runs the
@@ -95,11 +110,11 @@ shows one screenshot for them), and the demo GIF (decision 7). It prints the sel
 journey; with nothing selected it says so and passes. `just journey-check all` runs everything.
 
 ### 5. The local stamp
-After a green run, `journey-check` writes `.dev/journeys/passed.json`: a hash, and the journeys that passed with
-it. The hash covers the content of every tracked and untracked file not in groups 1 and 2 of decision 2, plus the
+After a green run, `journey-check` writes `.dev/journeys/passed.json`: a hash, and the paths (not journeys) that
+passed with it, so a smoke run that passed one setup path never lets a full selection skip the other eighteen. The hash covers the content of every tracked and untracked file not in groups 1 and 2 of decision 2, plus the
 environment the run depends on (`HERDR_APP_BIN`, `EARFUL_JOURNEY_VK_ICD`, `HERDR_VOICE_DEV_DIR` and the dev shell's
 store path). It is taken before the run and again after it; when they differ (a file changed during the run), no
-stamp is written. A later run skips the stamped journeys while the hash is the same, so a push after review that
+stamp is written. A later run skips the stamped paths while the hash is the same, so a push after review that
 only fixes a doc runs no journeys. Journeys cannot run outside the dev shell, so the stamp is only ever written
 inside it. CI keeps no stamp: a rerun there costs minutes, not correctness, and every run that ran journeys keeps
 its artifact.
@@ -108,7 +123,7 @@ its artifact.
 - **Pull requests:** the check job runs `just check`, which runs the selected journeys. An
   `actions/upload-artifact` step (`if: always()`) uploads `.dev/journeys/storyboards/` and `.dev/journeys/failures/`
   as `storyboards` (14 days; nothing when no journey ran). A last step, `just journey-summary` with the job's token
-  and `actions: read`, writes the job summary: the journeys that ran, their results, why each ran, and the link to
+  and `actions: read`, also `if: always()` so a failing run gets its summary, writes the job summary: the journeys that ran, their results, why each ran, and the link to
   the `storyboards` artifact, looked up from the run's artifact list. No other workflow, and no write token.
 - **Main:** `journeys.yml` runs nightly and by hand, with no path filter. `just journey-nightly` compares main's
   head with the commit of the last successful full run (from the Actions API) and stops when they are the same;
@@ -116,8 +131,13 @@ its artifact.
   output with `actions/upload-pages-artifact` and `actions/deploy-pages`; it alone has `pages: write` and
   `id-token: write`, and the `github-pages` environment allows only `main`. When a journey fails, the site keeps
   the last good reference and the job opens or comments on one issue labelled `journeys`, like `model-test.yml`.
-- **Releases:** CONTRIBUTING's release steps gain one: dispatch `journeys.yml` on main at the commit to tag and see
-  it green first.
+- **Releases:** `earful-release.yml` and `herdr-voice-release.yml` refuse a tag whose commit has no successful
+  `journeys.yml` run at exactly that commit: the release recipe (`just release-journeys-check <tag>`, run first
+  in each workflow with `actions: read`) makes one `gh api` lookup of `journeys.yml` runs by `head_sha`. CONTRIBUTING's
+  release steps say to dispatch `journeys.yml` on main at the commit to tag and wait for it. Chosen over "a later
+  green run on a descendant": the exact-commit lookup is one API call with no ancestry walk, and it proves what
+  ships was tested, where a descendant's green run would not (a later commit can fix or hide a break). The cost is
+  one dispatch, about 25 minutes, before tagging; dry runs on pull requests skip the check.
 - `actions-check` allows the two Pages actions, each with its reason.
 
 ### 7. The demo GIF without committed frames
@@ -129,11 +149,14 @@ in full runs (group 5) or when its own file changes.
 ### 8. Recipes
 `just journey-run [journey…|all]` runs the named journeys (default: the selection), writes the storyboards and
 prints the path of `index.html`; it rewrites `docs/demo.gif` when the demo ran and changed. `just journey-check
-[all]` as in decision 4. `just journey-summary` and `just journey-nightly` as in decision 6.
+[all]` as in decision 4. `just journey-summary`, `just journey-nightly` and `just release-journeys-check <tag>` as in decision 6.
 
 ### 9. Order inside the one implementation pull request
-The commits keep `just check` green at every push: first the selector, the new `journey-check` and the CI jobs
-(the committed storyboards are then inert, since nothing compares against them); then the docs; last, one commit
+The commits keep `just check` green at every push: first the selector; then one commit that switches
+`journey-check` from comparing committed output to tests, moves the output to `.dev/`, and adds the frame-by-frame
+demo GIF check, because each needs the others (the old check reads `docs/journeys/`, and "a stale demo GIF still
+fails" needs the new GIF comparison); then the tags and the coverage check, the stamp and the CI jobs (the
+committed storyboards are then inert, since nothing compares against them); then the docs; last, one commit
 that deletes the committed storyboards, adds the `.gitignore` lines and adds the `journey.committed` rule together,
 so the rule never fails on files still there. That commit is the one the history rewrite looks for.
 
