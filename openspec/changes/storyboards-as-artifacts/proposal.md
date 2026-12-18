@@ -15,12 +15,12 @@ check job's 26 minutes, even for a change to a doc. The owner decided that story
 - **Journeys pass or fail as tests.** `journey-check` stops comparing pictures with committed ones. It still fails
   on a failing journey, on shared steps that differ between paths, and on a stale demo GIF.
 - **Selection:** a short list of paths (docs, specs, other tools and tests) runs no journeys; a journey file alone
-  runs itself; Earful code alone runs about eleven `@smoke` paths that a check keeps covering every protocol method
-  and event; everything else, unknown files included, and Earful's protocol and test mode run every journey. One selector serves `just check` and CI.
+  runs itself; Earful code alone runs twelve `@smoke` paths that a check keeps covering every protocol call the mod
+  makes; everything else, unknown files included, and Earful's protocol and test mode run every journey. One selector serves `just check` and CI.
 - **Local stamp:** `just check` skips journeys that already passed with the same inputs.
 - **CI:** a pull request run uploads its storyboards as an artifact and links it from the job summary. A nightly
-  run on main, when main moved, runs every journey and publishes them on GitHub Pages. The release workflows
-  refuse a tag whose commit has no successful full run.
+  run on main, when main moved, runs every journey and publishes them on GitHub Pages. Each release workflow
+  runs every journey at the tag before it publishes.
 - **Docs:** CONTRIBUTING, the journey READMEs, the mod's CONTRIBUTING, `docs/architecture.md`, AGENTS.md's
   design-canvas item, and the open changes that say "regenerate its storyboard".
 
@@ -39,8 +39,8 @@ None.
 ## Impact
 
 - Changed: `scripts/journeys/` (selector, output, `run.ts`, reporter), the journey files (`@smoke` tags),
-  `.github/workflows/ci.yml`, the two release workflows (the journey gate), Earful's test mode (a log of methods
-  and topics), `scripts/check/actions.ts`, `.gitignore`, `justfile`, docs.
+  `.github/workflows/ci.yml`, the two release workflows (a journeys job), Earful's test mode (a log of methods
+  and topics per connection), `scripts/check/actions.ts`, `.gitignore`, `justfile`, docs.
 - New: `scripts/journeys/select.ts`, `.github/workflows/journeys.yml`.
 - Deleted: `modules/herdr-voice/docs/journeys/` and `scripts/journeys/sample/docs/journeys/`. The coordinator
   rewrites the history after the implementation merges.
