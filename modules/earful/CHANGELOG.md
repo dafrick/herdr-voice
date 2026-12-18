@@ -4,6 +4,10 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ## Unreleased
 
+## 0.1.0-rc.2
+
+Second pre-release of Earful.
+
 ### Changes since 0.1.0-rc.1
 
 - Protocol 1.1.0 (still compatible with 1.0 clients): `event.result` always arrives before the `event.state` in which
@@ -46,6 +50,20 @@ Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the 
 sha256sum -c SHA256SUMS --ignore-missing
 gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
 ```
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer, with ALSA (`libasound.so.2`).
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Unchanged since 0.1.0-rc.1: every dependency is covered by cargo-vet, but 64 crates are still exempted rather than
+audited, among them the eight critical ones the owner accepted on 2026-12-16 (cpal, alsa, alsa-sys, whisper-rs,
+whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). The full list is in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0-rc.2/modules/earful/supply-chain/config.toml).
+Audits written by AI agents are labelled as such and still await human review.
 
 ## 0.1.0-rc.1
 
