@@ -22,10 +22,12 @@ import { gifDifference } from "./lib/output.ts";
 import { failuresDir, journeyProjects, storyboardsDir } from "./lib/projects.ts";
 import type { JourneyProjectSpec } from "./lib/projects.ts";
 import { coverageProblems, requiredSet } from "./lib/coverage.ts";
-import { trafficFile } from "./lib/plan.ts";
-import type { PathTraffic, Plan } from "./lib/plan.ts";
+import { resultsFile } from "./lib/plan.ts";
+import type { PathResult, Plan } from "./lib/plan.ts";
 import { describeSelection, selectChanged, smokeTag } from "./select.ts";
 import { pathsToRun, readStamp, stampHash, writeStampAfter } from "./stamp.ts";
+import { summaryFile } from "./summary.ts";
+import type { RunSummary } from "./summary.ts";
 import type { Selection } from "./select.ts";
 
 const configDir = join(repoRoot, "scripts/journeys");
@@ -179,7 +181,7 @@ function runSelection(args: string[], all: () => JourneyPath[]): Selection {
 /** Runs the paths, writing the storyboards from scratch; returns Playwright's exit status. */
 function runPaths(paths: JourneyPath[], all: JourneyPath[]): number {
   const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
-  for (const dir of [storyboardsDir(), failuresDir()]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [storyboardsDir(), failuresDir(), resultsFile()]) rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dev, "journeys"), { recursive: true });
   const listFile = join(dev, "journeys/test-list.txt");
   const planFile = join(dev, "journeys/plan.json");
@@ -223,7 +225,7 @@ export function smokeTagProblems(all: JourneyPath[], projects: JourneyProjectSpe
  * After a passing run: when it ran every @smoke path of a protocol mod's project, those paths together must cover
  * what the mod's code names (lib/coverage.ts).
  */
-export function smokeCoverageProblems(all: JourneyPath[], ran: JourneyPath[], traffic: PathTraffic[], projects: JourneyProjectSpec[], root = repoRoot): Problem[] {
+export function smokeCoverageProblems(all: JourneyPath[], ran: JourneyPath[], traffic: PathResult[], projects: JourneyProjectSpec[], root = repoRoot): Problem[] {
   const ranIds = new Set(ran.map(pathId));
   const byId = new Map(traffic.map((t) => [t.id, t.traffic]));
   return protocolMods(projects, root).flatMap((m) => {
@@ -231,6 +233,30 @@ export function smokeCoverageProblems(all: JourneyPath[], ran: JourneyPath[], tr
     if (smoke.length === 0 || !smoke.every((p) => ranIds.has(pathId(p)))) return [];
     return coverageProblems(requiredSet(join(root, m.dir), root), smoke.map((p) => ({ id: pathId(p), traffic: byId.get(pathId(p)) ?? null })), m.dir);
   });
+}
+
+/** The results the reporter wrote for the last run, or none. */
+function readResults(): PathResult[] {
+  return existsSync(resultsFile()) ? (JSON.parse(readFileSync(resultsFile(), "utf8")) as PathResult[]) : [];
+}
+
+/** Why a path ran: the reason of the part of the selection that took it. */
+export function reasonFor(s: Selection, p: JourneyPath): string {
+  const because = (why: string) => (why.includes(" ") ? why : `${why} changed`);
+  if (s.all) return because(s.all);
+  const j = s.journeys.get(p.file);
+  if (j) return j === p.file ? "its journey changed" : because(j);
+  return `@smoke: ${because(s.smoke ?? "")}`;
+}
+
+/** What journey-summary-report shows for a run: the selection, and each path with its result and why it ran. */
+export function runSummary(s: Selection, ran: JourneyPath[], results: PathResult[], commit: string): RunSummary {
+  const status = new Map(results.map((r) => [r.id, r.status]));
+  return {
+    selection: describeSelection(s),
+    commit,
+    paths: ran.map((p) => ({ id: pathId(p), reason: reasonFor(s, p), status: status.get(pathId(p)) ?? "not run" })),
+  };
 }
 
 function main(mode: string | undefined, args: string[]): number {
@@ -248,11 +274,15 @@ function main(mode: string | undefined, args: string[]): number {
     console.log(`journey-${mode}: ${process.env.CI ? "cannot run" : "skipped"}: ${why}`);
     return process.env.CI ? 1 : 0;
   }
+  // journey-summary-report reads this run's summary only (summary.ts); a run that stops early leaves none.
+  rmSync(summaryFile(), { force: true });
+  mkdirSync(dirname(summaryFile()), { recursive: true });
   let cached: JourneyPath[] | null = null;
   const all = () => (cached ??= listPaths());
   const selection = mode === "run" ? runSelection(args, all) : selectionFor(args);
   console.log(describeSelection(selection));
   if (!selection.all && !selection.smoke && selection.journeys.size === 0) {
+    if (mode === "check") writeFileSync(summaryFile(), `${JSON.stringify(runSummary(selection, [], [], commitName()), null, 2)}\n`);
     console.log(`journey-${mode}: nothing to run`);
     return 0;
   }
@@ -287,8 +317,7 @@ function main(mode: string | undefined, args: string[]): number {
   const status = runPaths(paths, all());
   if (mode === "run") {
     if (status !== 0) return status;
-    const traffic = existsSync(trafficFile()) ? (JSON.parse(readFileSync(trafficFile(), "utf8")) as PathTraffic[]) : [];
-    const uncovered = smokeCoverageProblems(all(), paths, traffic, projects);
+    const uncovered = smokeCoverageProblems(all(), paths, readResults(), projects);
     for (const p of uncovered) console.error(formatProblem(p));
     if (uncovered.length) return 1;
     for (const p of projects) {
@@ -306,11 +335,10 @@ function main(mode: string | undefined, args: string[]): number {
     }
     return 0;
   }
+  const results = readResults();
+  writeFileSync(summaryFile(), `${JSON.stringify(runSummary(selection, paths, results, commitName()), null, 2)}\n`);
   const problems = problemsAfterRun(status, projects, all(), paths);
-  if (problems.length === 0) {
-    const traffic = existsSync(trafficFile()) ? (JSON.parse(readFileSync(trafficFile(), "utf8")) as PathTraffic[]) : [];
-    problems.push(...smokeCoverageProblems(all(), paths, traffic, projects));
-  }
+  if (problems.length === 0) problems.push(...smokeCoverageProblems(all(), paths, results, projects));
   for (const p of problems) console.error(formatProblem(p));
   if (problems.length) return 1;
   console.log(`journey-check: ${paths.length} paths passed`);

@@ -1,5 +1,5 @@
 // What run.ts and the reporter pass each other about a run, in files under .dev/journeys/: the plan (commit and
-// each journey's number of paths) and, back, each passing path's protocol traffic. No Playwright here, so run.ts
+// each journey's number of paths) and, back, each path's result and protocol traffic. No Playwright here, so run.ts
 // can load it where Playwright is not installed (its `plan` mode in a bare checkout).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,12 +12,13 @@ export interface Plan {
   totals: Record<string, Record<string, number>>;
 }
 
-/** Where the reporter writes each passing path's tags and protocol traffic, for run.ts's coverage check. */
-export const trafficFile = (): string => join(storyboardsDir(), "..", "traffic.json");
+/** Where the reporter writes each path's result, tags and protocol traffic, for run.ts's coverage check and summary. */
+export const resultsFile = (): string => join(storyboardsDir(), "..", "results.json");
 
-/** One passing path in `trafficFile`: its id (run.ts `pathId`), tags and the mod's traffic, if it had Earful. */
-export interface PathTraffic {
+/** One path in `resultsFile`: its id (run.ts `pathId`), result, tags and the mod's traffic, if it had Earful. */
+export interface PathResult {
   id: string;
+  status: "passed" | "failed";
   tags: string[];
   traffic: { methods: string[]; events: string[] } | null;
 }

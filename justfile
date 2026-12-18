@@ -164,6 +164,11 @@ journey-check *all: earful-test-mode-build
     pnpm install --frozen-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts check "$@"
 
+# Write the journeys journey-check ran, their results, why each ran and a link to the run's storyboards artifact to the CI job summary (CI, with GH_TOKEN)
+[group('dev')]
+journey-summary-report:
+    node scripts/journeys/summary.ts
+
 # Check that every recipe has a doc comment and a group, is named noun-verb (ADR 0004; a new verb goes in scripts/check/just.ts), and that check runs every check
 [group('check')]
 just-check:

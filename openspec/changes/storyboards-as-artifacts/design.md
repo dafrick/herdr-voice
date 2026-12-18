@@ -135,10 +135,10 @@ its artifact.
 ### 6. CI
 - **Pull requests:** the check job runs `just check`, which runs the selected journeys. An
   `actions/upload-artifact` step (`if: always()`) uploads `.dev/journeys/storyboards/` and `.dev/journeys/failures/`
-  as `storyboards` (14 days; nothing when no journey ran). A last step, `just journey-summary` with the job's token
+  as `storyboards` (14 days; nothing when no journey ran). A last step, `just journey-summary-report` with the job's token
   and `actions: read`, also `if: always()` so a failing run gets its summary, writes the job summary: the journeys that ran, their results, why each ran, and the link to
   the `storyboards` artifact, looked up from the run's artifact list. No other workflow, and no write token.
-- **Main:** `journeys.yml` runs nightly and by hand, with no path filter. `just journey-nightly` compares main's
+- **Main:** `journeys.yml` runs nightly and by hand, with no path filter. `just journey-nightly-run` compares main's
   head with the commit of the last successful full run (from the Actions API) and stops when they are the same;
   otherwise it runs `just journey-check all`, which writes the storyboards and runs the coverage check. "Successful"
   means the journeys job passed, whatever the deploy job did, so a Pages outage does not make every night rerun. A deploy job, `if: github.ref == 'refs/heads/main'`, publishes the
@@ -162,7 +162,7 @@ in full runs (group 5) or when its own file changes.
 ### 8. Recipes
 `just journey-run [journey…|all]` runs the named journeys (default: the selection), writes the storyboards and
 prints the path of `index.html`; it rewrites `docs/demo.gif` when the demo ran and changed. `just journey-check
-[all]` as in decision 4. `just journey-summary` and `just journey-nightly` as in decision 6. Each recipe lands in the commit that adds its code.
+[all]` as in decision 4. `just journey-summary-report` and `just journey-nightly-run` as in decision 6. Each recipe lands in the commit that adds its code.
 
 ### 9. Order inside the one implementation pull request
 The commits keep `just check` green at every push: first the selector; then one commit that switches
