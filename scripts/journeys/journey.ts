@@ -1,4 +1,4 @@
-// What journey tests import (ADR 0018, design 2g): `test` with the `herdr` and `journey` fixtures, and `expect` with
+// What journey tests import (ADR 0021, design 2g): `test` with the `herdr` and `journey` fixtures, and `expect` with
 // matchers for what herdr-app shows.
 //
 //   import { test, expect } from "../../../../scripts/journeys/journey.ts";
@@ -25,11 +25,11 @@ export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 
 /** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
 export interface JourneyProject {
-  /** Where the reporter writes the storyboards: the module's docs/journeys/. */
-  docs: string;
+  /** Where the reporter writes the storyboards: .dev/journeys/storyboards/<project>/. */
+  out: string;
   /** The mods installed in the sandbox before it starts. */
   mods: Mod[];
-  /** Where the reporter writes the demo GIF: the module's docs/demo.gif. */
+  /** Where the reporter writes the demo GIF: demo.gif in `out`; run.ts compares it with the committed one. */
   demo: string;
 }
 

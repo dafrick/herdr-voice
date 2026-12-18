@@ -141,10 +141,12 @@ export function select(changes: Change[], ctx: SelectContext): Selection {
 
 /** The selection as the lines journey-check prints. */
 export function describeSelection(s: Selection): string {
-  if (s.all) return `journeys: every journey (${s.all.includes(" ") ? s.all : `${s.all} changed`})`;
+  // A reason is a file that changed, or already a sentence (`all` was asked for, git failed).
+  const because = (why: string) => (why.includes(" ") ? why : `${why} changed`);
+  if (s.all) return `journeys: every journey (${because(s.all)})`;
   const lines = [
-    ...(s.smoke ? [`  the @smoke paths (${s.smoke} changed)`] : []),
-    ...[...s.journeys].map(([j, why]) => `  ${j} (${why === j ? "it changed" : `${why} changed`})`),
+    ...(s.smoke ? [`  the @smoke paths (${because(s.smoke)})`] : []),
+    ...[...s.journeys].map(([j, why]) => `  ${j} (${why === j ? "it changed" : because(why)})`),
   ];
   return lines.length ? `journeys selected:\n${lines.join("\n")}` : "journeys: no journey selected by the changed files";
 }

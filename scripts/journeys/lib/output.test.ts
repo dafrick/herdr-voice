@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { differences, explainDifference, journeyOf, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
+import { explainDifference, gifDifference, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
 import type { Demo, GifLook, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -71,36 +71,6 @@ test("files of a removed step or journey are deleted", () => {
   const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths().slice(0, 1))], shotsDir({ open: "o", hello: "h" }), fake);
   assert.ok(changed.includes("old.html") && changed.includes("sample/waved.png") && changed.includes("sample-b-waves.gif"));
   assert.ok(!existsSync(join(out, "sample/waved.png")));
-});
-
-test("a changed step shows as a difference in the graph and the storyboard, named by journey", () => {
-  const committed = makeTree({});
-  writeJourneys(committed, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
-  const rerun = makeTree({});
-  cpSync(committed, rerun, { recursive: true });
-  writeJourneys(rerun, "Journeys", [mergeGraph("sample", "Sample", paths("Says hello"))], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
-  const diff = differences(committed, rerun);
-  // The GIFs are rewritten too, but from the same frames, so their bytes match.
-  assert.deepEqual(diff.map((d) => `${d.problem} ${d.file}`), ["changed sample.html", "changed sample.json"]);
-  assert.equal(journeyOf(diff[0].file, ["sample", "sample-more"]), "sample");
-  assert.equal(journeyOf("sample-more.json", ["sample", "sample-more"]), "sample-more");
-  assert.equal(journeyOf("index.html", ["sample"]), null);
-});
-
-test("differences finds missing, extra and changed files", () => {
-  const a = makeTree({});
-  const b = makeTree({});
-  writeFileSync(join(a, "same"), "1");
-  writeFileSync(join(b, "same"), "1");
-  writeFileSync(join(a, "stale"), "1");
-  writeFileSync(join(b, "new"), "1");
-  writeFileSync(join(a, "edited"), "1");
-  writeFileSync(join(b, "edited"), "2");
-  assert.deepEqual(differences(a, b), [
-    { file: "edited", problem: "changed" },
-    { file: "new", problem: "missing" },
-    { file: "stale", problem: "extra" },
-  ]);
 });
 
 const hasMagick = spawnSync("magick", ["-version"]).status === 0;
@@ -193,4 +163,38 @@ test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffm
   const frames = spawnSync("magick", ["identify", "-format", "%T %W\n", out], { encoding: "utf8" }).stdout.trim().split("\n");
   // Delays in hundredths of a second, exact; the page is 800 px wide.
   assert.deepEqual(frames.slice(0, 2), ["150 800", "7 800"]);
+});
+
+test("a demo GIF inside the output folder is kept there, next to the storyboards", () => {
+  const out = makeTree({});
+  const demo = sampleDemo(join(out, "demo.gif"));
+  const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
+  writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
+  assert.equal(readFileSync(join(out, "demo.gif"), "utf8"), "o|t@80|h@2000");
+  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo), []);
+  assert.ok(existsSync(join(out, "demo.gif")));
+});
+
+/** A GIF of 400 x 300 frames: each a list of ImageMagick draw arguments, with its delay in 1/100 s. */
+function gif(dir: string, name: string, frames: { draw: string[]; delay: number }[]): string {
+  const out = join(dir, name);
+  // Each frame drawn in parentheses, so a draw applies to it alone; `-delay` before it sets its time.
+  const r = spawnSync("magick", [...frames.flatMap((f) => ["-delay", String(f.delay), "(", "-size", "400x300", "xc:white", ...f.draw, ")"]), "-loop", "0", out]);
+  assert.equal(r.status, 0, String(r.stderr));
+  return out;
+}
+
+test("demo GIFs are compared frame by frame: a pixel off passes; a changed area, a missing frame or another time fails", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const dir = makeTree({});
+  const black = (box: string) => ["-fill", "black", "-draw", `rectangle ${box}`];
+  const committed = gif(dir, "committed.gif", [{ draw: [], delay: 100 }, { draw: black("0,0 9,9"), delay: 7 }]);
+  const speck = gif(dir, "speck.gif", [{ draw: ["-fill", "black", "-draw", "point 200,200"], delay: 100 }, { draw: black("0,0 9,9"), delay: 7 }]);
+  const area = gif(dir, "area.gif", [{ draw: [], delay: 100 }, { draw: black("0,0 99,99"), delay: 7 }]);
+  const short = gif(dir, "short.gif", [{ draw: [], delay: 100 }]);
+  const slow = gif(dir, "slow.gif", [{ draw: [], delay: 100 }, { draw: black("0,0 9,9"), delay: 8 }]);
+  assert.equal(gifDifference(committed, committed), null);
+  assert.equal(gifDifference(committed, speck), null);
+  assert.match(gifDifference(committed, area)!, /frame 2 differs/);
+  assert.match(gifDifference(committed, short)!, /2 frames, now 1/);
+  assert.match(gifDifference(committed, slow)!, /frame 2 shows for 70 ms, now 80 ms/);
 });

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { escapeHtml, renderIndex, renderStoryboard } from "./storyboard.ts";
+import { escapeHtml, renderIndex, renderStoryboard, renderTopIndex } from "./storyboard.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
 const graph = mergeGraph("sample", "Sample <journey>", [
@@ -51,4 +51,25 @@ test("the step data is a script literal, not text read back from the page, and c
   assert.ok(html.includes("<script>const data = {"));
   assert.ok(!html.includes("textContent);"));
   assert.equal(html.split("</script>").length - 1, 1);
+});
+
+test("every page names the commit it was built from", () => {
+  const run = { commit: "abc1234" };
+  assert.match(renderStoryboard(graph, run), /built from <code>abc1234<\/code>/i);
+  assert.match(renderIndex("Journeys", [graph], run), /built from <code>abc1234<\/code>/i);
+  assert.match(renderTopIndex([{ name: "herdr-voice", journeys: 1 }], run), /built from <code>abc1234<\/code>/i);
+});
+
+test("a journey that ran only some of its paths says so; a full one does not", () => {
+  const full = renderIndex("Journeys", [graph], { commit: "c", totals: new Map([["sample", 2]]) });
+  assert.doesNotMatch(full, /of \d+ paths/);
+  const partial = renderIndex("Journeys", [graph], { commit: "c", totals: new Map([["sample", 5]]) });
+  assert.match(partial, /2 of 5 paths/);
+  assert.match(renderStoryboard(graph, { commit: "c", totals: new Map([["sample", 5]]) }), /2 of 5 paths/);
+});
+
+test("the top index links each project's storyboards and names the paths that failed", () => {
+  const html = renderTopIndex([{ name: "herdr-voice", journeys: 7 }, { name: "journey-sample", journeys: 1 }], { commit: "c" }, ["herdr-voice › dictate › By key"]);
+  assert.ok(html.includes('href="herdr-voice/index.html"') && html.includes('href="journey-sample/index.html"'));
+  assert.match(html, /herdr-voice › dictate › By key/);
 });
