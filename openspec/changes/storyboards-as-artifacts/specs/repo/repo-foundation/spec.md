@@ -105,17 +105,27 @@ When the changed files cannot be found, `journey-check` SHALL run every journey 
 - **THEN** `journey-check` fails and says it cannot find the merge base
 
 ### Requirement: The smoke set covers the protocol
-After every run that includes all `@smoke` paths, `journey-check` SHALL fail unless those paths together used every
-method and event topic of the protocol the mod is generated from, naming what is missing, and SHALL fail when no
-path is tagged `@smoke`.
+After every run that includes all `@smoke` paths, `journey-check` SHALL fail unless those paths together made every
+protocol call the mod's code names and received every event topic it subscribes to, counting only the mod's own
+connection and calls that reached a handler, and naming what is missing. It SHALL fail when no path is tagged
+`@smoke`, and a changed journey file that has or had a `@smoke` tag SHALL select the smoke set.
 
-#### Scenario: A new method
-- **GIVEN** a protocol change that adds a method the mod calls only from a path not tagged `@smoke`
+#### Scenario: A new call
+- **GIVEN** a change that makes the mod call `models.remove` from a path not tagged `@smoke`
+- **WHEN** a smoke run passes its paths
+- **THEN** `journey-check` fails and names `models.remove`
+
+#### Scenario: The fixture's own calls do not count
+- **GIVEN** the only `service.stop` request comes from the fixture's `earful service stop --now`
+- **THEN** it does not count as covered
+
+#### Scenario: A removed tag
+- **GIVEN** a change that removes `@smoke` from "Buttons say they worked" only
 - **WHEN** `just check` runs
-- **THEN** `journey-check` fails and names the method
+- **THEN** the smoke set runs and `journey-check` fails, naming `config.set`, `result.copy` and `result.clear`
 
 #### Scenario: Full coverage
-- **GIVEN** the `@smoke` paths use every method and event topic
+- **GIVEN** the `@smoke` paths make every call the mod names
 - **WHEN** a smoke run passes
 - **THEN** `journey-check` passes
 
@@ -158,8 +168,8 @@ that runs a pull request's code SHALL hold a token that can write to the repo.
 - **THEN** no journey runs and no artifact is kept
 
 ### Requirement: Main's storyboard reference
-CI SHALL run every journey on main every night that main has moved since the last successful full run, and on
-request, and SHALL publish the storyboards on the repo's GitHub Pages site. Only a run on main
+CI SHALL run every journey on main every night that main has moved since the last full run whose journeys passed,
+and on request, and SHALL publish the storyboards on the repo's GitHub Pages site. Only a run on main
 SHALL deploy. A failing full run SHALL keep the last good reference and open or update one issue.
 
 #### Scenario: Main moved
@@ -180,13 +190,14 @@ SHALL deploy. A failing full run SHALL keep the last good reference and open or 
 - **THEN** the Pages site keeps the last good reference, and an issue labelled `journeys` is opened or commented on
 
 ### Requirement: Releases need a full journey run
-The release workflows SHALL refuse a tag whose commit has no successful full journey run at that exact commit.
+Each release workflow SHALL run every journey at the tagged commit for a pushed tag, and SHALL NOT publish unless
+they pass.
 
-#### Scenario: Tag without a run
-- **GIVEN** a merge commit that only the smoke set ran on
-- **WHEN** a maintainer pushes `earful-v0.2.0` on it
-- **THEN** the release workflow fails before building and says to run the full journeys at that commit
+#### Scenario: A journey fails at the tag
+- **GIVEN** a pushed tag whose commit breaks a journey outside the smoke set
+- **WHEN** the release workflow runs
+- **THEN** its journeys job fails and nothing is published
 
-#### Scenario: Tag with a run
-- **GIVEN** a successful dispatched full journey run at the tagged commit
-- **THEN** the release continues
+#### Scenario: A dry run
+- **GIVEN** a pull request that changes the release workflow
+- **THEN** the dry run does not run the journeys job
