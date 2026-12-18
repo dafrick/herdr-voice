@@ -198,6 +198,50 @@ so the rule never fails on files still there. That commit is the one the history
 - Its design 3 says storyboards are checked in under ADR 0018; that sentence changes to ADR 0021.
 - Both change `scripts/journeys/run.ts` and `playwright.config.ts`; whichever lands second rebases.
 
+### 12. Security review and measurements (task 5.1)
+Security review (ADR 0005):
+- **Deploy.** Only `journeys.yml`'s `deploy` job has `pages: write` and `id-token: write`; it checks nothing out and
+  runs no recipe, only `actions/deploy-pages` on the artifact its `journeys` job built from the same commit. It runs
+  only when that job ran every journey and passed, and only for `refs/heads/main`. The workflow has no
+  `pull_request` trigger. A dispatch on another branch runs that branch's copy of the workflow, which could drop the
+  `if:`; the `github-pages` environment limited to `main` (task 2.4, the owner) is what stops it, so that setting is
+  required, not optional.
+- **Tokens.** The check job's token gains only `actions: read`, which `journey-summary-report` uses through `gh` to
+  find the run's artifact; a fork's pull request gets a read-only token anyway. The `journeys` job has
+  `contents: read` and `actions: read`; only the nightly `report` job has `issues: write`, as in `model-test.yml`.
+  Every checkout sets `persist-credentials: false`. No pull request job can write to the repo, its issues or the
+  site.
+- **Inputs.** The summary step runs the pull request's own code, so a pull request can write whatever it likes to
+  its own job summary; escaping cannot stop that. What contains it is that a summary belongs to that one run and
+  the step's token is read-only. The escaping of the selection line and the table cells only keeps an honest
+  summary readable when a file or path name holds `|` or `\`. `journey-nightly-run` reads run and job lists from
+  the API and compares commit hashes; it runs nothing they name.
+- **Caches.** The release `journeys` jobs restore no cache, like the rest of the release workflows; they also run on
+  dry runs, with the same read-only token, and upload only the failures' screenshots. `journeys.yml`
+  restores the Nix and Cargo caches but saves none; on a schedule or dispatch on main, Actions offers it only caches
+  saved from main, so a pull request cannot seed what the site is built from.
+- **The stamp** is local only: CI never reads or writes it, so it can make a local check skip a path but never let a
+  change merge unchecked. Its hash covers every tracked and untracked file not ignored by the selection (a symlink
+  by its link text, as git tracks it), and `EARFUL_JOURNEY_BIN_DIR`, `EARFUL_JOURNEY_VK_ICD`, `HERDR_VOICE_DEV_DIR`
+  and the dev shell's store path (`NIX_GCROOT`, which pins herdr-app and every tool); `HERDR_APP_BIN` is in it too,
+  though the fixture sets it from `PATH` rather than the shell.
+
+Measured with `just check` on the 8-core dev machine, which other agents share (load 1–4 during these runs).
+The runs used a clone whose `origin/main` was this change's last commit, so each run's diff was the one change
+named in the first column. Cargo's build output was warm:
+
+| Change | Journeys run | Journeys | `just check` |
+| --- | --- | --- | --- |
+| Docs only (`CONTRIBUTING.md`) | none | — | 1.8 min |
+| Earful only (a comment in `config.rs`) | the 13 `@smoke` paths, and the coverage check | 5.4 min | 7.7 min |
+| Mod (a comment in `popup.js`) | all 67 paths | 25.5 min | 29.4 min |
+| Every journey (this branch, `justfile` changed) | all 67 paths | 25.6 min | 29.6 min |
+| Nothing since the last green run (the stamp) | all 67 selected, all skipped | — | 3.5 min |
+
+The last row is the pre-push hook of commit 4.1 after `just check` had passed on the same files. That is the case
+of a push after review that only fixes a doc, too. Runs at load 10–20, with three checks at once, took 33–42 min for
+the journeys and had no timeouts.
+
 ## Risks / Trade-offs
 
 - [A wrong entry in the "runs nothing" list hides a broken journey] → The list is short, reviewed, and every
