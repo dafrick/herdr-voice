@@ -156,6 +156,21 @@ test.describe("J1.8 Without the mic", () => {
       await expect(herdr).toShowInMod(mod, "This layout has no mic, so dictation can't start here");
       await expect(herdr).toShowInMod(mod, "Click to add the mic");
     });
+    await journey.you("restart-main", "You restart herdr, which opens on “Herdr”", async () => {
+      await herdr.do("app.restart", {}).catch(() => {});
+      // herdr answers nothing while it restarts.
+      await herdr.waitFor(async () => (await herdr.status().catch(() => null))?.layout === "main", waitMs, "herdr to be back on “Herdr”");
+      await expect(herdr).toShowLayout("main");
+    });
+    await journey.check("catcher-back", "herdr opened the key catcher again with “Herdr”; it has said nothing yet", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(mod, "nothing");
+    });
+    await journey.you("press-key-after-restart", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.check("main-key-note-after-restart", "The notification says dictation can't start here, as before the restart", async () => {
+      await expect(herdr).toShowOverlay("toast");
+      await expect(herdr).toShowInMod(mod, "This layout has no mic, so dictation can't start here");
+    });
     await journey.you("palette-main", "You open the palette and choose “Voice: start or finish”", () => palette(herdr, "Voice: start"));
     await journey.outcome("add-offered-main", "The settings say so and offer “Add the mic”", async () => {
       await expect(herdr).toShowOverlay(mod);

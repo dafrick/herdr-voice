@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { NOTICE, OPT_OUT_KEY, PLACING_KEY, keepSlot, leaveOut, micIn, placeMic, withMic } from "../../mod/lib/placement.js";
+import { NOTICE, OPT_OUT_KEY, keepSlot, leaveOut, micIn, placeMic, withMic } from "../../mod/lib/placement.js";
 
 const layout = (props: Record<string, unknown>) => ({
   type: "row",
@@ -79,7 +79,6 @@ function fakeHerdr(trees: Record<string, unknown>, shown: string, values: Record
       state.values[k] = v;
     },
     sleep: async () => {},
-    now: () => 1000,
     read: async (name: string) => (name in files ? { text: files[name], tree: JSON.parse(files[name]) } : null),
     write: async (name: string, tree: unknown, expected: string | null) => {
       if ((files[name] ?? null) !== expected) throw new Error("The file changed outside Herdr");
@@ -161,6 +160,12 @@ test("our copy that someone took the mic out of is left alone, and herdr's own l
   assert.equal(state.shown, "terminals");
 });
 
+test("our copy that someone took the mic out of is left alone when switched to directly, too", async () => {
+  const { herdr, runs } = fakeHerdr({ journey: layout({}), terminals: bare(), "terminals-key": bare() }, "terminals-key");
+  assert.equal(await keepSlot(herdr, done), null);
+  assert.deepEqual(runs, []);
+});
+
 test("herdr's “Herdr” is never left for a copy (herdr cycles layouts from it): it gets the key catcher instead", async () => {
   const { herdr, runs, state } = fakeHerdr({ journey: layout({}), main: bare(), "main-key": layout({ hidden: true }) }, "main");
   assert.equal(await keepSlot(herdr, done), "main");
@@ -208,7 +213,6 @@ test("“Not here” on the person's layout takes the hidden copy out of its fil
   assert.deepEqual(runs, [["write", { name: "mine" }]]);
   assert.equal(micIn(tree("mine")), null);
   assert.deepEqual(state.values[OPT_OUT_KEY], ["mine"]);
-  assert.equal(state.values[PLACING_KEY], 1000, "our own change: the closing copy opens no keeper");
 });
 
 test("“Not here” on our copy of herdr's layout goes back to herdr's own and remembers that one", async () => {
@@ -225,7 +229,7 @@ test("“Not here” leaves a layout that shows the mic as it is", async () => {
   assert.equal(state.values[OPT_OUT_KEY], undefined);
 });
 
-test("placing the mic marks the change as ours, and Add the mic takes the layout off the “Not here” list", async () => {
+test("Add the mic takes the layout off the “Not here” list", async () => {
   const values: Record<string, unknown> = { [OPT_OUT_KEY]: ["mine", "work"] };
   const runs: string[] = [];
   const herdr = {
@@ -237,11 +241,9 @@ test("placing the mic marks the change as ours, and Add the mic takes the layout
       values[k] = v;
     },
     sleep: async () => {},
-    now: () => 1000,
   };
   await placeMic(herdr, {});
   assert.deepEqual(values[OPT_OUT_KEY], ["work"]);
-  assert.equal(values[PLACING_KEY], 1000);
   values[OPT_OUT_KEY] = ["mine"];
   await placeMic(herdr, { hidden: true });
   assert.deepEqual(values[OPT_OUT_KEY], ["mine"], "Remove the mic is not Add the mic");
