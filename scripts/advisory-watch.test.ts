@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { advisoryProblems, inRange, lockedVersions, packageKey } from "./advisory-watch.ts";
+import { advisoryProblems, inRange, lockedVersions, packageKey, watch } from "./advisory-watch.ts";
 import type { Advisory } from "./advisory-watch.ts";
 
 const lock = (sys: string) => `[[package]]\nname = "aws-lc-rs"\nversion = "1.20.0"\n\n[[package]]\nname = "aws-lc-sys"\nversion = "${sys}"\n`;
@@ -41,4 +41,27 @@ test("fails on an advisory that affects a locked version, or one it cannot read;
   const odd = advisory("GHSA-new3", ["AWS-LC", "before 5.20"]);
   assert.match(advisoryProblems("aws/aws-lc", [odd], versions).join(), /cannot read/);
   assert.deepEqual(advisoryProblems("aws/aws-lc", [advisory("GHSA-old", ["AWS-LC", ">= AWS-LC-FIPS-3.0.0, < AWS-LC-FIPS-3.2.0"])], versions), []);
+});
+
+test("an advisory the script cannot read counts as affecting", () => {
+  const versions = lockedVersions(lock("0.48.0")).versions;
+  const unread = (a: Advisory) => advisoryProblems("aws/aws-lc", [a], versions).join();
+  assert.match(unread({ ghsa_id: "GHSA-none", vulnerabilities: [] }), /GHSA-none cannot be read \(no affected packages listed\)/);
+  assert.match(unread({ ghsa_id: "GHSA-null", vulnerabilities: null }), /GHSA-null cannot be read/);
+  assert.match(unread(advisory("GHSA-name", ["libcrypto", "< 1.0.0"])), /GHSA-name cannot be read \(packages: libcrypto\)/);
+  // FIPS-only advisories are read: they are about builds Earful does not make.
+  assert.deepEqual(advisoryProblems("aws/aws-lc", [advisory("GHSA-fips", ["AWS-LC-FIPS", "< 3.0.0"])], versions), []);
+  // A known package next to an unknown one: read through the known one.
+  assert.deepEqual(advisoryProblems("aws/aws-lc", [advisory("GHSA-mixed", ["AWS-LC", "< 1.0.0"], ["other", "< 9"])], versions), []);
+});
+
+test("a repository that cannot be listed fails the watch with the reason", () => {
+  const seen: string[] = [];
+  const { problems } = watch(lock("0.48.0"), (repo) => {
+    seen.push(repo);
+    return repo === "aws/aws-lc" ? { error: "gh api repos/aws/aws-lc/security-advisories failed: HTTP 503" } : { advisories: [] };
+  });
+  assert.deepEqual(seen, ["aws/aws-lc-rs", "aws/aws-lc"]);
+  assert.deepEqual(problems, ["gh api repos/aws/aws-lc/security-advisories failed: HTTP 503"]);
+  assert.deepEqual(watch(lock("0.48.0"), () => ({ advisories: [] })).problems, []);
 });

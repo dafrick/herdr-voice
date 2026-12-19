@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptUnits, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -39,8 +39,8 @@ test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and Op
   assert.equal(buildEnv("x86_64", "v3", "/t/x").GGML_SSE42, "ON");
   assert.equal(buildEnv("aarch64", "baseline", "/t/x").GGML_AVX2, undefined);
   assert.equal(base.CARGO_TARGET_DIR, "/t/x");
-  assert.equal(base.RUSTFLAGS, undefined);
-  assert.equal(buildEnv("x86_64", "vulkan", "/t/x", "/nix/vk/lib").RUSTFLAGS, "-L native=/nix/vk/lib");
+  assert.equal(base.CARGO_ENCODED_RUSTFLAGS, "");
+  assert.equal(buildEnv("x86_64", "vulkan", "/t/x", "/nix/vk/lib").CARGO_ENCODED_RUSTFLAGS, "-L\x1fnative=/nix/vk/lib");
 });
 
 test("a release build sees only allowlisted variables and the ones the build sets", () => {
@@ -63,8 +63,11 @@ test("a release build sees only allowlisted variables and the ones the build set
     NIX_CFLAGS_COMPILE: "-isystem /nix/x", NIX_LDFLAGS: "-L/nix/x", NIX_CFLAGS_LINK: "-lx", NIX_CFLAGS_COMPILE_FOR_BUILD: "-O0",
     NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu: "1", NIX_STORE: "/nix/store",
     NIXPKGS_CMAKE_PREFIX_PATH: "/nix/vk", SSL_CERT_FILE: "/etc/ssl/cert.pem",
+    AWS_LC_SYS_STATIC: "0", AWS_LC_SYS_USE_SYSTEM_x86_64_unknown_linux_gnu: "1", PKG_CONFIG: "/tmp/evil-pkg-config",
+    RUSTC_WORKSPACE_WRAPPER: "/tmp/w", RUSTUP_TOOLCHAIN: "nightly", HTTPS_PROXY: "http://proxy:3128", RUSTUP_HOME: "/r",
   };
   const kept = {
+    HTTPS_PROXY: "http://proxy:3128", RUSTUP_HOME: "/r",
     PATH: "/bin", HOME: "/home/x", LANG: "C.UTF-8", TMPDIR: "/tmp", PKG_CONFIG_PATH: "/nix/alsa/lib/pkgconfig",
     NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu: "1", NIX_STORE: "/nix/store",
     NIXPKGS_CMAKE_PREFIX_PATH: "/nix/vk", SSL_CERT_FILE: "/etc/ssl/cert.pem",
@@ -83,7 +86,17 @@ test("every build uses the bundled AWS-LC, no compiler cache and no git above it
     assert.equal(env.GGML_CCACHE, "OFF", variant);
     assert.equal(env.GIT_CEILING_DIRECTORIES, "/t/x", variant);
     assert.equal(env.WHISPER_DONT_GENERATE_BINDINGS, variant === "vulkan" ? undefined : "1", variant);
+    // aws-lc-sys reads the target-specific form before the plain one.
+    assert.equal(env.AWS_LC_SYS_USE_SYSTEM_x86_64_unknown_linux_gnu, "0", variant);
+    // A cargo config file cannot add a rustc wrapper or rustflags: the empty wrappers turn a configured one off,
+    // and CARGO_ENCODED_RUSTFLAGS outranks build.rustflags and target.<triple>.rustflags.
+    assert.equal(env.RUSTC_WRAPPER, "", variant);
+    assert.equal(env.RUSTC_WORKSPACE_WRAPPER, "", variant);
+    assert.equal(env.RUSTFLAGS, undefined, variant);
   }
+  assert.equal(buildEnv("x86_64", "baseline", "/t/x").CARGO_ENCODED_RUSTFLAGS, "");
+  assert.equal(buildEnv("aarch64", "vulkan", "/t/x", "/vk/lib").CARGO_ENCODED_RUSTFLAGS, "-L\x1fnative=/vk/lib");
+  assert.equal(buildEnv("aarch64", "baseline", "/t/x").AWS_LC_SYS_USE_SYSTEM_aarch64_unknown_linux_gnu, "0");
   assert.equal(buildEnv("aarch64", "baseline", "/t/x").WHISPER_DONT_GENERATE_BINDINGS, "1");
   // A stray WHISPER_DONT_GENERATE_BINDINGS cannot make the Vulkan build skip bindgen, nor a stray 1 turn detection on.
   const env = buildProcessEnv("x86_64", "vulkan", "/t/x", "", { WHISPER_DONT_GENERATE_BINDINGS: "1", AWS_LC_SYS_USE_SYSTEM: "1" });
@@ -100,19 +113,101 @@ test("a build fails when aws-lc-sys found a system AWS-LC or whisper-rs-sys fell
   assert.match(buildOutputProblems([{ crate: "whisper-rs-sys", text: "cargo:warning=Unable to generate bindings: clang not found\ncargo:warning=Using bundled bindings.rs\n" }]).join(), /could not generate its bindings/);
 });
 
-test("build script output is found in both of cargo's build folder layouts", () => {
+/** A target `build` folder holding aws-lc-sys's and whisper-rs-sys's build script runs, in one of cargo's layouts. */
+function buildFolder(layout: "flat" | "nested", aws: string | null, whisper: string | null, bindings: string | null): string {
   const build = mkdtempSync(join(tmpdir(), "release-build-"));
+  const unit = (crate: string, hash: string, output: string, extra?: (out: string) => void) => {
+    const dir = layout === "flat" ? join(build, `${crate}-${hash}`) : join(build, crate, hash);
+    const out = join(dir, "out");
+    mkdirSync(out, { recursive: true });
+    if (layout === "nested") mkdirSync(join(dir, "run"));
+    writeFileSync(layout === "flat" ? join(dir, "output") : join(dir, "run", "stdout"), output);
+    extra?.(out);
+  };
+  // The build script's own compile unit: no output, as cargo leaves it.
+  mkdirSync(layout === "flat" ? join(build, "aws-lc-sys-ffffffffffffffff") : join(build, "aws-lc-sys", "ffffffffffffffff"), { recursive: true });
+  if (aws !== null) unit("aws-lc-sys", "0123456789abcdef", aws);
+  if (whisper !== null) unit("whisper-rs-sys", "fedcba9876543210", whisper, (out) => bindings !== null && writeFileSync(join(out, "bindings.rs"), bindings));
+  writeFileSync(join(build, "build-lock"), "");
+  return build;
+}
+
+test("the build scripts are checked in both of cargo's build folder layouts, and missing output fails", () => {
+  const bundled = "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n";
+  const expect = { awsLcSysVersion: "0.48.0", shippedBindings: "shipped" };
+  const check = (layout: "flat" | "nested", variant: "baseline" | "vulkan", aws: string | null, whisper: string | null, bindings: string | null) => {
+    const build = buildFolder(layout, aws, whisper, bindings);
+    try {
+      return buildScriptsProblems(build, variant, expect).join("\n");
+    } finally {
+      rmSync(build, { recursive: true });
+    }
+  };
+  for (const layout of ["flat", "nested"] as const) {
+    assert.equal(check(layout, "baseline", bundled, "cargo:root=x\n", "shipped"), "", layout);
+    assert.equal(check(layout, "vulkan", bundled, "cargo:root=x\n", "generated"), "", layout);
+    assert.match(check(layout, "baseline", "cargo:warning=Auto-detected system-installed AWS-LC at: /usr\ncargo:rustc-link-lib=crypto\n", "", "shipped"), /system AWS-LC[\s\S]*did not link its bundled AWS-LC/, layout);
+    assert.match(check(layout, "baseline", "cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto\n", "", "shipped"), /no static aws_lc_0_48_0_crypto/, layout);
+    assert.match(check(layout, "vulkan", null, "", null), /found no aws-lc-sys build script output/, layout);
+    assert.match(check(layout, "vulkan", bundled, null, null), /found no whisper-rs-sys build script output/, layout);
+    assert.match(check(layout, "baseline", bundled, "", null), /wrote no bindings.rs/, layout);
+    assert.match(check(layout, "baseline", bundled, "", "generated"), /generated its bindings/, layout);
+    assert.match(check(layout, "vulkan", bundled, "cargo:warning=Unable to generate bindings: no clang\n", null), /could not generate its bindings/, layout);
+  }
+  assert.match(buildScriptsProblems("/nonexistent/build", "baseline", expect).join(), /found no aws-lc-sys/);
+});
+
+test("only the newest run of a build script counts, so a reused target folder still checks", () => {
+  const build = buildFolder("nested", "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n", "", "shipped");
   try {
-    mkdirSync(join(build, "aws-lc-sys-0123456789abcdef"));
-    mkdirSync(join(build, "whisper-rs-sys", "fedcba9876543210", "run"), { recursive: true });
-    writeFileSync(join(build, "build-lock"), "");
-    const units = buildScriptUnits(build).sort((a, b) => a.crate.localeCompare(b.crate));
-    assert.deepEqual(units, [
-      { crate: "aws-lc-sys", output: join(build, "aws-lc-sys-0123456789abcdef", "output"), out: join(build, "aws-lc-sys-0123456789abcdef", "out") },
-      { crate: "whisper-rs-sys", output: join(build, "whisper-rs-sys", "fedcba9876543210", "run", "stdout"), out: join(build, "whisper-rs-sys", "fedcba9876543210", "out") },
-    ]);
+    // An older whisper-rs-sys run left behind, with other bindings and an older output.
+    const old = join(build, "whisper-rs-sys", "0000000000000000");
+    mkdirSync(join(old, "run"), { recursive: true });
+    mkdirSync(join(old, "out"));
+    writeFileSync(join(old, "run", "stdout"), "");
+    writeFileSync(join(old, "out", "bindings.rs"), "older");
+    utimesSync(join(old, "run", "stdout"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    assert.deepEqual(buildScriptsProblems(build, "baseline", { awsLcSysVersion: "0.48.0", shippedBindings: "shipped" }), []);
   } finally {
     rmSync(build, { recursive: true });
+  }
+});
+
+test("the shipped bindings are found from Cargo.lock and the registry, without resolving the workspace", () => {
+  const lock = '[[package]]\nname = "whisper-rs"\nversion = "0.16.0"\n\n[[package]]\nname = "whisper-rs-sys"\nversion = "0.15.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
+  assert.equal(lockedVersion(lock, "whisper-rs-sys"), "0.15.0");
+  assert.equal(lockedVersion(lock, "aws-lc-sys"), undefined);
+  assert.equal(lockedVersion(`${lock}\n[[package]]\nname = "whisper-rs-sys"\nversion = "0.14.0"\n`, "whisper-rs-sys"), undefined);
+  assert.equal(bundledAwsLcLib("0.48.0"), "aws_lc_0_48_0_crypto");
+  // A fresh CARGO_HOME holding only what the build fetched.
+  const home = mkdtempSync(join(tmpdir(), "release-cargo-home-"));
+  try {
+    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.15.0"), undefined);
+    const crate = join(home, "registry", "src", "index.crates.io-1949cf8c6b5b557f", "whisper-rs-sys-0.15.0");
+    mkdirSync(join(crate, "src"), { recursive: true });
+    writeFileSync(join(crate, "Cargo.toml"), "");
+    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.15.0"), crate);
+    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.14.0"), undefined);
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+});
+
+test("a release refuses cargo config files outside the repo, which could add a wrapper, rustflags or [env]", () => {
+  const top = mkdtempSync(join(tmpdir(), "release-configs-"));
+  try {
+    const root = join(top, "work", "repo");
+    const home = join(top, "cargo-home");
+    mkdirSync(join(root, ".cargo"), { recursive: true });
+    mkdirSync(home);
+    writeFileSync(join(root, ".cargo", "config.toml"), "");
+    assert.deepEqual(foreignCargoConfigs(root, home), [], "the repo's own config is fine");
+    writeFileSync(join(home, "config.toml"), "[build]\nrustc-wrapper = \"sccache\"\n");
+    mkdirSync(join(top, "work", ".cargo"));
+    writeFileSync(join(top, "work", ".cargo", "config"), "");
+    assert.deepEqual(foreignCargoConfigs(root, home), [join(home, "config.toml"), join(top, "work", ".cargo", "config")]);
+  } finally {
+    rmSync(top, { recursive: true });
   }
 });
 
@@ -176,6 +271,10 @@ test("fails a binary built against a newer glibc, with Nix's loader, a RUNPATH o
   assert.match(problems({ needed: ["libc.so.6", "libpthread.so.0"] }).join(), /libpthread/);
   assert.match(problems({ machine: "AArch64" }).join(), /built for AArch64/);
   assert.match(problems({ stack: "RWE" }).join(), /stack is executable/);
+  // A system AWS-LC or OpenSSL linked dynamically (harden-dependency-use, release-build-environment).
+  for (const variant of ["baseline", "vulkan"] as const) {
+    assert.match(elfProblems(parseReadelf(readelf({ needed: ["libc.so.6", "libcrypto.so.3", "libssl.so.3"] })), "x86_64", variant).join(), /libcrypto.so.3[\s\S]*libssl.so.3/, variant);
+  }
 });
 
 test("only the Vulkan build may need libvulkan.so.1", () => {
