@@ -381,6 +381,13 @@ start = "2019-05-22"
 end = "2027-12-16"
 notes = "Our own trust decision, not inherited from an imported set: Josh Stone (cuviper) maintains and publishes this crate; the imported sets (Mozilla, the Bytecode Alliance, ISRG) trust him only for other crates (indexmap, equivalent, find-msvc-tools, num-bigint/complex/rational), and this project trusts him for indexmap and equivalent."
 
+[[trusted.aws-lc-rs]]
+criteria = "safe-to-deploy"
+user-id = 156764 # Justin W Smith (justsmth)
+start = "2023-04-11"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Critical (ADR 0005): the crypto provider under rustls for model downloads. Tier 2, not 3, by the owner's decision of 2026-12-19: it passes TLS data to AWS-LC and does not parse it itself. Signals: AWS's cryptography team (aws/aws-lc-rs), published by justsmth; rustls's default provider, widely used; no RustSec advisories; no Scorecard result. Risk review of 1.20.0: build.rs only checks features and test cfgs and selects aws-lc-sys; 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Not reviewed: the unsafe FFI wrappers line by line. AWS-LC, the C it binds, is a tier 1 upstream (s2n-bignum and SAW proofs, FIPS validation, fuzzing); aws-lc-sys, which builds it, is covered separately."
+
 [[trusted.bytes]]
 criteria = "safe-to-deploy"
 user-id = 6741 # Alice Ryhl (Darksonn)
@@ -442,6 +449,20 @@ user-id = 6743 # Ed Page (epage)
 start = "2023-04-13"
 end = "2027-12-15"
 
+[[trusted.cpal]]
+criteria = "safe-to-deploy"
+user-id = 65038 # rustaudio-publish-bot
+start = "2019-12-11"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Critical (ADR 0005): Earful's microphone input. Signals: RustAudio organisation, released by its rustaudio-publish-bot; Scorecard 5.0 on 2026-11-30 (Maintained 10, Security-Policy 10); no RustSec advisories; the common Rust audio I/O crate. Risk review of 0.18.2: build.rs only reads CPAL_ASIO_DIR to set a cfg; on Linux with default features only the core (Data::from_parts slice casts) and host/alsa (about 1.9k lines, 10 unsafe) compile; read the wake pipe (libc pipe/read/write/close), unsafe impl Sync for StreamInner and the capture buffer (period_size*frame_size, passed to readi, bounded by the buffer length). The realtime feature casts into alsa::PCM's private layout; it is off. Local audio only, no network input. Not reviewed: the other hosts (pipewire, pulse, jack, wasapi, coreaudio, aaudio, webaudio; about 20k lines)."
+
+[[trusted.data-encoding]]
+criteria = "safe-to-deploy"
+user-id = 3036 # Julien Cretin (ia0)
+start = "2020-02-22"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: maintainer ia0; Scorecard 6.0 on 2026-11-16 (Maintained 10, Security-Policy 10, Fuzzing 10); no RustSec advisories. Risk review of 2.11.1: about 1.5k lines, 6 unsafe, no build.rs, no I/O. tungstenite uses it only to base64-encode the handshake's Sec-WebSocket-Accept, with no unsafe in that path. Not reviewed: the decode paths and their unsafe."
+
 [[trusted.dyn-clone]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -479,6 +500,20 @@ trusted-publisher = "github:rust-lang/cc-rs"
 start = "2025-09-05"
 end = "2027-12-16"
 notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/cc-rs (same workflow run as cc) repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, and the imported sets trust its earlier publisher cuviper for it and audited 0.1.2 to 0.1.15. Build-time only (cc on Windows targets)."
+
+[[trusted.fixedbitset]]
+criteria = "safe-to-deploy"
+user-id = 33804 # Justin Raymond (jrraymond)
+start = "2020-04-19"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: petgraph organisation, published by jrraymond; Scorecard 4.0 on 2026-11-30; Google and the Bytecode Alliance audited 0.4.2. Risk review of the 0.4.2 -> 0.5.9 diff: blocks in a raw NonNull<MaybeUninit<SimdBlock>> buffer; read the Vec into_parts/from_raw_parts round trips in grow_inner, Drop, into_ones and clone_from, the bit < length checks before unchecked access, the Masks::new range asserts and the SIMD intrinsics behind cfg(target_feature). No I/O, no build.rs. Not reviewed: every one of the 78 unsafe lines."
+
+[[trusted.futures-util]]
+criteria = "safe-to-deploy"
+user-id = 33035 # Taiki Endo (taiki-e)
+start = "2020-10-05"
+end = "2027-12-19"
+notes = "Tier 1: Rust project (rust-lang/futures-rs), published by its maintainer Taiki Endo (taiki-e). Stream and Sink helpers for the WebSocket; imported safe-to-deploy deltas cover 0.3.21 -> 0.3.34."
 
 [[trusted.glob]]
 criteria = "safe-to-deploy"
@@ -525,6 +560,13 @@ user-id = 6743 # Ed Page (epage)
 start = "2024-05-02"
 end = "2027-12-15"
 
+[[trusted.itertools]]
+criteria = "safe-to-deploy"
+user-id = 1442 # Jack Wrenn (jswrenn)
+start = "2019-10-27"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: rust-itertools organisation, published by jswrenn; Scorecard 5.4 on 2026-11-30 (Maintained 10); imported safe-to-deploy deltas cover 0.10.5 to 0.14.0 but have no full-audit root. Risk review of 0.13.0: build time only (bindgen); no build.rs, proc macro, file, network, process or environment code; all 5 unsafe (either_or_both.rs insert_left/insert_right) are sound. Not reviewed: the other ~13.7k lines of safe iterator code."
+
 [[trusted.itoa]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -536,6 +578,13 @@ criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
 start = "2024-07-23"
 end = "2027-12-16"
+
+[[trusted.js-sys]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for js-sys until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.libc]]
 criteria = "safe-to-deploy"
@@ -563,6 +612,13 @@ trusted-publisher = "github:rust-lang/log"
 start = "2026-10-30"
 end = "2027-12-15"
 
+[[trusted.mach2]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:JohnTitor/mach2"
+start = "2025-11-16"
+end = "2027-12-19"
+notes = "Tier 1: the Bytecode Alliance trusts github:JohnTitor/mach2 for mach2 until 2027-05-04. Not built for Linux, Earful's only release target (ADR 0017)."
+
 [[trusted.memchr]]
 criteria = "safe-to-deploy"
 user-id = 189 # Andrew Gallant (BurntSushi)
@@ -574,6 +630,13 @@ criteria = "safe-to-deploy"
 user-id = 6025 # Thomas de Zeeuw (Thomasdezeeuw)
 start = "2019-12-17"
 end = "2027-12-15"
+
+[[trusted.nom]]
+criteria = "safe-to-deploy"
+user-id = 959 # Geoffroy Couprie (Geal)
+start = "2019-02-27"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: its author Geoffroy Couprie (Geal) has maintained it since 2014; Mozilla audited up to 7.1.3; no Scorecard result. Risk review of 8.0.0: under tree_magic_mini (clipboard stack); all 4 unsafe are str get_unchecked at indices from str::find or len (char boundaries); no build.rs, no I/O; Earful never calls MIME autodetection, so the code path is unused. Not reviewed: the 7.1.3 -> 8.0.0 diff in full (about 11.7k changed lines)."
 
 [[trusted.num-integer]]
 criteria = "safe-to-deploy"
@@ -602,6 +665,20 @@ start = "2019-05-04"
 end = "2027-12-16"
 notes = "Amanieu d'Antras is the author and maintainer; Mozilla, the Bytecode Alliance and Ariel OS trust him for this exact crate in their imported audit sets."
 
+[[trusted.petgraph]]
+criteria = "safe-to-deploy"
+user-id = 126199 # Agustín Borgna (ABorgna)
+start = "2021-07-04"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: petgraph organisation, published by ABorgna; Scorecard 3.0 on 2026-11-30 (Maintained 10). Risk review of 0.8.3: under tree_magic_mini's MIME tree (clipboard stack); no build.rs, no I/O; all 18 unsafe blocks sound (unionfind unchecked indexing behind bounds checks, index_twice disjoint &mut, matrix_graph swap_nonoverlapping, index_twice_mut asserts). Earful never calls MIME autodetection (arboard passes MimeType::Text). Not reviewed: the other 27k lines of safe graph algorithms."
+
+[[trusted.pin-project-lite]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:taiki-e/pin-project-lite"
+start = "2026-02-27"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: Taiki Endo (taiki-e), released with crates.io trusted publishing; Scorecard 7.3 on 2026-11-23 (Maintained 10, Security-Policy 10); imported audits cover 0.2.16; used by tokio and futures. Risk review of 0.2.19: a declarative macro crate with no build.rs, proc macro or I/O; its 52 unsafe are in the macro output (pin projections). Not reviewed: the 0.2.16 -> 0.2.19 diff line by line."
+
 [[trusted.prettyplease]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -614,6 +691,13 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-04-23"
 end = "2027-12-15"
+
+[[trusted.quick-xml]]
+criteria = "safe-to-deploy"
+user-id = 2927 # Mingun
+start = "2022-05-25"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: tafia/quick-xml with 3 owners, published by Mingun; Scorecard 5.4 on 2026-11-30 (Maintained 10, Fuzzing 10); Mozilla audited exactly 0.41.0 for safe-to-run. Risk review: build time only, inside the wayland-scanner proc macro, reading vendored protocol XML, so no outside input; #![forbid(unsafe_code)], no build.rs; File::open only in from_file helpers. Not reviewed: its 35k lines for safe-to-deploy."
 
 [[trusted.ref-cast]]
 criteria = "safe-to-deploy"
@@ -654,6 +738,13 @@ user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2025-02-22"
 end = "2027-12-16"
 
+[[trusted.rustfft]]
+criteria = "safe-to-deploy"
+user-id = 6727 # Elliott Mahler (ejmahler)
+start = "2019-12-28"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: one long-time maintainer, ejmahler; Google audited 6.1.0 for safe-to-run; no Scorecard result. Risk review of 6.4.1: FFT under realfft/rubato (resampling to 16 kHz); no build.rs, proc macro, file, network, process or environment access; the SIMD backend is chosen at runtime by feature detection; array_utils::workaround_transmute casts only after TypeId checks. Input is microphone audio after our own downmix, no network input. Not reviewed: the butterfly kernels' get_unchecked and SIMD loads (most of the 1.4k unsafe)."
+
 [[trusted.rustix]]
 criteria = "safe-to-deploy"
 user-id = 6825 # Dan Gohman (sunfishcode)
@@ -678,6 +769,13 @@ user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2023-01-09"
 end = "2027-12-16"
 notes = "Joe Birr-Pixton (ctz) founded and maintains rustls; Mozilla trusts him for rustls-webpki. Versions he published (for example 0.103.16) are trusted; 0.103.17, published by co-maintainer Daniel McCarney (cpu), is covered by our delta audit."
+
+[[trusted.rustversion]]
+criteria = "safe-to-deploy"
+user-id = 3618 # David Tolnay (dtolnay)
+start = "2019-07-08"
+end = "2027-12-19"
+notes = "Tier 1: Mozilla trusts David Tolnay (dtolnay) for rustversion until 2027-10-21. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.scopeguard]]
 criteria = "safe-to-deploy"
@@ -734,6 +832,13 @@ user-id = 6025 # Thomas de Zeeuw (Thomasdezeeuw)
 start = "2020-09-09"
 end = "2027-12-15"
 
+[[trusted.socket2]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:rust-lang/socket2"
+start = "2026-12-11"
+end = "2027-12-19"
+notes = "Tier 1: Rust project (rust-lang/socket2), released by its crates.io trusted-publishing pipeline. The Bytecode Alliance also trusts its maintainer Thomas de Zeeuw (Thomasdezeeuw) until 2027-04-15. Pulled in by tokio."
+
 [[trusted.syn]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -776,6 +881,13 @@ user-id = 6743 # Ed Page (epage)
 start = "2022-10-21"
 end = "2027-12-15"
 
+[[trusted.toml_edit]]
+criteria = "safe-to-deploy"
+user-id = 6743 # Ed Page (epage)
+start = "2021-09-13"
+end = "2027-12-19"
+notes = "Tier 1: the Bytecode Alliance trusts Ed Page (epage) for toml_edit until 2027-07-20 (Mozilla and Ariel OS did before). Not built for Linux, Earful's only release target (ADR 0017)."
+
 [[trusted.toml_parser]]
 criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
@@ -807,17 +919,122 @@ user-id = 1 # Alex Crichton (alexcrichton)
 start = "2020-06-03"
 end = "2027-12-15"
 
+[[trusted.wasm-bindgen]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.wasm-bindgen-macro]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.wasm-bindgen-macro-support]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro-support until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.wasm-bindgen-shared]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-shared until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.wayland-backend]]
+criteria = "safe-to-deploy"
+user-id = 4118 # Ian Douglas Scott (ids1024)
+start = "2026-03-05"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: Smithay organisation, published by ids1024; Scorecard 5.0 on 2026-11-30 (Maintained 10). Risk review of 0.3.17: only the pure-Rust client path is compiled; read in full rs/socket.rs (recvmsg/sendmsg with SCM_RIGHTS, CMSG_CLOEXEC, bounded buffers), rs/wire.rs (bounds-checked parsing), rs/map.rs and the client_impl unsafe sites. The peer is the local compositor. Not reviewed: rs/server_impl (compiled, unused) and the rest of the dispatch logic line by line."
+
+[[trusted.web-sys]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
+start = "2026-04-28"
+end = "2027-12-19"
+notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); the Bytecode Alliance (to 2025-12-05) and ISRG (to 2024-06-08) trusted Alex Crichton (alexcrichton) for web-sys, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
+
 [[trusted.webpki-roots]]
 criteria = "safe-to-deploy"
 user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2019-07-21"
 end = "2027-12-16"
 
+[[trusted.windows]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2021-01-15"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and the Bytecode Alliance (to 2025-01-30) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-collections]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-02-06"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-collections; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-core]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2021-11-15"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02), Ariel OS and the Bytecode Alliance trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-core; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-future]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-02-10"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-future; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-implement]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2022-01-27"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-implement; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-interface]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2022-02-18"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-29), Mozilla (to 2026-10-02), Ariel OS and the Bytecode Alliance trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-interface; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
 [[trusted.windows-link]]
 criteria = "safe-to-deploy"
 user-id = 64539 # Kenny Kerr (kennykerr)
 start = "2024-07-17"
 end = "2027-12-15"
+
+[[trusted.windows-numerics]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2023-05-15"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-numerics; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-result]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2024-02-02"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-29), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-result; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
+
+[[trusted.windows-strings]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2024-02-02"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-strings; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.windows-sys]]
 criteria = "safe-to-deploy"
@@ -830,6 +1047,13 @@ criteria = "safe-to-deploy"
 user-id = 64539 # Kenny Kerr (kennykerr)
 start = "2022-09-09"
 end = "2027-12-16"
+
+[[trusted.windows-threading]]
+criteria = "safe-to-deploy"
+user-id = 64539 # Kenny Kerr (kennykerr)
+start = "2025-04-29"
+end = "2027-12-19"
+notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-threading; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.windows_aarch64_gnullvm]]
 criteria = "safe-to-deploy"
@@ -884,6 +1108,20 @@ criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
 start = "2023-02-22"
 end = "2027-12-15"
+
+[[trusted.x11rb]]
+criteria = "safe-to-deploy"
+user-id = 63221 # Uli Schlachter (psychon)
+start = "2019-10-11"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: #![forbid(unsafe_code)] unless allow-unsafe-code, which arboard does not enable, so no unsafe is built; RustConnection connects to $DISPLAY and reads Xauthority through x11rb-protocol. The peer is the X server. Not reviewed: about 7.4k hand-written and 19.5k generated lines line by line."
+
+[[trusted.x11rb-protocol]]
+criteria = "safe-to-deploy"
+user-id = 63221 # Uli Schlachter (psychon)
+start = "2022-06-12"
+end = "2027-06-19"
+notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: no_std, #![forbid(unsafe_code)], no build.rs; about 142k lines, almost all generated bounds-checked parsers; xauth.rs reads XAUTHORITY or ~/.Xauthority. The peer is the X server. Not reviewed: the generated code line by line."
 
 [[trusted.zmij]]
 criteria = "safe-to-deploy"
