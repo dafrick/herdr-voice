@@ -33,8 +33,8 @@ started: by a client, by the CLI, or by hand.
 ### Requirement: Only catalogue models in the formats Earful loads today
 The engine SHALL load only the catalogue's `.bin` Whisper and voice activity models, after their SHA-256 check,
 with memory mapping off. Earful SHALL refuse to hand a GGUF file to the engine, and the catalogue SHALL hold no GGUF
-model until a transcribe.cpp release that closes the GGUF hparam validation gap reported upstream has been
-audited again.
+model until a transcribe.cpp release closes a GGUF hparam validation gap found in our audit (upstream report
+pending), that release has been audited again, and the engine runs in a process of its own.
 
 #### Scenario: A GGUF file under a catalogue model's name
 - **GIVEN** the selected model's file has been replaced by a GGUF file
@@ -64,14 +64,14 @@ fails, it SHALL load the model on the CPU.
 Earful SHALL drop a segment whose part of the recording holds no sound by the energy gate's measure and whose text
 the model is not confident of, and segments that are only an annotation or punctuation, in addition to the engine's
 own no-speech rule, the energy gate and the voice activity model. Silence and noise SHALL end as `no_speech` at
-least as often as with whisper.cpp, and speech SHALL give the same words.
+least as often as recorded in the no-speech baseline, and speech SHALL give the words recorded there.
 
 #### Scenario: Noise and silence straight to the model
 - **GIVEN** digital silence, synthetic noise, the recorded noise fixtures, and each speech fixture followed by
   silence or by recorded fan noise
 - **WHEN** each is transcribed by the model directly, past the energy gate and the voice activity model
-- **THEN** every case that ended `no_speech` with whisper.cpp ends `no_speech`, and every speech case gives the
-  words it gave with whisper.cpp
+- **THEN** every case the no-speech baseline records as `no_speech` ends `no_speech`, and every speech case gives
+  the words the baseline records
 
 #### Scenario: Low-confidence text over silence
 - **GIVEN** a segment "Thank you." whose span holds no sound and whose mean token log probability is below -1.0
