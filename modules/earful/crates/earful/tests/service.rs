@@ -899,7 +899,8 @@ mod events {
     }
 
     /// Timed by the service's send times ([`SentAt`]), so a slow client cannot fail it (#50). Only `ws`
-    /// subscribes, so every state event sent is one of its.
+    /// subscribes, so every state event sent is one of its. Each event goes out at most [`BUSY`] after it is due:
+    /// at the change, or [`STATE_INTERVAL`] after the previous event when that is later.
     #[tokio::test]
     async fn state_is_published_within_250_ms_and_at_most_every_250_ms() {
         let sent = std::sync::Arc::new(SentAt::default());
@@ -909,20 +910,26 @@ mod events {
         let mut ws = connect_hello(&info).await;
         let mut quiet = connect_hello(&info).await;
         call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
+        let late = |at: Instant, due: Instant, what: &str| {
+            let late = at.saturating_duration_since(due);
+            assert!(late <= BUSY, "{what} went out {late:?} after it was due");
+        };
 
-        // One change goes out quickly.
+        // One change goes out at once.
         let changed = Instant::now();
         hub.update_state(|s| s.needs = vec![Need::Model]);
         let first = recv(&mut ws, SECOND).await.unwrap();
         assert_eq!(first["method"], "event.state");
         assert_eq!(first["params"]["needs"], json!(["model"]));
+        // The service tells `sent` once the write is done, which the client need not wait for.
+        let deadline = Instant::now() + SECOND;
+        while sent.of("event.state").is_empty() {
+            assert!(Instant::now() < deadline, "the send was never recorded");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         let first_at = sent.of("event.state");
         assert_eq!(first_at.len(), 1);
-        assert!(
-            first_at[0] - changed < STATE_INTERVAL + BUSY,
-            "sent {:?} after the change",
-            first_at[0] - changed
-        );
+        late(first_at[0], changed, "the first change");
 
         // A burst of changes: coalesced, spaced at least 250 ms, the last one reflects the final state.
         let publisher = hub.clone();
@@ -942,24 +949,33 @@ mod events {
             publisher.update_state(|s| s.needs = vec![]);
             (first.unwrap(), Instant::now())
         });
-        // Read until the burst is over (on a busy machine it takes longer than its 400 ms), then until the last
-        // change is out and every event sent is read.
+        // Read until the burst is over (on a busy machine it takes longer than its 400 ms), then until an event
+        // sent after the last change has arrived, with every event sent before it.
         let mut events = Vec::new();
         while !changes.is_finished() {
             events.extend(events_within(&mut ws, Duration::from_millis(50)).await);
         }
         let (first_change, done) = changes.await.unwrap();
-        events.extend(events_within(&mut ws, 2 * STATE_INTERVAL).await);
-        while events.len() + 1 < sent.of("event.state").len() {
-            events.push(
-                recv(&mut ws, SECOND)
-                    .await
-                    .expect("every event sent arrives"),
+        let final_state = json!({"sessions": [], "last_outcome": null});
+        let deadline = Instant::now() + 10 * SECOND;
+        loop {
+            let all_at = sent.of("event.state");
+            if all_at.last().is_some_and(|at| *at >= done)
+                && events.len() + 1 == all_at.len()
+                && events.last().is_some_and(|e| e["params"] == final_state)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no final state: {} sent, {} read, the last read {:?}",
+                all_at.len() - 1,
+                events.len(),
+                events.last()
             );
+            events.extend(events_within(&mut ws, Duration::from_millis(50)).await);
         }
         let all_at = sent.of("event.state");
-        let at = &all_at[1..];
-        assert_eq!(at.len(), events.len());
         for pair in all_at.windows(2) {
             assert!(
                 pair[1] - pair[0] >= STATE_INTERVAL,
@@ -967,20 +983,16 @@ mod events {
                 pair[1] - pair[0]
             );
         }
-        assert_eq!(
-            events.last().unwrap()["params"],
-            json!({"sessions": [], "last_outcome": null})
+        let n = all_at.len();
+        late(
+            all_at[1],
+            first_change.max(all_at[0] + STATE_INTERVAL),
+            "the burst's first change",
         );
-        assert!(
-            at[0] - first_change < STATE_INTERVAL + BUSY,
-            "the burst's first change sent {:?} after it",
-            at[0] - first_change
-        );
-        let last_at = *at.last().unwrap();
-        assert!(
-            last_at - done < STATE_INTERVAL + BUSY,
-            "the last change sent {:?} after it",
-            last_at - done
+        late(
+            all_at[n - 1],
+            done.max(all_at[n - 2] + STATE_INTERVAL),
+            "the last change",
         );
 
         // A connection that did not subscribe got nothing.

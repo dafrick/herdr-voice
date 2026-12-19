@@ -71,8 +71,10 @@ Details of the service shell (tasks 2.1–2.4):
   one would be a schema change; -32601 is what clients already handle for methods a service lacks. Until the sinks
   land, `hello` reports no `sinks`.
 - **Events.** Each connection sends `event.state` at most every 250 ms: a change goes out at once when the last
-  one is older, otherwise when 250 ms have passed, with the state as it is then. Nothing is sent while nothing
-  changes, and subscribing sends nothing until the next change (call `dictation.status` for the current state).
+  one is older, otherwise when 250 ms have passed, with the state as it is then. The gap counts from when the last
+  one went out. One exception: when the service stops, the last state goes out at once, before the connection
+  closes. Nothing is sent while nothing changes, and subscribing sends nothing until the next change (call
+  `dictation.status` for the current state).
   Level, model and result events are dropped for a connection that falls 64 behind. `event.result` goes only to
   the connection the engine names.
 - **Config.** `config.toml` is read once at start (`idle_exit_s`, `clients.allowed_origins`); a file that does not

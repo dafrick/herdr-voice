@@ -1087,11 +1087,71 @@ mod tests {
         }
     }
 
+    /// Held by each test that sets [`BETWEEN`], which every connection of every test calls.
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// When each event went out, as [`Traffic`] hears of it.
+    #[derive(Debug, Default)]
+    struct SentAt(std::sync::Mutex<Vec<(String, std::time::Instant)>>);
+
+    impl Traffic for SentAt {
+        fn request(&self, _: &ClientConnection, _: &str) {}
+        fn event(&self, _: &ClientConnection, event: &str) {
+            let mut sent = self.0.lock().unwrap();
+            sent.push((event.to_owned(), std::time::Instant::now()));
+        }
+    }
+
+    /// A state event that goes out late (a busy machine, here 100 ms between taking the state and sending it)
+    /// does not bring the next one closer than [`STATE_INTERVAL`]: the gap counts from when an event went out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_state_event_does_not_shorten_the_gap_to_the_next() {
+        let _serial = SERIAL.lock().await;
+        let sent = Arc::new(SentAt::default());
+        let mut options = Options::new(config::defaults());
+        options.traffic = Some(sent.clone());
+        let server = Server::bind(options).await.unwrap();
+        let info = server.connection_info();
+        let hub = server.hub();
+        tokio::spawn(server.run(std::future::pending(), || {}));
+        let mut client = crate::client::Client::connect(&info).await.unwrap();
+        client
+            .call::<rpc::EventsSubscribe>(&EventsSubscribeParams {
+                topics: vec![earful_proto::types::Topic::State],
+            })
+            .await
+            .unwrap();
+        let me = hub.connections()[0].id;
+        let mut delayed = false;
+        *BETWEEN.lock().unwrap() = Some(Box::new(move |connection| {
+            if connection == me && !delayed {
+                delayed = true;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }));
+        hub.update_state(|s| s.needs = vec![earful_proto::types::Need::Model]);
+        let first = client.next_event(Duration::from_secs(2)).await;
+        assert!(first.is_some_and(|(method, _)| method == rpc::EventState::NAME));
+        // Due as soon as the gap allows.
+        hub.update_state(|s| s.needs = vec![]);
+        let second = client.next_event(Duration::from_secs(2)).await;
+        *BETWEEN.lock().unwrap() = None;
+        assert!(second.is_some_and(|(_, params)| params.get("needs").is_none()));
+        let at: Vec<_> = sent.0.lock().unwrap().iter().map(|(_, at)| *at).collect();
+        assert_eq!(at.len(), 2);
+        assert!(
+            at[1] - at[0] >= STATE_INTERVAL,
+            "state events sent {:?} apart",
+            at[1] - at[0]
+        );
+    }
+
     /// A session on another thread publishes its result and ends exactly between the connection's two steps for a
     /// state event. The owner still gets the result before the state that ends the session.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_session_that_ends_between_the_two_steps_still_has_its_result_first() {
         use earful_proto::types::{Outcome, OutcomeCode, Sink};
+        let _serial = SERIAL.lock().await;
         let server = Server::bind(Options::new(config::defaults()))
             .await
             .unwrap();
