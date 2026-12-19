@@ -43,6 +43,67 @@ test("no Earful means install; only an unfitting one means update", async () => 
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
+import { compareVersions, setupMessage } from "../../mod/lib/earful.js";
+
+test("versions compare in semver order, pre-releases before their release", () => {
+  assert.equal(compareVersions("0.1.0-rc.1", "0.1.0-rc.2"), -1);
+  assert.equal(compareVersions("0.1.0-rc.2", "0.1.0"), -1);
+  assert.equal(compareVersions("0.1.0", "0.1.0-rc.2"), 1);
+  assert.equal(compareVersions("0.1.0-rc.2", "0.1.0-rc.2"), 0);
+  assert.equal(compareVersions("0.1.0-rc.10", "0.1.0-rc.2"), 1);
+  assert.equal(compareVersions("0.1.9", "0.2.0-rc.1"), -1);
+  assert.equal(compareVersions("1.0.0-alpha", "1.0.0-alpha.1"), -1);
+  assert.equal(compareVersions("1.0.0-alpha.beta", "1.0.0-alpha.1"), 1);
+  assert.equal(compareVersions("1.0.0+build.5", "1.0.0"), 0);
+  assert.equal(compareVersions("?", "0.1.0"), null);
+  assert.equal(compareVersions("0.1.0", undefined), null);
+});
+
+/** A fake `exec` where each binary reports `{version, protocol}`, or is missing (absent). */
+const installed = (byBin: Record<string, { version: string; protocol: string }>): Exec => async (cmd, args) => {
+  if (cmd === "sh") return { code: 0, stdout: "/data", stderr: "" };
+  assert.deepEqual(args, ["version", "--json"]);
+  const v = byBin[cmd];
+  if (!v) throw new Error("not found");
+  return { code: 0, stdout: JSON.stringify(v), stderr: "" };
+};
+const data = "/data/earful/bin/current/earful";
+
+test("the mod's own copy older than the pinned release needs an update (review of #57)", async () => {
+  const r = await resolveEarful(installed({ [data]: { version: "0.1.0-rc.1", protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" });
+  assert.deepEqual(r, { ok: false, need: "update", found: { bin: data, version: "0.1.0-rc.1", protocol: "1.0.0", fit: "outdated", pinned: "0.1.0-rc.2" } });
+  assert.equal(setupMessage(r), "Earful 0.1.0-rc.1 needs updating to 0.1.0-rc.2 · open setup");
+  // A release after its own release candidates.
+  const rc = await resolveEarful(installed({ [data]: { version: "0.1.0-rc.2", protocol: "1.0.0" } }), { pinned: "0.1.0" });
+  assert.equal(rc.found.fit, "outdated");
+});
+
+test("the mod's own copy at or above the pinned release is used; a newer one is never downgraded", async () => {
+  for (const version of ["0.1.0-rc.2", "0.1.0", "0.2.0"]) {
+    const r = await resolveEarful(installed({ [data]: { version, protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" });
+    assert.deepEqual([r.ok, r.bin, r.version], [true, data, version], version);
+  }
+  // A version it cannot read is used as before: the protocol already fits.
+  assert.equal((await resolveEarful(installed({ [data]: { version: "?", protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" })).ok, true);
+  // Without a lock, nothing to compare with.
+  assert.equal((await resolveEarful(installed({ [data]: { version: "0.0.1", protocol: "1.0.0" } }))).ok, true);
+});
+
+test("an Earful on PATH that fits is the person's choice: used whatever its version, never updated", async () => {
+  const r = await resolveEarful(
+    installed({ earful: { version: "0.1.0-rc.1", protocol: "1.0.0" }, [data]: { version: "0.1.0-rc.2", protocol: "1.0.0" } }),
+    { pinned: "0.1.0-rc.2" },
+  );
+  assert.deepEqual([r.ok, r.bin, r.version], [true, "earful", "0.1.0-rc.1"]);
+});
+
+test("what the mic says when Earful needs setup", () => {
+  assert.equal(setupMessage({ ok: false, need: "install" }), "Earful, the dictation service, is not installed");
+  assert.equal(setupMessage({ ok: false, need: "update", found: { fit: "too_old", protocol: "0.9.0" } }), "Earful (protocol 0.9.0) is too old · needs protocol 1.0.0");
+  assert.equal(setupMessage({ ok: false, need: "update", found: { fit: "too_new", protocol: "2.0.0" } }), "Earful (protocol 2.0.0) is newer than herdr-voice · update the mod");
+});
+
+// @ts-expect-error -- the mod is plain JavaScript without types
 import { ConnectError, TimeoutError, connectEarful, connectFailure, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
 
 const now = () => Promise.resolve();

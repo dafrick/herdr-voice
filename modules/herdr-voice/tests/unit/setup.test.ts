@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { InstallError, archiveProblem, earfulStep, installEarful, parseLock, platformKey } from "../../mod/lib/install.js";
+import { InstallError, archiveProblem, earfulStep, installEarful, lockVersion, parseLock, platformKey, updateEarful } from "../../mod/lib/install.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMic, withoutMic } from "../../mod/lib/placement.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
@@ -177,6 +177,45 @@ test("install: two runs that both find a broken folder both succeed", async () =
   const r = await installEarful({ exec, lock, dataHome: "/d" });
   assert.equal(r.version, "0.2.0");
   assert.ok(calls.some((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current"));
+});
+
+test("update: the old service is stopped only after the new release is current", async () => {
+  const found = { ok: false, need: "update", found: { bin: "/d/earful/bin/current/earful", version: "0.1.0", protocol: "1.0.0", fit: "outdated", pinned: "0.2.0" } };
+  const { exec, calls } = machine();
+  const r = await updateEarful({ exec, lock, dataHome: "/d", found });
+  assert.deepEqual(r, { bin: "/d/earful/bin/current/earful", version: "0.2.0" });
+  const switched = calls.findIndex((c) => c[0] === "mv" && c[3] === "/d/earful/bin/current");
+  const stop = calls.findIndex((c) => c[1] === "service" && c[2] === "stop");
+  assert.ok(switched >= 0 && stop > switched, calls.map((c) => c.join(" ")).join("\n"));
+  // Stopped with the Earful that was found (its CLI stops older services; once idle, not --now).
+  assert.deepEqual(calls[stop], ["/d/earful/bin/current/earful", "service", "stop"]);
+});
+
+test("update: a failed install leaves the running service alone", async () => {
+  const found = { ok: false, need: "update", found: { bin: "earful", version: "0.1.0", protocol: "0.9.0", fit: "too_old" } };
+  const { exec, calls } = machine((cmd) => (cmd === "sha256sum" ? { stdout: `${"b".repeat(64)}  x\n` } : undefined));
+  await assert.rejects(updateEarful({ exec, lock, dataHome: "/d", found }), /verification/);
+  assert.equal(calls.some((c) => c[1] === "service"), false);
+  // A first install has no old service to stop.
+  const fresh = machine();
+  await updateEarful({ exec: fresh.exec, lock, dataHome: "/d", found: { ok: false, need: "install" } });
+  assert.equal(fresh.calls.some((c) => c[1] === "service"), false);
+});
+
+test("the lock's version, for comparing with the installed Earful", () => {
+  assert.equal(lockVersion(JSON.stringify(lock)), "0.2.0");
+  assert.equal(lockVersion(JSON.stringify({ ...lock, version: "0.1.0-rc.2" })), "0.1.0-rc.2");
+  assert.equal(lockVersion("{"), null);
+  assert.equal(lockVersion(null), null);
+  assert.equal(lockVersion(JSON.stringify({ version: "latest" })), null);
+});
+
+test("the Earful step offers the update of an out-of-date copy, and names the running version when ready", () => {
+  const outdated = earfulStep({ ok: false, need: "update", found: { version: "0.1.0-rc.1", fit: "outdated", pinned: "0.2.0" } }, lock);
+  assert.deepEqual([outdated.title, outdated.action, outdated.text], ["Update Earful", "Update Earful", "Earful 0.1.0-rc.1 is out of date; herdr-voice comes with Earful 0.2.0"]);
+  // Ready names the service setup is connected to, so an old one still running would show.
+  assert.equal(earfulStep({ ok: true, version: "0.2.0" }, lock, { service: "0.2.0" }).text, "Earful 0.2.0 is ready");
+  assert.equal(earfulStep({ ok: true, version: "0.2.0" }, lock, { service: "0.1.0" }).text, "Earful 0.1.0 is ready");
 });
 
 test("the Earful step names install, update and newer", () => {

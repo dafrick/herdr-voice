@@ -5,9 +5,11 @@
 // with a model catalogue served the same way (the test-script format, documented on `Script` in Earful's script.rs).
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { earfulBinDir, scriptPath } from "../../../../scripts/journeys/lib/earful.ts";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { breakScript, clickMic, mod, openAgent, openSetup, options, popup, serviceRunning, stopService, writeLock } from "./helpers.ts";
+import { breakScript, clickMic, mod, openAgent, openSetup, options, popup, servicePid, serviceRunning, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -311,6 +313,45 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "step:mic");
         expect(readlinkSync(join(bin, "current"))).toBe(release.version);
         expect(existsSync(join(bin, "0.0.9/earful"))).toBe(true);
+      });
+    });
+  });
+
+  test.describe("updating the Earful the mod installed", () => {
+    test.use({ journeyOptions: { earful: "installable" } });
+
+    test("Earful older than the pinned release", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful);
+      writeLock(herdr, release.lock);
+      const bin = join(earful.env().XDG_DATA_HOME!, "earful/bin");
+      // Older than the lock by its pre-release part alone (0.1.0-rc.1 before 0.1.0), with a protocol that fits.
+      const old = `${release.version}-rc.1`;
+      let oldPid: number | null = null;
+      await journey.note("start-outdated", `Setup installed Earful ${old} earlier, and it still runs; herdr-voice now comes with Earful ${release.version}`, () => {
+        managedEarful(herdr, bin, old);
+        oldPid = startManaged(earful, bin, old);
+      });
+      await openSetup(herdr, journey, "choose-setup-outdated", "Earful out of date");
+      await journey.check("update-outdated-offered", "Setup says the Earful it installed is out of date, names both versions and offers “Update Earful”", async () => {
+        await expect(herdr).toShowInMod(popup, "step:earful");
+        await expect(herdr).toShowInMod(popup, `Earful ${old} is out of date; herdr-voice comes with Earful ${release.version}`);
+        await expect(herdr).toShowInMod(popup, "Update Earful");
+      });
+      await journey.you("update-outdated", "You press Enter: “Update Earful”", async () => {
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+      });
+      await journey.outcome("updated-outdated", "The old service is stopped and the new Earful runs; setup moves on", async () => {
+        // The version the running service reports in `hello`: the old one is no longer what setup talks to.
+        await expect(herdr).toShowInMod(popup, `Earful ${release.version} is ready`);
+        await expect(herdr).toShowInMod(popup, "Speech model: base");
+        await expect(herdr).toShowInMod(popup, "step:mic");
+        expect(readlinkSync(join(bin, "current"))).toBe(release.version);
+        expect(existsSync(join(bin, old, "earful"))).toBe(true);
+        const pid = servicePid(earful);
+        expect(pid).not.toBeNull();
+        expect(pid).not.toBe(oldPid);
+        expect(alive(oldPid!)).toBe(false);
       });
     });
   });
@@ -794,7 +835,7 @@ function takeCtrlSpace(herdr: Herdr): string {
  * commit can be too old. ADR 0021's "real Earful built from the same commit" still holds for the Earful setup
  * installs and then uses; the stand-in plays only the past. It reports `version` and protocol 0.9.0 (older than
  * the mod's 1.0) and does nothing else, as setup only asks its version and asks it to stop, so stopping an old
- * running service is not exercised here.
+ * running service is not exercised here (it is in "Earful older than the pinned release", `managedEarful`).
  */
 function oldEarful(bin: string, version: string): void {
   const dir = join(bin, version);
@@ -803,4 +844,40 @@ function oldEarful(bin: string, version: string): void {
   writeFileSync(file, `#!/bin/sh\n[ "$1" = version ] && printf '%s\\n' '{"version":"${version}","protocol":"0.9.0"}'\nexit 0\n`);
   chmodSync(file, 0o755);
   symlinkSync(version, join(bin, "current"));
+}
+
+/**
+ * An Earful the mod installed earlier whose protocol still fits: `bin/<version>/earful`, made current. It is this
+ * commit's test-mode build, run with a copy of the path's test script that makes it report `version` (the
+ * script's `earful_version`), so it is real enough to run the old service that the update must stop.
+ */
+function managedEarful(herdr: Herdr, bin: string, version: string): void {
+  const script = JSON.parse(readFileSync(scriptPath(herdr.root), "utf8")) as Record<string, unknown>;
+  const oldScript = join(herdr.root, "earful", `script-${version}.json`);
+  writeFileSync(oldScript, `${JSON.stringify({ ...script, earful_version: version }, null, 2)}\n`);
+  const dir = join(bin, version);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "earful");
+  writeFileSync(file, `#!/bin/sh\nEARFUL_TEST_SCRIPT='${oldScript}' exec '${join(earfulBinDir(), "earful")}' "$@"\n`);
+  chmodSync(file, 0o755);
+  symlinkSync(version, join(bin, "current"));
+}
+
+/** Starts the service from the managed copy, as an earlier dictation would have; returns its pid. */
+function startManaged(earful: Earful, bin: string, version: string): number {
+  const r = spawnSync(join(bin, version, "earful"), ["service", "connect", "--json"], { env: earful.env(), encoding: "utf8", timeout: 20_000 });
+  if (r.status !== 0) throw new Error(`the old Earful did not start: ${r.stderr || r.stdout}`);
+  const pid = (JSON.parse(readFileSync(join(earful.env().XDG_RUNTIME_DIR!, "earful", "connection.json"), "utf8")) as { pid?: number }).pid;
+  if (!pid) throw new Error("the old Earful's connection file has no pid");
+  return pid;
+}
+
+/** Whether a process runs. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
