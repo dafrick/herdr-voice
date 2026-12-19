@@ -235,9 +235,9 @@ ships transcribe.cpp before both have passed on aarch64.
   `repo/release-build-environment`, so the requirement does not stay in the specs when both are archived.
   `harden-dependency-use` is therefore archived before this change.
 - **The fallback.** The removals assume the switch ships. If no Earful release ships transcribe.cpp by
-  **2027-03-31**, the whisper.cpp 1.9.6 or later upgrade (the old group 8) comes back in `harden-dependency-use`,
-  under the existing whisper-rs and whisper-rs-sys exemptions; it also sets those exemptions' end, which a later
-  switch then removes.
+  **2027-03-31**, a new OpenSpec change, `whisper-cpp-fallback-upgrade`, is started for the whisper.cpp 1.9.6 or
+  later upgrade (the old group 8 of `harden-dependency-use`, which by then may be archived), under the existing
+  whisper-rs and whisper-rs-sys exemptions; it also sets those exemptions' end, which a later switch then removes.
 
 Each is noted in that change's design and tasks.
 
