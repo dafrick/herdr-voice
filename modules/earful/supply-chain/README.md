@@ -13,9 +13,9 @@ cover each one and prints a `NOTE:` when an imported set trusts its publisher. D
 ## 2. Tier 1: outside evidence
 
 - **Imported audit.** If `cargo vet` passes after the update, you are done.
-- **Imported trust.** cargo-vet does not apply `trusted` entries from imported sets; it only mentions them in
-  `suggest`. Add our own with `cargo vet trust <crate> <publisher> --criteria safe-to-deploy --notes '…'`; the
-  end date defaults to one year, cargo-vet's maximum. Notes: `Tier 1: <set> trusts <publisher> for <crate>.` A
+- **Imported trust.** cargo-vet (0.10.4, checked on 2026-12-16) does not apply `trusted` entries from imported
+  sets; it only mentions them in `suggest`. Add our own with `cargo vet trust <crate> <publisher> --criteria
+  safe-to-deploy --notes '…'`; the end date defaults to one year, cargo-vet's maximum. Notes: `Tier 1: <set> trusts <publisher> for <crate>.` A
   release pipeline is a publisher too (`github:<owner>/<repo>`, crates.io trusted publishing).
 - **Rust organisation.** A crate owned on crates.io by `rust-lang-owner` or a `rust-lang` team, or released from
   a `github:rust-lang/*` pipeline: as above, notes `Tier 1: Rust project (<repo>).`
@@ -28,8 +28,9 @@ A new import source: add it under `[imports]` in `config.toml` (registry:
 ## 3. Tier 2: our supplier assessment
 
 Not allowed for a crate that parses data from outside the machine (HTTP, TLS, downloaded files); go to tier 3. A
-binding that only hands such data to a native library without parsing it may stay here: aws-lc-rs is tier 2 (owner
-decision, 2026-12-19), and AWS-LC, the C it binds, is a tier 1 upstream.
+binding that only hands such data to a native library without parsing it may stay here (see [Decisions and
+snapshots](#decisions-and-snapshots) for aws-lc-rs).
+
 Collect the signals; a crate passes when none is a red flag and most are green:
 
 | Signal                  | Green                                                         | Red flag                                          |
@@ -86,3 +87,14 @@ with `cargo tree -p earful -e normal,build --target <triple>`.
 `cargo vet` tells you about new crates and versions. Also re-assess when RustSec or GitHub publishes an advisory
 for a crate we use, when its crates.io owners change, and when a `trusted` end date or an exemption end is within
 a month (`rg -n '^end = ' audits.toml`).
+
+## Decisions and snapshots
+
+Dated; each holds as of its date and is not updated in place.
+
+- 2026-12-19, decided by @dafrick: aws-lc-rs is tier 2. It passes TLS data to AWS-LC without parsing it itself;
+  AWS-LC is a tier 1 upstream (proofs, FIPS validation, fuzzing).
+- 2026-12-16, snapshot at Earful 0.1.0-rc.2: about 250 crates; 64 exempt, eight of them critical (cpal, alsa,
+  alsa-sys, whisper-rs, whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). Auditing all exempt crates would mean reading
+  about 5.5 million lines, most of them C and generated bindings (AWS-LC, whisper.cpp, the Windows and Android
+  bindings).

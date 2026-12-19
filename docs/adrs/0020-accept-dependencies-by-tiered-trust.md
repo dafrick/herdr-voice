@@ -21,14 +21,12 @@ and processes, not code we read.
 ## Context
 
 ADR 0005 asks for locked, checked and reviewed dependencies and makes `vet-check` require a recorded audit for
-each crate. Earful has about 250 crates. Most are covered by audits imported from Mozilla, Google, the Bytecode
-Alliance and others, or by publishers we trust. The rest, 64 crates at the first pre-release, are exempt; eight
-of them are critical (audio, model bindings, TLS crypto, HTTP). An exemption says only "not fully checked": it
-has no approver, no end and no rule for when it is good enough.
+each crate. Most crates are covered by audits imported from Mozilla, Google, the Bytecode Alliance and others, or
+by publishers we trust. The rest are exempt, some of them critical. An exemption says only "not fully checked":
+it has no approver, no end and no rule for when it is good enough.
 
-Auditing all of it is not possible: what is left would mean reading about 5.5 million lines, most of them C and
-generated bindings (AWS-LC, whisper.cpp, Windows and Android bindings). Trusting all of it is what ADR 0005 rules
-out.
+Auditing all of it is not possible: what is left is far more code than a small project can read, most of it
+bundled native libraries and generated bindings. Trusting all of it is what ADR 0005 rules out.
 
 Supplier management (ISO/IEC 27036) and the open-source guides built on it (the OpenSSF Concise Guide, NIST SSDF
 practice PW.4, S2C2F) grade a supplier by evidence and spend review effort by risk. cargo-vet already records three
@@ -73,8 +71,8 @@ advisory history and how it was handled, maintainers and their history, release 
 adoption) and review the crate's risk surface: build scripts, proc macros, native code, unsafe code, and any
 network, file, process or environment access. A crate MUST NOT be accepted at tier 2 if it parses untrusted input
 that reaches Earful from outside the machine, or if the risk review finds something it cannot explain; it goes to
-tier 3. A binding that only passes such input on to a native library, and does not parse it itself, MAY be tier 2
-(for example aws-lc-rs, which hands it to AWS-LC); the library is assessed as its own upstream.
+tier 3. A binding that only passes such input on to a native library, and does not parse it itself, MAY be tier 2;
+the library is assessed as its own upstream.
 
 Recorded as a `trusted` entry for that publisher and crate, with a shorter end than tier 1 and notes that start
 with "Tier 2:", list the signals seen and say the trust is our own decision.
@@ -117,11 +115,11 @@ the pull request that adds it. Models, Nix inputs and GitHub Actions are not cov
 ## Consequences
 
 - Every crate has a recorded reason to trust it, a person who agreed, and a date to look again.
-- Our review time goes where outside evidence is weakest: the audio and model bindings, the parsers, and the Rust
-  around large native libraries.
+- Our review time goes where outside evidence is weakest: crates with little outside evidence, crates that parse
+  outside input, and the Rust around bundled native libraries.
 - Tiers 1 and 2 trust people and processes, not code we read; a compromised trusted publisher gets through until
   an advisory or an update review catches it. Short trust periods and the publisher-change trigger limit that.
-- Large bundled C and C++ (whisper.cpp, AWS-LC) is accepted on its makers' evidence, and the record says so.
+- Bundled native libraries are accepted on their makers' evidence, and the record says so.
 - Work follows: moving today's exemptions into tiers, and teaching `vet-check` to refuse an exemption without an
   approver and an end, and a tier 2 entry without its prefix.
 
