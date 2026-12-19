@@ -23,7 +23,7 @@ import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { LEVELS_MS, Redraw } from "./lib/redraw.js";
-import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, popupLeaseLow, practiceHold } from "./lib/leader.js";
+import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, copyRuns, popupLease, popupLeaseLow, practiceHold } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
@@ -65,10 +65,11 @@ export class Popup {
   init(_props, cx) {
     const p = props() ?? {};
     // From `mod.open` (the palette's "Voice: start or finish") there is no section: setup until it has ended, then
-    // the mic's toggle when the mic is in the layout, else the settings, which can add it (lib/palette.js).
+    // the mic's toggle when the mic is in the layout or a copy runs to take it (on "Herdr", the mod's window), else the
+    // settings, which can add it (lib/palette.js).
     const start =
       p.section === undefined && p.view === undefined
-        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()), practice: practiceHold(shared)?.armed === true })
+        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) ?? (copyRuns(shared) ? "window" : null), practice: practiceHold(shared)?.armed === true })
         : null;
     /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
     this.forward = start === "toggle";

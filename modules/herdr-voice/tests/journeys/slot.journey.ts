@@ -2,7 +2,7 @@
 // "Control without the mic", "Mod places the mic on request"). The mic is optional, but whatever layout herdr shows,
 // the key dictates and the dictation's progress and messages show at the mic's spot. Paths: the mic removed in the
 // settings; a layout switched to that has no mic (one of the person's own, herdr's "Terminals", and herdr's "Herdr",
-// which takes no spot and says so instead); "Not here"; and herdr's "next layout" through every layout. Skipping the
+// which takes no spot: there the control is herdr's notifications); "Not here"; and herdr's "next layout" through every layout. Skipping the
 // mic in setup is a path of J1.2. Every check asserts that the slot is drawn (it has a size), not only what it
 // would show.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -139,40 +139,57 @@ test.describe("J1.8 Without the mic", () => {
     await start(earful);
     const terminal = await agentReady(herdr, journey);
     await journey.you("switch-main", "You switch to herdr's own layout “Herdr”", { branch: "Herdr" }, () => herdr.do("layout.switch", { name: "main" }));
-    await journey.check("main-notice", "herdr stays on “Herdr”, which takes no mic spot; herdr's notification says the key can't dictate here", async () => {
+    await journey.check("main-notice", "herdr stays on “Herdr”, which takes no mic spot; herdr's notification says the key still dictates, and offers Add the mic", async () => {
       await expect(herdr).toShowLayout("main");
-      // On "Herdr", herdr's own toast draws the notification: the mod records what it posted.
+      // On "Herdr" the control is herdr's own notifications, drawn by herdr's toast: the mod records what it posted.
       await expect(herdr).toShowOverlay("toast");
-      await expect(herdr).toShowInMod(mod, "This layout has no mic");
-      await expect(herdr).toShowInMod(mod, "The key can't dictate here. Click to add the mic");
+      await expect(herdr).toShowInMod(mod, "toast");
+      await expect(herdr).toShowInMod(mod, "This layout has no mic · the key still dictates");
+      await expect(herdr).toShowInMod(mod, "Click: Add the mic");
       await expect(herdr).not.toShowFloat("herdr-voice-mic");
     });
     await journey.you("press-key-main", "You press Ctrl+Space in the agent's pane", async () => {
       await herdr.do("pane.focus", { terminal });
       await herdr.key("space", "Control_L");
     });
-    await journey.check("main-key-note", "A notification says dictation can't start here, and that a click adds the mic", async () => {
+    await journey.check("starting-main", "A notification says “Starting”, with a click to cancel", async () => {
       await expect(herdr).toShowOverlay("toast");
-      await expect(herdr).toShowInMod(mod, "This layout has no mic, so dictation can't start here");
-      await expect(herdr).toShowInMod(mod, "Click to add the mic");
+      await expect(herdr).toShowInMod(mod, "Starting");
+      await expect(herdr).toShowInMod(mod, "Click to cancel");
     });
+    await journey.service("recording-main", "The microphone opens: the notification says “Recording” and how to finish", async () => {
+      earful.release("mic-open");
+      await expect(herdr).toShowInMod(mod, "Recording");
+      await expect(herdr).toShowInMod(mod, "Press the key again to finish · click to cancel");
+    });
+    await journey.you("finish-main", "You speak, then press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+    await journey.check("transcribing-main", "The notification says “Transcribing”", () => expect(herdr).toShowInMod(mod, "Transcribing"));
+    await journey.outcome("inserted-main", "The text is in the agent's input; the notification says so, and that a click adds the mic", async () => {
+      earful.release("transcribed");
+      await expect(herdr).toShowInMod(mod, "Inserted");
+      await expect(herdr).toShowInMod(mod, "This layout has no mic · click to add it");
+      await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
+    });
+    await journey.check("main-at-rest", "Then nothing shows: no notification of the mod's is left", () => expect(herdr).toShowInMod(mod, "nothing"));
     await journey.you("restart-main", "You restart herdr, which opens on “Herdr”", async () => {
       await herdr.do("app.restart", {}).catch(() => {});
       // herdr answers nothing while it restarts.
       await herdr.waitFor(async () => (await herdr.status().catch(() => null))?.layout === "main", waitMs, "herdr to be back on “Herdr”");
       await expect(herdr).toShowLayout("main");
     });
-    await journey.check("catcher-back", "herdr opened the key catcher again with “Herdr”; it has said nothing yet", async () => {
+    await journey.check("catcher-back", "herdr opened the mod's window with “Herdr” again; it has said nothing yet", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(mod, "nothing");
     });
-    await journey.you("press-key-after-restart", "You press Ctrl+Space again", () => herdr.key("space", "Control_L"));
-    await journey.check("main-key-note-after-restart", "The notification says dictation can't start here, as before the restart", async () => {
-      await expect(herdr).toShowOverlay("toast");
-      await expect(herdr).toShowInMod(mod, "This layout has no mic, so dictation can't start here");
+    await journey.you("press-key-after-restart", "You press Ctrl+Space again in the agent's pane", async () => {
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
     });
-    await journey.you("palette-main", "You open the palette and choose “Voice: start or finish”", () => palette(herdr, "Voice: start"));
-    await journey.outcome("add-offered-main", "The settings say so and offer “Add the mic”", async () => {
+    await journey.check("recording-after-restart", "The key dictates as before the restart", () => expect(herdr).toShowInMod(mod, "Recording"));
+    await journey.you("cancel-main", "You open the palette and choose “Voice: cancel”", () => palette(herdr, "Voice: cancel"));
+    await journey.outcome("discarded-main", "The notification says “Discarded”", () => expect(herdr).toShowInMod(mod, "Discarded"));
+    await journey.you("palette-main", "You open the palette and choose “Voice: settings”", () => palette(herdr, "Voice: settings"));
+    await journey.outcome("add-offered-main", "The settings say there is no mic here and offer “Add the mic”", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(popup, "Add the mic");
     });

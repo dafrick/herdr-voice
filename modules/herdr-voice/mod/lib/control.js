@@ -172,15 +172,43 @@ export function noticeForm(notice) {
 }
 
 /**
- * herdr's "Herdr" (`main`) takes no slot (lib/placement.js keepSlot), so there the key catcher says why the key does
- * nothing, as herdr notifications: once when the layout shows (`notice`), and on each press (`key`). Clicking one
- * opens the settings (`mod.open`), which offer "Add the mic".
+ * How long a notification on "Herdr" may stay: the mod closes each one when the control shows something else, so
+ * this only bounds one herdr-app keeps after the mod has gone.
  */
+export const TOAST_HOLD_MS = 15 * 60_000;
+
+const CANCEL = { name: "herdr-voice.cancel" };
+const ACT = { name: "herdr-voice.act" };
 const OPEN_SETTINGS = { name: "mod.open", args: { name: "herdr-voice" } };
-export const MAIN_NOTES = {
-  notice: { title: "This layout has no mic", body: "The key can't dictate here. Click to add the mic", action: OPEN_SETTINGS },
-  key: { title: "This layout has no mic, so dictation can't start here", body: "Click to add the mic", action: OPEN_SETTINGS },
-};
+
+/**
+ * herdr's "Herdr" (`main`) takes no slot (lib/placement.js keepSlot), so there the control is herdr notifications
+ * (design 24): `view` (Control.view, drawn as a copy without the mic draws it) as one notification, or null for
+ * none. `key` changes only when the words do, so the meter and the countdown, which a notification cannot show,
+ * post nothing new. A click runs the mic's ×, or the note's button ("act"); after an insert it opens the settings,
+ * which offer "Add the mic".
+ */
+export function toastFor(view) {
+  const toast = (key, title, extra = {}) => ({ key, title, ...extra, level: extra.level ?? "info", timeout: TOAST_HOLD_MS });
+  switch (view?.kind) {
+    case "starting":
+      return toast("starting", "Starting", { body: "Click to cancel", action: CANCEL });
+    case "recording":
+      return toast("recording", "Recording", { body: "Press the key again to finish · click to cancel", action: CANCEL });
+    case "transcribing":
+      return toast("transcribing", "Transcribing", { body: "Click to cancel", action: CANCEL });
+    case "busy":
+      return toast(`busy:${view.text}`, view.text, { body: "Click to cancel", action: CANCEL });
+    case "discarded":
+      return toast("discarded", "Discarded");
+    case "inserted":
+      return toast("inserted", "Inserted", { body: "This layout has no mic · click to add it", level: "success", action: OPEN_SETTINGS });
+    case "note":
+      return toast(`note:${view.text}:${view.action?.label ?? ""}`, view.text, { level: view.level, ...(view.action ? { body: `Click: ${view.action.label}`, action: ACT } : {}) });
+    default:
+      return null;
+  }
+}
 
 /** "Voice: press the message's button" when no message with a button shows. */
 export const NO_MESSAGE = { kind: "note", level: "info", text: "No message with a button" };

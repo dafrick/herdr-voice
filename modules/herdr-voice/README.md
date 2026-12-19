@@ -71,9 +71,10 @@ What it writes, and how to undo it:
   "Terminals + key" (`layouts/terminals-key.json`). It is written once and then left as you make it. To remove it,
   choose "Not here" there, then delete the file.
 - **Herdr's own "Herdr"** gets no spot: herdr's "next layout" starts from it, and a copy would make it skip
-  layouts. There a herdr notification says once that the key can't dictate, and the key says so again; a click
-  opens the settings. Use "Add the mic" ("Herdr + mic") for the mic and its spot. To stop the notifications, run
-  "Voice: no mic spot in this layout" from the palette there; "Add the mic" undoes it.
+  layouts. There the key still dictates, and herdr's notifications show its progress instead: no level
+  meter or countdown, and they appear where herdr puts notifications. Use "Add the mic" ("Herdr + mic") for the
+  mic and its spot. To stop this, run "Voice: no mic spot in this layout" from the palette there; "Add the mic"
+  undoes it.
 A layout herdr starts on that never had a copy of the mod has no spot yet; there "Voice: start or finish" offers
 "Add the mic".
 

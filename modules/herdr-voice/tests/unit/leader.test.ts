@@ -147,3 +147,19 @@ test("the open popup's lease: fresh while renewed, absent once it ran out (a cra
   store.set(POPUP_OPEN_KEY, "o7");
   assert.equal(openPopupId(get, 1_000), null);
 });
+
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { COPIES_KEY, copyRuns } from "../../mod/lib/leader.js";
+
+test("whether a copy runs to take the toggle: one with a fresh entry, as on “Herdr” the mod's window (design 24)", () => {
+  const w = world();
+  const get = (k: string) => w.store.get(k);
+  assert.equal(copyRuns(get, w.clock.t), false, "none");
+  const a = w.copy("a");
+  a.leader.beat();
+  assert.equal(copyRuns(get, w.clock.t), true);
+  a.leader.release();
+  assert.equal(copyRuns(get, w.clock.t), false, "gone when it closes");
+  w.store.set(COPIES_KEY, { b: { active: false, until: w.clock.t } });
+  assert.equal(copyRuns(get, w.clock.t + 1), false, "a crash leaves none that counts");
+});

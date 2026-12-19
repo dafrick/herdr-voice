@@ -42,7 +42,7 @@ import {
   window as appWindow,
   writeTextFile,
 } from "herdr";
-import { BARS, Control, DURATION, MAIN_NOTES, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastFor } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
@@ -67,7 +67,7 @@ export default class HerdrVoice extends View {
     // Copies in the layout are the mic (or the hidden key-only copy); an overlay (`mod.open`, the mic's popup) is
     // the popup.
     const p = props() ?? {};
-    this.part = p.view === "keeper" ? new SlotKeeper() : p.view === "catcher" ? new KeyCatcher() : p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
+    this.part = p.view === "keeper" ? new SlotKeeper() : p.view === "catcher" ? new ToastMic() : p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
     this.part.init(initProps, cx);
   }
 
@@ -766,10 +766,10 @@ class Mic {
     });
   }
 
-  /** In journeys: what the control shows, as words a test can check (ADR 0021). */
-  record(view) {
+  /** In journeys: what the control shows, as words a test can check (ADR 0021); `more` adds words. */
+  record(view, more = []) {
     if (!this.journey) return;
-    const shown = [view.kind, view.text, view.action?.label, view.second?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
+    const shown = [view.kind, view.text, view.action?.label, view.second?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed", ...more]
       .filter(Boolean);
     const value = { shown, held: Boolean(this.control.form) };
     const text = JSON.stringify(value);
@@ -778,8 +778,8 @@ class Mic {
     setShared(JOURNEY_KEY, value);
   }
 
-  render(cx) {
-    const t = theme();
+  /** What the control shows now, and whether this copy draws it (a copy without the mic draws only while it has something to say). */
+  current() {
     // herdr renders when the focus moves: record it at once, so a key pressed right after reaches this window.
     if (!checking()) this.leader.sync();
     const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered, practice: practiceHold(shared)?.armed === true });
@@ -789,8 +789,14 @@ class Mic {
       if (view.countdown == null) this.heldCountdown = null;
       else view.countdown = this.heldCountdown ??= view.countdown;
     }
-    // A copy without the mic draws only while it has something to say; journeys see what is drawn, not what would be.
     const drawn = this.onScreen() || drawnWhenHidden(view, { practice: this.control.mine?.practice === true || practiceHold(shared)?.armed === true });
+    return { view, drawn };
+  }
+
+  render(cx) {
+    const t = theme();
+    const { view, drawn } = this.current();
+    // Journeys see what is drawn, not what would be.
     this.record(drawn ? view : { kind: "nothing" });
     if (!drawn) return div();
     const iconButton = (id, icon, label, onClick, color) =>
@@ -1024,7 +1030,7 @@ function layoutFiles(cx) {
       }
     },
     write: (name, tree, expected) => writeTextFile(path(name), `${JSON.stringify(tree, null, 2)}\n`, expected),
-    catchKey: (journey) => KeyCatcher.open(journey),
+    catchKey: (journey) => ToastMic.open(journey),
   };
 }
 
@@ -1062,56 +1068,64 @@ class SlotKeeper {
 }
 
 /**
- * On herdr's "Herdr" (`main`), which takes no slot (keepSlot): a window herdr keeps with that layout and opens again
- * whenever it shows, even after a restart. It draws nothing, so it has no size and takes no clicks; it is there to
- * take the toggle key, which herdr gives only to a copy that runs. It says once, and on each press, why the key
- * does nothing here, as herdr notifications that open the settings, which offer "Add the mic" (MAIN_NOTES).
- * "Not here" (the palette's "Voice: no mic spot in this layout") closes it for good.
+ * On herdr's "Herdr" (`main`), which takes no slot (keepSlot): the mic as herdr notifications (design 24). A window
+ * herdr keeps with that layout and opens again whenever it shows, even after a restart. It draws nothing, so it has
+ * no size and takes no clicks; it is a copy of the mic without the mic, so the key dictates here as anywhere, and
+ * what a copy without the mic would draw it posts as one herdr notification at a time (lib/control.js `toastFor`):
+ * Starting, Recording and Transcribing with a click to cancel, then the result or the note. It says once that the
+ * layout has no mic, with "Add the mic", and the "Inserted" notification points to it again. "Not here" (the
+ * palette's "Voice: no mic spot in this layout") closes it for good.
  */
-class KeyCatcher {
+class ToastMic extends Mic {
   static open(journey) {
-    openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key: "herdr-voice-key", keep: true, props: { view: "catcher", journey } });
+    openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key: "herdr-voice-key", keep: true, props: { view: "catcher", journey, notice: NOTICE.switched } });
   }
 
-  init(_props, cx) {
+  init(initProps, cx) {
     const p = props() ?? {};
-    if (checking()) return;
-    const name = shared("layout");
+    this.overlay = p.overlay;
+    this.toast = null;
     // herdr keeps a window with the layout shown when it opens it, which a quick switch can make another layout
     // than "Herdr" (review of #64): there it would answer the key beside the mic. Closed this way, it stays closed.
-    if (name !== "main") {
-      closeOverlay(p.overlay);
+    this.off = !checking() && shared("layout") !== "main";
+    if (this.off) {
+      closeOverlay(this.overlay);
       return;
     }
-    if (p.journey === true) setShared(JOURNEY_KEY, { shown: ["nothing"], held: false });
-    const seen = shared(NOTICES_KEY) ?? {};
-    if (shared(SETUP_DONE_KEY) === true && seen[name] !== NOTICE.switched) {
-      setShared(NOTICES_KEY, { ...seen, [name]: NOTICE.switched });
-      this.say(MAIN_NOTES.notice);
-    }
-    cx.spawn(async () => {
-      for (;;) {
-        const command = await nextCommand();
-        // Not while setup or the settings have the key (setup's practice takes it, lib/leader.js).
-        if (command === "toggle" && !practiceHold(shared) && !openPopupId(shared)) this.say(MAIN_NOTES.key);
-        if (command === "not-here") {
-          const out = shared(OPT_OUT_KEY);
-          setShared(OPT_OUT_KEY, [...(Array.isArray(out) ? out.filter((n) => n !== name) : []), name]);
-          closeOverlay(p.overlay);
-          return;
-        }
-      }
-    });
+    super.init(initProps, cx);
   }
 
-  say(n) {
-    notify({ title: n.title, body: n.body, level: "info", timeout: 10000, action: n.action });
-    // In journeys, what it posted, as the mic records what it shows: on "Herdr" herdr's own toast draws it, which
-    // the journeys cannot read (ADR 0021).
-    if (props()?.journey === true) setShared(JOURNEY_KEY, { shown: ["notification", n.title, n.body], held: false });
+  onScreen() {
+    return false;
+  }
+
+  async act(action, cx) {
+    if (action?.command !== "not-here") return super.act(action, cx);
+    const out = shared(OPT_OUT_KEY);
+    setShared(OPT_OUT_KEY, [...(Array.isArray(out) ? out.filter((n) => n !== "main") : []), "main"]);
+    closeOverlay(this.overlay);
+  }
+
+  async close() {
+    if (this.off) return;
+    this.post(null);
+    await super.close();
+  }
+
+  /** Posts `toast` in place of the one this copy posted last; null closes it. */
+  post(toast) {
+    if ((toast?.key ?? null) === (this.toast?.key ?? null)) return;
+    if (this.toast) closeOverlay(this.toast.id);
+    this.toast = toast ? { key: toast.key, id: notify({ title: toast.title, body: toast.body, level: toast.level, timeout: toast.timeout, action: toast.action }) } : null;
   }
 
   render() {
+    if (this.off || checking()) return div();
+    const { view, drawn } = this.current();
+    const toast = drawn ? toastFor(view) : null;
+    this.post(toast);
+    // On "Herdr" herdr's own toast draws the notification, which the journeys cannot read: the mod records it.
+    this.record(drawn ? view : { kind: "nothing" }, toast ? ["toast", toast.title, toast.body] : []);
     return div();
   }
 }

@@ -2,7 +2,9 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, DURATION, MAIN_NOTES, NO_MESSAGE, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
+import { Control, DURATION, NO_MESSAGE, SIZE, TOAST_HOLD_MS, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth, toastFor } from "../../mod/lib/control.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { NOTICE } from "../../mod/lib/placement.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -385,14 +387,55 @@ test("the switched notice's width fits its words and both buttons", () => {
   assert.ok(v.width >= textWidth("This layout has no mic · the key still dictates") + textWidth("Add the mic") + textWidth("Not here"));
 });
 
-test("on herdr's own “Herdr”, which takes no slot, herdr's notifications say why the key does nothing, and how to add the mic", () => {
-  assert.equal(MAIN_NOTES.notice.title, "This layout has no mic");
-  assert.match(MAIN_NOTES.notice.body, /key can't dictate here/);
-  assert.equal(MAIN_NOTES.key.title, "This layout has no mic, so dictation can't start here", "the settings' own words for it");
-  for (const n of Object.values(MAIN_NOTES)) {
-    assert.match(n.body, /Click to add the mic/);
-    assert.deepEqual(n.action, { name: "mod.open", args: { name: "herdr-voice" } }, "opens the settings, which offer Add the mic");
-  }
+test("on herdr's own “Herdr”, which takes no slot, the control is herdr's notifications, one state at a time", () => {
+  const c = started();
+  const toast = (ctx = {}) => toastFor(c.view(ctx));
+  const cancel = { name: "herdr-voice.cancel" };
+  // Starting, then Recording: each with Cancel, as the mic's ×, whether or not the pointer is on it.
+  assert.deepEqual(toast(), { key: "starting", title: "Starting", body: "Click to cancel", level: "info", timeout: TOAST_HOLD_MS, action: cancel });
+  c.applyState({ sessions: [session("recording")], last_outcome: null });
+  const recording = toast();
+  assert.equal(recording.title, "Recording");
+  assert.match(recording.body, /key again to finish/);
+  assert.deepEqual(recording.action, cancel);
+  // The meter and the countdown are not in it: a notification has no bars, and a new one each second would flicker.
+  c.applyLevel({ id: "d-1", levels: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5] });
+  c.applyState({ sessions: [session("recording", { recorded_ms: 290_000 })], last_outcome: null });
+  assert.deepEqual(toast(), recording, "the same notification: nothing to post again");
+  c.applyState({ sessions: [session("transcribing")], last_outcome: null });
+  assert.deepEqual(toast({ hovered: false }), { key: "transcribing", title: "Transcribing", body: "Click to cancel", level: "info", timeout: TOAST_HOLD_MS, action: cancel });
+});
+
+test("on “Herdr”, the end of a dictation is a notification of its own; the inserted one points to Add the mic", () => {
+  const view = (form: Record<string, unknown>) => {
+    const c = new Control();
+    c.show(form);
+    return toastFor(c.view());
+  };
+  const inserted = view({ kind: "inserted" });
+  assert.equal(inserted.title, "Inserted");
+  assert.equal(inserted.level, "success");
+  assert.match(inserted.body, /no mic · click to add it/);
+  assert.deepEqual(inserted.action, { name: "mod.open", args: { name: "herdr-voice" } }, "opens the settings, which offer Add the mic");
+  assert.equal(view({ kind: "discarded" }).title, "Discarded");
+  // A note's button is the notification's click, run by the mod's "act" as the palette's “press the message's button”.
+  const note = view({ kind: "note", level: "error", text: "Couldn't insert", action: { label: "Show", command: "show" }, second: { label: "Other", command: "x" } });
+  assert.deepEqual(note, { key: "note:Couldn't insert:Show", title: "Couldn't insert", body: "Click: Show", level: "error", timeout: TOAST_HOLD_MS, action: { name: "herdr-voice.act" } });
+  const plain = view({ kind: "note", level: "info", text: "Focus a terminal to dictate" });
+  assert.equal(plain.title, "Focus a terminal to dictate");
+  assert.equal(plain.action, undefined);
+  assert.equal(plain.body, undefined);
+  // The switched notice, said once when “Herdr” shows: the key works, and its button adds the mic.
+  const notice = view(noticeForm(NOTICE.switched));
+  assert.equal(notice.title, "This layout has no mic · the key still dictates");
+  assert.equal(notice.body, "Click: Add the mic");
+});
+
+test("on “Herdr”, the mic at rest posts nothing", () => {
+  const c = new Control();
+  assert.equal(toastFor(c.view()), null);
+  c.noMic = true;
+  assert.equal(toastFor(c.view()), null);
 });
 
 test("“Voice: press the message's button” with no button shown says so", () => {
