@@ -985,8 +985,8 @@ after switching to a layout without it.
   hardware failure if it came back in the sandbox.
 - **Choice: a slot follows the layout shown** (`keepSlot`, `lib/placement.js`). After setup, a layout herdr
   switches to that has neither the mic nor its hidden copy gets the hidden copy:
-  - **A layout the person owns** (or our copy they took the mic out of): one invisible float goes into its file;
-    nothing else changes. herdr reloads the shown layout's file when it changes.
+  - **A layout the person owns:** one invisible float goes into its file; nothing else changes. herdr reloads the
+    shown layout's file when it changes. Our copy someone took the mic out of is left so, however herdr came to it.
   - **herdr's "Terminals" and "Herdr 98"**, which take no structural edit: herdr shows our copy instead, the first
     of "<name>-mic" and "<name>-key" that has a copy of the mic, as the person left it. When neither exists,
     "<name>-key" ("Terminals + key") is written with the hidden copy, then switched to. A copy is never written
@@ -1000,7 +1000,9 @@ after switching to a layout without it.
     key, which herdr gives only to a copy that runs. It says once "This layout has no mic · The key can't dictate
     here. Click to add the mic", and on each press "This layout has no mic, so dictation can't start here · Click
     to add the mic", as herdr notifications (`notify`) whose click opens the settings (`mod.open`), which offer
-    "Add the mic". "Herdr" needs "Add the mic" (its "Herdr + mic" copy) for the spot.
+    "Add the mic". "Herdr" needs "Add the mic" (its "Herdr + mic" copy) for the spot. herdr keeps a window with
+    the layout shown when it handles the open, which a quick switch can make another one: the catcher closes itself
+    for good on any layout but "Herdr".
   - **"Not here"** (`leaveOut`): the switched notice's second button, also the palette's "Voice: no mic spot in
     this layout". The hidden copy leaves the person's layout file, our copy of herdr's layout gives way to herdr's
     own, and on "Herdr" the key catcher closes for good. The layout is remembered (shared `herdr-voice.no-slot`)
@@ -1013,9 +1015,11 @@ after switching to a layout without it.
     closing copy gets 250 ms; in the sandbox that was sometimes too short to see the new name. So the closing mic
     opens a "keeper": the mod as an empty window overlay. herdr closes a layout's windows before its copies, so
     one opened while the copies close outlives the switch (only the next switch closes it). It waits up to a
-    second for the new name, places the slot if needed and closes itself. A close for any other reason (a quit, a
-    reload) sees no new name and changes nothing; after the mod's own change of the layout (Add, Remove, Not here:
-    shared `herdr-voice.placing`, 3 s) no keeper opens at all.
+    second for the new name, places the slot if needed and closes itself. A close for any other reason (Add,
+    Remove, Not here, a quit, a reload) sees no new name and changes nothing. It opens on those too: the closing
+    copy still sees the old name during a switch (logged in the sandbox), so it cannot tell a switch from a change
+    of its own layout, and skipping it after our own changes lost real switches soon after them (review of #64).
+    It draws nothing, so it has no size.
   - *Rejected: the slot as a kept window on every layout* (review of #64): no layout file is touched, and herdr
     brings it back with its layout and after a restart (tried in the sandbox). But a window is placed by its
     top-left corner at absolute pixels and kept on screen by only 48 px; a mod can read neither the window's size
