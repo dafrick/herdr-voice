@@ -53,8 +53,10 @@ change decides how to run it.
 the GPU build. The default `metal` feature does nothing on Linux, but off is the safe posture. transcribe-cpp,
 -sys and -types move in lockstep: the library refuses to load against a different C version.
 
-A bump is a new version in `Cargo.lock`, which `vet-check` refuses until it has an audit (decision 12), so the
-re-audit cannot be skipped. The audit of a bump also re-runs the apply-and-diff check of the vendored ggml against
+A bump is a new version in `Cargo.lock`, which `vet-check` refuses until it has an audit (decision 12). cargo-vet
+accepts a pending AI-agent audit as well as an approved one, so until `vet-check` can tell them apart
+(`record-audit-reviews`, #68), review enforces the rest of ADR 0020: a bump merges only once the owner has approved
+its audit. The audit of a bump also re-runs the apply-and-diff check of the vendored ggml against
 the upstream commit named in `ggml/UPSTREAM` and its patches, and reads the change log for new model families and
 new environment variables. The re-audit triggers are written into the cargo-vet notes: every version, a change of
 crates.io owner, a new `ggml/UPSTREAM` commit, and any model family Earful starts to load. `advisory-watch`
@@ -118,10 +120,10 @@ hash check (the audit's in-place rewrite case).
   (`GGUF`) with `error_model`, whatever its name, so a GGUF file never reaches the engine's family loaders. The
   catalogue holds the same `.bin` Whisper files and the Silero v6.2.0 `.bin` as today, unchanged (same URLs,
   sizes and hashes), and a unit test fails if any catalogue entry is not a `.bin`.
-- **No GGUF until fixed.** The audit found a GGUF hparam validation gap, reported upstream. No GGUF model
-  (Parakeet, a Whisper GGUF, the streaming models) comes into the catalogue until a transcribe.cpp release closes
-  it and that release is re-audited, and not before process isolation (decision 13). The refusal above is removed
-  in that change, not before.
+- **No GGUF until fixed.** There is a GGUF hparam validation gap found in our audit; upstream report pending. No
+  GGUF model (Parakeet, a Whisper GGUF, the streaming models) comes into the catalogue until a transcribe.cpp
+  release closes it and that release is re-audited, and not before process isolation (decision 13). The refusal
+  above is removed in that change, not before.
 
 ### 6. Earful chooses the Vulkan device
 `Backend::Auto` prefers a discrete GPU. On the test machine that was the Quadro under NVK, twice as slow as the
@@ -228,8 +230,14 @@ ships transcribe.cpp before both have passed on aarch64.
 - Group 8 (whisper.cpp 1.9.6 through a patched whisper-rs-sys, by 2027-03-31) and its requirement "whisper.cpp with
   the known loader fixes": removed; transcribe.cpp's loaders replace whisper.cpp's.
 - Task 3.1 (the hash check before every load) stays, worded for any engine.
-- Task 1.2 (whisper-rs-sys's shipped bindings, done) and its requirement are removed by the switch pull request,
-  which also removes the code (decision 3).
+- Task 1.2 (whisper-rs-sys's shipped bindings, done): the switch pull request removes the code (decision 3), and
+  this change carries a `REMOVED` delta for its requirement "Baseline and v3 builds use the shipped bindings" in
+  `repo/release-build-environment`, so the requirement does not stay in the specs when both are archived.
+  `harden-dependency-use` is therefore archived before this change.
+- **The fallback.** The removals assume the switch ships. If no Earful release ships transcribe.cpp by
+  **2027-03-31**, the whisper.cpp 1.9.6 or later upgrade (the old group 8) comes back in `harden-dependency-use`,
+  under the existing whisper-rs and whisper-rs-sys exemptions; it also sets those exemptions' end, which a later
+  switch then removes.
 
 Each is noted in that change's design and tasks.
 
@@ -246,8 +254,15 @@ New audits, written by an AI agent and marked `AI-agent audit (not a human attes
 Their full reports go in the speech review file (`supply-chain/reviews/speech.md`, from `record-audit-reviews`;
 inline notes if that change has not landed), without the withheld detail. The owner approves each on his audit
 review page; on approval `who` becomes his handle and the pending note goes. ADR 0020 requires a person's review
-of a critical crate with native code before a release ships it, so no Earful release ships transcribe.cpp while
-any of the three is pending.
+of a critical crate with native code before a release ships it, and says review does not accept a crate on a
+pending audit alone. So the switch pull request merges only after the owner has approved all three (task 2.2),
+not only before a release.
+
+Every passage of the audit that describes the withheld finding becomes the one agreed phrase, "a GGUF hparam
+validation gap found in our audit; upstream report pending", in the review file and in the cargo-vet notes: the
+summary, the findings table row, the two remediation items, and §4.6 (dropped whole), as well as its mentions in
+the risk assessment, the comparison table and the conditions. The review-file pull request is checked for this
+before it is pushed.
 
 The `whisper-rs` and `whisper-rs-sys` exemptions go, and `cargo vet prune` removes the entries of crates that
 leave the graph (fs_extra, bindgen, clang-sys and the others the pull request lists).
@@ -265,6 +280,9 @@ changes the process model (ADR 0007) and needs its own ADR. Dates:
 - it ships in an Earful release by **2027-06-19** (the speech review file's re-review date), or before Earful
   loads any GGUF model or any model the person supplies, whichever comes first.
 
+So the ship date outlives this change, it is kept in a tracking issue and in the speech review file's re-review
+entry.
+
 ### 14. Pull requests
 1. **No-speech baseline** (tests only, on whisper-rs): the model test of decision 7 and its baseline file.
 2. **Engine-agnostic work**, each small and test-first where it changes code: the `TRANSCRIBE_*` clearing
@@ -275,9 +293,9 @@ changes the process model (ADR 0007) and needs its own ADR. Dates:
 4. **The switch**: dependencies, `transcribe/` rebuilt from the proof of concept (decisions 6–9), build settings
    (3), `no_mmap`, the `deny.toml` bans, the removed exemptions and pruned entries, THIRD-PARTY-NOTICES, docs, ADR
    references in code comments, `harden-dependency-use`'s task 1.2 requirement, and the change log. Tests first in
-   each part: the language refusal, the device choice and the per-segment rule fail before their code. It needs the
-   release dry run green on both architectures, `just model-test`, and the owner's approval for its supply-chain
-   changes.
+   each part: the language refusal, the device choice, the per-segment rule, the prompt filter and `no_mmap` fail
+   before their code. It needs the release dry run green on both architectures, `just model-test`, the owner's
+   approval of the three audits (3 done), and his approval for its supply-chain changes.
 5. **Process isolation proposal** (decision 13), its own OpenSpec change.
 6. **Archive.**
 

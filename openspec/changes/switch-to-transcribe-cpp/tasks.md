@@ -10,15 +10,15 @@
 
 ## 2. cargo-vet audits (owner approval)
 
-- [ ] 2.1 Audits of `transcribe-cpp`, `transcribe-cpp-sys` and `transcribe-cpp-types` 0.6.0 at `safe-to-deploy`, AI-agent, human review pending; the full reports in the speech review file without the withheld detail; the re-audit triggers in the notes (every version, a crates.io owner change, a new `ggml/UPSTREAM` commit, a new model family); the pull request lists the audits awaiting the owner's approval (design 12)
+- [ ] 2.1 Audits of `transcribe-cpp`, `transcribe-cpp-sys` and `transcribe-cpp-types` 0.6.0 at `safe-to-deploy`, AI-agent, human review pending; the full reports in the speech review file, where every passage of the audit that describes the withheld finding (the summary, the findings table row, the two remediation items and §4.6, and its mentions in the risk assessment, the comparison table and the conditions) becomes the one agreed phrase "a GGUF hparam validation gap found in our audit; upstream report pending", the same in the cargo-vet notes, checked before the pull request is pushed; the re-audit triggers in the notes (every version, a crates.io owner change, a new `ggml/UPSTREAM` commit, a new model family); the pull request lists the audits awaiting the owner's approval (design 12)
 - [ ] 2.2 The owner has approved the three audits on his review page, and `who` and the notes say so
 
 ## 3. The switch (one pull request)
 
-- [ ] 3.1 Tests first: `english` refused by the engine's language lookup; the device choice over a device list; the per-segment rule on synthetic segments (no sound and low confidence dropped, a quiet confident word kept); the instruction scan on a baseline library with and without AVX
-- [ ] 3.2 `transcribe-cpp = "=0.6.0"`, default features off, `vulkan` feature; whisper-rs and whisper-rs-sys removed; `deny.toml` bans whisper-rs, whisper-rs-sys and llama-cpp-sys-2 (design 1, 2)
-- [ ] 3.3 `transcribe/` on transcribe-cpp, rebuilt from `poc/transcribe-cpp`: `no_mmap` for every model, the device choice, the per-segment no-speech rule, language codes, cancel through the library's token without a helper thread, logging off once, the prompt without `<|...|>` terms (design 4, 6–9)
-- [ ] 3.4 Build settings: `TRANSCRIBE_CMAKE_ARGS` in `.cargo/config.toml`, `nix/earful.nix` and `release.ts` `buildEnv` per variant, the `GGML_*` lines removed; `cpu_features` from the recorded settings; the instruction scan of the baseline and v3 libraries; no bindgen; the stray-variable test with `TRANSCRIBE_DIR`, `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`; the whisper-rs-sys bindings check removed, and its requirement in `harden-dependency-use` (design 3)
+- [ ] 3.1 Tests first: `english` refused by the engine's language lookup; the device choice over a device list; the per-segment rule on synthetic segments (no sound and low confidence dropped, a quiet confident word kept); the prompt drops `<|...|>` terms; every model's load options have `no_mmap` on; the instruction scan on a baseline library with and without AVX
+- [ ] 3.2 Only after 2.2 (ADR 0020: no crate is accepted on a pending audit alone), and the pull request merges only then: `transcribe-cpp = "=0.6.0"`, default features off, `vulkan` feature; whisper-rs and whisper-rs-sys removed; `deny.toml` bans whisper-rs, whisper-rs-sys and llama-cpp-sys-2 (design 1, 2)
+- [ ] 3.3 `transcribe/` on transcribe-cpp, rebuilt from `poc/transcribe-cpp`: `no_mmap` for every model, the device choice, the per-segment no-speech rule, language codes, cancel through the library's token without a helper thread, logging off once and `clippy.toml` banning `transcribe_cpp::init_logging` instead of `whisper_rs::print_system_info`, the prompt without `<|...|>` terms (design 4, 6–9)
+- [ ] 3.4 Build settings: `TRANSCRIBE_CMAKE_ARGS` in `.cargo/config.toml`, `nix/earful.nix` and `release.ts` `buildEnv` per variant, the `GGML_*` lines removed; `cpu_features` from the recorded settings; the instruction scan of the baseline and v3 libraries; no bindgen; the stray-variable test with `TRANSCRIBE_DIR`, `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`; the whisper-rs-sys bindings check removed (its requirement goes by this change's `REMOVED` delta) (design 3, 11)
 - [ ] 3.5 Supply chain: the whisper-rs and whisper-rs-sys exemptions removed, `cargo vet prune`; the pull request names the supply-chain changes awaiting the owner's approval
 - [ ] 3.6 `advisory-watch` lists `handy-computer/transcribe.cpp`'s repository advisories (design 2)
 - [ ] 3.7 THIRD-PARTY-NOTICES: transcribe.cpp, its ggml, miniz and Silero VAD instead of whisper.cpp
@@ -28,8 +28,13 @@
 
 ## 4. Process isolation
 
-- [ ] 4.1 Process isolation: an OpenSpec change for a transcribe.cpp worker process proposed by 2027-03-31, to ship by 2027-06-19 or before any GGUF or user-supplied model, whichever comes first (design 13)
+- [ ] 4.1 A tracking issue for process isolation with both dates (proposed by 2027-03-31; shipped by 2027-06-19 or before any GGUF or user-supplied model, whichever comes first), and the ship date in the speech review file's re-review entry, so it outlives this change (design 13)
+- [ ] 4.2 Process isolation: its OpenSpec change for a transcribe.cpp worker process proposed by 2027-03-31 (design 13)
 
-## 5. Archive
+## 5. Fallback
 
-- [ ] 5.1 Archive the change, after `add-voice-dictation` (whose `speech-transcription` spec the language delta modifies)
+- [ ] 5.1 If no Earful release ships transcribe.cpp by 2027-03-31, the whisper.cpp 1.9.6 or later upgrade comes back in `harden-dependency-use` under the existing whisper-rs exemptions, which it also gives their end (design 11); otherwise note here that the switch shipped in time
+
+## 6. Archive
+
+- [ ] 6.1 Archive the change, after `add-voice-dictation` (whose `speech-transcription` spec the language delta modifies) and `harden-dependency-use` (whose bindings requirement the `REMOVED` delta removes)

@@ -312,7 +312,12 @@ Removed on 2026-12-19. The plan was whisper.cpp 1.9.6 or later through a patched
 or before 0.2.0, for the loader fixes 1.8.3 lacks. `switch-to-transcribe-cpp` replaces whisper.cpp with
 transcribe.cpp, whose `.bin` and Silero loaders close those bug classes. Decision 3, the hash check before every
 load, stays: it is written for any engine, and that change depends on it. The shipped-bindings rule of decision 1
-goes with whisper-rs-sys in the switch's pull request.
+goes with whisper-rs-sys in the switch's pull request, and that change removes its requirement by a `REMOVED`
+delta, so this change is archived first.
+
+Fallback: if no Earful release ships transcribe.cpp by 2027-03-31, this decision comes back as it was, the upgrade
+to whisper.cpp 1.9.6 or later under the existing whisper-rs and whisper-rs-sys exemptions, and it also sets those
+exemptions' end.
 
 ### 13. Records
 The supply-chain notes are corrected as the reports say:

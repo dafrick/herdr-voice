@@ -14,8 +14,8 @@ Medium, the same as today, with safer code and weaker governance:
   has none of whisper-rs's unsound functions; its ggml is a year newer, with every published GGUF fix;
 - one person writes nearly all of it, there is no security policy or private reporting, nothing is fuzzed, and it
   is pre-1.0, with a release every one or two weeks;
-- its GGUF loaders are newer and less hardened: the audit found a GGUF hparam validation gap, reported upstream,
-  which the `.bin` models Earful uses do not reach.
+- its GGUF loaders are newer and less hardened, with a GGUF hparam validation gap found in our audit; upstream
+  report pending. The `.bin` models Earful uses do not reach it.
 
 A proof of concept on the same machine (branch `poc/transcribe-cpp`) showed the switch works with today's catalogue:
 word-for-word the same transcripts on CPU, the same voice activity spans, 1.5–2.9 times faster on `base` and
@@ -39,8 +39,8 @@ per-segment no-speech data, and the language lookup.
   write audio-derived data to disk). Every model is loaded with memory mapping off (`no_mmap`).
 - **Models.** The SHA-256 check before every load (`harden-dependency-use` task 3.1) stays and applies to the new
   engine. The catalogue keeps today's `.bin` files only; Earful refuses to hand a GGUF file to the engine. No GGUF
-  model comes into the catalogue until an upstream release closes the GGUF hparam validation gap and that release is
-  re-audited.
+  model comes into the catalogue until an upstream release closes that gap, that release is re-audited, and the
+  engine runs in a process of its own.
 - **GPU choice.** Earful picks the Vulkan device itself: the first one ggml lists that is not a software renderer,
   as whisper.cpp did. The library's automatic choice prefers a discrete GPU, which on the test machine was twice as
   slow as the integrated one.
@@ -57,6 +57,8 @@ per-segment no-speech data, and the language lookup.
   an AI agent and marked pending until the owner approves each one on his audit review page. The whisper-rs and
   whisper-rs-sys exemptions go, and so do the entries of crates that only they used (fs_extra, bindgen, clang-sys
   and others the pull request lists).
+- **A fallback date.** If no Earful release ships transcribe.cpp by 2027-03-31, `harden-dependency-use`'s
+  whisper.cpp 1.9.6 upgrade under the existing whisper-rs exemptions comes back, and covers those exemptions' end.
 - **Process isolation, with dates.** transcribe.cpp moves into a worker process of its own. Its OpenSpec change is
   proposed by 2027-03-31, and it ships by 2027-06-19 or before any GGUF or user-supplied model, whichever comes
   first.
@@ -73,7 +75,7 @@ config with a language name instead of a code was already refused.
 - **Streaming.** transcribe-cpp can stream with Nemotron (0.6b, English): in the proof of concept it kept up in
   real time on the baseline CPU and on the integrated GPU, about 1 s behind the speech, with text that only grows.
   It is the follow-up to this change: an opt-in English mode in a change of its own, with new protocol events and
-  mod UI. It needs a GGUF model, so it waits for the upstream fix and its re-audit.
+  mod UI. It needs a GGUF model, so it waits for the upstream fix, its re-audit and process isolation.
 - **Parakeet and other GGUF models**, for the same reason.
 - **A device setting** for people who want another GPU than the first one.
 - **Process isolation itself**: only its dates are set here.
@@ -90,6 +92,8 @@ config with a language name instead of a code was already refused.
 ### Modified Capabilities
 
 - `earful/speech-transcription`: the language is a code; full names are refused (from `add-voice-dictation`).
+- `repo/release-build-environment`: the whisper-rs-sys shipped-bindings requirement is removed (from
+  `harden-dependency-use`, which is archived first).
 
 ## Impact
 

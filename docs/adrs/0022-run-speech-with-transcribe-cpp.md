@@ -13,7 +13,7 @@
 
 In the context of local transcription in a Rust service, facing unsound safe functions in whisper-rs, loader
 bugs in the whisper.cpp it bundles and no whisper-rs release for nine months, we decided to run speech models with
-transcribe.cpp through `transcribe-cpp`, linked statically, alone in the binary, pinned exactly and loading only
+transcribe.cpp through `transcribe-cpp`, linked statically, alone in its package, pinned exactly and loading only
 catalogue models in formats it parses defensively, and not to patch whisper-rs nor to move to ONNX or candle, to
 achieve a safer and faster engine for the same models, accepting a young engine that one person maintains, with no
 private security channel and frequent releases.
@@ -36,7 +36,8 @@ published with a long-lived token, and before 1.0 every minor release may break 
 newer, less hardened part.
 
 Every engine built on ggml bundles its own copy. Two copies in one binary export the same symbols, and the linker
-keeps only one of each: code compiled against one copy then runs against the other.
+keeps only one of each: code compiled against one copy then runs against the other. Separate binaries in one Cargo
+package do not help, since a `-sys` crate's link directives apply to the whole package.
 
 ## Options considered
 
@@ -55,9 +56,9 @@ keeps only one of each: code compiled against one copy then runs against the oth
 - Earful MUST run its speech models (Whisper and the Silero voice activity model) with transcribe.cpp through
   `transcribe-cpp`, linked statically. GPU backends follow ADR 0023. The engine feeds the models through the
   pipeline (ADR 0015).
-- A binary MUST NOT link more than one copy of ggml. whisper-rs and whisper-rs-sys MUST NOT come back, and any
-  other crate that bundles ggml (llama.cpp's included) MUST NOT be linked into a binary that links transcribe.cpp;
-  it runs in a process of its own, or not at all.
+- A Cargo package MUST NOT link more than one copy of ggml. whisper-rs and whisper-rs-sys MUST NOT come back,
+  and any other crate that bundles ggml MUST NOT be a dependency of a package that links transcribe.cpp; it lives
+  in a package and a process of its own, or not at all.
 - `transcribe-cpp` MUST be pinned to one exact version with its default features off. Every version bump MUST be
   audited again (ADR 0020, tier 3, with the engine's C++ at tier 2) before it merges.
 - Models MUST come from Earful's fixed catalogue, with sizes and SHA-256 checksums, downloaded once and checked
@@ -67,8 +68,8 @@ keeps only one of each: code compiled against one copy then runs against the oth
   only from the build itself, and the service starts without the engine's run-time variables.
 - The engine SHOULD move into a worker process of its own; this MUST be done before Earful loads any model outside
   the `.bin` formats it loads today or any model the person supplies.
-- Local cleanup models stay on llama.cpp through `llama-cpp-2`, as ADR 0014 decided, within the rule on ggml copies
-  above.
+- This record does not decide the runtime for local cleanup models that ADR 0014 named;
+  `add-transcript-cleanup` decides it, in a record of its own, within the rule on ggml copies above.
 
 ## Consequences
 
@@ -77,10 +78,10 @@ keeps only one of each: code compiled against one copy then runs against the oth
   watches its releases and issues, and reports security problems to the maintainer directly.
 - Some data whisper-rs gave is not in the safe API (a per-segment no-speech probability); Earful works without it
   or waits for upstream to add it, never with `unsafe` code of its own (ADR 0005).
-- The planned in-process llama.cpp for cleanup cannot share the binary; `add-transcript-cleanup` has to run it in
-  another process or find another way.
+- The planned in-process llama.cpp for cleanup cannot share the package; `add-transcript-cleanup` has to run it
+  in another package and process, or find another way.
 - New model families (Parakeet, streaming models) become possible, but each needs a GGUF model, so they wait for
-  the upstream fix and its audit.
+  the upstream fix, its audit and process isolation.
 
 ## Links
 
