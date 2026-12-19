@@ -2,7 +2,7 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, DURATION, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
+import { Control, DURATION, MAIN_NOTES, NO_MESSAGE, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -339,10 +339,12 @@ test("each reason for a hidden copy has its notice and the button the person mos
   const switched = noticeForm("switched");
   assert.equal(switched.text, "This layout has no mic · the key still dictates");
   assert.deepEqual(switched.action, { label: "Add the mic", command: "add-mic" }, "the mic was lost without asking: add it here");
+  assert.deepEqual(switched.second, { label: "Not here", command: "not-here" }, "the spot was added without asking: a way out");
   for (const [why, text] of [["removed", "Mic removed · the key still dictates"], ["skipped", "No mic · the key dictates"]]) {
     const form = noticeForm(why);
     assert.equal(form.text, text);
     assert.deepEqual(form.action, { label: "Settings", command: "settings" }, `${why}: the person chose it; no undo`);
+    assert.equal(form.second, undefined, `${why}: the person chose it; nothing to opt out of`);
   }
   for (const why of ["switched", "removed", "skipped"]) {
     assert.equal(noticeForm(why).kind, "note");
@@ -371,4 +373,26 @@ test("a notice's width fits its words and its button", () => {
   assert.equal(v.kind, "note");
   assert.equal(v.action.label, "Add the mic");
   assert.ok(v.width >= textWidth("This layout has no mic · the key still dictates") + textWidth("Add the mic"));
+});
+
+test("the switched notice's width fits its words and both buttons", () => {
+  const c = new Control();
+  c.show(noticeForm("switched"));
+  const v = c.view();
+  assert.equal(v.second.label, "Not here");
+  assert.ok(v.width >= textWidth("This layout has no mic · the key still dictates") + textWidth("Add the mic") + textWidth("Not here"));
+});
+
+test("on herdr's own “Herdr”, which takes no slot, herdr's notifications say why the key does nothing, and how to add the mic", () => {
+  assert.equal(MAIN_NOTES.notice.title, "This layout has no mic");
+  assert.match(MAIN_NOTES.notice.body, /key can't dictate here/);
+  assert.equal(MAIN_NOTES.key.title, "This layout has no mic, so dictation can't start here", "the settings' own words for it");
+  for (const n of Object.values(MAIN_NOTES)) {
+    assert.match(n.body, /Click to add the mic/);
+    assert.deepEqual(n.action, { name: "mod.open", args: { name: "herdr-voice" } }, "opens the settings, which offer Add the mic");
+  }
+});
+
+test("“Voice: press the message's button” with no button shown says so", () => {
+  assert.deepEqual(NO_MESSAGE, { kind: "note", level: "info", text: "No message with a button" });
 });
