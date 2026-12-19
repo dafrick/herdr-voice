@@ -11,7 +11,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
-import { InstallError, earfulStep, installEarful, parseLock } from "./lib/install.js";
+import { InstallError, earfulStep, lockPath, parseLock, updateEarful } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
@@ -66,6 +66,8 @@ export class SetupFlow {
     /** The last `event.state`, so a practice session named after its events is still picked up (render). */
     this.lastState = null;
     this.found = null;
+    /** The version the service setup is connected to reported in `hello`. */
+    this.service = null;
     this.lock = null;
     this.lockError = null;
     this.installing = null;
@@ -91,14 +93,15 @@ export class SetupFlow {
 
   /** Looks at what is there: Earful, the lock file, and (with Earful) the models. */
   async load(cx) {
-    this.found = await resolveEarful(exec);
     try {
-      const text = await readTextFile(`${appHome()}/mods/herdr-voice/earful.lock.json`);
+      const text = await readTextFile(lockPath(appHome()));
       this.lock = text === null ? null : parseLock(text, { loopback: await journeySandbox(exec) });
     } catch (e) {
       this.lock = null;
       this.lockError = e instanceof InstallError ? e.message : String(e);
     }
+    // The lock's version first: the mod's own Earful older than it needs "Update Earful" (review of #57).
+    this.found = await resolveEarful(exec, { pinned: this.lock?.version });
     if (this.found.ok) await this.connect(cx);
     this.loaded = true;
   }
@@ -106,7 +109,7 @@ export class SetupFlow {
   async connect(cx) {
     if (this.client && !this.client.closed) return;
     try {
-      const { client } = await connectEarful({
+      const { client, hello } = await connectEarful({
         exec,
         connect: (url) => WebSocket.connect(url),
         bin: this.found.bin,
@@ -140,6 +143,7 @@ export class SetupFlow {
           }),
       });
       this.client = client;
+      this.service = typeof hello?.service_version === "string" ? hello.service_version : null;
       this.connectedAt = Date.now();
       await this.refreshModels();
     } catch (e) {
@@ -220,18 +224,19 @@ export class SetupFlow {
     const home = await dataHome(exec);
     const words = { download: "Downloading…", verify: "Verifying…", unpack: "Installing…", check: "Checking…", done: "Installed" };
     try {
-      await installEarful({
+      // An older service may still run from the copy that needed the update: it is asked to stop once idle, so
+      // connecting starts the new one.
+      await updateEarful({
         exec,
         lock: this.lock,
         dataHome: home,
+        found: this.found,
         step: (s) => {
           this.installing = words[s] ?? s;
           cx.notify();
         },
       });
-      // An older service may still run from the copy that was too old; it stops once idle.
-      if (this.found?.found?.bin) await exec(this.found.found.bin, ["service", "stop"], { timeout: 10_000 }).catch(() => {});
-      this.found = await resolveEarful(exec);
+      this.found = await resolveEarful(exec, { pinned: this.lock.version });
       if (this.found.ok) await this.connect(cx);
     } catch (e) {
       this.error = e instanceof InstallError ? e.message : `The install failed: ${e?.message ?? e}`;
@@ -567,7 +572,7 @@ export class SetupFlow {
     const rows = [];
 
     // 1. Earful
-    const e = earfulStep(this.found, this.lock, { running: this.running() });
+    const e = earfulStep(this.found, this.lock, { running: this.running(), service: this.service });
     rows.push({
       id: "earful",
       title: e.done ? e.text : (e.title ?? (e.action === "Update Earful" ? "Update Earful" : "Install the dictation service")),

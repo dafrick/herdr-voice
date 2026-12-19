@@ -5,7 +5,7 @@
 // never touched. Every program runs through `exec` with an argument list, never a shell.
 //
 // `exec` comes in as an argument, so Node tests it with a fake (tests/unit/install.test.ts).
-import { protocolFit } from "./earful.js";
+import { compareVersions, protocolFit } from "./earful.js";
 
 /** Where Earful's releases are downloaded from (scripts/lib/release.ts). */
 export const RELEASES = "https://github.com/dafrick/herdr-voice/releases/download/";
@@ -167,6 +167,42 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
   }
 }
 
+/**
+ * Installs the locked release as `installEarful` does; then, when it replaces an Earful that needed an update
+ * (`found` from `resolveEarful`), asks the service that may still run from the old copy to stop (once its active
+ * dictations end), so the next connection starts the new one. It stops it with the Earful that was found: for the
+ * mod's own copy that is `bin/current`, now the new release, whose CLI still stops older services. A failed
+ * install stops nothing.
+ */
+export async function updateEarful({ exec, lock, dataHome, found, step = () => {} }) {
+  const installed = await installEarful({ exec, lock, dataHome, step });
+  const old = found?.need === "update" ? found.found?.bin : null;
+  if (old) await exec(old, ["service", "stop"], { timeout: 10_000 }).catch(() => {});
+  return installed;
+}
+
+/** The version a lock file's text pins, or null; only for comparing (`parseLock` checks the whole file). */
+export function lockVersion(text) {
+  try {
+    const version = JSON.parse(text)?.version;
+    return typeof version === "string" && compareVersions(version, version) === 0 ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the mod's lock file is, under herdr's home. */
+export const lockPath = (appHome) => `${appHome}/mods/herdr-voice/earful.lock.json`;
+
+/** The version the mod's lock file pins, read with herdr's `readTextFile`; null when there is none to read. */
+export async function pinnedVersion(readTextFile, appHome) {
+  try {
+    return lockVersion(await readTextFile(lockPath(appHome)));
+  } catch {
+    return null;
+  }
+}
+
 /** The command that installs Earful `version` with Nix, as Earful's README gives it (the way on NixOS). */
 export function nixInstall(version) {
   return `nix profile add github:dafrick/herdr-voice/earful-v${version}#earful`;
@@ -178,12 +214,17 @@ export const EARFUL_WHY = "Earful, a separate local service, turns your speech i
 /**
  * What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. `running`:
  * setup reached it; an Earful installed but not running (stopped, or gone while setup is open) is started again.
+ * `service`: the version the running service reported in `hello`.
  */
-export function earfulStep(found, lock, { running = true } = {}) {
+export function earfulStep(found, lock, { running = true, service = null } = {}) {
   if (found?.ok && !running) return { title: "Start the dictation service", action: "Start Earful", text: `Earful ${found.version} is installed but not running.` };
-  if (found?.ok) return { done: true, text: `Earful ${found.version} is ready` };
+  // The version of the service setup reached (`hello`), so an old one still running after an update shows.
+  if (found?.ok) return { done: true, text: `Earful ${service ?? found.version} is ready` };
   if (found?.need === "update" && found.found?.fit === "too_new") {
     return { text: `Earful ${found.found.version} is newer than herdr-voice; update the mod` };
+  }
+  if (found?.need === "update" && found.found?.fit === "outdated") {
+    return { title: "Update Earful", action: "Update Earful", text: `Earful ${found.found.version} is out of date; herdr-voice comes with Earful ${found.found.pinned}` };
   }
   if (found?.need === "update") {
     const want = lock ? ` ${lock.version}` : "";

@@ -12,7 +12,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, journeySandbox, loadSettings, protocolMessage, reconnectAfterDrop, resolveEarful, withReconnect } from "./lib/earful.js";
+import { connectEarful, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, withReconnect } from "./lib/earful.js";
+import { pinnedVersion } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { micIn, placeMic } from "./lib/placement.js";
@@ -700,11 +701,11 @@ export class Popup {
   }
 
   async connectAndLoad(cx, { again }) {
-    const found = await resolveEarful(exec);
+    const found = await resolveEarful(exec, { pinned: await pinnedVersion(readTextFile, appHome()) });
     if (!found.ok) {
       if (again) {
         // An update can leave an Earful that does not fit (main.js resolve() says the same).
-        this.message = this.unreachable(found.found ? protocolMessage(found.found.fit, found.found.protocol) : "Earful is not installed");
+        this.message = this.unreachable(found.found ? setupMessage(found) : "Earful is not installed");
         return;
       }
       this.setupFlow = new SetupFlow(this);

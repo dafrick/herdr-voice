@@ -16,6 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import {
+  appHome,
   checking,
   closeOverlay,
   exec,
@@ -24,13 +25,15 @@ import {
   openOverlay,
   panes,
   props,
+  readTextFile,
   setShared,
   shared,
   theme,
   window as appWindow,
 } from "herdr";
 import { BARS, Control, DURATION, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
-import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, protocolMessage, resolveEarful, withTimeout } from "./lib/earful.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, setupMessage, withTimeout } from "./lib/earful.js";
+import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
 import { Popup } from "./popup.js";
@@ -113,7 +116,8 @@ class Mic {
 
   /** Finds the Earful binary; sets the setup state when there is none that fits. */
   async resolve() {
-    const found = await resolveEarful(exec);
+    // With the lock's version, so the mod's own Earful older than it shows the setup badge (review of #57).
+    const found = await resolveEarful(exec, { pinned: await pinnedVersion(readTextFile, appHome()) });
     if (found.ok) {
       this.earful = found;
       this.control.setup = null;
@@ -121,10 +125,7 @@ class Mic {
       return true;
     }
     this.earful = null;
-    const message = found.need === "install"
-      ? "Earful, the dictation service, is not installed"
-      : protocolMessage(found.found?.fit === "too_new" ? "protocol_too_new" : "protocol_too_old", found.found?.protocol);
-    this.control.setup = { need: found.need, message };
+    this.control.setup = { need: found.need, message: setupMessage(found) };
     return false;
   }
 
