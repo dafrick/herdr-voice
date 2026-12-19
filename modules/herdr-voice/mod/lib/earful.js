@@ -304,7 +304,7 @@ export class ConnectError extends Error {
  * Resolves `{client, hello}`. `spawn(client)` must run `client.run()` in a task of its own (and may register
  * event handlers first); it is called before the first call, so replies are read.
  */
-export async function connectEarful({ exec, connect, bin, spawn, sleep, topics = TOPICS }) {
+export async function connectEarful({ exec, connect, bin, spawn, sleep, topics = TOPICS, onHello = () => {} }) {
   let info;
   try {
     const r = await exec(bin, ["service", "connect", "--json"], { timeout: 15_000 });
@@ -317,15 +317,24 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
     throw new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
   }
   // A service that closes the connection before answering `hello` is busy, or another program's connections pushed
-  // this one out of its pending places (harden-dependency-use design 5): connect again, a few times.
+  // this one out of its pending places (harden-dependency-use design 5): connect again, a few times. The same goes
+  // for a WebSocket handshake it dropped (#71 review), but not for one that did not open within the mod's timeout.
   for (let attempt = 1; ; attempt++) {
     try {
-      return await openAndHello(info, { connect, spawn, sleep, topics });
+      return await openAndHello(info, { connect, spawn, sleep, topics, onHello: (ms) => onHello(ms, attempt) });
     } catch (e) {
       if (!(e instanceof HelloClosed) || attempt >= HELLO_ATTEMPTS) throw e instanceof HelloClosed ? e.failure : e;
       await sleep(HELLO_RETRY_MS);
     }
   }
+}
+
+/**
+ * Logs how long `hello` took on the open socket, in the journey sandbox only: the stress paths measure it under load
+ * (#47, #71 review). Elsewhere a connection leaves no line.
+ */
+export function helloTime(journey, ms, attempt) {
+  if (journey) console.error(`herdr-voice: hello answered in ${ms} ms (attempt ${attempt})`);
 }
 
 /** How often `connectEarful` opens the WebSocket and says `hello` before it gives up, and the wait in between. */
@@ -340,17 +349,22 @@ class HelloClosed extends Error {
   }
 }
 
-/** One attempt of `connectEarful`: the WebSocket, `hello` and the subscription. */
-async function openAndHello(info, { connect, spawn, sleep, topics }) {
+/**
+ * One attempt of `connectEarful`: the WebSocket, `hello` and the subscription. `onHello(ms)` hears how long `hello`
+ * took to be answered on the open socket (the stress journey logs it, #47).
+ */
+async function openAndHello(info, { connect, spawn, sleep, topics, onHello }) {
   let socket;
   try {
     socket = await withTimeout(connect(info.url), "connecting", sleep);
   } catch (e) {
-    throw new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
+    const failure = new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
+    throw e instanceof TimeoutError ? failure : new HelloClosed(failure);
   }
   const client = new RpcClient(socket);
   spawn(client);
   let hello;
+  const opened = Date.now();
   try {
     hello = await withTimeout(
       client.call("hello", { token: info.token, client: { name: CLIENT_NAME, version: MOD_VERSION }, protocol: NEEDED_PROTOCOL }),
@@ -367,6 +381,7 @@ async function openAndHello(info, { connect, spawn, sleep, topics }) {
     const failure = new ConnectError("hello", "Couldn't start Earful", e?.message ?? String(e));
     throw e?.code === CONNECTION_CLOSED ? new HelloClosed(failure) : failure;
   }
+  onHello(Date.now() - opened);
   try {
     await withTimeout(client.call("events.subscribe", { topics }), "subscribing", sleep);
     return { client, hello };

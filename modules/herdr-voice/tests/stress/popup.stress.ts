@@ -52,7 +52,15 @@ function connectionsThatCalled(log: string | null, method: string): number {
 /** How each connection ended, from Earful's log and the mod's, for the stress runner's output. */
 function endings(herdr: Herdr, earful: Earful): void {
   for (const line of earful.diagnostics().split("\n")) if (line.includes(" ended: ")) console.log(`stress: ${line.trim()}`);
-  for (const line of herdr.diagnostics(400).split("\n")) if (line.includes("herdr-voice: ")) console.log(`stress: ${line.trim()}`);
+  const lines = herdr.diagnostics(400).split("\n");
+  for (const line of lines) if (line.includes("herdr-voice: ") && !line.includes("hello answered")) console.log(`stress: ${line.trim()}`);
+  // The time from the open socket to hello's reply, for each connection the mod made (#71 review).
+  const ms = lines.flatMap((l) => [...l.matchAll(/hello answered in (\d+) ms \(attempt (\d+)\)/g)]).map((m) => Number(m[1]));
+  const retried = lines.filter((l) => /hello answered in \d+ ms \(attempt [2-9]\)/.test(l)).length;
+  if (ms.length) {
+    ms.sort((a, b) => a - b);
+    console.log(`stress: hello answered in ${ms[0]}–${ms[ms.length - 1]} ms (median ${ms[Math.floor(ms.length / 2)]}) over ${ms.length} connections, ${retried} after a retry`);
+  }
 }
 
 /** What the popup shows that it must not while you use it: an error, or the microphone list gone. */
