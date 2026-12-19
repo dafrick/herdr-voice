@@ -749,7 +749,6 @@ impl Connection {
                 }
                 () = sleep_until(self.state_next), if self.state_pending => {
                     self.state_pending = false;
-                    self.state_next = Instant::now() + STATE_INTERVAL;
                     // Take the state, then send the results published before it, then the state: it may end their
                     // session. Taken in the other order, a session on another thread could publish its result and
                     // end between the two, and the state would go first.
@@ -764,6 +763,9 @@ impl Connection {
                     {
                         return;
                     }
+                    // The gap counts from when the event went out, so a send that a busy machine delays cannot
+                    // bring the next one closer than the interval.
+                    self.state_next = Instant::now() + STATE_INTERVAL;
                 }
                 Some(level) = next_event(&mut self.level) => {
                     if !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventLevel::NAME, &level, limit).await {
