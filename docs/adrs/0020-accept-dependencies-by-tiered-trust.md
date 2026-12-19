@@ -11,22 +11,23 @@
 
 ## Summary
 
-In the context of shipping far more third-party code than we can audit, facing exemptions that accept crates with
-no recorded reason to trust them, we decided to accept each dependency through one of three tiers (outside
-evidence, our own supplier assessment, our own audit), each recorded in cargo-vet, with exemptions only as a
-dated, owner-approved stopgap, and not to audit everything nor to trust by default, to achieve a recorded reason
-for every crate we ship and review time spent where evidence is weakest, accepting that tiers 1 and 2 trust people
-and processes, not code we read.
+In the context of shipping far more third-party code than we can audit, facing exemptions with no recorded reason
+to trust them, we decided to accept each dependency through one of three tiers (outside evidence, our own supplier
+assessment, our own audit), each recorded in cargo-vet, with exemptions only as a stopgap that a code owner approves
+and that has an end, and not to audit everything nor to trust by default, to achieve a recorded reason for every
+crate and review where evidence is weakest, accepting that tiers 1 and 2 trust people and processes, not code we
+read.
 
 ## Context
 
 ADR 0005 asks for locked, checked and reviewed dependencies and makes `vet-check` require a recorded audit for
-each crate. Most crates are covered by audits imported from Mozilla, Google, the Bytecode Alliance and others, or
-by publishers we trust. The rest are exempt, some of them critical. An exemption says only "not fully checked":
-it has no approver, no end and no rule for when it is good enough.
+each crate. Audits imported from other organisations and trusted publishers cover part of the dependency tree. The
+rest is exempt. An exemption says only "not fully checked": it has no approver, no end and no rule for when it is
+good enough.
 
-Auditing all of it is not possible: what is left is far more code than a small project can read, most of it
-bundled native libraries and generated bindings. Trusting all of it is what ADR 0005 rules out.
+Auditing all of it is not possible: the part that no one else has audited is more code than a small project can
+read, and much of it is bundled native libraries and generated bindings. Trusting all of it is what ADR 0005 rules
+out.
 
 Supplier management (ISO/IEC 27036) and the open-source guides built on it (the OpenSSF Concise Guide, NIST SSDF
 practice PW.4, S2C2F) grade a supplier by evidence and spend review effort by risk. cargo-vet already records three
@@ -39,8 +40,8 @@ the unsafe code is. What we lack is the rule that says which evidence is enough 
 
 1. **Audit every crate ourselves**: the strongest evidence, but far beyond what a small project can read, and
    it would mostly repeat work larger teams have published.
-2. **Keep exemptions with notes (today)**: cheap, and the notes hold real due diligence, but nothing says when it
-   is enough, who agreed, or when to look again.
+2. **Keep exemptions with notes (the status quo)**: cheap, and the notes hold real due diligence, but nothing says
+   when it is enough, who agreed, or when to look again.
 3. **cargo-crev's web of trust**: signed reviews by individuals; few exist for our crates, and trust in a
    reviewer is hard to judge. Useful as one signal, not as the record.
 4. **Tiers on cargo-vet (chosen)**: outside evidence first, then our own assessment, then our own audit, each with
@@ -74,12 +75,12 @@ that reaches Earful from outside the machine, or if the risk review finds someth
 tier 3. A binding that only passes such input on to a native library, and does not parse it itself, MAY be tier 2;
 the library is assessed as its own upstream.
 
-Recorded as a `trusted` entry for that publisher and crate, with a shorter end than tier 1 and notes that start
-with "Tier 2:", list the signals seen and say the trust is our own decision.
+Recorded as a `trusted` entry for that publisher and crate, with a shorter end than tier 1 and notes that say it is
+tier 2, list the signals seen and say the trust is our own decision.
 
 **Tier 3: audited by us.** We read the exact version, or the diff from an audited version, against the criteria
 it needs: `safe-to-deploy` for what ships or runs at build time, `safe-to-run` for what only tests use. Recorded
-with `cargo vet certify`. For a crate that bundles a native library, the audit covers the Rust, the build script
+as an audit in cargo-vet. For a crate that bundles a native library, the audit covers the Rust, the build script
 and that the bundled sources match the named upstream release; the upstream library is assessed as its own
 supplier at tier 1 or 2, and the audit notes say which.
 
@@ -94,9 +95,9 @@ SHOULD be cleared before the first release that is not a pre-release.
   owner.
 - Tier 2: anyone may prepare the assessment; a code owner approves it.
 - Tier 3: anyone may audit. An AI agent MAY write an audit, but it counts only once a person has reviewed and
-  approved it; until then it MUST be marked as pending human review. A rejected audit is replaced by an exemption or
-  a new audit. Critical crates (ADR 0005) and crates with native code MUST have a person's review before a release
-  ships them.
+  approved it. Until then the record MUST mark it as pending human review, and releases and checks MUST treat the
+  crate as not yet audited. A rejected audit is replaced by an exemption or a new audit. Critical crates (ADR 0005)
+  and crates with native code MUST have a person's review before a release ships them.
 - Exemptions: a code owner only.
 
 **When to re-assess.**
@@ -108,20 +109,23 @@ SHOULD be cleared before the first release that is not a pre-release.
   tier. `deps-check` already blocks known vulnerable versions.
 - A `trusted` entry or an exemption reaching its end, or a crate starting to build for a release target.
 
-**Other ecosystems.** The mod ships no third-party packages; the repo's JavaScript tools are development only. npm
-has no tool like cargo-vet, so a package added there is assessed with the same tiers and the result is written in
-the pull request that adds it. Models, Nix inputs and GitHub Actions are not covered here (ADR 0005, ADR 0019).
+**Other ecosystems.** Where no tool like cargo-vet exists (npm, for example), a package is assessed with the same
+tiers and the result is written in the pull request that adds it. Models, Nix inputs and GitHub Actions are not
+covered here (ADR 0005, ADR 0019).
 
 ## Consequences
 
-- Every crate has a recorded reason to trust it, a person who agreed, and a date to look again.
+- Every crate has a recorded reason to trust it, a person who agreed, and an end or date to look again.
 - Our review time goes where outside evidence is weakest: crates with little outside evidence, crates that parse
   outside input, and the Rust around bundled native libraries.
 - Tiers 1 and 2 trust people and processes, not code we read; a compromised trusted publisher gets through until
   an advisory or an update review catches it. Short trust periods and the publisher-change trigger limit that.
 - Bundled native libraries are accepted on their makers' evidence, and the record says so.
-- Work follows: moving today's exemptions into tiers, and teaching `vet-check` to refuse an exemption without an
-  approver and an end, and a tier 2 entry without its prefix.
+- cargo-vet accepts an audit whether or not a person has approved it, so until a check can tell a pending audit
+  from an approved one, review does not accept a crate on a pending audit alone.
+- Work follows: moving existing exemptions and pending audits into tiers, and teaching `vet-check` to refuse an
+  exemption without an approver and an end, a tier 2 entry whose notes do not say so, and a release that relies on
+  a pending audit.
 
 ## Links
 

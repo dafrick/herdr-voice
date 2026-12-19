@@ -13,10 +13,10 @@ cover each one and prints a `NOTE:` when an imported set trusts its publisher. D
 ## 2. Tier 1: outside evidence
 
 - **Imported audit.** If `cargo vet` passes after the update, you are done.
-- **Imported trust.** cargo-vet (0.10.4, checked on 2026-12-16) does not apply `trusted` entries from imported
-  sets; it only mentions them in `suggest`. Add our own with `cargo vet trust <crate> <publisher> --criteria
-  safe-to-deploy --notes '…'`; the end date defaults to one year, cargo-vet's maximum. Notes: `Tier 1: <set> trusts <publisher> for <crate>.` A
-  release pipeline is a publisher too (`github:<owner>/<repo>`, crates.io trusted publishing).
+- **Imported trust.** cargo-vet (0.10.4, checked on 2026-12-16) does not apply `trusted` entries from imported sets; it
+  only mentions them in `suggest`. Add our own with `cargo vet trust <crate> <publisher> --criteria safe-to-deploy
+  --notes '…'`; the end date defaults to one year, cargo-vet's maximum. Notes: `Tier 1: <set> trusts <publisher> for
+  <crate>.` A release pipeline is a publisher too (`github:<owner>/<repo>`, crates.io trusted publishing).
 - **Rust organisation.** A crate owned on crates.io by `rust-lang-owner` or a `rust-lang` team, or released from
   a `github:rust-lang/*` pipeline: as above, notes `Tier 1: Rust project (<repo>).`
 - **Hardened upstream.** Only for the bundled upstream library of a `-sys` crate; name the evidence (proofs,
@@ -27,9 +27,9 @@ A new import source: add it under `[imports]` in `config.toml` (registry:
 
 ## 3. Tier 2: our supplier assessment
 
-Not allowed for a crate that parses data from outside the machine (HTTP, TLS, downloaded files); go to tier 3. A
-binding that only hands such data to a native library without parsing it may stay here (see [Decisions and
-snapshots](#decisions-and-snapshots) for aws-lc-rs).
+Not allowed for a crate that parses data from outside the machine (for example HTTP responses, TLS handshakes it parses
+itself, downloaded files); go to tier 3. A binding that only hands such data to a native library without parsing it may
+stay here (see [Decisions and snapshots](#decisions-and-snapshots) for aws-lc-rs).
 
 Collect the signals; a crate passes when none is a red flag and most are green:
 
@@ -50,9 +50,9 @@ Then review the risk surface of the exact version (`cargo vet inspect <crate> <v
 - `unsafe`: count it (`rg -c '\bunsafe\b' src`), read the sites in the code paths Earful uses;
 - network, file, process and environment access, and which of it Earful reaches.
 
-Record: `cargo vet trust <crate> <publisher> --end-date <date>`, at most 6 months away, notes starting
-`Tier 2: our own decision.`, then the signals (with the Scorecard score and date) and what the risk review covered
-and did not. A code owner approves the pull request.
+Record: `cargo vet trust <crate> <publisher> --end-date <date>`, at most 6 months away, notes starting `Tier 2: our own
+decision.` (the prefix says the entry is tier 2), then the signals (with the Scorecard score and date) and what the risk
+review covered and did not. A code owner approves the pull request.
 
 Scorecard: <https://scorecard.dev/viewer/?uri=github.com/OWNER/REPO>, or the API at
 `https://api.securityscorecards.dev/projects/github.com/OWNER/REPO`. Publisher and trusted publishing: the
@@ -65,12 +65,16 @@ Prefer a delta: `cargo vet suggest` shows `cargo vet diff <crate> <from> <to>` w
 Otherwise `cargo vet inspect`. Certify with `cargo vet certify <crate> <version>` (or `<from> <to>`) at
 `safe-to-deploy`, or `safe-to-run` for a test-only crate.
 
-An AI agent may write an audit, but it counts only once a person has reviewed and approved it:
+An AI agent may write an audit, but it counts only once a person (not an agent) has reviewed and approved it:
 
 - Until then its notes start with `AI-agent audit (not a human attestation; human review pending).`
 - On approval, `who` becomes the reviewer and the pending note is removed: the notes start with `AI-agent audit.`
-- A rejected audit is deleted; the crate goes back to an exemption with an end date (section 5), or gets a new
-  audit.
+- A rejected audit is deleted; the crate goes back to an exemption with an end (section 5), or gets a new audit.
+
+A pending audit counts as no audit yet. cargo-vet accepts it, so `vet-check` passes; until a check can tell the two
+apart, review applies the rule: a pull request does not accept a new crate or version on a pending audit alone, and a
+release that is not a pre-release does not ship a critical crate (ADR 0005) whose only audit is pending. Find them
+with `rg -n 'human review pending' audits.toml`.
 
 For a `-sys` crate: audit the Rust, `build.rs` and packaging, and check that the bundled sources match the upstream
 tag it names (diff against a fresh checkout). The upstream library gets its own tier 1 or 2 note.
