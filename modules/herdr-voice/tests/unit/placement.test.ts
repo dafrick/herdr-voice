@@ -77,6 +77,10 @@ function fakeHerdr(files: Record<string, unknown>, shown: string) {
     shared: (k: string) => (k === "layout" ? state.shown : undefined),
     sleep: async () => {},
     read: async (name: string) => files[name] ?? null,
+    write: async (name: string, tree: unknown) => {
+      runs.push(["write", { name }]);
+      files[name] = tree;
+    },
   };
   return { herdr, runs, state, files };
 }
@@ -91,14 +95,22 @@ test("a layout of the person's switched to without the mic gets the hidden copy 
   assert.equal((files.mine as ReturnType<typeof layout>).children[0].floating[0].content.props.notice, "switched");
 });
 
-test("herdr's own layout switched to: herdr shows our copy of it with the hidden copy, made as setup makes it", async () => {
+test("herdr's own layout switched to: herdr shows our copy of it with the hidden copy, written before the switch", async () => {
   const { herdr, runs, state, files } = fakeHerdr({ journey: layout({}), main: bare(), terminals: bare(), win98: bare() }, "main");
   assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "main-key");
-  assert.deepEqual(runs.map(([c]) => c), ["layout.clone", "layout.set"]);
+  // The switch closes the window that runs keepSlot (design 24), so it comes last, once the copy is complete.
+  assert.deepEqual(runs, [["write", { name: "main-key" }], ["layout.switch", { name: "main-key" }]]);
   assert.equal(state.shown, "main-key");
   assert.equal(micIn(files["main-key"]), "hidden");
   assert.equal((files["main-key"] as { title: string }).title, "Herdr + key");
   assert.equal(micIn(files.main), null, "herdr's own layout is never changed");
+});
+
+test("herdr's own layout switched to, with our copy without the mic from rc.1: that copy gets the hidden copy", async () => {
+  const { herdr, runs, files } = fakeHerdr({ journey: layout({}), main: bare(), "main-mic": bare() }, "main");
+  assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "main-key");
+  assert.deepEqual(runs.map(([c]) => c), ["write", "layout.switch"]);
+  assert.equal(micIn(files["main-key"]), "hidden");
 });
 
 test("herdr's own layout switched to, with our copy that has the mic: herdr shows that copy", async () => {
