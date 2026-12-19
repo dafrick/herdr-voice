@@ -308,7 +308,7 @@ export class SetupFlow {
     try {
       // "Skip, use the key" says once, after setup, where dictation shows (design 24).
       const notice = hidden ? NOTICE.skipped : null;
-      await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice, journey: Boolean(this.owner.journey) });
+      await placeMic({ run, layout, layouts, shared, setShared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice, journey: Boolean(this.owner.journey) });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }

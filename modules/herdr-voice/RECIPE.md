@@ -68,8 +68,10 @@ and dark.
   named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
   answers the key and shows a dictation's progress where the mic would be); the popup's "Remove the mic" leaves
   the hidden copy, and "Add the mic" brings it back; a layout switched to after setup without a copy gets the
-  hidden copy (in place, or on Herdr's own layout in the "+ key" copy), and the hidden copy says once why there is
-  no mic, with "Add the mic" after a switch and "Settings" after Remove or Skip; (5)
+  hidden copy (in its file; on Herdr's "Terminals" and "Herdr 98" in the "+ key" copy, written once; never on
+  "Herdr", whose kept, empty window takes the key and says why it can't dictate there in herdr notifications), and
+  the hidden copy says once why there is no mic, with "Add the mic" and "Not here" after a switch and "Settings"
+  after Remove or Skip; (5)
   practice: setup steps aside by the mic and the person dictates once with the real mic or key; setup shows what it
   heard and types nothing; after 4 s of silence it lists the microphones. Setup ends with Done. The wording of each
   step is in the herdr-app-ui spec ("Guided first dictation", "A clear end to setup"). While setup is open the key
@@ -77,7 +79,7 @@ and dark.
 
 ## Built from
 
-- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, four palette entries, an
+- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, five palette entries, an
   overlay dialog), `main.js` (a `View` that is the mic, or the popup when `props.view == "popup"` or opened as an
   overlay), `popup.js`, `setup.js` (the five setup steps), `lib/*.js` (plain
   JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
@@ -85,7 +87,8 @@ and dark.
   mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
   warning, arrow-down), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
 - Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `herdr-voice.popup`, `herdr-voice.act` (the shown
-  message's button, "Voice: press the message's button"); the palette's "Voice: start or
+  message's button, "Voice: press the message's button"), `herdr-voice.not-here` ("Voice: no mic spot in this
+  layout"); the palette's "Voice: start or
   finish" is `mod.open`, which works before any copy of the mod is placed and passes the toggle on to the mic
   (palette titles start with "Voice: "; words: voice, dictate, speech, mic).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
@@ -98,7 +101,9 @@ and dark.
     project's GitHub release), `sha256sum` (the download must match the pinned checksum or nothing is installed),
     `tar`, `mktemp`, `mkdir`, `mv`, `ln`, `rm` and `diff`.
   It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` (setup's key step and the
-  popup's toggle key setting, which moves the toggle's entry to the picked key) and layouts (setup's mic step). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
+  popup's toggle key setting, which moves the toggle's entry to the picked key) and layouts (setup's mic step, and
+  after setup the mic's spot in a layout switched to: the person's own layout file, or a new
+  `layouts/<name>-key.json` copy of herdr's Terminals or Herdr 98, each written only if unchanged since read). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
   and nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
 - **Earful** (https://github.com/dafrick/herdr-voice, release tarball `earful-<version>-linux-<arch>.tar.gz`) does
   the recording and speech to text with OpenAI's Whisper models. Dictation does not work without it. The mod uses an
