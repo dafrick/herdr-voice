@@ -51,6 +51,8 @@ export interface StartOptions {
   appearance?: "light" | "dark";
   /** The sandbox's name instead of a random one (tests of the fixture). */
   name?: string;
+  /** Prepares the sandbox once its folders and environment are set, before the window starts (files mods find first). */
+  prepare?: (herdr: Herdr) => void;
 }
 
 /** A notification as journey-toast records it while it is shown. */
@@ -265,6 +267,7 @@ export class Herdr {
       await h.install(mods, app, options.shared ?? {}, options.appearance ?? "light");
       if (options.path || options.isolate) h.isolate(options.path);
       for (const [k, v] of Object.entries(options.env ?? {})) env[k] = v.replaceAll("{root}", h.root);
+      options.prepare?.(h);
     } catch (e) {
       rmSync(h.root, { recursive: true, force: true });
       throw e;

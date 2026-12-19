@@ -18,7 +18,7 @@ import type { FrameRecord, StepKind, StepRecord } from "./lib/graph.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { clientName, modTraffic } from "./lib/coverage.ts";
-import { Earful, earfulBinDir, scriptPath } from "./lib/earful.ts";
+import { Earful, earfulBinDir, placeInstalledEarful, scriptPath } from "./lib/earful.ts";
 import { smokeTag } from "./select.ts";
 import { Herdr, waitMs } from "./lib/herdr.ts";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
@@ -67,6 +67,9 @@ export type Journey = Record<StepKind, StepFn> & {
  *   then starts it with its script through the `earful` fixture. `"installable"`: the same XDG folders but no
  *   Earful on PATH, for setup journeys that install it (`earful.serveRelease`). Either way a service the window
  *   starts reads the path's script (`EARFUL_TEST_SCRIPT`, see `earful.script`).
+ * - `installedEarful`: with `earful: "installable"`, an Earful already in Earful's data folder when the window
+ *   starts, as setup installs it, that reports this version (`placeInstalledEarful`; the path fills in its script
+ *   with `earful.scriptInstalled`).
  * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
  * - `shared`: values the mods share from the start (herdr-voice: that its setup has ended).
  * - `appearance`: "dark" runs the path in herdr-app's dark theme (default light).
@@ -79,6 +82,7 @@ export interface JourneyOptions {
   shared?: StartOptions["shared"];
   appearance?: StartOptions["appearance"];
   earful?: boolean | "installable";
+  installedEarful?: string;
   mergeKeys?: boolean;
   demo?: DemoOptions;
 }
@@ -179,6 +183,7 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
       mergeKeys: journeyOptions.mergeKeys,
       shared: journeyOptions.shared,
       appearance: journeyOptions.appearance,
+      prepare: journeyOptions.installedEarful ? (h) => placeInstalledEarful(h, journeyOptions.installedEarful!) : undefined,
     });
     try {
       await use(herdr);
