@@ -25,7 +25,7 @@ const twoMics = [
 /**
  * The script of a path: the release's models (`installed` already in the models folder), and what is said.
  * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail; `slow` makes
- * the microphone open and the text come after 2 s each.
+ * the microphone open after 2 s, and holds the second transcription (the first is practice) until "transcribed".
  */
 async function prepare(
   earful: Earful,
@@ -36,8 +36,8 @@ async function prepare(
   earful.script({
     models,
     ...(devices ? { devices } : { audio: silent ? { source: "silence" as const } : { source: "wav" as const, path: earful.writeTone() } }),
-    transcripts: [{ result: "text", text: sentence, delay_ms: slow ? 2000 : 300 }],
-    // `slow`: Starting and Transcribing last long enough to be seen.
+    // `slow`: Starting lasts long enough to be seen, and Transcribing until the journey releases it.
+    transcripts: [{ result: "text", text: sentence, delay_ms: 300 }, ...(slow ? [{ result: "text" as const, text: sentence, until: "transcribed" }] : [])],
     ...(slow ? { open_delay_ms: 2000 } : {}),
   });
   if (installed) for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
@@ -469,6 +469,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.you("finish-key-only", "You read the sentence and press Ctrl+Space again", () => herdr.key("space", "Control_L"));
       await journey.check("transcribing-key-only", "“Transcribing” shows in the same spot", () => expectSlot(herdr, "Transcribing"));
       await journey.outcome("key-only-inserted", "The text is in the agent's input, not sent, and the check mark shows", async () => {
+        earful.release("transcribed");
         await expectSlot(herdr, "inserted");
         await expect(herdr).toShowInTerminal(terminal, `> ${sentence}`);
         await expect(herdr).not.toShowInTerminal(terminal, "sent:");
