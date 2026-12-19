@@ -33,7 +33,7 @@
 
 ## 5. Fallback
 
-- [ ] 5.1 If no Earful release ships transcribe.cpp by 2027-03-31, the whisper.cpp 1.9.6 or later upgrade comes back in `harden-dependency-use` under the existing whisper-rs exemptions, which it also gives their end (design 11); otherwise note here that the switch shipped in time
+- [ ] 5.1 If no Earful release ships transcribe.cpp by 2027-03-31, start a new OpenSpec change, `whisper-cpp-fallback-upgrade`, for the whisper.cpp 1.9.6 or later upgrade (`harden-dependency-use`'s old group 8) under the existing whisper-rs exemptions, which it also gives their end (design 11); otherwise note here that the switch shipped in time
 
 ## 6. Archive
 

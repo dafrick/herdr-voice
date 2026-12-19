@@ -315,9 +315,10 @@ load, stays: it is written for any engine, and that change depends on it. The sh
 goes with whisper-rs-sys in the switch's pull request, and that change removes its requirement by a `REMOVED`
 delta, so this change is archived first.
 
-Fallback: if no Earful release ships transcribe.cpp by 2027-03-31, this decision comes back as it was, the upgrade
-to whisper.cpp 1.9.6 or later under the existing whisper-rs and whisper-rs-sys exemptions, and it also sets those
-exemptions' end.
+Fallback: if no Earful release ships transcribe.cpp by 2027-03-31, a new OpenSpec change,
+`whisper-cpp-fallback-upgrade`, takes up this decision as it was, the upgrade to whisper.cpp 1.9.6 or later under
+the existing whisper-rs and whisper-rs-sys exemptions, and also sets those exemptions' end. It is a change of its
+own because this one may be archived by then.
 
 ### 13. Records
 The supply-chain notes are corrected as the reports say:
