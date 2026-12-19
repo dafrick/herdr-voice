@@ -81,7 +81,7 @@ async function main(args: string[]): Promise<number> {
     results.push(r);
     console.log(`run ${i}: ${r.passed ? "passed" : "failed"}, ${r.actions} copies and dictations, ${r.drops} drops, problems ${JSON.stringify(r.problems)} (load ${before} before, ${load()} after)`);
     for (const line of text.split("\n")) {
-      if (/stress: .*(ended:|herdr-voice: )/.test(line)) console.log(`  ${line.trim().replace(/^stress: /, "")}`);
+      if (/stress: .*(ended:|herdr-voice: |hello answered in)/.test(line)) console.log(`  ${line.trim().replace(/^stress: /, "")}`);
       // Why a path failed: the first line of each error.
       else if (/^\s*Error: /.test(line)) console.log(`  ${line.trim().slice(0, 300)}`);
     }
