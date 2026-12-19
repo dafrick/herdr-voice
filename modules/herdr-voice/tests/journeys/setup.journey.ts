@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSy
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, breakScript, clickMic, mod, newService, openAgent, openSetup, options, popup, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
+import { OLD_EARFUL, breakScript, clickMic, expectEmptySlot, expectSlot, mod, newService, openAgent, openSetup, options, popup, pressMessageButton, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -24,18 +24,21 @@ const twoMics = [
 
 /**
  * The script of a path: the release's models (`installed` already in the models folder), and what is said.
- * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail.
+ * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail; `slow` makes
+ * the microphone open and the text come after 2 s each.
  */
 async function prepare(
   earful: Earful,
-  { installed = true, silent = false, badChecksum = false, devices, brokenModel = false }: { installed?: boolean; silent?: boolean; badChecksum?: boolean; devices?: Script["devices"]; brokenModel?: boolean } = {},
+  { installed = true, silent = false, badChecksum = false, devices, brokenModel = false, slow = false }: { installed?: boolean; silent?: boolean; badChecksum?: boolean; devices?: Script["devices"]; brokenModel?: boolean; slow?: boolean } = {},
 ): Promise<Release> {
   const release = await earful.serveRelease({ badChecksum });
   const models = brokenModel ? release.models.map((m) => (m.id === "base" ? { ...m, url: `${release.base}/models/missing.bin` } : m)) : release.models;
   earful.script({
     models,
     ...(devices ? { devices } : { audio: silent ? { source: "silence" as const } : { source: "wav" as const, path: earful.writeTone() } }),
-    transcripts: [{ result: "text", text: sentence, delay_ms: 300 }],
+    transcripts: [{ result: "text", text: sentence, delay_ms: slow ? 2000 : 300 }],
+    // `slow`: Starting and Transcribing last long enough to be seen.
+    ...(slow ? { open_delay_ms: 2000 } : {}),
   });
   if (installed) for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
   return release;
@@ -402,7 +405,7 @@ test.describe("J1.2 Install, first run and practice", () => {
     test.use({ journeyOptions: { earful: true } });
 
     test("Skip, use the key", async ({ herdr, journey, earful }) => {
-      await prepare(earful);
+      await prepare(earful, { slow: true });
       let terminal = "";
       await journey.note("start-agent-key", "An agent runs; Earful, a model and the key are there; the mic is not placed", async () => {
         terminal = await openAgent(herdr);
@@ -440,21 +443,37 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).not.toShowInTerminal(terminal, "Open the settings");
         await expect(herdr).toShowNoNotes();
       });
-      await journey.you("close-setup", "You press Enter: “Done”, then Ctrl+Space in the agent's pane", async () => {
+      await journey.you("close-setup", "You press Enter: “Done”", async () => {
         await herdr.key("Return");
+        await expect(herdr).not.toShowOverlay(mod);
+      });
+      await journey.check("skipped-notice", "Where the mic would be, a note says once that the key dictates, with Settings", async () => {
+        // Kept for the next step, which presses its button.
+        await expectSlot(herdr, "No mic · the key dictates", { keep: true });
+        await expect(herdr).toShowInMod(mod, "Settings", { keep: true });
+        await expect(herdr).toShowNoNotes();
+      });
+      await journey.you("press-settings-skipped", "You open the palette and choose “Voice: press the message's button”", () => pressMessageButton(herdr));
+      await journey.outcome("settings-from-skip", "The settings open, with “Add the mic”", async () => {
+        await expect(herdr).toShowOverlay(mod);
+        await expect(herdr).toShowInMod(popup, "Add the mic");
+      });
+      await journey.you("dictate-key-only", "You close the settings and press Ctrl+Space in the agent's pane", async () => {
+        await herdr.key("Escape");
         await expect(herdr).not.toShowOverlay(mod);
         await herdr.do("pane.focus", { terminal });
         await herdr.key("space", "Control_L");
       });
-      await journey.you("finish-key-only", "You read the sentence and press Ctrl+Space again", async () => {
-        // Recording takes a moment to start; the scripted text does not depend on how long it records.
-        await new Promise((r) => setTimeout(r, 1500));
-        await herdr.key("space", "Control_L");
-      });
-      await journey.outcome("key-only-inserted", "The text is in the agent's input, not sent", async () => {
+      await journey.check("starting-key-only", "“Starting” shows where the mic would be", () => expectSlot(herdr, "Starting"));
+      await journey.check("recording-key-only", "The control records there, with its level meter", () => expectSlot(herdr, "recording"));
+      await journey.you("finish-key-only", "You read the sentence and press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+      await journey.check("transcribing-key-only", "“Transcribing” shows in the same spot", () => expectSlot(herdr, "Transcribing"));
+      await journey.outcome("key-only-inserted", "The text is in the agent's input, not sent, and the check mark shows", async () => {
+        await expectSlot(herdr, "inserted");
         await expect(herdr).toShowInTerminal(terminal, `> ${sentence}`);
         await expect(herdr).not.toShowInTerminal(terminal, "sent:");
       });
+      await journey.check("key-only-empty", "Then the spot is empty again", () => expectEmptySlot(herdr));
     });
 
     test("Herdr's own layout", async ({ herdr, journey, earful }) => {

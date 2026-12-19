@@ -205,3 +205,52 @@ export async function openSettings(herdr: Herdr): Promise<void> {
   // The popup takes the keyboard once it is drawn (it focuses itself again after 300 ms).
   await new Promise((r) => setTimeout(r, 500));
 }
+
+/**
+ * The mic's slot, in a layout without the mic, shows `text` at the mic's spot: the copy says it draws it, and the
+ * floating block has a size (design 24). Words alone are not enough: a copy that draws nothing still knows what it
+ * would show (the rc.2 hardware trial).
+ */
+export async function expectSlot(herdr: Herdr, text: string, options: { keep?: boolean } = {}): Promise<void> {
+  await expect(herdr).toShowInMod(mod, text, options);
+  await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+}
+
+/** The slot draws nothing: at rest without the mic. */
+export async function expectEmptySlot(herdr: Herdr): Promise<void> {
+  await expect(herdr).toShowInMod(mod, "nothing");
+  await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
+}
+
+/** Presses the button of the message the mic shows, by key: the palette's "Voice: press the message's button". */
+export async function pressMessageButton(herdr: Herdr): Promise<void> {
+  await herdr.key("p", "Control_L", "Shift_L");
+  await herdr.type("Voice: press");
+  await herdr.key("Return");
+}
+
+/**
+ * Dictates with the key where the mic is not drawn, and checks that every state shows at the mic's spot: Starting,
+ * recording, Transcribing, the check mark, then nothing again (spec "Control without the mic"). Earful's script must
+ * hold the microphone with `open_until: "mic-open"` and the text with `until: "transcribed"`. `id` makes the step
+ * ids of the path its own.
+ */
+export async function dictateInSlot(herdr: Herdr, journey: Journey, earful: Earful, terminal: string, text: string, id: string): Promise<void> {
+  await journey.you(`press-key-${id}`, "You press Ctrl+Space in the agent's pane", async () => {
+    await herdr.do("pane.focus", { terminal });
+    await herdr.key("space", "Control_L");
+  });
+  await journey.check(`starting-${id}`, "“Starting” shows where the mic would be", () => expectSlot(herdr, "Starting"));
+  await journey.service(`recording-${id}`, "The microphone opens: the control records, with its level meter", async () => {
+    earful.release("mic-open");
+    await expectSlot(herdr, "recording");
+  });
+  await journey.you(`finish-${id}`, "You speak, then press Ctrl+Space again", () => herdr.key("space", "Control_L"));
+  await journey.check(`transcribing-${id}`, "“Transcribing” shows in the same spot", () => expectSlot(herdr, "Transcribing"));
+  await journey.outcome(`inserted-${id}`, "The text is in the agent's input and the check mark shows", async () => {
+    earful.release("transcribed");
+    await expectSlot(herdr, "inserted");
+    await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
+  });
+  await journey.check(`empty-${id}`, "Then the spot is empty again", () => expectEmptySlot(herdr));
+}
