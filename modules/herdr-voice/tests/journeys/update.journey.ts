@@ -7,7 +7,7 @@ import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, agentReady, alive, mod, openSettings, options, popup, servicePid, startInstalled, writeLock } from "./helpers.ts";
+import { OLD_EARFUL, agentReady, mod, newService, openSettings, options, popup, servicePid, startInstalled, writeLock } from "./helpers.ts";
 
 test.use({ journeyOptions: { ...options, earful: "installable", installedEarful: OLD_EARFUL, shared: { "herdr-voice.setup-done": true } } });
 
@@ -57,10 +57,7 @@ test.describe("J1.7 Earful out of date", () => {
       await expect(herdr).toShowInMod(popup, `Updated to Earful ${release.version}`);
       await expect(herdr).not.toShowInMod(popup, "Update Earful");
       expect(readlinkSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(release.version);
-      const pid = servicePid(earful);
-      expect(pid).not.toBeNull();
-      expect(pid).not.toBe(oldPid);
-      expect(alive(oldPid)).toBe(false);
+      await newService(herdr, earful, oldPid);
     });
   });
 

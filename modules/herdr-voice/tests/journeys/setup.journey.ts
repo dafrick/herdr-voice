@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSy
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, alive, breakScript, clickMic, mod, openAgent, openSetup, options, popup, servicePid, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
+import { OLD_EARFUL, breakScript, clickMic, mod, newService, openAgent, openSetup, options, popup, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -346,10 +346,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "step:mic");
         expect(readlinkSync(join(bin, "current"))).toBe(release.version);
         expect(existsSync(join(bin, OLD_EARFUL, "earful"))).toBe(true);
-        const pid = servicePid(earful);
-        expect(pid).not.toBeNull();
-        expect(pid).not.toBe(oldPid);
-        expect(alive(oldPid)).toBe(false);
+        await newService(herdr, earful, oldPid);
       });
     });
   });

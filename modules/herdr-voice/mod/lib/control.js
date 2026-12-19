@@ -153,8 +153,13 @@ export function orphaned(session, { client, ownerFresh }) {
 /** The mod's state of the control. Mutated by the methods below; `view()` reads it. */
 export class Control {
   constructor() {
-    /** Earful cannot be used yet: `{need: "install" | "update", message}`, or null. */
+    /**
+     * Earful cannot be used yet: `{need: "install" | "update", message, fromService?}`, or null. `fromService`: the
+     * running service refused us (a protocol mismatch), which looking at the disk again cannot settle.
+     */
     this.setup = null;
+    /** A press is looking for Earful again (`lookAgain`): other presses wait for it. */
+    this.looking = false;
     /** Sessions from the last `event.state`. */
     this.sessions = [];
     /** The dictation this copy started: `{id, terminal}`. */
@@ -215,6 +220,19 @@ export class Control {
   /** A session someone else started (another app, or another copy of the mod). */
   other() {
     return this.sessions.find((s) => s.id !== this.mine?.id) ?? null;
+  }
+
+  /**
+   * Whether a press looks for Earful again before it opens setup: Earful may have come since the mic last looked
+   * (installed by setup, or by hand). Not for a mismatch of the running service, and not while a press looks.
+   */
+  lookAgain() {
+    return Boolean(this.setup) && !this.setup.fromService && !this.looking;
+  }
+
+  /** Whether a press does nothing: a start is under way, or another press is looking for Earful (review of #58). */
+  pressIgnored() {
+    return Boolean(this.starting) || this.looking;
   }
 
   /** Whether a dictation of ours is under way (asked to start, or listed by Earful). */
