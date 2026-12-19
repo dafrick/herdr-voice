@@ -20,8 +20,8 @@ network to a remote X display, and a stuck download cannot be cancelled. The own
   not carry all of them.
 - **Model integrity.** A Whisper model's SHA-256 is checked on the path a dictation takes to the file, on a blocking
   thread, cached by file identity, as the voice activity model already is. A model that fails it is shown as not
-  installed. whisper-rs functions that are unsound and unused are banned by lint. Earful moves to whisper.cpp 1.9.6
-  or later through a patched `whisper-rs-sys`, by 2027-03-31 or before 0.2.0, whichever comes first.
+  installed. (The lint bans on unsound whisper-rs functions and the move to whisper.cpp 1.9.6 were removed on
+  2026-12-19: `switch-to-transcribe-cpp` replaces both crates.)
 - **Local server.** A first message over 4 KiB is refused before it is parsed, and `hello` is parsed into a typed
   struct. When the pending slots are full, the oldest pending connection is closed rather than the newest refused,
   and the hello timeout is shorter. The CLI checks the service's lock before trusting `connection.json`.
@@ -54,7 +54,7 @@ Out of scope: an offline, reproducible release build (issue #66) and process san
 - `repo/release-build-environment`: what a release build may see from its environment, and which C sources and
   bindings it builds from.
 - `repo/advisory-watch`: catching security advisories that RustSec does not carry.
-- `earful/model-integrity`: checking a model before whisper.cpp reads it, and which whisper.cpp Earful runs.
+- `earful/model-integrity`: checking a model before the speech engine reads it.
 - `earful/connection-limits`: what the server accepts before `hello`, and how the CLI decides a service is real.
 - `earful/display-safe-text`: names from devices and clients are printed without control characters.
 - `earful/clipboard-privacy`: who can read clipboard text and for how long.
@@ -65,7 +65,7 @@ Out of scope: an offline, reproducible release build (issue #66) and process san
 
 - `scripts/release.ts`, `.cargo/config.toml`, `nix/earful.nix`, `scripts/advisory-watch.ts` and a workflow.
 - Earful: `server.rs`, `jsonrpc.rs`, `client.rs`, `cli.rs`, `audio/cpal_source.rs`, `sink/clipboard.rs`,
-  `session/mod.rs`, `models/`, `transcribe/whisper.rs`, `clippy.toml`; a `fuzz/` crate.
+  `session/mod.rs`, `models/`, `transcribe/whisper.rs`; a `fuzz/` crate.
 - Protocol: a config field for the clipboard clear, `clipboard_clear_s` (protocol 1.2.0).
 - `modules/earful/supply-chain/`: corrected notes and two audits.
 - `openspec/changes/add-voice-dictation/design.md`: the OSS-Fuzz and FIPS wording, the hello limit and pending

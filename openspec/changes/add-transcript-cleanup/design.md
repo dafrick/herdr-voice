@@ -11,6 +11,11 @@ predictable. It must not undo the base change's privacy promise.
 Use the `llama-cpp-2` crate (llama.cpp bindings), the same build story as whisper-rs (CPU by default, Vulkan /
 CUDA features). Load the model in the session process while Whisper runs, and drop it when the session ends.
 
+Note (2026-12-19, `switch-to-transcribe-cpp`, ADR 0022): this no longer works as written. Earful's speech engine is
+now transcribe.cpp, which bundles its own ggml, and llama.cpp bundles another; two copies cannot share a binary,
+and `deny.toml` bans `llama-cpp-sys-2`. This change has to run llama.cpp in a process of its own, or choose
+another runtime, and revisit this decision before it starts.
+
 ### 2. A small instruct model, picked by measurement
 Candidates are 1–4B instruct models in GGUF Q4 (roughly 1–2.5 GB). Choose by a fixed test set of 50 real
 dictations, scoring faithfulness first (no added or dropped content words), then filler removal, then latency on

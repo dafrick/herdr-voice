@@ -1,6 +1,6 @@
 # 0014. Run speech and cleanup models with whisper.cpp and llama.cpp
 
-- Status: Accepted
+- Status: Superseded by [0022](0022-run-speech-with-transcribe-cpp.md)
 - Date: 2026-12-13
 - Authors: @dafrick
 - Scope: `modules/earful/**`

@@ -14,10 +14,12 @@
 - [x] 2.3 Clean device names (`cpal_source.rs`, cut to 200, the `device` setting's limit) and client names and versions (`hello`, cut to 64); clean service strings the CLI prints
 - [x] 2.4 Check `earful.lock` (no `O_CREAT`, released at once) before trusting `connection.json`; remove a stale one and report no service
 
-## 3. Whisper
+## 3. Models
 
 - [x] 3.1 Check the model's SHA-256 on the load path (`installed_model`, on a blocking thread), cached by file identity, single-flight, with a warm-up at start and seeding by installs; `ready`, `needs` and `list` read only the cache; a failed file is `installed: false` and published at once; the VAD check uses the same identity; the checked identity goes to the transcriber (`CheckedFile`), which re-checks it before and after every load
-- [ ] 3.2 Ban the unsound whisper-rs functions and the raw callback setters in `clippy.toml`; wrap `set_abort_callback_safe` once
+
+Task 3.2 (banning the unsound whisper-rs functions by lint) was removed on 2026-12-19: `switch-to-transcribe-cpp`
+replaces whisper-rs. Task 3.1 is written for any speech engine and lands before that switch.
 
 ## 4. Text out
 
@@ -43,10 +45,10 @@
 - [ ] 7.1 Correct the notes: alsa's Mozilla chain, data-encoding, wayland-client #950, x11rb-protocol line counts, the aws-lc-sys and aws-lc-rs exemptions, arboard A1 (and the re-audit trigger "any arboard bump: re-check the X11 reset") and wl-clipboard-rs W2, tier 1 notes for tokio, serde_json and rustls, `OPEN_TIMEOUT`, design's OSS-Fuzz claim and FIPS wording
 - [ ] 7.2 signal-hook-registry exemption as a delta audit from 1.4.1, data-encoding as a full audit of 2.11.1; both AI-agent, human review pending
 
-## 8. whisper.cpp
+## 8. whisper.cpp (removed)
 
-- [ ] 8.1 Check whether whisper-rs 0.16.0 builds against whisper.cpp 1.9.6's bindings; record the result here; if it does not, move the requirement and group 8 into a change of their own
-- [ ] 8.2 Patched `whisper-rs-sys` with whisper.cpp v1.9.6 or later, checked against the tag, by 2027-03-31 or before 0.2.0; tier 3 notes next to the patch; checks skip `vendor/`; `just model-test` passes
+Group 8 (whisper.cpp 1.9.6 through a patched `whisper-rs-sys`) was removed on 2026-12-19: `switch-to-transcribe-cpp`
+replaces whisper.cpp with transcribe.cpp. That change also removes task 1.2's bindings check, with whisper-rs-sys.
 
 ## 9. Change log and archive
 

@@ -4,8 +4,9 @@
 
 The audit reports (2026-12-19) cover seven dependency families. Each found the crates acceptable and named fixes in
 how Earful builds and uses them; the owner approved sixteen of them. This design records how each is done, where
-the code showed a report to be wrong or impractical, and the larger trade-offs (the clipboard clear, fuzzing and
-the whisper.cpp upgrade). The work lands as one pull request per area, in the order of `tasks.md`.
+the code showed a report to be wrong or impractical, and the larger trade-offs (the clipboard clear and fuzzing;
+the whisper.cpp upgrade was dropped for `switch-to-transcribe-cpp`). The work lands as one pull request per area,
+in the order of `tasks.md`.
 
 ## Decisions
 
@@ -104,16 +105,10 @@ or, if a dictation starts first, by that dictation. Tests check that a dictation
 Reading the file into memory and loading it from the buffer would also close the same-user race between check and
 load; it doubles peak memory for the load, and a same-user attacker can do worse. Not done.
 
-### 4. Unsound whisper-rs functions are banned by clippy
-`clippy.toml` `disallowed-methods` gains `WhisperContext::tokenize`, `FullParams::set_grammar` and `set_start_rule`,
-`WhisperContextParameters::dtw_parameters`, `WhisperState::get_segment_unchecked`, `WhisperSegment::get_token_unchecked`
-(where they exist in 0.16.0), `WhisperContext::token_to_str`, `token_to_str_lossy` and `token_to_bytes`,
-`WhisperVadContext::segments_from_samples` and `segments_from_probabilities`, and `FullParams::set_abort_callback_safe`.
-The one call of the last is wrapped in a function that fixes the closure type to `Box<dyn FnMut() -> bool>`, with an
-inline `#[expect(clippy::disallowed_methods, reason = ...)]` (ADR 0002). The report's remediation also names the raw
-`unsafe` setters (`set_abort_callback`, `set_*_callback` and their `user_data` setters); they are banned too, although
-each already needs an `unsafe` block that review sees. The pull request lists the paths clippy actually resolves;
-a path that does not exist is a clippy warning, which `lint-check` denies, so the list cannot rot silently.
+### 4. Unsound whisper-rs functions (removed)
+Removed on 2026-12-19. The plan was to ban the unsound and unused whisper-rs functions with clippy's
+`disallowed-methods`. `switch-to-transcribe-cpp` replaces whisper-rs with transcribe-cpp, whose audit found none of
+those flaws, so there is nothing left to ban.
 
 ### 5. The server refuses large or untyped first messages and evicts the oldest pending connection
 - A first message over 4 KiB closes the connection with `CloseCode::Size` before it is parsed. The WebSocket limit
@@ -312,34 +307,12 @@ pull request, and a crash fails the run. cargo-fuzz needs a nightly compiler for
 request either runs it with `--sanitizer none` on the pinned toolchain or adds a nightly toolchain to the dev
 shell, whichever works, and says which. Its dependencies (`libfuzzer-sys`, `arbitrary`) are vetted like any other.
 
-### 12. whisper.cpp 1.9.6 through a patched `whisper-rs-sys`
-whisper-rs 0.16.0 and whisper-rs-sys 0.15.0 (2026-03) bundle whisper.cpp 1.8.3, which lacks the fixes for a stack
-overflow on a malformed model (fixed in 1.9.x), CVE-2026-110810 (1.9.5) and CVE-2026-17512 (1.9.5). Decision 3 makes
-the first two reachable only through a file that changed after its check; the third is not reached in release
-builds. So the upgrade lowers risk but is not urgent, and it is done last. It has a deadline: whisper.cpp 1.9.6 or
-later by 2027-03-31 or before 0.2.0, whichever comes first.
-
-Options:
-
-- **A vendored copy in the repo** (`modules/earful/vendor/whisper-rs-sys`, `[patch.crates-io]` by path): the 0.15.0
-  crate with whisper.cpp replaced by the v1.9.6 tag, checked byte for byte, and bindings regenerated. Reviewable in
-  one place, no outside repository, but about 15–20 MB of C and C++ in the repo, and every bump is a large diff.
-  The repo's own checks skip `modules/earful/vendor/`: fmt, lint, secrets and docs.
-- **A fork on GitHub** referenced by git revision: a small diff here, but a second repository to secure and keep.
-
-With either, cargo-vet treats the patched crate as first-party (a path patch as much as a git one), so
-whisper-rs-sys leaves cargo-vet's coverage. Its tier 3 record (ADR 0020: the Rust code, the build script, and the
-bundled sources matching the tag) then lives in the notes next to the patch, `modules/earful/vendor/README` for the
-vendored copy, and `supply-chain/config.toml` keeps a note pointing there.
-- **Waiting for whisper-rs** (Codeberg PR #284 bumps the bindings): no work, but no date.
-
-The pull request first checks whether whisper-rs 0.16.0 compiles against the 1.9.6 bindings unchanged (the
-`whisper_full_params` and `whisper_context_params` layouts are what matter). If it does, the vendored copy is the
-plan, the files are added in their own commit so review can skip them, and the audit of the diff from 1.8.3 goes
-into the vet notes. If whisper-rs itself needs changes, the patch grows into a fork of both crates, and the pull
-request stops at a written plan for the owner instead. In that case the whisper.cpp requirement and task group 8
-move into a change of their own, carrying the deadline, so that this change can be archived with every
-requirement met.
+### 12. whisper.cpp 1.9.6 (removed)
+Removed on 2026-12-19. The plan was whisper.cpp 1.9.6 or later through a patched `whisper-rs-sys`, by 2027-03-31
+or before 0.2.0, for the loader fixes 1.8.3 lacks. `switch-to-transcribe-cpp` replaces whisper.cpp with
+transcribe.cpp, whose `.bin` and Silero loaders close those bug classes. Decision 3, the hash check before every
+load, stays: it is written for any engine, and that change depends on it. The shipped-bindings rule of decision 1
+goes with whisper-rs-sys in the switch's pull request.
 
 ### 13. Records
 The supply-chain notes are corrected as the reports say:
