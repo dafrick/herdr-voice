@@ -208,14 +208,49 @@ interface Definition {
   member: boolean;
 }
 
-/** The control-flow keywords, whose `(…) {` is no definition. */
+/**
+ * The control-flow keywords whose `(…)` is a condition, not a call or a parameter list. Only the ones that take a
+ * parenthesised head are listed (`else if` ends in `if`).
+ */
 const controlWords = new Set(["if", "for", "while", "switch", "catch", "with"]);
 
-/** True when `head`, the text before a `(`, makes it a function's or method's parameter list: `function name`, or a member `name` at the start of a class or object member. */
-function startsDefinition(head: string): boolean {
+/**
+ * For each offset of the source, whether the innermost open `{` there opened a class or an object literal body: the
+ * only places a bare `name(…) {` is a member. Elsewhere it is a call, then a block (a statement, or after `;` or `}`).
+ */
+function memberBodies(src: string): Uint8Array {
+  const inBody = new Uint8Array(src.length + 1);
+  const stack: boolean[] = [];
+  let segment = 0;
+  for (let i = 0; i < src.length; i++) {
+    inBody[i] = stack.at(-1) ? 1 : 0;
+    const c = src[i];
+    if (c === "{") {
+      const before = src.slice(segment, i).trimEnd();
+      // A class body, or an object literal: a value position (after `=`, `(`, `,`, `:`, `[`, `?`, `return`).
+      stack.push(/\bclass\b[^;{}]*$/.test(before) || /(?:[=(,:[?!&|]|(?<![\w$])return)$/.test(before));
+    } else if (c === "}") stack.pop();
+    if (c === "{" || c === "}" || c === ";") segment = i + 1;
+  }
+  inBody[src.length] = stack.at(-1) ? 1 : 0;
+  return inBody;
+}
+
+/** True when the member name at `nameIndex` starts a class or object member: inside such a body, after `;`, `{`, `}`, `,` or a modifier. */
+function startsMember(src: string, nameIndex: number, bodies: Uint8Array): boolean {
+  if (!bodies[nameIndex]) return false;
+  const from = Math.max(0, nameIndex - 40);
+  const boundary = from === 0 ? /(?:^|[;{},])\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/ : /[;{},]\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/;
+  return boundary.test(src.slice(from, nameIndex));
+}
+
+/** True when the `(` at `open` is the start of a function's or method's parameter list: `function name(`, or a member `name(`. */
+function startsDefinition(src: string, open: number, bodies: Uint8Array): boolean {
+  const from = Math.max(0, open - 80);
+  const head = src.slice(from, open);
   if (/\bfunction\s*\*?\s*(?:[\w$]+\s*)?$/.test(head)) return true;
   const name = /([\w$]+)\s*$/.exec(head);
-  return !!name && !controlWords.has(name[1]) && /(?:^|[;{},])\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/.test(head.slice(0, name.index));
+  return !!name && !controlWords.has(name[1]) && startsMember(src, from + name.index, bodies);
 }
 
 /** The index of the unmatched `(` that a point after `before` sits inside, or null. */
@@ -234,19 +269,23 @@ function enclosingParen(before: string): number | null {
 
 /**
  * Each function or method the mod defines, by name: every definition. A `(` counts as a parameter list only when it
- * belongs to a definition: `function name(…) {`, `name = function (…) {`, `name = (…) =>`, or a method `name(…) {`
- * that starts a class or object member (after `;`, `{`, `}` or `,`, or a modifier). A call followed by a block on the
- * next line (`const x = wrap(call)` then `{ … }`) is none of these.
+ * belongs to a definition: `function name(…) {` (a declaration, not a function expression's own name, which only its
+ * body can see), `name = function (…) {`, `name = (…) =>`, or a method `name(…) {` inside a class or object body. A
+ * call followed by a block (`const x = wrap(call)` then `{ … }`, or `go();` then `wrap(call)` then `{ … }`) is none of
+ * these. Matching is by name: two classes that define the same method are not told apart.
  */
 function functionParams(sources: string[]): Map<string, Definition[]> {
   const defs = new Map<string, Definition[]>();
   const add = (name: string, params: string, kind: Pick<Definition, "bare" | "member">) =>
     defs.set(name, [...(defs.get(name) ?? []), { params: params.split(",").map((p) => p.split("=")[0].trim()), ...kind }]);
   for (const src of sources) {
-    for (const m of src.matchAll(/\bfunction\s*\*?\s*([\w$]+)\s*\(([^()]*)\)\s*\{/g)) add(m[1], m[2], { bare: true, member: false });
+    const bodies = memberBodies(src);
+    for (const m of src.matchAll(/\bfunction\s*\*?\s*([\w$]+)\s*\(([^()]*)\)\s*\{/g)) {
+      if (/(?:^|[;{}]|\bexport|\bdefault)\s*(?:async\s+)?$/.test(src.slice(Math.max(0, m.index - 40), m.index))) add(m[1], m[2], { bare: true, member: false });
+    }
     // A member: at the start of a class or object member, not after `function` (above) or inside an expression.
     for (const m of src.matchAll(/([\w$]+)\s*\(([^()]*)\)\s*\{/g)) {
-      if (!/\bfunction\s*\*?\s*$/.test(src.slice(0, m.index)) && startsDefinition(src.slice(0, m.index + m[0].indexOf("(")))) add(m[1], m[2], { bare: false, member: true });
+      if (!controlWords.has(m[1]) && startsMember(src, m.index, bodies)) add(m[1], m[2], { bare: false, member: true });
     }
     // `name = function (…) {`, `name: function (…) {`, `name = (…) =>` and `name: (…) =>`; a variable is called bare, a
     // property or field through an object, and a plain `name =` could be either.
@@ -265,8 +304,9 @@ function functionParams(sources: string[]): Map<string, Definition[]> {
  *
  * The receiver is matched only as far as the text shows it: `name(…)` can reach functions, `object.name(…)` only
  * members. Which object it is (`this.picker.present(call)` against `ui.present(call)`) would take types, so two classes
- * that both define `present` are not told apart; a member with that name in the mod is enough. That is safe while
- * herdr's API builds no protocol names, and a member that does not name its parameter `call` still fails the check.
+ * that both define `present` are not told apart, and the object may as well be one of herdr's or a library's as another
+ * class of the mod: a member with that name in the mod is enough. That is safe while herdr's API builds no protocol
+ * names, and a member that does not name its parameter `call` still fails the check.
  */
 function passedTo(before: string, definitions: Map<string, Definition[]>): { callee: string | null; defined: boolean; named: boolean } | null {
   if (!/[(,]\s*$/.test(before)) return null;
@@ -329,7 +369,7 @@ const callPath = String.raw`(?:[\w$]+\??\.)*call`;
  * reads: a parameter named `call`; an argument where every definition of the callee names that parameter `call`; a
  * whole forwarder assigned to `call`; and a copy from one `call` to another (`this.call = this.link.call`).
  */
-function referenceProblem(before: string, after: string, dotted: boolean, definitions: Map<string, Definition[]>): string | null {
+function referenceProblem(before: string, after: string, dotted: boolean, definitions: Map<string, Definition[]>, bodies: Uint8Array): string | null {
   const name = dotted ? "`.call`" : "`call`";
   if (/^\s*[=:]\s*(?:async\s*)?\(\s*method\s*,\s*params\s*\)\s*=>/.test(after)) return null;
   if (new RegExp(String.raw`^\s*=\s*${callPath}\s*(?:;|\n|$)`).test(after)) return null;
@@ -339,7 +379,9 @@ function referenceProblem(before: string, after: string, dotted: boolean, defini
     // body. Its uses are each a `call(` the check reads. A call followed by a block is not one.
     const open = enclosingParen(before);
     const body = /^\s*(\{|=>)/.exec(afterGroup(after) ?? "")?.[1];
-    if (!dotted && open !== null && (body === "=>" || (body === "{" && startsDefinition(before.slice(0, open))))) return null;
+    if (!dotted && open !== null && (body === "=>" || (body === "{" && startsDefinition(before, open, bodies)))) return null;
+    // A condition (`if (call)`, `switch (call)`) tests the value and forwards nothing.
+    if (open !== null && /(?:^|[^\w$.])(?:if|for|while|switch|catch|with)\s*$/.test(before.slice(Math.max(0, open - 20), open))) return null;
     const to = passedTo(before, definitions);
     if (to?.named) return null;
     if (to?.callee && to.defined) {
@@ -383,6 +425,7 @@ export function requiredSet(modDir: string, root: string): Required {
       }
     });
     const { full, lineAt, literal } = placeheld(tokens);
+    const bodies = memberBodies(full);
     for (const m of full.matchAll(/\[\s*\$S(\d+)\$\s*,[^\]]*\]\s*\.join\s*\(/g)) {
       const t = tokens[Number(m[1])];
       if (namespaces.includes(t.text)) problem(t.line, `a protocol name built at runtime (["${t.text}", …].join)`);
@@ -419,7 +462,7 @@ export function requiredSet(modDir: string, root: string): Required {
     for (const m of full.matchAll(/(?<![\w$])((?:[\w$]+\s*\??\.\s*)*)(\??\.\s*)?call(?![\w$])/g)) {
       const after = full.slice(m.index + m[0].length);
       if (/^\s*\(/.test(after)) continue;
-      const why = referenceProblem(full.slice(0, m.index), after, Boolean(m[1] || m[2]), definitions);
+      const why = referenceProblem(full.slice(0, m.index), after, Boolean(m[1] || m[2]), definitions, bodies);
       if (why) problem(lineAt(m.index), why);
     }
     for (const m of full.matchAll(/\.on\s*\(/g)) {
