@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -108,6 +108,29 @@ export function toneWav(seconds: number, amplitude = 0.3, hz = 220): Buffer {
   return Buffer.concat([header, data]);
 }
 
+/** The test script of the Earful `placeInstalledEarful` put in the data folder, beside the path's script. */
+export function installedScriptPath(root: string, version: string): string {
+  return join(root, "earful", `script-${version}.json`);
+}
+
+/**
+ * Puts an Earful into the sandbox's data folder as setup installs it: `bin/<version>/earful`, made current. It is
+ * this commit's test-mode build behind a wrapper that gives it a test script of its own, which makes it report
+ * `version` (the script's `earful_version`), so it is real enough to run the service an update must stop. Until the
+ * path fills that script in (`Earful.scriptInstalled`), it holds only the version.
+ */
+export function placeInstalledEarful(herdr: Herdr, version: string): void {
+  const script = installedScriptPath(herdr.root, version);
+  mkdirSync(join(herdr.root, "earful"), { recursive: true });
+  writeFileSync(script, `${JSON.stringify({ version: 1, earful_version: version })}\n`);
+  const bin = join(herdr.env.XDG_DATA_HOME!, "earful", "bin");
+  mkdirSync(join(bin, version), { recursive: true });
+  const file = join(bin, version, "earful");
+  writeFileSync(file, `#!/bin/sh\nEARFUL_TEST_SCRIPT='${script}' exec '${join(earfulBinDir(), "earful")}' "$@"\n`);
+  chmodSync(file, 0o755);
+  symlinkSync(version, join(bin, "current"));
+}
+
 export class Earful {
   private readonly herdr: Herdr;
   private readonly dir: string;
@@ -151,6 +174,15 @@ export class Earful {
     const file = scriptPath(this.herdr.root);
     writeFileSync(file, `${JSON.stringify({ version: 1, ...script }, null, 2)}\n`);
     return file;
+  }
+
+  /**
+   * Gives the Earful `placeInstalledEarful` put in the data folder the path's script (write that first), with its
+   * own `version`, so its service hears and says what the path's does.
+   */
+  scriptInstalled(version: string): void {
+    const script = JSON.parse(readFileSync(scriptPath(this.herdr.root), "utf8")) as Record<string, unknown>;
+    writeFileSync(installedScriptPath(this.herdr.root, version), `${JSON.stringify({ ...script, earful_version: version }, null, 2)}\n`);
   }
 
   /**

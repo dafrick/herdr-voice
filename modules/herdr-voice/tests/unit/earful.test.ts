@@ -56,6 +56,13 @@ test("versions compare in semver order, pre-releases before their release", () =
   assert.equal(compareVersions("1.0.0-alpha.beta", "1.0.0-alpha.1"), 1);
   assert.equal(compareVersions("1.0.0+build.5", "1.0.0"), 0);
   assert.equal(compareVersions("?", "0.1.0"), null);
+  // Only the semver grammar: no leading zeros in numbers, no empty identifiers, no "v" (review of #58).
+  assert.equal(compareVersions("0.1.0-rc.01", "0.1.0-rc.1"), null);
+  assert.equal(compareVersions("0.1.0-rc.1", "0.1.0-rc.01"), null);
+  assert.equal(compareVersions("0.1.0-rc..1", "0.1.0"), null);
+  assert.equal(compareVersions("01.0.0", "1.0.0"), null);
+  assert.equal(compareVersions("v0.1.0", "0.1.0"), null);
+  assert.equal(compareVersions("0.1.0-0a", "0.1.0-0b"), -1);
   assert.equal(compareVersions("0.1.0", undefined), null);
 });
 
@@ -69,19 +76,19 @@ const installed = (byBin: Record<string, { version: string; protocol: string }>)
 };
 const data = "/data/earful/bin/current/earful";
 
-test("the mod's own copy older than the pinned release needs an update (review of #57)", async () => {
+test("the copy in Earful's data folder older than the pinned release is used, marked outdated (review of #57, #58)", async () => {
+  // It still fits, so dictation keeps using it; setup and the settings offer the update.
   const r = await resolveEarful(installed({ [data]: { version: "0.1.0-rc.1", protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" });
-  assert.deepEqual(r, { ok: false, need: "update", found: { bin: data, version: "0.1.0-rc.1", protocol: "1.0.0", fit: "outdated", pinned: "0.1.0-rc.2" } });
-  assert.equal(setupMessage(r), "Earful 0.1.0-rc.1 needs updating to 0.1.0-rc.2 · open setup");
+  assert.deepEqual(r, { ok: true, bin: data, version: "0.1.0-rc.1", protocol: "1.0.0", outdated: { pinned: "0.1.0-rc.2" } });
   // A release after its own release candidates.
   const rc = await resolveEarful(installed({ [data]: { version: "0.1.0-rc.2", protocol: "1.0.0" } }), { pinned: "0.1.0" });
-  assert.equal(rc.found.fit, "outdated");
+  assert.deepEqual(rc.outdated, { pinned: "0.1.0" });
 });
 
 test("the mod's own copy at or above the pinned release is used; a newer one is never downgraded", async () => {
   for (const version of ["0.1.0-rc.2", "0.1.0", "0.2.0"]) {
     const r = await resolveEarful(installed({ [data]: { version, protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" });
-    assert.deepEqual([r.ok, r.bin, r.version], [true, data, version], version);
+    assert.deepEqual([r.ok, r.bin, r.version, r.outdated], [true, data, version, undefined], version);
   }
   // A version it cannot read is used as before: the protocol already fits.
   assert.equal((await resolveEarful(installed({ [data]: { version: "?", protocol: "1.0.0" } }), { pinned: "0.1.0-rc.2" })).ok, true);
@@ -94,7 +101,7 @@ test("an Earful on PATH that fits is the person's choice: used whatever its vers
     installed({ earful: { version: "0.1.0-rc.1", protocol: "1.0.0" }, [data]: { version: "0.1.0-rc.2", protocol: "1.0.0" } }),
     { pinned: "0.1.0-rc.2" },
   );
-  assert.deepEqual([r.ok, r.bin, r.version], [true, "earful", "0.1.0-rc.1"]);
+  assert.deepEqual([r.ok, r.bin, r.version, r.outdated], [true, "earful", "0.1.0-rc.1", undefined]);
 });
 
 test("what the mic says when Earful needs setup", () => {

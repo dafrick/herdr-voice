@@ -151,3 +151,46 @@ export function breakScript(herdr: Herdr): () => void {
   writeFileSync(file, "not a test script\n");
   return () => writeFileSync(file, good);
 }
+
+/**
+ * The Earful the out-of-date paths start with in Earful's data folder (`installedEarful`): older than the
+ * test-mode build's 0.1.0 by its pre-release part alone, with a protocol that fits.
+ */
+export const OLD_EARFUL = "0.1.0-rc.1";
+
+/**
+ * Starts the service from the Earful in the data folder (`installedEarful`), as an earlier dictation would have,
+ * with the path's script (write that first); returns its pid.
+ */
+export function startInstalled(earful: Earful, version: string): number {
+  earful.scriptInstalled(version);
+  const bin = join(earful.env().XDG_DATA_HOME!, "earful", "bin", version, "earful");
+  const r = spawnSync(bin, ["service", "connect", "--json"], { env: earful.env(), encoding: "utf8", timeout: 20_000 });
+  if (r.status !== 0) throw new Error(`the installed Earful did not start: ${r.stderr || r.stdout}`);
+  const pid = servicePid(earful);
+  if (!pid) throw new Error("the installed Earful's connection file has no pid");
+  return pid;
+}
+
+/** Whether a process runs. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens the popup as the palette's "Voice: settings" does (`herdr-voice.popup`), at the last result and settings,
+ * once setup has ended. Not with a right-click: that opens the microphone list, whose live levels a loaded machine
+ * may not read fast enough, and Earful then drops the popup's connection.
+ */
+export async function openSettings(herdr: Herdr): Promise<void> {
+  await herdr.do(`${mod}.popup`);
+  await expect(herdr).toShowOverlay(mod);
+  await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space", { keep: true });
+  // The popup takes the keyboard once it is drawn (it focuses itself again after 300 ms).
+  await new Promise((r) => setTimeout(r, 500));
+}

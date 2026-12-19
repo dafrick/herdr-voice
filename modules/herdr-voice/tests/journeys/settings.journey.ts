@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, breakScript, floatBounds, mod, openAgent, options, popup, servicePid } from "./helpers.ts";
+import { agentReady, breakScript, floatBounds, mod, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
@@ -39,19 +39,6 @@ const CLOSE_BUTTON = [836, 158] as const;
 
 /** The same dialog's "Clear" button under the last result, at (671, 270) in the screenshots. */
 const CLEAR_BUTTON = [781, 314] as const;
-
-/**
- * Opens the popup as the palette's "Voice: settings" does (`herdr-voice.popup`), at the last result and settings,
- * since setup has ended. Not with a right-click: that opens the microphone list, whose live levels a loaded machine
- * may not read fast enough, and Earful then drops the popup's connection.
- */
-async function openSettings(herdr: Herdr): Promise<void> {
-  await herdr.do(`${mod}.popup`);
-  await expect(herdr).toShowOverlay(mod);
-  await expect(herdr).toShowInMod(popup, "Toggle key: Ctrl+Space", { keep: true });
-  // The popup takes the keyboard once it is drawn (it focuses itself again after 300 ms).
-  await new Promise((r) => setTimeout(r, 500));
-}
 
 /** Opens the popup with a right-click on the mic, as a person does. */
 async function rightClickMic(herdr: Herdr): Promise<void> {
