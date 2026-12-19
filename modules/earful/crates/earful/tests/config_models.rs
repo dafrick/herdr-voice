@@ -1003,8 +1003,27 @@ async fn the_voice_activity_model_comes_with_the_first_model() {
     corrupt[10] ^= 0xff;
     std::thread::sleep(Duration::from_millis(20));
     fs::write(&vad_path, &corrupt).unwrap();
-    let status = call(&mut ws, 5, "dictation.status", json!({})).await;
-    assert_eq!(status["result"]["needs"], json!(["model"]));
+    // Status and the list read only the hash cache, so the changed file is not known to be bad until it is
+    // checked: here by the warm-up that a `config.set` starts (harden-dependency-use design 3).
+    call(
+        &mut ws,
+        50,
+        "config.set",
+        json!({"patch": {"model": "base"}}),
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = call(&mut ws, 5, "dictation.status", json!({})).await;
+        if status["result"]["needs"] == json!(["model"]) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the damaged companion was never found: {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let list = call(&mut ws, 6, "models.list", json!({})).await;
     assert_eq!(list["result"][1]["installed"], false);
     call(&mut ws, 7, "models.install", json!({"id": "base"})).await;

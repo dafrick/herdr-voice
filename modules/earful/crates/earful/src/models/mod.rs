@@ -20,7 +20,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use earful_proto::types::{
     ConfigPatch, ModelEntry, ModelProgress, ModelProgressState, Need, Session,
@@ -82,8 +82,11 @@ struct Inner {
     running: Mutex<HashMap<String, Running>>,
     /// How many installs run; the server does not idle out while any do.
     active: watch::Sender<usize>,
-    /// The last SHA-256 check of the voice activity file: its size and modification time, and whether it matched.
-    vad_check: Mutex<Option<(u64, SystemTime, bool)>>,
+    /// The last SHA-256 check of each model file, by model id: the file's identity then, and whether it matched.
+    /// A file is hashed again only when its identity changes (harden-dependency-use design 3).
+    checks: Mutex<HashMap<String, (FileId, bool)>>,
+    /// How many files were hashed by [`Models::verified`], for tests.
+    hashed: std::sync::atomic::AtomicU64,
     /// Held while the companion downloads, so two installs never write its partial file at once.
     vad_fetch: Mutex<()>,
 }
@@ -106,7 +109,8 @@ impl Models {
                 config,
                 running: Mutex::new(HashMap::new()),
                 active: watch::Sender::new(0),
-                vad_check: Mutex::new(None),
+                checks: Mutex::new(HashMap::new()),
+                hashed: std::sync::atomic::AtomicU64::new(0),
                 vad_fetch: Mutex::new(()),
             }),
         }
@@ -127,32 +131,79 @@ impl Models {
         }
     }
 
-    /// Whether the voice activity file is there and matches its SHA-256. It is small (885 kB), so it is hashed,
-    /// once per change of its size or modification time; a corrupt one counts as missing and is reinstalled.
-    fn vad_verified(&self, vad: &Entry) -> bool {
-        let path = self.final_path(vad);
+    /// Whether `entry`'s file is there, has its size and matches its SHA-256. whisper.cpp trusts the file it
+    /// loads (a malformed one can overflow its buffers), so a model is checked before every load, not only after
+    /// its download. The check is cached by the file's identity ([`file_id`]): it is hashed once per install, boot
+    /// or change, and a mismatch counts as not installed. Hashing a large model takes seconds, so call this on a
+    /// blocking thread.
+    fn verified(&self, entry: &Entry) -> bool {
+        let path = self.final_path(entry);
         let Ok(meta) = fs::metadata(&path) else {
             return false;
         };
-        if !meta.is_file() || meta.len() != vad.size_bytes {
+        if !meta.is_file() || meta.len() != entry.size_bytes {
             return false;
         }
-        let Ok(modified) = meta.modified() else {
+        let Some(id) = file_id(&path) else {
             return false;
         };
-        let Ok(mut cache) = self.inner.vad_check.lock() else {
-            return false;
-        };
-        if let Some((len, at, ok)) = *cache
-            && len == meta.len()
-            && at == modified
-        {
+        if let Some(ok) = self.cached_check(entry, id) {
             return ok;
         }
+        self.inner.hashed.fetch_add(1, Ordering::Relaxed);
         let ok = download::hash_file(&path, &AtomicBool::new(false))
-            .is_ok_and(|digest| digest.eq_ignore_ascii_case(&vad.sha256));
-        *cache = Some((meta.len(), modified, ok));
+            .is_ok_and(|digest| digest.eq_ignore_ascii_case(&entry.sha256));
+        if let Ok(mut checks) = self.inner.checks.lock() {
+            checks.insert(entry.id.clone(), (id, ok));
+        }
         ok
+    }
+
+    /// The cached result of `entry`'s check, if its file is still the one checked.
+    fn cached_check(&self, entry: &Entry, id: FileId) -> Option<bool> {
+        let checks = self.inner.checks.lock().ok()?;
+        checks
+            .get(&entry.id)
+            .and_then(|&(checked, ok)| (checked == id).then_some(ok))
+    }
+
+    /// Whether `entry`'s file is installed as far as is known without hashing: its size matches, and a check of
+    /// this very file, if one was made, matched. For listings and `State.needs`, which run on the runtime.
+    fn installed_unhashed(&self, entry: &Entry) -> bool {
+        let path = self.final_path(entry);
+        self.is_installed(entry)
+            && file_id(&path).is_none_or(|id| self.cached_check(entry, id) != Some(false))
+    }
+
+    /// The hub this publishes to.
+    #[cfg(test)]
+    pub(crate) fn hub(&self) -> Hub {
+        self.inner.hub.clone()
+    }
+
+    /// Checks the selected model and the voice activity model on a thread of its own, so the first dictation does
+    /// not wait for their hash, then refreshes `State.needs`.
+    pub fn warm(&self) {
+        let models = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("earful-model-check".into())
+            .spawn(move || {
+                models.selected_path();
+                models.vad_path();
+                models.refresh_needs();
+            });
+    }
+
+    /// How many model files were hashed so far.
+    #[cfg(test)]
+    pub(crate) fn hashed(&self) -> u64 {
+        self.inner.hashed.load(Ordering::Relaxed)
+    }
+
+    /// Whether the voice activity file is there and matches its SHA-256 (see [`Models::verified`]); a corrupt one
+    /// counts as missing and is reinstalled. It hashes on a miss, so only blocking threads call it.
+    fn vad_verified(&self, vad: &Entry) -> bool {
+        self.verified(vad)
     }
 
     fn running(&self) -> Result<MutexGuard<'_, HashMap<String, Running>>, ModelError> {
@@ -175,10 +226,11 @@ impl Models {
             .is_ok_and(|m| m.is_file() && m.len() == entry.size_bytes)
     }
 
-    /// The installed file of model `id`, if it is installed.
+    /// The installed file of model `id`, if it is installed and matches its SHA-256 ([`Models::verified`]): what
+    /// the transcriber may load. It may hash the file, so call it on a blocking thread.
     pub fn path(&self, id: &str) -> Option<PathBuf> {
         let entry = self.catalogue().get(id)?;
-        self.is_installed(entry).then(|| self.final_path(entry))
+        self.verified(entry).then(|| self.final_path(entry))
     }
 
     /// The installed file of the model the config selects: what the transcriber loads. `None` means the
@@ -196,8 +248,14 @@ impl Models {
     /// Whether everything a dictation needs is installed: the selected model and, when the catalogue has one, the
     /// voice activity model.
     fn ready(&self) -> bool {
-        self.selected_path().is_some()
-            && (self.catalogue().vad().is_none() || self.vad_path().is_some())
+        let selected = self.inner.config.get().model;
+        self.catalogue()
+            .get(&selected)
+            .is_some_and(|entry| self.installed_unhashed(entry))
+            && self
+                .catalogue()
+                .vad()
+                .is_none_or(|vad| self.installed_unhashed(vad))
     }
 
     /// The catalogue with what is installed and selected, the companion (voice activity) model last.
@@ -211,7 +269,7 @@ impl Models {
                 id: entry.id.clone(),
                 size_bytes: entry.size_bytes,
                 english_only: entry.english_only,
-                installed: self.is_installed(entry),
+                installed: self.installed_unhashed(entry),
                 selected: entry.id == selected,
                 companion: false,
             })
@@ -221,7 +279,7 @@ impl Models {
                 id: vad.id.clone(),
                 size_bytes: vad.size_bytes,
                 english_only: false,
-                installed: self.vad_verified(vad),
+                installed: self.installed_unhashed(vad),
                 selected: false,
                 companion: true,
             });
@@ -302,6 +360,10 @@ impl Models {
                 } else {
                     models.run_install(&entry, &cancel)
                 };
+                // Check the new file now, in the background, so the next dictation need not.
+                if matches!(end, End::Installed) {
+                    models.verified(&entry);
+                }
                 if let Ok(mut running) = models.inner.running.lock() {
                     running.remove(&entry.id);
                 }
@@ -583,4 +645,25 @@ fn place(partial: &Path, target: &Path) -> io::Result<()> {
         fs::File::open(dir)?.sync_all()?;
     }
     Ok(())
+}
+
+/// A file's device, inode, size, and change and modification times (seconds, nanoseconds).
+pub(crate) type FileId = (u64, u64, u64, i64, i64, i64, i64);
+
+/// The identity of the file at `path`, if there is one. The inode alone is not enough: a deleted file's inode is
+/// often reused at once, as by a reinstall that removes a damaged file and then downloads a new one; the change
+/// time is new for every rename or write.
+pub(crate) fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).ok().map(|m| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.mtime(),
+            m.mtime_nsec(),
+        )
+    })
 }

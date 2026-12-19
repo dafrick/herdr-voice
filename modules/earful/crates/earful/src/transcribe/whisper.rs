@@ -15,6 +15,7 @@ use whisper_rs::{
 use super::silence::{self, Segment};
 use super::vad;
 use super::{Language, Request, TranscribeError, Transcriber, Transcript, Vad, prompt};
+use crate::models::{FileId, file_id};
 
 /// Whether whisper.cpp knows `code` as a language (for config validation).
 pub fn known_language(code: &str) -> bool {
@@ -531,26 +532,6 @@ fn load(path: &Path, file: Option<FileId>) -> Result<Loaded, String> {
         multilingual,
         state,
         eot,
-    })
-}
-
-/// A file's device, inode, and change and modification times (seconds, nanoseconds).
-type FileId = (u64, u64, i64, i64, i64, i64);
-
-/// The identity of the file at `path`, if there is one. The inode alone is not enough: a deleted file's inode is
-/// often reused at once, as by a reinstall that removes a damaged file and then downloads a new one; the change
-/// time is new for every rename or write.
-fn file_id(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| {
-        (
-            m.dev(),
-            m.ino(),
-            m.ctime(),
-            m.ctime_nsec(),
-            m.mtime(),
-            m.mtime_nsec(),
-        )
     })
 }
 

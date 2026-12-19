@@ -342,6 +342,8 @@ impl Server {
             .map(|dir| Models::new(dir, options.fetch, hub.clone(), store.clone()));
         if let Some(models) = &models {
             models.refresh_needs();
+            // Hash the selected model in the background, so the first dictation need not wait for it.
+            models.warm();
         }
         let live = store.clone();
         let mut deps = options.engine;
@@ -1166,6 +1168,8 @@ impl Connection {
         })?;
         if let Some(models) = &self.shared.models {
             models.refresh_needs();
+            // A newly selected model is hashed in the background, so its first dictation does not wait.
+            models.warm();
         }
         Ok(config)
     }
