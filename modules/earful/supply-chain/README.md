@@ -86,6 +86,10 @@ Only to unblock work, and a code owner adds or approves it. The notes end with
 `Approved by @<handle> on <date>; until <event>.` for one no release target builds. Check what a target builds
 with `cargo tree -p earful -e normal,build --target <triple>`.
 
+Until the code owner has approved it, write `Approval pending (@<handle>);` in place of `Approved by @<handle> on
+<date>;`, keeping the end. `vet-check` accepts that only up to `PENDING_UNTIL` in `scripts/check/vet.ts`; the code
+owner moves that date or approves each exemption by putting in the approval line.
+
 ## When to come back
 
 `cargo vet` tells you about new crates and versions. Also re-assess when RustSec or GitHub publishes an advisory
@@ -102,5 +106,7 @@ Dated; each holds as of its date and is not updated in place.
   alsa-sys, whisper-rs, whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). Auditing all exempt crates would mean reading
   about 5.5 million lines, most of them C and generated bindings (AWS-LC, whisper.cpp, the Windows and Android
   bindings).
-- 2026-12-19, snapshot after moving exemptions into tiers: 21 crates trusted at tier 1 and 13 at tier 2; 30 crates
-  still exempt, 7 of them built for Linux (next: a tier 3 audit) and 23 built by no release target.
+- 2026-12-19, snapshot after moving exemptions into tiers: 5 crates trusted at tier 1 and 13 at tier 2; 46 crates
+  still exempt: 7 built for Linux (next: a tier 3 audit) and 39 built by no release target, among them the
+  windows-rs and wasm-bindgen crates whose outside trust lapsed. 6 of the exemptions carry @dafrick's approval of
+  2026-12-16 (commit 1adfac6, #29); the other 41 await it.
