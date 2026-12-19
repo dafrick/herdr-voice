@@ -471,6 +471,43 @@ fn release_build_refuses_a_test_script() {
 }
 
 #[test]
+fn a_connection_that_followed_events_logs_who_closed_it() {
+    // #47: herdr-app drops a mod that reads too slowly with a close frame that has no code. Earful's log says so,
+    // so a dropped connection is never a mystery again. One-shot connections (the CLI's) leave no line.
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let env = TestEnv::new("ended-log");
+    let child = env
+        .command(&["serve"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    runtime_rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "popup").await;
+        call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
+        ws.send(Message::Close(None)).await.unwrap();
+        assert!(closes(&mut ws, SECOND).await);
+        let mut once = connect_hello_as(&info, "one-shot").await;
+        call(&mut once, 2, "dictation.status", json!({})).await;
+        drop(once);
+    });
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("(popup) ended: the client closed it (no code)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("(one-shot) ended"), "{stderr}");
+    assert!(!stderr.contains("(cli) ended"), "{stderr}");
+}
+
+#[test]
 fn downloads_use_the_proxy_from_the_environment_and_log_it_without_credentials() {
     // Design 6, "Proxies": `HTTPS_PROXY` (and `ALL_PROXY`, `HTTP_PROXY`) are honoured for model downloads, and the
     // service says so on stderr, naming the proxy's host and port but never its credentials. The fake proxy

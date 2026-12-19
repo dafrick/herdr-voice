@@ -384,14 +384,18 @@ export class Control {
     return true;
   }
 
-  /** The connection closed. A dictation of ours was lost with it (ADR 0007): returns the form saying so. */
-  disconnected() {
+  /**
+   * The connection closed. A dictation of ours was lost with it (ADR 0007): returns the form saying so. `stopped`:
+   * whether Earful is known to have stopped (#47 review); else the mic only says it couldn't reach it.
+   */
+  disconnected({ stopped = true } = {}) {
     this.sessions = [];
     const lost = this.mine || this.starting || this.unconfirmedCancel;
     this.unconfirmedCancel = null;
     this.mine = null;
     this.starting = null;
-    return lost ? this.show({ kind: "note", level: "error", text: "Dictation lost · Earful stopped", badge: "error" }) : null;
+    const text = stopped ? "Dictation lost · Earful stopped" : "Dictation lost · Couldn't reach Earful";
+    return lost ? this.show({ kind: "note", level: "error", text, badge: "error" }) : null;
   }
 
   /**

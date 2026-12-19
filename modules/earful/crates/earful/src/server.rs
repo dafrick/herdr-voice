@@ -513,7 +513,7 @@ pub fn ws_config() -> WebSocketConfig {
         .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
 }
 
-/// Sends the event `name` to the connection `me` and tells `traffic`; false when the send fails.
+/// Sends the event `name` to the connection `me` and tells `traffic`.
 async fn send_event<T: serde::Serialize>(
     ws: &mut WebSocketStream<TcpStream>,
     traffic: Option<&Arc<dyn Traffic>>,
@@ -521,21 +521,35 @@ async fn send_event<T: serde::Serialize>(
     name: &str,
     payload: &T,
     limit: Duration,
-) -> bool {
-    let sent = send(ws, jsonrpc::notification(name, payload), limit).await;
-    if sent && let Some(traffic) = traffic {
+) -> Result<(), Unsent> {
+    send(ws, jsonrpc::notification(name, payload), limit).await?;
+    if let Some(traffic) = traffic {
         traffic.event(me, name);
     }
-    sent
+    Ok(())
 }
 
-/// Sends one message and waits until it is written to the socket, for at most `limit` in all. False when it failed
-/// or did not finish in time; the caller then drops the connection with whatever it buffered.
-async fn send(ws: &mut WebSocketStream<TcpStream>, text: String, limit: Duration) -> bool {
-    matches!(
-        timeout(limit, ws.send(Message::text(text))).await,
-        Ok(Ok(()))
-    )
+/// Why a message was not sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Unsent {
+    /// The client did not take it in within the write timeout: it reads too slowly, or not at all.
+    TimedOut,
+    /// Writing failed (the connection broke).
+    Failed(String),
+}
+
+/// Sends one message and waits until it is written to the socket, for at most `limit` in all. On an error the
+/// caller drops the connection with whatever it buffered.
+async fn send(
+    ws: &mut WebSocketStream<TcpStream>,
+    text: String,
+    limit: Duration,
+) -> Result<(), Unsent> {
+    match timeout(limit, ws.send(Message::text(text))).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(Unsent::Failed(err.to_string())),
+        Err(_) => Err(Unsent::TimedOut),
+    }
 }
 
 /// The connections that have not sent `hello` yet, oldest first, each with the sender that closes it.
@@ -634,8 +648,50 @@ async fn serve_connection(
         traffic.request(&me, rpc::Hello::NAME);
     }
     let _listed = shared.hub.register(me.clone());
-    Connection::new(me, shared).run(ws).await;
+    let mut connection = Connection::new(me.clone(), shared);
+    let ended = connection.run(ws).await;
+    // Only a connection that followed events: one-shot calls (the CLI's) need no line each.
+    if connection.subscribed()
+        && let Some(why) = ended.reason()
+    {
+        eprintln!(
+            "earful: connection {} ({}) ended: {why}",
+            me.id.0, me.client
+        );
+    }
     drop(slot);
+}
+
+/// How a connection past `hello` ended, for the log line each one leaves (#47).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ended {
+    /// The service is stopping; it closed the connection.
+    Stopping,
+    /// The client sent a close frame, with this code if it gave one.
+    ClientClosed(Option<CloseCode>),
+    /// The connection broke or ended without a close frame.
+    ClientGone(String),
+    /// A message could not be sent: it timed out ([`Options::write_timeout`]) or the write failed.
+    Unsent(Unsent),
+    /// The client sent something the protocol does not allow; the service closed the connection.
+    Refused(&'static str),
+}
+
+impl Ended {
+    /// What the log says, or `None` when the service stopping ended it, which needs no line per connection.
+    fn reason(&self) -> Option<String> {
+        match self {
+            Ended::Stopping => None,
+            Ended::ClientClosed(Some(code)) => Some(format!("the client closed it (code {})", u16::from(*code))),
+            Ended::ClientClosed(None) => Some("the client closed it (no code)".into()),
+            Ended::ClientGone(why) => Some(format!("the client went away without closing it ({why})")),
+            Ended::Unsent(Unsent::TimedOut) => Some(
+                "a message was not taken in time; the client reads too slowly, so the service dropped it".into(),
+            ),
+            Ended::Unsent(Unsent::Failed(why)) => Some(format!("sending failed ({why})")),
+            Ended::Refused(what) => Some(format!("the client sent {what}; the service closed it")),
+        }
+    }
 }
 
 /// A connection whose `hello` carried the right token, not answered yet: the WebSocket, the request id, the reply
@@ -701,12 +757,13 @@ async fn admit(
         close(&mut ws, CloseCode::Again, "too many clients").await;
         return None;
     };
-    if !send(
+    if send(
         &mut ws,
         Response::ok(id, result).to_text(),
         shared.write_timeout,
     )
     .await
+    .is_err()
     {
         return None;
     }
@@ -830,7 +887,7 @@ impl Connection {
         }
     }
 
-    async fn run(mut self, mut ws: WebSocketStream<TcpStream>) {
+    async fn run(&mut self, mut ws: WebSocketStream<TcpStream>) -> Ended {
         let mut closing = self.shared.closing.clone();
         let limit = self.shared.write_timeout;
         loop {
@@ -849,24 +906,26 @@ impl Connection {
                         let _ = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventState::NAME, &state, limit.min(CLOSE_TIMEOUT)).await;
                     }
                     close(&mut ws, CloseCode::Away, "service stopping").await;
-                    return;
+                    return Ended::Stopping;
                 }
                 message = ws.next() => match message {
                     Some(Ok(Message::Text(text))) => {
-                        if let Some(reply) = self.handle(&text).await && !send(&mut ws, reply.to_text(), limit).await {
-                            return;
+                        if let Some(reply) = self.handle(&text).await && let Err(unsent) = send(&mut ws, reply.to_text(), limit).await {
+                            return Ended::Unsent(unsent);
                         }
                     }
                     Some(Ok(Message::Binary(_))) => {
                         close(&mut ws, CloseCode::Unsupported, "text frames only").await;
-                        return;
+                        return Ended::Refused("a binary frame");
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
                     Some(Err(WsError::Capacity(_))) => {
                         close(&mut ws, CloseCode::Size, "message too large").await;
-                        return;
+                        return Ended::Refused("a message too large");
                     }
-                    Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                    Some(Ok(Message::Close(frame))) => return Ended::ClientClosed(frame.map(|f| f.code)),
+                    Some(Err(err)) => return Ended::ClientGone(err.to_string()),
+                    None => return Ended::ClientGone("end of stream".into()),
                 },
                 changed = state_changed(&mut self.state), if state_armed => {
                     if changed.is_err() {
@@ -883,40 +942,40 @@ impl Connection {
                     let state = self.state.as_mut().map(|rx| rx.borrow_and_update().clone());
                     #[cfg(test)]
                     tests::between_the_two_steps(self.me.id);
-                    if !self.send_published_results(&mut ws, limit).await {
-                        return;
+                    if let Err(unsent) = self.send_published_results(&mut ws, limit).await {
+                        return Ended::Unsent(unsent);
                     }
                     if let Some(state) = state
-                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventState::NAME, &state, limit).await
+                        && let Err(unsent) = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventState::NAME, &state, limit).await
                     {
-                        return;
+                        return Ended::Unsent(unsent);
                     }
                     // The gap counts from when the event went out, so a send that a busy machine delays cannot
                     // bring the next one closer than the interval.
                     self.state_next = Instant::now() + STATE_INTERVAL;
                 }
                 Some(level) = next_event(&mut self.level) => {
-                    if !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventLevel::NAME, &level, limit).await {
-                        return;
+                    if let Err(unsent) = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventLevel::NAME, &level, limit).await {
+                        return Ended::Unsent(unsent);
                     }
                 }
                 Some(progress) = next_event(&mut self.models) => {
-                    if !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventModels::NAME, &progress, limit).await {
-                        return;
+                    if let Err(unsent) = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventModels::NAME, &progress, limit).await {
+                        return Ended::Unsent(unsent);
                     }
                 }
                 Some((to, result)) = next_event(&mut self.results) => {
                     if to == self.me.id
-                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventResult::NAME, &result, limit).await
+                        && let Err(unsent) = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventResult::NAME, &result, limit).await
                     {
-                        return;
+                        return Ended::Unsent(unsent);
                     }
                 }
                 Some((to, levels)) = next_event(&mut self.devices) => {
                     if to == self.me.id
-                        && !send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventDevices::NAME, &levels, limit).await
+                        && let Err(unsent) = send_event(&mut ws, self.shared.traffic.as_ref(), &self.me, rpc::EventDevices::NAME, &levels, limit).await
                     {
-                        return;
+                        return Ended::Unsent(unsent);
                     }
                 }
             }
@@ -925,36 +984,31 @@ impl Connection {
 
     /// Sends this connection's results that are already published, so that none reaches the client after a state
     /// that ends its session. A session publishes its result before it ends, so a result published before a state
-    /// that was taken is in the channel by then (the watch's and the channel's locks order the two). False when the
-    /// send fails.
+    /// that was taken is in the channel by then (the watch's and the channel's locks order the two).
     async fn send_published_results(
         &mut self,
         ws: &mut WebSocketStream<TcpStream>,
         limit: Duration,
-    ) -> bool {
+    ) -> Result<(), Unsent> {
         let me = self.me.clone();
         let Some(rx) = self.results.as_mut() else {
-            return true;
+            return Ok(());
         };
         loop {
             match rx.try_recv() {
-                Ok((to, result)) => {
-                    if to == me.id
-                        && !send_event(
-                            ws,
-                            self.shared.traffic.as_ref(),
-                            &me,
-                            rpc::EventResult::NAME,
-                            &result,
-                            limit,
-                        )
-                        .await
-                    {
-                        return false;
-                    }
+                Ok((to, result)) if to == me.id => {
+                    send_event(
+                        ws,
+                        self.shared.traffic.as_ref(),
+                        &me,
+                        rpc::EventResult::NAME,
+                        &result,
+                        limit,
+                    )
+                    .await?;
                 }
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(_) => return true,
+                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return Ok(()),
             }
         }
     }
@@ -1147,6 +1201,15 @@ impl Connection {
                 format!("The models folder cannot be used: {err}"),
             ),
         }
+    }
+
+    /// Whether the connection subscribed to any events.
+    fn subscribed(&self) -> bool {
+        self.state.is_some()
+            || self.level.is_some()
+            || self.models.is_some()
+            || self.results.is_some()
+            || self.devices.is_some()
     }
 
     fn subscribe(&mut self, params: EventsSubscribeParams) -> Result<Empty, RpcError> {
@@ -1354,6 +1417,46 @@ mod tests {
 
     fn code_of(result: Result<(), RpcError>) -> Option<ErrorCode> {
         result.err().and_then(|e| e.error_data()).map(|d| d.code)
+    }
+
+    #[test]
+    fn every_end_of_a_connection_but_the_stop_says_who_closed_it_and_why() {
+        assert_eq!(Ended::Stopping.reason(), None);
+        // herdr-app's WebSocket drops a mod that falls behind with a close frame without a code (#47).
+        assert_eq!(
+            Ended::ClientClosed(None).reason().unwrap(),
+            "the client closed it (no code)"
+        );
+        assert_eq!(
+            Ended::ClientClosed(Some(CloseCode::Normal))
+                .reason()
+                .unwrap(),
+            "the client closed it (code 1000)"
+        );
+        assert!(
+            Ended::ClientGone("end of stream".into())
+                .reason()
+                .unwrap()
+                .contains("without closing it (end of stream)")
+        );
+        assert!(
+            Ended::Unsent(Unsent::TimedOut)
+                .reason()
+                .unwrap()
+                .contains("reads too slowly")
+        );
+        assert!(
+            Ended::Unsent(Unsent::Failed("broken pipe".into()))
+                .reason()
+                .unwrap()
+                .contains("broken pipe")
+        );
+        assert!(
+            Ended::Refused("a binary frame")
+                .reason()
+                .unwrap()
+                .contains("the service closed it")
+        );
     }
 
     #[test]

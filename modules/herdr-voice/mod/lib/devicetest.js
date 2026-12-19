@@ -52,6 +52,8 @@ export class DevicePicker {
     this.starting = false;
     /** The row the arrow keys are on, -1 for none. */
     this.highlight = -1;
+    /** The connection closed while the picker was open: its test starts again on the next one (suspend). */
+    this.resume = false;
     // Counts starts and closes, so a `devices.monitor` answer that comes after either is not taken as current.
     this.generation = 0;
   }
@@ -113,8 +115,18 @@ export class DevicePicker {
   async hide(call) {
     const running = this.starting || (this.testId && !this.testEnded);
     this.generation++;
-    Object.assign(this, { open: false, testId: null, test: null, testEnded: false, starting: false, highlight: -1 });
+    Object.assign(this, { open: false, testId: null, test: null, testEnded: false, starting: false, resume: false, highlight: -1 });
     if (running) await call("devices.unmonitor", {}).catch(() => {});
+  }
+
+  /**
+   * The connection the test ran on closed: the picker stays open, on the same row, its bars still, until `listen`
+   * on a new connection (`resume` set) or `hide`. Earful ended the test with the connection.
+   */
+  suspend() {
+    if (!this.open) return;
+    this.generation++;
+    Object.assign(this, { testId: null, testEnded: false, starting: true, resume: true });
   }
 
   /** Picks `id` (`system` for the default): the picker closes and its test stops. Returns `id`. */
@@ -132,9 +144,11 @@ export function pickerKeyAction(key) {
 
 /**
  * The popup's connection to Earful with its microphone picker: one connection at a time, and no test once the
- * popup has closed. `client` is an RpcClient (`call`, `close`, `onClose`). When Earful closes the connection (it
- * stopped, or dropped a client that read too slowly, #47), the client is let go, so the next action connects again,
- * and `onDrop()` tells the popup.
+ * popup has closed. `client` is an RpcClient (`call`, `close`, `onClose`). When the connection closes by itself, the
+ * client is let go, so the next action connects again, and `onDrop()` tells the popup. Earful closes it when it
+ * stops; herdr-app closes it when the mod falls 8 messages behind in reading, which the live levels (10 a second)
+ * can do on a loaded machine (#47). An open microphone list stays open; `resume()` restarts its test once the popup
+ * has connected again.
  */
 export class PickerConnection {
   constructor({ onDrop = null } = {}) {
@@ -162,7 +176,7 @@ export class PickerConnection {
       if (this.client !== client) return;
       this.client = null;
       // Earful ends a device test with its connection; nothing is left to stop.
-      this.picker.hide(async () => {});
+      this.picker.suspend();
       if (!this.closed) this.onDrop?.();
     });
     return client;
@@ -181,6 +195,21 @@ export class PickerConnection {
   async showPicker(active, at) {
     if (this.closed || !this.client) return;
     await this.picker.present(this.call, active, at);
+  }
+
+  /**
+   * After a dropped connection: starts the test of a picker the drop left open again, on the new connection (none
+   * during a dictation, `active`); without a connection the picker closes.
+   */
+  async resume(active) {
+    const p = this.picker;
+    if (!p.resume) return;
+    if (!this.client || this.closed) {
+      await p.hide(async () => {});
+      return;
+    }
+    Object.assign(p, { resume: false, starting: false, testEnded: true });
+    await p.listen(this.call, active);
   }
 
   /** Closes the picker and stops its test, keeping the connection (for setup, which has its own). */

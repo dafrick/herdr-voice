@@ -22,6 +22,16 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
   your layout list. Herdr's "Herdr" gets no spot: there a herdr notification says the key can't dictate, and how to
   add the mic. "Not here" (or "Voice: no mic spot in this layout") keeps the spot out of a layout.
 - "Voice: press the message's button" in the palette runs a message's button by key.
+- On a busy machine, the settings' microphone list no longer closes, and Copy no longer fails, when the popup's
+  connection to Earful drops while the live levels run (#47). herdr-app closes the connection of a mod that falls
+  8 messages behind in reading; the popup now connects again by itself, waiting a little longer after each drop,
+  and the list's levels go on. Copy and Clear try again on the new connection; Insert again and Save only when
+  their request never left, and otherwise say they couldn't confirm it, so you can check before you try again.
+  The log says why each connection closed.
+- A dictation survives such a drop of the mic's connection: the mic connects again while Earful runs, and the key
+  or × pressed meanwhile still finishes or cancels it. "Dictation lost · Earful stopped" shows only when Earful
+  really stopped.
+- Setup connects again by itself after a drop too, and its microphone test goes on.
 
 ### What you need
 

@@ -351,14 +351,27 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 
 #### Scenario: Earful unreachable
 - **WHEN** the popup cannot connect to Earful, or Earful does not answer within 10 seconds, or the connection drops
-  and connecting again fails, or it drops within 5 seconds of being made
+  and connecting again fails
 - **THEN** the popup says "Couldn't reach Earful" with "Retry", not "Loading…" for ever; Retry connects again, and
   the settings typed but not saved stay
-- **AND** when a connection that had worked for 5 seconds or more drops while the popup is open, the popup connects
-  again by itself, the settings typed but not saved stay, and the next action uses the new connection
-- **AND** an action the dropped connection failed runs once more on a new connection, except Insert again once its
-  request was sent (it may have pasted), and one pressed while the popup connects again waits for it, saying
-  "Connecting to Earful…"
+- **AND** when a connection drops while the popup is open (herdr-app closes the connection of a mod that reads too
+  slowly, which a busy machine can cause while the microphone list shows live levels), the popup connects again by
+  itself after a wait that doubles with each drop in the last minute, from 250 ms up to 5 seconds; the settings typed
+  but not saved stay, an open microphone list stays open with its levels live again, and the next action uses the
+  new connection
+- **AND** it says "Couldn't reach Earful: it stopped" with Retry instead when the connection dropped within 5
+  seconds of being made and `earful status` finds no service (a status that does not answer in time is no proof),
+  and "Couldn't reach Earful: the connection keeps closing" with Retry after five connections in a row dropped
+  before they answered their first calls
+- **AND** an action the dropped connection failed runs again on a new connection, up to three tries in all; Copy,
+  Copy without replacements, Clear, the microphone pick and a model download's cancel do so freely; Insert again,
+  Save and a model download only when their request was never sent (one sent may have pasted, saved or started);
+  an action pressed while the popup connects again waits for it, saying "Connecting to Earful…"
+- **AND** an action that failed keeps saying so when the popup connects again by itself; after a Save sent as the
+  connection dropped, the popup says "Saved ✓" once the settings read back show it arrived, and otherwise "Couldn't
+  confirm the save: check the settings and try again"; after Insert again, "Couldn't confirm the insert: check the
+  pane before you insert again"; a model download sent as the connection dropped goes on, and ends once the new
+  connection's progress or model list says so
 
 #### Scenario: Button feedback
 - **WHEN** the person clicks Copy
@@ -491,6 +504,19 @@ to dictate" and start nothing.
   dictation before it closes the connection
 - **THEN** the control shows that the dictation was lost ("Dictation lost · Earful stopped"), never "Discarded",
   and the next press connects again
+
+#### Scenario: Connection drops while Earful keeps running during a dictation
+- **GIVEN** the mod is connected and a dictation it started is starting or recording
+- **WHEN** herdr-app closes the connection (it reads too slowly on a busy machine) while Earful keeps running
+- **THEN** the mod connects again by itself, while `earful status` does not show that the service stopped (a status
+  that does not answer in time is no proof), and the control goes on showing the dictation
+- **AND** a press of the key or × meanwhile waits for the new connection and finishes or cancels the dictation; one
+  the drop failed is sent again; when no connection can be made, `earful finish` or `earful cancel` does it, so the
+  microphone never stays open because of a drop
+- **AND** a dictation whose start was sent before the drop is the mod's when the new connection's state lists it,
+  and the mod never says it couldn't start it
+- **AND** only when the service is known to have stopped does the control say "Dictation lost · Earful stopped";
+  when connecting again fails otherwise it says "Dictation lost · Couldn't reach Earful"
 
 #### Scenario: Service exits when idle
 - **GIVEN** the mod is connected and the service exits after its idle time

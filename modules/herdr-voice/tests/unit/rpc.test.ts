@@ -1,8 +1,14 @@
 // The mod's JSON-RPC client (mod/lib/rpc.js) against a fake socket.
-import { test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { CONNECTION_CLOSED, EarfulError, RpcClient } from "../../mod/lib/rpc.js";
+import { CONNECTION_CLOSED, EarfulError, QUEUE_FULL, RpcClient } from "../../mod/lib/rpc.js";
+
+// A connection that ends by itself is logged (run()); the tests end theirs that way, so the log stays quiet here.
+beforeEach(() => {
+  mock.restoreAll();
+  mock.method(console, "error", () => {});
+});
 
 /** A socket whose `read()` hands out what `push` gives it; `end()` closes it. */
 function fakeSocket() {
@@ -100,4 +106,28 @@ test("a close says whether the request was sent: a pending call may have run, an
   await assert.rejects(c.call("result.deliver", { sink: "herdr-terminal" }), (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED && e.unsent === true);
   const broken = new RpcClient({ ...fakeSocket(), write: async () => Promise.reject(new Error("broken pipe")) });
   await assert.rejects(broken.call("result.copy", {}), (e: InstanceType<typeof EarfulError>) => e.code === CONNECTION_CLOSED && e.unsent === true);
+});
+
+test("a connection that closes by itself is logged with why; one the mod closes is not (#47)", async (t) => {
+  const logged: string[] = [];
+  mock.restoreAll();
+  t.mock.method(console, "error", (line: string) => logged.push(line));
+  // herdr-app's WebSocket after it dropped a reader that fell behind: the next read fails.
+  const dropped = new RpcClient({ read: async () => Promise.reject(new Error("WebSocket connection is closed")), write: async () => {}, close: async () => {} });
+  await dropped.run();
+  assert.equal(dropped.closed, true);
+  assert.equal(dropped.closeReason, "WebSocket connection is closed");
+  assert.deepEqual(logged, ["herdr-voice: the connection to Earful closed: WebSocket connection is closed"]);
+  const s = fakeSocket();
+  const mine = new RpcClient(s);
+  const running = mine.run();
+  mine.close();
+  await running;
+  assert.equal(logged.length, 1, "closing it on purpose logs nothing");
+});
+
+test("herdr's full command queue is its own error: the connection is fine and nothing was sent (#47 review, finding 10)", async () => {
+  const c = new RpcClient({ ...fakeSocket(), write: async () => Promise.reject(new Error("WebSocket command queue is full")) });
+  await assert.rejects(c.call("result.copy", {}), (e: InstanceType<typeof EarfulError>) => e.code === QUEUE_FULL && e.unsent === true);
+  assert.equal(c.closed, false);
 });

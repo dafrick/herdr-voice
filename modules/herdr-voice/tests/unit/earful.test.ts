@@ -258,9 +258,9 @@ test("the version the mod says in hello is the version in mod.json", () => {
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { RECONNECT_AFTER_MS, loadSettings, reconnectAfterDrop, withReconnect } from "../../mod/lib/earful.js";
+import { RECONNECT_AFTER_MS, Reconnects, loadSettings, reconnectAfterDrop, serviceState, withReconnect } from "../../mod/lib/earful.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { CONNECTION_CLOSED, EarfulError } from "../../mod/lib/rpc.js";
+import { CONNECTION_CLOSED, EarfulError, QUEUE_FULL } from "../../mod/lib/rpc.js";
 
 test("loadSettings: an Earful that takes the connection but never answers times out (review of #51)", async () => {
   const silent = { call: () => never() };
@@ -281,7 +281,42 @@ test("a connection that dropped soon after it was made is not made again by itse
   assert.equal(reconnectAfterDrop(null, 50_000), false);
 });
 
-/** A close that failed a call already sent (it may have run), and one before the call left the mod. */
+test("serviceState: after a drop, whether the service runs, has stopped, or can't be told (#47 review, finding 3)", async () => {
+  const asked: string[][] = [];
+  const exec = (r: { code: number; stdout: string } | Error) => async (bin: string, args: string[]) => {
+    asked.push([bin, ...args]);
+    if (r instanceof Error) throw r;
+    return { ...r, stderr: "" };
+  };
+  assert.equal(await serviceState(exec({ code: 0, stdout: '{"running": true, "pid": 7}' }), "/bin/earful"), "running");
+  assert.deepEqual(asked[0], ["/bin/earful", "status", "--json"]);
+  // `earful status` looked and found no service: that proves it stopped.
+  assert.equal(await serviceState(exec({ code: 0, stdout: '{"running": false}' }), "/bin/earful"), "stopped");
+  // No answer in time (a starved machine), a failed run, or output it can't read prove nothing.
+  assert.equal(await serviceState(exec(new Error("timed out")), "/bin/earful"), "unknown");
+  assert.equal(await serviceState(exec({ code: 1, stdout: "" }), "/bin/earful"), "unknown");
+  assert.equal(await serviceState(exec({ code: 0, stdout: "not json" }), "/bin/earful"), "unknown");
+  assert.equal(await serviceState(async () => ({ code: 0, stdout: "{}", stderr: "" }), null), "unknown");
+});
+
+test("Reconnects: each drop in a minute doubles the wait before connecting again, up to 5 s (#47 review, finding 7)", () => {
+  const r = new Reconnects();
+  const waits = [0, 2_000, 4_000, 6_000, 8_000, 10_000, 12_000].map((t) => r.dropped(t, { worked: true }));
+  assert.deepEqual(waits, [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000]);
+  // A quiet minute later, a drop waits the shortest time again.
+  assert.equal(r.dropped(80_000, { worked: true }), 250);
+});
+
+test("Reconnects: five connections in a row that dropped before they worked stop it, until Retry (#47 review, finding 7)", () => {
+  const r = new Reconnects();
+  // herdr-app dropping a slow reader still lets each connection load: it never stops for that.
+  for (let t = 0; t < 20; t++) assert.notEqual(r.dropped(t * 3_000, { worked: true }), null);
+  for (let i = 0; i < 4; i++) assert.notEqual(r.dropped(70_000 + i, { worked: false }), null);
+  assert.equal(r.dropped(70_010, { worked: false }), null);
+  r.reset();
+  assert.equal(r.dropped(200_000, { worked: false }), 250);
+});
+
 const closed = () => new EarfulError(CONNECTION_CLOSED, "the connection closed");
 const unsent = () => Object.assign(new EarfulError(CONNECTION_CLOSED, "the connection is closed"), { unsent: true });
 
@@ -308,7 +343,7 @@ test("withReconnect: an action that is not safe to repeat (Insert again) runs ag
   assert.equal(tries, 2);
 });
 
-test("withReconnect: an action the dropped connection failed runs once more on a new connection (#47)", async () => {
+test("withReconnect: an action the dropped connection failed runs again on a new connection (#47)", async () => {
   const first = { name: "first" };
   const second = { name: "second" };
   const clients = [first, second];
@@ -325,7 +360,42 @@ test("withReconnect: an action the dropped connection failed runs once more on a
   assert.deepEqual(used, ["first", "second"]);
 });
 
-test("withReconnect: only once, and only for a closed connection", async () => {
+test("withReconnect: the connection that failed the call is closed before it asks for another, so it never gets the dead one back (#47)", async () => {
+  // herdr-app refuses the write at once, before the connection's reader has noticed it closed: the popup would hand
+  // back the same connection, and the call sent on it again never answered.
+  const dead = { closed: false, close() { this.closed = true; } };
+  const fresh = { closed: false, close() { this.closed = true; } };
+  const used: string[] = [];
+  const value = await withReconnect(
+    async () => (dead.closed ? fresh : dead),
+    async (c: typeof dead) => {
+      used.push(c === dead ? "dead" : "fresh");
+      if (c === dead) throw closed();
+      return "copied";
+    },
+  );
+  assert.equal(value, "copied");
+  assert.deepEqual(used, ["dead", "fresh"]);
+  assert.equal(fresh.closed, false);
+});
+
+test("withReconnect: on a machine so busy that the new connection drops too, Copy still gets through (#47)", async () => {
+  // Under the stress path herdr-app dropped the connection every few seconds, and a Copy that took a second could
+  // lose its connection twice.
+  let tries = 0;
+  const value = await withReconnect(
+    async () => ({ close() {} }),
+    async () => {
+      tries += 1;
+      if (tries < 3) throw closed();
+      return "copied";
+    },
+  );
+  assert.equal(value, "copied");
+  assert.equal(tries, 3);
+});
+
+test("withReconnect: at most three tries, and only for a closed connection", async () => {
   let calls = 0;
   await assert.rejects(
     withReconnect(async () => ({}), async () => {
@@ -334,7 +404,7 @@ test("withReconnect: only once, and only for a closed connection", async () => {
     }),
     (e: { code: number }) => e.code === CONNECTION_CLOSED,
   );
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   calls = 0;
   await assert.rejects(
     withReconnect(async () => ({}), async () => {
@@ -344,6 +414,28 @@ test("withReconnect: only once, and only for a closed connection", async () => {
     /busy/,
   );
   assert.equal(calls, 1);
+});
+
+test("withReconnect: herdr's full command queue is tried again on the same, healthy connection (#47 review, finding 10)", async () => {
+  const full = () => Object.assign(new EarfulError(QUEUE_FULL, "could not send result.copy: WebSocket command queue is full"), { unsent: true });
+  let closedIt = false;
+  let gets = 0;
+  const client = { close: () => (closedIt = true) };
+  let tries = 0;
+  const slept: number[] = [];
+  const value = await withReconnect(
+    async () => (gets++, client),
+    async () => {
+      tries += 1;
+      if (tries === 1) throw full();
+      return "copied";
+    },
+    { repeatable: false, sleep: async (ms: number) => void slept.push(ms) },
+  );
+  assert.equal(value, "copied");
+  assert.equal(closedIt, false);
+  assert.equal(gets, 1);
+  assert.equal(slept.length, 1);
 });
 
 test("withReconnect: no connection to be had gives null, and the action does not run", async () => {

@@ -109,6 +109,8 @@ test("a lost connection loses our dictation, and only then says so", () => {
   const c = started();
   assert.equal(c.disconnected().text, "Dictation lost · Earful stopped");
   assert.equal(c.active(), false);
+  // Only when it is known that Earful stopped does the mic say so (#47 review, finding 3).
+  assert.equal(started().disconnected({ stopped: false }).text, "Dictation lost · Couldn't reach Earful");
 });
 
 test("busy shows over the recording and names where it is", () => {

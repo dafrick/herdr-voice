@@ -124,6 +124,15 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   "Voice: press the message's button" and "Voice: no mic spot in this layout" by key; the mic records for journeys
   only what it draws, and journey J1.8 "Without the mic" (removed, your own layout, Terminals, Herdr, Not here,
   every layout in turn) and J1.2 "Skip, use the key" check that every state of a dictation is drawn at the spot
+- [x] 7.19 The popup's connection dropped under load (#47): herdr-app's WebSocket closes a connection once 8
+  messages wait unread, which the microphone list's live levels (10 a second) reach when the machine is busy. The
+  popup, setup and the mic connect again by themselves, after a wait that grows with each drop; the microphone list
+  stays open and its test starts again; an action the drop failed tries again on a new connection, Insert again,
+  Save and a model download only when never sent; an action's failure stays on screen; a key press or × during the
+  mic's reconnect still finishes or cancels (by the CLI when no connection can be had), and a start sent before the
+  drop is adopted; a status that does not answer is not a stop; the mod and Earful log how each connection ended
+  (specs "Earful unreachable", "Connection drops while Earful keeps running during a dictation");
+  `just journey-stress-run` reproduces it
 
 ## 8. Release
 
