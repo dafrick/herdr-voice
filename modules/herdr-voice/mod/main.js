@@ -47,7 +47,7 @@ import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox,
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
-import { NOTICE, OPT_OUT_KEY, PLACING_KEY, keepSlot, leaveOut, placeMic } from "./lib/placement.js";
+import { NOTICE, OPT_OUT_KEY, keepSlot, leaveOut, placeMic } from "./lib/placement.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
@@ -134,9 +134,9 @@ class Mic {
     this.leader.release();
     this.client?.close();
     // Closed, maybe because herdr shows another layout: the keeper gives that one the slot if it has none (design 24).
-    // Not when the mod changed this layout itself just now (Add, Remove, Not here): that is no switch.
-    const ours = Date.now() - (Number(shared(PLACING_KEY)) || 0) < OURS_MS;
-    if (!checking() && shared(SETUP_DONE_KEY) === true && !ours) SlotKeeper.open(this.layoutName, this.journey);
+    // It opens on every close, the mod's own changes of this layout too: herdr names the new layout only after it
+    // closed this copy, so only the keeper, a moment later, can tell a switch from a change (review of #64).
+    if (!checking() && shared(SETUP_DONE_KEY) === true) SlotKeeper.open(this.layoutName, this.journey);
   }
 
   /** Shows this hidden copy's one-time notice when it is due; returns whether it did. */
@@ -847,9 +847,6 @@ class Mic {
   }
 }
 
-/** How long a layout change of the mod's own (PLACING_KEY) keeps the closing copy from opening a keeper. */
-const OURS_MS = 3000;
-
 /**
  * Layout files by name, for lib/placement.js keepSlot and leaveOut: `read` gives `{text, tree}` (null: no file or
  * not JSON); `write` is refused unless the file's text is still `expected` (null: no file), so a layout changed
@@ -863,7 +860,6 @@ function layoutFiles(cx) {
     layouts,
     shared,
     setShared,
-    now: () => Date.now(),
     sleep: (ms) => cx.sleep(ms),
     read: async (name) => {
       try {
@@ -927,6 +923,13 @@ class KeyCatcher {
     const p = props() ?? {};
     if (checking()) return;
     const name = shared("layout");
+    // herdr keeps a window with the layout shown when it opens it, which a quick switch can make another layout
+    // than "Herdr" (review of #64): there it would answer the key beside the mic. Closed this way, it stays closed.
+    if (name !== "main") {
+      closeOverlay(p.overlay);
+      return;
+    }
+    if (p.journey === true) setShared(JOURNEY_KEY, { shown: ["nothing"], held: false });
     const seen = shared(NOTICES_KEY) ?? {};
     if (shared(SETUP_DONE_KEY) === true && seen[name] !== NOTICE.switched) {
       setShared(NOTICES_KEY, { ...seen, [name]: NOTICE.switched });

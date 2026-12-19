@@ -66,13 +66,14 @@ for good, until you add the mic there.
 
 What it writes, and how to undo it:
 - **Your own layouts:** one invisible float (`herdr-voice-mic`) in `layouts/<name>.json` in herdr's folder. "Not
-  here" takes it out and keeps it out.
+  here" takes it out and keeps it out until you choose "Add the mic" in that layout.
 - **Herdr's "Terminals" and "Herdr 98"** take no changes, so herdr shows a copy of them instead, with the spot:
   "Terminals + key" (`layouts/terminals-key.json`). It is written once and then left as you make it. To remove it,
   choose "Not here" there, then delete the file.
 - **Herdr's own "Herdr"** gets no spot: herdr's "next layout" starts from it, and a copy would make it skip
   layouts. There a herdr notification says once that the key can't dictate, and the key says so again; a click
-  opens the settings. Use "Add the mic" ("Herdr + mic") for the mic and its spot.
+  opens the settings. Use "Add the mic" ("Herdr + mic") for the mic and its spot. To stop the notifications, run
+  "Voice: no mic spot in this layout" from the palette there; "Add the mic" undoes it.
 A layout herdr starts on that never had a copy of the mod has no spot yet; there "Voice: start or finish" offers
 "Add the mic".
 
