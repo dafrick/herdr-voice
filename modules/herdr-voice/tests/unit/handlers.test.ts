@@ -261,6 +261,25 @@ test("Save from a click, Enter or the recording limit saves once and says Saved 
   }
 });
 
+test("Saved ✓ goes again once its 1.5 s are up (#65)", async () => {
+  // rc.2 kept "Saved ✓" for good. The timer flash() sets runs here with the cx a timer gets; the handler's own cx has
+  // ended by then and throws when used, so a clear that reached for it would fail here.
+  for (const how of ["click", "enter", "limit"] as const) {
+    const p = popup([]);
+    const run = await handle((cx) => {
+      if (how === "click") clicks.get("hv-save")!({}, cx);
+      else if (how === "enter") keyDown!({ key: "enter" }, cx);
+      else p.limit.handlers.submit({}, cx);
+    });
+    assert.equal(p.flashed, "save");
+    assert.ok(run.timers.length > 0, `Save by ${how} set no timer to clear Saved ✓`);
+    fire(run);
+    await settle(run);
+    assertClean(`Saved ✓ after Save by ${how}`, run);
+    assert.equal(p.flashed, null, `Save by ${how}: Saved ✓ stayed`);
+  }
+});
+
 test("Save pressed again while it is saving sends the settings once (review of #60)", async () => {
   const calls: string[] = [];
   const p = popup(calls);
