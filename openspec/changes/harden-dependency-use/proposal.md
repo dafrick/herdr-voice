@@ -13,27 +13,37 @@ network to a remote X display, and a stuck download cannot be cancelled. The own
 
 ## What Changes
 
-- **Release build environment.** Every build pins AWS-LC to the bundled source (`AWS_LC_SYS_USE_SYSTEM=0`). The
+- **Release build environment.** Every build pins AWS-LC to the bundled source (`AWS_LC_SYS_USE_SYSTEM=0`, forced). The
   baseline and v3 builds use whisper-rs-sys's shipped bindings instead of running bindgen. The release build gets
   an environment allowlist instead of a denylist, with `GGML_CCACHE=OFF` and `GIT_CEILING_DIRECTORIES` set.
 - **Advisories.** The GitHub repository advisories of aws/aws-lc-rs and aws/aws-lc are checked, since RustSec does
   not carry all of them.
-- **Model integrity.** The selected Whisper model's SHA-256 is checked before every load, cached by file identity,
-  as the voice activity model already is. whisper-rs functions that are unsound and unused are banned by lint.
-  Earful moves to whisper.cpp 1.9.6 or later through a patched `whisper-rs-sys`.
+- **Model integrity.** A Whisper model's SHA-256 is checked on the path a dictation takes to the file, on a blocking
+  thread, cached by file identity, as the voice activity model already is. A model that fails it is shown as not
+  installed. whisper-rs functions that are unsound and unused are banned by lint. Earful moves to whisper.cpp 1.9.6
+  or later through a patched `whisper-rs-sys`, by 2027-03-31 or before 0.2.0, whichever comes first.
 - **Local server.** A first message over 4 KiB is refused before it is parsed, and `hello` is parsed into a typed
   struct. When the pending slots are full, the oldest pending connection is closed rather than the newest refused,
   and the hello timeout is shorter. The CLI checks the service's lock before trusting `connection.json`.
 - **Terminal-safe names.** Device names and client names lose their control characters before they are printed or
   sent.
-- **Clipboard.** The `xclip`/`xsel` fallback goes; `wl-copy` is passed `--sensitive`; `result.copy` sanitises its
-  text; the service is started without `WAYLAND_SOCKET`; a non-local `DISPLAY` is refused. Clipboard text is
-  cleared after a while if Earful still owns it (X11 now; Wayland where wl-clipboard-rs allows it).
+- **Clipboard.** The `xclip`/`xsel` fallback goes; when arboard's X11 clipboard dies (a lost X connection, or a
+  synthetic `DestroyNotify` from another X client), Earful reconnects it instead. `wl-copy` is passed
+  `--sensitive`; `result.copy` sanitises its text; the service is started without `WAYLAND_SOCKET`. A `DISPLAY` on
+  another host is refused; loopback (`ssh -X`'s `localhost:N`) and Unix-socket displays still work. Clipboard text
+  is cleared 60 s after each copy by default, if Earful still owns it (X11 and `wl-copy`; not on Wayland with
+  data-control yet); `clipboard_clear_s = 0` keeps it.
+- **What people notice.** With `DISPLAY` on another host, clipboard deliveries end `kept` with
+  `clipboard_unavailable` and the detail "DISPLAY=… is on another host; Earful uses only a display on this
+  machine", where they worked before. Dictated text is gone from the clipboard after 60 s on X11 and `wl-copy`. A
+  setup where arboard fails for good and only `xclip`/`xsel` worked now ends `kept`, with the arboard error in
+  `detail`.
 - **Downloads.** Cancel and stop interrupt a blocked read (`ureq::Agent::shutdown`); a guard always ends an install
   thread's bookkeeping; a stall watchdog and a DNS timeout end a download that makes no progress; TLS offers only
   the X25519MLKEM768 and X25519 key-exchange groups.
 - **Fuzzing.** A cargo-fuzz target for Earful's JSON-RPC parser and `hello`, with a short run as a just recipe.
-- **Records.** The supply-chain notes the audit found wrong are corrected, and two exemptions become delta audits.
+- **Records.** The supply-chain notes the audit found wrong or incomplete are corrected, the signal-hook-registry
+  exemption becomes a delta audit and data-encoding's a full audit.
 
 Out of scope: an offline, reproducible release build (issue #66) and process sandboxing.
 
@@ -53,9 +63,13 @@ Out of scope: an offline, reproducible release build (issue #66) and process san
 
 ## Impact
 
-- `scripts/release.ts`, `.cargo/config.toml`, `nix/earful.nix`, a new check and possibly a workflow.
+- `scripts/release.ts`, `.cargo/config.toml`, `nix/earful.nix`, `scripts/advisory-watch.ts` and a workflow.
 - Earful: `server.rs`, `jsonrpc.rs`, `client.rs`, `cli.rs`, `audio/cpal_source.rs`, `sink/clipboard.rs`,
   `session/mod.rs`, `models/`, `transcribe/whisper.rs`, `clippy.toml`; a `fuzz/` crate.
-- Protocol: a config field for the clipboard clear (a minor version), if the design keeps it as a setting.
-- `modules/earful/supply-chain/` and `add-voice-dictation`'s design: corrected notes.
+- Protocol: a config field for the clipboard clear, `clipboard_clear_s` (protocol 1.2.0).
+- `modules/earful/supply-chain/`: corrected notes and two audits.
+- `openspec/changes/add-voice-dictation/design.md`: the OSS-Fuzz and FIPS wording, the hello limit and pending
+  connections, and the clipboard fallback.
+- `docs/architecture.md`: the clipboard fallback (`xclip`/`xsel`).
+- The dev shell: Xvfb, for the arboard reconnect test.
 - `modules/earful/CHANGELOG.md`: the user-visible changes.
