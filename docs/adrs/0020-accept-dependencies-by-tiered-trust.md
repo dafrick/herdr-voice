@@ -1,6 +1,6 @@
 # 0020. Accept dependencies by tiered trust
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Authors: @dafrick
 - Scope: `**`
@@ -73,7 +73,8 @@ advisory history and how it was handled, maintainers and their history, release 
 adoption) and review the crate's risk surface: build scripts, proc macros, native code, unsafe code, and any
 network, file, process or environment access. A crate MUST NOT be accepted at tier 2 if it parses untrusted input
 that reaches Earful from outside the machine, or if the risk review finds something it cannot explain; it goes to
-tier 3.
+tier 3. A binding that only passes such input on to a native library, and does not parse it itself, MAY be tier 2
+(for example aws-lc-rs, which hands it to AWS-LC); the library is assessed as its own upstream.
 
 Recorded as a `trusted` entry for that publisher and crate, with a shorter end than tier 1 and notes that start
 with "Tier 2:", list the signals seen and say the trust is our own decision.
@@ -94,8 +95,10 @@ SHOULD be cleared before the first release that is not a pre-release.
 - Tier 1: anyone, person or agent, may record it; review checks the evidence. A new import source needs a code
   owner.
 - Tier 2: anyone may prepare the assessment; a code owner approves it.
-- Tier 3: anyone may audit; an agent's audit is marked as such (CONTRIBUTING). Critical crates (ADR 0005) and
-  crates with native code MUST have a person's review before a release ships them.
+- Tier 3: anyone may audit. An AI agent MAY write an audit, but it counts only once a person has reviewed and
+  approved it; until then it MUST be marked as pending human review. A rejected audit is replaced by an exemption or
+  a new audit. Critical crates (ADR 0005) and crates with native code MUST have a person's review before a release
+  ships them.
 - Exemptions: a code owner only.
 
 **When to re-assess.**

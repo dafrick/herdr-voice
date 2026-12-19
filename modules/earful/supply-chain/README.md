@@ -27,7 +27,9 @@ A new import source: add it under `[imports]` in `config.toml` (registry:
 
 ## 3. Tier 2: our supplier assessment
 
-Not allowed for a crate that parses data from outside the machine (HTTP, TLS, downloaded files); go to tier 3.
+Not allowed for a crate that parses data from outside the machine (HTTP, TLS, downloaded files); go to tier 3. A
+binding that only hands such data to a native library without parsing it may stay here: aws-lc-rs is tier 2 (owner
+decision, 2026-12-19), and AWS-LC, the C it binds, is a tier 1 upstream.
 Collect the signals; a crate passes when none is a red flag and most are green:
 
 | Signal                  | Green                                                         | Red flag                                          |
@@ -60,8 +62,14 @@ version's page on crates.io, or `https://crates.io/api/v1/crates/<crate>/<versio
 
 Prefer a delta: `cargo vet suggest` shows `cargo vet diff <crate> <from> <to>` when an audited version exists.
 Otherwise `cargo vet inspect`. Certify with `cargo vet certify <crate> <version>` (or `<from> <to>`) at
-`safe-to-deploy`, or `safe-to-run` for a test-only crate. An agent's audit starts its notes with the prefix in
-[CONTRIBUTING](../../../CONTRIBUTING.md#commands); a person who reviews it replaces the prefix.
+`safe-to-deploy`, or `safe-to-run` for a test-only crate.
+
+An AI agent may write an audit, but it counts only once a person has reviewed and approved it:
+
+- Until then its notes start with `AI-agent audit (not a human attestation; human review pending).`
+- On approval, `who` becomes the reviewer and the pending note is removed: the notes start with `AI-agent audit.`
+- A rejected audit is deleted; the crate goes back to an exemption with an end date (section 5), or gets a new
+  audit.
 
 For a `-sys` crate: audit the Rust, `build.rs` and packaging, and check that the bundled sources match the upstream
 tag it names (diff against a fresh checkout). The upstream library gets its own tier 1 or 2 note.
