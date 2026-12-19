@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use earful_proto::types::{Device, OutcomeCode, SessionState};
+use earful_proto::types::{Device, Need, OutcomeCode, SessionState};
 
 use super::*;
 use crate::audio::{FrameSink, InputInfo, OpenInput, SilenceSource};
@@ -523,6 +523,50 @@ async fn the_model_is_resolved_once_outside_the_state_lock() {
     assert!(engine.status().sessions.is_empty());
 }
 
+#[test]
+fn a_model_is_hashed_once_per_file() {
+    let (tmp, models, store) = models_with(false);
+    let dir = tmp.path();
+    std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
+    let resolve = installed_model(Some(models.clone()), store.clone());
+    let config = store.get();
+    assert!(resolve(&config).is_some());
+    assert!(resolve(&config).is_some());
+    assert_eq!(models.hashed(), 1, "an unchanged file was hashed again");
+    // Replaced by a damaged file of the same size: hashed again, and refused.
+    std::fs::remove_file(dir.join("ggml-w.bin")).unwrap();
+    std::fs::write(dir.join("ggml-w.bin"), b"wwwx").unwrap();
+    assert!(resolve(&config).is_none());
+    assert_eq!(models.hashed(), 2);
+}
+
+#[test]
+fn the_warm_up_tells_subscribers_of_a_damaged_model() {
+    let (tmp, models, _store) = models_with(false);
+    let hub = models.hub();
+    // The right size, the wrong bytes: installed until checked.
+    std::fs::write(tmp.path().join("ggml-w.bin"), b"wwwx").unwrap();
+    models.refresh_needs();
+    assert!(
+        !hub.state().needs.contains(&Need::Model),
+        "needs a model before the check"
+    );
+    assert!(models.list().iter().any(|m| m.id == "w" && m.installed));
+    assert_eq!(models.hashed(), 0, "the listing or the state hashed");
+    let mut watch = hub.watch_state();
+    watch.borrow_and_update();
+    models.warm();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !watch.has_changed().unwrap_or(false) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        watch.borrow_and_update().needs.contains(&Need::Model),
+        "subscribers were not told"
+    );
+    assert!(models.list().iter().any(|m| m.id == "w" && !m.installed));
+}
+
 /// A models folder with a test catalogue: Whisper model `w` (4 bytes) and, when `vad`, a 3-byte voice activity
 /// model `v`.
 fn models_with(vad: bool) -> (tempfile::TempDir, Models, crate::config::Store) {
@@ -585,6 +629,13 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     );
     std::fs::write(dir.join("ggml-w.bin"), b"ww").unwrap();
     assert_eq!(resolve(&config), None, "a Whisper file of the wrong size");
+    // The same size, other bytes: whisper.cpp must never read a file that does not match its SHA-256.
+    std::fs::write(dir.join("ggml-w.bin"), b"wxww").unwrap();
+    assert_eq!(
+        resolve(&config),
+        None,
+        "a Whisper file that does not match its hash"
+    );
 
     // A catalogue without a voice activity model needs only Whisper; no models folder means no model.
     let (tmp, models, store) = models_with(false);
@@ -677,7 +728,7 @@ fn without_a_vad_model_only_test_builds_dictate() {
 #[test]
 fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
     // Earful's own catalogue always names the companion: a resolved model always carries it, so `Vad::Off` cannot
-    // come from it. A Whisper file of the right size without the VAD file does not resolve at all.
+    // come from it. A Whisper file of the right size, without the VAD file, does not resolve at all.
     let catalogue = crate::models::catalogue::Catalogue::builtin();
     assert!(catalogue.vad().is_some());
     let tmp = tempfile::Builder::new()
@@ -698,7 +749,8 @@ fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
         .unwrap()
         .set_len(tiny.size_bytes)
         .unwrap();
-    assert!(models.path("tiny").is_some(), "tiny counts as installed");
+    // Not even the Whisper file passes: its bytes are not tiny's. A file of the right size alone is never a model.
+    assert!(models.path("tiny").is_none());
     let resolve = installed_model(Some(models), store.clone());
     assert_eq!(resolve(&store.get()), None);
 }
