@@ -1,7 +1,7 @@
 # Review: build time (bindgen, clang-sys, libloading, cmake, cc, build scripts)
 
 - **Covers:** bindgen 0.72.1, clang-sys 1.9.1, libloading 0.8.9, cmake 0.1.58, cc 1.14.0, and every build script in Earful's tree.
-- **Records:** `audits.toml`: `clang-sys`, `libloading`, `fs_extra`, `minimal-lexical` and `bitflags` (approved), `wayland-scanner`, `schemars_derive` and `rustc-hash` (pending), `trusted.cc` and `trusted.cmake` (tier 1); bindgen through imported audits.
+- **Records:** `audits.toml`: `clang-sys`, `libloading`, `fs_extra`, `minimal-lexical`, `bitflags`, `wayland-scanner`, `schemars_derive` and `rustc-hash` (approved), `trusted.cc` and `trusted.cmake` (tier 1); bindgen through imported audits.
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 
@@ -452,10 +452,11 @@ Conditions before 0.1.0 (not a pre-release):
 
 ### Records decided on their own
 
-The owner reviewed these records before the report above:
+The owner decided these records on their own; the report above stays pending:
 
 - **Approved** by @dafrick on 2026-12-19: `audits.clang-sys` 1.9.1, `audits.libloading` 0.9.0 -> 0.8.9,
-  `audits.fs_extra` 1.3.0, `audits.minimal-lexical` 0.2.1 and `audits.bitflags` 2.11.1 -> 2.13.2.
+  `audits.fs_extra` 1.3.0, `audits.minimal-lexical` 0.2.1, `audits.bitflags` 2.11.1 -> 2.13.2,
+  `audits.wayland-scanner` 0.31.11, `audits.schemars_derive` 1.2.3 and `audits.rustc-hash` 2.1.1 -> 2.1.5.
 - **Comment on libloading:** "why not use 0.9.0?"
   - **Answer:** clang-sys 1.9.1, which bindgen uses to load libclang, requires `libloading = "0.8"`, and Earful
     cannot choose a version for it without patching clang-sys. Upstream PR KyleMayes/clang-sys#211 (bump to 0.9)
@@ -492,3 +493,16 @@ The notes of the approved audits, as the agent wrote them; `audits.toml` keeps o
   #[bitflags(flag_name = ...)] renaming through token-tree macros that emit a private module of name constants,
   Flags::all_named() and iter_equal_names() (a safe iterator over FLAGS), and all() computed in a const. No new
   unsafe (external.rs 2, internal.rs 1, unchanged), no dependency changes, no build.rs, no I/O.
+- **wayland-scanner 0.31.11** (`safe-to-deploy`): Proc macro, compile time only. Opens only the protocol XML path the
+  calling crate gives (relative to CARGO_MANIFEST_DIR) and parses it with quick-xml. The generated client and server
+  code contains no unsafe; the only unsafe is in c_interfaces, used for the sys backend. rustfmt is spawned only in
+  tests.
+- **schemars_derive 1.2.3** (`safe-to-deploy`): Proc macro, 3.2k lines, #![forbid(unsafe_code)], no build.rs, no file,
+  environment, process or network access (include_str! only for its own docs). Dependencies proc-macro2, quote, syn,
+  serde_derive_internals. The generated JsonSchema impls refer only to ::core, ::alloc and schemars::_private helpers
+  and contain no unsafe. Attribute parsing and code generation read, not every branch traced. Reviewed 1.2.3 directly
+  (a delta from Embark's 0.8.12 would be about 4.5k changed lines).
+- **rustc-hash 2.1.1 -> 2.1.5** (`safe-to-deploy`): Hash-function changes only: the 32-bit finish xors with a 15-bit
+  rotate, a FAST_WIDE_MUL const selects the multiply_mix path, multiplies are wrapping, and the bulk byte loop is
+  rewritten with chunks_exact (same coverage). Default is derived; the optional rand dep moves 0.8 -> 0.9; CI
+  workflows are hash-pinned. No unsafe, no build.rs, no I/O. Build-time only in earful (bindgen).

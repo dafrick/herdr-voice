@@ -1,7 +1,7 @@
 # Review: local server (tungstenite, tokio-tungstenite, serde_json, tokio, signal-hook-registry)
 
 - **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 in part.
-- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (pending), `trusted.serde_json` and `trusted.tokio` (tier 1), `trusted.data-encoding` (tier 2). `config.toml`: exemption `signal-hook-registry`.
+- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `trusted.data-encoding` (tier 2). `config.toml`: exemption `signal-hook-registry`.
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 
@@ -293,3 +293,30 @@ Draft upstream issue text for R5 (not filed):
 - **Date:** —
 - **Conditions:** —
 - **Comments:** —
+
+### Records decided on their own
+
+The owner decided these records on their own; the report above stays pending:
+
+- **Approved** by @dafrick on 2026-12-19: `audits.tungstenite` 0.30.0, `audits.tokio-tungstenite` 0.30.0.
+
+## Audit notes
+
+The notes of the approved audits, as the agent wrote them; `audits.toml` keeps only a summary of each.
+
+- **tungstenite 0.30.0** (`safe-to-deploy`): Full review of src/ (5519 lines) with the handshake feature; TLS
+  (native-tls/rustls) and url are off. No build.rs, no proc macros. Five unsafe uses, all sound: align_to_mut::<u32>
+  for XOR masking; three from_utf8_unchecked on prefixes already validated by std::str::from_utf8 (valid_up_to) or on
+  Utf8Bytes, whose constructors validate; one pub unsafe fn from_bytes_unchecked the crate never calls. The frame
+  parser checks the 64-bit length against max_frame_size before narrowing or reserving (so callers must keep a frame
+  limit set; Earful sets 1 MiB); it rejects reserved opcodes and RSV bits, non-final or over-125-byte control frames
+  and unmasked client frames; fragmented messages are checked against max_message_size with overflow-safe arithmetic;
+  text is UTF-8 validated incrementally. The handshake uses httparse (at most 124 headers) and caps the request at 64
+  KiB / 512 reads; it does not check Host or Origin (Earful does). No filesystem or process access; TcpStream::connect
+  and DNS exist only in the blocking connect helper, which Earful does not call.
+- **tokio-tungstenite 0.30.0** (`safe-to-deploy`): Full review of src/ (1267 lines): lib.rs, compat.rs, handshake.rs,
+  stream.rs, and connect.rs/tls.rs, which compile only with the connect or TLS features (off for Earful, which uses
+  only handshake). No unsafe, no build.rs, no proc macros. With these features it does no DNS, connect, filesystem or
+  process access; it only drives the AsyncRead/AsyncWrite stream the caller passes. compat.rs maps tokio polling to
+  std Read/Write through AtomicWaker proxies; the Stream/Sink impls delegate to tungstenite and pass its size limits
+  through. Logging is trace/debug of states only.

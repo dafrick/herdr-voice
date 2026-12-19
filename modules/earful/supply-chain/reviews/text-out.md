@@ -1,7 +1,7 @@
 # Review: text out (arboard, wl-clipboard-rs, wayland-rs, x11rb)
 
 - **Covers:** arboard 3.7.0, wl-clipboard-rs 0.9.5, wayland-client 0.31.15, wayland-backend 0.3.17, wayland-sys 0.31.11, x11rb 0.13.2, x11rb-protocol 0.13.2.
-- **Records:** `audits.toml`: `arboard` (approved), `wl-clipboard-rs`, `wayland-client` and `wayland-sys` (pending), `trusted.wayland-backend`, `trusted.x11rb` and `trusted.x11rb-protocol` (tier 2).
+- **Records:** `audits.toml`: `arboard`, `wl-clipboard-rs`, `wayland-client` and `wayland-sys` (approved), `trusted.wayland-backend`, `trusted.x11rb` and `trusted.x11rb-protocol` (tier 2).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
@@ -352,16 +352,18 @@ Protocols:
 
 ### Records decided on their own
 
-The owner reviewed this record before the report above:
+The owner decided these records on their own; the report above stays pending:
 
 - `audits.arboard` 3.7.0: **approved** by @dafrick on 2026-12-19.
   - **Condition:** re-audit before Earful ships on Windows or macOS. The Windows and macOS backends were only
     scanned, because they are not built for Linux.
   - **Comment:** "We should mark it away so that once we support Windows and Mac OS, we will reassess this."
+- `audits.wl-clipboard-rs` 0.9.5, `audits.wayland-client` 0.31.15 and `audits.wayland-sys` 0.31.11: **approved** by
+  @dafrick on 2026-12-19.
 
 ## Audit notes
 
-The notes of the approved audit, as the agent wrote them; `audits.toml` keeps only a summary.
+The notes of the approved audits, as the agent wrote them; `audits.toml` keeps only a summary of each.
 
 - **arboard 3.7.0** (`safe-to-deploy`): Linux paths reviewed in full: platform/linux/{mod,wayland,x11}.rs, lib.rs,
   common.rs. No unsafe on Linux; reads only WAYLAND_DISPLAY; connects to the X server through x11rb's
@@ -369,3 +371,15 @@ The notes of the approved audit, as the agent wrote them; `audits.toml` keeps on
   selection, as X11 is designed); adds the x-kde-passwordManagerHint exclusion when asked; atom names are cached
   with Box::leak (small, bounded). The Windows and macOS backends (67 unsafe, mostly the image-data feature, off
   here) were only scanned; they are cfg-gated and never compiled on Linux.
+- **wl-clipboard-rs 0.9.5** (`safe-to-deploy`): No unsafe. Connects to the Unix socket named by WAYLAND_DISPLAY /
+  XDG_RUNTIME_DIR. Copy keeps the data in memory (Source::Bytes) and writes it to the pipe fd the compositor provides;
+  no temp files (the temp-file error variants are unused) and no process spawning. tree_magic_mini is called only for
+  MimeType::Autodetect; arboard passes MimeType::Text. A background serving thread is used outside foreground mode. An
+  unwrap on an unknown seat lets a misbehaving compositor cause a panic (denial of service only).
+- **wayland-client 0.31.15** (`safe-to-deploy`): 2k lines, 1 unsafe: connect_to_env takes the fd from WAYLAND_SOCKET
+  (OwnedFd::from_raw_fd, sets CLOEXEC, then env::remove_var) or connects to WAYLAND_DISPLAY under an absolute
+  XDG_RUNTIME_DIR, as libwayland does. event_queue and globals are safe code. build.rs only emits check-cfg.
+- **wayland-sys 0.31.11** (`safe-to-deploy`): Built without features here, so only common.rs compiles: repr(C) types
+  plus unsafe impl Send/Sync on wl_interface for static tables. The client, server, cursor and egl modules are dlib
+  FFI declarations; the server container_of listener helpers were reviewed. build.rs only runs a pkg-config probe for
+  enabled features (none here). No network or file access.
