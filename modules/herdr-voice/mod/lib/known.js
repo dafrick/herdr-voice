@@ -49,6 +49,7 @@ export const ERROR = known("ErrorCode", [
   "error_model",
   "no_result",
   "clipboard_unavailable",
+  "invalid_config",
 ]);
 export const EVENT = knownEvents(["event.state", "event.level", "event.result", "event.models", "event.devices"]);
 /** The topic of each event the mod follows, from the schema. */

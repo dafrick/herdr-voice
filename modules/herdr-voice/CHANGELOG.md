@@ -7,6 +7,12 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ### Changes since 0.1.0-rc.2
 
+- Save in the settings works again: it showed "cx is no longer valid: …" after saving, and Copy and Insert again
+  could too. When saving fails, the settings say why in plain words.
+- Enter in the recording limit saves, as Enter does elsewhere in the settings.
+- "Remove the mic" and "Add the mic" say they worked ("Mic removed ✓", "Mic added ✓"). They take effect at once, so
+  Save stays off.
+
 ### What you need
 
 - herdr-app <tested version> (the version this release was tested with), from https://herdr.dev/download.

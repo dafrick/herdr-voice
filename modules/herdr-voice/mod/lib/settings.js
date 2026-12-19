@@ -1,6 +1,7 @@
 // The popup's settings as plain data (herdr-app-ui spec "Result and settings popup", design 22): the language and
 // model lists, what counts as unsaved, and what a button says after it worked. No herdr or gpui calls here, so its
 // tests run in Node (tests/unit/settings.test.ts).
+import { ERROR } from "./known.js";
 
 /**
  * The languages Whisper knows that have an ISO 639-1 code, by the code Earful takes (`config.language`; whisper.cpp
@@ -147,4 +148,37 @@ export const FLASH_MS = 1500;
 /** A button's label: `label`, or what it says while `flashed` names it. */
 export function buttonLabel(id, label, flashed) {
   return flashed === id ? (DONE[id] ?? label) : label;
+}
+
+/** The settings Earful names in `invalid_config`'s detail, as the popup names them. */
+const SETTING_NAMES = { vocabulary: "The vocabulary", rules: "The replacement rules", limit_s: "The recording limit", device: "The microphone" };
+
+/** A setting's path in `invalid_config`'s detail (`limit_s`, `vocabulary[3]`, `rules[0].to`) as words, or null. */
+function settingName(path) {
+  const term = /^vocabulary\[(\d+)\]$/.exec(path);
+  if (term) return `Vocabulary term ${Number(term[1]) + 1}`;
+  const rule = /^rules\[(\d+)\]\.(from|to)$/.exec(path);
+  if (rule) return `Rule ${Number(rule[1]) + 1}'s ${rule[2] === "from" ? "left" : "right"} side`;
+  return SETTING_NAMES[path] ?? null;
+}
+
+/**
+ * What the popup says when Earful did not take its settings (Save, or a microphone picked): plain words, never the
+ * text of the protocol, of serde or of herdr (rc.2 showed herdr's "cx is no longer valid: …" after Save). A setting
+ * Earful refused is named as the popup names it; anything else says only that saving failed.
+ */
+export function saveErrorText(e) {
+  if (e?.is?.(ERROR.busy)) return "Settings apply once the dictation ends";
+  if (e?.is?.(ERROR.invalid_config)) {
+    // `detail` is "<setting>: <what is wrong>" (the protocol: "`detail` names it").
+    const at = String(e.data?.detail ?? "").indexOf(": ");
+    const path = at > 0 ? e.data.detail.slice(0, at) : "";
+    // The model and the language come from the popup's lists; Earful's words for them name its CLI.
+    if (path === "model") return "Earful doesn't know that model; pick another from the list";
+    if (path === "language") return "Earful doesn't know that language; pick another from the list";
+    const name = settingName(path);
+    if (name) return `${name} ${e.data.detail.slice(at + 2).replaceAll("`", "")}`;
+    return "Earful refused a setting; try again";
+  }
+  return "Couldn't save the settings; try again";
 }
