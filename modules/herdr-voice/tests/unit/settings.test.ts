@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, unsavedChanges } from "../../mod/lib/settings.js";
+import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -98,4 +98,35 @@ test("an answer goes on to what asked: closing, or setup for â€œRun setup againâ
   assert.deepEqual(afterAnswer("discard", { then: "setup" }), { save: false, go: "setup" });
   assert.deepEqual(afterAnswer("stop", { then: "setup" }), { save: false, go: "setup" });
   assert.deepEqual(afterAnswer("keep", { then: "setup" }), { save: false, go: null }, "only Keep editing stays");
+});
+
+/** An error as rpc.js's EarfulError gives it: `code`, `message`, `data` and `is(name)`. */
+function earfulError(code: number, message: string, data?: { code: string; detail?: string }) {
+  return Object.assign(new Error(message), { code, data, is: (name: string) => data?.code === name });
+}
+
+test("a setting Earful refused is named in plain words, never by its protocol name", () => {
+  const invalid = (detail: string) => saveErrorText(earfulError(1011, "A setting is not valid", { code: "invalid_config", detail }));
+  assert.equal(invalid("limit_s: is 99999; it must be between 1 and 1800 seconds"), "The recording limit is 99999; it must be between 1 and 1800 seconds");
+  assert.equal(invalid("vocabulary: has 600 terms; at most 500 are allowed"), "The vocabulary has 600 terms; at most 500 are allowed");
+  assert.equal(invalid("vocabulary[3]: is 300 characters long; at most 100 are allowed"), "Vocabulary term 4 is 300 characters long; at most 100 are allowed");
+  assert.equal(invalid("rules[0].to: must not contain control characters"), "Rule 1's right side must not contain control characters");
+  // The model and the language come from lists, so Earful's text (which names its CLI) is not shown.
+  assert.equal(invalid("model: `huge` is not a known model; choose one of tiny, base (`earful models list`)"), "Earful doesn't know that model; pick another from the list");
+  assert.equal(invalid("language: `xx` is not a language Whisper knows; use `auto` or an ISO 639-1 code such as `en` or `de`"), "Earful doesn't know that language; pick another from the list");
+  // A setting the mod does not know, or a detail in another form.
+  assert.equal(invalid("idle_exit_s: is 0; it must be between 10 and 86400 seconds"), "Earful refused a setting; try again");
+  assert.equal(invalid("no colon here"), "Earful refused a setting; try again");
+});
+
+test("Save never shows the protocol's, serde's or herdr's own text", () => {
+  const generic = "Couldn't save the settings; try again";
+  // A standard JSON-RPC error with serde's text (Earful's `decode`).
+  assert.equal(saveErrorText(earfulError(-32602, "Invalid params: duplicate field `model` at line 1 column 80")), generic);
+  assert.equal(saveErrorText(earfulError(-32603, "The config could not be written: Permission denied (os error 13)")), generic);
+  // herdr's own error for a stale cx, which rc.2 showed after Save.
+  assert.equal(saveErrorText(new Error("cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.")), generic);
+  assert.equal(saveErrorText("odd"), generic);
+  // A dictation started in between.
+  assert.equal(saveErrorText(earfulError(1004, "Busy", { code: "busy", detail: "settings cannot change while a dictation is active; try again once it ends" })), "Settings apply once the dictation ends");
 });

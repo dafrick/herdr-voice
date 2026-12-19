@@ -60,8 +60,8 @@ function layoutTitle(herdr: Herdr, name: string): string {
   }
 }
 
-/** Waits until Earful's config.toml sets `key` to the string `value`. */
-async function savedAs(herdr: Herdr, earful: Earful, key: string, value: string): Promise<void> {
+/** Waits until Earful's config.toml sets `key` to `value` (a string, or a number such as `limit_s`). */
+async function savedAs(herdr: Herdr, earful: Earful, key: string, value: string | number): Promise<void> {
   const file = join(earful.env().XDG_CONFIG_HOME!, "earful", "config.toml");
   const read = () => {
     try {
@@ -70,7 +70,31 @@ async function savedAs(herdr: Herdr, earful: Earful, key: string, value: string)
       return "";
     }
   };
-  await herdr.waitFor(() => read().split("\n").some((l) => l.replace(/\s/g, "") === `${key}="${value}"`), waitMs, `config.toml to set ${key} = "${value}"`);
+  await herdr.waitFor(() => read().split("\n").some((l) => l.replace(/\s/g, "") === `${key}=${JSON.stringify(value)}`), waitMs, `config.toml to set ${key} = ${JSON.stringify(value)}`);
+}
+
+/** What Save says when it fails for a reason the person can do nothing about (mod/lib/settings.js). */
+const SAVE_FAILED = "Couldn't save the settings; try again";
+
+/** What herdr says when a handler's `cx` is used after an await: what rc.2's Save showed on real hardware. */
+const STALE_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
+
+/**
+ * The settings' recording limit once their body is scrolled to the end, in window pixels: at (550, 526) in the
+ * screenshots.
+ */
+const LIMIT_FIELD = [640, 612] as const;
+
+/** The same dialog's Save, at the bottom right: at (697, 570) in the screenshots. */
+const SAVE_BUTTON = [811, 663] as const;
+
+/** Scrolls the settings to the end, clicks into the recording limit and replaces what it holds with `text`. */
+async function typeLimit(herdr: Herdr, text: string): Promise<void> {
+  for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+  await herdr.click(...LIMIT_FIELD);
+  await herdr.key("a", "Control_L");
+  await herdr.type(text);
+  await expect(herdr).toShowInMod(popup, `limit:${text}`);
 }
 
 test.describe("J1.6 Settings and the mic", () => {
@@ -206,6 +230,7 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.outcome("copied", "The button says “Copied ✓”; the text is on the clipboard", async () => {
       await expect(herdr).toShowInMod(popup, "Copied ✓");
       await expect(herdr).not.toShowInMod(popup, "Copied to clipboard");
+      await expect(herdr).not.toShowInMod(popup, STALE_CX);
       expect(earful.clipboard()).toBe("Copy me");
     });
     await journey.check("copy-back", "Then it says “Copy” again", async () => {
@@ -224,6 +249,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.outcome("saved", "The button says “Saved ✓”, and the language is saved", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await expect(herdr).not.toShowInMod(popup, STALE_CX);
       await savedAs(herdr, earful, "language", "en");
     });
     await journey.check("save-off", "Then Save is off again: nothing is unsaved", async () => {
@@ -233,6 +259,109 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.outcome("cleared", "The last result is gone: “Nothing dictated yet”", async () => {
       await expect(herdr).toShowInMod(popup, "no result");
       await expect(herdr).not.toShowInMod(popup, "result:Copy me");
+    });
+  });
+
+  test("Save several settings at once", async ({ herdr, journey, earful }) => {
+    // The owner's rc.2 trial: a model downloaded from the list, another language and a new limit, then Save.
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("download-small-first", "You open the settings, press M, ↓ twice and Enter: small, which is not installed", { branch: "save several" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("m");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+    });
+    await journey.outcome("small-ready", "small is downloaded, checked and used from now on", async () => {
+      await expect(herdr).toShowInMod(popup, "model:small", { timeout: 2 * waitMs });
+      await savedAs(herdr, earful, "model", "small");
+    });
+    await journey.you("german-and-limit", "You pick German (G, ↓ twice, Enter), then scroll down, click the recording limit and type 120", async () => {
+      await herdr.key("g");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:German");
+      await typeLimit(herdr, "120");
+    });
+    await journey.check("several-unsaved", "German and 120 seconds wait for Save: Save is on", async () => {
+      await expect(herdr).toShowInMod(popup, "Save");
+    });
+    await journey.you("click-save", "You click “Save”", async () => {
+      await herdr.click(...SAVE_BUTTON);
+      // The step's picture waits for the save, so it never shows Save and Saved ✓ by turns.
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
+    await journey.outcome("saved-several", "Save says “Saved ✓” and the settings stay open, with no error; German and 120 seconds are saved", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).not.toShowInMod(popup, STALE_CX);
+      await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
+      await savedAs(herdr, earful, "language", "de");
+      await savedAs(herdr, earful, "limit_s", 120);
+      await savedAs(herdr, earful, "model", "small");
+    });
+  });
+
+  test("Save while a model downloads", async ({ herdr, journey, earful }) => {
+    // small's download stops half-way and stays under way, as a slow one does.
+    await start(earful, "Unused", { models: await catalogue(earful, { hold: ["small"] }) });
+    await agentReady(herdr, journey);
+    await journey.you("pick-small-and-german", "You open the settings, pick small (M, ↓ twice, Enter), then German (G, ↓ twice, Enter)", { branch: "save while downloading" }, async () => {
+      await openSettings(herdr);
+      await herdr.key("m");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Cancel download");
+      await herdr.key("g");
+      await herdr.key("Down");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "language:German");
+    });
+    await journey.you("save-downloading", "You press Enter: “Save”", async () => {
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
+    await journey.outcome("saved-downloading", "Save says “Saved ✓” with no error; German is saved, and small goes on downloading", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await expect(herdr).not.toShowInMod(popup, STALE_CX);
+      await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
+      await expect(herdr).toShowInMod(popup, "Cancel download");
+      await expect(herdr).toShowInMod(popup, "model:base");
+      await savedAs(herdr, earful, "language", "de");
+    });
+  });
+
+  test("Enter in the recording limit saves", async ({ herdr, journey, earful }) => {
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-settings-limit", "You open the settings from the palette", { branch: "Enter in a field" }, () => openSettings(herdr));
+    await journey.you("type-limit-too-long", "You scroll down, click the recording limit, type 5000 and press Enter", async () => {
+      await typeLimit(herdr, "5000");
+      await herdr.key("Return");
+    });
+    await journey.outcome("limit-refused", "Earful refuses it; the popup says why in plain words, and nothing is saved", async () => {
+      await expect(herdr).toShowInMod(popup, "The recording limit is 5000; it must be between 1 and 1800 seconds");
+      await expect(herdr).toShowInMod(popup, "Save");
+    });
+    await journey.you("type-limit", "You type 90 instead", async () => {
+      await herdr.key("a", "Control_L");
+      await herdr.type("90");
+      await expect(herdr).toShowInMod(popup, "limit:90");
+    });
+    await journey.you("enter-in-limit", "You press Enter, still in the field", async () => {
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
+    await journey.outcome("saved-from-field", "Save says “Saved ✓”, with no error; 90 seconds is saved", async () => {
+      await expect(herdr).toShowInMod(popup, "Saved ✓");
+      await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
+      await expect(herdr).not.toShowInMod(popup, "The recording limit is 5000; it must be between 1 and 1800 seconds");
+      await expect(herdr).toShowInMod(popup, "limit:90");
+      await savedAs(herdr, earful, "limit_s", 90);
     });
   });
 
@@ -352,9 +481,12 @@ test.describe("J1.6 Settings and the mic", () => {
     const terminal = await agentReady(herdr, journey);
     await journey.you("open-settings-mic", "You right-click the mic", { branch: "remove the mic" }, () => rightClickMic(herdr));
     await journey.you("remove-mic", "You press R: “Remove the mic”", () => herdr.key("r"));
-    await journey.outcome("mic-removed", "The mic is gone; the popup offers to add it again", async () => {
+    await journey.outcome("mic-removed", "The mic is gone; the popup says so and offers to add it again", async () => {
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       await expect(herdr).toShowInMod(popup, "Add the mic");
+      // Removing takes effect at once, so Save stays off; the footer says it worked.
+      await expect(herdr).toShowInMod(popup, "Mic removed ✓ · the key still dictates");
+      await expect(herdr).toShowInMod(popup, "Save (nothing unsaved)");
     });
     await journey.you("dictate-without-mic", "You close the popup and press Ctrl+Space in the agent's pane", async () => {
       await herdr.key("Escape");
@@ -380,9 +512,10 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowInMod(popup, "Add the mic");
       await herdr.key("a");
     });
-    await journey.outcome("mic-back", "The mic is back at the bottom right", async () => {
+    await journey.outcome("mic-back", "The mic is back at the bottom right, and the popup says so", async () => {
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
       await expect(herdr).toShowInMod(popup, "Remove the mic");
+      await expect(herdr).toShowInMod(popup, "Mic added ✓");
     });
   });
 
