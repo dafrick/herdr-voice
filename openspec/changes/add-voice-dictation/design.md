@@ -986,13 +986,15 @@ after switching to a layout without it.
 - **Choice: a slot follows the layout shown.** After setup, a layout herdr switches to that has neither the mic
   nor its hidden copy gets the hidden copy (`keepSlot`, `lib/placement.js`): in place on a layout the person owns
   (one invisible float; nothing else changes), and on herdr's own layouts, which take no structural edit, our copy
-  is shown instead, as setup does: "<name>-mic" when it has a copy of the mic, else "<name>-key" ("Herdr + key"),
-  cloned when missing. So the person sees the same layout under our copy's title. The tree is read from the
-  layout's file by name, so a switch herdr has not finished can never write one layout over another.
+  is shown instead: "<name>-mic" when it has the mic, else "<name>-key" ("Herdr + key") with the hidden copy. So
+  the person sees the same layout under our copy's title. Trees are read and written as layout files by name, so a
+  switch herdr has not finished can never write one layout over another; "<name>-key" is written whole before
+  the switch, because the switch closes the keeper (below), so `layout.set` after it would never run.
   - Who runs it: herdr closes the old layout's copies before it names the new layout (`switch_layout`), and a
     closing copy gets 250 ms; in the sandbox that was sometimes too short to see the new name. So the closing mic
-    opens a "keeper": the mod as an empty window overlay, which outlives the switch (herdr closes windows before
-    the copies), waits up to a second for the new name, places the slot if needed and closes itself. A close for
+    opens a "keeper": the mod as an empty window overlay. herdr closes a layout's windows before its copies, so
+    one opened while the copies close outlives the switch (only the next switch closes it). It waits up to a
+    second for the new name, places the slot if needed and closes itself. A close for
     any other reason (Remove or Add on the same layout, a quit) sees no new name and changes nothing.
   - *Rejected: the hidden copy in every layout at setup*: changes layouts the person is not using, and misses
     those made later. *Rejected: the key bound to `mod.open`*: works without a copy, but opens and closes a dialog
@@ -1002,7 +1004,8 @@ after switching to a layout without it.
 - **The one-time notice.** A hidden copy placed for a reason carries it (`props.notice`: `skipped`, `removed`,
   `switched`) and says it once per layout and reason (shared `herdr-voice.notices`), as a 10 s note at the slot,
   once setup has ended and nothing else has the person's attention (no popup or setup, no dictation, no other
-  note; checked at start and on the heartbeat). Dictating there first counts as told. The button is the action
+  note; checked at start and on the heartbeat). Dictating there after setup first counts as told; setup's
+  practice does not, since the notice also says how to get the mic back. The button is the action
   the person most likely wants:
   - switched: "This layout has no mic · the key still dictates" with **Add the mic**, which adds it to the layout
     shown: the mic was lost by a switch, not by a choice;
