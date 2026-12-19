@@ -236,11 +236,11 @@ function memberBodies(src: string): Uint8Array {
   return inBody;
 }
 
-/** True when the member name at `nameIndex` starts a class or object member: inside such a body, after `;`, `{`, `}`, `,` or a modifier. */
+/** True when the member name at `nameIndex` starts a class or object member: inside such a body, after `;`, `{`, `}`, `,`, a line break or a modifier. */
 function startsMember(src: string, nameIndex: number, bodies: Uint8Array): boolean {
   if (!bodies[nameIndex]) return false;
   const from = Math.max(0, nameIndex - 40);
-  const boundary = from === 0 ? /(?:^|[;{},])\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/ : /[;{},]\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/;
+  const boundary = from === 0 ? /(?:^|[;{},\n])\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/ : /[;{},\n]\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/;
   return boundary.test(src.slice(from, nameIndex));
 }
 
@@ -281,7 +281,9 @@ function functionParams(sources: string[]): Map<string, Definition[]> {
   for (const src of sources) {
     const bodies = memberBodies(src);
     for (const m of src.matchAll(/\bfunction\s*\*?\s*([\w$]+)\s*\(([^()]*)\)\s*\{/g)) {
-      if (/(?:^|[;{}]|\bexport|\bdefault)\s*(?:async\s+)?$/.test(src.slice(Math.max(0, m.index - 40), m.index))) add(m[1], m[2], { bare: true, member: false });
+      // A declaration unless an expression's token comes before it (a function expression's own name is not visible
+      // outside it). Semicolons are not required, so the line before may end in anything else.
+      if (!/(?:[=(,:[?!&|]|=>|(?<![\w$])return)\s*(?:async\s+)?$/.test(src.slice(Math.max(0, m.index - 40), m.index))) add(m[1], m[2], { bare: true, member: false });
     }
     // A member: at the start of a class or object member, not after `function` (above) or inside an expression.
     for (const m of src.matchAll(/([\w$]+)\s*\(([^()]*)\)\s*\{/g)) {

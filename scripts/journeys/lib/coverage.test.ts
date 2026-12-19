@@ -174,6 +174,22 @@ test("a call's receiver separates a method from a function of the same name (#56
   assert.deepEqual(required(ok).problems, []);
 });
 
+test("a definition after a statement without a semicolon still counts (#56)", () => {
+  // Nothing enforces semicolons, so a declaration or class member may follow a statement on the previous line.
+  const ok = (src: string) => assert.deepEqual(required(mod({ "main.js": src })).problems, [], src);
+  ok('const x = 1\nfunction present(call) { return call("models.list", {}) }\npresent(call)\n');
+  ok('foo()\nfunction present(call) { return call("models.list", {}) }\npresent(call)\n');
+  ok('const a = () => 1\nfunction present(call) { return call("models.list", {}) }\npresent(call)\n');
+  ok('class P {\n  x = 1\n  present(call) { return call("models.list", {}) }\n}\nnew P().present(call)\n');
+  ok('export default function present(call) { return call("models.list", {}) }\npresent(call)\n');
+  // A function expression's own name is still no declaration, whatever precedes it.
+  for (const head of ["const p =", "go(", "go(a,", "x ? y :", "[", "!", "a ||", "return"]) {
+    const got = required(mod({ "main.js": `${head} function inner(call) { return call("models.list", {}) }\ninner(call)\n` })).problems.map((p) => p.message);
+    assert.equal(got.length, 1, `${head}: ${got.join("; ")}`);
+    assert.match(got[0], /`call` passed to inner, which the mod does not define/, head);
+  }
+});
+
 test("a method or event name built at runtime fails loudly, naming the file and line", () => {
   const cases: Record<string, RegExp> = {
     'const verb = "list";\nclient.call(`models.${verb}`, {});\n': /main\.js:2: .*built at runtime \(`models\.\$\{\}`\)/,
