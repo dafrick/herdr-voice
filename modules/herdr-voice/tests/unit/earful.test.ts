@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { MOD_VERSION, protocolFit, resolveEarful } from "../../mod/lib/earful.js";
+import { MOD_VERSION, protocolFit, resolveEarful, unreachableDetail } from "../../mod/lib/earful.js";
 
 test("protocol fit: same major and at least our minor", () => {
   assert.equal(protocolFit("1.0.0", "1.0.0"), "ok");
@@ -315,4 +315,15 @@ test("withReconnect: no connection to be had gives null, and the action does not
   let ran = false;
   assert.equal(await withReconnect(async () => null, async () => (ran = true)), null);
   assert.equal(ran, false);
+});
+
+test("why Earful can't be reached is said in plain words, never the raw error (review of #60)", () => {
+  assert.equal(unreachableDetail(new ConnectError("start", "Couldn't start Earful", "The service did not start within 10 seconds")), "it didn't start");
+  // A protocol mismatch already says it in plain words.
+  const old = new ConnectError("protocol_too_old", "Earful 1.0 is too old · needs protocol 2.0.0", "Protocol too old");
+  assert.equal(unreachableDetail(old), "Earful 1.0 is too old · needs protocol 2.0.0");
+  // Anything else names nothing: the raw text goes to the log.
+  assert.equal(unreachableDetail(new ConnectError("hello", "Couldn't start Earful", "Invalid params: unknown field `x`")), "");
+  assert.equal(unreachableDetail(new Error("WebSocket error: Connection refused (os error 111)")), "");
+  assert.equal(unreachableDetail(undefined), "");
 });

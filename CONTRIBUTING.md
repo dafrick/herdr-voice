@@ -56,8 +56,9 @@ never publish.
    change log, and merge it. `compat-check` makes sure the protocol version fits the schema changes. The change log
    is [`modules/earful/CHANGELOG.md`](modules/earful/CHANGELOG.md), one section per release headed exactly
    `## <version>`: what it is, what it contains, platforms, supply-chain audits, any cargo-vet exemptions it ships
-   with, and the verification steps (`sha256sum -c`, `gh attestation verify`). That section is the whole text of
-   the GitHub release; a release without one is refused, and `release-features-check` fails earlier.
+   with, and the verification steps (`sha256sum -c`, `gh attestation verify` and the gh version it needs). That
+   section is the whole text of the GitHub release; a release without one is refused, and `release-features-check`
+   fails earlier.
    Changes collect under `## Unreleased` as they merge: rename it to `## <version>` and fill in its `<…>`
    placeholders (such as the tested herdr-app version). A release is refused while `## Unreleased` remains or the
    section's prose (outside code) still holds a `<…>` placeholder.
@@ -78,7 +79,8 @@ never publish.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
 tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). Anyone can check
-a download: `sha256sum -c SHA256SUMS --ignore-missing` and `gh attestation verify <file> -R dafrick/herdr-voice`.
+a download: `sha256sum -c SHA256SUMS --ignore-missing` and `gh attestation verify <file> -R dafrick/herdr-voice`
+(gh 2.49 or newer).
 
 ## Development environment
 

@@ -12,11 +12,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, withReconnect } from "./lib/earful.js";
+import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
-import { micIn, placeMic } from "./lib/placement.js";
+import { PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { paletteStart } from "./lib/palette.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
@@ -26,7 +26,7 @@ import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, po
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { FLASH_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
+import { FLASH_MS, FOOTER_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -105,6 +105,9 @@ export class Popup {
     this.vocabulary = TextareaState.new({ placeholder: "One term per line", rows: 3 });
     this.rules = TextareaState.new({ placeholder: "from = to, one per line", rows: 3 });
     this.limit = InputState.new({ placeholder: "seconds" });
+    // Enter in the recording limit saves, as it does where the popup has the keyboard (the text areas keep Enter
+    // for new lines).
+    this.limit.on("submit", (_e, cx) => this.run(cx, (cx) => this.save(cx)));
     this.journey = false;
     this.recorded = "";
     this.handle = cx.focus_handle();
@@ -144,7 +147,10 @@ export class Popup {
         const s = this.setupFlow;
         if (command === "toggle" && s && !s.window && s.loaded && s.current() === "practice" && shared(PRACTICE_KEY)?.by === s.holdId) this.tryIt(cx);
         // Journeys hold "Copied ✓" and the like until the step that asserted them ends, as the mic holds its forms.
-        if (command === "journey-release" && this.journey) this.flashed = null;
+        if (command === "journey-release" && this.journey) {
+          this.flashed = null;
+          if (this.message?.flash) this.message = null;
+        }
         cx.notify();
       }
     });
@@ -231,8 +237,12 @@ export class Popup {
     cx.spawn(async (cx) => {
       try {
         await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
+        // It takes effect at once, so Save has nothing to do: the footer says it worked, for a few seconds.
+        this.flashMessage({ level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" }, cx);
       } catch (e) {
-        this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
+        console.error(`herdr-voice: couldn't change the layout: ${e?.message ?? e}`);
+        // The mod's own reasons are plain words; herdr's are not shown.
+        this.message = { level: "error", text: e instanceof PlacementError ? `Couldn't change the layout: ${e.message}` : "Couldn't change the layout; try again" };
       }
       cx.notify();
     });
@@ -312,12 +322,39 @@ export class Popup {
   /** A button worked: it says so for about 1.5 s (in journeys, until the step ends). */
   flash(id, cx) {
     this.flashed = id;
-    if (!this.journey) {
-      cx.timer.after(FLASH_MS, (cx) => {
-        if (this.flashed === id) this.flashed = null;
-        cx.notify();
-      });
-    }
+    // The timer runs in journeys too, so they use `cx` as a person's popup does; there the label stays until the
+    // step that asserted it releases it.
+    cx.timer.after(FLASH_MS, (cx) => {
+      if (!this.journey && this.flashed === id) this.flashed = null;
+      cx.notify();
+    });
+  }
+
+  /**
+   * Runs `body` with a `cx` that stays valid across its awaits, then redraws. A handler's own `cx` ends with the
+   * handler: kept across an await, herdr throws "cx is no longer valid" (rc.2's error after Save).
+   */
+  run(cx, body) {
+    cx.spawn(async (cx) => {
+      try {
+        await body(cx);
+      } catch (e) {
+        // Never herdr's or the protocol's own words: those go to the log.
+        console.error(`herdr-voice: ${e?.message ?? e}`);
+        this.message = { level: "error", text: "Something went wrong; try again" };
+      }
+      cx.notify();
+    });
+  }
+
+  /** Shows `message` in the footer for a few seconds (FOOTER_MS), unless another replaces it meanwhile. */
+  flashMessage(message, cx) {
+    const shown = { ...message, flash: true };
+    this.message = shown;
+    cx.timer.after(FOOTER_MS, (cx) => {
+      if (!this.journey && this.message === shown) this.message = null;
+      cx.notify();
+    });
   }
 
   /** Opens or closes the language list (`which` = "languageList") or the model list ("modelList"). */
@@ -414,7 +451,8 @@ export class Popup {
         if (this.config) this.config.model = config.model;
         this.model = config.model;
       } catch (e) {
-        this.message = { level: "error", text: `Couldn't reach Earful: ${e?.message ?? e}` };
+        console.error(`herdr-voice: couldn't reload the models: ${e?.message ?? e}`);
+        this.message = { level: "error", text: "Couldn't reach Earful" };
       }
       cx.notify();
     });
@@ -473,10 +511,10 @@ export class Popup {
     const actions = {
       g: () => this.toggleList("languageList", cx),
       m: () => this.toggleList("modelList", cx),
-      c: () => (this.download ? this.cancelDownload(cx) : this.result && this.act(cx, "copy")),
-      i: () => this.result && this.act(cx, "insert"),
+      c: () => (this.download ? this.cancelDownload(cx) : this.result && this.run(cx, (cx) => this.act(cx, "copy"))),
+      i: () => this.result && this.run(cx, (cx) => this.act(cx, "insert")),
       // S is "Run setup again"; Enter saves, as it does when the popup asks.
-      enter: () => this.save(cx),
+      enter: () => this.run(cx, (cx) => this.save(cx)),
       a: () => mic !== "shown" && this.placeMic(cx, { hidden: false }),
       r: () => mic === "shown" && this.placeMic(cx, { hidden: true }),
     };
@@ -519,7 +557,8 @@ export class Popup {
         if (this.config) this.config.device = this.device;
         this.message = { level: "info", text: "Saved · applies to the next dictation" };
       } catch (e) {
-        this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
+        console.error(`herdr-voice: couldn't save the microphone: ${e?.message ?? e}${e?.data?.detail ? ` (${e.data.detail})` : ""}`);
+        this.message = { level: "error", text: saveErrorText(e) };
       }
       cx.notify();
     });
@@ -797,7 +836,7 @@ export class Popup {
     } catch (e) {
       console.error(`herdr-voice: couldn't reach Earful: ${e?.message ?? e}${e?.detail ? ` (${e.detail})` : ""}`);
       // The service that did not start says why in `earful status`; the README sends people there.
-      this.message = this.unreachable(e?.kind === "start" ? "it didn't start" : (e?.message ?? String(e)));
+      this.message = this.unreachable(unreachableDetail(e));
     }
   }
 
@@ -953,14 +992,26 @@ export class Popup {
       }, { repeatable: what !== "insert" });
     } catch (e) {
       const known = e?.is?.(ERROR.clipboard_unavailable) ? "Couldn't copy: no clipboard" : e?.is?.(ERROR.no_result) ? "Nothing to insert" : null;
-      this.message = { level: "error", text: known ?? (e?.message ?? String(e)) };
+      // Never the protocol's or herdr's own text; that goes to the log.
+      if (!known) console.error(`herdr-voice: ${what} failed: ${e?.message ?? e}`);
+      this.message = { level: "error", text: known ?? { copy: "Couldn't copy", "copy-raw": "Couldn't copy", insert: "Couldn't insert", clear: "Couldn't clear" }[what] };
     }
     cx.notify();
   }
 
   /** Saves the settings that wait for Save; returns whether they were saved. Save says "Saved ✓" on itself. */
   async save(cx) {
-    if (this.sessions.length || !this.unsaved()) return false;
+    // One at a time: Enter held down, or Enter and then Save, sends the settings once (review of #60).
+    if (this.saving || this.sessions.length || !this.unsaved()) return false;
+    this.saving = true;
+    try {
+      return await this.saveNow(cx);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  async saveNow(cx) {
     const rules = textToRules(this.rules.value());
     const error = rules.error ?? limitError(this.limit.value());
     if (error) {
@@ -987,7 +1038,8 @@ export class Popup {
         saved = true;
       });
     } catch (e) {
-      this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "Settings apply once the dictation ends" : (e?.data?.detail ?? e?.message ?? String(e)) };
+      console.error(`herdr-voice: couldn't save the settings: ${e?.message ?? e}${e?.data?.detail ? ` (${e.data.detail})` : ""}`);
+      this.message = { level: "error", text: saveErrorText(e, { vocabulary: this.vocabulary.value(), rules: this.rules.value() }) };
     }
     cx.notify();
     return saved;
@@ -1048,6 +1100,7 @@ export class Popup {
       if (r.on) out.push(`on:lang:${r.label}`);
     }
     out.push(micIn(layout()) === "shown" ? "Remove the mic" : "Add the mic");
+    out.push(`limit:${this.limit.value()}`);
     return out;
   }
 
@@ -1176,10 +1229,8 @@ export class Popup {
           this.runSetup(cx);
           cx.stop_propagation();
         } else if (!this.setupFlow && e.key === "u" && this.offer()?.action && this.handle.is_focused()) {
-          cx.spawn(async (cx) => {
-            await this.updateEarful(cx);
-            cx.notify();
-          });
+          // As its button: in run(), so a failure shows plain words, not herdr's.
+          this.run(cx, (cx) => this.updateEarful(cx));
           cx.stop_propagation();
         }
       })
@@ -1264,7 +1315,7 @@ export class Popup {
           .rounded(7)
           .bg(t.raised)
           .child(div().flex_1().min_w_0().text_size(12).whitespace_normal().child(offer.text))
-          .when(Boolean(offer.action), (el) => el.child(button("hv-update", offer.action, (cx) => this.updateEarful(cx), { key: "U" }))),
+          .when(Boolean(offer.action), (el) => el.child(button("hv-update", offer.action, (cx) => this.run(cx, (cx) => this.updateEarful(cx)), { key: "U" }))),
       );
     }
     body.child(heading("Last result"));
@@ -1277,10 +1328,10 @@ export class Popup {
             .pt(8)
             .gap(6)
             .flex_wrap()
-            .child(button("hv-copy", buttonLabel("copy", "Copy", this.flashed), (cx) => this.act(cx, "copy")))
-            .child(button("hv-copy-raw", buttonLabel("copy-raw", "Copy without replacements", this.flashed), (cx) => this.act(cx, "copy-raw")))
-            .child(button("hv-insert", buttonLabel("insert", "Insert again", this.flashed), (cx) => this.act(cx, "insert")))
-            .child(button("hv-clear", "Clear", (cx) => this.act(cx, "clear"))),
+            .child(button("hv-copy", buttonLabel("copy", "Copy", this.flashed), (cx) => this.run(cx, (cx) => this.act(cx, "copy"))))
+            .child(button("hv-copy-raw", buttonLabel("copy-raw", "Copy without replacements", this.flashed), (cx) => this.run(cx, (cx) => this.act(cx, "copy-raw"))))
+            .child(button("hv-insert", buttonLabel("insert", "Insert again", this.flashed), (cx) => this.run(cx, (cx) => this.act(cx, "insert"))))
+            .child(button("hv-clear", "Clear", (cx) => this.run(cx, (cx) => this.act(cx, "clear")))),
         );
     } else {
       body.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : this.message?.retry ? "Not connected to Earful" : "Loading…"));
@@ -1399,7 +1450,7 @@ export class Popup {
             .child(button("hv-confirm-keep", "Keep editing", (cx) => this.answer("keep", cx), { key: "Esc" }))
             .child(button("hv-confirm-stop", "Stop download", (cx) => this.answer("stop", cx), { primary: true, key: "Enter" }))
         : status.child(
-          button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.save(cx), {
+          button("hv-save", buttonLabel("save", "Save", this.flashed), (cx) => this.run(cx, (cx) => this.save(cx)), {
             primary: true,
             disabled: active || (!this.unsaved() && this.flashed !== "save"),
             // While Earful can't be reached, Enter is Retry.
