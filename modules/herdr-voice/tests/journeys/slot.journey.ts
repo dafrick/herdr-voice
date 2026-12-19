@@ -1,13 +1,15 @@
 // Journey J1.8 "Without the mic" (add-voice-dictation design 24, from the rc.2 hardware trial; herdr-app-ui spec
 // "Control without the mic", "Mod places the mic on request"). The mic is optional, but whatever layout herdr shows,
 // the key dictates and the dictation's progress and messages show at the mic's spot. Paths: the mic removed in the
-// settings, and a layout switched to that has no mic (one of the person's own, and herdr's own). Skipping the mic in
-// setup is a path of J1.2. Every check asserts that the slot is drawn (it has a size), not only what it would show.
+// settings; a layout switched to that has no mic (one of the person's own, herdr's "Terminals", and herdr's "Herdr",
+// which takes no spot and says so instead); "Not here"; and herdr's "next layout" through every layout. Skipping the
+// mic in setup is a path of J1.2. Every check asserts that the slot is drawn (it has a size), not only what it
+// would show.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, dictateInSlot, expectEmptySlot, expectSlot, mod, openSettings, options, popup, pressMessageButton } from "./helpers.ts";
+import { agentReady, dictateInSlot, expectEmptySlot, expectSlot, mod, openSettings, options, palette, popup, pressMessageButton, sharedValue } from "./helpers.ts";
 
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
 
@@ -85,25 +87,129 @@ test.describe("J1.8 Without the mic", () => {
     await journey.check("starting-own", "The mic says “Starting”", () => expectSlot(herdr, "Starting"));
   });
 
-  test("Herdr's own layout", async ({ herdr, journey, earful }) => {
+  test("Herdr's own Terminals layout", async ({ herdr, journey, earful }) => {
     await start(earful);
     const terminal = await agentReady(herdr, journey);
-    await journey.you("switch-main", "You switch to herdr's own layout, “Herdr”", { branch: "herdr's layout" }, () => herdr.do("layout.switch", { name: "main" }));
-    await journey.check("main-copy-notice", "herdr shows your copy “Herdr + key” (herdr's own takes no changes); a note says it has no mic", async () => {
-      await expect(herdr).toShowLayout("main-key");
+    await journey.you("switch-terminals", "You switch to herdr's own layout “Terminals”", { branch: "herdr's layout" }, () => herdr.do("layout.switch", { name: "terminals" }));
+    await journey.check("terminals-copy-notice", "herdr shows your copy “Terminals + key” (herdr's own takes no changes); a note says it has no mic", async () => {
+      await expect(herdr).toShowLayout("terminals-key");
       await expectSlot(herdr, "This layout has no mic · the key still dictates");
       await expect(herdr).toShowInMod(mod, "Add the mic");
+      await expect(herdr).toShowInMod(mod, "Not here");
     });
-    await dictateInSlot(herdr, journey, earful, terminal, text, "main");
-    await journey.you("back-and-again", "You switch back to the journey's layout, then to “Herdr” again", async () => {
+    await dictateInSlot(herdr, journey, earful, terminal, text, "terminals");
+    const seen = sharedValue(herdr, "herdr-voice.notices");
+    await journey.you("back-and-again", "You switch back to the journey's layout, then to “Terminals” again", async () => {
       await herdr.do("layout.switch", { name: "journey" });
       await expect(herdr).toShowLayout("journey");
-      await herdr.do("layout.switch", { name: "main" });
+      await herdr.do("layout.switch", { name: "terminals" });
     });
-    await journey.outcome("no-second-notice", "Your copy again, and no second note: the spot stays empty", async () => {
-      await expect(herdr).toShowLayout("main-key");
-      await new Promise((r) => setTimeout(r, 1000));
+    await journey.outcome("no-second-notice", "Your copy again, and no second note, even after a while: the spot stays empty", async () => {
+      await expect(herdr).toShowLayout("terminals-key");
+      // Past one heartbeat of the new copy (HEARTBEAT_MS), which is when a due notice would show.
+      await new Promise((r) => setTimeout(r, 6500));
+      await expect(herdr).not.toShowInMod(mod, "This layout has no mic");
       await expectEmptySlot(herdr);
+      expect(sharedValue(herdr, "herdr-voice.notices")).toEqual(seen);
+    });
+    await journey.you("add-on-terminals-copy", "You open the settings and press A: “Add the mic”", async () => {
+      await openSettings(herdr);
+      await herdr.key("a");
+    });
+    await journey.outcome("mic-on-terminals-copy", "The mic is in your copy", async () => {
+      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+      await herdr.key("Escape");
+      await expect(herdr).not.toShowOverlay(mod);
+    });
+    await journey.you("away-and-back-mic", "You switch to the journey's layout and back to “Terminals”", async () => {
+      await herdr.do("layout.switch", { name: "journey" });
+      await expect(herdr).toShowLayout("journey");
+      await herdr.do("layout.switch", { name: "terminals" });
+    });
+    await journey.outcome("mic-kept", "Your copy, with the mic you added: nothing undid it", async () => {
+      await expect(herdr).toShowLayout("terminals-key");
+      await new Promise((r) => setTimeout(r, 1500));
+      await expect(herdr).toShowInMod(mod, "mic");
+      await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+    });
+  });
+
+  test("Herdr's own Herdr layout", async ({ herdr, journey, earful }) => {
+    await start(earful);
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("switch-main", "You switch to herdr's own layout “Herdr”", { branch: "Herdr" }, () => herdr.do("layout.switch", { name: "main" }));
+    await journey.check("main-notice", "herdr stays on “Herdr”, which takes no mic spot; herdr's notification says the key can't dictate here", async () => {
+      await expect(herdr).toShowLayout("main");
+      // On "Herdr", herdr's own toast draws the notification: the mod records what it posted.
+      await expect(herdr).toShowOverlay("toast");
+      await expect(herdr).toShowInMod(mod, "This layout has no mic");
+      await expect(herdr).toShowInMod(mod, "The key can't dictate here. Click to add the mic");
+      await expect(herdr).not.toShowFloat("herdr-voice-mic");
+    });
+    await journey.you("press-key-main", "You press Ctrl+Space in the agent's pane", async () => {
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("main-key-note", "A notification says dictation can't start here, and that a click adds the mic", async () => {
+      await expect(herdr).toShowOverlay("toast");
+      await expect(herdr).toShowInMod(mod, "This layout has no mic, so dictation can't start here");
+      await expect(herdr).toShowInMod(mod, "Click to add the mic");
+    });
+    await journey.you("palette-main", "You open the palette and choose “Voice: start or finish”", () => palette(herdr, "Voice: start"));
+    await journey.outcome("add-offered-main", "The settings say so and offer “Add the mic”", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+    });
+  });
+
+  test("Not here", async ({ herdr, journey, earful }) => {
+    await start(earful);
+    await agentReady(herdr, journey);
+    await journey.you("switch-own-not-here", "You switch to your own layout “Mine”, which has no mic", { branch: "not here" }, async () => {
+      writeOwnLayout(herdr, "mine", "Mine");
+      await herdr.do("layout.switch", { name: "mine" });
+      await expect(herdr).toShowLayout("mine");
+    });
+    await journey.check("not-here-offered", "The note offers “Add the mic” and “Not here”", async () => {
+      await expectSlot(herdr, "This layout has no mic · the key still dictates", { keep: true });
+      await expect(herdr).toShowInMod(mod, "Not here", { keep: true });
+    });
+    await journey.you("choose-not-here", "You open the palette and choose “Voice: no mic spot in this layout”", () => palette(herdr, "Voice: no mic spot"));
+    await journey.outcome("no-spot-here", "The spot is gone from “Mine”, and its file has no mic", async () => {
+      await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      await herdr.waitFor(() => !readFileSync(join(herdr.home, "layouts/mine.json"), "utf8").includes("herdr-voice"), waitMs, "the spot to leave mine.json");
+    });
+    await journey.you("away-and-back-not-here", "You switch to the journey's layout and back to “Mine”", async () => {
+      await herdr.do("layout.switch", { name: "journey" });
+      await expect(herdr).toShowLayout("journey");
+      await herdr.do("layout.switch", { name: "mine" });
+      await expect(herdr).toShowLayout("mine");
+    });
+    await journey.outcome("still-not-here", "“Mine” stays as you left it: no spot, no note", async () => {
+      await new Promise((r) => setTimeout(r, 2000));
+      await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      expect(readFileSync(join(herdr.home, "layouts/mine.json"), "utf8")).not.toContain("herdr-voice");
+    });
+  });
+
+  test("Every layout in turn", async ({ herdr, journey, earful }) => {
+    await start(earful);
+    await agentReady(herdr, journey);
+    const shown: string[] = [];
+    await journey.you("cycle", "You go to the next layout, again and again (herdr's “next layout”)", { branch: "next layout" }, async () => {
+      for (let i = 0; i < 8; i++) {
+        await herdr.do("layout.switch", {});
+        // Long enough for the keeper to give the layout its slot, or herdr's own layout our copy.
+        await new Promise((r) => setTimeout(r, 1500));
+        shown.push((await herdr.status()).layout as string);
+      }
+    });
+    await journey.outcome("every-layout", "Every layout comes in turn, “Herdr” itself among them; none is skipped", async () => {
+      await expect(herdr).toShowLayout(shown[shown.length - 1]);
+      const base = (n: string) => n.replace(/-(mic|key)$/, "");
+      for (const name of ["main", "journey", "terminals", "win98"]) expect(shown.map(base), `${name} in ${shown.join(", ")}`).toContain(name);
+      expect(shown, "“Herdr” is shown as itself").toContain("main");
     });
   });
 });

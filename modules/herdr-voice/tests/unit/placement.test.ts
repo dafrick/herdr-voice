@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { NOTICE, keepSlot, micIn, placeMic, withMic } from "../../mod/lib/placement.js";
+import { NOTICE, OPT_OUT_KEY, PLACING_KEY, keepSlot, leaveOut, micIn, placeMic, withMic } from "../../mod/lib/placement.js";
 
 const layout = (props: Record<string, unknown>) => ({
   type: "row",
@@ -58,87 +58,191 @@ test("a hidden copy carries why it was placed; the mic does not", () => {
   assert.deepEqual(again.children[0].floating[0].content.props, { journey: true, hidden: true }, "an old reason is not kept");
 });
 
-/** A herdr for keepSlot: layouts by name (their files), the one shown, and the commands run. */
-function fakeHerdr(files: Record<string, unknown>, shown: string) {
+/**
+ * A herdr for keepSlot and leaveOut: layout files by name (as text, as herdr writes them), the layout shown, shared
+ * values, and the commands and writes made. A write must name the file's text as it is (`expected`, null: no file),
+ * as herdr's writeTextFile does.
+ */
+function fakeHerdr(trees: Record<string, unknown>, shown: string, values: Record<string, unknown> = {}) {
+  const files: Record<string, string> = {};
+  for (const [name, tree] of Object.entries(trees)) files[name] = JSON.stringify(tree);
   const runs: [string, Record<string, unknown>][] = [];
-  const state = { shown };
+  const state = { shown, values: { ...values } as Record<string, unknown> };
   const herdr = {
     run: (cmd: string, args: Record<string, unknown>) => {
       runs.push([cmd, args]);
-      if (cmd === "layout.clone") {
-        files[args.as as string] = files[args.name as string];
-        state.shown = args.as as string;
-      }
       if (cmd === "layout.switch") state.shown = args.name as string;
-      if (cmd === "layout.set") files[state.shown] = args.layout;
     },
-    layout: () => files[state.shown],
     layouts: () => Object.keys(files),
-    shared: (k: string) => (k === "layout" ? state.shown : undefined),
-    sleep: async () => {},
-    read: async (name: string) => files[name] ?? null,
-    write: async (name: string, tree: unknown) => {
-      runs.push(["write", { name }]);
-      files[name] = tree;
+    shared: (k: string) => (k === "layout" ? state.shown : state.values[k]),
+    setShared: (k: string, v: unknown) => {
+      state.values[k] = v;
     },
+    sleep: async () => {},
+    now: () => 1000,
+    read: async (name: string) => (name in files ? { text: files[name], tree: JSON.parse(files[name]) } : null),
+    write: async (name: string, tree: unknown, expected: string | null) => {
+      if ((files[name] ?? null) !== expected) throw new Error("The file changed outside Herdr");
+      runs.push(["write", { name }]);
+      files[name] = JSON.stringify(tree);
+    },
+    catchKey: () => runs.push(["catchKey", {}]),
   };
-  return { herdr, runs, state, files };
+  const tree = (name: string) => JSON.parse(files[name]);
+  return { herdr, runs, state, files, tree };
 }
 
 const bare = () => ({ type: "row", children: [{ id: "main", content: { tab: {} } }] });
+const done = { from: "journey", setupDone: true };
 
-test("a layout of the person's switched to without the mic gets the hidden copy in place, saying why", async () => {
+test("a layout of the person's switched to without the mic gets the hidden copy in its file, saying why", async () => {
+  const { herdr, runs, tree } = fakeHerdr({ journey: layout({}), mine: bare() }, "mine");
+  assert.equal(await keepSlot(herdr, done), "mine");
+  assert.deepEqual(runs, [["write", { name: "mine" }]], "by file, which herdr reloads: never layout.set on whatever shows");
+  assert.equal(micIn(tree("mine")), "hidden");
+  assert.equal(tree("mine").children[0].floating[0].content.props.notice, "switched");
+});
+
+test("a layout file changed between reading and writing is left as it is", async () => {
   const { herdr, runs, files } = fakeHerdr({ journey: layout({}), mine: bare() }, "mine");
-  assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "mine");
-  assert.deepEqual(runs.map(([c]) => c), ["layout.set"]);
-  assert.equal(micIn(files.mine), "hidden");
-  assert.equal((files.mine as ReturnType<typeof layout>).children[0].floating[0].content.props.notice, "switched");
+  const read = herdr.read;
+  herdr.read = async (name: string) => {
+    const got = await read(name);
+    files.mine = JSON.stringify({ ...bare(), title: "edited meanwhile" });
+    return got;
+  };
+  assert.equal(await keepSlot(herdr, done), null);
+  assert.deepEqual(runs, []);
+  assert.equal(JSON.parse(files.mine).title, "edited meanwhile");
 });
 
-test("herdr's own layout switched to: herdr shows our copy of it with the hidden copy, written before the switch", async () => {
-  const { herdr, runs, state, files } = fakeHerdr({ journey: layout({}), main: bare(), terminals: bare(), win98: bare() }, "main");
-  assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "main-key");
+test("a second switch while the slot is placed: nothing is written or switched", async () => {
+  for (const [trees, shown] of [[{ journey: layout({}), mine: bare(), work: bare() }, "mine"], [{ journey: layout({}), terminals: bare(), work: bare() }, "terminals"]] as const) {
+    const { herdr, runs, state } = fakeHerdr(trees, shown);
+    const read = herdr.read;
+    herdr.read = async (name: string) => {
+      const got = await read(name);
+      state.shown = "work";
+      return got;
+    };
+    assert.equal(await keepSlot(herdr, done), null);
+    assert.deepEqual(runs, [], `${shown}: the person is on "work" now`);
+    assert.equal(state.shown, "work");
+  }
+});
+
+test("herdr's Terminals switched to: herdr shows our copy of it with the hidden copy, written before the switch", async () => {
+  const { herdr, runs, state, tree } = fakeHerdr({ journey: layout({}), main: bare(), terminals: bare(), win98: bare() }, "terminals");
+  assert.equal(await keepSlot(herdr, done), "terminals-key");
   // The switch closes the window that runs keepSlot (design 24), so it comes last, once the copy is complete.
-  assert.deepEqual(runs, [["write", { name: "main-key" }], ["layout.switch", { name: "main-key" }]]);
-  assert.equal(state.shown, "main-key");
-  assert.equal(micIn(files["main-key"]), "hidden");
-  assert.equal((files["main-key"] as { title: string }).title, "Herdr + key");
-  assert.equal(micIn(files.main), null, "herdr's own layout is never changed");
+  assert.deepEqual(runs, [["write", { name: "terminals-key" }], ["layout.switch", { name: "terminals-key" }]]);
+  assert.equal(state.shown, "terminals-key");
+  assert.equal(micIn(tree("terminals-key")), "hidden");
+  assert.equal(tree("terminals-key").title, "Terminals + key");
+  assert.equal(micIn(tree("terminals")), null, "herdr's own layout is never changed");
 });
 
-test("herdr's own layout switched to, with our copy without the mic from rc.1: that copy gets the hidden copy", async () => {
-  const { herdr, runs, files } = fakeHerdr({ journey: layout({}), main: bare(), "main-mic": bare() }, "main");
-  assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "main-key");
-  assert.deepEqual(runs.map(([c]) => c), ["write", "layout.switch"]);
-  assert.equal(micIn(files["main-key"]), "hidden");
+test("our copy that has the mic (shown or hidden) is switched to, never written again: the person's Add the mic stays", async () => {
+  for (const [copies, expected] of [
+    [{ "terminals-mic": layout({}) }, "terminals-mic"],
+    [{ "terminals-key": { ...layout({}), title: "Terminals + mic" } }, "terminals-key"],
+    [{ "terminals-key": layout({ hidden: true }) }, "terminals-key"],
+  ] as const) {
+    const { herdr, runs } = fakeHerdr({ journey: layout({}), terminals: bare(), ...copies }, "terminals");
+    assert.equal(await keepSlot(herdr, done), expected);
+    assert.deepEqual(runs, [["layout.switch", { name: expected }]]);
+  }
 });
 
-test("herdr's own layout switched to, with our copy that has the mic: herdr shows that copy", async () => {
-  const { herdr, runs, state } = fakeHerdr({ journey: layout({}), main: bare(), "main-mic": layout({}) }, "main");
-  assert.equal(await keepSlot(herdr, { from: "journey", setupDone: true }), "main-mic");
-  assert.deepEqual(runs, [["layout.switch", { name: "main-mic" }]]);
-  assert.equal(state.shown, "main-mic");
+test("our copy that someone took the mic out of is left alone, and herdr's own layout stays", async () => {
+  const { herdr, runs, state } = fakeHerdr({ journey: layout({}), terminals: bare(), "terminals-key": bare() }, "terminals");
+  assert.equal(await keepSlot(herdr, done), null);
+  assert.deepEqual(runs, []);
+  assert.equal(state.shown, "terminals");
+});
+
+test("herdr's “Herdr” is never left for a copy (herdr cycles layouts from it): it gets the key catcher instead", async () => {
+  const { herdr, runs, state } = fakeHerdr({ journey: layout({}), main: bare(), "main-key": layout({ hidden: true }) }, "main");
+  assert.equal(await keepSlot(herdr, done), "main");
+  assert.deepEqual(runs, [["catchKey", {}]]);
+  assert.equal(state.shown, "main");
+});
+
+test("a layout someone chose “Not here” for gets no slot, and herdr's own one no copy", async () => {
+  for (const [trees, shown] of [[{ journey: layout({}), mine: bare() }, "mine"], [{ journey: layout({}), terminals: bare() }, "terminals"], [{ journey: layout({}), main: bare() }, "main"]] as const) {
+    const { herdr, runs } = fakeHerdr(trees, shown, { [OPT_OUT_KEY]: [shown] });
+    assert.equal(await keepSlot(herdr, done), null);
+    assert.deepEqual(runs, [], shown);
+  }
 });
 
 test("nothing changes before setup has ended, without a switch, on a layout with the mic, or without terminals", async () => {
   const cases: [Record<string, unknown>, string, { from: string; setupDone: boolean }][] = [
     [{ journey: layout({}), mine: bare() }, "mine", { from: "journey", setupDone: false }],
     [{ mine: bare() }, "mine", { from: "mine", setupDone: true }],
-    [{ journey: layout({}), mine: layout({ hidden: true }) }, "mine", { from: "journey", setupDone: true }],
-    [{ journey: layout({}), board: { type: "row", children: [{ id: "b", content: { mod: "board" } }] } }, "board", { from: "journey", setupDone: true }],
+    [{ journey: layout({}), mine: layout({ hidden: true }) }, "mine", done],
+    [{ journey: layout({}), board: { type: "row", children: [{ id: "b", content: { mod: "board" } }] } }, "board", done],
   ];
-  for (const [files, shown, opts] of cases) {
-    const { herdr, runs } = fakeHerdr(files, shown);
+  for (const [trees, shown, opts] of cases) {
+    const { herdr, runs } = fakeHerdr(trees, shown);
     assert.equal(await keepSlot(herdr, opts), null);
     assert.deepEqual(runs, []);
   }
 });
 
 test("herdr names the new layout a moment after it closes the old layout's copy: the slot waits for the name", async () => {
-  const { herdr, runs, files } = fakeHerdr({ journey: layout({}), mine: bare() }, "mine");
+  const { herdr, runs, tree } = fakeHerdr({ journey: layout({}), mine: bare() }, "mine");
   let asked = 0;
-  const late = { ...herdr, shared: (k: string) => (k === "layout" && asked++ < 3 ? "journey" : herdr.shared(k)) };
-  assert.equal(await keepSlot(late, { from: "journey", setupDone: true }), "mine");
-  assert.deepEqual(runs.map(([c]) => c), ["layout.set"]);
-  assert.equal(micIn(files.mine), "hidden");
+  const shared = herdr.shared;
+  herdr.shared = (k: string) => (k === "layout" && asked++ < 3 ? "journey" : shared(k));
+  assert.equal(await keepSlot(herdr, done), "mine");
+  assert.deepEqual(runs.map(([c]) => c), ["write"]);
+  assert.equal(micIn(tree("mine")), "hidden");
+});
+
+// “Not here”: the person's way out of the slot on a layout (review of #64).
+
+test("“Not here” on the person's layout takes the hidden copy out of its file and remembers the layout", async () => {
+  const { herdr, runs, state, tree } = fakeHerdr({ mine: layout({ hidden: true, notice: "switched" }) }, "mine");
+  assert.equal(await leaveOut(herdr), "mine");
+  assert.deepEqual(runs, [["write", { name: "mine" }]]);
+  assert.equal(micIn(tree("mine")), null);
+  assert.deepEqual(state.values[OPT_OUT_KEY], ["mine"]);
+  assert.equal(state.values[PLACING_KEY], 1000, "our own change: the closing copy opens no keeper");
+});
+
+test("“Not here” on our copy of herdr's layout goes back to herdr's own and remembers that one", async () => {
+  const { herdr, runs, state } = fakeHerdr({ terminals: bare(), "terminals-key": layout({ hidden: true }) }, "terminals-key", { [OPT_OUT_KEY]: ["mine"] });
+  assert.equal(await leaveOut(herdr), "terminals");
+  assert.deepEqual(runs, [["layout.switch", { name: "terminals" }]]);
+  assert.deepEqual(state.values[OPT_OUT_KEY], ["mine", "terminals"]);
+});
+
+test("“Not here” leaves a layout that shows the mic as it is", async () => {
+  const { herdr, runs, state } = fakeHerdr({ mine: layout({}) }, "mine");
+  assert.equal(await leaveOut(herdr), null);
+  assert.deepEqual(runs, []);
+  assert.equal(state.values[OPT_OUT_KEY], undefined);
+});
+
+test("placing the mic marks the change as ours, and Add the mic takes the layout off the “Not here” list", async () => {
+  const values: Record<string, unknown> = { [OPT_OUT_KEY]: ["mine", "work"] };
+  const runs: string[] = [];
+  const herdr = {
+    run: (cmd: string) => runs.push(cmd),
+    layout: () => bare(),
+    layouts: () => ["mine"],
+    shared: (k: string) => (k === "layout" ? "mine" : values[k]),
+    setShared: (k: string, v: unknown) => {
+      values[k] = v;
+    },
+    sleep: async () => {},
+    now: () => 1000,
+  };
+  await placeMic(herdr, {});
+  assert.deepEqual(values[OPT_OUT_KEY], ["work"]);
+  assert.equal(values[PLACING_KEY], 1000);
+  values[OPT_OUT_KEY] = ["mine"];
+  await placeMic(herdr, { hidden: true });
+  assert.deepEqual(values[OPT_OUT_KEY], ["mine"], "Remove the mic is not Add the mic");
 });

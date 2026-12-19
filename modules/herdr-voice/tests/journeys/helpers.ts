@@ -222,11 +222,25 @@ export async function expectEmptySlot(herdr: Herdr): Promise<void> {
   await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
 }
 
+/** Runs the palette entry whose title starts with `title`. */
+export async function palette(herdr: Herdr, title: string): Promise<void> {
+  await herdr.key("p", "Control_L", "Shift_L");
+  await herdr.type(title);
+  await herdr.key("Return");
+}
+
 /** Presses the button of the message the mic shows, by key: the palette's "Voice: press the message's button". */
 export async function pressMessageButton(herdr: Herdr): Promise<void> {
-  await herdr.key("p", "Control_L", "Shift_L");
-  await herdr.type("Voice: press");
-  await herdr.key("Return");
+  await palette(herdr, "Voice: press");
+}
+
+/** A value every mod can read (herdr's `shared.json`, which herdr writes a moment after a change). */
+export function sharedValue(herdr: Herdr, key: string): unknown {
+  try {
+    return (JSON.parse(readFileSync(join(herdr.home, "shared.json"), "utf8")) as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
 }
 
 /**
