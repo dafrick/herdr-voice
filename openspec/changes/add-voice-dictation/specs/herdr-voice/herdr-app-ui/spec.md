@@ -115,10 +115,10 @@ countdown) at 14 px, so they read at a glance on the 32 px control in light and 
 - **THEN** the word is 14 px beside an 18 px spinner, on the 32 px control
 
 ### Requirement: Control without the mic
-The mic SHALL stay optional. In whatever layout herdr shows after setup, except herdr's "Herdr" and a layout the
-person said "Not here" to, the toggle key SHALL dictate and the control SHALL show at the mic's usual spot while
-it has something to say (starting, recording, transcribing, the check mark, "Discarded", notes), then hide again.
-At rest the spot SHALL show nothing.
+The mic SHALL stay optional. In whatever layout herdr shows after setup, except a layout the person said "Not
+here" to, the toggle key SHALL dictate and the control SHALL show at the mic's usual spot while it has something
+to say (starting, recording, transcribing, the check mark, "Discarded", notes), then hide again; on herdr's
+"Herdr", which has no spot, as herdr notifications. At rest the spot SHALL show nothing.
 
 #### Scenario: Mic not in the layout
 - **GIVEN** the person removed the mic, or skipped adding it in setup
@@ -140,10 +140,12 @@ At rest the spot SHALL show nothing.
 #### Scenario: Herdr's "Herdr" layout
 - **GIVEN** setup has ended and herdr shows a layout with the mic or its hidden copy
 - **WHEN** the person switches to herdr's "Herdr" layout
-- **THEN** herdr keeps showing "Herdr"; a herdr notification says once "This layout has no mic", that the key can't
-  dictate here, and that a click adds the mic
-- **AND** each press of the key there posts "This layout has no mic, so dictation can't start here"; a click on
-  either opens the settings, which offer "Add the mic"
+- **THEN** herdr keeps showing "Herdr"; a herdr notification says once "This layout has no mic · the key still
+  dictates", and a click on it adds the mic
+- **AND** dictating with the key there posts one notification at a time: "Starting", "Recording" (the key again
+  finishes) and "Transcribing", each cancelled by a click, then "Inserted" with "This layout has no mic · click to
+  add it", "Discarded" or the note; no level meter or countdown shows
+- **AND** the notifications survive a restart of herdr on "Herdr"
 
 #### Scenario: Not here
 - **GIVEN** the spot says "This layout has no mic · the key still dictates"

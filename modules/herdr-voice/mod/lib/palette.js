@@ -7,7 +7,7 @@
 /**
  * What "Voice: start or finish" does: `setup` until setup has ended (`setupDone`), `toggle` (forwarded to the mic,
  * which starts or finishes) when a copy of the mic is in the shown layout (`mic`: `shown` or `hidden`, from
- * placement.js `micIn`), else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold
+ * placement.js `micIn`) or runs as the mod's window on "Herdr" (`window`), else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold
  * is armed) the mic takes it too, as it takes the key, and starts the practice dictation.
  */
 export function paletteStart({ setupDone, mic, practice = false }) {

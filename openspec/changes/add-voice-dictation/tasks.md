@@ -118,7 +118,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   J1.2 "Earful older than the pinned release" and J1.7 "Earful out of date" (from the settings, and offline)
 - [x] 7.18 The mic's slot in every layout, from the rc.2 hardware trial (design 24): a layout switched to after
   setup without the mic gets the hidden copy (in its file on the person's own layout, "Terminals + key" on herdr's
-  Terminals and Herdr 98, or our copy that has the mic; on "Herdr" the key catcher's notifications instead); the
+  Terminals and Herdr 98, or our copy that has the mic; on "Herdr" the toast mic, which dictates with herdr notifications); the
   hidden copy says once why the mic is not there ("This layout has no mic · the key still dictates" with "Add the
   mic" and "Not here"; "Mic removed · the key still dictates" and "No mic · the key dictates" with "Settings");
   "Voice: press the message's button" and "Voice: no mic spot in this layout" by key; the mic records for journeys

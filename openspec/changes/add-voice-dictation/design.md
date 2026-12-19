@@ -997,18 +997,26 @@ after switching to a layout without it.
     Our copy that someone took the mic out of is left alone, and herdr's layout with it.
   - **herdr's "Herdr" (`main`)** is never left for a copy. herdr's "next layout" goes through `main` first, then
     the rest A–Z, so a jump from `main` to "main-key" skipped every layout sorting between them (review of #64).
-    Nothing on "Herdr" can draw at the mic's spot without a layout edit, so the keeper opens the **key catcher**
+    Nothing on "Herdr" can draw at the mic's spot without a layout edit, so the keeper opens the **toast mic**
     there instead: the mod as a window herdr keeps with that layout (`key`, `keep: true`) and opens again whenever
-    it shows, even after a restart. It draws nothing, so it has no size and takes no clicks; it takes the toggle
-    key, which herdr gives only to a copy that runs. It says once "This layout has no mic · The key can't dictate
-    here. Click to add the mic", and on each press "This layout has no mic, so dictation can't start here · Click
-    to add the mic", as herdr notifications (`notify`) whose click opens the settings (`mod.open`), which offer
-    "Add the mic". "Herdr" needs "Add the mic" (its "Herdr + mic" copy) for the spot. herdr keeps a window with
-    the layout shown when it handles the open, which a quick switch can make another one: the catcher closes itself
-    for good on any layout but "Herdr".
+    it shows, even after a restart. It draws nothing, so it has no size and takes no clicks; it is a copy of the
+    mic without the mic (main.js `ToastMic`, the mic's own dictation code), so it takes the toggle key, which herdr
+    gives only to a copy that runs, and dictates. What a copy without the mic would draw it posts as herdr
+    notifications (`notify`), one at a time, each closed (`closeOverlay`) when the next comes (control.js
+    `toastFor`): "Starting", "Recording" ("Press the key again to finish") and "Transcribing", whose click cancels;
+    then "Inserted", "Discarded" or the note, whose click is the note's button ("Voice: press the message's
+    button"). It says once "This layout has no mic · the key still dictates" with "Add the mic", and "Inserted"
+    adds "This layout has no mic · click to add it" (the settings, which offer "Add the mic"). "Voice: start or
+    finish" passes the toggle on to it as to the mic (lib/leader.js `copyRuns`). Its limits, all herdr's toast:
+    no level meter and no countdown (a notification has no bars, and one posted each second would flicker); one
+    action, so the switched notice has no "Not here" (the palette has it) and Recording's click cancels, while the
+    key finishes; and the notifications show where herdr puts its toasts, not at the mic's spot. "Herdr" needs
+    "Add the mic" (its "Herdr + mic" copy) for the mic itself. herdr keeps a window with the layout shown when it
+    handles the open, which a quick switch can make another one: the toast mic closes itself for good on any
+    layout but "Herdr". Closed by a switch, it opens the keeper as the mic does.
   - **"Not here"** (`leaveOut`): the switched notice's second button, also the palette's "Voice: no mic spot in
     this layout". The hidden copy leaves the person's layout file, our copy of herdr's layout gives way to herdr's
-    own, and on "Herdr" the key catcher closes for good. The layout is remembered (shared `herdr-voice.no-slot`)
+    own, and on "Herdr" the toast mic closes for good. The layout is remembered (shared `herdr-voice.no-slot`)
     until "Add the mic" there.
   - **Files.** A layout file is only written by name, and only if its text is still what was read (herdr's
     `writeTextFile` with the expected text): a layout changed meanwhile is left as it is. Nothing is written or
@@ -1030,7 +1038,7 @@ after switching to a layout without it.
     as the control grows or the window is resized; and a window takes every press on its area. An upstream
     herdr-app change would make it the better design: a window anchored to a corner (`anchor: "bottom-right"`
     with an offset) that follows resizes, or the window's or terminal area's size readable by mods. On "Herdr" it
-    needs no place, as it draws nothing: hence the key catcher.
+    needs no place, as it draws nothing: hence the toast mic.
   - *Rejected: the hidden copy in every layout at setup*: changes layouts the person is not using, and misses
     those made later. *Rejected: the key bound to `mod.open`*: works without a copy, but opens and closes a dialog
     on every press and moves the keyboard. *Rejected: placing it from `close()` itself*: too little time (above).

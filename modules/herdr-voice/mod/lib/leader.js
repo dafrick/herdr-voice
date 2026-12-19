@@ -178,6 +178,14 @@ export function openPopupId(get, now = Date.now()) {
   return fresh(lease, now) && typeof lease.id === "string" ? lease.id : null;
 }
 
+/**
+ * Whether some copy of the mod runs, so a command such as `toggle` reaches one: the mic, the key-only copy, or on
+ * "Herdr" the mod's window (main.js ToastMic). Entries a crash left behind run out.
+ */
+export function copyRuns(get, now = Date.now()) {
+  return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now));
+}
+
 /** A copy's id: random enough to tell copies apart. */
 export function copyId() {
   return `c-${Math.random().toString(36).slice(2, 10)}`;

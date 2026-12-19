@@ -69,7 +69,7 @@ and dark.
   answers the key and shows a dictation's progress where the mic would be); the popup's "Remove the mic" leaves
   the hidden copy, and "Add the mic" brings it back; a layout switched to after setup without a copy gets the
   hidden copy (in its file; on Herdr's "Terminals" and "Herdr 98" in the "+ key" copy, written once; never on
-  "Herdr", whose kept, empty window takes the key and says why it can't dictate there in herdr notifications), and
+  "Herdr", whose kept, empty window takes the key and dictates, showing the progress as herdr notifications), and
   the hidden copy says once why there is no mic, with "Add the mic" and "Not here" after a switch and "Settings"
   after Remove or Skip; (5)
   practice: setup steps aside by the mic and the person dictates once with the real mic or key; setup shows what it
