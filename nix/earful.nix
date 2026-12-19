@@ -95,6 +95,9 @@ rustPlatform.buildRustPackage {
     # toolchain (rust-src), which would make rustc, cargo and the C compiler runtime dependencies.
     RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rustc";
     GGML_NATIVE = "OFF";
+    # Never link a system AWS-LC that aws-lc-sys might detect; build the bundled source (harden-dependency-use
+    # design 1). `dontCargoUseSystemLibs` only stops nixpkgs from forcing the system one.
+    AWS_LC_SYS_USE_SYSTEM = "0";
     # ggml's own thread pool, as in the release builds (design 5).
     GGML_OPENMP = "OFF";
   }

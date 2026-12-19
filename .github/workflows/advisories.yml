@@ -1,0 +1,65 @@
+# The GitHub advisories of aws/aws-lc-rs and aws/aws-lc against Earful's Cargo.lock (harden-dependency-use design
+# 2): weekly, on pull requests that change the lock file or the watch, and by hand. RustSec, which `deps-check`
+# reads, does not carry all of them. A failed weekly run opens one issue labelled `advisories`, or comments on it.
+name: Advisories
+
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  pull_request:
+    paths:
+      - 'modules/earful/Cargo.lock'
+      - 'scripts/advisory-watch.ts'
+      - '.github/workflows/advisories.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  advisory-watch:
+    name: advisory-watch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Check the advisories
+        run: nix develop -c just advisory-watch-verify
+        env:
+          GH_TOKEN: ${{ github.token }} # reads public advisories; a token avoids the unauthenticated rate limit
+
+  # Only for the weekly run: pull requests show their own failure, and a run by hand is watched.
+  report:
+    name: report
+    needs: advisory-watch
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `advisories` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Open or update the advisories issue
+        run: nix develop -c just advisory-watch-failure-report
+        env:
+          GH_TOKEN: ${{ github.token }}

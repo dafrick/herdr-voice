@@ -92,7 +92,23 @@ export function featureProblems(arch: Arch, variant: Variant, features: string[]
  * every flag is set here. OpenMP is off: zig has no libgomp, and ggml's own thread pool needs no extra library.
  */
 export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = ""): Record<string, string> {
-  const env: Record<string, string> = { CARGO_TARGET_DIR: targetDir, GGML_NATIVE: "OFF", GGML_OPENMP: "OFF" };
+  const env: Record<string, string> = {
+    CARGO_TARGET_DIR: targetDir,
+    GGML_NATIVE: "OFF",
+    GGML_OPENMP: "OFF",
+    // ggml compiles through a ccache or sccache it finds on PATH unless told not to.
+    GGML_CCACHE: "OFF",
+    // ggml's CMake asks git for the commit; without a ceiling git walks up from the build folder into this repo and
+    // records its commit (and `-dirty`) in the binary. With it, ggml records "unknown".
+    GIT_CEILING_DIRECTORIES: targetDir,
+    // aws-lc-sys links a system AWS-LC it finds (OPENSSL_DIR, pkg-config) unless this is 0; the release builds the
+    // bundled, audited source (harden-dependency-use design 1). [env] in .cargo/config.toml says the same, but only
+    // where the variable is unset.
+    AWS_LC_SYS_USE_SYSTEM: "0",
+  };
+  // whisper-rs-sys's shipped bindings cover the CPU builds, so bindgen, libclang and clang need not run there. They
+  // lack the Vulkan functions, so the Vulkan build still generates its own.
+  if (variant !== "vulkan") env.WHISPER_DONT_GENERATE_BINDINGS = "1";
   // whisper-rs-sys asks for -lvulkan without a search path; in the dev shell Nix's compiler wrapper supplies it,
   // zig does not. Linking only records libvulkan.so.1; at run time the system's loader is used.
   if (variant === "vulkan") env.RUSTFLAGS = `-L native=${vulkanLibDir}`;
@@ -103,26 +119,115 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
 }
 
 /**
- * The variables a stray environment could change a release build through: whisper-rs-sys passes every `GGML_*`,
- * `WHISPER_*` and `CMAKE_*` variable to CMake as a definition, and the cmake crate also reads `CMAKE` (the program)
- * and the `TARGET_`/`HOST_` forms. The cc and cmake crates add `CFLAGS`, `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (and
- * `TARGET_`/`HOST_`/`<VAR>_<target>` forms) to every C and C++ compile, so a `-march=native` left in a shell would
- * reach the release. None of these is needed: the build sets its own (`buildEnv`), and zig needs no flags.
+ * What a release build may take from this process's environment; everything else is dropped. A denylist would let
+ * through whatever it forgot: `RUSTC_WRAPPER`, `RUSTFLAGS`, `CC`, `CFLAGS` and the cc crate's `TARGET_`/`HOST_`/
+ * `_<target>` forms, `CMAKE_*`, `GGML_*` and `WHISPER_*` (whisper-rs-sys hands every one to CMake), `AWS_LC_SYS_*`,
+ * `OPENSSL_*` (aws-lc-sys's system detection), `BINDGEN_EXTRA_CLANG_ARGS`. The build sets its own (`buildEnv`), zig
+ * needs no flags, and cargo-zigbuild sets the target compiler itself.
+ *
+ * Kept: the user's basics; where cargo keeps crates and how TLS finds its roots, to fetch them; the Nix compiler,
+ * linker and pkg-config wrappers (`NIX_*`), which the build scripts' host compiler is; pkg-config's path for
+ * alsa-sys and the Vulkan loader; Nix's CMake search path, through which CMake finds the Vulkan headers.
  */
-const buildSteering = [
-  /^((TARGET|HOST)_)?(CMAKE|GGML|WHISPER)(_|$)/,
-  /^((TARGET|HOST)_)?(C|CXX|CPP|LD)FLAGS(_.+)?$/,
+const buildAllowed = [
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LC_[A-Z_]+|TZ|TZDIR|LOCALE_ARCHIVE|TMPDIR|TMP|TEMP|TEMPDIR)$/,
+  /^(CARGO_HOME|SSL_CERT_FILE|SSL_CERT_DIR|SOURCE_DATE_EPOCH)$/,
+  // The Nix wrappers' store, role and hardening settings, by name. Not NIX_CFLAGS_COMPILE, NIX_LDFLAGS and their
+  // kin: the wrappers add those to every compile and link, as CFLAGS would.
+  /^(NIX_STORE|NIX_CC|NIX_BINTOOLS|NIX_ENFORCE_NO_NATIVE|NIX_HARDENING_ENABLE)$/,
+  /^NIX_(CC|BINTOOLS|PKG_CONFIG)_WRAPPER_TARGET_HOST_[a-z0-9_]+$/,
+  /^(PKG_CONFIG|PKG_CONFIG_PATH|NIXPKGS_CMAKE_PREFIX_PATH)$/,
 ];
+/** What only the Vulkan build may take as well: it is the one that runs bindgen, which needs libclang. */
+const bindgenAllowed = /^(LIBCLANG_PATH|BINDGEN_EXTRA_CLANG_ARGS(_.+)?)$/;
 
 /**
- * The whole environment of a variant's build: `base` (this process's, without GIT_*) with every variable matching
- * `buildSteering` removed, then the variant's own (`buildEnv`). Run it with `exactEnv`, so the build sees nothing
- * else of that kind. Variables from [env] in .cargo/config.toml still apply where unset, as they are the repo's.
+ * The whole environment of a variant's build: the variables of `base` (this process's) that `buildAllowed` keeps,
+ * then the variant's own (`buildEnv`). Run it with `exactEnv`, so the build sees nothing else. Variables from [env]
+ * in .cargo/config.toml still apply where unset, as they are the repo's.
  */
 export function buildProcessEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = "", base: NodeJS.ProcessEnv = cleanGitEnv()): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !k.startsWith("GIT_") && !buildSteering.some((re) => re.test(k))) env[k] = v;
+  const allowed = (k: string) => buildAllowed.some((re) => re.test(k)) || (variant === "vulkan" && bindgenAllowed.test(k));
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && allowed(k)) env[k] = v;
   return { ...env, ...buildEnv(arch, variant, targetDir, vulkanLibDir) };
+}
+
+/** A build script's captured output, by its crate's name. */
+export type BuildOutput = { crate: string; text: string };
+
+/**
+ * What the build scripts' output says went wrong for a release: aws-lc-sys linked a system AWS-LC instead of its
+ * bundled source, or whisper-rs-sys's bindgen failed and it fell back to its shipped bindings. Cargo shows a
+ * registry crate's warnings only with `-vv`, so these are read from the files cargo keeps them in.
+ */
+export function buildOutputProblems(outputs: BuildOutput[]): string[] {
+  const out: string[] = [];
+  for (const { crate, text } of outputs) {
+    if (crate === "aws-lc-sys" && /Auto-detected system-installed AWS-LC/.test(text)) out.push("aws-lc-sys linked a system AWS-LC, not its bundled source");
+    if (crate === "whisper-rs-sys" && /Unable to generate bindings/.test(text)) out.push("whisper-rs-sys could not generate its bindings and used the shipped ones");
+  }
+  return out;
+}
+
+/**
+ * Whether whisper-rs-sys's bindings in `outDir` are its shipped ones: the CPU builds must use those
+ * (`WHISPER_DONT_GENERATE_BINDINGS`), so a different file means bindgen ran.
+ */
+export function shippedBindingsProblems(variant: Variant, generated: string[], shipped: string): string[] {
+  if (variant === "vulkan") return [];
+  if (!generated.length) return ["whisper-rs-sys wrote no bindings.rs"];
+  return generated.some((g) => g !== shipped) ? ["whisper-rs-sys generated its bindings instead of using the shipped ones"] : [];
+}
+
+/** Reads the build scripts' outputs and checks them with `buildOutputProblems` and `shippedBindingsProblems`. */
+function buildScriptsCheck(root: string, buildDir: string, variant: Variant): void {
+  const outputs: BuildOutput[] = [];
+  const generated: string[] = [];
+  for (const unit of buildScriptUnits(buildDir)) {
+    if (existsSync(unit.output)) outputs.push({ crate: unit.crate, text: readFileSync(unit.output, "utf8") });
+    const bindings = join(unit.out, "bindings.rs");
+    if (unit.crate === "whisper-rs-sys" && existsSync(bindings)) generated.push(readFileSync(bindings, "utf8"));
+  }
+  const problems = buildOutputProblems(outputs);
+  if (variant !== "vulkan") problems.push(...shippedBindingsProblems(variant, generated, readFileSync(join(cratePath(root, "whisper-rs-sys"), "src", "bindings.rs"), "utf8")));
+  if (problems.length) fail(problems.join("\n"));
+}
+
+/** A build script run's saved output and its `OUT_DIR`, by crate name. */
+export interface BuildScriptUnit {
+  crate: string;
+  output: string;
+  out: string;
+}
+
+/**
+ * The build script runs under a target's `build` folder, in either of cargo's layouts: `<crate>-<hash>/output`
+ * and `<crate>-<hash>/out`, or (the newer build-dir layout) `<crate>/<hash>/run/stdout` and `<crate>/<hash>/out`.
+ */
+export function buildScriptUnits(buildDir: string): BuildScriptUnit[] {
+  const units: BuildScriptUnit[] = [];
+  for (const entry of readdirSync(buildDir)) {
+    const dir = join(buildDir, entry);
+    const flat = /^(.+)-[0-9a-f]{16}$/.exec(entry);
+    if (flat) {
+      units.push({ crate: flat[1], output: join(dir, "output"), out: join(dir, "out") });
+      continue;
+    }
+    if (!statSync(dir).isDirectory()) continue;
+    for (const hash of readdirSync(dir)) {
+      units.push({ crate: entry, output: join(dir, hash, "run", "stdout"), out: join(dir, hash, "out") });
+    }
+  }
+  return units;
+}
+
+/** The source folder of the locked crate `name` in Earful's workspace, from `cargo metadata` (offline). */
+function cratePath(root: string, name: string): string {
+  const r = must(run("cargo", ["metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", "modules/earful/Cargo.toml"], { cwd: root }), "cargo metadata");
+  const pkg = (JSON.parse(r.stdout) as { packages: { name: string; manifest_path: string }[] }).packages.find((p) => p.name === name);
+  if (!pkg) fail(`${name} is not in Earful's Cargo.lock`);
+  return join(pkg.manifest_path, "..");
 }
 
 /** The cargo features a variant's build turns on besides the defaults: the build and its test-mode check use these. */
@@ -241,6 +346,7 @@ export function earfulBuild(root: string, variant: Variant): void {
   if (r.status !== 0) fail(`the ${variant} build failed`);
   const out = builtBinary(root, arch, variant);
   mkdirSync(join(out, ".."), { recursive: true });
+  buildScriptsCheck(root, join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build"), variant);
   copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
   elfCheck(out, arch, variant);
 }

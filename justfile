@@ -43,6 +43,16 @@ model-failure-report:
 journey-failure-report:
     node scripts/ci-issue.ts journeys "Nightly journeys failed" 'Run `just journey-check all` to reproduce it; the storyboards artifact of the run has screenshots of the failing paths.'
 
+# Check the GitHub advisories of aws/aws-lc-rs and aws/aws-lc, which RustSec may lack, against Earful's Cargo.lock (online, with gh; weekly in CI)
+[group('dev')]
+advisory-watch-verify:
+    node scripts/advisory-watch.ts
+
+# Open an issue labelled advisories for a failed weekly advisory watch, or comment on the open one (CI, with GH_TOKEN)
+[group('dev')]
+advisory-watch-failure-report:
+    node scripts/ci-issue.ts advisories "Advisory watch failed" 'Run `just advisory-watch-verify` to see which advisory affects Earful.'
+
 # Run every journey on main unless it has not moved since the last run whose journeys passed (CI's journeys.yml, with GH_TOKEN; ADR 0021)
 [group('dev')]
 journey-nightly-run:

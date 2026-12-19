@@ -2,10 +2,10 @@
 
 ## 1. Release build environment
 
-- [ ] 1.1 `AWS_LC_SYS_USE_SYSTEM=0` in `.cargo/config.toml` (with `force`), `buildEnv` and `nix/earful.nix`; `AWS_LC_SYS_*` and `OPENSSL_*` kept out of the release build; fail on "Auto-detected system-installed AWS-LC" in the build scripts' output and on a `libcrypto`/`libssl` NEEDED entry
-- [ ] 1.2 `WHISPER_DONT_GENERATE_BINDINGS=1` in `buildEnv` for baseline and v3; fail when `OUT_DIR/bindings.rs` differs from the crate's `src/bindings.rs`, and on "Unable to generate bindings"
-- [ ] 1.3 Allowlist instead of denylist in `buildProcessEnv`, with named `NIX_*` variables only; `GGML_CCACHE=OFF` and `GIT_CEILING_DIRECTORIES`; test with a stray variable of each kind, `NIX_CFLAGS_COMPILE` included
-- [ ] 1.4 Advisory watch for aws/aws-lc-rs and aws/aws-lc: a script with a test, an `advisory-watch-verify` recipe, and a weekly workflow that opens an issue; the pull-request job stays out of `required`
+- [x] 1.1 `AWS_LC_SYS_USE_SYSTEM=0` in `.cargo/config.toml` (with `force`), `buildEnv` and `nix/earful.nix`; `AWS_LC_SYS_*` and `OPENSSL_*` kept out of the release build; fail on "Auto-detected system-installed AWS-LC" in the build scripts' output and on a `libcrypto`/`libssl` NEEDED entry
+- [x] 1.2 `WHISPER_DONT_GENERATE_BINDINGS=1` in `buildEnv` for baseline and v3; fail when `OUT_DIR/bindings.rs` differs from the crate's `src/bindings.rs`, and on "Unable to generate bindings"
+- [x] 1.3 Allowlist instead of denylist in `buildProcessEnv`, with named `NIX_*` variables only; `GGML_CCACHE=OFF` and `GIT_CEILING_DIRECTORIES`; test with a stray variable of each kind, `NIX_CFLAGS_COMPILE` included
+- [x] 1.4 Advisory watch for aws/aws-lc-rs and aws/aws-lc: a script with a test, an `advisory-watch-verify` recipe, and a weekly workflow that opens an issue; the pull-request job stays out of `required`
 
 ## 2. Local server
 

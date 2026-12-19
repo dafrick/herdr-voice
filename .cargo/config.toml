@@ -13,3 +13,7 @@ GGML_AVX2 = "ON"
 GGML_FMA = "ON"
 GGML_F16C = "ON"
 GGML_BMI2 = "ON"
+# aws-lc-sys links a system AWS-LC it finds through OPENSSL_DIR or pkg-config unless this is 0. Earful builds the
+# bundled, audited source everywhere (harden-dependency-use design 1). `force`, because plain [env] loses to a
+# variable already set in the shell; release builds and the Nix package set it too.
+AWS_LC_SYS_USE_SYSTEM = { value = "0", force = true }

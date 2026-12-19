@@ -9,6 +9,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Fix: `event.state` events are at least 250 ms apart also on a busy machine. The gap counted from when the service
   decided to send, so a send the machine delayed could leave the next one a little closer; it now counts from when
   the event went out.
+- Release builds always build the AWS-LC bundled with aws-lc-sys, never a system one they find, and the CPU builds
+  use whisper-rs-sys's shipped bindings instead of running bindgen. They see only an allowlist of environment
+  variables, use no compiler cache, and no longer record herdr-voice's commit as ggml's.
 
 ## 0.1.0-rc.2
 
