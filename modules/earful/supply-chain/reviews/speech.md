@@ -39,8 +39,8 @@ whisper.cpp ≥ 1.9.5 by a dated deadline.
   - `get_lang_id` / `get_lang_str` (NUL is rejected first), `install_logging_hooks`, `print_system_info`,
     `vulkan::list_devices`.
   - VAD: `WhisperVadContext::new` (CPU, 1 thread), `detect_speech` and `probabilities`.
-- **Not used.** `tokenize`, grammar, DTW, `new_from_buffer_with_params`, the segment and progress callbacks,
-  `lang_detect`, `get_logits`, `*_unchecked`, `raw-api`, the standalone log callback.
+- **Not used.** Earful uses only the transcription, VAD and logging paths above; the other APIs, `*_unchecked` and
+  `raw-api` are not used.
 - **Threading.** One dedicated `earful-whisper` worker thread owns the context, state, VAD context and the cached
   `FullParams`. Nothing whisper-related crosses threads apart from `Arc`/atomic cancel flags inside the abort
   closure. Panics in the worker are caught (`catch_unwind`) and the state is dropped. Earful's Vulkan probe runs in a
@@ -96,8 +96,8 @@ whisper.cpp ≥ 1.9.5 by a dated deadline.
   `unsafe` occurrences) and `build.rs`. Also whisper-rs-sys `build.rs`, `wrapper.h` and `Cargo.toml`.
 - **Read, targeted [fact]:** whisper.cpp v1.8.3 `src/whisper.cpp`:
   - the model loader `whisper_model_load` (1485-1935) and VAD loader `whisper_vad_init_with_params` (4717-5075);
-  - `whisper_vad_detect_speech`, `whisper_tokenize`, the `whisper_full_get_*` accessors and `whisper_token_to_str`;
-  - initial-prompt handling, the abort-callback call sites and `aheads_masks_init`;
+  - `whisper_vad_detect_speech`, the `whisper_full_get_*` accessors and the token functions;
+  - initial-prompt handling and the abort-callback call sites;
   - ggml `ggml_nbytes` and `ggml_type_size`, the `gguf.cpp` overflow checks and `mem_size`;
   - the CMake files for network fetches.
 - **Not read:** ggml compute kernels (CPU, Vulkan), `ggml-vulkan.cpp` (15.9k lines), the 174 Vulkan shaders, ggml
@@ -125,7 +125,7 @@ whisper.cpp ≥ 1.9.5 by a dated deadline.
 |---|---|---|---|---|
 | R1 | **Type confusion in `set_abort_callback_safe`.** It stores `Box<Box<dyn FnMut>>` but installs `trampoline::<F>`, which reads it as `*mut F`. A safe call with any ordinary closure reads the fat pointer as closure state: heap over-read, and an arbitrary call through garbage. Known: Codeberg #277 / PR #278 (open since 2026-04-29) | `src/whisper_params.rs:628-646` | High (safe API, UB) | **No.** Earful passes `F = Box<dyn FnMut() -> bool>`, the one sound instantiation, and documents why (`transcribe/whisper.rs:449-471`) |
 | R2 | whisper-rs: memory safety in a safe API; details withheld until reported upstream | whisper-rs | High | No |
-| R3 | whisper-rs: `set_grammar` passes the rule array to C in the wrong shape (known: #243, open since 2025-09). A second memory-safety issue in the same area; details withheld until reported upstream | whisper-rs | High | No |
+| R3 | whisper-rs: `set_grammar` passes the rule array to C in the wrong shape (known: #243, open since 2025-09). A second memory-safety issue; details withheld until reported upstream | whisper-rs | High | No |
 | R4 | whisper-rs: memory safety; details withheld until reported upstream | whisper-rs | Medium | No |
 | R5 | whisper-rs: thread safety; details withheld until reported upstream | whisper-rs | Medium | No |
 | R6 | **Leaks.** `set_language`, `set_initial_prompt`, `set_vad_model_path`, `WhisperVadContext::new` (`CString::into_raw`) and all three `*_safe` callbacks (`Box::into_raw`) are never freed. Known: #271, #280 | `whisper_params.rs:289-296, 812-816, 834-844, 465-470, 598-601, 639-646`; `whisper_vad.rs:149-152` | Low | Yes, bounded. `ParamsCache` builds parameters once per language/vocabulary change. Each inference leaks the abort box (~60-80 B, Earful's estimate); each VAD load leaks the path |
