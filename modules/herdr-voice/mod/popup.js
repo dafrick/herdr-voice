@@ -753,7 +753,10 @@ export class Popup {
               const connectedAt = this.connectedAt;
               await this.loading;
               if (this.link.client || this.link.closed) return;
-              if (reconnectAfterDrop(connectedAt, Date.now())) await this.load(cx, { again: true });
+              // After an update whose old service still served a dictation, its exit is expected (as in setup.js).
+              const handover = this.handover;
+              this.handover = false;
+              if (handover || reconnectAfterDrop(connectedAt, Date.now())) await this.load(cx, { again: true });
               else this.message ??= this.unreachable("the connection closed");
             }
             cx.notify();
@@ -838,6 +841,7 @@ export class Popup {
     this.link.drop();
     this.service = null;
     await this.load(cx, { again: true });
+    this.handover = this.update.stop === "stopping" && this.service !== this.update.version;
     cx.notify();
   }
 

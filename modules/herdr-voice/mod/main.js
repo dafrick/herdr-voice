@@ -239,7 +239,7 @@ class Mic {
       }));
     } catch (e) {
       if (e instanceof ConnectError && e.kind.startsWith("protocol_")) {
-        this.control.setup = { need: "update", message: e.message };
+        this.control.setup = { need: "update", message: e.message, fromService: true };
         this.earful = null;
       } else if (e instanceof ConnectError && e.kind === "start") {
         // The binary may have gone (uninstalled, PATH changed): look again next time.
@@ -314,7 +314,7 @@ class Mic {
    */
   async toggle(cx, source) {
     const c = this.control;
-    if (c.starting) return;
+    if (c.pressIgnored()) return;
     const session = c.session();
     if (c.mine) {
       const elsewhere = c.elsewhere(focused()?.terminal ?? null, source);
@@ -336,8 +336,16 @@ class Mic {
       await this.call("dictation.finish", { id: c.mine.id });
       return;
     }
-    // Earful may have come since the mic last looked (installed by setup, or by hand): look again before setup.
-    if (c.setup) await this.resolve();
+    // Earful may have come since the mic last looked (installed by setup, or by hand): look again before setup. A
+    // second press meanwhile is ignored, so two clicks never start two dictations.
+    if (c.lookAgain()) {
+      c.looking = true;
+      try {
+        await this.resolve();
+      } finally {
+        c.looking = false;
+      }
+    }
     if (c.setup || c.needsModel) {
       this.openPopup("setup");
       return;

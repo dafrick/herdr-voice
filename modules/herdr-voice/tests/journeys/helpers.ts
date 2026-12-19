@@ -172,6 +172,17 @@ export function startInstalled(earful: Earful, version: string): number {
   return pid;
 }
 
+/**
+ * Waits until a new service serves in place of `oldPid`'s, which has exited: the connection file names another
+ * process (the stop and the new start each take a moment, so it is polled, never read once).
+ */
+export async function newService(herdr: Herdr, earful: Earful, oldPid: number): Promise<void> {
+  await herdr.waitFor(() => {
+    const pid = servicePid(earful);
+    return pid !== null && pid !== oldPid && alive(pid) && !alive(oldPid);
+  }, waitMs, "the new Earful service in place of the old one");
+}
+
 /** Whether a process runs. */
 export function alive(pid: number): boolean {
   try {

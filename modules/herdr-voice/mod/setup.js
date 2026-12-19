@@ -145,7 +145,11 @@ export class SetupFlow {
               // if that fails does it show "Start the dictation service" (review of #46). Not for a connection that
               // dropped soon after it was made: an Earful that dies at once is left to "Start Earful", rather than
               // started over and over (review of #51).
-              if (!this.closed && reconnectAfterDrop(this.connectedAt, Date.now())) await this.connect(cx);
+              // After an update whose old service still served a dictation, its exit is expected: connect to the new one
+              // however soon it came (review of #58).
+              const handover = this.handover;
+              this.handover = false;
+              if (!this.closed && (handover || reconnectAfterDrop(this.connectedAt, Date.now()))) await this.connect(cx);
             }
             cx.notify();
           }),
@@ -245,6 +249,8 @@ export class SetupFlow {
       this.service = null;
       old?.close();
       if (this.found.ok) await this.connect(cx);
+      // The old service still serves a dictation: when it exits, setup connects to the new one (above).
+      this.handover = this.update.stop === "stopping" && this.service !== this.update.version;
     }
     cx.notify();
   }

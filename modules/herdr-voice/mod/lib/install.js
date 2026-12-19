@@ -208,6 +208,8 @@ export class EarfulUpdate {
     this.step = null;
     this.failed = null;
     this.stop = null;
+    /** The version the last update installed. */
+    this.version = null;
   }
 
   get busy() {
@@ -232,6 +234,7 @@ export class EarfulUpdate {
         },
       });
       this.stop = r.stop;
+      this.version = r.version;
       return true;
     } catch (e) {
       this.failed = e instanceof InstallError ? e.message : `The install failed: ${e?.message ?? e}`;
@@ -253,13 +256,15 @@ export function updateOffer(found, { service = null, update = null } = {}) {
   if (!found?.ok) return null;
   if (update?.step) return { text: `Updating Earful · ${update.step}` };
   if (update?.failed) return { text: `Couldn't update Earful: ${update.failed}. Dictation keeps using Earful ${found.version}.`, action: "Retry" };
-  if (update?.stop && service && service !== found.version) {
-    return {
-      title: `Earful ${found.version} is installed`,
-      text: update.stop === "failed" ? `The running Earful (${service}) didn't stop; the new one takes over when it next goes idle.` : "It takes over when the current dictation ends.",
-    };
+  if (update?.stop) {
+    // Only the new service's hello says it serves: until then the installed version, never "ready" or the old one.
+    const installed = update.version ?? found.version;
+    if (service === installed) return { text: `Updated to Earful ${installed}` };
+    const title = `Earful ${installed} is installed`;
+    if (service && update.stop === "stopping") return { title, text: "It takes over when the current dictation ends." };
+    if (service && update.stop === "failed") return { title, text: `The running Earful (${service}) didn't stop; the new one takes over when it next goes idle.` };
+    return { title, text: "Connecting…" };
   }
-  if (update?.stop) return { text: `Updated to Earful ${found.version}` };
   if (found.outdated) return { text: `Earful ${found.outdated.pinned} is available`, action: "Update Earful" };
   return null;
 }
