@@ -31,7 +31,9 @@ any other delivered text.
 
 ### Requirement: arboard's X11 clipboard recovers
 When arboard's X11 clipboard has stopped serving (a lost X connection, or a `DestroyNotify` sent by another
-client), the system SHALL create a new arboard instance and retry the copy, at most once per copy.
+client), the system SHALL create a new arboard instance and retry the copy, at most once per copy. When the retry
+fails too, the `detail` SHALL say that stopping the service (`earful service stop`) restores the clipboard. A check
+SHALL test this reconnect against a real X server on every run of `just check`.
 
 #### Scenario: Another X client stopped arboard's clipboard
 - **GIVEN** an X11 session where another client sent a synthetic `DestroyNotify` to Earful's clipboard window

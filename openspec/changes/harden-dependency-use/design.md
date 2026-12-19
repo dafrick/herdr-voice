@@ -54,7 +54,8 @@ the script, which the bump that changes it must update.
 
 - *As a `deps-check` step:* `just check` would need the network and a GitHub token, and would fail offline and
   in forks. Rejected.
-- *Chosen:* an `advisory-verify` recipe, run weekly by a workflow that opens or comments on an issue through
+- *Chosen:* an `advisory-watch-verify` recipe (the repo's recipe names end in a verb; `advisory-watch` is the noun
+  shared with the script, the workflow and the capability), run weekly by a workflow that opens or comments on an issue through
   `scripts/ci-issue.ts`, as the nightly model test does. It also runs on pull requests that change `Cargo.lock`, and
   it stays off `just check`. That pull-request job is not in `required`'s `needs:` (CONTRIBUTING, CI): it needs the
   network and the GitHub API, and a GitHub outage must not block a merge. A failed API call fails the job with the
@@ -141,6 +142,10 @@ or impostor service (decision 9).
   only X25519 (`openssl s_client -tls1_3 -groups X25519`, 2026-12-19) succeeded with `huggingface.co`,
   `us.aws.cdn.hf.co` and `cas-bridge.xethub.hf.co`, the hosts the pinned URLs reach. The pull request repeats the
   check with Earful's own client (a download through the restricted provider) before it lands.
+- **Allowed hosts:** `cdn-lfs*.huggingface.co` is removed from `is_hf_host`. None of `cdn-lfs`, `cdn-lfs-us-1` or
+  `cdn-lfs-eu-1.huggingface.co` resolves any more (2026-12-19), the pinned URLs no longer redirect there, and the
+  X25519 check could not cover it, so keeping it would only widen the allowlist (ADR 0005). Its test URL moves to
+  the refused cases, and `add-voice-dictation`'s design drops it.
 
 ### 8. Clipboard: fewer helpers, a hint everywhere, local displays only
 - `xclip` and `xsel` are removed. arboard's X11 backend is pure Rust and needs only the same `DISPLAY`, so they add
@@ -155,8 +160,18 @@ or impostor service (decision 9).
     opens a new X connection. Then it tries the copy once more.
   - The retry limit is one reconnect per copy. A copy that still fails reports `clipboard_unavailable`, and the
     next copy tries again (the X server may be back by then).
-  - This depends on arboard 3.7.0's internals, so a test against a real X server (Xvfb in the dev shell) sends the
-    synthetic `DestroyNotify` and checks that the next copy works. The pull request carries the upstream issue
+  - This depends on arboard 3.7.0's private internals (`MIN_OWNERS`, the global, the `strong_count` test). Any
+    change to how many owners exist turns the reset into a silent no-op. So:
+    - `arboard` is pinned `=3.7.0` in `Cargo.toml`, as cpal is, so neither a lock refresh nor the update bot moves
+      it;
+    - a test against a real X server (Xvfb in the dev shell) sends the synthetic `DestroyNotify` and checks that
+      the next copy works. It runs in `just check` (not ignored), so an arboard bump fails CI instead of shipping
+      a reset that does nothing;
+    - arboard's re-audit triggers in `supply-chain/config.toml` gain "any arboard bump: re-check the X11 reset";
+    - all arboard access goes through the one handle held under `SystemClipboard`'s mutex. Any other live handle
+      would make the count 4, and the reset would do nothing;
+    - when the retry still fails, `detail` says so and that stopping the service (`earful service stop`) restores
+      the clipboard, so the person has a way out even if the reset stops working. The pull request carries the upstream issue
     draft (text-out U1: check `event.window` and `server_generated()`, and reset the global when serving stops).
 - `wl-copy` (used when arboard fails on Wayland) gets `--sensitive`. If it exits with an error straight away (a
   wl-copy older than 2.3.0, which does not know the flag), it is run once more without it. That retry carries no

@@ -5,7 +5,7 @@
 - [ ] 1.1 `AWS_LC_SYS_USE_SYSTEM=0` in `.cargo/config.toml` (with `force`), `buildEnv` and `nix/earful.nix`; `AWS_LC_SYS_*` and `OPENSSL_*` kept out of the release build; fail on "Auto-detected system-installed AWS-LC" in the build scripts' output and on a `libcrypto`/`libssl` NEEDED entry
 - [ ] 1.2 `WHISPER_DONT_GENERATE_BINDINGS=1` in `buildEnv` for baseline and v3; fail when `OUT_DIR/bindings.rs` differs from the crate's `src/bindings.rs`, and on "Unable to generate bindings"
 - [ ] 1.3 Allowlist instead of denylist in `buildProcessEnv`, with named `NIX_*` variables only; `GGML_CCACHE=OFF` and `GIT_CEILING_DIRECTORIES`; test with a stray variable of each kind, `NIX_CFLAGS_COMPILE` included
-- [ ] 1.4 Advisory watch for aws/aws-lc-rs and aws/aws-lc: a script with a test, a recipe, and a weekly workflow that opens an issue; the pull-request job stays out of `required`
+- [ ] 1.4 Advisory watch for aws/aws-lc-rs and aws/aws-lc: a script with a test, an `advisory-watch-verify` recipe, and a weekly workflow that opens an issue; the pull-request job stays out of `required`
 
 ## 2. Local server
 
@@ -21,7 +21,7 @@
 
 ## 4. Text out
 
-- [ ] 4.1 Remove the `xclip`/`xsel` fallback; reconnect arboard's X11 clipboard once per copy, with an Xvfb test and the upstream issue draft; `wl-copy --sensitive` with a retry without it; the clipboard error in `detail`; update `docs/architecture.md` and `add-voice-dictation`'s design
+- [ ] 4.1 Remove the `xclip`/`xsel` fallback; reconnect arboard's X11 clipboard once per copy (one mutex-held handle; `detail` points to `earful service stop`), pin `arboard = "=3.7.0"`, an Xvfb test that runs in `just check`, and the upstream issue draft; `wl-copy --sensitive` with a retry without it; the clipboard error in `detail`; update `docs/architecture.md` and `add-voice-dictation`'s design
 - [ ] 4.2 `text::sanitize` in `result.copy`
 - [ ] 4.3 Remove `WAYLAND_SOCKET` when spawning the service; refuse a `DISPLAY` whose host is not this machine (loopback and Unix sockets allowed)
 - [ ] 4.4 `clipboard_clear_s` setting (protocol minor, 0 to 86400, default 60); the delay restarts at every copy; clear on X11 while owner; `wl-copy --foreground` killed after the delay and when the service exits, background mode for 0; draft upstream issue for Wayland data-control in the pull request
@@ -31,7 +31,7 @@
 - [ ] 5.1 Keep each install's `ureq::Agent`; `shutdown()` on cancel and on stop
 - [ ] 5.2 Drop guard in the install thread: remove `running`, decrement `active`, publish `failed` unless `done` or `cancelled` was published
 - [ ] 5.3 Stall watchdog (64 KiB in 60 s) and `timeout_resolve` of 30 s
-- [ ] 5.4 Offer only X25519MLKEM768 and X25519; check a real download from `huggingface.co` and `us.aws.cdn.hf.co` with the restricted provider and record it in the pull request
+- [ ] 5.4 Offer only X25519MLKEM768 and X25519; check a real download from `huggingface.co` and `us.aws.cdn.hf.co` with the restricted provider and record it in the pull request; remove `cdn-lfs*.huggingface.co` from `is_hf_host`, its test (to the refused cases) and `add-voice-dictation`'s design
 
 ## 6. Fuzzing
 
@@ -40,7 +40,7 @@
 
 ## 7. Records
 
-- [ ] 7.1 Correct the notes: alsa's Mozilla chain, data-encoding, wayland-client #950, x11rb-protocol line counts, the aws-lc-sys and aws-lc-rs exemptions, arboard A1 and wl-clipboard-rs W2, tier 1 notes for tokio, serde_json and rustls, `OPEN_TIMEOUT`, design's OSS-Fuzz claim and FIPS wording
+- [ ] 7.1 Correct the notes: alsa's Mozilla chain, data-encoding, wayland-client #950, x11rb-protocol line counts, the aws-lc-sys and aws-lc-rs exemptions, arboard A1 (and the re-audit trigger "any arboard bump: re-check the X11 reset") and wl-clipboard-rs W2, tier 1 notes for tokio, serde_json and rustls, `OPEN_TIMEOUT`, design's OSS-Fuzz claim and FIPS wording
 - [ ] 7.2 signal-hook-registry exemption as a delta audit from 1.4.1, data-encoding as a full audit of 2.11.1; both AI-agent, human review pending
 
 ## 8. whisper.cpp

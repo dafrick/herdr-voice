@@ -29,6 +29,17 @@ reports it with `installed: false`.
 - **WHEN** a client asks for `dictation.status`
 - **THEN** the reply does not wait for a hash
 
+### Requirement: What is reported before a model is checked
+A file of the right size that has not been checked yet SHALL count as installed. When a check fails, the state SHALL
+change to need `model` and subscribers SHALL be told. A `models.list` result is a snapshot: one taken before the
+check keeps showing the model as installed.
+
+#### Scenario: The warm-up finds a changed file
+- **GIVEN** a client subscribed to state updates, and an installed model whose bytes were changed but whose size
+  was kept
+- **WHEN** the service starts and its warm-up checks the model
+- **THEN** the client receives a state with `needs: ["model"]` without asking
+
 ### Requirement: Unsound binding functions are not used
 Earful's code SHALL NOT call the whisper-rs functions known to be unsound and unused; a lint check SHALL fail when
 it does, except in the one wrapper that makes the abort callback sound.
