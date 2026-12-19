@@ -1,5 +1,6 @@
 // `just vet-check`: every third-party crate has a recorded cargo-vet audit, imported or our own, or an exemption
-// with notes saying why, who approved it and when it ends (ADR 0005, ADR 0020, design 2b). Each module's workspace
+// with notes saying why, who approved it and when it ends (ADR 0005, ADR 0020, design 2b); an AI agent's audit is
+// marked pending until a person approves it, and the pending ones are counted in a note. Each module's workspace
 // keeps its records in `supply-chain/`; audits published by Mozilla, Google, the Bytecode Alliance, Embark Studios
 // and ISRG are imported (Earful also imports Zcash and Ariel OS, both in cargo-vet's registry).
 import { existsSync, readFileSync } from "node:fs";
@@ -29,6 +30,38 @@ const end = String.raw`(ends \d{4}-\d{2}-\d{2}|until [^\s.].*)\.$`;
 const approval = new RegExp(String.raw`Approved by @[A-Za-z0-9-]+ on \d{4}-\d{2}-\d{2}; ` + end);
 const pendingApproval = new RegExp(String.raw`Approval pending \(@[A-Za-z0-9-]+\); ` + end);
 
+/** The `who` of an AI agent's audit until a person approves it (`modules/earful/supply-chain/README.md`, "Tier 3"). */
+export const AGENT_AUDITORS = ["agentbox agent <agent@agentbox>"];
+/** How an AI agent's audit's notes start until a person approves it. */
+export const PENDING_AUDIT = "AI-agent audit (not a human attestation; human review pending).";
+
+/**
+ * The notes and `who` of the entry whose header is at `lines[start]`: whether it has notes, and their text on one
+ * line. The scan ends at the next line that starts with `[`, so a multi-line string with such a line is cut short
+ * there; the checks read only the start and the end of the notes, which a TOML table header cannot sit between in
+ * cargo-vet's own output.
+ */
+function entryNotes(lines: string[], start: number): { hasNotes: boolean; flat: string; who: string } {
+  let hasNotes = false;
+  let flat = "";
+  let who = "";
+  for (let j = start + 1; j < lines.length && !lines[j].startsWith("["); j++) {
+    const w = lines[j].match(/^who\s*=\s*(.*)$/);
+    if (w) who = w[1];
+    const notes = lines[j].match(/^notes\s*=\s*(.*)$/);
+    if (!notes) continue;
+    // The value, with the following lines of a multi-line string; it must hold more than quotes and spaces.
+    let value = notes[1];
+    const triple = /^("""|''')/.exec(value)?.[1];
+    for (let k = j + 1; triple && !value.slice(3).includes(triple) && k < lines.length; k++) value += lines[k];
+    if (/[^"'\s]/.test(value)) hasNotes = true;
+    const quote = triple ?? value.trim()[0];
+    const body = value.trim().slice(quote.length, value.trim().endsWith(quote) ? -quote.length : undefined);
+    flat = body.replace(/\s+/g, " ").trim();
+  }
+  return { hasNotes, flat, who };
+}
+
 /**
  * `[[exemptions.<crate>]]` entries in a cargo-vet config without a `notes` line, or whose notes do not end with
  * who approved the exemption and when it ends.
@@ -41,26 +74,9 @@ export function exemptionsWithoutNotes(file: string, text: string, opts: VetOpti
   lines.forEach((line, i) => {
     const m = line.match(/^\[\[exemptions\.("?)([^\]"]+)\1\]\]/);
     if (!m) return;
-    let j = i + 1;
-    let hasNotes = false;
-    let approved = false;
-    let pending = false;
-    while (j < lines.length && !lines[j].startsWith("[")) {
-      const notes = lines[j].match(/^notes\s*=\s*(.*)$/);
-      if (notes) {
-        // The value, with the following lines of a multi-line string; it must hold more than quotes and spaces.
-        let value = notes[1];
-        const triple = /^("""|''')/.exec(value)?.[1];
-        for (let k = j + 1; triple && !value.slice(3).includes(triple) && k < lines.length; k++) value += lines[k];
-        if (/[^"'\s]/.test(value)) hasNotes = true;
-        const quote = triple ?? value.trim()[0];
-        const body = value.trim().slice(quote.length, value.trim().endsWith(quote) ? -quote.length : undefined);
-        const flat = body.replace(/\s+/g, " ").trim();
-        if (approval.test(flat)) approved = true;
-        else if (pendingApproval.test(flat)) pending = true;
-      }
-      j++;
-    }
+    const { hasNotes, flat } = entryNotes(lines, i);
+    const approved = approval.test(flat);
+    const pending = !approved && pendingApproval.test(flat);
     if (!hasNotes) {
       problems.push({
         file,
@@ -94,8 +110,57 @@ export function exemptionsWithoutNotes(file: string, text: string, opts: VetOpti
   return problems;
 }
 
-/** Every vetting problem under `root`. */
-export function checkVet(root: string, opts: VetOptions = {}): ToolProblem[] {
+/** The handles that may approve an audit: every `@handle` in `.github/CODEOWNERS`. */
+export function approvers(root: string): string[] {
+  const file = join(root, ".github", "CODEOWNERS");
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8").replace(/#.*$/gm, "");
+  return [...new Set([...text.matchAll(/@([A-Za-z0-9-]+)(?![\w/-])/g)].map((m) => m[1]))];
+}
+
+/**
+ * `[[audits.<crate>]]` entries whose approval marker does not match `who`. An audit counts as approved only when
+ * `who` is `@<handle> <email>` with a handle from `approvers`; any other `who` (an AI agent in `AGENT_AUDITORS`, or
+ * anyone else) must carry the pending marker. Also counts the audits still pending.
+ */
+export function auditApprovals(file: string, text: string, approverHandles: string[]): { problems: Problem[]; pending: number } {
+  const problems: Problem[] = [];
+  let pending = 0;
+  const lines = text.split("\n");
+  lines.forEach((line, i) => {
+    const m = line.match(/^\[\[audits\.("?)([^\]"]+)\1\]\]/);
+    if (!m) return;
+    const { flat, who } = entryNotes(lines, i);
+    const person = /^"@([A-Za-z0-9-]+) <[^<>@\s]+@[^<>\s]+>"$/.exec(who.trim());
+    const approved = person !== null && approverHandles.includes(person[1]);
+    const marked = flat.startsWith(PENDING_AUDIT);
+    if (marked) pending++;
+    if (!approved && !marked) {
+      const whom = AGENT_AUDITORS.some((a) => who.includes(a)) ? "an AI agent" : "no listed approver";
+      problems.push({
+        file,
+        line: i + 1,
+        rule: "vet.audit-approval",
+        message:
+          `the audit of ${m[2]} names ${whom} in who: start its notes with "${PENDING_AUDIT}" until a code owner ` +
+          `approves it, then set who to "@<handle> <email>" of that code owner (ADR 0020)`,
+      });
+    } else if (approved && marked) {
+      problems.push({
+        file,
+        line: i + 1,
+        rule: "vet.audit-approval",
+        message:
+          `the audit of ${m[2]} names an approver in who but is still marked pending: on approval its notes start ` +
+          `"AI-agent audit." instead (ADR 0020)`,
+      });
+    }
+  });
+  return { problems, pending };
+}
+
+/** Every vetting problem under `root`; `notes` gets how many audits await a person's review. */
+export function checkVet(root: string, opts: VetOptions = {}, notes: string[] = []): ToolProblem[] {
   return cargoWorkspaces(root).flatMap((manifest): ToolProblem[] => {
     const config = join(dirname(manifest), "supply-chain", "config.toml");
     if (!existsSync(join(root, config))) {
@@ -106,6 +171,17 @@ export function checkVet(root: string, opts: VetOptions = {}): ToolProblem[] {
       cwd: join(root, dirname(manifest)),
     });
     const problems: ToolProblem[] = exemptionsWithoutNotes(config, readFileSync(join(root, config), "utf8"), opts);
+    const audits = join(dirname(config), "audits.toml");
+    if (existsSync(join(root, audits))) {
+      const { problems: marks, pending } = auditApprovals(audits, readFileSync(join(root, audits), "utf8"), approvers(root));
+      problems.push(...marks);
+      if (pending > 0) {
+        notes.push(
+          `${audits}: ${pending} AI-agent audit${pending === 1 ? " awaits" : "s await"} a person's review; until then ` +
+            `they count as not audited (rg -n 'human review pending' ${audits})`,
+        );
+      }
+    }
     if (r.status !== 0) {
       problems.unshift({
         file: manifest,
@@ -118,4 +194,8 @@ export function checkVet(root: string, opts: VetOptions = {}): ToolProblem[] {
   });
 }
 
-if (import.meta.main) reportTool("vet-check", checkVet(repoRoot));
+if (import.meta.main) {
+  const notes: string[] = [];
+  const problems = checkVet(repoRoot, {}, notes);
+  reportTool("vet-check", problems, notes);
+}
