@@ -105,10 +105,53 @@ test("the client's `call` used other than by calling it is refused: it could car
   // It may stay named `call`: copied into another `call`, or handed to a parameter named `call` everywhere. Lines are
   // counted across block comments.
   const root = mod({
-    "main.js": "/*\n * x\n */\nclass A {\n  constructor(link) { this.call = this.link.call; }\n  async show() { await this.picker.open(this.call, 1); }\n}\nfunction open(call, at) { return call(\"config.set\", { at }); }\nconst f = (call) => call(\"models.list\", {});\nconst bad = c.call;\n",
+    "main.js": "/*\n * x\n */\nclass A {\n  constructor(link) { this.call = this.link.call; }\n  async show() { await this.picker.open(this.call, 1); }\n  open(call, at) { return call(\"config.set\", { at }); }\n}\nconst f = (call) => call(\"models.list\", {});\nconst bad = c.call;\n",
   });
   const problems = required(root).problems;
   assert.deepEqual(problems.map((p) => `${p.line}: ${p.message.split(";")[0]}`), ["10: `.call` used without calling it (bound, applied, renamed or passed on)"]);
+});
+
+test("only a real definition's parameter list counts: a call followed by a block does not (#56)", () => {
+  // `wrap(call)` then a block on the next line is a call and a block, not a function named `wrap` taking `call`.
+  const bad = mod({
+    "main.js": "const call = (method, params) => c.call(method, params);\nconst x = wrap(call)\n{\n  go();\n}\nfunction wrap(rpc) { return rpc(pick(), {}); }\n",
+  });
+  const problems = required(bad).problems.map((p) => `${p.file}:${p.line}: ${p.message}`);
+  assert.equal(problems.length, 1, problems.join("; "));
+  assert.match(problems[0], /main\.js:2: .*`call` passed to wrap, whose parameter is not named `call`/);
+  // Every definition form still counts: declaration, expression, arrow, method.
+  const ok = mod({
+    "main.js": [
+      'function a(call) { return call("models.list", {}); }',
+      'const b = function (call) { return call("models.list", {}); };',
+      'const c = (call) => call("models.list", {});',
+      "class K { d(call) { return call(\"models.list\", {}); } static async e(call) { return call(\"models.list\", {}); } }",
+      "a(call); b(call); c(call); new K().d(call); K.e(call);",
+      "",
+    ].join("\n"),
+  });
+  const refs = required(ok).problems.map((p) => p.message);
+  assert.equal(refs.length, 0, refs.join("; "));
+});
+
+test("a call's receiver separates a method from a function of the same name (#56)", () => {
+  // `ui.present(call)` can only reach a method; the mod's `present(call)` here is a plain function.
+  const bad = mod({
+    "main.js": "function present(call) { return call(\"models.list\", {}); }\nui.present(call);\n",
+  });
+  const problems = required(bad).problems.map((p) => `${p.file}:${p.line}: ${p.message}`);
+  assert.equal(problems.length, 1, problems.join("; "));
+  assert.match(problems[0], /main\.js:2: .*`call` passed to present, which the mod does not define/);
+  // And the reverse: a bare `present(call)` cannot reach a method.
+  const bare = mod({
+    "main.js": "class P { present(call) { return call(\"models.list\", {}); } }\npresent(call);\n",
+  });
+  assert.match(required(bare).problems.map((p) => p.message).join("; "), /`call` passed to present, which the mod does not define/);
+  // A method reached through a receiver is fine (which object it is cannot be told from the text).
+  const ok = mod({
+    "main.js": "class P { present(call) { return call(\"models.list\", {}); } }\nclass U { run(call) { this.picker.present(call); } }\n",
+  });
+  assert.deepEqual(required(ok).problems, []);
 });
 
 test("a method or event name built at runtime fails loudly, naming the file and line", () => {
