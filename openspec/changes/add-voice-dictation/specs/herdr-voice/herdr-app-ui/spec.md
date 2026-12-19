@@ -370,8 +370,9 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 - **AND** an action that failed keeps saying so when the popup connects again by itself; after a Save sent as the
   connection dropped, the popup says "Saved ✓" once the settings read back show it arrived, and otherwise "Couldn't
   confirm the save: check the settings and try again"; after Insert again, "Couldn't confirm the insert: check the
-  pane before you insert again"; a model download sent as the connection dropped goes on, and ends once the new
-  connection's progress or model list says so
+  pane before you insert again"; a model download under way when the connection dropped is asked for again on the
+  new connection (Earful keeps no failure to read back; asked again, a running download goes on and an ended one
+  starts again), so its progress or failure shows there, and its model list says when it is installed
 
 #### Scenario: Button feedback
 - **WHEN** the person clicks Copy
@@ -510,11 +511,12 @@ to dictate" and start nothing.
 - **WHEN** herdr-app closes the connection (it reads too slowly on a busy machine) while Earful keeps running
 - **THEN** the mod connects again by itself, while `earful status` does not show that the service stopped (a status
   that does not answer in time is no proof), and the control goes on showing the dictation
-- **AND** a press of the key or × meanwhile waits for the new connection and finishes or cancels the dictation; one
-  the drop failed is sent again; when no connection can be made, `earful finish` or `earful cancel` does it, so the
-  microphone never stays open because of a drop
+- **AND** a press of the key or × meanwhile shows "Reconnecting to Earful…" on the control at once, waits for the
+  new connection and finishes or cancels the dictation; one the drop failed is sent again; when no connection can
+  be made, `earful finish` or `earful cancel` does it, so the microphone never stays open because of a drop
 - **AND** a dictation whose start was sent before the drop is the mod's when the new connection's state lists it,
-  and the mod never says it couldn't start it
+  and the mod never says it couldn't start it; when no connection can be made, the control shows only that the
+  dictation was lost, and `earful cancel` ends the session `earful status` lists for it
 - **AND** only when the service is known to have stopped does the control say "Dictation lost · Earful stopped";
   when connecting again fails otherwise it says "Dictation lost · Couldn't reach Earful"
 

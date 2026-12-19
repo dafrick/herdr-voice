@@ -129,6 +129,48 @@ test("finish that can't go over a connection goes through `earful finish`, so th
   assert.equal(shown(m), "Dictation lost · Couldn't reach Earful");
 });
 
+test("a key press while the mic connects again shows at once that it is reconnecting (#69 review, note 2)", async () => {
+  const fake = recordingEarful();
+  const m = await recording(fake);
+  let release = () => {};
+  fake.statusGate = new Promise<void>((r) => (release = r));
+  fake.open!.drop();
+  await until(() => fake.commands.some((c) => c.endsWith("status --json")), "the mic asks whether Earful runs");
+  const run = newRun();
+  const pressed = m.toggle(asyncCx(run), "key");
+  await pass();
+  assert.equal(m.control.view({}).text, "Reconnecting to Earful…");
+  release();
+  fake.statusGate = null;
+  await pressed;
+  await until(() => fake.calls("dictation.finish").length === 1, "finish sent");
+  assert.notEqual(m.control.view({}).text, "Reconnecting to Earful…");
+});
+
+test("a start whose reply was lost, when the mic can't connect again, shows one message and cancels it through the CLI (#69 review, note 1)", async () => {
+  const fake = recordingEarful();
+  const m = await mic(fake);
+  const shownTexts: string[] = [];
+  const show = m.control.show.bind(m.control);
+  m.control.show = (form: { text?: string }) => {
+    if (form.text) shownTexts.push(form.text);
+    return show(form);
+  };
+  // The start reaches Earful, its reply is lost, and from then on no connection can be made.
+  const start = fake.answers["dictation.start"];
+  fake.answers["dictation.start"] = (p) => {
+    fake.starts = false;
+    return start(p);
+  };
+  fake.dropOn.add("dictation.start");
+  await m.toggle(asyncCx(newRun()), "key");
+  await until(() => shownTexts.length > 0, "the mic says what happened");
+  await pass(200);
+  assert.deepEqual(shownTexts, ["Dictation lost · Couldn't reach Earful"]);
+  // Earful records on with nobody to stop it: the session its state lists for this pane is cancelled.
+  assert.ok(fake.commands.some((c) => c.endsWith("cancel d-1 --json")), fake.commands.join("\n"));
+});
+
 test("a drop after dictation.start was sent adopts the session Earful started, and never says it couldn't start (#47 review, finding 2)", async () => {
   const fake = recordingEarful();
   const m = await mic(fake);
@@ -210,4 +252,17 @@ test("setup's model download asked for while it connects again is sent on the ne
   assert.equal(fake.calls("models.install").length, 1);
   assert.equal(s.progress?.id, "small");
   assert.equal(s.failed, null);
+});
+
+test("setup's download whose reply was lost is asked for again on the new connection, so its failure shows (#69 review, note 3)", async () => {
+  const fake = new FakeEarful();
+  const s = await setup(fake);
+  fake.dropOn.add("models.install");
+  await s.installModel(asyncCx(newRun()), "small");
+  assert.equal(s.progress?.id, "small");
+  await until(() => fake.sockets.length === 2 && fake.calls("models.install").length === 2, "asked for again on the new connection");
+  assert.equal(fake.calls("models.install")[1].connection, 2);
+  fake.event("event.models", { id: "small", state: "failed", detail: "checksum mismatch", received_bytes: 0, total_bytes: 1 });
+  await until(() => s.progress === null, "the download is no longer shown");
+  assert.ok(s.failed, "setup says the download failed");
 });

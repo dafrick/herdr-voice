@@ -58,7 +58,7 @@ export class FakeEarful {
     if (args[0] === "status") {
       if (this.statusGate) await this.statusGate;
       if (this.status === "timeout") throw new Error("timed out");
-      return out(this.status === "running" ? { running: true, pid: 7 } : { running: false });
+      return out(this.status === "running" ? { running: true, pid: 7, state: this.answers["dictation.status"]({}) } : { running: false });
     }
     if (args[0] === "service" && args[1] === "connect") return this.starts ? out({ url: "ws://127.0.0.1:4000/", token: "t" }) : out({ error: { message: "no" } }, 1);
     if (args[0] === "finish" || args[0] === "cancel") return out({});

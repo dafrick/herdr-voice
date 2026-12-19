@@ -36,6 +36,9 @@ const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
  * What the footer says when the connection dropped after Save or Insert again was sent, so the mod can't tell whether
  * it happened (#47 review). Never "Couldn't reach Earful": the request did reach it.
  */
+/** `downloadSentOn` while the download pickModel asked for waits for a connection to go out on. */
+const UNSENT = Symbol("unsent");
+
 const UNCONFIRMED = {
   save: "Couldn't confirm the save: check the settings and try again",
   insert: "Couldn't confirm the insert: check the pane before you insert again",
@@ -106,6 +109,8 @@ export class Popup {
     this.languageCode = "auto";
     /** A model being downloaded from the list: `{id, state, received, total}`, or null. */
     this.download = null;
+    /** The connection `download` was asked for on (pickModel): a new connection asks again (connectAndLoad). */
+    this.downloadSentOn = null;
     /** What closing asks now (design 22): `save`, `download`, or null. */
     this.confirm = null;
     /** What asked it, and what an answer other than Keep editing goes on to: "close", or "setup" (Run setup again). */
@@ -435,11 +440,13 @@ export class Popup {
     }
     this.message = null;
     this.download = { id, state: "downloading", received: 0, total: model.size_bytes ?? 0 };
+    // Not sent yet: the connection it waits for does not ask for it as well (connectAndLoad).
+    this.downloadSentOn = UNSENT;
     cx.spawn(async (cx) => {
       try {
         // Asked for while the popup connects again: it waits for the connection (#47 review). Sent twice it could
         // start the download twice, so again only when it was never sent.
-        const sent = await withReconnect(() => this.client(cx), (c) => c.call("models.install", { id }), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
+        const sent = await withReconnect(() => this.client(cx), (c) => ((this.downloadSentOn = c), c.call("models.install", { id })), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
         if (sent === null && this.download?.id === id) this.download = null;
       } catch (e) {
         // Sent, then the connection dropped: Earful downloads on. Its progress comes on the new connection, and the
@@ -451,6 +458,25 @@ export class Popup {
       cx.notify();
     });
     cx.notify();
+  }
+
+  /**
+   * A download on screen that the new connection's model list does not show installed: it may run on, or have
+   * failed while no connection heard of it, and Earful keeps no failure to read back (#69 review). Asking again
+   * settles it: Earful's install does nothing while the download runs, and starts an ended one again; either way
+   * its progress, and a failure, come on this connection.
+   */
+  async askAgain(client, id) {
+    this.downloadSentOn = client;
+    try {
+      await client.call("models.install", { id });
+    } catch (e) {
+      // Dropped again: the next connection asks.
+      if (e?.code === CONNECTION_CLOSED || this.download?.id !== id) return;
+      this.download = null;
+      if (this.confirm === "download") this.confirm = null;
+      this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "The model can change once the dictation ends" : `Couldn't download ${id}. ${downloadFailure(e?.message).advice}` };
+    }
   }
 
   /** `event.models`: the download's progress; once installed, Earful has selected the model. */
@@ -865,7 +891,7 @@ export class Popup {
         this.download = null;
         if (this.confirm === "download") this.confirm = null;
         this.model = config.model;
-      }
+      } else if (d && this.downloadSentOn !== client && this.downloadSentOn !== UNSENT) await this.askAgain(client, d.id);
       // A Save sent as the connection dropped: the settings now read back say whether it arrived (#47 review).
       if (this.message?.unconfirmed === "save" && !this.unsaved()) {
         this.message = null;

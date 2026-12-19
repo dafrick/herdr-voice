@@ -87,6 +87,8 @@ export class SetupFlow {
     /** The key the key step's arrows are on (lib/keys.js, keyPicks). */
     this.keyPick = null;
     this.progress = null;
+    /** The connection the download in `progress` was asked for on: a new one asks again (refreshModels). */
+    this.progressSentOn = null;
     /** The last model download that failed: `{id, detail}` (setup then offers Retry). */
     this.failed = null;
     // `test`: the latest `event.devices` of the device test "We can't hear you" runs; `highlight`: the device the
@@ -197,11 +199,27 @@ export class SetupFlow {
     return this.client && !this.client.closed ? this.client : null;
   }
 
+  /** Asks for download `id` again on a new connection (refreshModels); a refusal ends it as a failure. */
+  async askAgain(client, id) {
+    this.progressSentOn = client;
+    try {
+      await client.call("models.install", { id });
+    } catch (e) {
+      if (e?.code === CONNECTION_CLOSED || this.progress?.id !== id) return;
+      this.progress = null;
+      this.failed = { id, detail: e?.message ?? null };
+    }
+  }
+
   async refreshModels() {
     const [list, state] = await Promise.all([this.client.call("models.list", {}), this.client.call("dictation.status", {})]);
     this.models = list ?? [];
     // A download whose connection dropped may have ended meanwhile: the list says it is installed (#47 review).
     if (this.progress && this.models.find((m) => m.id === this.progress.id)?.installed) this.progress = null;
+    // One not installed, on a new connection: it may run on, or have failed unheard, which Earful keeps no record
+    // of (#69 review). Asked again, Earful does nothing while it runs and starts an ended one again; either way its
+    // progress, and a failure, come on this connection.
+    else if (this.progress && this.progressSentOn && this.progressSentOn !== this.client) await this.askAgain(this.client, this.progress.id);
     this.needs = state?.needs ?? [];
     const selected = this.models.find((m) => m.selected && !m.companion);
     this.pick ??= selected?.id ?? (this.models.some((m) => m.id === SUGGESTED_MODEL) ? SUGGESTED_MODEL : this.models.find((m) => !m.companion)?.id);
@@ -300,7 +318,7 @@ export class SetupFlow {
     try {
       // While setup connects again it waits for the connection; sent twice it could download twice, so again only
       // when it was never sent (#47 review).
-      const sent = await withReconnect(() => this.ensureClient(cx), (c) => c.call("models.install", { id }), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
+      const sent = await withReconnect(() => this.ensureClient(cx), (c) => ((this.progressSentOn = c), c.call("models.install", { id })), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
       if (sent === null) this.progress = null;
     } catch (e) {
       // Sent, then the connection dropped: Earful downloads on; the new connection's progress and models settle it.
