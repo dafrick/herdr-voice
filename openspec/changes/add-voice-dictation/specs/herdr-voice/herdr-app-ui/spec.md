@@ -215,11 +215,13 @@ and to add it whenever it does not, so it can always come back. The key and pale
 - **GIVEN** the mic shows, on a layout the person owns or on the copy of a built-in layout setup made
 - **WHEN** they click "Remove the mic" in the popup
 - **THEN** the mic is gone from that layout, the hidden copy takes its place, and the key still dictates
+- **AND** the popup says "Mic removed ✓ · the key still dictates"; Save stays off, since the change is already made
 
 #### Scenario: Add the mic again
 - **GIVEN** the mic is not in the shown layout
 - **WHEN** the person clicks "Add the mic" in the popup
 - **THEN** the mic appears at the bottom right, in place or, on a built-in layout, in our copy of it
+- **AND** the popup says "Mic added ✓"
 
 #### Scenario: Our copy is already there
 - **GIVEN** herdr shows its built-in "Herdr" layout, and our copy of it from an earlier setup exists without the
@@ -314,6 +316,18 @@ on the button itself that they worked, for about 1.5 seconds. Save SHALL be disa
 - **WHEN** the person clicks Copy
 - **THEN** the button reads "Copied ✓" for about 1.5 seconds and then "Copy" again; Save reads "Saved ✓" the same
   way, and Insert again "Inserted ✓"
+- **AND** the popup stays open after Save
+
+#### Scenario: Save from the recording limit
+- **GIVEN** the person typed a new recording limit and the keyboard is still in that field
+- **WHEN** they press Enter
+- **THEN** the settings are saved, as with Save
+
+#### Scenario: Save fails
+- **WHEN** Earful refuses the settings, or saving fails for another reason
+- **THEN** the popup says why in plain words, naming the setting as the popup does ("The recording limit is 99999;
+  it must be between 1 and 1800 seconds"), or "Couldn't save the settings; try again"; never the text of the
+  protocol, Earful's parser or herdr
 
 #### Scenario: Pick a language
 - **WHEN** the person opens the language list
