@@ -39,6 +39,7 @@ import {
   shared,
   theme,
   window as appWindow,
+  writeTextFile,
 } from "herdr";
 import { BARS, Control, DURATION, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, setupMessage, withTimeout } from "./lib/earful.js";
@@ -410,8 +411,9 @@ class Mic {
       return;
     }
     c.attempt(terminal);
-    // Dictating with the key here shows the person where it shows: the notice would say nothing new.
-    if (this.notice) this.noticeSeen();
+    // Dictating with the key here, after setup, shows the person where it shows: the notice would say nothing new.
+    // Setup's practice does not count: the notice says how to get the mic back.
+    if (this.notice && shared(SETUP_DONE_KEY) === true) this.noticeSeen();
     // From here this copy owns the dictation: toggle and cancel come here until it ends (lib/leader.js).
     this.leader.own();
     cx.notify();
@@ -840,6 +842,11 @@ class SlotKeeper {
               } catch {
                 return null;
               }
+            },
+            // herdr refuses a write unless it names the file's text as it is now (null: no file yet).
+            write: async (name, tree) => {
+              const path = `${home}/layouts/${name}.json`;
+              await writeTextFile(path, `${JSON.stringify(tree, null, 2)}\n`, (await readTextFile(path)) ?? null);
             },
           },
           { from: p.from, setupDone: shared(SETUP_DONE_KEY) === true, journey: p.journey === true, waitMs: 1000 },

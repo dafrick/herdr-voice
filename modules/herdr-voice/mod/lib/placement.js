@@ -77,12 +77,13 @@ export async function placeMic(herdr, { hidden = false, journey = false, notice 
 
 /**
  * The shown layout changed from `from` to one without a copy of the mic: give it the hidden copy, so the key still
- * dictates there and its progress shows at the mic's spot (design 24). Run by the copy that closes because of the
- * switch (herdr names the new layout a moment after it closes the copy), after setup has ended (`setupDone`). On a layout the person owns, the hidden copy goes in place; on one
- * of herdr's own, herdr shows our copy of it instead: the one with a copy of the mic if there is one, else
- * "<name>-key", made as setup makes it. `herdr` is placeMic's, plus `read(name)`: a promise of a layout's tree as its
- * file holds it, or null. The tree comes from the file, by name, so a switch that herdr has not finished can never write one
- * layout's tree over another. Returns the layout given the copy, or null when nothing was needed or possible.
+ * dictates there and its progress shows at the mic's spot (design 24). Run after setup has ended (`setupDone`) by
+ * the keeper the closing mic opens, as herdr names the new layout a moment after it closes the old layout's copies.
+ * On a layout the person owns, the hidden copy goes in place. On one of herdr's own, herdr shows our copy of it
+ * instead: the one with the mic if there is one, else "<name>-key" with the hidden copy, written before the switch,
+ * since the switch closes the keeper. `herdr` is placeMic's, plus `read(name)` and `write(name, tree)`, a layout's
+ * file by name, so a switch that herdr has not finished can never write one layout's tree over another. Returns the
+ * layout given the copy, or null when nothing was needed or possible.
  */
 export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs = 200 } = {}) {
   if (!setupDone) return null;
@@ -93,21 +94,19 @@ export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs
   if (typeof to !== "string" || !to || to === from) return null;
   const tree = await herdr.read(to);
   if (!tree || micIn(tree) || !tabNode(tree)) return null;
-  const trees = { [to]: tree };
-  if (BUILT_IN.includes(to)) {
-    const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
-    for (const copy of [copyName(to), copyName(to, { hidden: true })]) {
-      if (!existing.includes(copy)) continue;
-      trees[copy] = await herdr.read(copy);
-      if (micIn(trees[copy])) {
-        herdr.run("layout.switch", { name: copy });
-        return copy;
-      }
-    }
-  }
-  const shown = () => trees[herdr.shared("layout")] ?? tree;
+  const opts = { hidden: true, journey, notice: NOTICE.switched };
   try {
-    return await placeMic({ ...herdr, layout: shown }, { hidden: true, journey, notice: NOTICE.switched, waitMs });
+    if (!BUILT_IN.includes(to)) return await placeMic({ ...herdr, layout: () => tree }, opts);
+    const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
+    const withTheMic = copyName(to);
+    if (existing.includes(withTheMic) && micIn(await herdr.read(withTheMic))) {
+      herdr.run("layout.switch", { name: withTheMic });
+      return withTheMic;
+    }
+    const copy = copyName(to, { hidden: true });
+    await herdr.write(copy, { ...withMic(tree, opts), title: copyTitle(to, { hidden: true }) });
+    herdr.run("layout.switch", { name: copy });
+    return copy;
   } catch {
     return null;
   }
