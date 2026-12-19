@@ -12,11 +12,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, withReconnect } from "./lib/earful.js";
+import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
-import { micIn, placeMic } from "./lib/placement.js";
+import { PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { paletteStart } from "./lib/palette.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
@@ -26,7 +26,7 @@ import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, po
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { FLASH_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
+import { FLASH_MS, FOOTER_MS, afterAnswer, buttonLabel, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -147,7 +147,10 @@ export class Popup {
         const s = this.setupFlow;
         if (command === "toggle" && s && !s.window && s.loaded && s.current() === "practice" && shared(PRACTICE_KEY)?.by === s.holdId) this.tryIt(cx);
         // Journeys hold "Copied ✓" and the like until the step that asserted them ends, as the mic holds its forms.
-        if (command === "journey-release" && this.journey) this.flashed = null;
+        if (command === "journey-release" && this.journey) {
+          this.flashed = null;
+          if (this.message?.flash) this.message = null;
+        }
         cx.notify();
       }
     });
@@ -234,10 +237,12 @@ export class Popup {
     cx.spawn(async (cx) => {
       try {
         await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
-        // It takes effect at once, so Save has nothing to do: the footer says it worked, as for a microphone.
-        this.message = { level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" };
+        // It takes effect at once, so Save has nothing to do: the footer says it worked, for a few seconds.
+        this.flashMessage({ level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" }, cx);
       } catch (e) {
-        this.message = { level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` };
+        console.error(`herdr-voice: couldn't change the layout: ${e?.message ?? e}`);
+        // The mod's own reasons are plain words; herdr's are not shown.
+        this.message = { level: "error", text: e instanceof PlacementError ? `Couldn't change the layout: ${e.message}` : "Couldn't change the layout; try again" };
       }
       cx.notify();
     });
@@ -331,7 +336,23 @@ export class Popup {
    */
   run(cx, body) {
     cx.spawn(async (cx) => {
-      await body(cx);
+      try {
+        await body(cx);
+      } catch (e) {
+        // Never herdr's or the protocol's own words: those go to the log.
+        console.error(`herdr-voice: ${e?.message ?? e}`);
+        this.message = { level: "error", text: "Something went wrong; try again" };
+      }
+      cx.notify();
+    });
+  }
+
+  /** Shows `message` in the footer for a few seconds (FOOTER_MS), unless another replaces it meanwhile. */
+  flashMessage(message, cx) {
+    const shown = { ...message, flash: true };
+    this.message = shown;
+    cx.timer.after(FOOTER_MS, (cx) => {
+      if (!this.journey && this.message === shown) this.message = null;
       cx.notify();
     });
   }
@@ -430,7 +451,8 @@ export class Popup {
         if (this.config) this.config.model = config.model;
         this.model = config.model;
       } catch (e) {
-        this.message = { level: "error", text: `Couldn't reach Earful: ${e?.message ?? e}` };
+        console.error(`herdr-voice: couldn't reload the models: ${e?.message ?? e}`);
+        this.message = { level: "error", text: "Couldn't reach Earful" };
       }
       cx.notify();
     });
@@ -814,7 +836,7 @@ export class Popup {
     } catch (e) {
       console.error(`herdr-voice: couldn't reach Earful: ${e?.message ?? e}${e?.detail ? ` (${e.detail})` : ""}`);
       // The service that did not start says why in `earful status`; the README sends people there.
-      this.message = this.unreachable(e?.kind === "start" ? "it didn't start" : (e?.message ?? String(e)));
+      this.message = this.unreachable(unreachableDetail(e));
     }
   }
 
@@ -979,7 +1001,17 @@ export class Popup {
 
   /** Saves the settings that wait for Save; returns whether they were saved. Save says "Saved ✓" on itself. */
   async save(cx) {
-    if (this.sessions.length || !this.unsaved()) return false;
+    // One at a time: Enter held down, or Enter and then Save, sends the settings once (review of #60).
+    if (this.saving || this.sessions.length || !this.unsaved()) return false;
+    this.saving = true;
+    try {
+      return await this.saveNow(cx);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  async saveNow(cx) {
     const rules = textToRules(this.rules.value());
     const error = rules.error ?? limitError(this.limit.value());
     if (error) {
@@ -1007,7 +1039,7 @@ export class Popup {
       });
     } catch (e) {
       console.error(`herdr-voice: couldn't save the settings: ${e?.message ?? e}${e?.data?.detail ? ` (${e.data.detail})` : ""}`);
-      this.message = { level: "error", text: saveErrorText(e) };
+      this.message = { level: "error", text: saveErrorText(e, { vocabulary: this.vocabulary.value(), rules: this.rules.value() }) };
     }
     cx.notify();
     return saved;
@@ -1197,10 +1229,8 @@ export class Popup {
           this.runSetup(cx);
           cx.stop_propagation();
         } else if (!this.setupFlow && e.key === "u" && this.offer()?.action && this.handle.is_focused()) {
-          cx.spawn(async (cx) => {
-            await this.updateEarful(cx);
-            cx.notify();
-          });
+          // As its button: in run(), so a failure shows plain words, not herdr's.
+          this.run(cx, (cx) => this.updateEarful(cx));
           cx.stop_propagation();
         }
       })

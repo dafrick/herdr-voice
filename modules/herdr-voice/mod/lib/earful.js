@@ -219,6 +219,16 @@ export function setupMessage(found) {
   return protocolMessage(f.fit === "too_new" ? ERROR.protocol_too_new : ERROR.protocol_too_old, f.protocol);
 }
 
+/**
+ * What follows "Couldn't reach Earful: " for a failed connection: "it didn't start", a protocol mismatch in its own
+ * plain words, or nothing; the raw error is for the log, never the popup (review of #60).
+ */
+export function unreachableDetail(e) {
+  if (!(e instanceof ConnectError)) return "";
+  if (e.kind === "start") return "it didn't start";
+  return e.kind === ERROR.protocol_too_old || e.kind === ERROR.protocol_too_new ? e.message : "";
+}
+
 /** Why connecting failed, for the person. */
 export class ConnectError extends Error {
   constructor(kind, message, detail) {

@@ -106,17 +106,22 @@ function earfulError(code: number, message: string, data?: { code: string; detai
 }
 
 test("a setting Earful refused is named in plain words, never by its protocol name", () => {
-  const invalid = (detail: string) => saveErrorText(earfulError(1011, "A setting is not valid", { code: "invalid_config", detail }));
+  // The popup's text as typed: blank lines are dropped before saving, so Earful's index is not the line.
+  const typed = { vocabulary: "Herdr\n\nEarful\n\nwhisper", rules: "\nhurdle = herdr\n\nerful = Earful" };
+  const invalid = (detail: string) => saveErrorText(earfulError(1011, "A setting is not valid", { code: "invalid_config", detail }), typed);
   assert.equal(invalid("limit_s: is 99999; it must be between 1 and 1800 seconds"), "The recording limit is 99999; it must be between 1 and 1800 seconds");
   assert.equal(invalid("vocabulary: has 600 terms; at most 500 are allowed"), "The vocabulary has 600 terms; at most 500 are allowed");
-  assert.equal(invalid("vocabulary[3]: is 300 characters long; at most 100 are allowed"), "Vocabulary term 4 is 300 characters long; at most 100 are allowed");
-  assert.equal(invalid("rules[0].to: must not contain control characters"), "Rule 1's right side must not contain control characters");
+  // Entries are named by the line the person sees, as "Rule on line N needs …" does (review of #60).
+  assert.equal(invalid("vocabulary[2]: is 300 characters long; at most 100 are allowed"), "Vocabulary on line 5: the term is 300 characters long; at most 100 are allowed");
+  assert.equal(invalid("rules[1].to: must not contain control characters"), "Rule on line 4: the right side must not contain control characters");
+  assert.equal(invalid("rules[0].from: must not be empty"), "Rule on line 2: the left side must not be empty");
   // The model and the language come from lists, so Earful's text (which names its CLI) is not shown.
   assert.equal(invalid("model: `huge` is not a known model; choose one of tiny, base (`earful models list`)"), "Earful doesn't know that model; pick another from the list");
   assert.equal(invalid("language: `xx` is not a language Whisper knows; use `auto` or an ISO 639-1 code such as `en` or `de`"), "Earful doesn't know that language; pick another from the list");
-  // A setting the mod does not know, or a detail in another form.
-  assert.equal(invalid("idle_exit_s: is 0; it must be between 10 and 86400 seconds"), "Earful refused a setting; try again");
-  assert.equal(invalid("no colon here"), "Earful refused a setting; try again");
+  // A setting the mod does not know, or a detail in another form. Earful refuses the same way every time, so no
+  // "try again" (review of #60).
+  assert.equal(invalid("idle_exit_s: is 0; it must be between 10 and 86400 seconds"), "Earful refused a setting");
+  assert.equal(invalid("no colon here"), "Earful refused a setting");
 });
 
 test("Save never shows the protocol's, serde's or herdr's own text", () => {
