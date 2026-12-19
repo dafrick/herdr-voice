@@ -478,7 +478,11 @@ test.describe("J1.6 Settings and the mic", () => {
     await start(earful, "Without the mic");
     const terminal = await agentReady(herdr, journey);
     await journey.you("open-settings-mic", "You right-click the mic", { branch: "remove the mic" }, () => rightClickMic(herdr));
-    await journey.you("remove-mic", "You press R: “Remove the mic”", () => herdr.key("r"));
+    await journey.you("remove-mic", "You press R: “Remove the mic”", async () => {
+      await herdr.key("r");
+      // The step's picture waits for the confirmation.
+      await expect(herdr).toShowInMod(popup, "Mic removed ✓ · the key still dictates", { keep: true });
+    });
     await journey.outcome("mic-removed", "The mic is gone; the popup says so and offers to add it again", async () => {
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       await expect(herdr).toShowInMod(popup, "Add the mic");
@@ -509,6 +513,7 @@ test.describe("J1.6 Settings and the mic", () => {
       await openSettings(herdr);
       await expect(herdr).toShowInMod(popup, "Add the mic");
       await herdr.key("a");
+      await expect(herdr).toShowInMod(popup, "Mic added ✓", { keep: true });
     });
     await journey.outcome("mic-back", "The mic is back at the bottom right, and the popup says so", async () => {
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
