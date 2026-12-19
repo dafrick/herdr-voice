@@ -24,8 +24,8 @@ const twoMics = [
 
 /**
  * The script of a path: the release's models (`installed` already in the models folder), and what is said.
- * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail; `slow` makes
- * the microphone open after 2 s, and holds the second transcription (the first is practice) until "transcribed".
+ * `devices` replaces the audio with named microphones; `brokenModel` makes the download of `base` fail; `slow` holds
+ * the microphone's opening until "mic-open", and the second transcription (the first is practice) until "transcribed".
  */
 async function prepare(
   earful: Earful,
@@ -36,9 +36,9 @@ async function prepare(
   earful.script({
     models,
     ...(devices ? { devices } : { audio: silent ? { source: "silence" as const } : { source: "wav" as const, path: earful.writeTone() } }),
-    // `slow`: Starting lasts long enough to be seen, and Transcribing until the journey releases it.
+    // `slow`: Starting and Transcribing last until the journey releases them.
     transcripts: [{ result: "text", text: sentence, delay_ms: 300 }, ...(slow ? [{ result: "text" as const, text: sentence, until: "transcribed" }] : [])],
-    ...(slow ? { open_delay_ms: 2000 } : {}),
+    ...(slow ? { open_until: "mic-open" } : {}),
   });
   if (installed) for (const m of release.models.filter((m) => m.id === "base" || m.vad)) earful.installModel(m);
   return release;
@@ -434,6 +434,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("practice-start-key", "You press Ctrl+Space and read the sentence aloud", () => herdr.key("space", "Control_L"));
       await journey.check("practice-recording-key", "With no mic on screen, setup shows the bars following your voice", async () => {
+        earful.release("mic-open");
         await expect(herdr).toShowInMod(popup, "practice:recording");
         await expect(herdr).toShowInMod(popup, "bars");
       });
@@ -444,6 +445,8 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowNoNotes();
       });
       await journey.you("close-setup", "You press Enter: “Done”", async () => {
+        // The next dictation's opening is held again, so its Starting can be seen.
+        earful.shut("mic-open");
         await herdr.key("Return");
         await expect(herdr).not.toShowOverlay(mod);
       });
@@ -465,7 +468,10 @@ test.describe("J1.2 Install, first run and practice", () => {
         await herdr.key("space", "Control_L");
       });
       await journey.check("starting-key-only", "“Starting” shows where the mic would be", () => expectSlot(herdr, "Starting"));
-      await journey.check("recording-key-only", "The control records there, with its level meter", () => expectSlot(herdr, "recording"));
+      await journey.service("recording-key-only", "The microphone opens: the control records there, with its level meter", async () => {
+        earful.release("mic-open");
+        await expectSlot(herdr, "recording");
+      });
       await journey.you("finish-key-only", "You read the sentence and press Ctrl+Space again", () => herdr.key("space", "Control_L"));
       await journey.check("transcribing-key-only", "“Transcribing” shows in the same spot", () => expectSlot(herdr, "Transcribing"));
       await journey.outcome("key-only-inserted", "The text is in the agent's input, not sent, and the check mark shows", async () => {

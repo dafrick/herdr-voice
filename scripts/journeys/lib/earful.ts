@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { join } from "node:path";
@@ -151,6 +151,11 @@ export class Earful {
   release(gate: string): void {
     mkdirSync(this.dir, { recursive: true });
     writeFileSync(join(this.dir, gate), "");
+  }
+
+  /** Shuts a gate `release` opened, so the next state it holds is held again (a second dictation of a path). */
+  shut(gate: string): void {
+    rmSync(join(this.dir, gate), { force: true });
   }
 
   /** The file the script's `{"to": "file"}` clipboard writes, for `clipboard()`. */
