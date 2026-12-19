@@ -35,6 +35,18 @@ pub fn sanitize(text: &str) -> String {
     out
 }
 
+/// `text` as a one-line label that is safe to print: a name that comes from a device or a client. Control
+/// characters (newline and tab too) and bidirectional controls are dropped, and it is cut to `max` characters.
+pub fn label(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|&c| {
+            !(c.is_control()
+                || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        })
+        .take(max)
+        .collect()
+}
+
 /// Whether sanitised `text` is over the insert limit.
 pub fn too_large(text: &str) -> bool {
     text.len() > MAX_INSERT_BYTES
@@ -56,6 +68,16 @@ pub fn bracket(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_are_one_line_without_controls_and_capped() {
+        assert_eq!(
+            label("USB\x1b[2J Mic\n\u{202e}kcab\u{7}\tX", 64),
+            "USB[2J MickcabX"
+        );
+        assert_eq!(label("ééé", 2), "éé");
+        assert_eq!(label("Plain name", 64), "Plain name");
+    }
 
     #[test]
     fn sanitize_keeps_newline_and_tab() {

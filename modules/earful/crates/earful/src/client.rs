@@ -217,6 +217,12 @@ pub async fn connect_running(paths: &Paths) -> Result<Option<Client>, RpcError> 
     let Some(info) = runtime::read_connection(&paths.runtime_dir) else {
         return Ok(None);
     };
+    // No service holds the lock: the file is stale, and another program may listen on its port by now
+    // (harden-dependency-use design 9). Remove it, if it is still the one read, rather than connect.
+    if !runtime::service_holds_lock(&paths.runtime_dir) {
+        runtime::remove_connection(&paths.runtime_dir, &info.token);
+        return Ok(None);
+    }
     match Client::connect(&info).await {
         Ok(client) => Ok(Some(client)),
         Err(ClientError::Connection(_)) => Ok(None),

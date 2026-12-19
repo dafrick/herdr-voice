@@ -56,8 +56,9 @@ Details of the service shell (tasks 2.1–2.4):
 - **Handshake.** `Host` must be exactly one header with `127.0.0.1:<port>` (not `localhost`), against DNS
   rebinding. An `Origin` must match an entry of `clients.allowed_origins`, ignoring ASCII case; `null` is refused
   unless listed. A refused handshake gets HTTP 403.
-- **Limits.** The handshake and `hello` must complete within 2 s. At most 16 connections may be before `hello`;
-  more are closed at once. Clients past `hello` have their own 64 slots (a 65th `hello` gets close code 1013), so
+- **Limits.** The handshake and `hello` must complete within 500 ms of accept, and the first message may be at most
+  4 KiB (harden-dependency-use). At most 16 connections may be before `hello`; a 17th closes the oldest of them.
+  Clients past `hello` have their own 64 slots (a 65th `hello` gets close code 1013), so
   sockets that never prove the token cannot push out clients that did. A connection before `hello` is dropped as
   soon as the service starts stopping.
 - **`hello`.** A first message that is not a `hello` request with the right token closes the connection without a

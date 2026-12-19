@@ -161,6 +161,26 @@ impl InstanceLock {
     }
 }
 
+/// Whether a service holds the instance lock in `dir`. A service takes it before it writes `connection.json` and
+/// holds it until after it removes the file, so a connection file without a holder was left by a service that was
+/// killed: whatever listens on its port now is not Earful. The check takes a shared lock for an instant; a service
+/// starting at that very moment finds the lock taken and exits without an error, and its starter starts it again.
+pub fn service_holds_lock(dir: &Path) -> bool {
+    // Opened, never created: a probe after a clean stop must leave no lock file behind. The shared lock goes with
+    // `file` at the end of this function.
+    let file = match File::open(dir.join(LOCK_FILE)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    match file.try_lock_shared() {
+        Ok(()) => false,
+        Err(TryLockError::WouldBlock) => true,
+        // A file that cannot be locked: take the connection file at its word, as before this check.
+        Err(TryLockError::Error(_)) => true,
+    }
+}
+
 /// Writes `connection.json` (0600) atomically: a temporary file in the same folder, then a rename over any file
 /// a crashed service left.
 pub fn write_connection(dir: &Path, info: &ConnectionInfo) -> io::Result<()> {
@@ -212,6 +232,24 @@ pub fn remove_connection(dir: &Path, token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lock_probe_creates_nothing_and_keeps_nothing() {
+        let dir = temp_dir("probe");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!service_holds_lock(&dir));
+        assert!(
+            !dir.join(LOCK_FILE).exists(),
+            "the probe created the lock file"
+        );
+        let held = InstanceLock::acquire(&dir).unwrap();
+        assert!(service_holds_lock(&dir));
+        drop(held);
+        assert!(!service_holds_lock(&dir));
+        // The probe released its shared lock: a service can take the lock right after it.
+        let _again = InstanceLock::acquire(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("svc-runtime-{name}-{}", std::process::id()));
