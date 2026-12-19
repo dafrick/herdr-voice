@@ -292,15 +292,21 @@ unpacks it into `$XDG_DATA_HOME/earful/bin/<version>/`, runs `earful version --j
 points the `bin/current` link at that folder (`docs/architecture.md`). Updates install the next version beside it
 and move the link. No root, no PATH change.
 
-When the copy in the data folder is older than the lock's `version` (semver order, so 0.1.0-rc.1 < 0.1.0-rc.2 <
-0.1.0), it counts as needing an update, as a too-old protocol does: the mic shows the setup badge and setup offers
-"Update Earful". Setup asks rather than updating by itself, because an install downloads and is one click
-everywhere else; updating in the background, with a rollback, is `add-earful-updates`. After the install setup
-stops the service that may still run from the old copy (`earful service stop`, which waits for active
-dictations), then connects, which starts the new one, and names the version the running service reports in
-`hello`. A data copy newer than the lock (an older mod put back) is used as it is: its protocol already fits, and
-going back could lose fixes and files the newer one wrote. An `earful` on PATH that fits is used whatever its
-version; the mod never replaces it.
+When the copy in Earful's data folder is older than the lock's `version` (semver order, so 0.1.0-rc.1 < 0.1.0-rc.2
+< 0.1.0), it is still used: its protocol fits, so nothing goes wrong, and an update must never stand between the
+person and a dictation (ADR 0016, `add-earful-updates`). `resolveEarful` marks it `outdated`; the mic shows no badge.
+Setup's Earful step counts as done and shows "Update Earful" beside it (U), and so do the settings, which is where
+people who finished setup with an earlier release look. The update asks rather than running by itself, as an install
+downloads and is one click everywhere else; doing it in the background, with a rollback, is `add-earful-updates`.
+After the install, `earful service stop --json` asks the old service to stop once its dictations end, and the mod
+connects again. It compares the version the service reports in `hello` with the installed one: while the old one
+still serves, it says the new one takes over when the current dictation ends (or, when the stop failed, when the old
+one next goes idle); once the new one answers, it says it was updated. A failed update leaves the old copy current
+and offers Retry. A data copy newer than the lock (an older mod put back) is used as it is: its protocol already
+fits, and going back could lose fixes and files the newer one wrote. An `earful` on PATH that fits is used whatever
+its version; the mod never replaces it. The data folder is Earful's, so the mod cannot tell who installed its copy;
+it only ever moves `current` forward and keeps the old folder, and whether the mod installed it is left to
+`add-earful-updates` (`hello.install`).
 
 ### 11. The inline mic and its placement
 A floating block over the layout's tab node, `"edge": "bottom", "align": "end"`. Idle: a 28 px mic. Active:

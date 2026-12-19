@@ -370,18 +370,21 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 - **GIVEN** the installed Earful reports an older protocol than the mod needs
 - **THEN** setup offers "Update Earful" and names the required version
 
-#### Scenario: The Earful the mod installed is older than the pinned release
-- **GIVEN** no fitting `earful` is on PATH, and the Earful in the mod's install folder speaks a protocol that fits
-  but is older than the version in the mod's lock file (0.1.0-rc.1 before 0.1.0-rc.2 before 0.1.0)
-- **THEN** the mic shows a setup badge, and setup offers "Update Earful", naming the installed and the pinned version
-- **WHEN** the person clicks "Update Earful"
-- **THEN** the pinned release is installed beside the old one, an older service still running is stopped, and setup
-  connects to the new one, which it names as ready
+#### Scenario: Earful in its data folder older than the pinned release
+- **GIVEN** no fitting `earful` is on PATH, and the copy in Earful's data folder speaks a protocol that fits but is
+  older than the version in the mod's lock file (0.1.0-rc.1 before 0.1.0-rc.2 before 0.1.0)
+- **THEN** dictation keeps working with it and the mic shows no setup badge; setup's Earful step is done, and setup
+  and the settings offer "Update Earful", naming the pinned version, without holding up any other step
+- **WHEN** the person picks "Update Earful"
+- **THEN** the pinned release is installed beside the old one, the old service is asked to stop once its
+  dictations end, and the mod connects to the new one; until the new one serves, it says the new one takes over
+  when the current dictation ends, or, when the old one did not stop, when it next goes idle
+- **WHEN** the update fails (offline)
+- **THEN** it says why and offers "Retry", and dictation still uses the installed copy
 
-#### Scenario: The Earful the mod installed is newer than the pinned release
-- **GIVEN** the Earful in the mod's install folder fits the protocol and is newer than the lock file's version (an
-  older mod put back)
-- **THEN** setup uses it as it is and installs nothing: going back could lose fixes and files the newer one wrote
+#### Scenario: Earful in its data folder newer than the pinned release
+- **GIVEN** the copy in Earful's data folder fits the protocol and is newer than the lock file's version
+- **THEN** the mod uses it as it is and installs nothing
 
 ### Requirement: One-click Earful install
 The system SHALL install the Earful release named in the mod's lock file with one click: download the release for
