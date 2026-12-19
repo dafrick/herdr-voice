@@ -845,6 +845,39 @@ mod tests {
         rx.recv_timeout(limit).ok()
     }
 
+    /// Runs `stop` (a finish or a cancel of a capture from `source`) on another thread and returns what it
+    /// returns, failing if `source` sends more than four ring buffers of audio meanwhile. After a stop the worker
+    /// drains at most the one ring buffer it holds, and how long that takes depends on the machine (seconds
+    /// under heavy load). A worker that missed the stop would keep draining a source faster than itself for
+    /// ever, so the test counts the audio it takes, not the time.
+    fn stops_without_draining_on<T: Send + 'static>(
+        source: &FileSource,
+        stop: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let (tx, rx) = mpsc::channel();
+        let before = Arc::new(AtomicU64::new(u64::MAX));
+        let at_stop = Arc::clone(&before);
+        let probe = source.clone();
+        std::thread::spawn(move || {
+            at_stop.store(probe.sent() as u64, Ordering::Release);
+            let _ = tx.send(stop());
+        });
+        loop {
+            match rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(done) => return done,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let before = before.load(Ordering::Acquire);
+                    let since = (source.sent() as u64).saturating_sub(before);
+                    assert!(
+                        since <= 4 * RING as u64,
+                        "the source sent {since} samples after the stop; the worker missed it"
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the stop panicked"),
+            }
+        }
+    }
+
     #[test]
     fn a_late_first_audio_is_not_a_stall() {
         // A Bluetooth headset switching profile, or a source waking from suspend: the stall watch starts with
@@ -932,9 +965,7 @@ mod tests {
             .iter()
             .find(|e| matches!(e, CaptureEvent::Failed(_) | CaptureEvent::Full));
         assert_eq!(ended, Some(CaptureEvent::Full));
-        let rec = finish_within(capture, Duration::from_secs(2))
-            .expect("finish returns")
-            .unwrap();
+        let rec = stops_without_draining_on(&source, move || capture.finish()).unwrap();
         assert!(rec.full && !rec.samples.is_empty());
     }
 
@@ -945,21 +976,12 @@ mod tests {
         o.max_ahead = Duration::MAX;
         let capture = start(&source, &DeviceChoice::System, &o, |_| {}).unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        let rec = finish_within(capture, Duration::from_secs(2))
-            .expect("finish returns")
-            .unwrap();
+        let rec = stops_without_draining_on(&source, move || capture.finish()).unwrap();
         assert!(!rec.samples.is_empty());
+        // A cancel, the same with the audio dropped.
         let capture = start(&source, &DeviceChoice::System, &o, |_| {}).unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            drop(capture);
-            let _ = tx.send(());
-        });
-        assert!(
-            rx.recv_timeout(Duration::from_secs(2)).is_ok(),
-            "cancel returns"
-        );
+        stops_without_draining_on(&source, move || drop(capture));
     }
 
     #[test]
