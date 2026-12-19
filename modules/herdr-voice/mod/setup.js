@@ -15,7 +15,7 @@ import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./l
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
-import { BUILT_IN, copyTitle, micIn, placeMic } from "./lib/placement.js";
+import { BUILT_IN, NOTICE, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
 import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, backLine } from "./lib/practice.js";
 
@@ -306,7 +306,9 @@ export class SetupFlow {
   async place(cx, { hidden = false } = {}) {
     this.error = null;
     try {
-      await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, journey: Boolean(this.owner.journey) });
+      // "Skip, use the key" says once, after setup, where dictation shows (design 24).
+      const notice = hidden ? NOTICE.skipped : null;
+      await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice, journey: Boolean(this.owner.journey) });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }

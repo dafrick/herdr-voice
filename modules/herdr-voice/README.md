@@ -55,10 +55,14 @@ settings; "Run setup again" at their top brings setup back.
 Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
 "Toggle key" in the popup's settings, or edit your own `keys.json` (section `global`); the mod's commands are `herdr-voice.toggle`, `herdr-voice.cancel` and
 `herdr-voice.popup`, also in the palette as "Voice: start or finish", "Voice: cancel" and "Voice: settings".
+"Voice: press the message's button" runs the button of the message the mic shows, so every one works by key.
 
 The mic sits at the bottom right of the terminal area ("Remove the mic" in the popup takes it out, "Add the mic"
-brings it back). The key and the palette work without it while the layout has the key-only copy ("Remove the mic"
-leaves it); in a layout without any copy, only "Voice: start or finish" works, and offers "Add the mic". It is dimmed when no terminal is focused.
+brings it back). It is dimmed when no terminal is focused. The mic is optional: without it, the key still dictates,
+and the dictation's progress and messages show in the same spot, which is empty at rest. When you switch to a
+layout that has no mic, herdr-voice adds that empty spot to it (on Herdr's own layouts, which take no changes, it
+shows its copy, such as "Herdr + key") and says once "This layout has no mic", with "Add the mic". A layout herdr
+starts on that never had a copy of the mod has no spot yet; there "Voice: start or finish" offers "Add the mic".
 
 | You see | It means |
 |---|---|

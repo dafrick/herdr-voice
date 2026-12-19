@@ -116,6 +116,13 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   once idle (`service stop --json`), and while it still serves, or did not stop, the mod says so; a failed update
   offers Retry and leaves the old copy; a newer data copy and any fitting PATH copy are kept (design 10); journeys
   J1.2 "Earful older than the pinned release" and J1.7 "Earful out of date" (from the settings, and offline)
+- [x] 7.18 The mic's slot in every layout, from the rc.2 hardware trial (design 24): a layout switched to after
+  setup without the mic gets the hidden copy (in place on the person's own layout, "Herdr + key" on herdr's own,
+  or our copy that has the mic); the hidden copy says once why the mic is not there ("This layout has no mic · the
+  key still dictates" with "Add the mic"; "Mic removed · the key still dictates" and "No mic · the key dictates"
+  with "Settings"); "Voice: press the message's button" runs a note's button by key; the mic records for journeys
+  only what it draws, and journey J1.8 "Without the mic" (removed, your own layout, herdr's own) and J1.2 "Skip,
+  use the key" check that every state of a dictation is drawn at the spot
 
 ## 8. Release
 
