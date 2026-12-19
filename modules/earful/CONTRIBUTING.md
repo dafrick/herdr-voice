@@ -52,8 +52,8 @@ every feature.
 - **Your environment reaches CMake.** Every `GGML_*`, `WHISPER_*` and `CMAKE_*` variable, and `CFLAGS`,
   `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (with their `TARGET_`, `HOST_` and `_<target>` forms), changes the build, and
   the `[env]` defaults in `.cargo/config.toml` apply only where you have not set one. When a build behaves oddly,
-  check `env | grep -E 'GGML|WHISPER|CMAKE|FLAGS'`, then `cargo clean -p whisper-rs-sys`. Release builds clear them
-  all (`buildProcessEnv` in `scripts/release.ts`).
+  check `env | grep -E 'GGML|WHISPER|CMAKE|FLAGS'`, then `cargo clean -p whisper-rs-sys`. Release builds see only
+  the variables `buildProcessEnv` in `scripts/release.ts` allows.
 - `nix build .#earful` builds a Nix package from this source (`nix/earful.nix` says how); `just flake-build` builds
   it and runs `earful version --json`, but not the tests.
 

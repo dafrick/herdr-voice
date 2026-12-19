@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, buildProcessEnv, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptUnits, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -42,29 +43,84 @@ test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and Op
   assert.equal(buildEnv("x86_64", "vulkan", "/t/x", "/nix/vk/lib").RUSTFLAGS, "-L native=/nix/vk/lib");
 });
 
-test("a release build sees no GGML_*, WHISPER_*, CMAKE* or compiler-flag variable but the ones the build sets", () => {
-  // whisper-rs-sys hands every GGML_*, WHISPER_* and CMAKE_* variable to CMake, and the cmake crate reads CMAKE
-  // (the program), CMAKE_* and their TARGET_/HOST_ forms: a stray one would change the release binary.
+test("a release build sees only allowlisted variables and the ones the build sets", () => {
+  // whisper-rs-sys hands every GGML_*, WHISPER_* and CMAKE_* variable to CMake, the cc and cmake crates read the
+  // compiler and flags in many forms, aws-lc-sys looks for a system AWS-LC through OPENSSL_* and its own
+  // AWS_LC_SYS_*, and cargo runs RUSTC_WRAPPER: any of them would change the release binary.
   const stray = {
-    PATH: "/bin", HOME: "/home/x", GIT_DIR: "/elsewhere/.git",
-    GGML_CUDA: "ON", GGML_AVX512: "ON", GGML_NATIVE: "ON", WHISPER_DONT_GENERATE_BINDINGS: "1", WHISPER_DEBUG: "1",
+    PATH: "/bin", HOME: "/home/x", LANG: "C.UTF-8", TMPDIR: "/tmp", GIT_DIR: "/elsewhere/.git",
+    GGML_CUDA: "ON", GGML_AVX512: "ON", GGML_NATIVE: "ON", WHISPER_DEBUG: "1",
     CMAKE: "/tmp/cmake", CMAKE_TOOLCHAIN_FILE: "/tmp/t.cmake", CMAKE_C_FLAGS: "-O0", TARGET_CMAKE_GENERATOR: "Ninja",
-    HOST_CMAKE_TOOLCHAIN_FILE: "/tmp/h.cmake", CMAKEFILES: "kept: not a CMake variable",
-    // The cc and cmake crates read the compiler flags in these forms too.
+    HOST_CMAKE_TOOLCHAIN_FILE: "/tmp/h.cmake", CMAKEFILES: "not a CMake variable, and still not needed",
     CFLAGS: "-march=native", CXXFLAGS: "-march=native", CPPFLAGS: "-DX", LDFLAGS: "-lfoo",
-    TARGET_CFLAGS: "-O0", HOST_CXXFLAGS: "-O0", TARGET_LDFLAGS: "-lfoo",
-    "CFLAGS_x86_64-unknown-linux-gnu": "-mavx512f", CXXFLAGS_x86_64_unknown_linux_gnu: "-mavx512f",
-    "CXXFLAGS_x86_64-unknown-linux-gnu.2.35": "-mavx512f", "LDFLAGS_aarch64-unknown-linux-gnu": "-lfoo",
-    NIX_CFLAGS_COMPILE: "-isystem /nix/x",
+    TARGET_CFLAGS: "-O0", HOST_CXXFLAGS: "-O0", "CFLAGS_x86_64-unknown-linux-gnu": "-mavx512f",
+    RUSTC_WRAPPER: "/tmp/sccache", RUSTFLAGS: "-Ctarget-cpu=native", CARGO_ENCODED_RUSTFLAGS: "-Cx", CARGO_BUILD_RUSTFLAGS: "-Cx",
+    CC: "/tmp/cc", CXX: "/tmp/c++", AR: "/tmp/ar", RUSTFMT: "/tmp/rustfmt",
+    AWS_LC_SYS_USE_SYSTEM: "1", AWS_LC_SYS_SYSTEM_DIR: "/opt/aws-lc", AWS_LC_SYS_NO_ASM: "1", AWS_LC_FIPS_SYS_CC: "/tmp/cc",
+    OPENSSL_DIR: "/opt/ssl", OPENSSL_LIB_DIR: "/opt/ssl/lib", OPENSSL_INCLUDE_DIR: "/opt/ssl/include",
+    LIBCLANG_PATH: "/nix/clang/lib", BINDGEN_EXTRA_CLANG_ARGS: "-I/nix/x", PKG_CONFIG_PATH: "/nix/alsa/lib/pkgconfig",
+    PKG_CONFIG_SYSROOT_DIR: "/elsewhere", PKG_CONFIG_ALLOW_SYSTEM_LIBS: "1",
+    NIX_CFLAGS_COMPILE: "-isystem /nix/x", NIX_LDFLAGS: "-L/nix/x", NIX_CFLAGS_LINK: "-lx", NIX_CFLAGS_COMPILE_FOR_BUILD: "-O0",
+    NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu: "1", NIX_STORE: "/nix/store",
+    NIXPKGS_CMAKE_PREFIX_PATH: "/nix/vk", SSL_CERT_FILE: "/etc/ssl/cert.pem",
   };
-  const env: Record<string, string> = buildProcessEnv("x86_64", "baseline", "/t/x", "", stray);
-  assert.equal(env.GGML_NATIVE, "OFF");
-  assert.deepEqual(env, {
-    PATH: "/bin", HOME: "/home/x", CMAKEFILES: "kept: not a CMake variable", NIX_CFLAGS_COMPILE: "-isystem /nix/x",
-    ...buildEnv("x86_64", "baseline", "/t/x"),
+  const kept = {
+    PATH: "/bin", HOME: "/home/x", LANG: "C.UTF-8", TMPDIR: "/tmp", PKG_CONFIG_PATH: "/nix/alsa/lib/pkgconfig",
+    NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu: "1", NIX_STORE: "/nix/store",
+    NIXPKGS_CMAKE_PREFIX_PATH: "/nix/vk", SSL_CERT_FILE: "/etc/ssl/cert.pem",
+  };
+  assert.deepEqual(buildProcessEnv("x86_64", "baseline", "/t/x", "", stray), { ...kept, ...buildEnv("x86_64", "baseline", "/t/x") });
+  // Only the Vulkan build runs bindgen, so only it gets libclang's settings.
+  assert.deepEqual(buildProcessEnv("aarch64", "vulkan", "/t/y", "/vk", stray), {
+    ...kept, LIBCLANG_PATH: "/nix/clang/lib", BINDGEN_EXTRA_CLANG_ARGS: "-I/nix/x", ...buildEnv("aarch64", "vulkan", "/t/y", "/vk"),
   });
-  const arm = buildProcessEnv("aarch64", "vulkan", "/t/y", "/vk", stray);
-  assert.deepEqual(Object.keys(arm).filter((k) => /GGML|WHISPER|CMAKE/.test(k) && k !== "CMAKEFILES").sort(), ["GGML_NATIVE", "GGML_OPENMP"]);
+});
+
+test("every build uses the bundled AWS-LC, no compiler cache and no git above its folder; the CPU builds the shipped bindings", () => {
+  for (const variant of ["baseline", "v3", "vulkan"] as const) {
+    const env = buildEnv("x86_64", variant, "/t/x");
+    assert.equal(env.AWS_LC_SYS_USE_SYSTEM, "0", variant);
+    assert.equal(env.GGML_CCACHE, "OFF", variant);
+    assert.equal(env.GIT_CEILING_DIRECTORIES, "/t/x", variant);
+    assert.equal(env.WHISPER_DONT_GENERATE_BINDINGS, variant === "vulkan" ? undefined : "1", variant);
+  }
+  assert.equal(buildEnv("aarch64", "baseline", "/t/x").WHISPER_DONT_GENERATE_BINDINGS, "1");
+  // A stray WHISPER_DONT_GENERATE_BINDINGS cannot make the Vulkan build skip bindgen, nor a stray 1 turn detection on.
+  const env = buildProcessEnv("x86_64", "vulkan", "/t/x", "", { WHISPER_DONT_GENERATE_BINDINGS: "1", AWS_LC_SYS_USE_SYSTEM: "1" });
+  assert.equal(env.WHISPER_DONT_GENERATE_BINDINGS, undefined);
+  assert.equal(env.AWS_LC_SYS_USE_SYSTEM, "0");
+});
+
+test("a build fails when aws-lc-sys found a system AWS-LC or whisper-rs-sys fell back to its shipped bindings", () => {
+  assert.deepEqual(buildOutputProblems([
+    { crate: "aws-lc-sys", text: "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n" },
+    { crate: "whisper-rs-sys", text: "cargo:rustc-link-lib=static=whisper\n" },
+  ]), []);
+  assert.match(buildOutputProblems([{ crate: "aws-lc-sys", text: "cargo:warning=Auto-detected system-installed AWS-LC at: /usr/include\n" }]).join(), /aws-lc-sys linked a system AWS-LC/);
+  assert.match(buildOutputProblems([{ crate: "whisper-rs-sys", text: "cargo:warning=Unable to generate bindings: clang not found\ncargo:warning=Using bundled bindings.rs\n" }]).join(), /could not generate its bindings/);
+});
+
+test("build script output is found in both of cargo's build folder layouts", () => {
+  const build = mkdtempSync(join(tmpdir(), "release-build-"));
+  try {
+    mkdirSync(join(build, "aws-lc-sys-0123456789abcdef"));
+    mkdirSync(join(build, "whisper-rs-sys", "fedcba9876543210", "run"), { recursive: true });
+    writeFileSync(join(build, "build-lock"), "");
+    const units = buildScriptUnits(build).sort((a, b) => a.crate.localeCompare(b.crate));
+    assert.deepEqual(units, [
+      { crate: "aws-lc-sys", output: join(build, "aws-lc-sys-0123456789abcdef", "output"), out: join(build, "aws-lc-sys-0123456789abcdef", "out") },
+      { crate: "whisper-rs-sys", output: join(build, "whisper-rs-sys", "fedcba9876543210", "run", "stdout"), out: join(build, "whisper-rs-sys", "fedcba9876543210", "out") },
+    ]);
+  } finally {
+    rmSync(build, { recursive: true });
+  }
+});
+
+test("the CPU builds must end up with whisper-rs-sys's shipped bindings, byte for byte", () => {
+  assert.deepEqual(shippedBindingsProblems("baseline", ["shipped"], "shipped"), []);
+  assert.match(shippedBindingsProblems("v3", ["generated"], "shipped").join(), /generated its bindings/);
+  assert.match(shippedBindingsProblems("baseline", [], "shipped").join(), /no bindings.rs/);
+  assert.deepEqual(shippedBindingsProblems("vulkan", ["generated"], "shipped"), []);
 });
 
 test("links against glibc 2.35 through zig, with the vulkan feature only for the Vulkan build", () => {
