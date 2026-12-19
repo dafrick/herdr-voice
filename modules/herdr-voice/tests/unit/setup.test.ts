@@ -236,7 +236,7 @@ test("update: a second press while one runs starts nothing (review of #58)", asy
   assert.equal(update.busy, true);
   assert.equal(await update.run({ exec, lock, dataHome, found: outdated }), false);
   assert.equal(await first, true);
-  assert.deepEqual([homes, calls.filter((c) => c[0] === "curl").length, update.busy, update.stop], [1, 1, false, "stopped"]);
+  assert.deepEqual([homes, calls.filter((c) => c[0] === "curl").length, update.busy, update.stop, update.version], [1, 1, false, "stopped", "0.2.0"]);
   // A failed one keeps why, for the row and its Retry.
   const offline = machine((cmd) => (cmd === "curl" ? { code: 6, stderr: "Could not resolve host" } : undefined));
   const again = new EarfulUpdate();
@@ -261,14 +261,20 @@ test("an out-of-date copy is ready, with the update beside it; updating, failing
   assert.deepEqual([updating.done, updating.note, updating.action], [true, "Updating Earful · Downloading…", undefined]);
   const failed = earfulStep(outdated, lock, { service: "0.1.0", update: { failed: "The download failed" } });
   assert.deepEqual([failed.done, failed.note, failed.action], [true, "Couldn't update Earful: The download failed. Dictation keeps using Earful 0.1.0.", "Retry"]);
+  // Between the update and the new service's hello (review of #58): never "ready" or "Updated" yet, and never the
+  // old version as updated. Right after the install `found` is still the old copy; then `service` is cleared.
+  for (const [f, service] of [[outdated, "0.1.0"], [outdated, null], [{ ...outdated, version: "0.2.0", outdated: undefined }, null]] as const) {
+    const gap = earfulStep(f, lock, { service, update: { stop: "stopped", version: "0.2.0" } });
+    assert.deepEqual([gap.done, gap.text, gap.note, gap.action], [true, "Earful 0.2.0 is installed", "Connecting…", undefined], JSON.stringify([f.version, service]));
+  }
   // Updated, but the old service still serves a dictation (or did not stop): not "ready" for the new one.
   const current = { ok: true, bin: "/d/earful/bin/current/earful", version: "0.2.0", protocol: "1.0.0" };
-  const later = earfulStep(current, lock, { service: "0.1.0", update: { stop: "stopping" } });
+  const later = earfulStep(current, lock, { service: "0.1.0", update: { stop: "stopping", version: "0.2.0" } });
   assert.deepEqual([later.done, later.text, later.note], [true, "Earful 0.2.0 is installed", "It takes over when the current dictation ends."]);
-  const stuck = earfulStep(current, lock, { service: "0.1.0", update: { stop: "failed" } });
+  const stuck = earfulStep(current, lock, { service: "0.1.0", update: { stop: "failed", version: "0.2.0" } });
   assert.deepEqual([stuck.text, stuck.note], ["Earful 0.2.0 is installed", "The running Earful (0.1.0) didn't stop; the new one takes over when it next goes idle."]);
   // Once the new service answers, ready.
-  const done = earfulStep(current, lock, { service: "0.2.0", update: { stop: "stopping" } });
+  const done = earfulStep(current, lock, { service: "0.2.0", update: { stop: "stopping", version: "0.2.0" } });
   assert.deepEqual([done.text, done.note, done.action], ["Earful 0.2.0 is ready", "Updated to Earful 0.2.0", undefined]);
   // The settings show the same words (`updateOffer`).
   assert.deepEqual(updateOffer(outdated, { service: "0.1.0" }), { text: "Earful 0.2.0 is available", action: "Update Earful" });
