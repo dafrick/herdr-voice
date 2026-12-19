@@ -3,6 +3,39 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+### Changes since 0.1.0-rc.2
+
+### What you need
+
+- herdr-app <tested version> (the version this release was tested with), from https://herdr.dev/download.
+- Earful <version>, the local dictation service. Setup installs it for you and checks the download against a
+  pinned checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer, with ALSA (`libasound.so.2`).
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and the details: [Install](https://github.com/dafrick/herdr-voice/blob/main/modules/herdr-voice/README.md#install)
+in the mod's README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
+
 ## 0.1.0-rc.2
 
 Second pre-release of herdr-voice, with fixes from the first trial of rc.1.
