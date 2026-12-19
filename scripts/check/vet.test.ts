@@ -84,3 +84,31 @@ test("reads the approver and the end from multi-line notes", () => {
   const multi = exemption.replace(/notes = .*\n/, 'notes = """\nSynthetic crate for a test.\nApproved by @owner on 2026-12-19; ends 2027-03-19.\n"""\n');
   assert.deepEqual(rules(checkVet(treeWithThirdParty(config + multi), { offline: true })), []);
 });
+
+test("passes on an exemption whose approval is pending, until the date pending approvals are accepted to", () => {
+  for (const end of ["ends 2027-03-19", "until Earful ships on Windows"]) {
+    const pending = exemption.replace(/Approved by @owner on 2026-12-19; ends 2027-03-19\./, `Approval pending (@owner); ${end}.`);
+    const tree = treeWithThirdParty(config + pending);
+    assert.deepEqual(rules(checkVet(tree, { offline: true, today: "2026-12-20", pendingUntil: "2027-01-19" })), [], end);
+    assert.deepEqual(rules(checkVet(tree, { offline: true, today: "2027-01-19", pendingUntil: "2027-01-19" })), [], end);
+  }
+});
+
+test("fails on a pending approval after that date and names its line", () => {
+  const pending = exemption.replace(/Approved by @owner on 2026-12-19/, "Approval pending (@owner)");
+  const problems = checkVet(treeWithThirdParty(config + pending), { offline: true, today: "2027-01-20", pendingUntil: "2027-01-19" });
+  assert.deepEqual(rules(problems), ["modules/demo/supply-chain/config.toml:7: vet.exemption-pending"]);
+  assert.match(problems[0].message, /2027-01-19/);
+});
+
+test("fails on a pending approval without a handle or an end", () => {
+  for (const tail of ["Approval pending (owner); ends 2027-03-19.", "Approval pending (@owner).", "Approval pending; ends 2027-03-19."]) {
+    const notes = `Synthetic crate for a test. ${tail}`;
+    const problems = checkVet(treeWithThirdParty(config + exemption.replace(/notes = .*\n/, `notes = "${notes}"\n`)), {
+      offline: true,
+      today: "2026-12-20",
+      pendingUntil: "2027-01-19",
+    });
+    assert.deepEqual(rules(problems), ["modules/demo/supply-chain/config.toml:7: vet.exemption-approval"], tail);
+  }
+});
