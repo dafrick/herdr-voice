@@ -1,7 +1,7 @@
 # Review: downloads (ureq, ureq-proto, rustls, rustls-webpki)
 
 - **Covers:** ureq 3.6.0, ureq-proto 0.7.2, rustls 0.23.49, rustls-webpki 0.103.17.
-- **Records:** `config.toml`: exemption `ureq`. `audits.toml`: `ureq-proto` 0.5.3 -> 0.7.2 and `rustls-webpki` 0.103.16 -> 0.103.17 (pending), `trusted.rustls` and `trusted.rustls-webpki` (tier 1).
+- **Records:** `config.toml`: exemption `ureq`. `audits.toml`: `ureq-proto` 0.5.3 -> 0.7.2 and `rustls-webpki` 0.103.16 -> 0.103.17 (approved), `trusted.rustls` and `trusted.rustls-webpki` (tier 1).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
@@ -482,3 +482,25 @@ cheaply by R1–R3, and the theoretical native-code RCE, which only R6 would con
 - **Date:** —
 - **Conditions:** —
 - **Comments:** —
+
+### Records decided on their own
+
+The owner decided these records on their own; the report above stays pending:
+
+- **Approved** by @dafrick on 2026-12-19: `audits.ureq-proto` 0.5.3 -> 0.7.2, `audits.rustls-webpki` 0.103.16 -> 0.103.17.
+
+## Audit notes
+
+The notes of the approved audits, as the agent wrote them; `audits.toml` keeps only a summary of each.
+
+- **ureq-proto 0.5.3 -> 0.7.2** (`safe-to-deploy`): Both versions #![forbid(unsafe_code)], no build.rs, no I/O
+  (sans-IO state machine). Read every changed line of src outside test/ on the client path (about 2.2k of the 4.3k
+  diff lines): strict RFC 9110/9112 Content-Length parsing (digits only, list values must agree); TE+CL conflict
+  rejected on requests; status codes below 100 now an error instead of a panic; invalid header names rejected; 1xx
+  responses consumed; Connection tokens matched case-insensitively; close_reason is an ArrayVec of 6 and a client
+  pushes at most 5. The server/ module (feature server, not enabled by ureq) was only skimmed for panics.
+- **rustls-webpki 0.103.16 -> 0.103.17** (`safe-to-deploy`): Read the whole diff (448 lines): a new sct module, a
+  bounds-checked SCT list parser on untrusted::Reader with no unsafe, panics or allocation outside tests. The
+  certificate parser now records the SCT extension (OID 1.3.6.1.4.1.11129.2.4.2, encoding checked) once as an OCTET
+  STRING and rejects duplicates (stricter, fails closed). New spki_for_anchor / issuer_spki accessors. No change to
+  path building, signature verification, name constraints or revocation.

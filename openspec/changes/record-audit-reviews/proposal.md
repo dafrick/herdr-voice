@@ -15,7 +15,7 @@ of `who` that nothing checked.
   family's governance section.
 - `vet-check` fails when an audit's pending marker and its `who` disagree, and prints how many audits still await a
   person's review. It does not block on pending audits.
-- The 25 audits the owner approved are applied, with his conditions and comments; the seven deep-audit reports are
+- The 55 audits the owner approved are applied, with his conditions and comments; the seven deep-audit reports are
   added, pending his review.
 
 ## Capabilities

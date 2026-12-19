@@ -206,16 +206,16 @@ version = "1.12.0"
 notes = "AI-agent audit. Full review of src/ (imp_std, imp_pl, race, lib); root for the imported delta chain to 1.21.4. No build.rs, no I/O. imp_std is std's Once queue without poisoning (the Waiter list reads next before signalling, as std does); unsync try_insert checks for None before writing and get_or_try_init asserts against reentrant init; race::OnceBox/OnceNonZeroUsize use correct Acquire/AcqRel CAS; Sync/Send impls require T: Send + Sync. The optional parking_lot_core and atomic-polyfill deps are off by default."
 
 [[audits.os_pipe]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.2.4"
-notes = "AI-agent audit (not a human attestation; human review pending). Unix: pipe2(O_CLOEXEC) through libc with the fds wrapped as OwnedFd, try_clone_to_owned for dup, wrappers around File. The 16 unsafe blocks are fd ownership transfers and are correct. The bin/ helpers and Command use are test-only. No build.rs."
+notes = "AI-agent audit. Unix: pipe2(O_CLOEXEC) through libc with the fds wrapped as OwnedFd, try_clone_to_owned for dup, wrappers around File. The 16 unsafe blocks are fd ownership transfers and are correct. The bin/ helpers and Command use are test-only. No build.rs."
 
 [[audits.primal-check]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.3.4"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (330 lines): Miller-Rabin primality and perfect-power checks. No unsafe, no I/O, no build.rs."
+notes = "AI-agent audit. Full review (330 lines): Miller-Rabin primality and perfect-power checks. No unsafe, no I/O, no build.rs."
 
 [[audits.proc-macro-crate]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -224,64 +224,64 @@ version = "3.5.0"
 notes = "AI-agent audit. Read src/lib.rs in full (577 lines; no build.rs, no unsafe). crate_name() reads CARGO_MANIFEST_DIR, stats and reads that Cargo.toml and the workspace Cargo.toml (found by running `$CARGO locate-project --workspace --message-format=plain` when CARGO is set), parses them with toml_edit, and caches by mtime. No writes, no network. Zcash audited 1.2.1 to 2.0.1 and 3.3.0 to 3.4.0; 3.4.0 to 3.5.0 changes 4 lines (toml_edit bump). crates.io package identical to upstream tag v3.5.0 (8f3d8b0)."
 
 [[audits.rand]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.10.3 -> 0.10.5"
-notes = "AI-agent audit (not a human attestation; human review pending). Reviewed the whole diff: UniformDuration gets a hand-written Deserialize rejecting sampler states that would overflow or loop (serde feature); WeightedIndex::update_weights returns Error::Overflow on weight-sum overflow; sample_weighted clamps amount to length; index::sample's rejection HashSet uses a multiplicative hasher (keys are random indices); StdRng names ChaCha12Rng directly (same algorithm); the rest is docs. No unsafe added (23 before and after), build = false, no I/O."
+notes = "AI-agent audit. Reviewed the whole diff: UniformDuration gets a hand-written Deserialize rejecting sampler states that would overflow or loop (serde feature); WeightedIndex::update_weights returns Error::Overflow on weight-sum overflow; sample_weighted clamps amount to length; index::sample's rejection HashSet uses a multiplicative hasher (keys are random indices); StdRng names ChaCha12Rng directly (same algorithm); the rest is docs. No unsafe added (23 before and after), build = false, no I/O."
 
 [[audits.realfft]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "3.5.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (1.1k lines). Two unsafe blocks reinterpret &mut [T] as &mut [Complex<T>] of half the length (Complex is repr(C) of two T, same alignment) after explicit input, output and scratch length checks. No I/O, no build.rs."
+notes = "AI-agent audit. Full review (1.1k lines). Two unsafe blocks reinterpret &mut [T] as &mut [Complex<T>] of half the length (Complex is repr(C) of two T, same alignment) after explicit input, output and scratch length checks. No I/O, no build.rs."
 
 [[audits.ringbuf]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.6.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of non-test src (about 3.5k lines; examples, benches and tests skipped). No build.rs, no proc macros, no filesystem, network or process access (std::io Read/Write only when the caller uses them). The unsafe code (about 245 mentions) is in storage (MaybeUninit slots, Heap from Vec parts), index ranges and slot moves: indices run modulo 2*capacity with capacity asserted in 1..=usize::MAX/2, Acquire loads and Release stores order slot accesses, AtomicBool hold flags stop a second producer or consumer, and Send/Sync need Item: Send (or Sync for shared views). No unsoundness found. Uses only CachePadded from crossbeam-utils."
+notes = "AI-agent audit. Full review of non-test src (about 3.5k lines; examples, benches and tests skipped). No build.rs, no proc macros, no filesystem, network or process access (std::io Read/Write only when the caller uses them). The unsafe code (about 245 mentions) is in storage (MaybeUninit slots, Heap from Vec parts), index ranges and slot moves: indices run modulo 2*capacity with capacity asserted in 1..=usize::MAX/2, Acquire loads and Release stores order slot accesses, AtomicBool hold flags stop a second producer or consumer, and Send/Sync need Item: Send (or Sync for shared views). No unsoundness found. Uses only CachePadded from crossbeam-utils."
 
 [[audits.rubato]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "5.1.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (8.2k lines, 52 unsafe). No build.rs, I/O or proc macro. AlignedBuf is a 32-byte aligned heap buffer with a checked Layout, alloc_zeroed only for numeric Sample types and a matching dealloc. The SSE, AVX and NEON sinc dot products slice with bounds checks, then use get_unchecked over a sinc length asserted to be a multiple of 8; AVX/FMA is chosen at runtime with is_x86_feature_detected; the NEON prefetch asm is a read-only prfm. asynchro_fast.rs (polynomial resampler) relies on computed buffer sizes for get_unchecked; a past out-of-bounds bug there is fixed with a regression test. Earful uses only Fft (synchro.rs, no unsafe)."
+notes = "AI-agent audit. Full review of src (8.2k lines, 52 unsafe). No build.rs, I/O or proc macro. AlignedBuf is a 32-byte aligned heap buffer with a checked Layout, alloc_zeroed only for numeric Sample types and a matching dealloc. The SSE, AVX and NEON sinc dot products slice with bounds checks, then use get_unchecked over a sinc length asserted to be a multiple of 8; AVX/FMA is chosen at runtime with is_x86_feature_detected; the NEON prefetch asm is a read-only prfm. asynchro_fast.rs (polynomial resampler) relies on computed buffer sizes for get_unchecked; a past out-of-bounds bug there is fixed with a regression test. Earful uses only Fft (synchro.rs, no unsafe)."
 
 [[audits.rustc-hash]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "2.1.1 -> 2.1.5"
-notes = "AI-agent audit (not a human attestation; human review pending). Hash-function changes only: the 32-bit finish xors with a 15-bit rotate, a FAST_WIDE_MUL const selects the multiply_mix path, multiplies are wrapping, and the bulk byte loop is rewritten with chunks_exact (same coverage). Default is derived; the optional rand dep moves 0.8 -> 0.9; CI workflows are hash-pinned. No unsafe, no build.rs, no I/O. Build-time only in earful (bindgen)."
+notes = "AI-agent audit. Hash-function changes only; no unsafe, no build.rs, no I/O; build-time only. Review: reviews/build-time.md."
 
 [[audits.rustls-webpki]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.103.16 -> 0.103.17"
-notes = "AI-agent audit (not a human attestation; human review pending). Read the whole diff (448 lines): a new sct module, a bounds-checked SCT list parser on untrusted::Reader with no unsafe, panics or allocation outside tests. The certificate parser now records the SCT extension (OID 1.3.6.1.4.1.11129.2.4.2, encoding checked) once as an OCTET STRING and rejects duplicates (stricter, fails closed). New spki_for_anchor / issuer_spki accessors. No change to path building, signature verification, name constraints or revocation."
+notes = "AI-agent audit. Delta for the release published by co-maintainer cpu: a new bounds-checked SCT parser and stricter certificate parsing; no change to path building or verification. Review: reviews/downloads.md."
 
 [[audits.schemars]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.1.0 -> 1.2.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Map key schemas now handle anyOf, enum and $ref keys; internally tagged enums put the tag first; arbitrary_precision numbers return Unexpected::Other instead of unreachable!(); adds an optional smol_str 0.3 impl; the rest is lint-driven path cleanups. schemars_derive is pinned to =1.2.3 (a separate crate). No unsafe, no build.rs, no I/O."
+notes = "AI-agent audit. Map key schemas now handle anyOf, enum and $ref keys; internally tagged enums put the tag first; arbitrary_precision numbers return Unexpected::Other instead of unreachable!(); adds an optional smol_str 0.3 impl; the rest is lint-driven path cleanups. schemars_derive is pinned to =1.2.3 (a separate crate). No unsafe, no build.rs, no I/O."
 
 [[audits.schemars_derive]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.2.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Proc macro, 3.2k lines, #![forbid(unsafe_code)], no build.rs, no file, environment, process or network access (include_str! only for its own docs). Dependencies proc-macro2, quote, syn, serde_derive_internals. The generated JsonSchema impls refer only to ::core, ::alloc and schemars::_private helpers and contain no unsafe. Attribute parsing and code generation read, not every branch traced. Reviewed 1.2.3 directly (a delta from Embark's 0.8.12 would be about 4.5k changed lines)."
+notes = "AI-agent audit. Proc macro, forbids unsafe, no I/O; generated impls contain no unsafe. Review: reviews/build-time.md."
 
 [[audits.sha1]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.11.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (1k lines). build = false; dependencies cfg-if, digest 0.11, cpufeatures 0.3. The x86 SHA-NI backend (runtime cpufeatures dispatch) uses _mm_loadu/storeu within the 20-byte state and 64-byte blocks; the aarch64 sha2 backend is equivalent with vld1q; the soft backend has no unsafe; forced backends compile_error without the target features. The LoongArch asm was skimmed (not compiled for our targets). No I/O. Plain SHA-1 without collision detection; Earful uses it only for Sec-WebSocket-Accept (RFC 6455)."
+notes = "AI-agent audit. Full review of src (1k lines). build = false; dependencies cfg-if, digest 0.11, cpufeatures 0.3. The x86 SHA-NI backend (runtime cpufeatures dispatch) uses _mm_loadu/storeu within the 20-byte state and 64-byte blocks; the aarch64 sha2 backend is equivalent with vld1q; the soft backend has no unsafe; forced backends compile_error without the target features. The LoongArch asm was skimmed (not compiled for our targets). No I/O. Plain SHA-1 without collision detection; Earful uses it only for Sec-WebSocket-Accept (RFC 6455)."
 
 [[audits.sha2]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.11.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of 0.11.3 src (3354 lines, 40 unsafe) rather than the restructured diff from 0.10.9. build = false; dependencies cfg-if, digest 0.11 and cpufeatures 0.3 (no sha2-asm C/asm). Reviewed in depth: x86 SHA-NI and AVX2 and aarch64 sha2/sha3 backends (unaligned loads and stores all in bounds for 64/128-byte blocks, 8-word state and RK slices), runtime dispatch through cpufeatures, the soft backend (read/read_volatile of RK with const bounds asserts), and block_api (state zeroized on drop). Only skimmed: the LoongArch, RISC-V and wasm backends, which are not compiled for our x86_64/aarch64 Linux builds. No I/O."
+notes = "AI-agent audit. Full review of 0.11.3 src (3354 lines, 40 unsafe) rather than the restructured diff from 0.10.9. build = false; dependencies cfg-if, digest 0.11 and cpufeatures 0.3 (no sha2-asm C/asm). Reviewed in depth: x86 SHA-NI and AVX2 and aarch64 sha2/sha3 backends (unaligned loads and stores all in bounds for 64/128-byte blocks, 8-word state and RK slices), runtime dispatch through cpufeatures, the soft backend (read/read_volatile of RK with const bounds asserts), and block_api (state zeroized on drop). Only skimmed: the LoongArch, RISC-V and wasm backends, which are not compiled for our x86_64/aarch64 Linux builds. No I/O."
 
 [[audits.signal-hook-registry]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -296,52 +296,52 @@ version = "1.2.1"
 notes = "AI-agent audit. Read src in full (1,740 lines; no build.rs, no proc macros; depends on simdutf8). Decodes CESU-8/MUTF-8 to UTF-8 and encodes back. Unsafe (31): get_unchecked/unchecked_add in the decoder, each guarded by an explicit index < len or index + 4 <= len check; the surrogate-pair path validates all four following bytes with one mask (cont, 0xED, 0xB0..=0xBF, cont), and lone or overlong sequences (0xC0/0xC1, 0xED 0xA0.. without pair, 0xE0 < 0xA0) go to the error arm, so the String::from_utf8_unchecked at the end only sees valid UTF-8. Lossy mode never returns Err (err! continues the loop), so the unwrap_unchecked calls are sound. The encoder's get_unchecked relies on &str being valid UTF-8. word.rs reads the first and last words unaligned and the middle aligned, bounded by len >= size_of::<usize>() and the loop condition; align_offset == usize::MAX falls back. simd.rs is only built with the nightly feature (off). No file, network, process or environment access. Google rated 1.1.1 ub-risk-2. crates.io package identical to upstream commit 5ada2bf (main HEAD, 'chore: v1.2.1'; no tag)."
 
 [[audits.smallvec]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.15.2 -> 1.16.6"
-notes = "AI-agent audit (not a human attestation; human review pending). Read the whole diff after running rustfmt on both versions (most of the raw diff is reformatting by the new smallvec GitHub org; crates.io ownership moved away from mbrubeck, so the publisher is not trusted and each version needs an audit). Cargo.toml: repository moves to github.com/smallvec/smallvec, include becomes exclude, the debugger_visualizer feature, natvis file and its dev-deps are removed; no new dependencies, build = false. Code: PhantomData<A::Item> for sound #[may_dangle] drop checking; push split into spilled and inline branches, both growing through reserve_one_unchecked before writing; try_grow returns Ok when new_cap < len instead of asserting; retain rewritten after std's Vec::retain with a PanicGuard (indices correct, no double drop). No I/O, process or environment access; nothing suspicious."
+notes = "AI-agent audit. Read the whole diff after running rustfmt on both versions (most of the raw diff is reformatting by the new smallvec GitHub org; crates.io ownership moved away from mbrubeck, so the publisher is not trusted and each version needs an audit). Cargo.toml: repository moves to github.com/smallvec/smallvec, include becomes exclude, the debugger_visualizer feature, natvis file and its dev-deps are removed; no new dependencies, build = false. Code: PhantomData<A::Item> for sound #[may_dangle] drop checking; push split into spilled and inline branches, both growing through reserve_one_unchecked before writing; try_grow returns Ok when new_cap < len instead of asserting; retain rewritten after std's Vec::retain with a PanicGuard (indices correct, no double drop). No I/O, process or environment access; nothing suspicious."
 
 [[audits.strength_reduce]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.4"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (1.1k lines): integer strength-reduced division and modulo with 128/256-bit long multiplication. No unsafe, no I/O, no dependencies, no build.rs."
+notes = "AI-agent audit. Full review (1.1k lines): integer strength-reduced division and modulo with 128/256-bit long multiplication. No unsafe, no I/O, no dependencies, no build.rs."
 
 [[audits.tempfile]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "3.3.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/; root for the imported delta chain to 3.27.0. No build.rs. Named files use create_new (O_EXCL) with mode 0600, so a predictable name is no symlink or race risk; names are 6 fastrand alphanumerics (not cryptographic). On Linux the unnamed path uses O_TMPFILE with a create+unlink fallback; reopen checks dev/ino; persist uses rename(2) or link+unlink. Unsafe is only FFI with CString paths (winapi on Windows). In this old version TempDir uses fs::create_dir with the default mode and remove_dir_all 0.5 (RUSTSEC-2023-0018, Windows race); both are gone in later versions and do not affect our 3.27.0."
+notes = "AI-agent audit. Full review of src/; root for the imported delta chain to 3.27.0. No build.rs. Named files use create_new (O_EXCL) with mode 0600, so a predictable name is no symlink or race risk; names are 6 fastrand alphanumerics (not cryptographic). On Linux the unnamed path uses O_TMPFILE with a create+unlink fallback; reopen checks dev/ino; persist uses rename(2) or link+unlink. Unsafe is only FFI with CString paths (winapi on Windows). In this old version TempDir uses fs::create_dir with the default mode and remove_dir_all 0.5 (RUSTSEC-2023-0018, Windows race); both are gone in later versions and do not affect our 3.27.0."
 
 [[audits.tokio-tungstenite]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.30.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ (1267 lines): lib.rs, compat.rs, handshake.rs, stream.rs, and connect.rs/tls.rs, which compile only with the connect or TLS features (off for Earful, which uses only handshake). No unsafe, no build.rs, no proc macros. With these features it does no DNS, connect, filesystem or process access; it only drives the AsyncRead/AsyncWrite stream the caller passes. compat.rs maps tokio polling to std Read/Write through AtomicWaker proxies; the Stream/Sink impls delegate to tungstenite and pass its size limits through. Logging is trace/debug of states only."
+notes = "AI-agent audit. No unsafe; a thin async adapter over tungstenite with Earful's features (handshake only). Review: reviews/local-server.md."
 
 [[audits.toon-format]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.7.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
+notes = "AI-agent audit. Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
 
 [[audits.transpose]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (424 lines). get_unchecked in transpose_small, transpose_block and transpose_block_segmented; the public transpose() asserts width*height == input.len() (checked_mul) and input.len() == output.len(), and the tiled and recursive callers stay inside those bounds. in_place.rs is safe code. No I/O, no build.rs."
+notes = "AI-agent audit. Full review (424 lines). get_unchecked in transpose_small, transpose_block and transpose_block_segmented; the public transpose() asserts width*height == input.len() (checked_mul) and input.len() == output.len(), and the tiled and recursive callers stay inside those bounds. in_place.rs is safe code. No I/O, no build.rs."
 
 [[audits.tungstenite]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.30.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ (5519 lines) with the handshake feature; TLS (native-tls/rustls) and url are off. No build.rs, no proc macros. Five unsafe uses, all sound: align_to_mut::<u32> for XOR masking; three from_utf8_unchecked on prefixes already validated by std::str::from_utf8 (valid_up_to) or on Utf8Bytes, whose constructors validate; one pub unsafe fn from_bytes_unchecked the crate never calls. The frame parser checks the 64-bit length against max_frame_size before narrowing or reserving (so callers must keep a frame limit set; Earful sets 1 MiB); it rejects reserved opcodes and RSV bits, non-final or over-125-byte control frames and unmasked client frames; fragmented messages are checked against max_message_size with overflow-safe arithmetic; text is UTF-8 validated incrementally. The handshake uses httparse (at most 124 headers) and caps the request at 64 KiB / 512 reads; it does not check Host or Origin (Earful does). No filesystem or process access; TcpStream::connect and DNS exist only in the blocking connect helper, which Earful does not call."
+notes = "AI-agent audit. Five sound unsafe uses; frame, message and handshake limits checked before allocation; Earful sets the limits. Review: reviews/local-server.md."
 
 [[audits.typenum]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.15.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (6.3k lines) and build/ (main.rs, op.rs, tests.rs); root for the imported chain to 1.20.1 (Mozilla 1.15.0 -> 1.16.0, Bytecode Alliance 1.16.0 -> 1.20.1). #![forbid(unsafe_code)]. build.rs only generates consts.rs, op.rs and tests.rs into OUT_DIR from hard-coded ranges, with no network or process access. Type-level arithmetic with no runtime behaviour beyond constant conversions."
+notes = "AI-agent audit. Full review of src (6.3k lines) and build/ (main.rs, op.rs, tests.rs); root for the imported chain to 1.20.1 (Mozilla 1.15.0 -> 1.16.0, Bytecode Alliance 1.16.0 -> 1.20.1). #![forbid(unsafe_code)]. build.rs only generates consts.rs, op.rs and tests.rs into OUT_DIR from hard-coded ranges, with no network or process access. Type-level arithmetic with no runtime behaviour beyond constant conversions."
 
 [[audits.ureq]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -350,16 +350,16 @@ version = "3.6.0"
 notes = "AI-agent audit. Full-version audit of 3.6.0, not a delta, because the imported Bytecode Alliance chain (2.9.1, 2.9.6 -> 2.10.0, 2.10.0 -> 3.1.4) has an unaudited 2.9.1 -> 2.9.6 gap and its 3.x step covers a full rewrite with a one-line note. Package identical to tag 3.6.0 (3334a22). #![forbid(unsafe_code)] crate-wide (lib.rs:566), build = false, no proc-macro dependencies. Powerful imports in the whole crate: std::net (TcpStream connect, shutdown and timeouts), std::env (Proxy::try_from_env and NoProxy::try_from_env, read by Config::default; Earful replaces the result with its own proxy_from), std::fs only for a caller-supplied File send body and multipart file parts, and the Windows registry only with win-system-proxy; no process spawning. Read: run.rs (request flow and the body read loop), tls/rustls.rs, the CONNECT proxy in transport/connect.rs, tcp.rs and tcp/read.rs (multi-address connect with per-address timeouts, EINTR retry), pool.rs (pool key, idle reuse, Agent::shutdown, which closes idle and in-use connections), proxy.rs, body/limit.rs, transport/io.rs, and the 3.1.4 -> 3.6.0 diff of each. The rest of the 5.5k-line delta was scanned for powerful imports, not read. Not read, and not compiled in Earful's configuration: socks.rs (now in-crate, about 1.3k lines), cookies, multipart, gzip and brotli, charset, native_tls, platform-verifier, win-system-proxy. Two weaknesses in reading a response body were found that are availability-only, since TLS is end to end and Earful pins SHA-256 and size (details withheld until reported upstream). ureq-proto, its HTTP parser, has its own delta audit. Conditions: keep default features off and none of gzip, brotli, cookies, socks-proxy, multipart or native-tls on without re-audit; harden-dependency-use tasks 5.1-5.3 (Agent::shutdown on cancel and stop, an install-thread guard, a stall watchdog and DNS timeout) before a non-pre-release; re-audit every ureq bump as a diff from this version and on a publisher change (algesten publishes by token)."
 
 [[audits.ureq-proto]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.5.3 -> 0.7.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Both versions #![forbid(unsafe_code)], no build.rs, no I/O (sans-IO state machine). Read every changed line of src outside test/ on the client path (about 2.2k of the 4.3k diff lines): strict RFC 9110/9112 Content-Length parsing (digits only, list values must agree); TE+CL conflict rejected on requests; status codes below 100 now an error instead of a panic; invalid header names rejected; 1xx responses consumed; Connection tokens matched case-insensitively; close_reason is an ArrayVec of 6 and a client pushes at most 5. The server/ module (feature server, not enabled by ureq) was only skimmed for panics."
+notes = "AI-agent audit. Forbids unsafe, sans-IO; the client-path diff tightens HTTP parsing (strict Content-Length, no panic on low status codes). Review: reviews/downloads.md."
 
 [[audits.utf8-zero]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.8.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (565 lines; Simon Sapin's utf-8 crate, continued by ureq's author). no_std plus an optional std BufReadDecoder. No build.rs, no proc macros, no I/O of its own. Three unsafe blocks, all str::from_utf8_unchecked on bytes str::from_utf8 has just validated. BufReadDecoder::next_strict trusts a second fill_buf() to return the bytes it validated, so a misbehaving safe BufRead could break that; ureq calls only decode() and never uses BufReadDecoder."
+notes = "AI-agent audit. Full review (565 lines; Simon Sapin's utf-8 crate, continued by ureq's author). no_std plus an optional std BufReadDecoder. No build.rs, no proc macros, no I/O of its own. Three unsafe blocks, all str::from_utf8_unchecked on bytes str::from_utf8 has just validated. BufReadDecoder::next_strict trusts a second fill_buf() to return the bytes it validated, so a misbehaving safe BufRead could break that; ureq calls only decode() and never uses BufReadDecoder."
 
 [[audits.wasm-bindgen-macro]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -374,34 +374,34 @@ version = "0.2.130"
 notes = "AI-agent audit. Read in full: build.rs, src/lib.rs, identifier.rs, tys.rs, schema_hash_approval.rs (cfg(test)) - 670 lines. no_std string and naming helpers shared by the macro and the CLI; no unsafe code; no file, network or process access at run time. build.rs reads its own src/lib.rs and src/tys.rs to hash them into SCHEMA_FILE_HASH, and runs `git rev-parse HEAD` (output only used as an optional version suffix); it writes nothing but cargo: directives and downloads nothing. The 0.2.129 -> 0.2.130 diff (version, module_path field, FNV-1a module_path_hash, crate_name, SEQ_MODE constants) was also read. Package matches tag 0.2.130 file-for-file. Not compiled for any Earful release target today."
 
 [[audits.wayland-client]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.31.15"
-notes = "AI-agent audit (not a human attestation; human review pending). 2k lines, 1 unsafe: connect_to_env takes the fd from WAYLAND_SOCKET (OwnedFd::from_raw_fd, sets CLOEXEC, then env::remove_var) or connects to WAYLAND_DISPLAY under an absolute XDG_RUNTIME_DIR, as libwayland does. event_queue and globals are safe code. build.rs only emits check-cfg."
+notes = "AI-agent audit. One unsafe, taking the fd from WAYLAND_SOCKET, which is unsound in a threaded process (upstream #950); Earful's launch does not set it. Review: reviews/text-out.md."
 
 [[audits.wayland-protocols]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.32.13"
-notes = "AI-agent audit (not a human attestation; human review pending). src/ is only wayland_protocol! macro invocations of wayland-scanner over the vendored upstream protocol XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
+notes = "AI-agent audit. src/ is only wayland_protocol! macro invocations of wayland-scanner over the vendored upstream protocol XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
 
 [[audits.wayland-protocols-wlr]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.3.12"
-notes = "AI-agent audit (not a human attestation; human review pending). Same as wayland-protocols: wayland-scanner macro invocations over the vendored wlr-protocols XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
+notes = "AI-agent audit. Same as wayland-protocols: wayland-scanner macro invocations over the vendored wlr-protocols XML. No unsafe, no build.rs. The XML (interface definitions, no behaviour) was not diffed against upstream."
 
 [[audits.wayland-scanner]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.31.11"
-notes = "AI-agent audit (not a human attestation; human review pending). Proc macro, compile time only. Opens only the protocol XML path the calling crate gives (relative to CARGO_MANIFEST_DIR) and parses it with quick-xml. The generated client and server code contains no unsafe; the only unsafe is in c_interfaces, used for the sys backend. rustfmt is spawned only in tests."
+notes = "AI-agent audit. Proc macro: reads only the calling crate's protocol XML; the generated client code has no unsafe. Review: reviews/build-time.md."
 
 [[audits.wayland-sys]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.31.11"
-notes = "AI-agent audit (not a human attestation; human review pending). Built without features here, so only common.rs compiles: repr(C) types plus unsafe impl Send/Sync on wl_interface for static tables. The client, server, cursor and egl modules are dlib FFI declarations; the server container_of listener helpers were reviewed. build.rs only runs a pkg-config probe for enabled features (none here). No network or file access."
+notes = "AI-agent audit. Built without features: only static repr(C) tables compile; no FFI is linked. Review: reviews/text-out.md."
 
 [[audits.whisper-rs-sys]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -410,22 +410,22 @@ version = "0.15.0"
 notes = "AI-agent audit. Audit of the Rust, build.rs and packaging. The vendored whisper.cpp v1.8.3 / ggml (778 files, about 280k lines of C, C++, GLSL and CMake) is not audited and is assessed at tier 2, not tier 1: there is no security policy or private reporting, and no fuzzing of the whisper model loader. Packaging: crate src, build.rs, wrapper.h and Cargo.toml identical to Codeberg commit 7558e1b, whose submodule is whisper.cpp 2eeeba5 = tag v1.8.3; all 778 vendored files byte-identical to v1.8.3; no binary files. Rust: src/lib.rs only includes bindings.rs; the bundled src/bindings.rs (bindgen 0.72.1, 803 unsafe lines of extern declarations) lacks the Vulkan functions. build.rs (read in full): copies the vendored tree into OUT_DIR with fs_extra; runs bindgen on wrapper.h against the vendored headers, or copies src/bindings.rs when WHISPER_DONT_GENERATE_BINDINGS is set, and falls back to that copy with only a warning when bindgen fails; runs CMake (Release, static, no tests or examples); forwards every WHISPER_*, GGML_* and CMAKE_* environment variable as a CMake define; deletes bindings/javascript/package.json relative to the crate directory. No network by default: KleidiAI and ZenDNN fetch only when GGML_CPU_KLEIDIAI or GGML_ZENDNN is on; with vulkan, CMake builds the local vulkan-shaders-gen and compiles the 174 vendored shaders. Known memory-safety bugs in whisper.cpp v1.8.3's model loaders (a stack-buffer overflow on n_dims, out-of-bounds reads on ttype and short audio, all fixed upstream in 1.9.x) are reachable only through a model file that changed after its SHA-256 check. Conditions: harden-dependency-use task 3.1 (SHA-256 on the load path, cached by file identity), which landed in #75; tasks 1.2 and 1.3 (shipped bindings for the baseline and v3 builds, an allowlist for the release build environment with GGML_CCACHE=OFF); catalogue models only; task 8.2 (whisper.cpp >= 1.9.6, re-verified against its tag, with a new audit) by 2027-03-31 or before 0.2.0."
 
 [[audits.windowfunctions]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.1.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (828 lines): window-function formulas over num-traits floats. No unsafe, no I/O, no build.rs."
+notes = "AI-agent audit. Full review (828 lines): window-function formulas over num-traits floats. No unsafe, no I/O, no build.rs."
 
 [[audits.wl-clipboard-rs]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.9.5"
-notes = "AI-agent audit (not a human attestation; human review pending). No unsafe. Connects to the Unix socket named by WAYLAND_DISPLAY / XDG_RUNTIME_DIR. Copy keeps the data in memory (Source::Bytes) and writes it to the pipe fd the compositor provides; no temp files (the temp-file error variants are unused) and no process spawning. tree_magic_mini is called only for MimeType::Autodetect; arboard passes MimeType::Text. A background serving thread is used outside foreground mode. An unwrap on an unknown seat lets a misbehaving compositor cause a panic (denial of service only)."
+notes = "AI-agent audit. No unsafe; serves the text from memory to the compositor's pipe; no temp files or processes. Review: reviews/text-out.md."
 
 [[audits.zeroize]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.9.1 -> 1.9.2"
-notes = "AI-agent audit (not a human attestation; human review pending). New bulk.rs: on asm targets (x86_64, aarch64 and others) a plain fill/write_bytes followed by an asm optimization barrier (readonly, nostack); elsewhere chunked write_volatile. New unsafe: zeroize_byte_ptr, an as_chunks_mut copied from core, and the [MaybeUninit<Z>] impl using size_of_val, all correct. Option and flat-type paths use the same backend; ZSTs return early; the fallback barrier uses black_box instead of a custom read_volatile. Adds a criterion dev-dep and benches. No build.rs, no I/O."
+notes = "AI-agent audit. New bulk.rs: on asm targets (x86_64, aarch64 and others) a plain fill/write_bytes followed by an asm optimization barrier (readonly, nostack); elsewhere chunked write_volatile. New unsafe: zeroize_byte_ptr, an as_chunks_mut copied from core, and the [MaybeUninit<Z>] impl using size_of_val, all correct. Option and flat-type paths use the same backend; ZSTs return early; the fallback barrier uses black_box instead of a custom read_volatile. Adds a criterion dev-dep and benches. No build.rs, no I/O."
 
 [[trusted.aho-corasick]]
 criteria = "safe-to-deploy"

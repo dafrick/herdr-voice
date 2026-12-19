@@ -134,6 +134,6 @@ Dated; each holds as of its date and is not updated in place.
   wasm-bindgen and wasm-bindgen-macro-support, within the window Mozilla's cargo-vet project trusts their pipeline for. 15 exemptions became
   audits the owner approved. 18 crates (19 entries) stay exempt: whisper-rs, whose approval is pending while Earful
   moves to transcribe-cpp, and 17 crates no release target builds.
-- 2026-12-19, decided by @dafrick: 25 AI-agent audits approved; 31 still pending, among them dasp_sample 0.11.0,
-  which lacked the pending marker until then. Deep-audit reports for seven families are in `reviews/`, each pending
-  the owner's review.
+- 2026-12-19, decided by @dafrick: the 55 pending AI-agent audits approved. Only dasp_sample 0.11.0 stays
+  pending; it lacked the pending marker until then. Deep-audit reports for seven families are in `reviews/`, each
+  pending the owner's review.
