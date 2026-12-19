@@ -455,6 +455,8 @@ test("a model download asked for while the popup connects again is sent, and one
   const run = newRun();
   p.pickModel("small", asyncCx(run));
   await until(() => fake.calls("models.install").length === 1, "models.install sent on a new connection");
+  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(fake.calls("models.install").length, 1, "sent once: the connection it waited for does not ask as well");
   assert.equal(p.download?.id, "small");
   // Its reply is lost with the connection: the download is not called failed, and goes on.
   p.link.close();
@@ -473,6 +475,23 @@ test("a model download asked for while the popup connects again is sent, and one
   await until(() => fake2.sockets.length === 3 && Boolean(q.link.client) && !q.loading && !q.download, "the download is over");
   assert.equal(q.model, "small");
   assert.equal(q.message, null);
+});
+
+test("a download whose reply was lost and which failed meanwhile ends with its failure once connected again (#69 review, note 3)", async () => {
+  // Earful keeps no failure to read back: models.list only says the model is not installed. The popup asks again:
+  // a download still running goes on (Earful's install does nothing then), an ended one starts again, and either
+  // way the outcome comes as progress on the new connection.
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  fake.dropOn.add("models.install");
+  p.pickModel("small", asyncCx(newRun()));
+  await until(() => fake.sockets.length === 2 && Boolean(p.link.client) && !p.loading, "connected again");
+  await until(() => fake.calls("models.install").length === 2, "the download asked for again");
+  assert.equal(fake.calls("models.install")[1].connection, 2);
+  assert.equal(p.download?.id, "small");
+  fake.event("event.models", { id: "small", state: "failed", detail: "checksum mismatch", received_bytes: 0, total_bytes: 1 });
+  await until(() => p.download === null, "the download is no longer shown");
+  assert.match(p.message?.text ?? "", /^Couldn't download small\./);
 });
 
 test("stopping a model download while the popup connects again still stops it (#47 review, finding 9)", async () => {

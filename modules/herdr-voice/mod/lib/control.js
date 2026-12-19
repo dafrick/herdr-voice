@@ -9,6 +9,9 @@
 import { NEED, NOTE, OUTCOME, STATE } from "./known.js";
 
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
+/** What the control says while a finish or cancel waits for the mic's connection to be made again (#69 review). */
+const RECONNECTING = "Reconnecting to Earful…";
+
 export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, notice: 10000, hoverGrace: 2000 };
 
 /** The last seconds of a recording that show a countdown. */
@@ -202,6 +205,8 @@ export function orphaned(session, { client, ownerFresh }) {
 /** The mod's state of the control. Mutated by the methods below; `view()` reads it. */
 export class Control {
   constructor() {
+    /** A finish or cancel waits for the connection to be made again after a drop (main.js stop). */
+    this.waiting = false;
     /**
      * Earful cannot be used yet: `{need: "install" | "update", message, fromService?}`, or null. `fromService`: the
      * running service refused us (a protocol mismatch), which looking at the disk again cannot settle.
@@ -390,6 +395,7 @@ export class Control {
    */
   disconnected({ stopped = true } = {}) {
     this.sessions = [];
+    this.waiting = false;
     const lost = this.mine || this.starting || this.unconfirmedCancel;
     this.unconfirmedCancel = null;
     this.mine = null;
@@ -407,6 +413,8 @@ export class Control {
     const session = this.session();
     const form = this.form;
     if (form?.kind === "busy") return this.formView(form);
+    // A finish or cancel waits for the mic to connect again after a drop (#69 review).
+    if (this.waiting && (session || this.starting || this.mine)) return { size: "small", kind: "transcribing", text: RECONNECTING, cancel: false, width: this.smallWidth(RECONNECTING, false) };
     if (session || this.starting || this.mine) {
       const state = session?.state ?? STATE.starting;
       if (state === STATE.starting) return { size: "small", kind: "starting", text: "Starting", cancel: Boolean(ctx.hovered && session), width: this.smallWidth("Starting", Boolean(ctx.hovered && session)) };
