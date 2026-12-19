@@ -20,34 +20,34 @@ version = "0.1.7"
 notes = "AI-agent audit. Read src/lib.rs in full (369 lines; no build.rs, no proc macros; libc only on Android). On non-Android targets new() returns an empty struct and get() returns None. On Android it dlopens libc.so with RTLD_NOLOAD and dlsyms __system_property_find/__system_property_read_callback (fallback __system_property_get); the transmutes are to the documented bionic signatures. The callback writes an Option<String> through the cookie pointer it was given; the legacy path writes into a Vec with capacity PROP_VALUE_MAX (92) and asserts the returned length before set_len. Send/Sync impls are fine: the handle is only used for dlclose in Drop. No file, network, process or environment access. Mozilla audited 0.1.2 to 0.1.5 (safe-to-deploy); 0.1.5 to 0.1.7 adds the empty/invalid-UTF-8 handling and tests. crates.io package identical to upstream commit 1b32e5e (master HEAD, 'Version 0.1.7'; no tag)."
 
 [[audits.arboard]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "3.7.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Linux paths reviewed in full: platform/linux/{mod,wayland,x11}.rs, lib.rs, common.rs. No unsafe on Linux; reads only WAYLAND_DISPLAY; connects to the X server through x11rb's RustConnection or to Wayland through wl-clipboard-rs; text is served from memory (any X client may read the selection, as X11 is designed); adds the x-kde-passwordManagerHint exclusion when asked; atom names are cached with Box::leak (small, bounded). The Windows and macOS backends (67 unsafe, mostly the image-data feature, off here) were only scanned; they are cfg-gated and never compiled on Linux."
+notes = "AI-agent audit. Linux paths read in full: no unsafe on Linux; text is served from memory to the X server or the Wayland compositor. Condition (@dafrick): re-audit before Earful ships on Windows or macOS, whose backends were only scanned. Review: reviews/text-out.md."
 
 [[audits.audio-codec-algorithms]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.8.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (1.5k lines): A-law, mu-law and IMA ADPCM encode and decode. No unsafe, no build.rs; include_bytes! only under cfg(test); the optional no-panic proc macro sits behind the internal-no-panic feature, which is off."
+notes = "AI-agent audit. Full review (1.5k lines): A-law, mu-law and IMA ADPCM encode and decode. No unsafe, no build.rs; include_bytes! only under cfg(test); the optional no-panic proc macro sits behind the internal-no-panic feature, which is off."
 
 [[audits.audioadapter]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "5.0.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (1.9k lines). Adapter and AdapterMut are unsafe traits with *_unchecked accessors; every default method checks channel, frame and skip bounds first in overflow-safe form, and the iterators check bounds in new() and next(). No I/O, no build.rs."
+notes = "AI-agent audit. Full review (1.9k lines). Adapter and AdapterMut are unsafe traits with *_unchecked accessors; every default method checks channel, frame and skip bounds first in overflow-safe form, and the iterators check bounds in new() and next(). No I/O, no build.rs."
 
 [[audits.audioadapter-buffers]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "5.2.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (4.6k lines, 129 unsafe, mostly unsafe trait impls using get_unchecked). Constructors check lengths with a saturating channels*frames; copy_within_slice runs only after overflow-safe range checks; the byte-slice views are limited to PlainBytes types, repr(transparent) [u8; N] newtypes (alignment 1, any bit pattern valid). No I/O, no build.rs."
+notes = "AI-agent audit. Full review (4.6k lines, 129 unsafe, mostly unsafe trait impls using get_unchecked). Constructors check lengths with a saturating channels*frames; copy_within_slice runs only after overflow-safe range checks; the byte-slice views are limited to PlainBytes types, repr(transparent) [u8; N] newtypes (alignment 1, any bit pattern valid). No I/O, no build.rs."
 
 [[audits.audioadapter-sample]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "5.2.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review (2.3k lines): repr(transparent) byte-array sample types and conversions, plus ReadSamples/WriteSamples extension traits over caller-supplied std::io readers and writers; it opens nothing itself. No unsafe, no build.rs."
+notes = "AI-agent audit. Full review (2.3k lines): repr(transparent) byte-array sample types and conversions, plus ReadSamples/WriteSamples extension traits over caller-supplied std::io readers and writers; it opens nothing itself. No unsafe, no build.rs."
 
 [[audits.aws-lc-sys]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -56,64 +56,64 @@ version = "0.48.0"
 notes = "AI-agent audit. Audit of the Rust, the build script and the packaging; the bundled AWS-LC C and assembly (about 140k lines of C and 330k of assembly compiled on x86_64) were not audited and rest on AWS-LC as a tier 1 upstream (s2n-bignum and mlkem-native proofs for parts of the arithmetic, AWS's own libFuzzer and cryptofuzz CI, which is not OSS-Fuzz, a written threat model and AWS VDP reporting; FIPS 140-3 certificates cover the AWS-LC-FIPS branches, not this build). Packaging: every crate file outside aws-lc/ is identical to aws/aws-lc-rs tag v1.20.0 (e322e42), whose aws-lc submodule is aadfbaa, AWS-LC tag v5.16.0, and all 2,016 bundled aws-lc/ files are byte-identical to v5.16.0; the only binaries are 26 builder/prebuilt-nasm/*.obj files, used only on Windows. Rust: lib.rs (constant helpers, BIO_get_mem_data, init) and the per-target pregenerated bindings (bindgen 0.73.2; x86_64 and aarch64 Linux checked to hold only declarations, bindgen bitfield helpers and aws_lc_0_48_0_-prefixed link names; not regenerated). The sys-common private_seed shim is not compiled on Earful's targets, because their bindings declare EVP_PKEY_get_private_seed natively; read anyway, and it is sound. Build script (builder/, 10k lines): read get_builder, system detection, the cc builder's probes and every process it starts. It runs compiler probes, compiles and runs a GCC memcmp-miscompilation probe on the build host, calls rustc -vV, and on fallback paths cmake, nasm, clang-cl and bindgen --version. No network. Unless AWS_LC_SYS_USE_SYSTEM=0, it auto-detects a system AWS-LC >= 4.2.0 through OPENSSL_DIR or pkg-config and links that instead, so this audit describes the binary only when the bundled source is built. Not read: cmake_builder, nasm_builder, the FIPS paths, the Windows objects. Conditions: harden-dependency-use task 1.1, which landed in #70 with tasks 1.2 to 1.4 (AWS_LC_SYS_USE_SYSTEM=0 forced, AWS_LC_SYS_* and OPENSSL_* kept out of the release, fail on auto-detection or a libcrypto NEEDED entry) and task 1.4 (watch aws/aws-lc-rs and aws/aws-lc repository advisories); fips, bindgen and ssl stay off; re-audit on any version change, a Windows release, or a publisher change (justsmth publishes every release by hand)."
 
 [[audits.bitflags]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "2.11.1 -> 2.13.2"
-notes = "AI-agent audit (not a human attestation; human review pending). The 1k-line diff only changes macro_rules code: #[bitflags(flag_name = ...)] renaming through token-tree macros that emit a private module of name constants, Flags::all_named() and iter_equal_names() (a safe iterator over FLAGS), and all() computed in a const. No new unsafe (external.rs 2, internal.rs 1, unchanged), no dependency changes, no build.rs, no I/O."
+notes = "AI-agent audit. The diff changes only macro_rules code: no new unsafe, no new dependencies, no I/O. Review: reviews/build-time.md."
 
 [[audits.block-buffer]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.12.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (758 lines, 26 unsafe). No build.rs, no I/O. The buffer is MaybeUninit<Array<u8, BS>> with BS in 1..=255; eager buffers keep pos < BS in the last byte, lazy ones in a u8; ptr::copy_nonoverlapping writes are guarded by the invariant checks; ResetGuard restores the invariant if compress panics; digest_pad writes exactly size - pos bytes before assume_init; Clone by ptr::read is sound (no owned resources; the comment saying there is no Drop is stale, Drop only zeroizes); ReadBuffer keeps pos in 1..=BS; deserialize validates pos and zero padding."
+notes = "AI-agent audit. Full review of src (758 lines, 26 unsafe). No build.rs, no I/O. The buffer is MaybeUninit<Array<u8, BS>> with BS in 1..=255; eager buffers keep pos < BS in the last byte, lazy ones in a u8; ptr::copy_nonoverlapping writes are guarded by the invariant checks; ResetGuard restores the invariant if compress panics; digest_pad writes exactly size - pos bytes before assume_init; Clone by ptr::read is sound (no owned resources; the comment saying there is no Drop is stale, Drop only zeroizes); ReadBuffer keeps pos in 1..=BS; deserialize validates pos and zero padding."
 
 [[audits.clang-sys]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.9.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Read build.rs, build/{common,dynamic,static,macros}.rs, src/link.rs and src/support.rs in full; src/lib.rs (2.9k lines of extern declarations and enums) skimmed, its only unsafe is mem::zeroed Default for C structs. With bindgen's runtime feature build.rs does nothing. At run time (inside bindgen, build-time only) it looks for libclang in LIBCLANG_PATH, llvm-config --prefix (LLVM_CONFIG_PATH), LD_LIBRARY_PATH, LIBRARY_PATH and fixed /usr/lib* globs, checks the ELF class from the header and dlopens it through libloading; support.rs runs clang and llvm-config (CLANG_PATH, PATH) to find include dirs. No network."
+notes = "AI-agent audit. Build-time only: inside bindgen it finds libclang (environment, llvm-config, fixed globs) and dlopens it; no network. Review: reviews/build-time.md."
 
 [[audits.const-oid]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.10.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Compiled through digest's oid feature (sha1 and sha2 defaults). Full review of the compiled src (lib, arcs, encoder, parser, buffer, checked, error, traits; about 1.2k lines). #![deny(unsafe_code)] with one allowed cast of &[u8] to the repr(transparent) ObjectIdentifierRef after from_bytes validates every arc (overflow-checked). No build.rs, no I/O. The string parser and base-128 encoder use checked arithmetic and a fixed 39-byte buffer (Error::Length when full). db/generated.rs (generated OID names, off db feature) was only scanned (no unsafe)."
+notes = "AI-agent audit. Compiled through digest's oid feature (sha1 and sha2 defaults). Full review of the compiled src (lib, arcs, encoder, parser, buffer, checked, error, traits; about 1.2k lines). #![deny(unsafe_code)] with one allowed cast of &[u8] to the repr(transparent) ObjectIdentifierRef after from_bytes validates every arc (overflow-checked). No build.rs, no I/O. The string parser and base-128 encoder use checked arithmetic and a fixed 39-byte buffer (Error::Length when full). db/generated.rs (generated OID names, off db feature) was only scanned (no unsafe)."
 
 [[audits.cpufeatures]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.3.1 -> 0.3.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Reviewed the diff (about 2.2k lines with tests). A new build.rs runs $RUSTC --print target-features for the host arch and writes a feature_cfg.rs macro into OUT_DIR (a process spawn, no network), so detection falls back to runtime for features this rustc does not know. x86 detection reads more CPUID leaves conditionally, masks known errata (SKL052 BMI, P4 CX16, non-AMD extended bits) and checks XCR0 only after the XSAVE/OSXSAVE bits; aarch64 adds AT_HWCAP2 via getauxval; the Apple sysctlbyname wrapper checks the NUL terminator and returned size; miri returns false. Unsafe remains CPUID, xgetbv, getauxval and sysctl FFI; a wrong answer means an illegal-instruction crash, not memory unsafety."
+notes = "AI-agent audit. Reviewed the diff (about 2.2k lines with tests). A new build.rs runs $RUSTC --print target-features for the host arch and writes a feature_cfg.rs macro into OUT_DIR (a process spawn, no network), so detection falls back to runtime for features this rustc does not know. x86 detection reads more CPUID leaves conditionally, masks known errata (SKL052 BMI, P4 CX16, non-AMD extended bits) and checks XCR0 only after the XSAVE/OSXSAVE bits; aarch64 adds AT_HWCAP2 via getauxval; the Apple sysctlbyname wrapper checks the NUL terminator and returned size; miri returns false. Unsafe remains CPUID, xgetbv, getauxval and sysctl FFI; a wrong answer means an illegal-instruction crash, not memory unsafety."
 
 [[audits.crossbeam-utils]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.8.23"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (about 4.2k lines) and build.rs, which only reads TARGET and CARGO_CFG_SANITIZE and emits cfgs. No proc macros, no filesystem, network or process access. thread.rs is the classic scoped spawn with a lifetime transmute bounded by the join at scope end. The unsafe code (80 mentions) is mostly AtomicCell (transmute_copy to native atomics or a global SeqLock fallback), Parker raw-pointer APIs, OnceLock, ShardedLock guard storage and Send/Sync impls. Known upstream caveats (AtomicCell's fallback volatile read racing writes; transmute_copy with padded types) are unchanged from audited versions and unreachable through CachePadded, the only item Earful uses (via ringbuf)."
+notes = "AI-agent audit. Full review of src (about 4.2k lines) and build.rs, which only reads TARGET and CARGO_CFG_SANITIZE and emits cfgs. No proc macros, no filesystem, network or process access. thread.rs is the classic scoped spawn with a lifetime transmute bounded by the join at scope end. The unsafe code (80 mentions) is mostly AtomicCell (transmute_copy to native atomics or a global SeqLock fallback), Parker raw-pointer APIs, OnceLock, ShardedLock guard storage and Send/Sync impls. Known upstream caveats (AtomicCell's fallback volatile read racing writes; transmute_copy with padded types) are unchanged from audited versions and unreachable through CachePadded, the only item Earful uses (via ringbuf)."
 
 [[audits.crypto-common]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (853 lines: lib, hazmat, generate). #![forbid(unsafe_code)], no build.rs, no I/O. Size and key/IV traits plus SerializableState impls for integers and arrays (fixed-size, little-endian). Key and IV generation through rand_core or getrandom sits behind features that are off in our tree."
+notes = "AI-agent audit. Full review of src (853 lines: lib, hazmat, generate). #![forbid(unsafe_code)], no build.rs, no I/O. Size and key/IV traits plus SerializableState impls for integers and arrays (fixed-size, little-endian). Key and IV generation through rand_core or getrandom sits behind features that are off in our tree."
 
 [[audits.dasp_sample]]
 who = "agentbox agent <agent@agentbox>"
 criteria = "safe-to-deploy"
 version = "0.11.0"
-notes = 'Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
+notes = 'AI-agent audit (not a human attestation; human review pending). Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
 
 [[audits.digest]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.11.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (2.9k lines). #![forbid(unsafe_code)], no build.rs, no I/O, no_std. Trait crate: Update/FixedOutput/Digest/Mac, the block_api core wrappers (CtOutWrapper truncates with checked slicing) and the buffer macros generating hasher newtypes (const OIDs through const_oid new_unwrap at compile time). include_bytes! only in the dev feature (test vectors, off). unwraps only on infallible fixed-size finalize paths. Used by sha2 (model checksums) and sha1 (WebSocket handshake)."
+notes = "AI-agent audit. Full review of src (2.9k lines). #![forbid(unsafe_code)], no build.rs, no I/O, no_std. Trait crate: Update/FixedOutput/Digest/Mac, the block_api core wrappers (CtOutWrapper truncates with checked slicing) and the buffer macros generating hasher newtypes (const OIDs through const_oid new_unwrap at compile time). include_bytes! only in the dev feature (test vectors, off). unwraps only on infallible fixed-size finalize paths. Used by sha2 (model checksums) and sha1 (WebSocket handshake)."
 
 [[audits.downcast-rs]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.2.1"
-notes = "AI-agent audit (not a human attestation; human review pending). #![deny(unsafe_code)]. A blanket trait over Any and a macro generating is/downcast/downcast_ref/downcast_mut through std's Any. No I/O, no build.rs."
+notes = "AI-agent audit. #![deny(unsafe_code)]. A blanket trait over Any and a macro generating is/downcast/downcast_ref/downcast_mut through std's Any. No I/O, no build.rs."
 
 [[audits.error-code]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -122,52 +122,52 @@ version = "3.4.0"
 notes = "AI-agent audit. Read src in full (872 lines; no build.rs, no proc macros, no dependencies on Linux). No file, network or process access; reads errno/GetLastError only. 17 unsafe sites: errno/GetLastError reads, strerror_l/strlen copied into a fixed 256-byte MessageBuf with the length clamped to the buffer, FormatMessageW plus WideCharToMultiByte(CP_UTF8) on Windows, and from_utf8_unchecked over buffers filled only from &str or UTF-8 conversion output. The define_category! macro copies a static message into the buffer guarded by debug_assert in message(), backed by a const assert (_ASSERT, referenced from category(), so post-mono evaluated) that every message fits MESSAGE_BUF_SIZE. FmtCursor truncation could split a UTF-8 char, but it is only fed internal ASCII literals. crates.io package identical to upstream commit e4615e5 (HEAD of master, commit '3.4.0'; no tag)."
 
 [[audits.fastrand]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "2.3.0 -> 2.5.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Adds f32/f64_inclusive and rewrites f32/f64 as rejection loops over them; core::$t::MIN paths become $t::MIN; with_seed becomes const; the wasm seed source moves from getrandom 0.2 to 0.4 (getrandom::fill). The rest is docs, benches and dev-deps. No unsafe added, no build.rs, no I/O."
+notes = "AI-agent audit. Adds f32/f64_inclusive and rewrites f32/f64 as rejection loops over them; core::$t::MIN paths become $t::MIN; with_seed becomes const; the wasm seed source moves from getrandom 0.2 to 0.4 (getrandom::fill). The rest is docs, benches and dev-deps. No unsafe added, no build.rs, no I/O."
 
 [[audits.fs_extra]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.3.0"
-notes = "AI-agent audit (not a human attestation; human review pending). 2.8k lines, no unsafe, no build.rs, no dependencies, no network, process or environment access; wraps std::fs (create_dir*, recursive read_dir walk, std::fs::copy, remove_dir_all, metadata). Read the copy, create, remove, move and directory-listing paths. Overwrite/skip checks are separate exists() calls (not atomic) and the walk follows symlinked directories, acceptable for trusted build-time paths. Only whisper-rs-sys's build script uses it, to copy the vendored whisper.cpp into OUT_DIR."
+notes = "AI-agent audit. No unsafe; wraps std::fs; only whisper-rs-sys's build script uses it, on trusted paths. Review: reviews/build-time.md."
 
 [[audits.futures-task]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.3.31"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ (815 lines; no dependencies, build.rs or I/O); root for the imported delta to 0.3.34. Unsafe: Arc-based RawWaker vtables (ManuallyDrop refcounting is correct), WakerRef ptr::read without drop, noop_waker_ref's repr(transparent) cast and FutureObj lifetime-erasing transmutes. Every UnsafeFutureObj impl frees memory the way it was made (Box::from_raw / Pin<Box>); unsafe Send for FutureObj holds because its constructor requires F: Send."
+notes = "AI-agent audit. Full review of src/ (815 lines; no dependencies, build.rs or I/O); root for the imported delta to 0.3.34. Unsafe: Arc-based RawWaker vtables (ManuallyDrop refcounting is correct), WakerRef ptr::read without drop, noop_waker_ref's repr(transparent) cast and FutureObj lifetime-erasing transmutes. Every UnsafeFutureObj impl frees memory the way it was made (Box::from_raw / Pin<Box>); unsafe Send for FutureObj holds because its constructor requires F: Send."
 
 [[audits.gethostname]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.1.0"
-notes = "AI-agent audit (not a human attestation; human review pending). 147 lines. On Unix it calls rustix::system::uname() and returns nodename; the Windows path has two unsafe GetComputerNameExW calls with size checks. Tests run uname -n. No build.rs."
+notes = "AI-agent audit. 147 lines. On Unix it calls rustix::system::uname() and returns nodename; the Windows path has two unsafe GetComputerNameExW calls with size checks. Tests run uname -n. No build.rs."
 
 [[audits.getrandom]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ and build.rs (root for the imported 0.2.x and 0.3/0.4 delta chains). build.rs only emits link flags for bcrypt (Windows) and Security.framework (iOS). On Linux it calls getrandom(2) through libc::syscall and falls back to /dev/urandom (opened once with O_CLOEXEC after poll() on /dev/random reports a ready pool) only on ENOSYS or EPERM. Unsafe is limited to FFI calls and transmutes of dlsym results in the Weak helper, with correct lengths. No network or other file access."
+notes = "AI-agent audit. Full review of src/ and build.rs (root for the imported 0.2.x and 0.3/0.4 delta chains). build.rs only emits link flags for bcrypt (Windows) and Security.framework (iOS). On Linux it calls getrandom(2) through libc::syscall and falls back to /dev/urandom (opened once with O_CLOEXEC after poll() on /dev/random reports a ready pool) only on ENOSYS or EPERM. Unsafe is limited to FFI calls and transmutes of dlsym results in the Weak helper, with correct lengths. No network or other file access."
 
 [[audits.getrandom]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.4.3 -> 0.4.4"
-notes = "AI-agent audit (not a human attestation; human review pending). Linux path unchanged apart from INT_MAX -> c_int::MAX in the use_file futex wake. macOS moves from getentropy to CCRandomGenerateBytes; Redox moves to libc getrandom; adds nuttx/qnx cfgs; fixes the esp_fill_random signature; backend error constants consolidated in error.rs; extern_impl drops the u32/u64 #[eii] hooks. libc 0.2.154 -> 0.2.176 and r-efi 6 -> 7. build.rs unchanged."
+notes = "AI-agent audit. Linux path unchanged apart from INT_MAX -> c_int::MAX in the use_file futex wake. macOS moves from getentropy to CCRandomGenerateBytes; Redox moves to libc getrandom; adds nuttx/qnx cfgs; fixes the esp_fill_random signature; backend error constants consolidated in error.rs; extern_impl drops the u32/u64 #[eii] hooks. libc 0.2.154 -> 0.2.176 and r-efi 6 -> 7. build.rs unchanged."
 
 [[audits.hound]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-run"
 version = "3.5.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (lib.rs, read.rs, write.rs; about 3.1k lines with inline tests). No dependencies, build.rs or proc macros; no network or process access; files only through the caller's WavReader::open, WavWriter::create and append. Google rated 3.5.0 ub-risk-4 for Vec<u8>::set_len over uninitialised memory in get_i16_writer (hound PR #58); 3.5.1 uses Vec<MaybeUninit<u8>> and flush() asserts every slot was written. Other unsafe: bounds-checked get_unchecked writes, an f32-to-u32 transmute and the documented unsafe write_sample_unchecked. The header parser rejects zero channels and bits, uses checked_mul and skips chunks in 1 KiB reads. Not checked that every hostile WAV is panic-free, hence safe-to-run only; Earful uses hound in tests and the test-mode feature, never in release builds."
+notes = "AI-agent audit. Full review of src (lib.rs, read.rs, write.rs; about 3.1k lines with inline tests). No dependencies, build.rs or proc macros; no network or process access; files only through the caller's WavReader::open, WavWriter::create and append. Google rated 3.5.0 ub-risk-4 for Vec<u8>::set_len over uninitialised memory in get_i16_writer (hound PR #58); 3.5.1 uses Vec<MaybeUninit<u8>> and flush() asserts every slot was written. Other unsafe: bounds-checked get_unchecked writes, an f32-to-u32 transmute and the documented unsafe write_sample_unchecked. The header parser rejects zero channels and bits, uses checked_mul and skips chunks in 1 KiB reads. Not checked that every hostile WAV is panic-free, hence safe-to-run only; Earful uses hound in tests and the test-mode feature, never in release builds."
 
 [[audits.hybrid-array]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.4.16"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src (3.2k lines, 43 unsafe). No build.rs, no I/O. Array<T, U> is repr(transparent) over [T; N] with N fixed by crate-only unsafe ArraySize impls that tests check against U::USIZE. Slice casts and chunking check lengths first; split/split_ref need U: Sub<N>; from_fn uses a drop guard over initialized elements; concat writes every element before assume_init; flatten/unflatten casts match [[T; K]; M] and [T; K*M]. Optional bytemuck/zerocopy/serde/subtle/zeroize/arbitrary integrations are off."
+notes = "AI-agent audit. Full review of src (3.2k lines, 43 unsafe). No build.rs, no I/O. Array<T, U> is repr(transparent) over [T; N] with N fixed by crate-only unsafe ArraySize impls that tests check against U::USIZE. Slice casts and chunking check lengths first; split/split_ref need U: Sub<N>; from_fn uses a drop guard over initialized elements; concat writes every element before assume_init; flatten/unflatten casts match [[T; K]; M] and [T; K*M]. Optional bytemuck/zerocopy/serde/subtle/zeroize/arbitrary integrations are off."
 
 [[audits.jni-sys-macros]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -176,16 +176,16 @@ version = "0.4.1"
 notes = 'AI-agent audit. Read src/lib.rs in full (195 lines; no build.rs). The #[jni_to_union] attribute macro turns a struct whose fields carry #[jni_added("x.y")] into one repr(C) struct per JNI version, with later fields replaced by *mut c_void padding, plus a repr(C) union of them. Uses only syn/quote; no file, network, process or environment access, and it emits no unsafe itself. crates.io package identical to upstream tag v0.4.1-macros (64d77b7).'
 
 [[audits.libloading]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.9.0 -> 0.8.9"
-notes = "AI-agent audit (not a human attestation; human review pending). Backward delta from Mozilla's full audit of 0.9.0 (the imported 0.7.x -> 0.8.6 chain has no full root). 0.8.9 is the std-based 0.8 line (edition 2015, CString-based errors). Unix: dlopen/dlsym/dlclose/dlerror FFI, interior NULs rejected, a size check before transmuting symbols; Windows: LoadLibraryExW/GetProcAddress. No build.rs, no file, network or process access; dependencies cfg-if (unix) and windows-link (windows). Build-time only: clang-sys loads libclang with it inside bindgen."
+notes = "AI-agent audit. Backward delta from Mozilla's full audit of 0.9.0; build-time only, clang-sys loads libclang with it. Why 0.8.9 and not 0.9: clang-sys 1.9.1 requires libloading 0.8; upstream PR KyleMayes/clang-sys#211 would unblock 0.9. Review: reviews/build-time.md."
 
 [[audits.minimal-lexical]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.1"
-notes = "AI-agent audit (not a human attestation; human review pending). 5.4k lines of float parsing; no build.rs, no I/O, no dependencies. All 46 unsafe uses reviewed: unchecked push/extend/resize/set_len in StackVec and HeapVec are guarded by capacity checks in the safe wrappers; normalize/shl_limbs check bounds explicitly; get_unchecked in pow_fast_path and int_pow_fast_path is bounded by is_fast_path and the exponent limits; the x87 fldcw/fnstcw asm compiles only with the nightly feature (off). The Bytecode Alliance audited this version for safe-to-run. Build-time only (nom 7 -> cexpr -> bindgen)."
+notes = "AI-agent audit. Float parsing, every one of its 46 unsafe uses bounded; build-time only. Review: reviews/build-time.md."
 
 [[audits.num_enum]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -200,10 +200,10 @@ version = "0.7.6"
 notes = """AI-agent audit. Read src/lib.rs in full (362 lines) and the unsafe and I/O in parsing.rs, enum_attributes.rs, variant_attributes.rs (pure syn attribute parsing, skimmed). No build.rs. With the default std feature it calls proc_macro_crate::crate_name("num_enum"), which reads CARGO_MANIFEST_DIR's Cargo.toml and runs `$CARGO locate-project --workspace` (see proc-macro-crate); nothing else touches files, network or processes. Generated unsafe: IntoPrimitive on an enum with a catch_all variant reads the discriminant by pointer cast, sound because a #[repr(int)] attribute is required (repr(C) rejected), so the tag is the leading field (RFC 2195); UnsafeFromPrimitive emits an unsafe fn that transmutes, with the safety contract documented. FromPrimitive/TryFromPrimitive emit plain matches. Embark/Zcash cover 0.5.11 to 0.7.2; Google rates 0.7.2 ub-risk-2. crates.io package identical to upstream tag 0.7.6 (f11d81c)."""
 
 [[audits.once_cell]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.12.0"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ (imp_std, imp_pl, race, lib); root for the imported delta chain to 1.21.4. No build.rs, no I/O. imp_std is std's Once queue without poisoning (the Waiter list reads next before signalling, as std does); unsync try_insert checks for None before writing and get_or_try_init asserts against reentrant init; race::OnceBox/OnceNonZeroUsize use correct Acquire/AcqRel CAS; Sync/Send impls require T: Send + Sync. The optional parking_lot_core and atomic-polyfill deps are off by default."
+notes = "AI-agent audit. Full review of src/ (imp_std, imp_pl, race, lib); root for the imported delta chain to 1.21.4. No build.rs, no I/O. imp_std is std's Once queue without poisoning (the Waiter list reads next before signalling, as std does); unsync try_insert checks for None before writing and get_or_try_init asserts against reentrant init; race::OnceBox/OnceNonZeroUsize use correct Acquire/AcqRel CAS; Sync/Send impls require T: Send + Sync. The optional parking_lot_core and atomic-polyfill deps are off by default."
 
 [[audits.os_pipe]]
 who = "agentbox agent <agent@agentbox>"
@@ -476,7 +476,7 @@ criteria = "safe-to-deploy"
 user-id = 156764 # Justin W Smith (justsmth)
 start = "2023-04-11"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Critical (ADR 0005): the crypto provider under rustls for model downloads. Tier 2, not 3, by the owner's decision of 2026-12-19: it passes TLS data to AWS-LC and does not parse it itself. Signals: AWS's cryptography team (aws/aws-lc-rs), published by justsmth; rustls's default provider, widely used; no RustSec advisories; no Scorecard result. Risk review of 1.20.0: build.rs only checks features and test cfgs and selects aws-lc-sys; 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Not reviewed: the unsafe FFI wrappers line by line. AWS-LC, the C it binds, is a tier 1 upstream (s2n-bignum and SAW proofs, FIPS validation, fuzzing); aws-lc-sys, which builds it, is covered separately."
+notes = "Tier 2: our own decision. Critical (ADR 0005): the crypto provider under rustls for model downloads. Tier 2, not 3, by the owner's decision of 2026-12-19: it passes TLS data to AWS-LC and does not parse it itself. Signals: AWS's cryptography team (aws/aws-lc-rs), published by justsmth; rustls's default provider, widely used; no RustSec advisories; no Scorecard result. Risk review of 1.20.0: build.rs only checks features and test cfgs and selects aws-lc-sys; 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Not reviewed: the unsafe FFI wrappers line by line. AWS-LC, the C it binds, is a tier 1 upstream (s2n-bignum and SAW proofs, FIPS validation, fuzzing); aws-lc-sys, which builds it, is covered separately. Governance: reviews/tls-crypto.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.bytes]]
 criteria = "safe-to-deploy"
@@ -489,13 +489,14 @@ criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
 start = "2022-10-29"
 end = "2027-12-16"
+notes = "Tier 1: Rust project (rust-lang/cc-rs). Governance: reviews/build-time.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.cc]]
 criteria = "safe-to-deploy"
 trusted-publisher = "github:rust-lang/cc-rs"
 start = "2025-09-01"
 end = "2027-12-16"
-notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/cc-rs repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for cc (earlier versions were published from that account)."
+notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/cc-rs repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for cc (earlier versions were published from that account). Governance: reviews/build-time.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.cfg-if]]
 criteria = "safe-to-deploy"
@@ -532,6 +533,7 @@ criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
 start = "2022-10-29"
 end = "2027-12-16"
+notes = "Tier 1: Rust project (rust-lang/cmake-rs). Governance: reviews/build-time.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.colorchoice]]
 criteria = "safe-to-deploy"
@@ -544,14 +546,14 @@ criteria = "safe-to-deploy"
 user-id = 65038 # rustaudio-publish-bot
 start = "2019-12-11"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Critical (ADR 0005): Earful's microphone input. Signals: RustAudio organisation, released by its rustaudio-publish-bot; Scorecard 5.0 on 2026-11-30 (Maintained 10, Security-Policy 10); no RustSec advisories; the common Rust audio I/O crate. Risk review of 0.18.2: build.rs only reads CPAL_ASIO_DIR to set a cfg; on Linux with default features only the core (Data::from_parts slice casts) and host/alsa (about 1.9k lines, 10 unsafe) compile; read the wake pipe (libc pipe/read/write/close), unsafe impl Sync for StreamInner and the capture buffer (period_size*frame_size, passed to readi, bounded by the buffer length). The realtime feature casts into alsa::PCM's private layout; it is off. Local audio only, no network input. Not reviewed: the other hosts (pipewire, pulse, jack, wasapi, coreaudio, aaudio, webaudio; about 20k lines)."
+notes = "Tier 2: our own decision. Critical (ADR 0005): Earful's microphone input. Signals: RustAudio organisation, released by its rustaudio-publish-bot; Scorecard 5.0 on 2026-11-30 (Maintained 10, Security-Policy 10); no RustSec advisories; the common Rust audio I/O crate. Risk review of 0.18.2: build.rs only reads CPAL_ASIO_DIR to set a cfg; on Linux with default features only the core (Data::from_parts slice casts) and host/alsa (about 1.9k lines, 10 unsafe) compile; read the wake pipe (libc pipe/read/write/close), unsafe impl Sync for StreamInner and the capture buffer (period_size*frame_size, passed to readi, bounded by the buffer length). The realtime feature casts into alsa::PCM's private layout; it is off. Local audio only, no network input. Not reviewed: the other hosts (pipewire, pulse, jack, wasapi, coreaudio, aaudio, webaudio; about 20k lines). Governance: reviews/microphone.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.data-encoding]]
 criteria = "safe-to-deploy"
 user-id = 3036 # Julien Cretin (ia0)
 start = "2020-02-22"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: maintainer ia0; Scorecard 6.0 on 2026-11-16 (Maintained 10, Security-Policy 10, Fuzzing 10); no RustSec advisories. Risk review of 2.11.1: about 1.5k lines, 6 unsafe, no build.rs, no I/O. tungstenite uses it only to base64-encode the handshake's Sec-WebSocket-Accept, with no unsafe in that path. Not reviewed: the decode paths and their unsafe."
+notes = "Tier 2: our own decision. Signals: maintainer ia0; Scorecard 6.0 on 2026-11-16 (Maintained 10, Security-Policy 10, Fuzzing 10); no RustSec advisories. Risk review of 2.11.1: about 1.5k lines, 6 unsafe, no build.rs, no I/O. tungstenite uses it only to base64-encode the handshake's Sec-WebSocket-Accept, with no unsafe in that path. Not reviewed: the decode paths and their unsafe. Governance: reviews/local-server.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.dyn-clone]]
 criteria = "safe-to-deploy"
@@ -846,6 +848,7 @@ criteria = "safe-to-deploy"
 user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2019-04-02"
 end = "2027-12-16"
+notes = "Tier 1: Mozilla and the Bytecode Alliance trust ctz for rustls. Governance: reviews/downloads.md#b3-governance; re-review by 2027-06-19."
 
 [[trusted.rustls-pki-types]]
 criteria = "safe-to-deploy"
@@ -858,7 +861,7 @@ criteria = "safe-to-deploy"
 user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2023-01-09"
 end = "2027-12-16"
-notes = "Joe Birr-Pixton (ctz) founded and maintains rustls; Mozilla trusts him for rustls-webpki. Versions he published (for example 0.103.16) are trusted; 0.103.17, published by co-maintainer Daniel McCarney (cpu), is covered by our delta audit."
+notes = "Joe Birr-Pixton (ctz) founded and maintains rustls; Mozilla trusts him for rustls-webpki. Versions he published (for example 0.103.16) are trusted; 0.103.17, published by co-maintainer Daniel McCarney (cpu), is covered by our delta audit. Governance: reviews/downloads.md#c3-governance; re-review by 2027-06-19."
 
 [[trusted.rustversion]]
 criteria = "safe-to-deploy"
@@ -903,6 +906,7 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-02-28"
 end = "2027-12-15"
+notes = "Tier 1: the Bytecode Alliance trusts dtolnay for serde_json. Governance: reviews/local-server.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.serde_spanned]]
 criteria = "safe-to-deploy"
@@ -952,6 +956,7 @@ criteria = "safe-to-deploy"
 user-id = 6741 # Alice Ryhl (Darksonn)
 start = "2020-12-25"
 end = "2027-12-15"
+notes = "Tier 1: Mozilla and the Bytecode Alliance trust Darksonn for tokio. Governance: reviews/local-server.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.tokio-macros]]
 criteria = "safe-to-deploy"
@@ -1028,7 +1033,7 @@ criteria = "safe-to-deploy"
 user-id = 4118 # Ian Douglas Scott (ids1024)
 start = "2026-03-05"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: Smithay organisation, published by ids1024; Scorecard 5.0 on 2026-11-30 (Maintained 10). Risk review of 0.3.17: only the pure-Rust client path is compiled; read in full rs/socket.rs (recvmsg/sendmsg with SCM_RIGHTS, CMSG_CLOEXEC, bounded buffers), rs/wire.rs (bounds-checked parsing), rs/map.rs and the client_impl unsafe sites. The peer is the local compositor. Not reviewed: rs/server_impl (compiled, unused) and the rest of the dispatch logic line by line."
+notes = "Tier 2: our own decision. Signals: Smithay organisation, published by ids1024; Scorecard 5.0 on 2026-11-30 (Maintained 10). Risk review of 0.3.17: only the pure-Rust client path is compiled; read in full rs/socket.rs (recvmsg/sendmsg with SCM_RIGHTS, CMSG_CLOEXEC, bounded buffers), rs/wire.rs (bounds-checked parsing), rs/map.rs and the client_impl unsafe sites. The peer is the local compositor. Not reviewed: rs/server_impl (compiled, unused) and the rest of the dispatch logic line by line. Governance: reviews/text-out.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.webpki-roots]]
 criteria = "safe-to-deploy"
@@ -1183,14 +1188,14 @@ criteria = "safe-to-deploy"
 user-id = 63221 # Uli Schlachter (psychon)
 start = "2019-10-11"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: #![forbid(unsafe_code)] unless allow-unsafe-code, which arboard does not enable, so no unsafe is built; RustConnection connects to $DISPLAY and reads Xauthority through x11rb-protocol. The peer is the X server. Not reviewed: about 7.4k hand-written and 19.5k generated lines line by line."
+notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: #![forbid(unsafe_code)] unless allow-unsafe-code, which arboard does not enable, so no unsafe is built; RustConnection connects to $DISPLAY and reads Xauthority through x11rb-protocol. The peer is the X server. Not reviewed: about 7.4k hand-written and 19.5k generated lines line by line. Governance: reviews/text-out.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.x11rb-protocol]]
 criteria = "safe-to-deploy"
 user-id = 63221 # Uli Schlachter (psychon)
 start = "2022-06-12"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: no_std, #![forbid(unsafe_code)], no build.rs; about 142k lines, almost all generated bounds-checked parsers; xauth.rs reads XAUTHORITY or ~/.Xauthority. The peer is the X server. Not reviewed: the generated code line by line."
+notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: no_std, #![forbid(unsafe_code)], no build.rs; about 142k lines, almost all generated bounds-checked parsers; xauth.rs reads XAUTHORITY or ~/.Xauthority. The peer is the X server. Not reviewed: the generated code line by line. Governance: reviews/text-out.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.zmij]]
 criteria = "safe-to-deploy"
