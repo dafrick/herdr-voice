@@ -116,7 +116,8 @@ class Mic {
 
   /** Finds the Earful binary; sets the setup state when there is none that fits. */
   async resolve() {
-    // With the lock's version, so the mod's own Earful older than it shows the setup badge (review of #57).
+    // An out-of-date copy in Earful's data folder is used as it is: setup and the settings offer the update, and no
+    // badge shows (review of #58).
     const found = await resolveEarful(exec, { pinned: await pinnedVersion(readTextFile, appHome()) });
     if (found.ok) {
       this.earful = found;
@@ -335,6 +336,8 @@ class Mic {
       await this.call("dictation.finish", { id: c.mine.id });
       return;
     }
+    // Earful may have come since the mic last looked (installed by setup, or by hand): look again before setup.
+    if (c.setup) await this.resolve();
     if (c.setup || c.needsModel) {
       this.openPopup("setup");
       return;

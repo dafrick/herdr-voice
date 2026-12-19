@@ -11,7 +11,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
-import { InstallError, earfulStep, lockPath, parseLock, updateEarful } from "./lib/install.js";
+import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
@@ -71,6 +71,8 @@ export class SetupFlow {
     this.lock = null;
     this.lockError = null;
     this.installing = null;
+    /** Installing or updating Earful (lib/install.js): its step, why it failed, and how the old service stopped. */
+    this.update = new EarfulUpdate();
     this.error = null;
     this.client = null;
     this.models = null;
@@ -100,14 +102,20 @@ export class SetupFlow {
       this.lock = null;
       this.lockError = e instanceof InstallError ? e.message : String(e);
     }
-    // The lock's version first: the mod's own Earful older than it needs "Update Earful" (review of #57).
+    // The lock's version first: the copy in Earful's data folder older than it is offered an update (review of #57).
     this.found = await resolveEarful(exec, { pinned: this.lock?.version });
     if (this.found.ok) await this.connect(cx);
     this.loaded = true;
   }
 
-  async connect(cx) {
-    if (this.client && !this.client.closed) return;
+  /** Connects to Earful, starting it; one at a time, so two callers never open two connections (review of #58). */
+  connect(cx) {
+    if (this.client && !this.client.closed) return Promise.resolve();
+    this.connecting ??= this.connectOnce(cx).finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  async connectOnce(cx) {
     try {
       const { client, hello } = await connectEarful({
         exec,
@@ -218,30 +226,26 @@ export class SetupFlow {
 
   // ---- actions -----------------------------------------------------------------------------------------------
 
+  /**
+   * "Install", "Update Earful" and Retry: installs the locked release (lib/install.js `EarfulUpdate`, busy at once so
+   * a second press starts nothing). An Earful in use (out of date) keeps serving while it downloads; afterwards the
+   * old service is asked to stop once idle, and setup connects again, to the new one when the old has gone. A failed
+   * update leaves dictation on the old copy.
+   */
   async install(cx) {
-    if (!this.lock || this.installing) return;
+    if (!this.lock || this.update.busy) return;
     this.error = null;
-    const home = await dataHome(exec);
-    const words = { download: "Downloading…", verify: "Verifying…", unpack: "Installing…", check: "Checking…", done: "Installed" };
-    try {
-      // An older service may still run from the copy that needed the update: it is asked to stop once idle, so
-      // connecting starts the new one.
-      await updateEarful({
-        exec,
-        lock: this.lock,
-        dataHome: home,
-        found: this.found,
-        step: (s) => {
-          this.installing = words[s] ?? s;
-          cx.notify();
-        },
-      });
+    const ok = await this.update.run({ exec, lock: this.lock, dataHome: () => dataHome(exec), found: this.found, notify: () => cx.notify() });
+    if (!ok && !this.found?.ok) this.error = this.update.failed;
+    if (ok) {
       this.found = await resolveEarful(exec, { pinned: this.lock.version });
+      // Let go of the old service's connection, so its close starts no second one (connect's own reconnect).
+      const old = this.client;
+      this.client = null;
+      this.service = null;
+      old?.close();
       if (this.found.ok) await this.connect(cx);
-    } catch (e) {
-      this.error = e instanceof InstallError ? e.message : `The install failed: ${e?.message ?? e}`;
     }
-    this.installing = null;
     cx.notify();
   }
 
@@ -572,14 +576,19 @@ export class SetupFlow {
     const rows = [];
 
     // 1. Earful
-    const e = earfulStep(this.found, this.lock, { running: this.running(), service: this.service });
+    const e = earfulStep(this.found, this.lock, { running: this.running(), service: this.service, update: this.update });
+    const busy = this.installing ?? this.update.step;
     rows.push({
       id: "earful",
       title: e.done ? e.text : (e.title ?? (e.action === "Update Earful" ? "Update Earful" : "Install the dictation service")),
       state: state("earful"),
-      text: e.done ? null : this.installing ?? (this.lockError ?? e.text),
-      buttons:
-        !e.done && e.action && !this.installing
+      text: e.done ? (e.note ?? null) : busy ?? (this.lockError ?? e.text),
+      buttons: e.done
+        ? // Beside a done step, not its main action: Enter stays with the step that is active; U updates.
+          e.action
+          ? [{ id: "hv-update", label: e.action, key: "u", run: (cx) => this.install(cx) }]
+          : []
+        : e.action && !busy
           ? [{ id: "hv-install", label: e.action, primary: true, run: (cx) => (e.action === "Start Earful" ? this.startEarful(cx) : this.install(cx)) }]
           : [],
     });
@@ -716,8 +725,6 @@ export class SetupFlow {
       this.owner.closeSelf();
       return true;
     }
-    const row = this.shownRows().find((r) => r.state === "active");
-    if (!row) return false;
     const run = (b) => {
       if (!b) return false;
       cx.spawn(async (cx) => {
@@ -726,6 +733,13 @@ export class SetupFlow {
       });
       return true;
     };
+    // U: the update beside the done Earful step, whichever step is active.
+    if (key === "u" && !this.window) {
+      const update = this.rows().find((r) => r.id === "earful")?.buttons?.find((b) => b.key === "u");
+      if (update) return run(update);
+    }
+    const row = this.shownRows().find((r) => r.state === "active");
+    if (!row) return false;
     if (key === "enter") return run(row.buttons?.find((b) => b.primary));
     if (key === "s") return run(row.buttons?.find((b) => b.label.startsWith("Skip")));
     const keyed = row.buttons?.find((b) => b.key === key);

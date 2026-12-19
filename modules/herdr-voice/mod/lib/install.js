@@ -168,17 +168,100 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
 }
 
 /**
- * Installs the locked release as `installEarful` does; then, when it replaces an Earful that needed an update
- * (`found` from `resolveEarful`), asks the service that may still run from the old copy to stop (once its active
- * dictations end), so the next connection starts the new one. It stops it with the Earful that was found: for the
- * mod's own copy that is `bin/current`, now the new release, whose CLI still stops older services. A failed
- * install stops nothing.
+ * Installs the locked release as `installEarful` does; then, when it replaces an Earful in use (`found` from
+ * `resolveEarful`: the copy in Earful's data folder that is out of date, or one whose protocol does not fit), asks
+ * the service that may still run from it to stop once its dictations end, so the next connection starts the new
+ * one. It stops it with the Earful that was found: for the data-folder copy that is `bin/current`, now the new
+ * release, whose CLI still stops older services. A failed install stops nothing; a failed stop does not fail the
+ * update, as the new release is current. Resolves `{bin, version, stop}`, `stop` being `stopped`, `stopping` (a
+ * dictation still runs on the old service), `failed`, or null (nothing to stop).
  */
 export async function updateEarful({ exec, lock, dataHome, found, step = () => {} }) {
   const installed = await installEarful({ exec, lock, dataHome, step });
-  const old = found?.need === "update" ? found.found?.bin : null;
-  if (old) await exec(old, ["service", "stop"], { timeout: 10_000 }).catch(() => {});
-  return installed;
+  const old = found?.ok ? found.bin : found?.need === "update" ? found.found?.bin : null;
+  return { ...installed, stop: old ? await stopService(exec, old) : null };
+}
+
+/** `earful service stop --json` with `bin`: `stopped`, `stopping` (once its dictations end) or `failed`. */
+async function stopService(exec, bin) {
+  try {
+    const r = await exec(bin, ["service", "stop", "--json"], { timeout: 10_000 });
+    const out = r.code === 0 ? JSON.parse(r.stdout) : null;
+    if (out?.running === false) return "stopped";
+    if (out?.running === true && out.stopping === true) return "stopping";
+  } catch {
+    // Timed out, or not Earful's answer: failed.
+  }
+  return "failed";
+}
+
+/** What setup and the settings say while an update runs: `installEarful`'s steps. */
+export const UPDATE_WORDS = { download: "Downloading…", verify: "Verifying…", unpack: "Installing…", check: "Checking…", done: "Installed" };
+
+/**
+ * One update (or install) of Earful from a view, so setup and the settings show the same thing: `step` while it
+ * runs, `failed` (why) when it failed, and `stop` (`updateEarful`) when it is done. `run` is busy from its first
+ * line, before any wait, so a second press starts nothing (review of #58).
+ */
+export class EarfulUpdate {
+  constructor() {
+    this.step = null;
+    this.failed = null;
+    this.stop = null;
+  }
+
+  get busy() {
+    return this.step !== null;
+  }
+
+  /** Resolves true when the new release is current. `dataHome()` resolves the data folder; `notify()` redraws. */
+  async run({ exec, lock, dataHome, found, notify = () => {} }) {
+    if (this.busy || !lock) return false;
+    this.step = "Starting…";
+    this.failed = null;
+    notify();
+    try {
+      const r = await updateEarful({
+        exec,
+        lock,
+        dataHome: await dataHome(),
+        found,
+        step: (s) => {
+          this.step = UPDATE_WORDS[s] ?? s;
+          notify();
+        },
+      });
+      this.stop = r.stop;
+      return true;
+    } catch (e) {
+      this.failed = e instanceof InstallError ? e.message : `The install failed: ${e?.message ?? e}`;
+      return false;
+    } finally {
+      this.step = null;
+      notify();
+    }
+  }
+}
+
+/**
+ * What setup's Earful row and the settings add about an update, for an Earful in use (`found.ok`): `{text,
+ * action?}` or null. `service`: the version the running service reported in `hello`; `update`: an `EarfulUpdate`'s
+ * state. Updating; failed (dictation keeps the old copy; Retry); done but the old service still serves (a
+ * dictation, or a stop that failed); done; or an update available.
+ */
+export function updateOffer(found, { service = null, update = null } = {}) {
+  if (!found?.ok) return null;
+  if (update?.step) return { text: `Updating Earful · ${update.step}` };
+  if (update?.failed) return { text: `Couldn't update Earful: ${update.failed}. Dictation keeps using Earful ${found.version}.`, action: "Retry" };
+  if (update?.stop && service && service !== found.version) {
+    return {
+      title: `Earful ${found.version} is installed`,
+      text: update.stop === "failed" ? `The running Earful (${service}) didn't stop; the new one takes over when it next goes idle.` : "It takes over when the current dictation ends.",
+    };
+  }
+  if (update?.stop) return { text: `Updated to Earful ${found.version}` };
+  if (found.outdated) return { text: `Earful ${found.outdated.pinned} is available`, action: "Update Earful" };
+  return null;
 }
 
 /** The version a lock file's text pins, or null; only for comparing (`parseLock` checks the whole file). */
@@ -214,17 +297,19 @@ export const EARFUL_WHY = "Earful, a separate local service, turns your speech i
 /**
  * What the setup step says about the Earful the mod found (`resolveEarful`) and the one it can install. `running`:
  * setup reached it; an Earful installed but not running (stopped, or gone while setup is open) is started again.
- * `service`: the version the running service reported in `hello`.
+ * `service`: the version the running service reported in `hello`; `update`: an `EarfulUpdate` (`updateOffer`).
+ * An Earful in use is done, with `note` and `action` from `updateOffer`.
  */
-export function earfulStep(found, lock, { running = true, service = null } = {}) {
+export function earfulStep(found, lock, { running = true, service = null, update = null } = {}) {
   if (found?.ok && !running) return { title: "Start the dictation service", action: "Start Earful", text: `Earful ${found.version} is installed but not running.` };
-  // The version of the service setup reached (`hello`), so an old one still running after an update shows.
-  if (found?.ok) return { done: true, text: `Earful ${service ?? found.version} is ready` };
+  if (found?.ok) {
+    // Done, also when out of date: the update is beside it and holds up no later step (review of #58). The version
+    // is the one the service setup reached reports (`hello`), so an old one still serving shows.
+    const offer = updateOffer(found, { service, update });
+    return { done: true, text: offer?.title ?? `Earful ${service ?? found.version} is ready`, note: offer?.text, action: offer?.action };
+  }
   if (found?.need === "update" && found.found?.fit === "too_new") {
     return { text: `Earful ${found.found.version} is newer than herdr-voice; update the mod` };
-  }
-  if (found?.need === "update" && found.found?.fit === "outdated") {
-    return { title: "Update Earful", action: "Update Earful", text: `Earful ${found.found.version} is out of date; herdr-voice comes with Earful ${found.found.pinned}` };
   }
   if (found?.need === "update") {
     const want = lock ? ` ${lock.version}` : "";

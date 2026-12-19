@@ -12,8 +12,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, withReconnect } from "./lib/earful.js";
-import { pinnedVersion } from "./lib/install.js";
+import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, withReconnect } from "./lib/earful.js";
+import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { micIn, placeMic } from "./lib/placement.js";
@@ -78,6 +78,11 @@ export class Popup {
     this.call = this.link.call;
     this.models = [];
     this.sessions = [];
+    /** The Earful in use (`resolveEarful`), the version its service reported, the lock, and an update (lib/install.js). */
+    this.found = null;
+    this.service = null;
+    this.lock = null;
+    this.update = new EarfulUpdate();
     // The toggle key's list of free keys (spec "Change the key"): open or not, and the one the arrow keys are on.
     this.keyList = { open: false, highlight: null };
     // The language and model lists, the same way (design 22).
@@ -701,7 +706,9 @@ export class Popup {
   }
 
   async connectAndLoad(cx, { again }) {
-    const found = await resolveEarful(exec, { pinned: await pinnedVersion(readTextFile, appHome()) });
+    this.lock = await this.readLock();
+    const found = await resolveEarful(exec, { pinned: this.lock?.version });
+    this.found = found;
     if (!found.ok) {
       if (again) {
         // An update can leave an Earful that does not fit (main.js resolve() says the same).
@@ -715,7 +722,8 @@ export class Popup {
     if (again && this.message?.retry) this.message = null;
     const sleep = (ms) => cx.sleep(ms);
     try {
-      const client = await this.link.connect(async () => (await connectEarful({
+      const client = await this.link.connect(async () => {
+        const { client, hello } = await connectEarful({
         exec,
         connect: (url) => WebSocket.connect(url),
         bin: found.bin,
@@ -750,7 +758,10 @@ export class Popup {
             }
             cx.notify();
           }),
-      })).client);
+        });
+        this.service = typeof hello?.service_version === "string" ? hello.service_version : null;
+        return client;
+      });
       // The popup closed while it connected.
       if (!client) return;
       this.connectedAt = Date.now();
@@ -797,6 +808,37 @@ export class Popup {
     if (this.setupFlow) {
       if (mine) setShared(POPUP_OPEN_KEY, null);
     } else if (!mine || popupLeaseLow(shared(POPUP_OPEN_KEY))) setShared(POPUP_OPEN_KEY, popupLease(this.overlay));
+  }
+
+  /** The mod's lock file, checked as setup checks it; null when it is missing or broken (setup then says why). */
+  async readLock() {
+    try {
+      const text = await readTextFile(lockPath(appHome()));
+      return text === null ? null : parseLock(text, { loopback: await journeySandbox(exec) });
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the settings say about updating Earful (lib/install.js `updateOffer`, as setup's Earful row). */
+  offer() {
+    return updateOffer(this.found, { service: this.service, update: this.update });
+  }
+
+  /**
+   * "Update Earful" (and Retry) in the settings, for rc.1 people who finished setup (review of #58): dictation keeps
+   * the old copy while it downloads, and after a failure. Then the popup connects again, to the new service once
+   * the old one has stopped.
+   */
+  async updateEarful(cx) {
+    if (!this.found?.ok || this.update.busy) return;
+    const ok = await this.update.run({ exec, lock: this.lock, dataHome: () => dataHome(exec), found: this.found, notify: () => cx.notify() });
+    if (!ok) return;
+    this.found = await resolveEarful(exec, { pinned: this.lock?.version });
+    this.link.drop();
+    this.service = null;
+    await this.load(cx, { again: true });
+    cx.notify();
   }
 
   /** The footer's "Couldn't reach Earful", with Retry (rc.1 UX trial). */
@@ -954,6 +996,7 @@ export class Popup {
       ? this.setupFlow.words()
       : [
           "Run setup again",
+          ...(this.offer() ? [this.offer().text, this.offer().action] : []),
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result
             ? [["copy", "Copy"], ["copy-raw", "Copy without replacements"], ["insert", "Insert again"], ["clear", "Clear"]].map(([id, label]) => buttonLabel(id, label, this.flashed))
@@ -1128,6 +1171,12 @@ export class Popup {
         else if (!this.setupFlow && e.key === "s" && this.handle.is_focused()) {
           this.runSetup(cx);
           cx.stop_propagation();
+        } else if (!this.setupFlow && e.key === "u" && this.offer()?.action && this.handle.is_focused()) {
+          cx.spawn(async (cx) => {
+            await this.updateEarful(cx);
+            cx.notify();
+          });
+          cx.stop_propagation();
         }
       })
       .size_full()
@@ -1198,6 +1247,22 @@ export class Popup {
       return finish(h_flex().gap(8).child(settings).child(button("hv-setup-done", "Done", () => this.closeSelf(), { primary: true })));
     }
 
+    // An update of Earful: above everything, as rc.1 people who finished setup see it only here (review of #58).
+    const offer = this.offer();
+    if (offer) {
+      body.child(
+        h_flex()
+          .id("hv-earful-update")
+          .mt(8)
+          .p(8)
+          .gap(8)
+          .items_center()
+          .rounded(7)
+          .bg(t.raised)
+          .child(div().flex_1().min_w_0().text_size(12).whitespace_normal().child(offer.text))
+          .when(Boolean(offer.action), (el) => el.child(button("hv-update", offer.action, (cx) => this.updateEarful(cx), { key: "U" }))),
+      );
+    }
     body.child(heading("Last result"));
     if (this.result) {
       body
