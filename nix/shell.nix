@@ -28,6 +28,7 @@
   weston,
   xwayland,
   imagemagick,
+  stress-ng,
   uv,
   python3,
   mesa,
@@ -95,6 +96,8 @@ mkShell {
     mesa
     herdr.herdr-app
     herdr.herdr-core
+    # `just journey-stress-run` loads the machine with it (#47); nothing in `just check` uses it.
+    stress-ng
   ];
 
   env = {

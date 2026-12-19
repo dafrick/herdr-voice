@@ -43,11 +43,12 @@ import {
   writeTextFile,
 } from "herdr";
 import { BARS, Control, DURATION, MAIN_NOTES, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
-import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, setupMessage, withTimeout } from "./lib/earful.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
 import { NOTICE, OPT_OUT_KEY, keepSlot, leaveOut, placeMic } from "./lib/placement.js";
+import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
@@ -80,6 +81,8 @@ class Mic {
     this.control = new Control();
     this.client = null;
     this.connecting = null;
+    /** Connecting again after a drop during a dictation (reconnect): resolves `{client}` or `{stopped}`. */
+    this.reconnecting = null;
     this.earful = null;
     this.hovered = false;
     this.lastMeter = 0;
@@ -335,12 +338,53 @@ class Mic {
           });
         }
       });
+      let handled = () => {};
+      client.dropHandled = new Promise((r) => (handled = r));
       await client.run();
-      if (this.client === client) this.client = null;
-      const lost = this.control.disconnected();
+      if (this.client !== client) return handled();
+      this.client = null;
+      // herdr-app closes the connection of a mod that falls 8 messages behind in reading, which the levels of a
+      // recording can do on a busy machine (#47). Earful and the dictation go on: connect again quietly; the state
+      // then says where our dictation is, or how it ended. A finish or cancel pressed meanwhile waits for it (stop).
+      let stopped = true;
+      if (client.closeReason && this.control.active()) {
+        const reconnecting = this.reconnect(cx);
+        handled();
+        const again = await reconnecting;
+        // Connected again, to a service that no longer lists our dictation nor says how it ended (the old one was
+        // stopping, and a new one started): it was lost with the old service.
+        if (again.client && !(this.control.mine && !this.control.session())) {
+          cx.notify();
+          return;
+        }
+        stopped = again.stopped;
+      }
+      handled();
+      const lost = this.control.disconnected({ stopped });
       if (lost) this.show(lost, cx);
       cx.notify();
     });
+  }
+
+  /**
+   * After a drop during a dictation (#47): connects again while Earful may still run, waiting longer after each
+   * failed try. Resolves `{client}`, or `{stopped}` when it gave up: `stopped` only when `earful status` found no
+   * service; a status that did not answer in time proves nothing (#47 review).
+   */
+  reconnect(cx) {
+    this.reconnecting ??= (async () => {
+      for (let tries = 0; tries < 5; tries++) {
+        if ((await serviceState(exec, this.earful?.bin)) === "stopped") return { stopped: true };
+        try {
+          return { client: await this.connection(cx) };
+        } catch {
+          // Not yet: once more after a wait.
+        }
+        await cx.sleep(Math.min(250 * 2 ** tries, 5_000));
+      }
+      return { stopped: false };
+    })().finally(() => (this.reconnecting = null));
+    return this.reconnecting;
   }
 
   applyState(state, cx) {
@@ -376,7 +420,7 @@ class Mic {
         // A press while still starting cancels, in any pane: nothing was said yet (design 20).
         if (session?.state === STATE.starting) {
           c.cancelRequested(c.mine.id);
-          await this.call("dictation.cancel", { id: c.mine.id });
+          await this.stop("cancel", c.mine.id);
         }
         // In another pane while ours transcribes: Busy, and × there only closes it; the text is ours (design 20).
         else if (session && elsewhere) this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}`, dismissOnly: true }, cx);
@@ -387,7 +431,7 @@ class Mic {
         this.show({ kind: "busy", text: `Busy · in ${this.label(c.mine.terminal)}` }, cx);
         return;
       }
-      await this.call("dictation.finish", { id: c.mine.id });
+      await this.stop("finish", c.mine.id);
       return;
     }
     // Earful may have come since the mic last looked (installed by setup, or by hand): look again before setup. A
@@ -452,6 +496,12 @@ class Mic {
       // The reply can come after the state events of the session, even after the one that ended it.
       this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
     } catch (e) {
+      // Sent, then the connection dropped before the reply (#47 review): Earful may record already. Once the mic has
+      // connected again, the session its state lists for this mod and this pane is ours.
+      if (e?.code === CONNECTION_CLOSED && !e.unsent && (await this.startedAnyway(cx, client, terminal, practice))) {
+        cx.notify();
+        return;
+      }
       c.starting = null;
       if (e instanceof TimeoutError) {
         // A wedged service: drop the connection, so the next press starts afresh (review of PR #16).
@@ -464,6 +514,24 @@ class Mic {
   }
 
   /**
+   * Whether `dictation.start`, sent on `client` before it dropped, started our dictation after all: after connecting
+   * again, a session of this mod for `terminal` (or the practice) that is starting or recording is adopted as ours.
+   */
+  async startedAnyway(cx, client, terminal, practice) {
+    await client.dropHandled;
+    const again = this.reconnecting ? await this.reconnecting : null;
+    if (!again?.client) return false;
+    const c = this.control;
+    const label = practice ? CLIENT_NAME : terminal;
+    const session = c.sessions.find((s) => s.owner === CLIENT_NAME && s.target_label === label && (s.state === STATE.starting || s.state === STATE.recording));
+    if (!session) return false;
+    c.started(session.id, terminal, { practice });
+    if (practice) setShared(PRACTICE_SESSION_KEY, { id: session.id });
+    this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
+    return true;
+  }
+
+  /**
    * A dictation another copy of this mod started, whose copy is gone (no fresh owner lease): this copy adopts it
    * and finishes it, so the text is delivered to its own target and never lost. Returns true when it did.
    */
@@ -471,7 +539,7 @@ class Mic {
     if (!orphaned(session, { client: CLIENT_NAME, ownerFresh: this.leader.ownerFresh() }) || !this.client) return false;
     this.control.adopt(session);
     this.leader.own();
-    await this.call("dictation.finish", { id: session.id });
+    await this.stop("finish", session.id);
     cx.notify();
     return true;
   }
@@ -506,24 +574,61 @@ class Mic {
     if (c.form?.kind === "busy") c.expire(c.form.id);
     if (id) {
       c.cancelRequested(id);
-      await this.call("dictation.cancel", { id });
+      await this.stop("cancel", id);
     }
     cx.notify();
   }
 
   async finish() {
     const c = this.control;
-    if (c.mine) await this.call("dictation.finish", { id: c.mine.id });
+    if (c.mine) await this.stop("finish", c.mine.id);
   }
 
-  /** Calls a method on the open connection; a session that ended meanwhile is not an error. */
-  async call(method, params) {
+  /**
+   * Finishes or cancels dictation `id` (`verb` "finish" or "cancel"); a session that ended meanwhile is not an error.
+   * A stop is never lost to a drop (#47 review): while the mic connects again it waits for the new connection, one
+   * the drop failed goes again on it (a second finds the session ended, which is harmless), and without any
+   * connection it goes through `earful finish` or `earful cancel`.
+   */
+  async stop(verb, id) {
+    if (!id) return null;
+    for (let tries = 0; tries < 2; tries++) {
+      const client = await this.liveClient();
+      if (!client) break;
+      try {
+        return await (verb === "finish" ? client.call("dictation.finish", { id }) : client.call("dictation.cancel", { id }));
+      } catch (e) {
+        if (e?.is?.(ERROR.session_not_found)) return null;
+        if (e?.code === CONNECTION_CLOSED) {
+          await client.dropHandled;
+          continue;
+        }
+        console.error(`herdr-voice: dictation.${verb}: ${e?.message ?? e}`);
+        return null;
+      }
+    }
+    await this.stopByCli(verb, id);
+    return null;
+  }
+
+  /** The open connection; after a drop, the one the mic connects again with, or null when there is none. */
+  async liveClient() {
+    if (this.client?.closed) await this.client.dropHandled;
+    if (this.client && !this.client.closed) return this.client;
+    return this.reconnecting ? ((await this.reconnecting).client ?? null) : null;
+  }
+
+  /** Finishes or cancels dictation `id` through the CLI, when no connection could be had (stop). */
+  async stopByCli(verb, id) {
+    // A failed start forgets the binary (connect); look for it again.
+    if (!this.earful) await this.resolve();
+    const bin = this.earful?.bin;
+    if (!bin) return;
     try {
-      return await this.client?.call(method, params);
+      const r = await exec(bin, [verb, id, "--json"], { timeout: 15_000 });
+      if (r.code !== 0) console.error(`herdr-voice: earful ${verb} failed: ${r.stderr || r.stdout}`);
     } catch (e) {
-      if (e?.is?.(ERROR.session_not_found)) return null;
-      console.error(`herdr-voice: ${method}: ${e?.message ?? e}`);
-      return null;
+      console.error(`herdr-voice: earful ${verb} failed: ${e?.message ?? e}`);
     }
   }
 

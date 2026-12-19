@@ -15,6 +15,12 @@ import { ERROR_NUMBERS, METHODS } from "./protocol.js";
 export const CONNECTION_CLOSED = -32099;
 
 /**
+ * The number for a call herdr-app did not send because its WebSocket's command queue was full: the connection is
+ * fine, and the call can go again on it (`unsent` is true).
+ */
+export const QUEUE_FULL = -32098;
+
+/**
  * A failed call. `code` is the JSON-RPC number; protocol errors also carry `data.code`, such as `busy`. A
  * CONNECTION_CLOSED error has `unsent` true when the request never left the mod (so Earful did not run it); without
  * it the request was sent and may have run before the connection closed.
@@ -63,9 +69,13 @@ export class RpcClient {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
+      // `unsent` relies on herdr-app 0.1.21's WebSocket: `write()` resolves only once the frame was written and
+      // flushed, and rejects when it never was (a closed socket, a stopping actor, a full queue). Check it again when
+      // herdr-app changes its WebSocket.
       Promise.resolve(this.socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))).catch((error) => {
         this.pending.delete(id);
-        reject(unsent(new EarfulError(CONNECTION_CLOSED, `could not send ${method}: ${error?.message ?? error}`)));
+        const why = `could not send ${method}: ${error?.message ?? error}`;
+        reject(unsent(new EarfulError(/command queue is full/i.test(String(error?.message ?? error)) ? QUEUE_FULL : CONNECTION_CLOSED, why)));
       });
     });
   }
@@ -86,14 +96,20 @@ export class RpcClient {
 
   /** Reads until the connection closes. */
   async run() {
+    let why = "Earful closed it";
     try {
       for (;;) {
         const message = await this.socket.read();
         if (message === null || message === undefined) break;
         if (typeof message === "string") this.receive(message);
       }
-    } catch {
+    } catch (e) {
       // A read that fails means the connection is gone; that is reported below.
+      why = e?.message ?? String(e);
+    }
+    if (!this.closed) {
+      this.closeReason = why;
+      console.error(`herdr-voice: the connection to Earful closed: ${why}`);
     }
     this.finish();
   }

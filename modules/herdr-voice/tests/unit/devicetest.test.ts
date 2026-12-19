@@ -221,20 +221,61 @@ function fakeClient(options = {}) {
   return client;
 }
 
-test("a connection Earful drops is noticed: no client is kept, the list closes and the popup hears of it (#47)", async () => {
+test("a dropped connection is noticed: no client is kept and the popup hears of it (#47)", async () => {
   const drops: string[] = [];
   const link = new PickerConnection({ onDrop: () => drops.push("dropped") });
   const client = fakeClient();
   await link.connect(async () => client);
-  await link.showPicker(false, -1);
   client.drop();
   assert.equal(link.client, null);
-  assert.equal(link.picker.open, false);
   assert.deepEqual(drops, ["dropped"]);
   await assert.rejects(link.call("result.last", {}), /not connected/i, "a call without a connection fails plainly");
   const again = fakeClient();
   await link.connect(async () => again);
   assert.equal(link.client, again, "connecting again works");
+  assert.equal(link.picker.open, false);
+});
+
+test("the microphone list stays open across a dropped connection and its test starts again on the new one (#47)", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  await link.connect(async () => client);
+  await link.showPicker(false, 1);
+  link.picker.accept(levels("t-1", 0.6));
+  // herdr-app closes a connection whose reader fell 8 messages behind (live levels on a loaded machine).
+  client.drop();
+  assert.equal(link.picker.open, true, "the list does not close in your face");
+  assert.equal(link.picker.highlight, 1);
+  assert.equal(link.picker.listenAgain(false), false, "no Listen again while it reconnects");
+  assert.equal(link.picker.accept(levels("t-1", 0.6)), false, "the old test's levels no longer count");
+  const again = fakeClient();
+  await link.connect(async () => again);
+  await link.resume(false);
+  assert.deepEqual(again.methods(), ["devices.monitor"], "the test starts again on the new connection");
+  assert.equal(link.picker.accept(levels("t-1", 0.5)), true, "the new test's levels show");
+  assert.deepEqual(client.methods(), ["devices.monitor"], "nothing is sent on the closed connection");
+});
+
+test("a list left open by a drop closes when no new connection comes", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  await link.connect(async () => client);
+  await link.showPicker(false, -1);
+  client.drop();
+  await link.resume(false);
+  assert.equal(link.picker.open, false);
+});
+
+test("a list closed before the drop is not opened again", async () => {
+  const link = new PickerConnection();
+  const client = fakeClient();
+  await link.connect(async () => client);
+  client.drop();
+  const again = fakeClient();
+  await link.connect(async () => again);
+  await link.resume(false);
+  assert.equal(link.picker.open, false);
+  assert.deepEqual(again.methods(), []);
 });
 
 test("closing or replacing the connection on purpose is not a drop", async () => {

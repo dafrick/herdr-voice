@@ -12,7 +12,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
+import { Reconnects, connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
@@ -22,6 +22,7 @@ import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
+import { LEVELS_MS, Redraw } from "./lib/redraw.js";
 import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, popupLeaseLow, practiceHold } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
@@ -30,6 +31,15 @@ import { FLASH_MS, FOOTER_MS, afterAnswer, buttonLabel, closeQuestion, languageC
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
+
+/**
+ * What the footer says when the connection dropped after Save or Insert again was sent, so the mod can't tell whether
+ * it happened (#47 review). Never "Couldn't reach Earful": the request did reach it.
+ */
+const UNCONFIRMED = {
+  save: "Couldn't confirm the save: check the settings and try again",
+  insert: "Couldn't confirm the insert: check the pane before you insert again",
+};
 
 /** Why the last result was not inserted, for the popup (ADR 0012: the reason is shown on request). */
 export function outcomeNote(outcome) {
@@ -68,9 +78,14 @@ export class Popup {
     this.devices = [];
     // The connection to Earful, and the microphone list with a live level per device while it is open (spec
     // "Choosing a microphone").
-    // A connection Earful drops (it stopped, or dropped a slow reader, #47) is let go; the popup connects once more
-    // by itself, then offers Retry (load).
+    // A connection that closes by itself (Earful stopped, or herdr-app dropped the mod as a slow reader, #47) is let
+    // go; the popup connects again by itself, waiting longer after each drop, and offers Retry when Earful stopped or
+    // the connections keep closing before they work (afterDrop).
     this.link = new PickerConnection({ onDrop: () => (this.dropped = true) });
+    this.reconnects = new Reconnects();
+    /** The connection that last loaded the settings: one that dropped later had worked (Reconnects). */
+    this.loadedClient = null;
+    this.levelsRedraw = new Redraw(LEVELS_MS);
     this.dropped = false;
     /** Connecting and loading the settings now. */
     this.loading = null;
@@ -313,9 +328,16 @@ export class Popup {
   cancelDownload(cx) {
     const d = this.download;
     if (!d) return;
-    this.link.client?.call("models.cancel", { id: d.id }).catch(() => {});
     this.download = null;
-    cx?.notify();
+    if (!cx) {
+      this.link.client?.call("models.cancel", { id: d.id }).catch(() => {});
+      return;
+    }
+    // Asked for while the popup connects again, it waits for the connection; cancelling twice does no harm (#47 review).
+    cx.spawn(async (cx) => {
+      await withReconnect(() => this.client(cx), (c) => c.call("models.cancel", { id: d.id }), { sleep: (ms) => cx.sleep(ms) }).catch(() => {});
+    });
+    cx.notify();
   }
 
   /** A button worked: it says so for about 1.5 s (in journeys, until the step ends). */
@@ -411,14 +433,18 @@ export class Popup {
       cx.notify();
       return;
     }
-    const client = this.link.client;
-    if (!client) return;
     this.message = null;
     this.download = { id, state: "downloading", received: 0, total: model.size_bytes ?? 0 };
     cx.spawn(async (cx) => {
       try {
-        await client.call("models.install", { id });
+        // Asked for while the popup connects again: it waits for the connection (#47 review). Sent twice it could
+        // start the download twice, so again only when it was never sent.
+        const sent = await withReconnect(() => this.client(cx), (c) => c.call("models.install", { id }), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
+        if (sent === null && this.download?.id === id) this.download = null;
       } catch (e) {
+        // Sent, then the connection dropped: Earful downloads on. Its progress comes on the new connection, and the
+        // model list read there says when it is installed (connectAndLoad).
+        if (e?.code === CONNECTION_CLOSED) return cx.notify();
         this.download = null;
         this.message = { level: "error", text: e?.is?.(ERROR.busy) ? "The model can change once the dictation ends" : `Couldn't download ${id}. ${downloadFailure(e?.message).advice}` };
       }
@@ -549,9 +575,9 @@ export class Popup {
     cx.spawn(async (cx) => {
       await this.picker.pick(this.call, id);
       try {
-        const client = await this.client(cx);
-        if (!client) return cx.notify();
-        const config = await client.call("config.set", { patch: { device: id } });
+        // Choosing the same microphone twice does no harm: it goes again on a new connection after a drop.
+        const config = await withReconnect(() => this.client(cx), (c) => c.call("config.set", { patch: { device: id } }), { sleep: (ms) => cx.sleep(ms) });
+        if (config === null) return cx.notify();
         this.device = config?.device ?? id;
         if (this.config) this.config.device = this.device;
         this.message = { level: "info", text: "Saved · applies to the next dictation" };
@@ -750,14 +776,15 @@ export class Popup {
     if (!found.ok) {
       if (again) {
         // An update can leave an Earful that does not fit (main.js resolve() says the same).
-        this.message = this.unreachable(found.found ? setupMessage(found) : "Earful is not installed");
+        this.message = this.unreachable(found.found ? setupMessage(found) : "Earful is not installed", { from: "load" });
         return;
       }
       this.setupFlow = new SetupFlow(this);
       await this.setupFlow.load(cx);
       return;
     }
-    if (again && this.message?.retry) this.message = null;
+    // Connecting again clears what the last connection said about itself; what an action said stays (#47 review).
+    if (again && this.message?.from === "load") this.message = null;
     const sleep = (ms) => cx.sleep(ms);
     try {
       const client = await this.link.connect(async () => {
@@ -779,23 +806,25 @@ export class Popup {
               cx.notify();
             });
             client.on(EVENT["event.devices"], (levels) => {
-              if (this.picker.accept(levels)) cx.notify();
+              // Redrawn at most 5 times a second, so herdr-app hands the mod its messages fast enough (#47).
+              if (this.picker.accept(levels)) this.levelsRedraw.request((c = cx) => c.notify(), (ms, fn) => cx.timer.after(ms, fn));
             });
             await client.run();
-            // Earful dropped the connection (PickerConnection let it go). One that had worked a while is made again,
-            // quietly; one that dropped soon after it was made is left to Retry, so a broken Earful is not started
-            // over and over (lib/earful.js reconnectAfterDrop).
+            // The connection dropped (PickerConnection let it go): it is made again, quietly (afterDrop).
             if (this.dropped) {
               this.dropped = false;
               this.sessions = [];
               const connectedAt = this.connectedAt;
+              const worked = this.loadedClient === client;
               await this.loading;
               if (this.link.client || this.link.closed) return;
               // After an update whose old service still served a dictation, its exit is expected (as in setup.js).
               const handover = this.handover;
               this.handover = false;
-              if (handover || reconnectAfterDrop(connectedAt, Date.now())) await this.load(cx, { again: true });
-              else this.message ??= this.unreachable("the connection closed");
+              await this.afterDrop(cx, { handover, connectedAt, worked });
+              // The microphone list the drop left open: its test runs again, or the list closes without a connection.
+              // While a button's connection is still loading, that load does it.
+              if (!this.loading) await this.link.resume(this.sessions.length > 0);
             }
             cx.notify();
           }),
@@ -830,13 +859,50 @@ export class Popup {
         if (p.ask === true && ask) this.ask(ask, cx);
         this.draft = null;
       }
+      // A model download whose connection dropped may have ended meanwhile: the model list says it is installed.
+      const d = this.download;
+      if (d && this.models.find((m) => m.id === d.id)?.installed && !this.draft) {
+        this.download = null;
+        if (this.confirm === "download") this.confirm = null;
+        this.model = config.model;
+      }
+      // A Save sent as the connection dropped: the settings now read back say whether it arrived (#47 review).
+      if (this.message?.unconfirmed === "save" && !this.unsaved()) {
+        this.message = null;
+        this.flash("save", cx);
+      }
+      this.loadedClient = client;
       // "Choose microphone", "Change" and a right-click on the mic open the popup at the microphone list.
       if (this.section === "microphone" && !again) await this.showPicker();
+      // Connected again after a drop: a microphone list left open runs its test again.
+      else await this.link.resume(this.sessions.length > 0);
     } catch (e) {
       console.error(`herdr-voice: couldn't reach Earful: ${e?.message ?? e}${e?.detail ? ` (${e.detail})` : ""}`);
       // The service that did not start says why in `earful status`; the README sends people there.
-      this.message = this.unreachable(unreachableDetail(e));
+      this.message = this.unreachable(unreachableDetail(e), { from: "load" });
+      // A microphone list a drop left open closes: there is no connection for its test.
+      await this.link.resume(this.sessions.length > 0);
     }
+  }
+
+  /**
+   * A connection that dropped by itself (#47): connects again after a wait that grows with each drop (Reconnects),
+   * so drops never become a reconnect storm. Offers Retry instead when the connections keep closing before they work,
+   * or when one that dropped soon after it was made came from a service that stopped (`earful status`); a status
+   * that does not answer in time proves nothing, so the popup connects. `handover`: an update's old service exited.
+   */
+  async afterDrop(cx, { handover, connectedAt, worked }) {
+    const now = Date.now();
+    const wait = handover ? 0 : this.reconnects.dropped(now, { worked });
+    const say = (detail) => {
+      if (!this.message || this.message.from === "load") this.message = this.unreachable(detail, { from: "load" });
+    };
+    if (wait === null) return say("the connection keeps closing");
+    if (!handover && !reconnectAfterDrop(connectedAt, now) && (await serviceState(exec, this.found?.bin)) === "stopped") return say("it stopped");
+    if (wait) await cx.sleep(wait);
+    // A button may have connected meanwhile (client()), or the popup closed: that stays as it is (#47 review).
+    if (this.link.client || this.link.closed || this.loading) return;
+    await this.load(cx, { again: true });
   }
 
   /**
@@ -883,16 +949,21 @@ export class Popup {
     cx.notify();
   }
 
-  /** The footer's "Couldn't reach Earful", with Retry (rc.1 UX trial). */
-  unreachable(detail) {
+  /**
+   * The footer's "Couldn't reach Earful", with Retry (rc.1 UX trial). `from`: "load" when it says why the popup has no
+   * connection, which connecting again clears; "action" when it says an action failed, which stays.
+   */
+  unreachable(detail, { from = "action" } = {}) {
     return {
       level: "error",
       text: `Couldn't reach Earful${detail ? `: ${detail}` : ""}`,
       retry: true,
+      from,
       action: {
         label: "Retry",
         run: (cx) => {
           this.message = null;
+          this.reconnects.reset();
           cx.spawn(async (cx) => {
             await this.load(cx, { again: true });
             cx.notify();
@@ -913,12 +984,14 @@ export class Popup {
   }
 
   /**
-   * Runs `action(client)` for a button: connecting when needed, and once more on a new connection when the old one
-   * closed under it (#47). `repeatable` false (Insert again): once more only if the request was never sent, since
-   * one sent may have pasted before the close. False when Earful could not be reached (the footer then says so, with
-   * Retry). While it waits for a connection the footer says "Connecting to Earful…".
+   * Runs `action(client)` for a button: connecting when needed, and again on a new connection when the old one
+   * closed under it (#47, lib/earful.js withReconnect). `repeatable` false (Insert again, Save): again only if the
+   * request was never sent, since one sent may have taken effect before the close; then the footer says it couldn't
+   * confirm `unconfirmed` (UNCONFIRMED), until connecting again shows that a save arrived. False when Earful could not
+   * be reached (the footer then says so, with Retry). While it waits for a connection the footer says "Connecting to
+   * Earful…".
    */
-  async withEarful(cx, action, { repeatable = true } = {}) {
+  async withEarful(cx, action, { repeatable = true, unconfirmed = "save" } = {}) {
     let ran = false;
     const connecting = { level: "info", text: "Connecting to Earful…" };
     const getClient = async () => {
@@ -937,15 +1010,16 @@ export class Popup {
           ran = true;
           await action(c);
         },
-        { repeatable },
+        { repeatable, sleep: (ms) => cx.sleep(ms) },
       );
       if (!ran) this.message ??= this.unreachable("");
       return ran;
     } catch (e) {
       if (this.message === connecting) this.message = null;
       if (e?.code !== CONNECTION_CLOSED) throw e;
-      // Sent, then the connection closed: it may have pasted. The person looks before inserting again.
-      this.message = this.unreachable(repeatable || e.unsent ? "the connection closed" : "the connection closed; check the pane before you insert again");
+      // Sent, then the connection closed: it may have taken effect (pasted, saved). The person looks before trying
+      // again; connecting again keeps the words, unless the settings read back show the save arrived (connectAndLoad).
+      this.message = repeatable || e.unsent ? this.unreachable("the connection closed") : { level: "error", text: UNCONFIRMED[unconfirmed], unconfirmed };
       return false;
     }
   }
@@ -988,7 +1062,7 @@ export class Popup {
           await c.call("result.clear", {});
           this.result = null;
         }
-      }, { repeatable: what !== "insert" });
+      }, { repeatable: what !== "insert", unconfirmed: "insert" });
     } catch (e) {
       const known = e?.is?.(ERROR.clipboard_unavailable) ? "Couldn't copy: no clipboard" : e?.is?.(ERROR.no_result) ? "Nothing to insert" : null;
       // Never the protocol's or herdr's own text; that goes to the log.
@@ -1029,13 +1103,18 @@ export class Popup {
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     let saved = false;
     try {
-      // A connection that closed under Save is made again and Save runs once more (#47).
-      await this.withEarful(cx, async (c) => {
-        this.setConfig(await c.call("config.set", { patch }));
-        this.message = null;
-        this.flash("save", cx);
-        saved = true;
-      });
+      // A connection that closed under Save is made again, and Save runs again only if it was never sent: one sent
+      // may have saved, and the person may have changed a setting since (#47).
+      await this.withEarful(
+        cx,
+        async (c) => {
+          this.setConfig(await c.call("config.set", { patch }));
+          this.message = null;
+          this.flash("save", cx);
+          saved = true;
+        },
+        { repeatable: false },
+      );
     } catch (e) {
       console.error(`herdr-voice: couldn't save the settings: ${e?.message ?? e}${e?.data?.detail ? ` (${e.data.detail})` : ""}`);
       this.message = { level: "error", text: saveErrorText(e, { vocabulary: this.vocabulary.value(), rules: this.rules.value() }) };

@@ -21,6 +21,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - The CLI no longer trusts a `connection.json` that no running service holds the lock for (one left by a service
   that was killed): it removes the file and treats the service as not running (commands that need one start it),
   instead of connecting to whatever now listens on that port.
+- The service writes one line on stderr when a connection that followed events ends, saying how: the client closed
+  it (with its close code), went away, read too slowly, or sent what the protocol does not allow (#47).
 
 ## 0.1.0-rc.2
 

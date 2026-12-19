@@ -10,13 +10,15 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
-import { connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful } from "./lib/earful.js";
+import { Reconnects, connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful, serviceState, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, NOTICE, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { deviceRows } from "./lib/devicetest.js";
+import { LEVELS_MS, Redraw } from "./lib/redraw.js";
+import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, backLine } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -61,6 +63,10 @@ export class SetupFlow {
     this.owner = owner;
     this.window = window;
     this.holdId = holdId ?? newHoldId();
+    this.levelsRedraw = new Redraw(LEVELS_MS);
+    /** When to connect again after a drop (#47), and the connection that last read the models (it had worked). */
+    this.reconnects = new Reconnects();
+    this.loadedClient = null;
     /** Texts of results by session id, so a practice picked up late still finds its transcript. */
     this.results = new Map();
     /** The last `event.state`, so a practice session named after its events is still picked up (render). */
@@ -141,15 +147,20 @@ export class SetupFlow {
               // Earful went away: its models are unknown until setup starts it again (review of #46, new 2).
               this.models = null;
               cx.notify();
-              // It stopped by itself (idle) or was stopped: setup connects once more, which starts it again; only
-              // if that fails does it show "Start the dictation service" (review of #46). Not for a connection that
-              // dropped soon after it was made: an Earful that dies at once is left to "Start Earful", rather than
-              // started over and over (review of #51).
-              // After an update whose old service still served a dictation, its exit is expected: connect to the new one
-              // however soon it came (review of #58).
+              // It stopped by itself (idle) or was stopped: setup connects again, which starts it again; only if
+              // that fails does it show "Start the dictation service" (review of #46). After an update whose old
+              // service still served a dictation, its exit is expected: connect to the new one however soon it came
+              // (review of #58). Otherwise as the popup does (afterDrop).
               const handover = this.handover;
               this.handover = false;
-              if (!this.closed && (handover || reconnectAfterDrop(this.connectedAt, Date.now()))) await this.connect(cx);
+              const p = this.practice;
+              const testing = Boolean(p.testId && !p.testEnded);
+              const worked = this.loadedClient === client;
+              if (!this.closed && (await this.afterDrop(cx, { handover, worked }))) {
+                await this.connect(cx);
+                // The microphones' live levels ended with the old connection: they start again on the new one.
+                if (testing && this.client) await this.testDevices(cx);
+              }
             }
             cx.notify();
           }),
@@ -158,14 +169,39 @@ export class SetupFlow {
       this.service = typeof hello?.service_version === "string" ? hello.service_version : null;
       this.connectedAt = Date.now();
       await this.refreshModels();
+      this.loadedClient = client;
     } catch (e) {
       this.error = connectFailure(e);
     }
   }
 
+  /**
+   * After a drop (#47), whether to connect again now, as the popup decides (popup.js afterDrop): after a wait that
+   * grows with each drop; not when the connections keep closing before they work, nor when one that dropped soon
+   * after it was made came from a service that stopped. Then "Start Earful" shows, and starts over.
+   */
+  async afterDrop(cx, { handover, worked }) {
+    if (handover) return true;
+    const now = Date.now();
+    const wait = this.reconnects.dropped(now, { worked });
+    if (wait === null) return false;
+    if (!reconnectAfterDrop(this.connectedAt, now) && (await serviceState(exec, this.found?.bin)) === "stopped") return false;
+    await cx.sleep(wait);
+    // A button may have connected meanwhile (ensureClient).
+    return !this.closed && !this.client;
+  }
+
+  /** The connection, connecting again when there is none (a click during a reconnect waits for it, #47 review). */
+  async ensureClient(cx) {
+    if ((!this.client || this.client.closed) && this.found?.ok && !this.closed) await this.connect(cx);
+    return this.client && !this.client.closed ? this.client : null;
+  }
+
   async refreshModels() {
     const [list, state] = await Promise.all([this.client.call("models.list", {}), this.client.call("dictation.status", {})]);
     this.models = list ?? [];
+    // A download whose connection dropped may have ended meanwhile: the list says it is installed (#47 review).
+    if (this.progress && this.models.find((m) => m.id === this.progress.id)?.installed) this.progress = null;
     this.needs = state?.needs ?? [];
     const selected = this.models.find((m) => m.selected && !m.companion);
     this.pick ??= selected?.id ?? (this.models.some((m) => m.id === SUGGESTED_MODEL) ? SUGGESTED_MODEL : this.models.find((m) => !m.companion)?.id);
@@ -185,6 +221,7 @@ export class SetupFlow {
   /** "Start Earful": an Earful installed but not running, started again (connectEarful starts the service). */
   async startEarful(cx) {
     this.error = null;
+    this.reconnects.reset();
     this.installing = "Starting…";
     cx.notify();
     await this.connect(cx);
@@ -256,13 +293,18 @@ export class SetupFlow {
   }
 
   async installModel(cx, id = this.pick) {
-    if (!this.client || !id) return;
+    if (!id || !this.found?.ok) return;
     this.error = null;
     this.failed = null;
-    this.progress = { id, state: "downloading", received: 0, total: this.models.find((m) => m.id === id)?.size_bytes ?? 0 };
+    this.progress = { id, state: "downloading", received: 0, total: this.models?.find((m) => m.id === id)?.size_bytes ?? 0 };
     try {
-      await this.client.call("models.install", { id });
+      // While setup connects again it waits for the connection; sent twice it could download twice, so again only
+      // when it was never sent (#47 review).
+      const sent = await withReconnect(() => this.ensureClient(cx), (c) => c.call("models.install", { id }), { repeatable: false, sleep: (ms) => cx.sleep(ms) });
+      if (sent === null) this.progress = null;
     } catch (e) {
+      // Sent, then the connection dropped: Earful downloads on; the new connection's progress and models settle it.
+      if (e?.code === CONNECTION_CLOSED) return cx.notify();
       this.failed = { id, detail: e?.message ?? String(e) };
       this.progress = null;
     }
@@ -449,7 +491,8 @@ export class SetupFlow {
   }
 
   onDevices(levels, cx) {
-    if (acceptDevices(this.practice, levels)) cx.notify();
+    // Redrawn at most 5 times a second, so herdr-app hands the mod its messages fast enough (#47).
+    if (acceptDevices(this.practice, levels)) this.levelsRedraw.request((c = cx) => c.notify(), (ms, fn) => cx.timer.after(ms, fn));
   }
 
   /** Picks the microphone the person speaks into (`system` for the default); the practice starts over with it. */
@@ -485,7 +528,8 @@ export class SetupFlow {
 
   /** Cancels the download of the larger model the practice offered. */
   async cancelDownload(cx, id) {
-    await this.client?.call("models.cancel", { id }).catch(() => {});
+    // Cancelling twice does no harm: after a drop it goes again on the new connection (#47 review).
+    await withReconnect(() => this.ensureClient(cx), (c) => c.call("models.cancel", { id }), { sleep: (ms) => cx.sleep(ms) }).catch(() => {});
     cx.notify();
   }
 

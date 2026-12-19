@@ -3,172 +3,15 @@
 // hardware. Here popup.js runs in Node against stand-ins for herdr, gpui-kit, gpui-base and websocket. Its render
 // collects every click handler, and each one, every key the popup answers and the recording limit's Enter run with a
 // `cx` that throws once the handler has returned. Work that awaits must take the `cx` of `cx.spawn`.
-import { test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 
-// --- Stand-ins for the modules herdr provides -------------------------------------------------------------------
-
-/** An element: every builder method returns it; `id` and `on_click` are kept so the test can click by id. */
-type Clicks = Map<string, (e: unknown, cx: unknown) => void>;
-const clicks: Clicks = new Map();
-let keyDown: ((e: { key: string }, cx: unknown) => void) | null = null;
-
-function element(): unknown {
-  let id: string | null = null;
-  const self: unknown = new Proxy(function () {}, {
-    get(_t, name) {
-      if (name === "then") return undefined;
-      if (name === "id") return (v: string) => ((id = v), self);
-      if (name === "on_click") return (fn: (e: unknown, cx: unknown) => void) => (id && clicks.set(id, fn), self);
-      if (name === "on_key_down") return (fn: (e: { key: string }, cx: unknown) => void) => ((keyDown = fn), self);
-      if (name === "when") return (on: unknown, fn: (el: unknown) => unknown) => (on ? fn(self) : self);
-      if (name === "hover") return (fn: (s: unknown) => unknown) => (fn(self), self);
-      return () => self;
-    },
-  });
-  return self;
-}
-
-/** A text field's state: its value, and the handlers it was given (`submit` is Enter in an input). */
-class TextState {
-  text: string;
-  handlers: Record<string, (e: unknown, cx: unknown) => void> = {};
-  constructor(options: { value?: string } = {}) {
-    this.text = options.value ?? "";
-  }
-  static new(options?: { value?: string }) {
-    return new TextState(options);
-  }
-  value() {
-    return this.text;
-  }
-  set_value(v: string) {
-    this.text = v;
-  }
-  on(event: string, fn: (e: unknown, cx: unknown) => void) {
-    this.handlers[event] = fn;
-    return true;
-  }
-  focus() {}
-  blur() {}
-  release() {
-    return true;
-  }
-}
-
-/** A layout of the person's own, its tab node with the mic. */
-const layoutWithMic = { content: { tab: 0 }, floating: [{ id: "herdr-voice-mic", content: { mod: "herdr-voice", props: {} } }] };
-/** What `layout()` and `run()` do; a test may swap them (popup.js keeps the functions it imported). */
-const live = {
-  layout: (): unknown => layoutWithMic,
-  run: (..._args: unknown[]): unknown => undefined,
-};
-const herdr = {
-  appHome: () => "/tmp/herdr-home",
-  checking: () => true,
-  closeOverlay: () => {},
-  exec: async () => ({ code: 1, stdout: "", stderr: "" }),
-  focused: () => ({ terminal: "t1" }),
-  keys: () => [{ keys: "ctrl-space", action: "herdr-voice.toggle", section: "global" }],
-  layout: () => live.layout(),
-  layouts: () => [],
-  nextCommand: () => new Promise(() => {}),
-  openOverlay: () => {},
-  props: () => ({ view: "popup", section: "result" }),
-  readTextFile: async () => null,
-  run: (...args: unknown[]) => live.run(...args),
-  setShared: () => {},
-  shared: (key: string) => (key === "layout" ? "mine" : null),
-  theme: () => new Proxy({}, { get: () => "#000000" }),
-  writeTextFile: async () => {},
-};
-const stubs: Record<string, Record<string, unknown>> = {
-  herdr,
-  "gpui-kit": { div: element, svg: element },
-  "gpui-base": { h_flex: element, v_flex: element, Input: { new: element }, Textarea: { new: element }, InputState: TextState, TextareaState: TextState },
-  websocket: { WebSocket: { connect: async () => null } },
-};
-(globalThis as Record<string, unknown>).__popupStubs = stubs;
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier in stubs) return { url: `stub:${specifier}`, shortCircuit: true };
-    return next(specifier, context);
-  },
-  load(url, context, next) {
-    if (!url.startsWith("stub:")) return next(url, context);
-    const name = url.slice("stub:".length);
-    const source = `const s = globalThis.__popupStubs[${JSON.stringify(name)}];\n${Object.keys(stubs[name]).map((k) => `export const ${k} = s[${JSON.stringify(k)}];`).join("\n")}`;
-    return { format: "module", source, shortCircuit: true };
-  },
-});
+import { FakeEarful } from "./fake-earful.ts";
+import { type Run, asyncCx, clicks, fire, handlerCx, live, newRun, settle, ui } from "./herdr-stubs.ts";
 // @ts-expect-error -- the mod is plain JavaScript without types
 const { Popup } = await import("../../mod/popup.js");
-
-// --- A cx that ends with its call --------------------------------------------------------------------------------
-
-/** Uses of a handler's `cx` after the handler returned, and promises the popup started that failed. */
-interface Run {
-  stale: string[];
-  rejected: unknown[];
-  tasks: Promise<unknown>[];
-  /** `cx.timer.after` callbacks not run yet; `fire` runs them. */
-  timers: ((cx: unknown) => void)[];
-}
-
-const newRun = (): Run => ({ stale: [], rejected: [], tasks: [], timers: [] });
-
-/** Runs the timers set so far, as if their time had come. */
-function fire(run: Run) {
-  for (const t of run.timers.splice(0)) t(asyncCx(run));
-}
-
-/** An async `cx`, as `cx.spawn` and `cx.timer` give: valid across awaits. Its tasks are kept so the test can wait. */
-function asyncCx(run: Run): Record<string, unknown> {
-  const cx: Record<string, unknown> = {
-    notify: () => {},
-    stop_propagation: () => {},
-    sleep: async () => {},
-    focus_handle: () => ({ is_focused: () => true, focus: () => {} }),
-    spawn: (body: (cx: unknown) => unknown) => {
-      const task = Promise.resolve().then(() => body(asyncCx(run)));
-      run.tasks.push(task.catch((e) => run.rejected.push(e)));
-      return {};
-    },
-    timer: { after: (_ms: number, fn: (cx: unknown) => void) => (run.timers.push(fn), {}), every: () => ({}) },
-  };
-  return cx;
-}
-
-/** A handler's `cx`: the same, but every use after `end()` is recorded as stale, and throws as herdr's does. */
-function handlerCx(run: Run): { cx: Record<string, unknown>; end: () => void } {
-  let ended = false;
-  const inner = asyncCx(run);
-  const guard = (name: string, value: unknown): unknown => {
-    if (typeof value === "function") {
-      return (...args: unknown[]) => {
-        if (ended) {
-          run.stale.push(name);
-          throw new Error("cx is no longer valid: it was captured during an earlier call and used later.");
-        }
-        return (value as (...a: unknown[]) => unknown)(...args);
-      };
-    }
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, guard(`${name}.${k}`, v)]));
-    return value;
-  };
-  const cx = Object.fromEntries(Object.entries(inner).map(([k, v]) => [k, guard(k, v)]));
-  return { cx, end: () => (ended = true) };
-}
-
-/** Waits until every task the popup started has ended, including tasks those tasks started. */
-async function settle(run: Run): Promise<void> {
-  for (let seen = -1; seen !== run.tasks.length; ) {
-    seen = run.tasks.length;
-    await Promise.all(run.tasks);
-    await new Promise((r) => setImmediate(r));
-  }
-}
+// @ts-expect-error -- the mod is plain JavaScript without types
+const { CONNECTION_CLOSED, EarfulError } = await import("../../mod/lib/rpc.js");
 
 /** A connected Earful that answers every call the popup makes; `calls` lists them. */
 function earful(calls: string[]) {
@@ -188,7 +31,7 @@ function earful(calls: string[]) {
 /** A popup with its settings loaded, a last result, German picked and not saved, and a connected Earful. */
 function popup(calls: string[]) {
   clicks.clear();
-  keyDown = null;
+  ui.keyDown = null;
   const p = new Popup();
   const run = newRun();
   p.init({}, asyncCx(run));
@@ -241,7 +84,7 @@ test("every click in the popup leaves its cx alone once it has returned", async 
 test("the popup's keys leave their cx alone once they have returned", async () => {
   for (const key of ["enter", "c", "i", "g", "m", "k", "r", "a"]) {
     popup([]);
-    const down = keyDown!;
+    const down = ui.keyDown!;
     assertClean(`the key ${key}`, await handle((cx) => down({ key }, cx)));
   }
 });
@@ -252,7 +95,7 @@ test("Save from a click, Enter or the recording limit saves once and says Saved 
     const p = popup(calls);
     const run = await handle((cx) => {
       if (how === "click") clicks.get("hv-save")!({}, cx);
-      else if (how === "enter") keyDown!({ key: "enter" }, cx);
+      else if (how === "enter") ui.keyDown!({ key: "enter" }, cx);
       else p.limit.handlers.submit({}, cx);
     });
     assertClean(`Save by ${how}`, run);
@@ -268,7 +111,7 @@ test("Saved ✓ goes again once its 1.5 s are up (#65)", async () => {
     const p = popup([]);
     const run = await handle((cx) => {
       if (how === "click") clicks.get("hv-save")!({}, cx);
-      else if (how === "enter") keyDown!({ key: "enter" }, cx);
+      else if (how === "enter") ui.keyDown!({ key: "enter" }, cx);
       else p.limit.handlers.submit({}, cx);
     });
     assert.equal(p.flashed, "save");
@@ -380,4 +223,264 @@ test("after a download, a failed reload says Couldn't reach Earful and nothing r
   } finally {
     console.error = error;
   }
+});
+
+/** A connection that drops after it sent `method`: the call fails as rpc.js fails a pending call when it closes. */
+function dropsAfterSending(p: { link: { client: { call: unknown } } }, method: string, sent: string[]) {
+  const answer = p.link.client.call as (m: string, params: unknown) => Promise<unknown>;
+  p.link.client.call = async (m: string, params: unknown) => {
+    if (m !== method) return answer(m, params);
+    sent.push(m);
+    throw new EarfulError(CONNECTION_CLOSED, "the connection closed");
+  };
+}
+
+test("Insert again whose connection drops once it was sent is never sent twice, and says to check the pane (#47)", async () => {
+  const sent: string[] = [];
+  const p = popup([]);
+  dropsAfterSending(p, "result.deliver", sent);
+  await handle((cx) => clicks.get("hv-insert")!({}, cx));
+  assert.deepEqual(sent, ["result.deliver"]);
+  assert.equal(p.message?.text, "Couldn't confirm the insert: check the pane before you insert again");
+});
+
+test("Save whose connection drops once it was sent is not sent again, and says it couldn't confirm it (#47)", async () => {
+  const sent: string[] = [];
+  const p = popup([]);
+  dropsAfterSending(p, "config.set", sent);
+  await handle((cx) => clicks.get("hv-save")!({}, cx));
+  assert.deepEqual(sent, ["config.set"]);
+  assert.equal(p.message?.text, "Couldn't confirm the save: check the settings and try again");
+});
+
+test("Copy whose connection drops is sent again on a new connection, and copies (#47)", async () => {
+  const sent: string[] = [];
+  const p = popup([]);
+  dropsAfterSending(p, "result.copy", sent);
+  const fresh = earful(sent);
+  // The popup connects again (load) once the dropped connection was let go.
+  p.load = async () => {
+    p.link.client = fresh;
+  };
+  p.link.drop = () => {
+    p.link.client = null;
+  };
+  const dead = p.link.client;
+  dead.close = () => {
+    dead.closed = true;
+    p.link.client = null;
+  };
+  await handle((cx) => clicks.get("hv-copy")!({}, cx));
+  assert.deepEqual(sent, ["result.copy", "result.copy"]);
+  assert.equal(p.flashed, "copy");
+});
+
+// --- Drops of the popup's connection, against a stand-in Earful (#47 review) -------------------------------------
+
+/** Waits until `ready()` holds, letting the popup's tasks and the stand-in Earful run meanwhile. */
+async function until(ready: () => boolean, what: string) {
+  for (let i = 0; i < 2_000; i++) {
+    if (ready()) return;
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.fail(`never happened: ${what}`);
+}
+
+/** Popups the tests below opened: each closes after its test, before the next test's Earful takes over `live`. */
+const opened: { link: { close: () => void } }[] = [];
+// The drops these tests cause are logged (rpc.js); the log stays quiet here.
+beforeEach(() => {
+  mock.restoreAll();
+  mock.method(console, "error", () => {});
+});
+afterEach(async () => {
+  for (const p of opened.splice(0)) p.link.close();
+  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
+});
+
+/** A popup that loaded from `fake`, its connection open; `run` collects what its tasks do. */
+async function connected(fake: FakeEarful) {
+  live.checking = () => false;
+  live.exec = fake.exec;
+  live.connect = fake.connect;
+  clicks.clear();
+  const p = new Popup();
+  opened.push(p);
+  const run = newRun();
+  p.init({}, asyncCx(run));
+  p.handle = { is_focused: () => true, focus: () => {} };
+  await until(() => Boolean(p.config && p.link.client && !p.loading), "the popup loaded");
+  p.render(asyncCx(run));
+  return { p, run };
+}
+
+/**
+ * Clicks the button `id` as a person does. Its tasks are not waited for: one may read a new connection until it
+ * closes; the tests wait for what they expect (`until`).
+ */
+async function click(p: { render: (cx: unknown) => unknown }, id: string) {
+  rerender(p);
+  const button = clicks.get(id);
+  assert.ok(button, `no ${id}`);
+  const { cx, end } = handlerCx(newRun());
+  button({}, cx);
+  end();
+}
+
+test("Copy that fails on three connections in a row still says so once the popup connected again (#47 review, finding 5)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  fake.dropAlways.add("result.copy");
+  await click(p, "hv-copy");
+  await until(() => fake.calls("result.copy").length === 3 && p.message?.text === "Couldn't reach Earful: the connection closed", "three tries, then it says so");
+  await until(() => fake.sockets.length === 4 && Boolean(p.link.client) && !p.loading, "connected again");
+  assert.equal(p.message?.text, "Couldn't reach Earful: the connection closed");
+});
+
+test("Save sent as the connection dropped: once connected again, it says Saved when the settings arrived (#47 review, finding 6)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  p.languageCode = "de";
+  fake.dropOn.add("config.set");
+  await click(p, "hv-save");
+  await until(() => fake.sockets.length === 2 && Boolean(p.link.client) && !p.loading, "connected again");
+  assert.equal(fake.calls("config.set").length, 1);
+  assert.equal(p.unsaved(), false);
+  assert.equal(p.message, null);
+  assert.equal(p.flashed, "save");
+});
+
+test("Save sent as the connection dropped: when the settings did not arrive, it says it couldn't confirm, and they stay (#47 review, finding 6)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  p.languageCode = "de";
+  fake.dropOn.add("config.set");
+  fake.answers["config.set"] = () => ({});
+  await click(p, "hv-save");
+  await until(() => fake.sockets.length === 2 && Boolean(p.link.client) && !p.loading, "connected again");
+  assert.equal(fake.calls("config.set").length, 1);
+  assert.equal(p.languageCode, "de");
+  assert.equal(p.message?.text, "Couldn't confirm the save: check the settings and try again");
+});
+
+test("Insert again sent as the connection dropped is never sent twice, and the warning stays once connected again (#47 review, finding 6)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  fake.dropOn.add("result.deliver");
+  await click(p, "hv-insert");
+  await until(() => fake.sockets.length === 2 && Boolean(p.link.client) && !p.loading, "connected again");
+  assert.equal(fake.calls("result.deliver").length, 1);
+  assert.equal(p.message?.text, "Couldn't confirm the insert: check the pane before you insert again");
+});
+
+test("a button that connects while the drop handler waits for `earful status` keeps its connection (#47 review, finding 4)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  let release = () => {};
+  fake.statusGate = new Promise<void>((r) => (release = r));
+  fake.open!.drop();
+  await until(() => fake.commands.some((c) => c.endsWith("status --json")), "the drop handler asks for the status");
+  await click(p, "hv-copy");
+  await until(() => fake.calls("result.copy").length === 1 && p.flashed === "copy", "Copy on a new connection");
+  release();
+  fake.statusGate = null;
+  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(fake.sockets.length, 2, "no third connection");
+  assert.equal(fake.sockets[1].closed || fake.sockets[1].dropped, false);
+});
+
+test("an open microphone list stays open when a button connects again before the drop handler does (#47 review, finding 4)", async () => {
+  const fake = new FakeEarful();
+  fake.answers["devices.monitor"] = () => ({ test_id: `m-${fake.sockets.length}` });
+  const { p } = await connected(fake);
+  await p.link.showPicker(false, 0);
+  assert.equal(p.picker.open, true);
+  let release = () => {};
+  fake.statusGate = new Promise<void>((r) => (release = r));
+  fake.open!.drop();
+  await until(() => fake.commands.some((c) => c.endsWith("status --json")), "the drop handler asks for the status");
+  await click(p, "hv-copy");
+  // The handler is told while the button still connects.
+  await until(() => fake.sockets.length === 2, "the button connects");
+  release();
+  fake.statusGate = null;
+  await until(() => fake.calls("devices.monitor").length === 2 && !p.loading, "the list's test runs on the new connection");
+  assert.equal(p.picker.open, true);
+  assert.equal(fake.calls("devices.monitor")[1].connection, 2);
+});
+
+test("a connection that drops right after it connects is made again more and more slowly, then left to Retry (#47 review, finding 7)", async () => {
+  const fake = new FakeEarful();
+  const { p, run } = await connected(fake);
+  // Earful takes each new connection, then it drops before the settings are read.
+  fake.dropAlways.add("config.get");
+  fake.open!.drop();
+  await until(() => p.message?.text === "Couldn't reach Earful: the connection keeps closing", "it gives up");
+  const connections = fake.sockets.length;
+  assert.ok(connections <= 7, `${connections} connections`);
+  const waits = run.slept.filter((ms) => ms <= 5_000);
+  assert.ok(waits.includes(250) && waits.includes(500) && waits.includes(1_000), `waits ${waits.join(", ")}`);
+  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(fake.sockets.length, connections, "no connection after it gave up");
+  // Retry starts over.
+  fake.dropAlways.clear();
+  await click(p, "hv-footer-action-0");
+  await until(() => Boolean(p.link.client) && !p.loading, "Retry connects");
+});
+
+test("a connection that dropped soon after connecting, from a service that stopped, says Earful stopped (#47 review, finding 8)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  fake.status = "stopped";
+  fake.open!.drop();
+  await until(() => p.message?.text === "Couldn't reach Earful: it stopped", "it says so");
+  assert.equal(fake.sockets.length, 1);
+  assert.ok(p.message?.action, "with Retry");
+});
+
+test("a status that doesn't answer in time is not a stop: the popup connects again (#47 review, finding 3)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  fake.status = "timeout";
+  fake.open!.drop();
+  await until(() => fake.sockets.length === 2 && Boolean(p.link.client) && !p.loading, "connected again");
+  assert.equal(p.message, null);
+});
+
+test("a model download asked for while the popup connects again is sent, and one whose reply was lost goes on (#47 review, finding 9)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  // The connection is gone; the download is asked for before the popup has connected again.
+  p.link.client.close();
+  const run = newRun();
+  p.pickModel("small", asyncCx(run));
+  await until(() => fake.calls("models.install").length === 1, "models.install sent on a new connection");
+  assert.equal(p.download?.id, "small");
+  // Its reply is lost with the connection: the download is not called failed, and goes on.
+  p.link.close();
+  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
+  const fake2 = new FakeEarful();
+  const { p: q } = await connected(fake2);
+  fake2.dropOn.add("models.install");
+  q.pickModel("small", asyncCx(newRun()));
+  await until(() => fake2.sockets.length === 2 && Boolean(q.link.client) && !q.loading, "connected again");
+  assert.equal(q.download?.id, "small");
+  assert.equal(q.message, null);
+  // It finished while the connection was down: the new connection's model list says so.
+  fake2.models = [{ id: "base", installed: true, selected: false }, { id: "small", installed: true, selected: true }];
+  fake2.config = { ...fake2.config, model: "small" };
+  fake2.open!.drop();
+  await until(() => fake2.sockets.length === 3 && Boolean(q.link.client) && !q.loading && !q.download, "the download is over");
+  assert.equal(q.model, "small");
+  assert.equal(q.message, null);
+});
+
+test("stopping a model download while the popup connects again still stops it (#47 review, finding 9)", async () => {
+  const fake = new FakeEarful();
+  const { p } = await connected(fake);
+  p.download = { id: "small", state: "downloading", received: 0, total: 1 };
+  p.link.client.close();
+  p.cancelDownload(asyncCx(newRun()));
+  await until(() => fake.calls("models.cancel").length === 1, "models.cancel sent on a new connection");
+  assert.equal(p.download, null);
 });

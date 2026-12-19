@@ -62,6 +62,12 @@ it, so no client can make the service hold messages for it without limit.
 - **WHEN** a message to it is not fully read 10 s after its send began
 - **THEN** the service drops that connection and what it buffered for it, and keeps serving other clients
 
+#### Scenario: How a connection ended
+- **GIVEN** a client subscribed to events
+- **WHEN** its connection ends for any reason but the service stopping: the client closed it, went away, read too
+  slowly, or sent what the protocol does not allow
+- **THEN** the service writes one line on stderr naming the connection, its client and which of these it was
+
 ### Requirement: Access to the WebSocket
 The system SHALL write its address and a token that changes at every start to a connection file in the runtime
 folder that only the user can read. A connection whose first message is not a `hello` with that token SHALL be

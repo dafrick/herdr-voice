@@ -3,7 +3,7 @@
 //
 // The herdr functions come in as arguments (`exec`, `connect`), so this file runs in Node for its tests.
 import { ERROR, TOPIC } from "./known.js";
-import { CONNECTION_CLOSED, EarfulError, RpcClient } from "./rpc.js";
+import { CONNECTION_CLOSED, EarfulError, QUEUE_FULL, RpcClient } from "./rpc.js";
 
 /**
  * The protocol the mod needs: the oldest version that has everything it uses (ADR 0010). It asks for this in
@@ -79,21 +79,79 @@ export function reconnectAfterDrop(connectedAt, now) {
 }
 
 /**
- * Runs `action(client)` on the connection `getClient()` gives (connecting when there is none). When the connection
- * closed under it, it runs once more on a new one (#47); any other error, or a second close, rejects. `repeatable`
- * false (Insert again, which would paste twice): only when the request was never sent (rpc.js `unsent`), as one sent
- * may have run before the close. Null when no connection could be had (the action did not run).
+ * Whether the service runs, after a drop (#47): `running`, `stopped`, or `unknown`. `earful status --json` connects to
+ * a running service and starts nothing; when it finds none, the service has stopped. A status that takes too long (a
+ * starved machine), fails, or says something unreadable proves nothing: `unknown`, never `stopped`.
  */
-export async function withReconnect(getClient, action, { repeatable = true } = {}) {
-  const client = await getClient();
-  if (!client) return null;
+export async function serviceState(exec, bin) {
+  if (!bin) return "unknown";
   try {
-    return await action(client);
-  } catch (e) {
-    if (e?.code !== CONNECTION_CLOSED || (!repeatable && e.unsent !== true)) throw e;
-    const again = await getClient();
-    if (!again) throw e;
-    return await action(again);
+    const r = await exec(bin, ["status", "--json"], { timeout: 10_000 });
+    if (r.code !== 0) return "unknown";
+    const running = JSON.parse(r.stdout)?.running;
+    return running === true ? "running" : running === false ? "stopped" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * When to connect again after drops (#47 review): the wait doubles with each drop in the last minute, from 250 ms up
+ * to 5 s, so drops never become a reconnect storm. A connection that dropped before it worked (answered its first
+ * calls) counts towards giving up: after five in a row it stops (null), and the person's Retry (`reset`) starts over.
+ * herdr-app dropping a slow reader lets each connection work first, so that alone never stops it.
+ */
+export class Reconnects {
+  constructor({ first = 250, cap = 5_000, window = 60_000, giveUp = 5 } = {}) {
+    Object.assign(this, { first, cap, window, giveUp });
+    this.reset();
+  }
+
+  /** A connection dropped at `now` (ms); `worked`: it had answered its first calls. The ms to wait, or null to stop. */
+  dropped(now, { worked }) {
+    this.drops = this.drops.filter((t) => now - t < this.window);
+    this.drops.push(now);
+    this.failedInARow = worked ? 0 : this.failedInARow + 1;
+    if (this.failedInARow >= this.giveUp) return null;
+    return Math.min(this.first * 2 ** (this.drops.length - 1), this.cap);
+  }
+
+  reset() {
+    this.drops = [];
+    this.failedInARow = 0;
+  }
+}
+
+/** How often an action runs at most when its connection keeps closing under it (withReconnect). */
+export const ACTION_TRIES = 3;
+
+/**
+ * Runs `action(client)` on the connection `getClient()` gives (connecting when there is none). When the connection
+ * closed under it, it runs again on a new one, up to ACTION_TRIES in all: on a busy machine herdr-app can drop the
+ * new connection too (#47). Any other error, or a close on the last try, rejects. `repeatable` false (Insert again,
+ * which would paste twice): again only while the request was never sent (rpc.js `unsent`), as one sent may have run
+ * before the close. A connection that closed is closed for good before the next try. Null when no connection could
+ * be had (the action did not run).
+ */
+export async function withReconnect(getClient, action, { repeatable = true, sleep = async () => {} } = {}) {
+  let client = await getClient();
+  if (!client) return null;
+  for (let tries = 1; ; tries++) {
+    try {
+      return await action(client);
+    } catch (e) {
+      // herdr-app's command queue was full: nothing was sent and the connection is fine; a moment later, again on it.
+      if (e?.code === QUEUE_FULL && tries < ACTION_TRIES) {
+        await sleep(50 * tries);
+        continue;
+      }
+      if (e?.code !== CONNECTION_CLOSED || (!repeatable && e.unsent !== true) || tries >= ACTION_TRIES) throw e;
+      // herdr-app can refuse the write before the connection's reader has seen it close: closed here, it is let go
+      // (and its close handlers run), so `getClient` connects again instead of handing back the dead one.
+      client.close?.();
+      client = await getClient();
+      if (!client) throw e;
+    }
   }
 }
 

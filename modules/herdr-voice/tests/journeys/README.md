@@ -12,6 +12,7 @@ From the repo root, in the dev shell, on Linux (or in the dev container):
   `all`), and writes their storyboards to `.dev/journeys/storyboards/`; open its `index.html`. Main's are on the
   repository's GitHub Pages site.
 - `just journey-check` (part of `just check`) fails when a selected journey fails or the demo GIF is stale.
+- `just journey-stress-run`: reproduces #47 under stress-ng (`tests/stress/`); not in `just check`.
 
 How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../../../scripts/journeys/README.md).
 
