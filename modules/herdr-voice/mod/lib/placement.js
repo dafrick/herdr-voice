@@ -2,7 +2,8 @@
 // the layout's tab node (`content.tab`), at the bottom right. herdr-app's built-in layouts take no structural edits,
 // so on one of those the mod makes a copy (`layout.clone`) and edits the copy. "Skip, use the key" places a hidden
 // copy instead (it draws nothing at rest), so a copy runs to take the toggle key and shows the dictation's progress
-// at the mic's spot. `keepSlot` gives a layout the person switches to that hidden copy too (design 24).
+// at the mic's spot. `keepSlot` gives a layout the person switches to that hidden copy too, and `leaveOut` ("Not
+// here") takes it out again for good (design 24).
 //
 // Plain functions on layout trees, so Node tests them (tests/unit/placement.test.ts).
 
@@ -18,6 +19,10 @@ export class PlacementError extends Error {
 export const MIC_ID = "herdr-voice-mic";
 /** herdr-app's own layouts, replaced on every start: edits go into a copy. */
 export const BUILT_IN = ["main", "terminals", "win98"];
+/** Shared: the layouts the person said "Not here" to, which get no slot (design 24). */
+export const OPT_OUT_KEY = "herdr-voice.no-slot";
+/** Shared: when the mod last changed a layout itself, so the copy that closes because of it opens no keeper. */
+export const PLACING_KEY = "herdr-voice.placing";
 
 /**
  * The name of our copy of a built-in layout, and the title Settings shows for it: "-mic" / "+ mic" with the mic,
@@ -45,6 +50,12 @@ export function isCopy(name) {
 export async function placeMic(herdr, { hidden = false, journey = false, notice = null, waitMs = 2000 } = {}) {
   const name = herdr.shared("layout");
   const opts = { hidden, journey, notice };
+  herdr.setShared?.(PLACING_KEY, herdr.now?.() ?? Date.now());
+  // Adding the mic is the person's word on this layout: a "Not here" for it no longer holds.
+  if (!hidden) {
+    const out = herdr.shared(OPT_OUT_KEY);
+    if (Array.isArray(out) && out.includes(baseOf(name))) herdr.setShared?.(OPT_OUT_KEY, out.filter((n) => n !== baseOf(name)));
+  }
   if (isCopy(name)) {
     // Our copy from an earlier setup: edited in place, its title saying what it now holds ("+ mic" or "+ key").
     const base = name.replace(/-(mic|key)$/, "");
@@ -75,15 +86,26 @@ export async function placeMic(herdr, { hidden = false, journey = false, notice 
   return copy;
 }
 
+/** The layout our copy was made from (`main` for `main-key`), else `name`. */
+export function baseOf(name) {
+  return isCopy(name) ? name.replace(/-(mic|key)$/, "") : name;
+}
+
 /**
  * The shown layout changed from `from` to one without a copy of the mic: give it the hidden copy, so the key still
  * dictates there and its progress shows at the mic's spot (design 24). Run after setup has ended (`setupDone`) by
  * the keeper the closing mic opens, as herdr names the new layout a moment after it closes the old layout's copies.
- * On a layout the person owns, the hidden copy goes in place. On one of herdr's own, herdr shows our copy of it
- * instead: the one with the mic if there is one, else "<name>-key" with the hidden copy, written before the switch,
- * since the switch closes the keeper. `herdr` is placeMic's, plus `read(name)` and `write(name, tree)`, a layout's
- * file by name, so a switch that herdr has not finished can never write one layout's tree over another. Returns the
- * layout given the copy, or null when nothing was needed or possible.
+ * - A layout the person owns (or our copy they took the mic out of): the hidden copy goes into its file.
+ * - herdr's "Terminals" and "Herdr 98": herdr shows our copy instead, the first with a copy of the mic, else a new
+ *   "<name>-key" with the hidden copy, written before the switch, since the switch closes the keeper. A copy is
+ *   never written again: what the person did to it (Add the mic, say) stays.
+ * - herdr's "Herdr" (`main`) is never left for a copy: herdr's "next layout" starts from it, so a copy that sorts
+ *   later would skip layouts. It gets the key catcher instead (`catchKey`), which can only say why the key does
+ *   nothing there.
+ * Not on a layout said "Not here" to (OPT_OUT_KEY). `herdr` is placeMic's, plus `read(name)` (a promise of `{text,
+ * tree}` of a layout's file, or null), `write(name, tree, expected)` (refused unless the file's text is still
+ * `expected`, null for no file) and `catchKey()`. Nothing is written or switched once herdr shows another layout.
+ * Returns the layout given the slot, or null when nothing was needed or possible.
  */
 export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs = 200 } = {}) {
   if (!setupDone) return null;
@@ -92,24 +114,62 @@ export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs
   for (let waited = 0; herdr.shared("layout") === from && waited < waitMs; waited += 25) await herdr.sleep(25);
   const to = herdr.shared("layout");
   if (typeof to !== "string" || !to || to === from) return null;
-  const tree = await herdr.read(to);
-  if (!tree || micIn(tree) || !tabNode(tree)) return null;
-  const opts = { hidden: true, journey, notice: NOTICE.switched };
+  const out = herdr.shared(OPT_OUT_KEY);
+  if (Array.isArray(out) && out.includes(baseOf(to))) return null;
+  const still = () => herdr.shared("layout") === to;
   try {
-    if (!BUILT_IN.includes(to)) return await placeMic({ ...herdr, layout: () => tree }, opts);
+    const file = await herdr.read(to);
+    if (!file || micIn(file.tree) || !tabNode(file.tree) || !still()) return null;
+    const opts = { hidden: true, journey, notice: NOTICE.switched };
+    if (to === "main") {
+      herdr.catchKey();
+      return to;
+    }
+    if (!BUILT_IN.includes(to)) {
+      await herdr.write(to, withMic(file.tree, opts), file.text);
+      return to;
+    }
     const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
-    const withTheMic = copyName(to);
-    if (existing.includes(withTheMic) && micIn(await herdr.read(withTheMic))) {
-      herdr.run("layout.switch", { name: withTheMic });
-      return withTheMic;
+    for (const copy of [copyName(to), copyName(to, { hidden: true })]) {
+      if (!existing.includes(copy)) continue;
+      const theirs = await herdr.read(copy);
+      if (!theirs || !micIn(theirs.tree)) continue;
+      if (!still()) return null;
+      herdr.run("layout.switch", { name: copy });
+      return copy;
     }
     const copy = copyName(to, { hidden: true });
-    await herdr.write(copy, { ...withMic(tree, opts), title: copyTitle(to, { hidden: true }) });
+    // Ours, but someone took the mic out of it: theirs to keep that way.
+    if (existing.includes(copy)) return null;
+    await herdr.write(copy, { ...withMic(file.tree, opts), title: copyTitle(to, { hidden: true }) }, null);
+    if (!still()) return null;
     herdr.run("layout.switch", { name: copy });
     return copy;
   } catch {
     return null;
   }
+}
+
+/**
+ * "Not here" on the switched notice: this layout keeps no slot. Our copy of herdr's layout gives way to herdr's own;
+ * the person's layout loses the hidden copy from its file. Either is remembered (OPT_OUT_KEY) until "Add the mic"
+ * there. Nothing on a layout that shows the mic. `herdr` is keepSlot's, plus `setShared` and `now`. Returns the
+ * layout left without the slot, or null.
+ */
+export async function leaveOut(herdr) {
+  const name = herdr.shared("layout");
+  const file = await herdr.read(name);
+  if (!file || micIn(file.tree) !== "hidden") return null;
+  const base = baseOf(name);
+  const out = herdr.shared(OPT_OUT_KEY);
+  herdr.setShared(OPT_OUT_KEY, [...(Array.isArray(out) ? out.filter((n) => n !== base) : []), base]);
+  herdr.setShared(PLACING_KEY, herdr.now());
+  if (base !== name && BUILT_IN.includes(base)) {
+    herdr.run("layout.switch", { name: base });
+    return base;
+  }
+  await herdr.write(name, withoutMic(file.tree), file.text);
+  return name;
 }
 
 /**

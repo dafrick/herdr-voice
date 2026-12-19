@@ -30,6 +30,7 @@ import {
   layout,
   layouts,
   nextCommand,
+  notify,
   openOverlay,
   panes,
   props,
@@ -41,12 +42,12 @@ import {
   window as appWindow,
   writeTextFile,
 } from "herdr";
-import { BARS, Control, DURATION, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
+import { BARS, Control, DURATION, MAIN_NOTES, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
-import { keepSlot, placeMic } from "./lib/placement.js";
+import { NOTICE, OPT_OUT_KEY, PLACING_KEY, keepSlot, leaveOut, placeMic } from "./lib/placement.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY } from "./setup.js";
 
@@ -61,7 +62,7 @@ export default class HerdrVoice extends View {
     // Copies in the layout are the mic (or the hidden key-only copy); an overlay (`mod.open`, the mic's popup) is
     // the popup.
     const p = props() ?? {};
-    this.part = p.view === "keeper" ? new SlotKeeper() : p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
+    this.part = p.view === "keeper" ? new SlotKeeper() : p.view === "catcher" ? new KeyCatcher() : p.view === "popup" || p.overlay !== undefined ? new Popup() : new Mic();
     this.part.init(initProps, cx);
   }
 
@@ -133,7 +134,9 @@ class Mic {
     this.leader.release();
     this.client?.close();
     // Closed, maybe because herdr shows another layout: the keeper gives that one the slot if it has none (design 24).
-    if (!checking() && shared(SETUP_DONE_KEY) === true) SlotKeeper.open(this.layoutName, this.journey);
+    // Not when the mod changed this layout itself just now (Add, Remove, Not here): that is no switch.
+    const ours = Date.now() - (Number(shared(PLACING_KEY)) || 0) < OURS_MS;
+    if (!checking() && shared(SETUP_DONE_KEY) === true && !ours) SlotKeeper.open(this.layoutName, this.journey);
   }
 
   /** Shows this hidden copy's one-time notice when it is due; returns whether it did. */
@@ -180,7 +183,7 @@ class Mic {
       const hold = practiceHold(shared);
       if (command === "toggle" && hold && !hold.armed && !this.control.mine?.practice) return;
       if (!this.leader.claim()) return;
-    } else if ((command === "popup" || command === "act") && !this.leader.claimIdle()) return;
+    } else if ((command === "popup" || command === "act" || command === "not-here") && !this.leader.claimIdle()) return;
     switch (command) {
       case "toggle":
         await this.toggle(cx, "key");
@@ -201,7 +204,11 @@ class Mic {
       case "act":
         // The palette's "Voice: press the message's button": a note's action by key, as a click runs it.
         if (this.control.form?.action) await this.act(this.control.form.action, cx);
+        else this.show(NO_MESSAGE, cx);
         return;
+      case "not-here":
+        // The palette's "Voice: no mic spot in this layout", as the switched notice's "Not here".
+        return this.act({ command: "not-here" }, cx);
       case "journey-release":
         // Journeys hold timed forms until the step that asserted them ends (scripts/journeys/journey.ts).
         if (this.journey) {
@@ -550,9 +557,17 @@ class Mic {
       case "add-mic":
         // Into the layout shown now: this copy's layout is changed, so herdr closes this copy and starts the mic.
         try {
-          await placeMic({ run: runCommand, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden: false, journey: this.journey });
+          await placeMic({ run: runCommand, layout, layouts, shared, setShared, sleep: (ms) => cx.sleep(ms) }, { hidden: false, journey: this.journey });
         } catch (e) {
           this.show({ kind: "note", level: "error", text: `Couldn't add the mic: ${e?.message ?? e}` }, cx);
+        }
+        return;
+      case "not-here":
+        // This layout keeps no slot (lib/placement.js leaveOut): the hidden copy goes, so this copy closes.
+        try {
+          if (!(await leaveOut(layoutFiles(cx)))) this.show({ kind: "note", level: "info", text: "The mic is in this layout · Remove the mic is in the settings" }, cx);
+        } catch (e) {
+          this.show({ kind: "note", level: "error", text: `Couldn't change the layout: ${e?.message ?? e}` }, cx);
         }
         return;
       default:
@@ -600,7 +615,7 @@ class Mic {
   /** In journeys: what the control shows, as words a test can check (ADR 0021). */
   record(view) {
     if (!this.journey) return;
-    const shown = [view.kind, view.text, view.action?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
+    const shown = [view.kind, view.text, view.action?.label, view.second?.label, view.badge && `badge:${view.badge}`, view.countdown != null && "countdown", view.countdown != null && `${view.countdown}s`, view.dim && "dimmed"]
       .filter(Boolean);
     const value = { shown, held: Boolean(this.control.form) };
     const text = JSON.stringify(value);
@@ -717,6 +732,26 @@ class Mic {
                 })
                 .child(view.action.label),
             ),
+          )
+          .when(Boolean(view.second), (el) =>
+            el.child(
+              div()
+                .id("hv-second")
+                .flex_none()
+                .px(8)
+                .py(2)
+                .rounded(6)
+                .text_size(TEXT_PX)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  this.run(cx, (cx) => this.act(view.second, cx));
+                })
+                .child(view.second.label),
+            ),
           );
         break;
       }
@@ -812,6 +847,37 @@ class Mic {
   }
 }
 
+/** How long a layout change of the mod's own (PLACING_KEY) keeps the closing copy from opening a keeper. */
+const OURS_MS = 3000;
+
+/**
+ * Layout files by name, for lib/placement.js keepSlot and leaveOut: `read` gives `{text, tree}` (null: no file or
+ * not JSON); `write` is refused unless the file's text is still `expected` (null: no file), so a layout changed
+ * since it was read is never written over.
+ */
+function layoutFiles(cx) {
+  const home = appHome();
+  const path = (name) => `${home}/layouts/${name}.json`;
+  return {
+    run: runCommand,
+    layouts,
+    shared,
+    setShared,
+    now: () => Date.now(),
+    sleep: (ms) => cx.sleep(ms),
+    read: async (name) => {
+      try {
+        const text = await readTextFile(path(name));
+        return text == null ? null : { text, tree: JSON.parse(text) };
+      } catch {
+        return null;
+      }
+    },
+    write: (name, tree, expected) => writeTextFile(path(name), `${JSON.stringify(tree, null, 2)}\n`, expected),
+    catchKey: (journey) => KeyCatcher.open(journey),
+  };
+}
+
 /**
  * Gives a layout herdr switched to the mic's slot when it has none (lib/placement.js `keepSlot`, design 24). herdr
  * closes the old layout's copies before it loads the new one, and a closing copy has only 250 ms, often too little
@@ -828,33 +894,64 @@ class SlotKeeper {
     const p = props() ?? {};
     if (checking()) return;
     cx.spawn(async (cx) => {
-      const home = appHome();
       try {
+        const files = layoutFiles(cx);
         await keepSlot(
-          {
-            run: runCommand,
-            layouts,
-            shared,
-            sleep: (ms) => cx.sleep(ms),
-            read: async (name) => {
-              try {
-                return JSON.parse((await readTextFile(`${home}/layouts/${name}.json`)) ?? "null");
-              } catch {
-                return null;
-              }
-            },
-            // herdr refuses a write unless it names the file's text as it is now (null: no file yet).
-            write: async (name, tree) => {
-              const path = `${home}/layouts/${name}.json`;
-              await writeTextFile(path, `${JSON.stringify(tree, null, 2)}\n`, (await readTextFile(path)) ?? null);
-            },
-          },
+          { ...files, catchKey: () => files.catchKey(p.journey === true) },
           { from: p.from, setupDone: shared(SETUP_DONE_KEY) === true, journey: p.journey === true, waitMs: 1000 },
         );
       } finally {
         closeOverlay(p.overlay);
       }
     });
+  }
+
+  render() {
+    return div();
+  }
+}
+
+/**
+ * On herdr's "Herdr" (`main`), which takes no slot (keepSlot): a window herdr keeps with that layout and opens again
+ * whenever it shows, even after a restart. It draws nothing, so it has no size and takes no clicks; it is there to
+ * take the toggle key, which herdr gives only to a copy that runs. It says once, and on each press, why the key
+ * does nothing here, as herdr notifications that open the settings, which offer "Add the mic" (MAIN_NOTES).
+ * "Not here" (the palette's "Voice: no mic spot in this layout") closes it for good.
+ */
+class KeyCatcher {
+  static open(journey) {
+    openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key: "herdr-voice-key", keep: true, props: { view: "catcher", journey } });
+  }
+
+  init(_props, cx) {
+    const p = props() ?? {};
+    if (checking()) return;
+    const name = shared("layout");
+    const seen = shared(NOTICES_KEY) ?? {};
+    if (shared(SETUP_DONE_KEY) === true && seen[name] !== NOTICE.switched) {
+      setShared(NOTICES_KEY, { ...seen, [name]: NOTICE.switched });
+      this.say(MAIN_NOTES.notice);
+    }
+    cx.spawn(async () => {
+      for (;;) {
+        const command = await nextCommand();
+        // Not while setup or the settings have the key (setup's practice takes it, lib/leader.js).
+        if (command === "toggle" && !practiceHold(shared) && !openPopupId(shared)) this.say(MAIN_NOTES.key);
+        if (command === "not-here") {
+          const out = shared(OPT_OUT_KEY);
+          setShared(OPT_OUT_KEY, [...(Array.isArray(out) ? out.filter((n) => n !== name) : []), name]);
+          closeOverlay(p.overlay);
+          return;
+        }
+      }
+    });
+  }
+
+  say(n) {
+    notify({ title: n.title, body: n.body, level: "info", timeout: 10000, action: n.action });
+    // In journeys, what it posted, as the mic records what it shows: on "Herdr" herdr's own toast draws it, which
+    // the journeys cannot read (ADR 0021).
+    if (props()?.journey === true) setShared(JOURNEY_KEY, { shown: ["notification", n.title, n.body], held: false });
   }
 
   render() {

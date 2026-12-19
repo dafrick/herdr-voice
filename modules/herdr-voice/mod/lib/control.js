@@ -155,13 +155,32 @@ export const NOTICES_KEY = "herdr-voice.notices";
 export function noticeForm(notice) {
   const settings = { label: "Settings", command: "settings" };
   const forms = {
-    switched: { text: "This layout has no mic · the key still dictates", action: { label: "Add the mic", command: "add-mic" } },
+    switched: {
+      text: "This layout has no mic · the key still dictates",
+      action: { label: "Add the mic", command: "add-mic" },
+      // The spot was added without asking: the way out of it (OPT_OUT_KEY, lib/placement.js leaveOut).
+      second: { label: "Not here", command: "not-here" },
+    },
     removed: { text: "Mic removed · the key still dictates", action: settings },
     skipped: { text: "No mic · the key dictates", action: settings },
   };
   const form = forms[notice];
   return form ? { kind: "note", level: "info", ...form, ms: DURATION.notice, notice } : null;
 }
+
+/**
+ * herdr's "Herdr" (`main`) takes no slot (lib/placement.js keepSlot), so there the key catcher says why the key does
+ * nothing, as herdr notifications: once when the layout shows (`notice`), and on each press (`key`). Clicking one
+ * opens the settings (`mod.open`), which offer "Add the mic".
+ */
+const OPEN_SETTINGS = { name: "mod.open", args: { name: "herdr-voice" } };
+export const MAIN_NOTES = {
+  notice: { title: "This layout has no mic", body: "The key can't dictate here. Click to add the mic", action: OPEN_SETTINGS },
+  key: { title: "This layout has no mic, so dictation can't start here", body: "Click to add the mic", action: OPEN_SETTINGS },
+};
+
+/** "Voice: press the message's button" when no message with a button shows. */
+export const NO_MESSAGE = { kind: "note", level: "info", text: "No message with a button" };
 
 /**
  * Whether a hidden copy shows its notice (`props.notice`) now: not yet shown in this layout (`seen`, NOTICES_KEY),
@@ -429,8 +448,10 @@ export class Control {
       }
       default: {
         const action = form.action ?? null;
-        const width = Math.max(SIZE.smallMin, 12 + 8 + 8 + textWidth(form.text) + (action ? 12 + textWidth(action.label) + 16 : 0) + 12);
-        return { size: "note", kind: "note", text: form.text, level: form.level ?? "info", action, width };
+        const second = (action && form.second) || null;
+        const button = (b) => (b ? 12 + textWidth(b.label) + 16 : 0);
+        const width = Math.max(SIZE.smallMin, 12 + 8 + 8 + textWidth(form.text) + button(action) + button(second) + 12);
+        return { size: "note", kind: "note", text: form.text, level: form.level ?? "info", action, ...(second ? { second } : {}), width };
       }
     }
   }

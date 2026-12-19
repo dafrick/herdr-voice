@@ -235,7 +235,7 @@ export class Popup {
     cx.spawn(async (cx) => {
       try {
         // The hidden copy says once, after the settings close, that the key still dictates (design 24).
-        await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice: hidden ? NOTICE.removed : null, journey: this.journey });
+        await placeMic({ run, layout, layouts, shared, setShared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice: hidden ? NOTICE.removed : null, journey: this.journey });
         // It takes effect at once, so Save has nothing to do: the footer says it worked, for a few seconds.
         this.flashMessage({ level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" }, cx);
       } catch (e) {
