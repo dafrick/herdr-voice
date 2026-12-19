@@ -64,7 +64,7 @@ pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, S
             None
         } else {
             Some(Arc::new(|config| {
-                Some(ModelFiles::whisper(format!("scripted-{}", config.model)))
+                Ok(ModelFiles::whisper(format!("scripted-{}", config.model)))
             }))
         },
         runtime_dir,

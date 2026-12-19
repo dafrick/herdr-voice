@@ -29,6 +29,15 @@ reports it with `installed: false`.
 - **WHEN** a client asks for `dictation.status`
 - **THEN** the reply does not wait for a hash
 
+### Requirement: Only the checked file is loaded
+The transcriber SHALL load only the model file that was checked: a file whose identity changed since its check
+SHALL NOT be loaded, whichever load it is (the first, a reload, or the voice activity model's).
+
+#### Scenario: The model file changes during a dictation
+- **GIVEN** a dictation that started with a checked model
+- **WHEN** the file is rewritten before the transcriber loads it
+- **THEN** the transcriber refuses to load it and the dictation ends with `error_model`
+
 ### Requirement: What is reported before a model is checked
 A file of the right size that has not been checked yet SHALL count as installed. When a check fails, the state SHALL
 change to need `model` and subscribers SHALL be told. A `models.list` result is a snapshot: one taken before the

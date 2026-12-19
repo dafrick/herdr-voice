@@ -29,6 +29,7 @@ use tokio::sync::watch;
 
 use crate::config::{ConfigError, Store};
 use crate::events::Hub;
+use crate::transcribe::{CheckedFile, FileId, file_id, file_id_of};
 use catalogue::{Catalogue, Entry};
 use download::{DownloadError, Fetch};
 
@@ -85,10 +86,38 @@ struct Inner {
     /// The last SHA-256 check of each model file, by model id: the file's identity then, and whether it matched.
     /// A file is hashed again only when its identity changes (harden-dependency-use design 3).
     checks: Mutex<HashMap<String, (FileId, bool)>>,
-    /// How many files were hashed by [`Models::verified`], for tests.
+    /// One lock per model id, held while its file is hashed, so concurrent checks of one file (a warm-up and a
+    /// dictation start) share one hash instead of reading a large file twice.
+    hashing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// How many model files were hashed (by a check or an install's check of an installed file), for tests.
     hashed: std::sync::atomic::AtomicU64,
     /// Held while the companion downloads, so two installs never write its partial file at once.
     vad_fetch: Mutex<()>,
+}
+
+/// Why a model file may not be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unusable {
+    /// It is not there, or not at its size.
+    NotInstalled,
+    /// It does not match its SHA-256: damaged, or changed since it was installed.
+    Damaged,
+    /// It could not be read to check it (not proven damaged, so the result is not kept).
+    Unreadable(String),
+}
+
+/// The SHA-256 of the file at `path` and the identity of the file that was read: opened once, its identity taken
+/// from the open file, and kept only if the path still names that file once the hash is done.
+fn hash_checked(path: &Path, cancel: &AtomicBool) -> Result<(String, FileId), DownloadError> {
+    let mut file = fs::File::open(path)?;
+    let id = file_id_of(&file.metadata()?);
+    let digest = download::hash_open(&mut file, cancel)?;
+    if file_id(path) != Some(id) {
+        return Err(DownloadError::Io(io::Error::other(
+            "the file changed while it was checked",
+        )));
+    }
+    Ok((digest, id))
 }
 
 /// How an install ended.
@@ -110,6 +139,7 @@ impl Models {
                 running: Mutex::new(HashMap::new()),
                 active: watch::Sender::new(0),
                 checks: Mutex::new(HashMap::new()),
+                hashing: Mutex::new(HashMap::new()),
                 hashed: std::sync::atomic::AtomicU64::new(0),
                 vad_fetch: Mutex::new(()),
             }),
@@ -131,32 +161,59 @@ impl Models {
         }
     }
 
-    /// Whether `entry`'s file is there, has its size and matches its SHA-256. whisper.cpp trusts the file it
-    /// loads (a malformed one can overflow its buffers), so a model is checked before every load, not only after
-    /// its download. The check is cached by the file's identity ([`file_id`]): it is hashed once per install, boot
-    /// or change, and a mismatch counts as not installed. Hashing a large model takes seconds, so call this on a
-    /// blocking thread.
-    fn verified(&self, entry: &Entry) -> bool {
+    /// Whether `entry`'s file is there, has its size and matches its SHA-256, and if so the identity of the file
+    /// that matched. whisper.cpp trusts the file it loads (a malformed one can overflow its buffers), so a model is
+    /// checked before every load, not only after its download, and the transcriber loads it only while the file
+    /// still has that identity ([`CheckedFile`]). The check is cached by the file's identity ([`file_id`]): it is
+    /// hashed once per install, boot or change. Hashing a large model takes seconds, so call this on a blocking
+    /// thread. A mismatch found here is published at once (`State.needs`).
+    fn verified(&self, entry: &Entry) -> Result<FileId, Unusable> {
         let path = self.final_path(entry);
-        let Ok(meta) = fs::metadata(&path) else {
-            return false;
-        };
-        if !meta.is_file() || meta.len() != entry.size_bytes {
-            return false;
+        if !self.is_installed(entry) {
+            return Err(Unusable::NotInstalled);
         }
-        let Some(id) = file_id(&path) else {
-            return false;
+        let known = |id: FileId| {
+            self.cached_check(entry, id)
+                .map(|ok| if ok { Ok(id) } else { Err(Unusable::Damaged) })
         };
-        if let Some(ok) = self.cached_check(entry, id) {
-            return ok;
+        if let Some(result) = file_id(&path).and_then(known) {
+            return result;
+        }
+        // One hash per file at a time: whoever waited here finds the result in the cache.
+        let lock = {
+            let mut hashing = self.inner.hashing.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(hashing.entry(entry.id.clone()).or_default())
+        };
+        let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(result) = file_id(&path).and_then(known) {
+            return result;
         }
         self.inner.hashed.fetch_add(1, Ordering::Relaxed);
-        let ok = download::hash_file(&path, &AtomicBool::new(false))
-            .is_ok_and(|digest| digest.eq_ignore_ascii_case(&entry.sha256));
+        let (digest, id) = hash_checked(&path, &AtomicBool::new(false))
+            .map_err(|e| Unusable::Unreadable(e.to_string()))?;
+        let ok = digest.eq_ignore_ascii_case(&entry.sha256);
+        self.remember(entry, id, ok);
+        if ok {
+            Ok(id)
+        } else {
+            self.refresh_needs();
+            Err(Unusable::Damaged)
+        }
+    }
+
+    /// Records the check of `entry`'s file with identity `id`.
+    fn remember(&self, entry: &Entry, id: FileId, ok: bool) {
         if let Ok(mut checks) = self.inner.checks.lock() {
             checks.insert(entry.id.clone(), (id, ok));
         }
-        ok
+    }
+
+    /// Records that `entry`'s file, as it is now, is the one just hashed and placed by an install, so it is not
+    /// hashed again before its first use.
+    fn seed(&self, entry: &Entry) {
+        if let Some(id) = file_id(&self.final_path(entry)) {
+            self.remember(entry, id, true);
+        }
     }
 
     /// The cached result of `entry`'s check, if its file is still the one checked.
@@ -203,7 +260,7 @@ impl Models {
     /// Whether the voice activity file is there and matches its SHA-256 (see [`Models::verified`]); a corrupt one
     /// counts as missing and is reinstalled. It hashes on a miss, so only blocking threads call it.
     fn vad_verified(&self, vad: &Entry) -> bool {
-        self.verified(vad)
+        self.verified(vad).is_ok()
     }
 
     fn running(&self) -> Result<MutexGuard<'_, HashMap<String, Running>>, ModelError> {
@@ -226,11 +283,17 @@ impl Models {
             .is_ok_and(|m| m.is_file() && m.len() == entry.size_bytes)
     }
 
-    /// The installed file of model `id`, if it is installed and matches its SHA-256 ([`Models::verified`]): what
-    /// the transcriber may load. It may hash the file, so call it on a blocking thread.
+    /// The installed file of model `id`, checked against its SHA-256 ([`Models::verified`]): what the transcriber
+    /// may load. It may hash the file, so call it on a blocking thread.
+    pub fn checked(&self, id: &str) -> Result<CheckedFile, Unusable> {
+        let entry = self.catalogue().get(id).ok_or(Unusable::NotInstalled)?;
+        let checked = self.verified(entry)?;
+        Ok(CheckedFile::new(self.final_path(entry), checked))
+    }
+
+    /// The installed file of model `id`, if it is installed and matches its SHA-256.
     pub fn path(&self, id: &str) -> Option<PathBuf> {
-        let entry = self.catalogue().get(id)?;
-        self.verified(entry).then(|| self.final_path(entry))
+        self.checked(id).ok().map(|c| c.path)
     }
 
     /// The installed file of the model the config selects: what the transcriber loads. `None` means the
@@ -239,10 +302,18 @@ impl Models {
         self.path(&self.inner.config.get().model)
     }
 
+    /// The voice activity model, checked; `None` when the catalogue has none.
+    pub fn checked_vad(&self) -> Option<Result<CheckedFile, Unusable>> {
+        let vad = self.catalogue().vad()?;
+        Some(
+            self.verified(vad)
+                .map(|checked| CheckedFile::new(self.final_path(vad), checked)),
+        )
+    }
+
     /// The installed voice activity model, if the catalogue has one and it is installed.
     pub fn vad_path(&self) -> Option<PathBuf> {
-        let vad = self.catalogue().vad()?;
-        self.vad_verified(vad).then(|| self.final_path(vad))
+        self.checked_vad()?.ok().map(|c| c.path)
     }
 
     /// Whether everything a dictation needs is installed: the selected model and, when the catalogue has one, the
@@ -360,10 +431,6 @@ impl Models {
                 } else {
                     models.run_install(&entry, &cancel)
                 };
-                // Check the new file now, in the background, so the next dictation need not.
-                if matches!(end, End::Installed) {
-                    models.verified(&entry);
-                }
                 if let Ok(mut running) = models.inner.running.lock() {
                     running.remove(&entry.id);
                 }
@@ -445,7 +512,11 @@ impl Models {
         if let Some(job) = running.get_mut(&entry.id) {
             job.committed = true;
         }
-        Ok(place(&self.partial_path(entry), &self.final_path(entry)))
+        let placed = place(&self.partial_path(entry), &self.final_path(entry));
+        if placed.is_ok() {
+            self.seed(entry);
+        }
+        Ok(placed)
     }
 
     fn run_install(&self, entry: &Entry, cancel: &AtomicBool) -> End {
@@ -458,7 +529,10 @@ impl Models {
             && !self.vad_verified(&vad)
         {
             let fetched = self.fetch(&vad, cancel, &mut |_| {}).and_then(|()| {
-                place(&self.partial_path(&vad), &self.final_path(&vad)).map_err(DownloadError::Io)
+                place(&self.partial_path(&vad), &self.final_path(&vad))
+                    .map_err(DownloadError::Io)?;
+                self.seed(&vad);
+                Ok(())
             });
             if let Err(err) = fetched {
                 self.discard(&vad);
@@ -475,8 +549,12 @@ impl Models {
         // not proven damaged; it is kept and the install fails.
         let installed = self.is_installed(entry) && {
             self.publish(entry, ModelProgressState::Verifying, entry.size_bytes, None);
-            match download::hash_file(&self.final_path(entry), cancel) {
-                Ok(sum) if sum == entry.sha256 => true,
+            self.inner.hashed.fetch_add(1, Ordering::Relaxed);
+            match hash_checked(&self.final_path(entry), cancel) {
+                Ok((sum, id)) if sum == entry.sha256 => {
+                    self.remember(entry, id, true);
+                    true
+                }
                 Ok(_) => match self.remove_damaged(entry, cancel) {
                     Ok(()) => false,
                     Err(None) => return End::Cancelled(0),
@@ -561,6 +639,8 @@ impl Models {
         let done = self.inner.hub.while_idle(|| {
             if !installed {
                 place(&self.partial_path(entry), &self.final_path(entry))?;
+                // The download was hashed as it arrived; the rename gave the file its last identity.
+                self.seed(entry);
             }
             self.inner.config.set(ConfigPatch {
                 model: Some(entry.id.clone()),
@@ -647,23 +727,136 @@ fn place(partial: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A file's device, inode, size, and change and modification times (seconds, nanoseconds).
-pub(crate) type FileId = (u64, u64, u64, i64, i64, i64, i64);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
 
-/// The identity of the file at `path`, if there is one. The inode alone is not enough: a deleted file's inode is
-/// often reused at once, as by a reinstall that removes a damaged file and then downloads a new one; the change
-/// time is new for every rename or write.
-pub(crate) fn file_id(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
-    fs::metadata(path).ok().map(|m| {
-        (
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.ctime(),
-            m.ctime_nsec(),
-            m.mtime(),
-            m.mtime_nsec(),
-        )
-    })
+    fn entry(id: &str, bytes: &[u8]) -> Entry {
+        Entry {
+            id: id.into(),
+            file: format!("ggml-{id}.bin"),
+            url: format!("https://127.0.0.1/{id}"),
+            sha256: Sha256::digest(bytes)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect(),
+            size_bytes: bytes.len() as u64,
+            english_only: false,
+        }
+    }
+
+    /// Models with Whisper model `w` (`wwww`) and voice activity model `v` (`vvv`), in a folder of their own.
+    fn models() -> (tempfile::TempDir, Models) {
+        let catalogue = Catalogue::new(vec![entry("w", b"wwww")]).with_vad(entry("v", b"vvv"));
+        let tmp = tempfile::Builder::new()
+            .prefix("models-unit-")
+            .tempdir()
+            .unwrap();
+        let mut config = crate::config::defaults();
+        config.model = "w".into();
+        let store = Store::new(config, None, catalogue);
+        let models = Models::new(
+            tmp.path().to_path_buf(),
+            Fetch::default(),
+            Hub::default(),
+            store,
+        );
+        (tmp, models)
+    }
+
+    fn running(models: &Models, id: &str) {
+        models.inner.running.lock().unwrap().insert(
+            id.into(),
+            Running {
+                cancel: Arc::new(AtomicBool::new(false)),
+                committed: false,
+            },
+        );
+    }
+
+    #[test]
+    fn a_download_placed_by_an_install_is_not_hashed_again() {
+        // harden-dependency-use design 3: the install hashed the download as it arrived; its first check after
+        // the install comes from the cache.
+        let (tmp, models) = models();
+        let (w, v) = (entry("w", b"wwww"), entry("v", b"vvv"));
+        std::fs::write(tmp.path().join("ggml-w.bin.partial"), b"wwww").unwrap();
+        std::fs::write(tmp.path().join("ggml-v.bin.partial"), b"vvv").unwrap();
+        running(&models, "w");
+        running(&models, "v");
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            models.commit(&w, &cancel, false),
+            Ok(Some(Ok(())))
+        ));
+        assert!(matches!(models.commit_companion(&v, &cancel), Ok(Ok(()))));
+        assert!(models.checked("w").is_ok());
+        assert!(models.checked_vad().unwrap().is_ok());
+        assert_eq!(models.hashed(), 0, "an installed download was hashed again");
+    }
+
+    #[test]
+    fn an_install_of_an_installed_model_hashes_it_once() {
+        let (tmp, models) = models();
+        std::fs::write(tmp.path().join("ggml-w.bin"), b"wwww").unwrap();
+        std::fs::write(tmp.path().join("ggml-v.bin"), b"vvv").unwrap();
+        // The companion's check before the install, then the model's own.
+        let end = models.run_install(&entry("w", b"wwww"), &AtomicBool::new(false));
+        assert!(matches!(end, End::Installed));
+        assert!(models.checked("w").is_ok());
+        assert!(models.checked_vad().unwrap().is_ok());
+        assert_eq!(models.hashed(), 2, "a file was hashed more than once");
+    }
+
+    #[test]
+    fn a_damaged_model_found_at_a_start_is_published() {
+        let (tmp, models) = models();
+        let hub = models.hub();
+        std::fs::write(tmp.path().join("ggml-w.bin"), b"wwwx").unwrap();
+        std::fs::write(tmp.path().join("ggml-v.bin"), b"vvv").unwrap();
+        models.refresh_needs();
+        assert!(
+            hub.state().needs.is_empty(),
+            "unchecked, it looks installed"
+        );
+        assert_eq!(models.checked("w"), Err(Unusable::Damaged));
+        assert_eq!(hub.state().needs, vec![Need::Model]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_remembered_as_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, models) = models();
+        let path = tmp.path().join("ggml-w.bin");
+        std::fs::write(&path, b"wwww").unwrap();
+        std::fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&path).is_ok() {
+            return; // Running as root: every file can be read.
+        }
+        assert!(matches!(models.checked("w"), Err(Unusable::Unreadable(_))));
+        assert!(
+            models.inner.checks.lock().unwrap().is_empty(),
+            "a read error was kept as a mismatch"
+        );
+        assert!(models.list().iter().any(|m| m.id == "w" && m.installed));
+    }
+
+    #[test]
+    fn concurrent_checks_of_one_file_hash_it_once() {
+        let (tmp, models) = models();
+        // Large enough that the threads overlap.
+        let big = vec![b'w'; 32 << 20];
+        let catalogue_entry = entry("w", &big);
+        std::fs::write(tmp.path().join("ggml-w.bin"), &big).unwrap();
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (models, e) = (models.clone(), catalogue_entry.clone());
+                std::thread::spawn(move || models.verified(&e))
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(results.iter().all(|r| r.is_ok()), "{results:?}");
+        assert_eq!(models.hashed(), 1, "one file was hashed by several checks");
+    }
 }

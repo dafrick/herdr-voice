@@ -14,8 +14,9 @@ use whisper_rs::{
 
 use super::silence::{self, Segment};
 use super::vad;
-use super::{Language, Request, TranscribeError, Transcriber, Transcript, Vad, prompt};
-use crate::models::{FileId, file_id};
+use super::{
+    CheckedFile, FileId, Language, Request, TranscribeError, Transcriber, Transcript, Vad, prompt,
+};
 
 /// Whether whisper.cpp knows `code` as a language (for config validation).
 pub fn known_language(code: &str) -> bool {
@@ -23,7 +24,7 @@ pub fn known_language(code: &str) -> bool {
 }
 
 enum Job {
-    Load(PathBuf),
+    Load(CheckedFile),
     Run(Arc<Request>, Sender<Result<Transcript, TranscribeError>>),
     /// Test hook: panic inside the worker, as a bug in a job would.
     #[cfg(test)]
@@ -193,8 +194,8 @@ impl Drop for WhisperTranscriber {
 }
 
 impl Transcriber for WhisperTranscriber {
-    fn preload(&self, model: &Path) {
-        self.send(Job::Load(model.to_owned()));
+    fn preload(&self, model: &CheckedFile) {
+        self.send(Job::Load(model.clone()));
     }
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
@@ -217,7 +218,7 @@ impl Transcriber for WhisperTranscriber {
 
 struct Loaded {
     path: PathBuf,
-    /// The loaded file's identity ([`file_id`]): a file replaced or rewritten at the same path (a reinstall
+    /// The loaded file's identity ([`file_id`](super::file_id)): a file replaced or rewritten at the same path (a reinstall
     /// renames a new one over it) is loaded again.
     file: Option<FileId>,
     multilingual: bool,
@@ -227,7 +228,8 @@ struct Loaded {
 
 struct Worker {
     loaded: Option<Loaded>,
-    vad: Option<vad::Detector>,
+    /// The voice activity detector and the identity of the file it was parsed from.
+    vad: Option<(vad::Detector, Option<FileId>)>,
     /// The last load failure and the file it was for, kept so a failed preload is reported once by the next run
     /// instead of retried; a different file at that path is tried.
     failed: Option<(PathBuf, Option<FileId>, String)>,
@@ -323,8 +325,11 @@ impl Worker {
         }
     }
 
-    fn ensure(&mut self, path: &Path) -> Result<&mut Loaded, TranscribeError> {
-        let file = file_id(path);
+    /// The loaded model for `model`, loaded first when another file, or none, is loaded. Only a file that is still
+    /// the one checked is loaded, and one that changed during the load is dropped again.
+    fn ensure(&mut self, model: &CheckedFile) -> Result<&mut Loaded, TranscribeError> {
+        let path = model.path.as_path();
+        let file = model.unchanged()?;
         if self
             .loaded
             .as_ref()
@@ -347,6 +352,13 @@ impl Worker {
             match load(path, file) {
                 Ok(l) => {
                     self.shared.loads.fetch_add(1, Ordering::Relaxed);
+                    // Rewritten while it was read: what was parsed may not be what was checked.
+                    if model.unchanged()? != file {
+                        return Err(TranscribeError::Load {
+                            model: path.to_owned(),
+                            message: "the file changed while it was loaded; try again".into(),
+                        });
+                    }
                     self.loaded = Some(l);
                 }
                 Err(message) => {
@@ -370,16 +382,24 @@ impl Worker {
         &mut self,
         request: &Request,
     ) -> Result<Option<&mut vad::Detector>, TranscribeError> {
-        let path = match &request.vad {
+        let file = match &request.vad {
             Vad::Off => return Ok(None),
-            Vad::File(path) => path.clone(),
-            Vad::Own => self
-                .shared
-                .vad_model
-                .clone()
-                .unwrap_or_else(|| vad::model_path(&request.model)),
+            Vad::File(file) => file.clone(),
+            Vad::Own => CheckedFile::unchecked(
+                self.shared
+                    .vad_model
+                    .clone()
+                    .unwrap_or_else(|| vad::model_path(&request.model.path)),
+            ),
         };
-        if self.vad.as_ref().is_none_or(|d| d.path() != path) {
+        let path = file.path.clone();
+        let id = file.unchanged()?;
+        // A detector is kept once parsed (its bytes are in memory); a request for another checked file loads that.
+        if self
+            .vad
+            .as_ref()
+            .is_none_or(|(d, loaded)| d.path() != path || (file.checked.is_some() && *loaded != id))
+        {
             self.vad = None;
             if vad::check_file(&path) == vad::VadFile::Missing {
                 return Err(TranscribeError::Load {
@@ -393,9 +413,15 @@ impl Worker {
                 message,
             })?;
             self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
-            self.vad = Some(detector);
+            if file.unchanged()? != id {
+                return Err(TranscribeError::Load {
+                    model: path,
+                    message: "the file changed while it was loaded; try again".into(),
+                });
+            }
+            self.vad = Some((detector, id));
         }
-        Ok(self.vad.as_mut())
+        Ok(self.vad.as_mut().map(|(d, _)| d))
     }
 
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
@@ -559,7 +585,7 @@ mod tests {
 
     fn request(model: &Path, audio: Vec<f32>) -> Request {
         Request {
-            model: model.to_owned(),
+            model: CheckedFile::unchecked(model),
             audio,
             language: Language::Auto,
             vocabulary: vec![],
@@ -645,7 +671,7 @@ mod tests {
     fn missing_model_fails_and_is_retried() {
         let w = WhisperTranscriber::new().unwrap();
         let missing = Path::new("/nonexistent/model.bin");
-        w.preload(missing);
+        w.preload(&CheckedFile::unchecked(missing));
         for _ in 0..2 {
             let err = w.transcribe(gate_only(missing, speechlike())).unwrap_err();
             assert!(
@@ -667,6 +693,53 @@ mod tests {
             matches!(result, Err(TranscribeError::Load { .. })),
             "{result:?}"
         );
+    }
+
+    /// A file checked, then rewritten at the same size: what is on disk is no longer what was hashed.
+    fn checked_then_rewritten(name: &str) -> (PathBuf, CheckedFile) {
+        let path = std::env::temp_dir().join(format!("{name}-{}.bin", std::process::id()));
+        std::fs::write(&path, [1u8; 64]).unwrap();
+        let checked = CheckedFile::new(&path, super::super::file_id(&path).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, [2u8; 64]).unwrap();
+        (path, checked)
+    }
+
+    #[test]
+    fn a_model_changed_since_its_check_is_never_loaded() {
+        // harden-dependency-use design 3: neither the preload nor the request parses a file that is not the one
+        // whose hash matched.
+        let (path, checked) = checked_then_rewritten("changed-model");
+        let w = WhisperTranscriber::new().unwrap();
+        w.preload(&checked);
+        let mut r = gate_only(&path, speechlike());
+        r.model = checked;
+        let err = w.transcribe(r).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        let TranscribeError::Load { model, message } = &err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(model, &path);
+        assert!(
+            message.contains("changed since it was checked"),
+            "{message}"
+        );
+        assert_eq!(w.loads(), 0, "the changed file was loaded");
+    }
+
+    #[test]
+    fn a_voice_activity_model_changed_since_its_check_is_never_loaded() {
+        let (path, checked) = checked_then_rewritten("changed-vad");
+        let w = WhisperTranscriber::new().unwrap();
+        let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
+        r.vad = Vad::File(checked);
+        let err = w.transcribe(r).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { message, .. } if message.contains("changed since it was checked")),
+            "{err:?}"
+        );
+        assert_eq!(w.vad_loads(), 0, "the changed file was parsed");
     }
 
     #[test]
@@ -727,7 +800,7 @@ mod tests {
         std::fs::write(&path, [0u8; 10]).unwrap();
         let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
         let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
-        r.vad = Vad::File(path.clone());
+        r.vad = Vad::File(CheckedFile::unchecked(path.clone()));
         let err = w.transcribe(r).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(

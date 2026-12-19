@@ -1144,6 +1144,7 @@ impl Connection {
     }
 
     fn config_set(&self, params: ConfigSetParams) -> Result<Config, RpcError> {
+        let changes_model = params.patch.model.is_some();
         // Checked and written under the hub's state lock, so no dictation starts in between.
         let set = self
             .shared
@@ -1169,7 +1170,9 @@ impl Connection {
         if let Some(models) = &self.shared.models {
             models.refresh_needs();
             // A newly selected model is hashed in the background, so its first dictation does not wait.
-            models.warm();
+            if changes_model {
+                models.warm();
+            }
         }
         Ok(config)
     }

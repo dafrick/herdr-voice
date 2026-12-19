@@ -25,7 +25,7 @@ fn speech_is_transcribed_and_the_model_stays_warm() {
     let Some((w, model)) = transcriber() else {
         return;
     };
-    w.preload(&model);
+    w.preload(&earful::transcribe::CheckedFile::unchecked(&model));
     let first = words(
         &w.transcribe(request(&model, fixture("speech.wav")))
             .unwrap(),
@@ -286,7 +286,7 @@ fn cancel_stops_inference() {
     let audio: Vec<f32> = speech.iter().cycle().take(16_000 * 300).copied().collect();
     let r = request(&model, audio);
     let token = r.cancel.clone();
-    w.preload(&model);
+    w.preload(&earful::transcribe::CheckedFile::unchecked(&model));
     let worker = std::thread::spawn({
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
@@ -331,7 +331,7 @@ fn the_request_names_the_vad_model() {
     // `Models::vad_path()` with each request.
     let w = WhisperTranscriber::new().unwrap();
     let mut r = request(&tiny, noise_bursts(16_000 * 3));
-    r.vad = Vad::File(vad_model);
+    r.vad = Vad::File(earful::transcribe::CheckedFile::unchecked(vad_model));
     assert_eq!(w.transcribe(r).unwrap(), Transcript::NoSpeech);
     assert_eq!(w.vad_loads(), 1);
 }

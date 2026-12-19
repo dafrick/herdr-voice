@@ -110,7 +110,7 @@ pub fn fixture(name: &str) -> Vec<f32> {
 
 pub fn request(model: &Path, audio: Vec<f32>) -> Request {
     Request {
-        model: model.to_owned(),
+        model: earful::transcribe::CheckedFile::unchecked(model),
         audio,
         language: Language::Code("en".into()),
         vocabulary: vec![],
