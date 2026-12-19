@@ -147,10 +147,8 @@ export class Popup {
         const s = this.setupFlow;
         if (command === "toggle" && s && !s.window && s.loaded && s.current() === "practice" && shared(PRACTICE_KEY)?.by === s.holdId) this.tryIt(cx);
         // Journeys hold "Copied ✓" and the like until the step that asserted them ends, as the mic holds its forms.
-        if (command === "journey-release" && this.journey) {
-          this.flashed = null;
-          if (this.message?.flash) this.message = null;
-        }
+        // A footer confirmation stays in journeys: releases meant for the mic reach the popup too.
+        if (command === "journey-release" && this.journey) this.flashed = null;
         cx.notify();
       }
     });
