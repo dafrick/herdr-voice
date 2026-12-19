@@ -83,8 +83,8 @@ not forward `GGML_*` variables. Without new settings, every build would silently
 - **What the release proves.** `earful version --json` keeps `cpu_features`, now from the switches the build passed
   (`TRANSCRIBE_CMAKE_ARGS`, recorded when Earful is compiled), since transcribe.cpp has no system-info call.
   That says what was asked for, not what ggml did, so the release check also scans the static ggml and
-  transcribe.cpp libraries in the build folder: the baseline's MUST hold no VEX- or EVEX-encoded instruction, and
-  the v3 build's MUST hold AVX2 ones. The Rust part of the binary holds AVX code that picks its path at run time
+  transcribe.cpp libraries in the build folder: the baseline's must hold no VEX- or EVEX-encoded instruction, and
+  the v3 build's must hold AVX2 ones. The Rust part of the binary holds AVX code that picks its path at run time
   (AWS-LC, the standard library), as today, so the whole binary is not scanned.
 - **Development.** CMake reruns only when transcribe-cpp-sys's build script asks for it. The pull request checks
   which variables it watches; if `TRANSCRIBE_CMAKE_ARGS` is not one of them, Earful's CONTRIBUTING says to run
@@ -118,9 +118,10 @@ hash check (the audit's in-place rewrite case).
   (`GGUF`) with `error_model`, whatever its name, so a GGUF file never reaches the engine's family loaders. The
   catalogue holds the same `.bin` Whisper files and the Silero v6.2.0 `.bin` as today, unchanged (same URLs,
   sizes and hashes), and a unit test fails if any catalogue entry is not a `.bin`.
-- **No GGUF until fixed.** The audit found a GGUF hparam validation gap, reported upstream. No GGUF model (Parakeet, a Whisper GGUF, the streaming models) comes into the catalogue until a
-  transcribe.cpp release closes it and that release is re-audited, and not before process isolation (decision 13).
-  The refusal above is removed in that change, not before.
+- **No GGUF until fixed.** The audit found a GGUF hparam validation gap, reported upstream. No GGUF model
+  (Parakeet, a Whisper GGUF, the streaming models) comes into the catalogue until a transcribe.cpp release closes
+  it and that release is re-audited, and not before process isolation (decision 13). The refusal above is removed
+  in that change, not before.
 
 ### 6. Earful chooses the Vulkan device
 `Backend::Auto` prefers a discrete GPU. On the test machine that was the Quadro under NVK, twice as slow as the
@@ -277,7 +278,8 @@ changes the process model (ADR 0007) and needs its own ADR. Dates:
    each part: the language refusal, the device choice and the per-segment rule fail before their code. It needs the
    release dry run green on both architectures, `just model-test`, and the owner's approval for its supply-chain
    changes.
-5. **Archive.**
+5. **Process isolation proposal** (decision 13), its own OpenSpec change.
+6. **Archive.**
 
 ## Risks / Trade-offs
 
