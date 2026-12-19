@@ -89,9 +89,12 @@ fn fake_service_1_0(env: &TestEnv, pid: u32) -> std::sync::Arc<std::sync::Mutex<
         pid,
     };
     runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    // A service holds the instance lock while its connection file is there; the CLI checks that first.
+    let lock = runtime::InstanceLock::acquire(&env.runtime_dir()).unwrap();
     runtime::write_connection(&env.runtime_dir(), &info).unwrap();
     let log = seen.clone();
     std::thread::spawn(move || {
+        let _lock = lock;
         runtime_rt().block_on(async move {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
             while let Ok((stream, _)) = listener.accept().await {
@@ -201,6 +204,80 @@ fn first_message_must_be_hello_with_the_token() {
         let mut ws = connect_hello(&info).await;
         let status = call(&mut ws, 2, "dictation.status", json!({})).await;
         assert_eq!(status["result"]["sessions"], json!([]));
+    });
+}
+
+#[test]
+fn a_first_message_over_4_kib_or_with_extra_members_is_refused() {
+    let mut env = TestEnv::new("hellosize");
+    let info = env.serve();
+    runtime_rt().block_on(async {
+        // A valid hello padded with whitespace past 4 KiB: refused before it is parsed.
+        let padded = format!(
+            "{}{}",
+            hello_request(&info.token, "1.0"),
+            " ".repeat(5 * 1024)
+        );
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        futures_util::SinkExt::send(
+            &mut ws,
+            tokio_tungstenite::tungstenite::Message::text(padded),
+        )
+        .await
+        .unwrap();
+        assert!(
+            recv(&mut ws, SECOND).await.is_none(),
+            "an oversize hello was answered"
+        );
+        // A hello with a member JSON-RPC does not have.
+        let mut extra = hello_request(&info.token, "1.0");
+        extra["extra"] = json!("x");
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, extra).await;
+        assert!(
+            recv(&mut ws, SECOND).await.is_none(),
+            "a hello with an extra member was answered"
+        );
+        // A token longer than any the service makes.
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, hello_request(&format!("{}0", info.token), "1.0")).await;
+        assert!(recv(&mut ws, SECOND).await.is_none());
+        // Just under the limit is fine.
+        let fits = format!(
+            "{}{}",
+            hello_request(&info.token, "1.0"),
+            " ".repeat(3 * 1024)
+        );
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        futures_util::SinkExt::send(&mut ws, tokio_tungstenite::tungstenite::Message::text(fits))
+            .await
+            .unwrap();
+        let reply = recv(&mut ws, SECOND)
+            .await
+            .expect("a reply to a hello under 4 KiB");
+        assert!(reply.get("result").is_some(), "{reply}");
+    });
+}
+
+#[test]
+fn a_typed_hello_still_answers_slow_clients_and_later_protocols() {
+    let mut env = TestEnv::new("hellotyped");
+    let info = env.serve();
+    runtime_rt().block_on(async {
+        // A client from a later protocol is told so before the close, so it can ask the person to update.
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, hello_request(&info.token, "99.0")).await;
+        let reply = recv(&mut ws, SECOND).await.expect("a version error reply");
+        assert!(reply.get("error").is_some(), "{reply}");
+        assert!(closes(&mut ws, SECOND).await);
+        // A client that waits 100 ms after the handshake is still in time.
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        send(&mut ws, hello_request(&info.token, "1.0")).await;
+        let reply = recv(&mut ws, SECOND)
+            .await
+            .expect("a reply to a slow hello");
+        assert!(reply.get("result").is_some(), "{reply}");
     });
 }
 
@@ -702,6 +779,42 @@ fn stale_connection_file_is_replaced() {
     assert!(pid_alive(fresh.pid));
 }
 
+#[test]
+fn a_stale_connection_file_is_not_trusted_without_the_lock() {
+    // The service was killed: its connection file is left, and another program now listens on its port. With
+    // no service holding the lock, the CLI must not even connect there (harden-dependency-use design 9).
+    let env = TestEnv::new("impostor");
+    runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    let impostor = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    impostor.set_nonblocking(true).unwrap();
+    let stale = ConnectionInfo {
+        url: format!("ws://{}", impostor.local_addr().unwrap()),
+        token: "f".repeat(64),
+        pid: 999_999,
+    };
+    runtime::write_connection(&env.runtime_dir(), &stale).unwrap();
+    fs::write(env.runtime_dir().join("earful.lock"), "").unwrap();
+    let (code, status) = env.run_json(&["status", "--json"]);
+    assert_eq!((code, status), (0, json!({"running": false})));
+    assert!(
+        impostor.accept().is_err(),
+        "the CLI connected to the impostor"
+    );
+    assert!(
+        env.connection().is_none(),
+        "the stale connection file was kept"
+    );
+    let (code, value) = env.run_json(&["service", "connect", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    assert!(
+        impostor.accept().is_err(),
+        "the CLI connected to the impostor"
+    );
+    let fresh = env.connection().unwrap();
+    assert_ne!(fresh.url, stale.url);
+    assert!(pid_alive(fresh.pid));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // 2.3 events, in process
 
@@ -834,6 +947,18 @@ mod events {
         assert_eq!(first["method"], "event.result", "{first}");
         let second = recv(&mut ws, SECOND).await.expect("an event");
         assert_eq!(second["method"], "event.state", "{second}");
+    }
+
+    /// A client's name becomes the owner of its sessions, which every client sees and the CLI prints: it loses
+    /// its control characters and is cut to 64 characters (harden-dependency-use design 6).
+    #[tokio::test]
+    async fn client_names_lose_control_characters() {
+        let (info, hub, _) = start(|_| {}).await;
+        let long = format!("evil\u{1b}[2J\nname\u{202e}{}", "x".repeat(100));
+        let _ws = connect_hello_as(&info, &long).await;
+        let names: Vec<String> = hub.connections().into_iter().map(|c| c.client).collect();
+        let expected = format!("evil[2Jname{}", "x".repeat(64 - 11));
+        assert_eq!(names, [expected]);
     }
 
     /// A smoke test of the same on a multi-thread runtime, as in the service, with the session publishing from
@@ -1281,7 +1406,7 @@ fn pre_hello_connections_time_out() {
         assert!(closes(&mut ws, 4 * SECOND).await);
         let waited = started.elapsed();
         assert!(
-            waited >= Duration::from_millis(1500) && waited < Duration::from_secs(3),
+            waited >= Duration::from_millis(400) && waited < Duration::from_secs(2),
             "{waited:?}"
         );
     });
@@ -1293,24 +1418,31 @@ fn idle_sockets_cannot_take_the_slots_of_clients() {
     let info = env.serve();
     runtime_rt().block_on(async {
         let mut client = connect_hello(&info).await;
-        // Sixteen sockets that finish the WebSocket handshake but never send hello fill the pre-hello slots;
-        // the 17th is refused. They time out after 2 s, so under heavy load the round is repeated.
-        let mut refused = false;
+        // Sixteen sockets that finish the WebSocket handshake but never send hello fill the pre-hello slots. A
+        // client that connects next still gets in: the oldest idle socket is closed to make room for it. Under
+        // heavy load the idle ones may time out first, so the round is repeated.
+        let mut evicted = false;
         for _ in 0..3 {
             let began = Instant::now();
             let mut idle = Vec::new();
             for _ in 0..16 {
                 idle.push(ws_connect(&info.url, None, None).await.unwrap());
             }
-            let seventeenth = ws_connect(&info.url, None, None).await;
-            if began.elapsed() < Duration::from_millis(1500) {
-                refused = seventeenth.is_err();
+            let mut newcomer = connect_hello(&info).await;
+            let status = call(&mut newcomer, 2, "dictation.status", json!({})).await;
+            assert!(status.get("result").is_some());
+            if began.elapsed() < Duration::from_millis(300) {
+                // The first idle socket was closed; the last one is still open (it times out later).
+                evicted = closes(&mut idle[0], Duration::from_millis(100)).await;
                 break;
             }
             drop(idle);
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
         }
-        assert!(refused, "the 17th connection before hello was accepted");
+        assert!(
+            evicted,
+            "the oldest idle connection was not closed for the newcomer"
+        );
         // A client that already said hello keeps working.
         let status = call(&mut client, 2, "dictation.status", json!({})).await;
         assert!(status.get("result").is_some());
@@ -1390,8 +1522,10 @@ fn fake_service(env: &TestEnv, code: i64, name: &'static str) -> std::thread::Jo
         token: "a".repeat(64),
         pid: 999_999,
     };
+    let lock = runtime::InstanceLock::acquire(&env.runtime_dir()).unwrap();
     runtime::write_connection(&env.runtime_dir(), &info).unwrap();
     std::thread::spawn(move || {
+        let _lock = lock;
         let rt = runtime_rt();
         rt.block_on(async move {
             listener.set_nonblocking(true).unwrap();
@@ -1429,8 +1563,8 @@ fn protocol_mismatch_is_reported_not_hidden() {
             assert_eq!(exit, 1, "{args:?}: {value}");
             assert_eq!(value["error"]["code"], name, "{args:?}");
         }
-        // No service was started over it.
-        assert!(!env.runtime_dir().join("earful.lock").exists());
+        // No service was started over it: the connection file is still the fake's (it holds the lock).
+        assert_eq!(env.connection().unwrap().pid, 999_999);
         drop(server);
     }
 }

@@ -5,6 +5,7 @@ use cpal::{ErrorKind, SampleFormat, SizedSample, StreamConfig};
 use earful_proto::types::Device;
 
 use super::{AudioError, AudioSource, DeviceChoice, FrameSink, InputInfo, OpenInput};
+use crate::sink::text::label;
 
 /// How long cpal may take to set up a stream.
 const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -24,8 +25,18 @@ impl CpalSource {
 /// as they are taken, so it would fill the recording limit in under a second.
 const PSEUDO_DEVICES: &[&str] = &["null"];
 
+/// The longest device name kept; longer ones are cut.
+const MAX_DEVICE_NAME_CHARS: usize = 128;
+
+/// A device's name as Earful shows and stores it. It comes from the kernel (for USB, the device's own product
+/// string) or ALSA's configuration, so it may hold anything: control characters are dropped, so it cannot carry
+/// a terminal escape sequence into `earful devices list`, errors or logs (harden-dependency-use design 6).
+fn clean_name(name: &str) -> String {
+    label(name, MAX_DEVICE_NAME_CHARS)
+}
+
 fn device_name(d: &cpal::Device) -> Option<String> {
-    d.description().ok().map(|desc| desc.name().to_owned())
+    d.description().ok().map(|desc| clean_name(desc.name()))
 }
 
 /// Whether a device with this ALSA name (cpal's `driver`) can record anything.
@@ -36,7 +47,7 @@ fn records(driver: Option<&str>) -> bool {
 /// The name of a device that can record, or `None` for a pseudo-device or one without a description.
 fn usable_name(d: &cpal::Device) -> Option<String> {
     let desc = d.description().ok()?;
-    records(desc.driver()).then(|| desc.name().to_owned())
+    records(desc.driver()).then(|| clean_name(desc.name()))
 }
 
 /// The device list from `(name, driver)` pairs: each name once, without pseudo-devices, the default marked.
@@ -66,7 +77,7 @@ impl AudioSource for CpalSource {
         })?;
         let described = devices.filter_map(|d| {
             let desc = d.description().ok()?;
-            Some((desc.name().to_owned(), desc.driver().map(str::to_owned)))
+            Some((clean_name(desc.name()), desc.driver().map(str::to_owned)))
         });
         Ok(device_list(default.as_deref(), described))
     }
@@ -157,6 +168,19 @@ mod tests {
 
     fn pair(name: &str, driver: &str) -> (String, Option<String>) {
         (name.to_owned(), Some(driver.to_owned()))
+    }
+
+    #[test]
+    fn device_names_lose_control_characters_and_are_capped() {
+        // A USB microphone's product string is the device's own: it can say anything.
+        assert_eq!(
+            clean_name("Evil\u{1b}]0;owned\u{7} Mic\n"),
+            "Evil]0;owned Mic"
+        );
+        assert_eq!(
+            clean_name(&"x".repeat(500)).chars().count(),
+            MAX_DEVICE_NAME_CHARS
+        );
     }
 
     #[test]

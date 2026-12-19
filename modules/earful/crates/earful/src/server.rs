@@ -3,11 +3,12 @@
 //! then the dispatch table. It also decides when the service stops: on `service.stop`, after the idle time, or
 //! when the caller's shutdown future ends.
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use earful_proto::PROTOCOL_VERSION;
@@ -23,7 +24,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
@@ -44,6 +45,7 @@ use crate::models::{ModelError, Models};
 use crate::paths::Paths;
 use crate::runtime::ConnectionInfo;
 use crate::session::{self, Deps, DeviceTestGuard, Engine};
+use crate::sink::text::label;
 
 /// The largest message (and frame) a client may send.
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
@@ -58,13 +60,21 @@ pub const MAX_WRITE_BUFFER_BYTES: usize = 2 * MAX_MESSAGE_BYTES;
 const _: () = assert!(MAX_WRITE_BUFFER_BYTES >= WRITE_BUFFER_BYTES + MAX_MESSAGE_BYTES);
 /// How long a new connection has to complete the WebSocket handshake and send `hello`. A real client does both
 /// in milliseconds; a short limit keeps idle sockets from holding the pre-hello slots.
-pub const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
+pub const HELLO_TIMEOUT: Duration = Duration::from_millis(500);
+/// The largest first message: a `hello` is a few hundred bytes. Anything bigger is refused before it is parsed,
+/// so a connection that has not proved the token cannot make the service parse up to [`MAX_MESSAGE_BYTES`].
+pub const MAX_HELLO_BYTES: usize = 4 * 1024;
+/// The longest token `hello` may carry; the service's is 64 hex digits.
+const MAX_TOKEN_CHARS: usize = 64;
+/// The longest client name and version kept from `hello`; longer ones are cut.
+pub const MAX_CLIENT_LABEL_CHARS: usize = 64;
 /// How long stopping at once waits for a cancelled session to end.
 const SESSION_END_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long stopping waits for connections to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-/// The most connections that have not sent `hello` yet; more are closed straight away. Anyone on the machine can
-/// open these, so they have their own, smaller cap and never take the slots of clients that proved the token.
+/// The most connections that have not sent `hello` yet. Anyone on the machine can open these, so they have their
+/// own, smaller cap and never take the slots of clients that proved the token. When all are taken, the oldest is
+/// closed to make room, so idle sockets cannot keep a real client out (harden-dependency-use design 5).
 pub const MAX_PENDING: usize = 16;
 /// The most connections past `hello`; another `hello` is answered by closing.
 pub const MAX_CLIENTS: usize = 64;
@@ -201,8 +211,8 @@ struct Shared {
     token: String,
     port: u16,
     closing: watch::Receiver<bool>,
-    /// Slots for connections that have not sent `hello`.
-    pending: Arc<Semaphore>,
+    /// Connections that have not sent `hello`, oldest first.
+    pending: Pending,
     /// Slots for connections past `hello`.
     clients: Arc<Semaphore>,
     /// [`Options::write_timeout`].
@@ -356,7 +366,7 @@ impl Server {
             token: new_token()?,
             port,
             closing: closing_rx,
-            pending: Arc::new(Semaphore::new(MAX_PENDING)),
+            pending: Pending::default(),
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
             write_timeout: options.write_timeout,
             traffic: options.traffic,
@@ -448,11 +458,8 @@ impl Server {
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { continue };
                     while connections.try_join_next().is_some() {}
-                    let Ok(permit) = shared.pending.clone().try_acquire_owned() else {
-                        drop(stream);
-                        continue;
-                    };
-                    connections.spawn(serve_connection(stream, shared.clone(), permit));
+                    let slot = shared.pending.admit();
+                    connections.spawn(serve_connection(stream, shared.clone(), slot));
                 }
             }
         };
@@ -524,16 +531,86 @@ async fn send(ws: &mut WebSocketStream<TcpStream>, text: String, limit: Duration
     )
 }
 
+/// The connections that have not sent `hello` yet, oldest first, each with the sender that closes it.
+#[derive(Default)]
+struct Pending {
+    inner: Mutex<PendingInner>,
+}
+
+#[derive(Default)]
+struct PendingInner {
+    next: u64,
+    queue: VecDeque<(u64, oneshot::Sender<()>)>,
+}
+
+/// A pending connection's place: `evicted` fires when a newer connection needs it. Dropping it frees the place.
+struct PendingSlot<'a> {
+    id: u64,
+    evicted: oneshot::Receiver<()>,
+    pending: &'a Pending,
+}
+
+impl Pending {
+    /// A place for a new connection, closing the oldest pending one when all [`MAX_PENDING`] are taken.
+    fn admit(&self) -> (u64, oneshot::Receiver<()>) {
+        let (tx, rx) = oneshot::channel();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while inner.queue.len() >= MAX_PENDING {
+            if let Some((_, oldest)) = inner.queue.pop_front() {
+                let _ = oldest.send(());
+            }
+        }
+        let id = inner.next;
+        inner.next += 1;
+        inner.queue.push_back((id, tx));
+        (id, rx)
+    }
+
+    fn leave(&self, id: u64) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.queue.retain(|(i, _)| *i != id);
+    }
+
+    /// How many connections are waiting for `hello`.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.inner.lock().unwrap().queue.len()
+    }
+}
+
+impl Drop for PendingSlot<'_> {
+    fn drop(&mut self) {
+        self.pending.leave(self.id);
+    }
+}
+
 /// One connection: handshake, `hello`, then requests and events until either side closes. The pre-hello part
-/// holds a pending slot and gives up as soon as the service starts stopping.
-async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, pending: OwnedSemaphorePermit) {
+/// holds a pending place, and gives up when a newer connection takes that place or the service starts stopping.
+async fn serve_connection(
+    stream: TcpStream,
+    shared: Arc<Shared>,
+    (id, evicted): (u64, oneshot::Receiver<()>),
+) {
     let mut closing = shared.closing.clone();
+    let mut slot = PendingSlot {
+        id,
+        evicted,
+        pending: &shared.pending,
+    };
     let accepted = tokio::select! {
         biased;
         () = async { drop(closing.wait_for(|c| *c).await) } => return,
+        // A dropped sender (the service going away) closes it too.
+        _ = &mut slot.evicted => return,
         accepted = timeout(HELLO_TIMEOUT, accept(stream, &shared)) => accepted,
     };
-    drop(pending);
+    drop(slot);
     let Ok(Some((ws, client, slot))) = accepted else {
         return;
     };
@@ -572,8 +649,8 @@ async fn accept(
         .await
         .ok()?;
     let text = match ws.next().await {
-        Some(Ok(Message::Text(text))) => text,
-        Some(Err(WsError::Capacity(_))) => {
+        Some(Ok(Message::Text(text))) if text.len() <= MAX_HELLO_BYTES => text,
+        Some(Ok(Message::Text(_)) | Err(WsError::Capacity(_))) => {
             close(&mut ws, CloseCode::Size, "message too large").await;
             return None;
         }
@@ -623,23 +700,54 @@ enum HelloFailure {
     Reply(Box<Response>),
 }
 
-fn hello(text: &str, shared: &Shared) -> Result<(Value, Value, String), HelloFailure> {
-    let request = jsonrpc::parse_request(text).map_err(|_| HelloFailure::Close)?;
-    let Some(id) = request.id else {
-        return Err(HelloFailure::Close);
-    };
-    if request.method != rpc::Hello::NAME {
-        return Err(HelloFailure::Close);
+/// The only first message the service reads: a JSON-RPC `hello` request, parsed straight into its types rather
+/// than into a [`Value`], so a connection that has not proved the token cannot make the service build a large
+/// JSON tree. An `id` is required (`null` is one, as JSON-RPC allows).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HelloRequest {
+    jsonrpc: String,
+    #[serde(deserialize_with = "present")]
+    id: Value,
+    method: String,
+    params: HelloParams,
+}
+
+/// Reads a member that must be there, `null` included: serde would otherwise take a missing one for `null`.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+    serde::Deserialize::deserialize(d)
+}
+
+/// Reads the first message as a `hello` request; `None` for anything else.
+fn parse_hello(text: &str) -> Option<(Value, HelloParams)> {
+    if text.len() > MAX_HELLO_BYTES {
+        return None;
     }
-    let params: HelloParams = serde_json::from_value(request.params.unwrap_or(Value::Null))
-        .map_err(|_| HelloFailure::Close)?;
+    let request: HelloRequest = serde_json::from_str(text).ok()?;
+    let id_ok = matches!(
+        request.id,
+        Value::Null | Value::String(_) | Value::Number(_)
+    );
+    let ok = request.jsonrpc == "2.0"
+        && id_ok
+        && request.method == rpc::Hello::NAME
+        && request.params.token.chars().count() <= MAX_TOKEN_CHARS;
+    ok.then_some((request.id, request.params))
+}
+
+fn hello(text: &str, shared: &Shared) -> Result<(Value, Value, String), HelloFailure> {
+    let (id, params) = parse_hello(text).ok_or(HelloFailure::Close)?;
     if !token_matches(&shared.token, &params.token) {
         return Err(HelloFailure::Close);
     }
     negotiate(&shared.hello.protocol, &params.protocol)
         .map_err(|error| HelloFailure::Reply(Box::new(Response::err(id.clone(), error))))?;
     let result = serde_json::to_value(&shared.hello).map_err(|_| HelloFailure::Close)?;
-    Ok((id, result, params.client.name))
+    Ok((
+        id,
+        result,
+        label(&params.client.name, MAX_CLIENT_LABEL_CHARS),
+    ))
 }
 
 /// Waits for the state to change; pends for ever without a subscription.
@@ -1259,6 +1367,44 @@ mod tests {
             negotiate("1.0.0", "1.0.0.0").unwrap_err().code,
             INVALID_PARAMS
         );
+    }
+
+    #[test]
+    fn hello_is_read_into_its_types_or_refused() {
+        let hello = |members: &str| {
+            format!(
+                r#"{{"jsonrpc":"2.0",{members}"method":"hello","params":{{"token":"t","client":{{"name":"n","version":"1"}},"protocol":"1.0"}}}}"#
+            )
+        };
+        let (id, params) = parse_hello(&hello(r#""id":7,"#)).unwrap();
+        assert_eq!((id, params.token.as_str()), (Value::from(7), "t"));
+        // JSON-RPC allows a null id; a missing one makes a notification, which hello is not.
+        assert_eq!(parse_hello(&hello(r#""id":null,"#)).unwrap().0, Value::Null);
+        assert!(parse_hello(&hello("")).is_none());
+        assert!(parse_hello(&hello(r#""id":{},"#)).is_none());
+        assert!(parse_hello(&hello(r#""id":1,"extra":[[[]]],"#)).is_none());
+        assert!(parse_hello(&hello(r#""id":1,"#).replace("hello", "dictation.status")).is_none());
+        assert!(parse_hello(&hello(r#""id":1,"#).replace("2.0", "1.0")).is_none());
+        let long_token = hello(r#""id":1,"#).replace(r#""t""#, &format!(r#""{}""#, "a".repeat(65)));
+        assert!(parse_hello(&long_token).is_none());
+        let padded = format!("{}{}", hello(r#""id":1,"#), " ".repeat(MAX_HELLO_BYTES));
+        assert!(parse_hello(&padded).is_none());
+    }
+
+    #[test]
+    fn a_full_pending_queue_closes_its_oldest() {
+        let pending = Pending::default();
+        let mut slots: Vec<_> = (0..MAX_PENDING).map(|_| pending.admit()).collect();
+        assert_eq!(pending.len(), MAX_PENDING);
+        assert!(slots.iter_mut().all(|(_, rx)| rx.try_recv().is_err()));
+        let _newest = pending.admit();
+        assert_eq!(pending.len(), MAX_PENDING);
+        assert!(slots[0].1.try_recv().is_ok(), "the oldest was not closed");
+        assert!(slots[1].1.try_recv().is_err());
+        // One that leaves frees its place without closing anyone.
+        pending.leave(slots[1].0);
+        let _another = pending.admit();
+        assert!(slots[2].1.try_recv().is_err());
     }
 
     #[test]

@@ -61,7 +61,10 @@ impl Output {
         match format {
             Format::Json => format!("{}\n", self.data),
             Format::Text => {
-                let mut out = self.text.trim_end().to_string();
+                // The text holds strings from the service (owners, targets, details, results), which may come
+                // from another client, an older service or whatever listens on a stale port: nothing in it may
+                // reach the terminal as an escape sequence (harden-dependency-use design 6).
+                let mut out = crate::sink::text::sanitize(self.text.trim_end());
                 out.push('\n');
                 if !self.next.is_empty() {
                     out.push_str("\nNext:\n");
@@ -133,7 +136,11 @@ impl Failure {
     /// Prints the structured error on stdout and one line on stderr.
     pub fn print(&self, format: Format) {
         self.output().print(format);
-        let _ = writeln!(std::io::stderr(), "earful: {}", self.message);
+        let _ = writeln!(
+            std::io::stderr(),
+            "earful: {}",
+            crate::sink::text::label(&self.message, usize::MAX)
+        );
     }
 }
 
@@ -165,6 +172,23 @@ mod tests {
         let toon = out.render(Format::Toon);
         assert!(toon.contains("result: null"), "{toon}");
         assert!(toon.contains("next[1]: earful start"), "{toon}");
+    }
+
+    #[test]
+    fn no_escape_sequence_reaches_the_terminal() {
+        // An owner or a device name from the service with an escape sequence, a bell and a bidi override.
+        let out = Output::new(
+            json!({"owner": "a\u{1b}[2Jb\u{7}\u{202e}c"}),
+            "by a\u{1b}[2Jb\u{7}\u{202e}c\nnext line",
+        );
+        assert_eq!(out.render(Format::Text), "by a[2Jbc\nnext line\n");
+        for format in [Format::Toon, Format::Json] {
+            let rendered = out.render(format);
+            assert!(
+                !rendered.contains(['\u{1b}', '\u{7}']),
+                "{format:?}: {rendered:?}"
+            );
+        }
     }
 
     #[test]

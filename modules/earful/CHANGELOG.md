@@ -12,6 +12,15 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Release builds always build the AWS-LC bundled with aws-lc-sys, never a system one they find, and the CPU builds
   use whisper-rs-sys's shipped bindings instead of running bindgen. They see only an allowlist of environment
   variables, use no compiler cache, and no longer record herdr-voice's commit as ggml's.
+- A connection must send `hello` within 500 ms (was 2 s), and its first message may be at most 4 KiB. When 16
+  connections wait for their `hello`, a new one closes the oldest instead of being refused, so idle sockets
+  opened by another program can no longer keep clients out.
+- Device names and the client names sessions show as their owner lose their control characters and are cut to 128
+  and 64 characters. The CLI's text output drops control characters too, so nothing it prints can carry a terminal
+  escape sequence.
+- The CLI no longer trusts a `connection.json` that no running service holds the lock for (one left by a service
+  that was killed): it removes the file and treats the service as not running (commands that need one start it),
+  instead of connecting to whatever now listens on that port.
 
 ## 0.1.0-rc.2
 
