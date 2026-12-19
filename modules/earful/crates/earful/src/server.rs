@@ -1137,6 +1137,15 @@ mod tests {
         let second = client.next_event(Duration::from_secs(2)).await;
         *BETWEEN.lock().unwrap() = None;
         assert!(second.is_some_and(|(_, params)| params.get("needs").is_none()));
+        // The service records a send once the write is done, which the client need not wait for.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while sent.0.lock().unwrap().len() < 2 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the send was never recorded"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         let at: Vec<_> = sent.0.lock().unwrap().iter().map(|(_, at)| *at).collect();
         assert_eq!(at.len(), 2);
         assert!(
