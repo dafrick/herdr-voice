@@ -39,7 +39,8 @@ earful version
 
 The folder holds the `earful` entry point and a `libexec/` folder with the faster builds (x86-64-v3, Vulkan) it picks
 from your CPU and GPU. Keep them together; a symlink to `earful` is fine. The release notes also show how to check
-the build provenance with `gh attestation verify`, which prints nothing and exits 0 when the file is verified.
+the build provenance with `gh attestation verify` (gh 2.49 or newer), which prints nothing and exits 0 when the file
+is verified.
 
 **With Nix** (the way on NixOS): `nix profile add github:dafrick/herdr-voice/earful-v<version>#earful` installs a
 release (`nix profile install` on older Nix), built for the CPU baseline, with no GPU support. There is no binary
