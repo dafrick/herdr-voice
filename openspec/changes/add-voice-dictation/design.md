@@ -289,8 +289,18 @@ PATH first if `earful version --json` reports a protocol with the same major and
 `modules/herdr-voice/mod/earful.lock.json` lists `{version, protocol, assets: {linux-x86_64: {url,
 sha256}, linux-aarch64: …}}`. Setup downloads with `exec curl -fL` to a temp file, checks it with `sha256sum`,
 unpacks it into `$XDG_DATA_HOME/earful/bin/<version>/`, runs `earful version --json` there to confirm, and only then
-points the `bin/current` link at that folder (`docs/architecture.md`). Updates (`add-earful-updates`) install the
-next version beside it and move the link. No root, no PATH change.
+points the `bin/current` link at that folder (`docs/architecture.md`). Updates install the next version beside it
+and move the link. No root, no PATH change.
+
+When the copy in the data folder is older than the lock's `version` (semver order, so 0.1.0-rc.1 < 0.1.0-rc.2 <
+0.1.0), it counts as needing an update, as a too-old protocol does: the mic shows the setup badge and setup offers
+"Update Earful". Setup asks rather than updating by itself, because an install downloads and is one click
+everywhere else; updating in the background, with a rollback, is `add-earful-updates`. After the install setup
+stops the service that may still run from the old copy (`earful service stop`, which waits for active
+dictations), then connects, which starts the new one, and names the version the running service reports in
+`hello`. A data copy newer than the lock (an older mod put back) is used as it is: its protocol already fits, and
+going back could lose fixes and files the newer one wrote. An `earful` on PATH that fits is used whatever its
+version; the mod never replaces it.
 
 ### 11. The inline mic and its placement
 A floating block over the layout's tab node, `"edge": "bottom", "align": "end"`. Idle: a 28 px mic. Active:

@@ -370,6 +370,19 @@ setup badge on the mic and a setup step in the popup instead of failing silently
 - **GIVEN** the installed Earful reports an older protocol than the mod needs
 - **THEN** setup offers "Update Earful" and names the required version
 
+#### Scenario: The Earful the mod installed is older than the pinned release
+- **GIVEN** no fitting `earful` is on PATH, and the Earful in the mod's install folder speaks a protocol that fits
+  but is older than the version in the mod's lock file (0.1.0-rc.1 before 0.1.0-rc.2 before 0.1.0)
+- **THEN** the mic shows a setup badge, and setup offers "Update Earful", naming the installed and the pinned version
+- **WHEN** the person clicks "Update Earful"
+- **THEN** the pinned release is installed beside the old one, an older service still running is stopped, and setup
+  connects to the new one, which it names as ready
+
+#### Scenario: The Earful the mod installed is newer than the pinned release
+- **GIVEN** the Earful in the mod's install folder fits the protocol and is newer than the lock file's version (an
+  older mod put back)
+- **THEN** setup uses it as it is and installs nothing: going back could lose fixes and files the newer one wrote
+
 ### Requirement: One-click Earful install
 The system SHALL install the Earful release named in the mod's lock file with one click: download the release for
 this platform, verify its SHA-256, and place it in Earful's own data folder without root and without changing
@@ -395,7 +408,7 @@ PATH. It SHALL use an `earful` already on PATH instead when that one's protocol 
 
 #### Scenario: Already on PATH
 - **GIVEN** an `earful` installed with Nix is on PATH and its protocol is new enough
-- **THEN** setup skips the install step and uses it
+- **THEN** setup skips the install step and uses it, whatever its version: the person updates it themselves
 
 ### Requirement: Mod uses only Earful's public interface
 The mod SHALL talk to Earful only through the documented protocol over the local WebSocket and the CLI, starting dictations with sink
