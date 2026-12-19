@@ -849,7 +849,8 @@ mod tests {
     /// returns, failing if `source` sends more than four ring buffers of audio meanwhile. After a stop the worker
     /// drains at most the one ring buffer it holds, and how long that takes depends on the machine (seconds
     /// under heavy load). A worker that missed the stop would keep draining a source faster than itself for
-    /// ever, so the test counts the audio it takes, not the time.
+    /// ever, so the test counts the audio it takes, not the time. A stop still running after a minute fails too:
+    /// it is stuck, not slow.
     fn stops_without_draining_on<T: Send + 'static>(
         source: &FileSource,
         stop: impl FnOnce() -> T + Send + 'static,
@@ -862,7 +863,9 @@ mod tests {
             at_stop.store(probe.sent() as u64, Ordering::Release);
             let _ = tx.send(stop());
         });
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
+            assert!(Instant::now() < deadline, "the stop never returned");
             match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(done) => return done,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
