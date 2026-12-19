@@ -406,7 +406,7 @@ impl ScriptedTranscriber {
 }
 
 impl Transcriber for ScriptedTranscriber {
-    fn preload(&self, _model: &Path) {}
+    fn preload(&self, _model: &crate::transcribe::CheckedFile) {}
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
         let result = {
@@ -464,7 +464,7 @@ mod tests {
 
     fn request() -> Request {
         Request {
-            model: PathBuf::new(),
+            model: crate::transcribe::CheckedFile::unchecked(""),
             audio: vec![],
             language: Language::Auto,
             vocabulary: vec![],

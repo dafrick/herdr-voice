@@ -2,7 +2,6 @@
 //! transcribe, apply the rules, deliver and keep the result. Every path ends in [`end`], which removes the
 //! session from the state and records its outcome; every path releases the microphone first.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -40,7 +39,7 @@ pub(super) struct Spec {
     pub target: Option<Target>,
     pub limit_ms: u64,
     pub choice: DeviceChoice,
-    pub model: PathBuf,
+    pub model: crate::transcribe::CheckedFile,
     /// The voice activity model, from the models folder (`Vad::Off` only in test builds, see `request_vad`).
     pub vad: crate::transcribe::Vad,
     pub language: Language,

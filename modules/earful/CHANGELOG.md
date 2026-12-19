@@ -23,9 +23,11 @@ One `## <version>` section per release, exactly the version (no date). The secti
   instead of connecting to whatever now listens on that port.
 - The service writes one line on stderr when a connection that followed events ends, saying how: the client closed
   it (with its close code), went away, read too slowly, or sent what the protocol does not allow (#47).
-- The selected Whisper model is checked against its SHA-256 before it is loaded, not only after its download: a
-  model file that changed since ends the dictation with `error_model`. Each file is hashed once, in the background
-  after an install and when the service starts.
+- The selected Whisper model and the voice activity model are checked against their SHA-256 before they are
+  loaded, not only after their download, and a file that changes after its check is not loaded. A damaged model
+  now shows as not installed in `earful models list` and in the popup, which offer to install it again; a
+  dictation with it ends with `error_model` and says it is damaged. Each file is hashed once: by its install, or
+  in the background when the service starts or a model is selected.
 
 ## 0.1.0-rc.2
 

@@ -60,11 +60,80 @@ impl CancelToken {
     }
 }
 
+/// A file's device, inode, size, and change and modification times (seconds, nanoseconds).
+pub type FileId = (u64, u64, u64, i64, i64, i64, i64);
+
+/// The identity of the file at `path`, if there is one. The inode alone is not enough: a deleted file's inode is
+/// often reused at once, as by a reinstall that removes a damaged file and then downloads a new one; the change
+/// time is new for every rename or write.
+pub fn file_id(path: &Path) -> Option<FileId> {
+    std::fs::metadata(path).ok().map(|m| file_id_of(&m))
+}
+
+/// The identity in `meta` (from `File::metadata`, for the file that is open).
+pub fn file_id_of(meta: &std::fs::Metadata) -> FileId {
+    use std::os::unix::fs::MetadataExt;
+    (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    )
+}
+
+/// A model file as it was checked against its SHA-256 (harden-dependency-use design 3): its path and the identity
+/// of the file that was hashed. A transcriber loads it only while the file at `path` still has that identity: it
+/// checks just before every load (a first load, a reload, the voice activity model) and again right after it, and
+/// refuses a file that changed since, without parsing it. Every backend goes through [`CheckedFile::unchanged`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedFile {
+    /// Where it is.
+    pub path: PathBuf,
+    /// The identity of the file that was checked; `None` for a file no check covers (test transcribers and the
+    /// model tests, which load a file they name).
+    pub checked: Option<FileId>,
+}
+
+impl CheckedFile {
+    /// `path`, checked as the file with identity `checked`.
+    pub fn new(path: impl Into<PathBuf>, checked: FileId) -> CheckedFile {
+        CheckedFile {
+            path: path.into(),
+            checked: Some(checked),
+        }
+    }
+
+    /// `path` with no check: for files a caller names itself (tests, model tests), never for the models folder.
+    pub fn unchecked(path: impl Into<PathBuf>) -> CheckedFile {
+        CheckedFile {
+            path: path.into(),
+            checked: None,
+        }
+    }
+
+    /// The file's identity now, when it is still the one checked; a [`TranscribeError::Load`] when it changed
+    /// (or is gone) since.
+    pub fn unchanged(&self) -> Result<Option<FileId>, TranscribeError> {
+        let now = file_id(&self.path);
+        match self.checked {
+            Some(checked) if now != Some(checked) => Err(TranscribeError::Load {
+                model: self.path.clone(),
+                message: "the file changed since it was checked; reinstall the model with `earful models install`"
+                    .into(),
+            }),
+            _ => Ok(now),
+        }
+    }
+}
+
 /// One transcription job: a whole recording in this change (one segment per recording, design 13).
 #[derive(Debug, Clone)]
 pub struct Request {
-    /// The model file to use. The transcriber loads it if another or none is loaded.
-    pub model: PathBuf,
+    /// The model file to use, as checked. The transcriber loads it if another or none is loaded.
+    pub model: CheckedFile,
     /// 16 kHz mono samples in [-1, 1].
     pub audio: Vec<f32>,
     /// The spoken language.
@@ -83,8 +152,8 @@ pub enum Vad {
     /// The transcriber's own: the one it was made with, or the catalogue's file next to the Whisper model.
     #[default]
     Own,
-    /// This file: `Models::vad_path()`, the catalogue's companion in the models folder.
-    File(PathBuf),
+    /// This file: `Models::vad_path()`, the catalogue's companion in the models folder, as checked.
+    File(CheckedFile),
     /// None: the energy gate alone decides before Whisper. Only for a catalogue without a VAD entry (the test
     /// catalogues); Earful's own catalogue always has one, and a missing file there is a load error instead.
     Off,
@@ -134,7 +203,9 @@ pub trait Transcriber: Send + Sync {
     /// Starts loading `model` in the background if it is not loaded yet, and returns at once. Call it when a
     /// recording starts, so a cold load overlaps with speech (design 3). Load errors surface in the next
     /// [`transcribe`](Transcriber::transcribe).
-    fn preload(&self, model: &Path);
+    /// It loads only a file that is still the one checked ([`CheckedFile::unchanged`]), here and in
+    /// [`transcribe`](Transcriber::transcribe).
+    fn preload(&self, model: &CheckedFile);
 
     /// Transcribes one recording. Blocks until done: call it from a blocking thread. Requests run one at a time,
     /// in order.

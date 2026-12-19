@@ -114,13 +114,29 @@ async fn start_with(name: &str, catalogue: Catalogue, model: &str) -> Svc {
 }
 
 async fn start_fetching(name: &str, catalogue: Catalogue, model: &str, fetch: Fetch) -> Svc {
+    start_holding(name, catalogue, model, fetch, &[]).await
+}
+
+/// A service whose models folder holds `files` (name, bytes) when it starts.
+async fn start_holding(
+    name: &str,
+    catalogue: Catalogue,
+    model: &str,
+    fetch: Fetch,
+    files: &[(&str, &[u8])],
+) -> Svc {
     let root = std::env::temp_dir().join(format!("cfg-models-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
+    let dir = root.join("data").join("earful").join("models");
+    for (file, bytes) in files {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(file), bytes).unwrap();
+    }
     let mut config = earful::config::defaults();
     config.model = model.into();
     let mut options = Options::new(config);
     options.config_file = Some(root.join("config").join("earful").join("config.toml"));
-    options.models_dir = Some(root.join("data").join("earful").join("models"));
+    options.models_dir = Some(dir);
     options.catalogue = catalogue;
     options.fetch = fetch;
     let server = Server::bind(options).await.unwrap();
@@ -1054,6 +1070,35 @@ async fn the_voice_activity_model_comes_with_the_first_model() {
     let config = call(&mut ws, 13, "config.get", json!({})).await;
     assert_eq!(config["result"]["model"], "base");
     assert!(svc.hub.state().needs.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_damaged_before_the_service_starts_is_found_by_its_warm_up() {
+    // harden-dependency-use design 3: the service checks the selected model when it starts, and tells
+    // subscribers, without a status call, a `config.set` or a dictation.
+    let good = body(4096);
+    let mut damaged = good.clone();
+    damaged[100] ^= 0xff;
+    let base = entry("base", "http://127.0.0.1:9", &good);
+    let svc = start_holding(
+        "warm",
+        Catalogue::new(vec![base]),
+        "base",
+        test_fetch(),
+        &[("ggml-base.bin", &damaged)],
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while svc.hub.state().needs.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the warm-up never found the damaged model"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    let list = call(&mut ws, 2, "models.list", json!({})).await;
+    assert_eq!(list["result"][0]["installed"], false, "{list}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

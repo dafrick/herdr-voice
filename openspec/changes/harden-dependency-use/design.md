@@ -62,7 +62,7 @@ the script, which the bump that changes it must update.
   API's error, so it reads as an outage, not as a clean result; the scheduled run reports it like any failure.
 
 ### 3. The model is checked before every load
-A dictation reaches the model file through `session::installed_model`, which calls `Models::path`; `ready()` (behind
+A dictation reaches the model file through `session::installed_model`, which calls `Models::checked`; `ready()` (behind
 `State.needs`) uses `selected_path`. Both now go through one check, `Models::verified(entry)`: the size must match,
 then the SHA-256 must match the catalogue, cached by file identity (device, inode, size, mtime and ctime with
 nanoseconds). The voice activity model's check (`vad_verified`, today by size and mtime) moves to the same function.
@@ -75,11 +75,25 @@ Where the hash runs:
   They never hash: they read the cache only. A file not yet checked counts as installed by its size, as today, and
   the load path decides.
 - So that the first dictation after a boot does not wait for the hash, the service starts a warm-up on a blocking
-  thread at start and after a model is selected, which checks the selected model and the voice activity model
-  and then refreshes `needs`. An install seeds the cache from its own download hash.
+  thread at start and after a `config.set` that names a model, which checks the selected model and the voice
+  activity model and then refreshes `needs`. An install seeds the cache from its own hash: the download's, taken
+  as it arrived, under the identity the file has after its rename, or the hash of a file that was already installed.
+- One hash per file at a time: a check takes a per-model lock, then looks at the cache again, so a warm-up and a
+  dictation start share one pass over a large file.
+- The hash is read from the file whose identity is taken (one `open`, then `fstat`), and kept only if the path still
+  names that file afterwards. A read error is not cached as a mismatch: the file is not proven damaged.
 
-A file that failed its hash counts as not installed everywhere: `path` returns `None` (`error_model` on dictation),
-`needs` holds `model`, and `models.list` reports `installed: false`, so the mod shows it as not installed and offers
+The check is tied to the bytes loaded through the engine interface, so every backend inherits it: the resolver
+returns each file as a `transcribe::CheckedFile` (its path and the identity that was hashed), carried in `Request`
+and `preload`. Before every load (a first load, a reload after the file changed, the voice activity model) the
+transcriber calls `CheckedFile::unchanged`, which stats the path and refuses the load (`TranscribeError::Load`,
+outcome `error_model`) when the identity differs, without parsing the file; it checks again right after the load
+and drops what it loaded on a mismatch. A model rewritten during a dictation is therefore never parsed unchecked,
+however long the recording. Loaded contexts stay valid: their bytes are already in memory.
+
+A file that failed its hash counts as not installed everywhere: the resolver refuses it (`error_model` on dictation,
+whose message says the model is damaged or changed and to reinstall it), `needs` holds `model` (a mismatch found on
+the load path is published at once, not at the next status), and `models.list` reports `installed: false`, so the mod shows it as not installed and offers
 the install, which replaces it. The file is left where it is. The protocol does not change; `ModelEntry.installed`
 already reads "installed and verified".
 

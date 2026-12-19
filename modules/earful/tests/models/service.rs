@@ -39,9 +39,9 @@ fn real(script: &Script, whisper: Arc<WhisperTranscriber>, model: PathBuf) -> De
     let mut deps = testmode::scripted(script, None).unwrap();
     deps.transcriber = whisper;
     deps.model = Some(Arc::new(move |_| {
-        Some(ModelFiles {
-            whisper: model.clone(),
-            vad: Some(vad.clone()),
+        Ok(ModelFiles {
+            whisper: earful::transcribe::CheckedFile::unchecked(&model),
+            vad: Some(earful::transcribe::CheckedFile::unchecked(&vad)),
         })
     }));
     deps

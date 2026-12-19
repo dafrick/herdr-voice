@@ -23,7 +23,7 @@ pub use release::RELEASE_WAIT;
 pub mod testmode;
 pub mod time;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -39,27 +39,29 @@ use tokio::sync::{mpsc, watch};
 use crate::audio::{AudioSource, CpalSource, DeviceChoice, DeviceTest};
 use crate::events::{ClientConnection, ConnectionId, Hub};
 use crate::jsonrpc::{self, INVALID_PARAMS, RpcError};
-use crate::models::Models;
+use crate::models::{Models, Unusable};
 use crate::server::Stop;
 use crate::sink::{CheckError, Clipboard, DeliverOptions, Sinks, SystemClipboard};
-use crate::transcribe::{Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber};
+use crate::transcribe::{
+    CheckedFile, Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber,
+};
 
 pub use last::{LAST_FILE, LastStore};
 
-/// Finds the model file the config selects; `None` when it is not installed (a start then fails with
-/// `error_model`).
-pub type ModelResolver = Arc<dyn Fn(&Config) -> Option<ModelFiles> + Send + Sync>;
+/// Finds the model files the config selects, checked; an error when one is not installed or fails its check (a
+/// start then fails with `error_model`).
+pub type ModelResolver = Arc<dyn Fn(&Config) -> Result<ModelFiles, Unusable> + Send + Sync>;
 
 /// The files a dictation transcribes with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelFiles {
-    /// The selected Whisper model.
-    pub whisper: PathBuf,
+    /// The selected Whisper model, as checked.
+    pub whisper: CheckedFile,
     /// The voice activity model (`Models::vad_path()`). `None` only when the catalogue has no VAD entry (test
     /// catalogues; `Catalogue::builtin` always has one, which a test checks): a test build then asks for none
     /// ([`Vad::Off`](crate::transcribe::Vad::Off)) and the energy gate alone decides; a release build refuses
     /// the start with `error_model`.
-    pub vad: Option<PathBuf>,
+    pub vad: Option<CheckedFile>,
 }
 
 impl ModelFiles {
@@ -67,7 +69,7 @@ impl ModelFiles {
     #[cfg(any(test, feature = "test-mode"))]
     pub fn whisper(path: impl Into<PathBuf>) -> ModelFiles {
         ModelFiles {
-            whisper: path.into(),
+            whisper: CheckedFile::unchecked(path),
             vad: None,
         }
     }
@@ -79,7 +81,7 @@ impl ModelFiles {
 const VAD_OFF_ALLOWED: bool = cfg!(any(test, feature = "test-mode"));
 
 /// The VAD a dictation's requests use: the resolved file, or none when `off_allowed`; `None` refuses the start.
-fn request_vad(vad: Option<PathBuf>, off_allowed: bool) -> Option<crate::transcribe::Vad> {
+fn request_vad(vad: Option<CheckedFile>, off_allowed: bool) -> Option<crate::transcribe::Vad> {
     match vad {
         Some(file) => Some(crate::transcribe::Vad::File(file)),
         None => off_allowed.then_some(crate::transcribe::Vad::Off),
@@ -132,17 +134,36 @@ impl Deps {
 }
 
 /// The model a dictation uses: the selected Whisper model, when it and the voice activity model the catalogue
-/// names are installed (the same rule as `State.needs`); `None` without a models folder.
+/// names are installed and pass their check (the same rule as `State.needs`), with the identities that passed;
+/// not installed without a models folder.
 pub fn installed_model(models: Option<Models>, store: crate::config::Store) -> ModelResolver {
     Arc::new(move |config: &Config| {
-        let models = models.as_ref()?;
+        let models = models.as_ref().ok_or(Unusable::NotInstalled)?;
         // The setting passed in, not a second read of the store, so the file belongs to the model the caller
         // compares against.
-        let whisper = models.path(&config.model)?;
-        let vad = models.vad_path();
+        let whisper = models.checked(&config.model)?;
+        let vad = models.checked_vad().transpose()?;
         let needs_vad = store.catalogue().vad().is_some();
-        (!needs_vad || vad.is_some()).then_some(ModelFiles { whisper, vad })
+        if needs_vad && vad.is_none() {
+            return Err(Unusable::NotInstalled);
+        }
+        Ok(ModelFiles { whisper, vad })
     })
+}
+
+/// Why a start cannot use model `id`, and what to do.
+fn unusable_message(id: &str, why: &Unusable) -> String {
+    match why {
+        Unusable::NotInstalled => {
+            format!("model {id} is not ready; install it with `earful models install {id}`")
+        }
+        Unusable::Damaged => format!(
+            "model {id} is damaged or changed since it was installed; reinstall it with `earful models install {id}`"
+        ),
+        Unusable::Unreadable(err) => format!(
+            "model {id} cannot be read ({err}); check the file, or reinstall it with `earful models install {id}`"
+        ),
+    }
 }
 
 /// Whisper, started when first needed, so a service that never dictates starts no worker thread.
@@ -156,7 +177,7 @@ impl LazyWhisper {
 }
 
 impl Transcriber for LazyWhisper {
-    fn preload(&self, model: &Path) {
+    fn preload(&self, model: &CheckedFile) {
         if let Ok(t) = self.get() {
             t.preload(model);
         }
@@ -493,14 +514,8 @@ impl Engine {
         blocking(move || sinks.get(kind)?.check(target.as_ref()))
             .await?
             .map_err(|e| check_error(e, kind))?;
-        let no_model = |config: &Config| {
-            protocol_error(
-                ErrorCode::ErrorModel,
-                format!(
-                    "model {} is not ready; install it with `earful models install {}`",
-                    config.model, config.model
-                ),
-            )
+        let no_model = |config: &Config, why: &Unusable| {
+            protocol_error(ErrorCode::ErrorModel, unusable_message(&config.model, why))
         };
         // The model is found (file checks, and the voice activity model's hash once per change) on a blocking
         // thread before the state lock; inside the lock only the setting it was found for is compared.
@@ -514,9 +529,9 @@ impl Engine {
             (config, model)
         })
         .await?;
-        let model = model.ok_or_else(|| no_model(&early))?;
-        let vad =
-            request_vad(model.vad.clone(), VAD_OFF_ALLOWED).ok_or_else(|| no_model(&early))?;
+        let model = model.map_err(|why| no_model(&early, &why))?;
+        let vad = request_vad(model.vad.clone(), VAD_OFF_ALLOWED)
+            .ok_or_else(|| no_model(&early, &Unusable::NotInstalled))?;
         let id = new_id()?;
         let label = target_label(params.sink, params.target.as_ref(), &owner.client);
         let (commands, receiver) = mpsc::unbounded_channel();

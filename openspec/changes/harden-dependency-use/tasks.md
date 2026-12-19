@@ -16,7 +16,7 @@
 
 ## 3. Whisper
 
-- [x] 3.1 Check the model's SHA-256 on the load path (`installed_model`, on a blocking thread), cached by file identity, with a warm-up at start; `ready`, `needs` and `list` read only the cache; a failed file is `installed: false`; the VAD check uses the same identity
+- [x] 3.1 Check the model's SHA-256 on the load path (`installed_model`, on a blocking thread), cached by file identity, single-flight, with a warm-up at start and seeding by installs; `ready`, `needs` and `list` read only the cache; a failed file is `installed: false` and published at once; the VAD check uses the same identity; the checked identity goes to the transcriber (`CheckedFile`), which re-checks it before and after every load
 - [ ] 3.2 Ban the unsound whisper-rs functions and the raw callback setters in `clippy.toml`; wrap `set_abort_callback_safe` once
 
 ## 4. Text out

@@ -119,7 +119,7 @@ fn engine_with(
     results: Vec<ScriptedResult>,
     config: ConfigSource,
 ) -> (Engine, watch::Sender<Stop>) {
-    let model: ModelResolver = Arc::new(|_| Some(ModelFiles::whisper("model")));
+    let model: ModelResolver = Arc::new(|_| Ok(ModelFiles::whisper("model")));
     engine_full(
         audio,
         results,
@@ -448,7 +448,7 @@ impl crate::sink::Sink for PanicSink {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
     let (_counts, mic) = counting(Duration::ZERO);
-    let model: ModelResolver = Arc::new(|_| Some(ModelFiles::whisper("model")));
+    let model: ModelResolver = Arc::new(|_| Ok(ModelFiles::whisper("model")));
     let (engine, _stop) = engine_full(
         mic,
         vec![ScriptedResult::Text {
@@ -494,7 +494,7 @@ async fn the_model_is_resolved_once_outside_the_state_lock() {
     let counted = Arc::clone(&calls);
     let model: ModelResolver = Arc::new(move |_| {
         counted.fetch_add(1, Ordering::SeqCst);
-        Some(ModelFiles::whisper("model"))
+        Ok(ModelFiles::whisper("model"))
     });
     // The model setting changes between that look and the start.
     let reads = Arc::new(AtomicUsize::new(0));
@@ -530,13 +530,13 @@ fn a_model_is_hashed_once_per_file() {
     std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
     let resolve = installed_model(Some(models.clone()), store.clone());
     let config = store.get();
-    assert!(resolve(&config).is_some());
-    assert!(resolve(&config).is_some());
+    assert!(resolve(&config).is_ok());
+    assert!(resolve(&config).is_ok());
     assert_eq!(models.hashed(), 1, "an unchanged file was hashed again");
     // Replaced by a damaged file of the same size: hashed again, and refused.
     std::fs::remove_file(dir.join("ggml-w.bin")).unwrap();
     std::fs::write(dir.join("ggml-w.bin"), b"wwwx").unwrap();
-    assert!(resolve(&config).is_none());
+    assert_eq!(resolve(&config), Err(Unusable::Damaged));
     assert_eq!(models.hashed(), 2);
 }
 
@@ -565,6 +565,34 @@ fn the_warm_up_tells_subscribers_of_a_damaged_model() {
         "subscribers were not told"
     );
     assert!(models.list().iter().any(|m| m.id == "w" && !m.installed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_with_a_damaged_model_says_so_and_needs_a_model() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let (tmp, models, store) = models_with(false);
+    // Listed as installed (its size is right) until it is checked.
+    std::fs::write(tmp.path().join("ggml-w.bin"), b"wwwx").unwrap();
+    let hub = models.hub();
+    models.refresh_needs();
+    let live = store.clone();
+    let (engine, _stop) = engine_full(
+        mic,
+        vec![],
+        Arc::new(move || live.get()),
+        Sinks::from_list(vec![Box::new(ReturnSink)]),
+        installed_model(Some(models), store.clone()),
+    );
+    let err = engine
+        .start(&owner(), start_params(None))
+        .await
+        .unwrap_err();
+    let data = err.error_data().unwrap();
+    assert_eq!(data.code, ErrorCode::ErrorModel);
+    let detail = data.detail.unwrap();
+    assert!(detail.contains("model w is damaged or changed"), "{detail}");
+    assert!(detail.contains("earful models install w"), "{detail}");
+    assert_eq!(hub.state().needs, vec![Need::Model]);
 }
 
 /// A models folder with a test catalogue: Whisper model `w` (4 bytes) and, when `vad`, a 3-byte voice activity
@@ -614,26 +642,39 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     let dir = tmp.path();
     let resolve = installed_model(Some(models), store.clone());
     let config = store.get();
-    assert_eq!(resolve(&config), None, "nothing installed");
+    let not_installed = Err(Unusable::NotInstalled);
+    assert_eq!(resolve(&config), not_installed, "nothing installed");
     std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
-    assert_eq!(resolve(&config), None, "no voice activity model");
+    assert_eq!(resolve(&config), not_installed, "no voice activity model");
     std::fs::write(dir.join("ggml-v.bin"), b"xxx").unwrap();
-    assert_eq!(resolve(&config), None, "a corrupt voice activity model");
-    std::fs::write(dir.join("ggml-v.bin"), b"vvv").unwrap();
     assert_eq!(
         resolve(&config),
-        Some(ModelFiles {
-            whisper: dir.join("ggml-w.bin"),
-            vad: Some(dir.join("ggml-v.bin")),
+        Err(Unusable::Damaged),
+        "a corrupt voice activity model"
+    );
+    std::fs::write(dir.join("ggml-v.bin"), b"vvv").unwrap();
+    let checked = |name: &str| {
+        let path = dir.join(name);
+        crate::transcribe::CheckedFile::new(&path, crate::transcribe::file_id(&path).unwrap())
+    };
+    assert_eq!(
+        resolve(&config),
+        Ok(ModelFiles {
+            whisper: checked("ggml-w.bin"),
+            vad: Some(checked("ggml-v.bin")),
         })
     );
     std::fs::write(dir.join("ggml-w.bin"), b"ww").unwrap();
-    assert_eq!(resolve(&config), None, "a Whisper file of the wrong size");
+    assert_eq!(
+        resolve(&config),
+        not_installed,
+        "a Whisper file of the wrong size"
+    );
     // The same size, other bytes: whisper.cpp must never read a file that does not match its SHA-256.
     std::fs::write(dir.join("ggml-w.bin"), b"wxww").unwrap();
     assert_eq!(
         resolve(&config),
-        None,
+        Err(Unusable::Damaged),
         "a Whisper file that does not match its hash"
     );
 
@@ -642,11 +683,15 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
     let dir = tmp.path();
     std::fs::write(dir.join("ggml-w.bin"), b"wwww").unwrap();
     let resolve = installed_model(Some(models), store.clone());
+    let path = dir.join("ggml-w.bin");
     assert_eq!(
-        resolve(&store.get()),
-        Some(ModelFiles::whisper(dir.join("ggml-w.bin")))
+        resolve(&store.get()).map(|m| (m.whisper.path, m.vad)),
+        Ok((path, None))
     );
-    assert_eq!(installed_model(None, store.clone())(&store.get()), None);
+    assert_eq!(
+        installed_model(None, store.clone())(&store.get()),
+        Err(Unusable::NotInstalled)
+    );
 }
 
 /// Records what each request asked for, and finds no speech.
@@ -654,10 +699,13 @@ fn installed_model_needs_whisper_and_the_voice_activity_model() {
 struct Recording(std::sync::Mutex<Vec<(PathBuf, crate::transcribe::Vad)>>);
 
 impl Transcriber for Recording {
-    fn preload(&self, _: &std::path::Path) {}
+    fn preload(&self, _: &crate::transcribe::CheckedFile) {}
 
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
-        self.0.lock().unwrap().push((request.model, request.vad));
+        self.0
+            .lock()
+            .unwrap()
+            .push((request.model.path, request.vad));
         Ok(Transcript::NoSpeech)
     }
 }
@@ -669,7 +717,7 @@ async fn the_models_vad_file_reaches_the_transcriber() {
     for (vad, want) in [
         (
             Some(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
-            Vad::File(PathBuf::from("/models/ggml-silero-v6.2.0.bin")),
+            Vad::File(CheckedFile::unchecked("/models/ggml-silero-v6.2.0.bin")),
         ),
         (None, Vad::Off),
     ] {
@@ -690,9 +738,9 @@ async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
     };
     let (_stop, stopping) = watch::channel(Stop::None);
     let model: ModelResolver = Arc::new(move |_| {
-        Some(ModelFiles {
-            whisper: PathBuf::from("/models/ggml-base.bin"),
-            vad: vad.clone(),
+        Ok(ModelFiles {
+            whisper: CheckedFile::unchecked("/models/ggml-base.bin"),
+            vad: vad.clone().map(CheckedFile::unchecked),
         })
     });
     let engine = Engine::new(
@@ -714,7 +762,7 @@ async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
 #[test]
 fn without_a_vad_model_only_test_builds_dictate() {
     use crate::transcribe::Vad;
-    let file = PathBuf::from("/m/ggml-silero-v6.2.0.bin");
+    let file = CheckedFile::unchecked("/m/ggml-silero-v6.2.0.bin");
     assert_eq!(
         request_vad(Some(file.clone()), false),
         Some(Vad::File(file.clone()))
@@ -752,7 +800,7 @@ fn the_builtin_catalogue_never_resolves_without_its_vad_model() {
     // Not even the Whisper file passes: its bytes are not tiny's. A file of the right size alone is never a model.
     assert!(models.path("tiny").is_none());
     let resolve = installed_model(Some(models), store.clone());
-    assert_eq!(resolve(&store.get()), None);
+    assert_eq!(resolve(&store.get()), Err(Unusable::Damaged));
 }
 
 #[tokio::test(flavor = "multi_thread")]

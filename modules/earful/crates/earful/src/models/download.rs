@@ -370,7 +370,11 @@ fn finish(entry: &Entry, partial: &Path, cancel: &AtomicBool) -> Result<(), Down
 
 /// The SHA-256 of a file, as lowercase hex.
 pub(crate) fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, DownloadError> {
-    let mut file = File::open(path)?;
+    hash_open(&mut File::open(path)?, cancel)
+}
+
+/// The SHA-256 of an open file, from where it is to its end, as lowercase hex.
+pub(crate) fn hash_open(file: &mut File, cancel: &AtomicBool) -> Result<String, DownloadError> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
