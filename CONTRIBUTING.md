@@ -124,11 +124,9 @@ repo root: inside a module folder it finds only that module's `justfile`. Caveat
 means the change was pushed untested. When CI fails on something that passed locally, treat it as a bug (an
 environment difference or a flaky test), not something to rerun until green.
 
-**Third-party crates.** After adding one, run `cargo vet` in the module and `cargo vet certify` it, or add an
-exemption whose `notes` say why and what was reviewed. An audit written by an AI agent starts its `notes` with
-`AI-agent audit (not a human attestation; human review pending).`; a person who reviews it replaces that prefix
-with `Human-reviewed by @handle on <date>.` (`who` stays the original author). A trust entry's notes say whether an
-imported audit set trusts that publisher for that crate, or whether the trust is our own decision.
+**Third-party crates.** After adding one, run `cargo vet` in the module. Which tier of ADR 0020 a crate takes, how an
+AI agent's audit is marked until a person approves it, and how an exemption is written are in [Earful's
+supply-chain README](modules/earful/supply-chain/README.md).
 
 ## CI
 

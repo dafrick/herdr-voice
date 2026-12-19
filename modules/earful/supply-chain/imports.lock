@@ -50,6 +50,13 @@ user-id = 539
 user-login = "cuviper"
 user-name = "Josh Stone"
 
+[[publisher.aws-lc-rs]]
+version = "1.20.0"
+when = "2026-12-12"
+user-id = 156764
+user-login = "justsmth"
+user-name = "Justin W Smith"
+
 [[publisher.bumpalo]]
 version = "3.20.4"
 when = "2026-11-13"
@@ -123,6 +130,19 @@ user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
+[[publisher.cpal]]
+version = "0.18.2"
+when = "2026-08-16"
+user-id = 65038
+user-login = "rustaudio-publish-bot"
+
+[[publisher.data-encoding]]
+version = "2.11.1"
+when = "2026-08-03"
+user-id = 3036
+user-login = "ia0"
+user-name = "Julien Cretin"
+
 [[publisher.dyn-clone]]
 version = "1.0.20"
 when = "2025-07-27"
@@ -155,6 +175,20 @@ user-name = "Dan Gohman"
 version = "0.1.18"
 when = "2026-12-11"
 trusted-publisher = "github:rust-lang/cc-rs"
+
+[[publisher.fixedbitset]]
+version = "0.5.9"
+when = "2026-11-08"
+user-id = 33804
+user-login = "jrraymond"
+user-name = "Justin Raymond"
+
+[[publisher.futures-util]]
+version = "0.3.34"
+when = "2026-08-11"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
 
 [[publisher.glob]]
 version = "0.3.4"
@@ -201,6 +235,13 @@ user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
+[[publisher.itertools]]
+version = "0.13.0"
+when = "2024-05-16"
+user-id = 1442
+user-login = "jswrenn"
+user-name = "Jack Wrenn"
+
 [[publisher.itoa]]
 version = "1.0.19"
 when = "2026-11-09"
@@ -238,6 +279,11 @@ version = "0.4.35"
 when = "2026-10-30"
 trusted-publisher = "github:rust-lang/log"
 
+[[publisher.mach2]]
+version = "0.6.0"
+when = "2025-11-16"
+trusted-publisher = "github:JohnTitor/mach2"
+
 [[publisher.memchr]]
 version = "2.8.4"
 when = "2026-12-06"
@@ -251,6 +297,13 @@ when = "2026-12-11"
 user-id = 6025
 user-login = "Thomasdezeeuw"
 user-name = "Thomas de Zeeuw"
+
+[[publisher.nom]]
+version = "8.0.0"
+when = "2025-01-26"
+user-id = 959
+user-login = "Geal"
+user-name = "Geoffroy Couprie"
 
 [[publisher.num-integer]]
 version = "0.1.47"
@@ -280,6 +333,18 @@ user-id = 2915
 user-login = "Amanieu"
 user-name = "Amanieu d'Antras"
 
+[[publisher.petgraph]]
+version = "0.8.3"
+when = "2025-09-30"
+user-id = 126199
+user-login = "ABorgna"
+user-name = "Agustín Borgna"
+
+[[publisher.pin-project-lite]]
+version = "0.2.19"
+when = "2026-12-02"
+trusted-publisher = "github:taiki-e/pin-project-lite"
+
 [[publisher.prettyplease]]
 version = "0.2.37"
 when = "2025-08-19"
@@ -293,6 +358,12 @@ when = "2026-07-19"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
+
+[[publisher.quick-xml]]
+version = "0.41.0"
+when = "2026-06-29"
+user-id = 2927
+user-login = "Mingun"
 
 [[publisher.ref-cast]]
 version = "1.0.27"
@@ -336,6 +407,13 @@ user-id = 2751
 user-login = "ctz"
 user-name = "Joe Birr-Pixton"
 
+[[publisher.rustfft]]
+version = "6.4.1"
+when = "2025-09-18"
+user-id = 6727
+user-login = "ejmahler"
+user-name = "Elliott Mahler"
+
 [[publisher.rustix]]
 version = "1.1.6"
 when = "2026-10-27"
@@ -363,6 +441,13 @@ when = "2026-10-20"
 user-id = 2751
 user-login = "ctz"
 user-name = "Joe Birr-Pixton"
+
+[[publisher.rustversion]]
+version = "1.0.23"
+when = "2026-07-07"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
 
 [[publisher.scopeguard]]
 version = "1.2.0"
@@ -419,6 +504,11 @@ when = "2026-01-31"
 user-id = 6741
 user-login = "Darksonn"
 user-name = "Alice Ryhl"
+
+[[publisher.socket2]]
+version = "0.6.7"
+when = "2026-12-11"
+trusted-publisher = "github:rust-lang/socket2"
 
 [[publisher.syn]]
 version = "2.0.119"
@@ -490,6 +580,13 @@ user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
 
+[[publisher.toml_edit]]
+version = "0.25.21+spec-1.1.0"
+when = "2026-11-25"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
 [[publisher.toml_parser]]
 version = "1.1.7+spec-1.1.0"
 when = "2026-11-25"
@@ -524,6 +621,13 @@ when = "2025-06-10"
 user-id = 1
 user-login = "alexcrichton"
 user-name = "Alex Crichton"
+
+[[publisher.wayland-backend]]
+version = "0.3.17"
+when = "2026-08-14"
+user-id = 4118
+user-login = "ids1024"
+user-name = "Ian Douglas Scott"
 
 [[publisher.webpki-roots]]
 version = "1.0.12"
@@ -629,6 +733,20 @@ when = "2026-11-05"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
+
+[[publisher.x11rb]]
+version = "0.13.2"
+when = "2025-08-29"
+user-id = 63221
+user-login = "psychon"
+user-name = "Uli Schlachter"
+
+[[publisher.x11rb-protocol]]
+version = "0.13.2"
+when = "2025-08-29"
+user-id = 63221
+user-login = "psychon"
+user-name = "Uli Schlachter"
 
 [[publisher.zmij]]
 version = "1.0.23"
