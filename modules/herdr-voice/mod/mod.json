@@ -19,6 +19,11 @@
       "title": "Voice: settings",
       "command": "herdr-voice.popup",
       "words": "voice settings last result vocabulary microphone model language key mic dictation"
+    },
+    {
+      "title": "Voice: press the message's button",
+      "command": "herdr-voice.act",
+      "words": "voice message note button action add mic settings insert show change"
     }
   ],
   "title": "Voice",

@@ -9,7 +9,7 @@
 import { NEED, NOTE, OUTCOME, STATE } from "./known.js";
 
 /** How long timed forms stay, in ms (spec: check about 2 s, Discarded about 1.5 s, notes about 6 s). */
-export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, hoverGrace: 2000 };
+export const DURATION = { inserted: 2000, discarded: 1500, note: 6000, busy: 4000, notice: 10000, hoverGrace: 2000 };
 
 /** The last seconds of a recording that show a countdown. */
 export const COUNTDOWN_MS = 30_000;
@@ -140,6 +140,36 @@ export function drawnWhenHidden(view, { practice = false } = {}) {
 export function hiddenForm(form) {
   if (form?.kind !== "nomic") return form;
   return { kind: "note", level: form.level ?? "warning", text: form.text, action: form.action, ...(form.practice ? { practice: true } : {}) };
+}
+
+/** Where the mod remembers the one-time notices it showed: `{<layout name>: <notice>}` in shared state. */
+export const NOTICES_KEY = "herdr-voice.notices";
+
+/**
+ * The one-time notice of a hidden copy placed for `notice` (placement.js NOTICE), as a timed form: what happened, that
+ * the key still dictates, and the action the person most likely wants (design 24). After a layout switch they lost
+ * the mic without asking, so the button adds it to this layout. After "Remove the mic" or "Skip, use the key" they
+ * chose to go without it, so adding it straight back would undo their choice: the button opens the settings, where
+ * "Add the mic" is. Null for anything else.
+ */
+export function noticeForm(notice) {
+  const settings = { label: "Settings", command: "settings" };
+  const forms = {
+    switched: { text: "This layout has no mic · the key still dictates", action: { label: "Add the mic", command: "add-mic" } },
+    removed: { text: "Mic removed · the key still dictates", action: settings },
+    skipped: { text: "No mic · the key dictates", action: settings },
+  };
+  const form = forms[notice];
+  return form ? { kind: "note", level: "info", ...form, ms: DURATION.notice, notice } : null;
+}
+
+/**
+ * Whether a hidden copy shows its notice (`props.notice`) now: not yet shown in this layout (`seen`, NOTICES_KEY),
+ * setup has ended, and nothing else has the person's attention (the popup or setup open, a dictation, another form).
+ */
+export function noticeDue(notice, { layout, seen, setupDone, popupOpen, busy }) {
+  if (!noticeForm(notice) || !layout || !setupDone || popupOpen || busy) return false;
+  return (seen ?? {})[layout] !== notice;
 }
 
 /**

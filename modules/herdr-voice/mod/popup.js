@@ -16,7 +16,7 @@ import { connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDr
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
-import { PlacementError, micIn, placeMic } from "./lib/placement.js";
+import { NOTICE, PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { paletteStart } from "./lib/palette.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
@@ -234,7 +234,8 @@ export class Popup {
     this.message = null;
     cx.spawn(async (cx) => {
       try {
-        await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden });
+        // The hidden copy says once, after the settings close, that the key still dictates (design 24).
+        await placeMic({ run, layout, layouts, shared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice: hidden ? NOTICE.removed : null, journey: this.journey });
         // It takes effect at once, so Save has nothing to do: the footer says it worked, for a few seconds.
         this.flashMessage({ level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" }, cx);
       } catch (e) {

@@ -66,7 +66,10 @@ and dark.
   goes into the person's `keys.json` `global` section as one new line, never replacing a binding; (4) the mic: "Add the mic"
   places a floating block `herdr-voice-mic` bottom right over the terminal area (on Herdr's own layout, in a copy
   named "Herdr + mic"; the original is untouched), or "Skip, use the key" (copy "Herdr + key", the mod hidden in it
-  answers the key); the popup's "Remove the mic" leaves the hidden copy, and "Add the mic" brings it back; (5)
+  answers the key and shows a dictation's progress where the mic would be); the popup's "Remove the mic" leaves
+  the hidden copy, and "Add the mic" brings it back; a layout switched to after setup without a copy gets the
+  hidden copy (in place, or on Herdr's own layout in the "+ key" copy), and the hidden copy says once why there is
+  no mic, with "Add the mic" after a switch and "Settings" after Remove or Skip; (5)
   practice: setup steps aside by the mic and the person dictates once with the real mic or key; setup shows what it
   heard and types nothing; after 4 s of silence it lists the microphones. Setup ends with Done. The wording of each
   step is in the herdr-app-ui spec ("Guided first dictation", "A clear end to setup"). While setup is open the key
@@ -74,14 +77,15 @@ and dark.
 
 ## Built from
 
-- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, three palette entries, an
+- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, four palette entries, an
   overlay dialog), `main.js` (a `View` that is the mic, or the popup when `props.view == "popup"` or opened as an
   overlay), `popup.js`, `setup.js` (the five setup steps), `lib/*.js` (plain
   JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
   client, `install.js` the Earful installer, `keys.js`, `placement.js`, `palette.js`, `result.js`, `practice.js`, `leader.js` which copy of the
   mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
   warning, arrow-down), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
-- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `herdr-voice.popup`; the palette's "Voice: start or
+- Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `herdr-voice.popup`, `herdr-voice.act` (the shown
+  message's button, "Voice: press the message's button"); the palette's "Voice: start or
   finish" is `mod.open`, which works before any copy of the mod is placed and passes the toggle on to the mic
   (palette titles start with "Voice: "; words: voice, dictate, speech, mic).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,

@@ -12,6 +12,10 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 - Enter in the recording limit saves, as Enter does elsewhere in the settings.
 - "Remove the mic" and "Add the mic" say they worked ("Mic removed ✓", "Mic added ✓"). They take effect at once, so
   Save stays off.
+- Without the mic, a dictation's progress and messages show again where the mic would be, in every layout: a
+  layout you switch to that has no mic gets that spot, and says once "This layout has no mic" with "Add the mic".
+  Removing the mic or skipping it in setup says so once too, with "Settings". "Voice: press the message's button"
+  in the palette runs a message's button by key.
 
 ### What you need
 
