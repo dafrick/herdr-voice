@@ -102,7 +102,8 @@ test("the client's `call` used other than by calling it is refused: it could car
     assert.equal(problems.length, 1, `${src}: ${problems.join("; ")}`);
     assert.match(problems[0], want, src);
   }
-  // It may stay named `call`: copied into another `call`, or handed to a parameter named `call` everywhere. Lines are
+  // It may stay named `call`: copied into another `call`, or handed to a parameter named `call` everywhere (through an object, so to a class member: `open` is one, since
+  // `this.picker.open(…)` cannot reach a plain function). Lines are
   // counted across block comments.
   const root = mod({
     "main.js": "/*\n * x\n */\nclass A {\n  constructor(link) { this.call = this.link.call; }\n  async show() { await this.picker.open(this.call, 1); }\n  open(call, at) { return call(\"config.set\", { at }); }\n}\nconst f = (call) => call(\"models.list\", {});\nconst bad = c.call;\n",
@@ -119,6 +120,24 @@ test("only a real definition's parameter list counts: a call followed by a block
   const problems = required(bad).problems.map((p) => `${p.file}:${p.line}: ${p.message}`);
   assert.equal(problems.length, 1, problems.join("; "));
   assert.match(problems[0], /main\.js:2: .*`call` passed to wrap, whose parameter is not named `call`/);
+  // The same holds when the call is a statement: after `;`, after `}` and at the start of the file, outside any class or
+  // object body, `name(call)` then a block is not a member.
+  for (const src of [
+    "function wrap(rpc) { return rpc(pick(), {}); }\ngo();\nwrap(call)\n{ x(); }\n",
+    "function wrap(rpc) { return rpc(pick(), {}); }\nfunction z() {}\nwrap(call)\n{ x(); }\n",
+    "wrap(call)\n{ x(); }\nfunction wrap(rpc) { return rpc(pick(), {}); }\n",
+  ]) {
+    const got = required(mod({ "main.js": src })).problems.map((p) => p.message);
+    assert.equal(got.length, 1, `${src}: ${got.join("; ")}`);
+    assert.match(got[0], /`call` passed to wrap, whose parameter is not named `call`/, src);
+  }
+  // A named function expression's own name is visible only inside it, so it is no bare definition.
+  const inner = required(mod({ "main.js": 'const p = function inner(call) { return call("models.list", {}); };\ninner(call);\n' })).problems.map((p) => p.message);
+  assert.equal(inner.length, 1, inner.join("; "));
+  assert.match(inner[0], /`call` passed to inner, which the mod does not define/);
+  // A test of `call` in control flow forwards nothing, so it is no reference to refuse.
+  const guard = required(mod({ "main.js": 'function f(call) { if (call) { return call("models.list", {}); } switch (call) { default: } while (call) { break; } }\n' }));
+  assert.deepEqual(guard.problems, []);
   // Every definition form still counts: declaration, expression, arrow, method.
   const ok = mod({
     "main.js": [
@@ -126,7 +145,8 @@ test("only a real definition's parameter list counts: a call followed by a block
       'const b = function (call) { return call("models.list", {}); };',
       'const c = (call) => call("models.list", {});',
       "class K { d(call) { return call(\"models.list\", {}); } static async e(call) { return call(\"models.list\", {}); } }",
-      "a(call); b(call); c(call); new K().d(call); K.e(call);",
+      'const o = { m(call) { return call("models.list", {}); } };',
+      "a(call); b(call); c(call); new K().d(call); K.e(call); o.m(call);",
       "",
     ].join("\n"),
   });
