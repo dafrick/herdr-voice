@@ -42,7 +42,7 @@ notes = "Raw ALSA FFI declarations linking libasound.so.2 (ADR 0017). Exempt: du
 [[exemptions.android_system_properties]]
 version = "0.1.7"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of jni, under cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of jni, under cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.aws-lc-sys]]
 version = "0.48.0"
@@ -52,127 +52,157 @@ notes = "AWS-LC (a BoringSSL fork) for aws-lc-rs. Exempt: due diligence (design 
 [[exemptions.clipboard-win]]
 version = "5.5.0"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): arboard's Windows clipboard backend. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Windows."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): arboard's Windows clipboard backend. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
 
 [[exemptions.coreaudio-rs]]
 version = "0.14.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.dispatch2]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): a macOS dependency of objc2-core-audio and cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a macOS dependency of objc2-core-audio and cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.error-code]]
 version = "3.4.0"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): the error type of clipboard-win (arboard on Windows). Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Windows."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): the error type of clipboard-win (arboard on Windows). Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
 
 [[exemptions.jni]]
 version = "0.22.5"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.jni-macros]]
 version = "0.22.5"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): macros of jni, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): macros of jni, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.jni-sys]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): raw JNI bindings under jni and ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): raw JNI bindings under jni and ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.jni-sys]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): raw JNI bindings under jni and ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): raw JNI bindings under jni and ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.jni-sys-macros]]
 version = "0.4.1"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): macros of jni-sys, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): macros of jni-sys, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
+
+[[exemptions.js-sys]]
+version = "0.3.107"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: Mozilla trusts Alex Crichton (alexcrichton) for js-sys until 2027-10-21, but that does not cover versions he did not publish; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
 
 [[exemptions.ndk]]
 version = "0.9.0"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.ndk-sys]]
 version = "0.6.0+11769913"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): raw NDK bindings under ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): raw NDK bindings under ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.num_enum]]
 version = "0.7.6"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of ndk, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.num_enum_derive]]
 version = "0.7.6"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): the derive macro of num_enum, under ndk. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): the derive macro of num_enum, under ndk. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.objc2-app-kit]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): AppKit bindings for arboard's macOS clipboard (NSPasteboard). Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): AppKit bindings for arboard's macOS clipboard (NSPasteboard). Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.objc2-audio-toolbox]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): AudioToolbox bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): AudioToolbox bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.objc2-avf-audio]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): AVFAudio bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): AVFAudio bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.objc2-core-audio]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): CoreAudio bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): CoreAudio bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.objc2-core-audio-types]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): CoreAudio type bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on macOS."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): CoreAudio type bindings for cpal's macOS host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on macOS."
 
 [[exemptions.portable-atomic]]
 version = "1.15.0"
 criteria = "safe-to-deploy"
-notes = "Not built by any Earful build: an optional dependency of ringbuf whose feature nothing turns on. Assess it (ADR 0020) in the change that turns it on. Approved by @dafrick on 2026-12-19; until a build turns on ringbuf's portable-atomic feature."
+notes = "Not built by any Earful build: an optional dependency of ringbuf whose feature nothing turns on. Assess it (ADR 0020) in the change that turns it on. Approval pending (@dafrick); until a build turns on ringbuf's portable-atomic feature."
 
 [[exemptions.proc-macro-crate]]
 version = "3.5.0"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): a build-time dependency of num_enum_derive, under ndk. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a build-time dependency of num_enum_derive, under ndk. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.r-efi]]
 version = "7.2.0"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): UEFI bindings, a dependency of getrandom only on UEFI targets. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful builds for a UEFI target."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): UEFI bindings, a dependency of getrandom only on UEFI targets. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful builds for a UEFI target."
 
 [[exemptions.redox_syscall]]
 version = "0.5.18"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): Redox OS system calls under parking_lot_core, only on target_os = redox. Not reviewed (4.7k lines, 178 unsafe raw syscall wrappers); Mozilla audited up to 0.3.5 and Zcash 0.4.1 -> 0.5.1 at safe-to-run only. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful builds for Redox."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): Redox OS system calls under parking_lot_core, only on target_os = redox. Not reviewed (4.7k lines, 178 unsafe raw syscall wrappers); Mozilla audited up to 0.3.5 and Zcash 0.4.1 -> 0.5.1 at safe-to-run only. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful builds for Redox."
 
 [[exemptions.signal-hook-registry]]
 version = "1.4.9"
 criteria = "safe-to-deploy"
-notes = "Pulled in by tokio's `signal` feature, which lets `earful serve` remove its connection file on SIGTERM. Published by vorner, the signal-hook author; imported audits cover 1.4.1. Next: a tier 3 delta audit from 1.4.1. Approved by @dafrick on 2026-12-19; ends 2027-03-19."
+notes = "Pulled in by tokio's `signal` feature, which lets `earful serve` remove its connection file on SIGTERM. Published by vorner, the signal-hook author; imported audits cover 1.4.1. Next: a tier 3 delta audit from 1.4.1. Approval pending (@dafrick); ends 2027-03-19."
 
 [[exemptions.simd_cesu8]]
 version = "1.2.1"
 criteria = "safe-to-deploy"
-notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of jni and jni-macros, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approved by @dafrick on 2026-12-19; until Earful ships on Android."
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a dependency of jni and jni-macros, cpal's Android host. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Android."
 
 [[exemptions.ureq]]
 version = "3.6.0"
 criteria = "safe-to-deploy"
 notes = "The HTTPS client for model downloads (design 6): rustls only, default features off. Exempt: due diligence, not an audit. #![forbid(unsafe_code)], no build.rs. Bytecode Alliance audits cover 2.9.1, 2.9.6 -> 2.10.0 and 2.10.0 -> 3.1.4; not reviewed: the gap 2.9.1 -> 2.9.6 (266 src lines) and 3.1.4 -> 3.6.0 (about 6.1k src lines). File use is only File as a send body and multipart (unused). Proxy::try_from_env honours ALL_PROXY/HTTPS_PROXY by default; TLS stays end-to-end and the host allowlist and SHA-256 checks still apply. Our delta audit covers ureq-proto, its HTTP parser. Maintainer algesten. No RustSec advisories. Next: a tier 3 delta audit from the Bytecode Alliance's 3.1.4. Approved by @dafrick on 2026-12-16; ends 2027-03-16."
+
+[[exemptions.wasm-bindgen]]
+version = "0.2.130"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen until 2027-10-21, but that does not cover versions he did not publish; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
+
+[[exemptions.wasm-bindgen-macro]]
+version = "0.2.130"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro until 2027-10-21, but that does not cover versions he did not publish; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
+
+[[exemptions.wasm-bindgen-macro-support]]
+version = "0.2.130"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro-support until 2027-10-21, but that does not cover versions he did not publish; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
+
+[[exemptions.wasm-bindgen-shared]]
+version = "0.2.130"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-shared until 2027-10-21, but that does not cover versions he did not publish; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
+
+[[exemptions.web-sys]]
+version = "0.3.107"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): part of wasm-bindgen, under cpal's web host. Outside trust lapsed: the Bytecode Alliance's and ISRG's trust in Alex Crichton (alexcrichton) for web-sys ended on 2025-12-05 and 2024-06-08; since 2026-04-28 its versions are published by the github:wasm-bindgen/wasm-bindgen pipeline, which no imported set trusts. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on the web."
 
 [[exemptions.whisper-rs]]
 version = "0.16.0"
@@ -183,3 +213,53 @@ notes = "Rust bindings to whisper.cpp, Earful's speech runtime (ADR 0014), pinne
 version = "0.15.0"
 criteria = "safe-to-deploy"
 notes = "Builds whisper.cpp 1.8.3 statically (ADR 0014). Exempt: due diligence, not an audit; the vendored C/C++ and shaders (about 225k lines, no prebuilt binaries) are upstream whisper.cpp/ggml, which we rely on. build.rs copies the sources into OUT_DIR (fs_extra), runs bindgen (or copies src/bindings.rs when WHISPER_DONT_GENERATE_BINDINGS is set) and cmake, and forwards every WHISPER_*, GGML_* and CMAKE_* environment variable to cmake, so the build environment can change the build. No network by default: GGML_CPU_KLEIDIAI=ON would make CMake FetchContent download KleidiAI (MD5-pinned); it is off. The vulkan feature builds a shader generator at build time. No RustSec advisories. Next: a tier 3 audit of build.rs and the packaging, and a check that the bundled sources match whisper.cpp v1.8.3. Approved by @dafrick on 2026-12-16; ends 2027-03-16."
+
+[[exemptions.windows]]
+version = "0.62.2"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows, but that trust ended (Zcash's on 2026-10-26, Mozilla's on 2026-10-02 and the Bytecode Alliance's on 2025-01-30) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-collections]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-collections, but that trust ended (Zcash's on 2026-10-26 and Mozilla's on 2026-10-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-core]]
+version = "0.62.2"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-core, but that trust ended (Zcash's on 2026-10-26, Mozilla's on 2026-10-02, Ariel OS's on 2026-09-01 and the Bytecode Alliance's on 2025-01-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-future]]
+version = "0.3.2"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-future, but that trust ended (Zcash's on 2026-10-26 and Mozilla's on 2026-10-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-implement]]
+version = "0.60.2"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-implement, but that trust ended (Zcash's on 2026-10-26, Mozilla's on 2026-10-02 and Ariel OS's on 2026-09-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-interface]]
+version = "0.59.3"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-interface, but that trust ended (Zcash's on 2026-10-29, Mozilla's on 2026-10-02, Ariel OS's on 2026-09-01 and the Bytecode Alliance's on 2025-08-07) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-numerics]]
+version = "0.3.1"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-numerics, but that trust ended (Zcash's on 2026-10-26 and Mozilla's on 2026-10-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-result]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-result, but that trust ended (Zcash's on 2026-10-29, Mozilla's on 2026-10-02 and Ariel OS's on 2026-09-01) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-strings]]
+version = "0.5.1"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-strings, but that trust ended (Zcash's on 2026-10-26, Mozilla's on 2026-10-02 and Ariel OS's on 2026-09-01) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."
+
+[[exemptions.windows-threading]]
+version = "0.2.1"
+criteria = "safe-to-deploy"
+notes = "Not built for Linux, Earful's only release target (ADR 0017): a windows-rs crate under cpal's Windows host. Outside trust lapsed: the imported sets trusted Kenny Kerr (kennykerr) for windows-threading, but that trust ended (Zcash's on 2026-10-26 and Mozilla's on 2026-10-02) and was not renewed as of 2026-12-19. Assess it (ADR 0020) in the change that adds that target. Approval pending (@dafrick); until Earful ships on Windows."

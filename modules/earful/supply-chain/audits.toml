@@ -579,13 +579,6 @@ user-id = 55123 # rust-lang-owner
 start = "2024-07-23"
 end = "2027-12-16"
 
-[[trusted.js-sys]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for js-sys until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
 [[trusted.libc]]
 criteria = "safe-to-deploy"
 trusted-publisher = "github:rust-lang/libc"
@@ -919,34 +912,6 @@ user-id = 1 # Alex Crichton (alexcrichton)
 start = "2020-06-03"
 end = "2027-12-15"
 
-[[trusted.wasm-bindgen]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.wasm-bindgen-macro]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.wasm-bindgen-macro-support]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-macro-support until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.wasm-bindgen-shared]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); Mozilla trusts Alex Crichton (alexcrichton) for wasm-bindgen-shared until 2027-10-21, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
 [[trusted.wayland-backend]]
 criteria = "safe-to-deploy"
 user-id = 4118 # Ian Douglas Scott (ids1024)
@@ -954,87 +919,17 @@ start = "2026-03-05"
 end = "2027-06-19"
 notes = "Tier 2: our own decision. Signals: Smithay organisation, published by ids1024; Scorecard 5.0 on 2026-11-30 (Maintained 10). Risk review of 0.3.17: only the pure-Rust client path is compiled; read in full rs/socket.rs (recvmsg/sendmsg with SCM_RIGHTS, CMSG_CLOEXEC, bounded buffers), rs/wire.rs (bounds-checked parsing), rs/map.rs and the client_impl unsafe sites. The peer is the local compositor. Not reviewed: rs/server_impl (compiled, unused) and the rest of the dispatch logic line by line."
 
-[[trusted.web-sys]]
-criteria = "safe-to-deploy"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-start = "2026-04-28"
-end = "2027-12-19"
-notes = "Tier 1: released by the wasm-bindgen project's own crates.io trusted-publishing pipeline (github:wasm-bindgen/wasm-bindgen); the Bytecode Alliance (to 2025-12-05) and ISRG (to 2024-06-08) trusted Alex Crichton (alexcrichton) for web-sys, who published its earlier versions. No imported set names the pipeline itself yet. Not built for Linux, Earful's only release target (ADR 0017)."
-
 [[trusted.webpki-roots]]
 criteria = "safe-to-deploy"
 user-id = 2751 # Joe Birr-Pixton (ctz)
 start = "2019-07-21"
 end = "2027-12-16"
 
-[[trusted.windows]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2021-01-15"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and the Bytecode Alliance (to 2025-01-30) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-collections]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2025-02-06"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-collections; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-core]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2021-11-15"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02), Ariel OS and the Bytecode Alliance trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-core; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-future]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2025-02-10"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-future; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-implement]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2022-01-27"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-implement; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-interface]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2022-02-18"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-29), Mozilla (to 2026-10-02), Ariel OS and the Bytecode Alliance trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-interface; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
 [[trusted.windows-link]]
 criteria = "safe-to-deploy"
 user-id = 64539 # Kenny Kerr (kennykerr)
 start = "2024-07-17"
 end = "2027-12-15"
-
-[[trusted.windows-numerics]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2023-05-15"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-numerics; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-result]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2024-02-02"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-29), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-result; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
-
-[[trusted.windows-strings]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2024-02-02"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26), Mozilla (to 2026-10-02) and Ariel OS trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-strings; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.windows-sys]]
 criteria = "safe-to-deploy"
@@ -1047,13 +942,6 @@ criteria = "safe-to-deploy"
 user-id = 64539 # Kenny Kerr (kennykerr)
 start = "2022-09-09"
 end = "2027-12-16"
-
-[[trusted.windows-threading]]
-criteria = "safe-to-deploy"
-user-id = 64539 # Kenny Kerr (kennykerr)
-start = "2025-04-29"
-end = "2027-12-19"
-notes = "Tier 1: Zcash (to 2026-10-26) and Mozilla (to 2026-10-02) trust Kenny Kerr (kennykerr), the windows-rs maintainer at Microsoft, for windows-threading; their entries have ended and were not renewed as of 2026-12-19, so check again when this one ends. Not built for Linux, Earful's only release target (ADR 0017)."
 
 [[trusted.windows_aarch64_gnullvm]]
 criteria = "safe-to-deploy"

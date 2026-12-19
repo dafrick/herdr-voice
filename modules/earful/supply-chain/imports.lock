@@ -255,11 +255,6 @@ when = "2026-07-06"
 user-id = 55123
 user-login = "rust-lang-owner"
 
-[[publisher.js-sys]]
-version = "0.3.107"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
 [[publisher.libc]]
 version = "0.2.191"
 when = "2026-10-16"
@@ -627,26 +622,6 @@ user-id = 1
 user-login = "alexcrichton"
 user-name = "Alex Crichton"
 
-[[publisher.wasm-bindgen]]
-version = "0.2.130"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
-[[publisher.wasm-bindgen-macro]]
-version = "0.2.130"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
-[[publisher.wasm-bindgen-macro-support]]
-version = "0.2.130"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
-[[publisher.wasm-bindgen-shared]]
-version = "0.2.130"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
 [[publisher.wayland-backend]]
 version = "0.3.17"
 when = "2026-08-14"
@@ -654,59 +629,12 @@ user-id = 4118
 user-login = "ids1024"
 user-name = "Ian Douglas Scott"
 
-[[publisher.web-sys]]
-version = "0.3.107"
-when = "2026-10-30"
-trusted-publisher = "github:wasm-bindgen/wasm-bindgen"
-
 [[publisher.webpki-roots]]
 version = "1.0.12"
 when = "2026-11-10"
 user-id = 2751
 user-login = "ctz"
 user-name = "Joe Birr-Pixton"
-
-[[publisher.windows]]
-version = "0.62.2"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-collections]]
-version = "0.3.2"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-core]]
-version = "0.62.2"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-future]]
-version = "0.3.2"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-implement]]
-version = "0.60.2"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-interface]]
-version = "0.59.3"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
 
 [[publisher.windows-link]]
 version = "0.2.1"
@@ -718,27 +646,6 @@ user-name = "Kenny Kerr"
 [[publisher.windows-link]]
 version = "0.100.0"
 when = "2026-09-03"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-numerics]]
-version = "0.3.1"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-result]]
-version = "0.4.1"
-when = "2025-10-06"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-strings]]
-version = "0.5.1"
-when = "2025-10-06"
 user-id = 64539
 user-login = "kennykerr"
 user-name = "Kenny Kerr"
@@ -760,13 +667,6 @@ user-name = "Kenny Kerr"
 [[publisher.windows-targets]]
 version = "0.52.6"
 when = "2024-07-03"
-user-id = 64539
-user-login = "kennykerr"
-user-name = "Kenny Kerr"
-
-[[publisher.windows-threading]]
-version = "0.2.1"
-when = "2025-10-06"
 user-id = 64539
 user-login = "kennykerr"
 user-name = "Kenny Kerr"
