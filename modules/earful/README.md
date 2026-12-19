@@ -127,9 +127,12 @@ The protocol is JSON-RPC 2.0 over a local WebSocket, described by its schema,
 [`schema/earful.openrpc.json`](schema/earful.openrpc.json), which records the protocol version. TypeScript clients
 can use `@earful/client` in [`clients/ts/`](clients/ts/): typed calls and events generated from that schema.
 
-To connect: run `earful service connect --json` (or read `connection.json`), open the WebSocket at `url` with no
-`Origin` header (a browser page needs its origin in `clients.allowed_origins`), and send `hello` with the `token`
-as the first message, within 2 s. Anything else closes the connection. Messages are limited to 1 MiB, and a client
+To connect: run `earful service connect --json`, which starts the service if needed and checks that the service
+holds its lock (a `connection.json` read by hand is trustworthy only while `earful.lock` is held). Open the
+WebSocket at `url` with no `Origin` header (a browser page needs its origin in `clients.allowed_origins`), and send
+`hello` with the `token` as the first message, at most 4 KiB, within 500 ms of connecting. Anything else closes the
+connection; a client that is closed before its `hello` is answered can connect again. Messages are limited to 1 MiB,
+and a client
 that has not read a whole message 10 s after the service started sending it is disconnected, so keep reading events
 while you are subscribed. Subscribe with
 `events.subscribe`; `event.state` comes within 250 ms of a change and never while nothing changes. When the service

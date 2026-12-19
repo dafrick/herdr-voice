@@ -225,9 +225,15 @@ fn a_first_message_over_4_kib_or_with_extra_members_is_refused() {
         )
         .await
         .unwrap();
-        assert!(
-            recv(&mut ws, SECOND).await.is_none(),
-            "an oversize hello was answered"
+        let closed = tokio::time::timeout(SECOND, futures_util::StreamExt::next(&mut ws)).await;
+        let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(frame))))) = closed
+        else {
+            panic!("an oversize hello was not closed with a close frame: {closed:?}")
+        };
+        assert_eq!(
+            frame.code,
+            tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Size,
+            "{frame:?}"
         );
         // A hello with a member JSON-RPC does not have.
         let mut extra = hello_request(&info.token, "1.0");
@@ -813,6 +819,49 @@ fn a_stale_connection_file_is_not_trusted_without_the_lock() {
     let fresh = env.connection().unwrap();
     assert_ne!(fresh.url, stale.url);
     assert!(pid_alive(fresh.pid));
+}
+
+#[test]
+fn a_running_service_that_refuses_connections_is_not_reported_as_stopped() {
+    // A service holds the lock, but every connection is closed before hello is answered (a flood keeps evicting
+    // the CLI, or the service is too busy). The CLI keeps trying for a while, then says it runs but did not answer.
+    let env = TestEnv::new("unreachable");
+    runtime::ensure_dir(&env.runtime_dir()).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let info = ConnectionInfo {
+        url: format!("ws://{}", listener.local_addr().unwrap()),
+        token: "e".repeat(64),
+        pid: 999_999,
+    };
+    let lock = runtime::InstanceLock::acquire(&env.runtime_dir()).unwrap();
+    runtime::write_connection(&env.runtime_dir(), &info).unwrap();
+    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&accepted);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    let started = Instant::now();
+    let (code, value) = env.run_json(&["status", "--json"]);
+    assert_eq!(code, 1, "{value}");
+    assert_eq!(value["error"]["code"], "service_unreachable", "{value}");
+    assert!(
+        started.elapsed() >= Duration::from_millis(1500),
+        "gave up after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        accepted.load(std::sync::atomic::Ordering::SeqCst) > 1,
+        "it did not retry"
+    );
+    assert_eq!(
+        env.connection().unwrap().pid,
+        999_999,
+        "the running service's file was removed"
+    );
+    drop(lock);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1401,66 +1450,66 @@ fn pre_hello_connections_time_out() {
     let mut env = TestEnv::new("prehello");
     let info = env.serve();
     runtime_rt().block_on(async {
-        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        // Started before the connect, so the service's 500 ms (from its accept) all fall inside the measurement.
         let started = Instant::now();
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         assert!(closes(&mut ws, 4 * SECOND).await);
         let waited = started.elapsed();
         assert!(
-            waited >= Duration::from_millis(400) && waited < Duration::from_secs(2),
+            waited >= Duration::from_millis(500) && waited < Duration::from_secs(2),
             "{waited:?}"
         );
     });
 }
 
-#[test]
-fn idle_sockets_cannot_take_the_slots_of_clients() {
-    let mut env = TestEnv::new("caps");
-    let info = env.serve();
-    runtime_rt().block_on(async {
-        let mut client = connect_hello(&info).await;
-        // Sixteen sockets that finish the WebSocket handshake but never send hello fill the pre-hello slots. A
-        // client that connects next still gets in: the oldest idle socket is closed to make room for it. Under
-        // heavy load the idle ones may time out first, so the round is repeated.
-        let mut evicted = false;
-        for _ in 0..3 {
-            let began = Instant::now();
-            let mut idle = Vec::new();
-            for _ in 0..16 {
-                idle.push(ws_connect(&info.url, None, None).await.unwrap());
-            }
-            let mut newcomer = connect_hello(&info).await;
-            let status = call(&mut newcomer, 2, "dictation.status", json!({})).await;
-            assert!(status.get("result").is_some());
-            if began.elapsed() < Duration::from_millis(300) {
-                // The first idle socket was closed; the last one is still open (it times out later).
-                evicted = closes(&mut idle[0], Duration::from_millis(100)).await;
-                break;
-            }
-            drop(idle);
-            tokio::time::sleep(Duration::from_millis(600)).await;
-        }
-        assert!(
-            evicted,
-            "the oldest idle connection was not closed for the newcomer"
-        );
-        // A client that already said hello keeps working.
-        let status = call(&mut client, 2, "dictation.status", json!({})).await;
-        assert!(status.get("result").is_some());
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        // Authenticated clients have their own 64 slots.
-        let mut clients = vec![client];
-        for _ in 0..63 {
-            clients.push(connect_hello(&info).await);
-        }
-        let mut extra = ws_connect(&info.url, None, None).await.unwrap();
-        send(&mut extra, hello_request(&info.token, "1.0")).await;
-        assert!(closes(&mut extra, SECOND).await);
-        let status = call(&mut clients[0], 3, "dictation.status", json!({})).await;
-        assert!(status.get("result").is_some());
-        clients.pop();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        connect_hello(&info).await;
-    });
+#[tokio::test]
+async fn idle_sockets_cannot_take_the_slots_of_clients() {
+    // In process, with a hello timeout far longer than the test, so eviction is the only way an idle socket can
+    // close (harden-dependency-use design 5); the timeout itself is tested by `pre_hello_connections_time_out`.
+    let server = earful::server::Server::bind(earful::server::Options {
+        hello_timeout: Duration::from_secs(30),
+        ..earful::server::Options::new(earful::config::defaults())
+    })
+    .await
+    .unwrap();
+    let info = server.connection_info();
+    tokio::spawn(server.run(std::future::pending(), || {}));
+    let mut client = connect_hello(&info).await;
+    // Sixteen sockets that finish the WebSocket handshake but never send hello fill the pre-hello slots. A client
+    // that connects next still gets in: the oldest idle socket is closed to make room for it, the others stay.
+    let mut idle = Vec::new();
+    for _ in 0..16 {
+        idle.push(ws_connect(&info.url, None, None).await.unwrap());
+    }
+    let mut newcomer = connect_hello(&info).await;
+    let status = call(&mut newcomer, 2, "dictation.status", json!({})).await;
+    assert!(status.get("result").is_some());
+    assert!(
+        closes(&mut idle[0], 4 * SECOND).await,
+        "the oldest idle connection was not closed for the newcomer"
+    );
+    assert!(
+        !closes(&mut idle[15], Duration::from_millis(300)).await,
+        "a newer idle connection was closed"
+    );
+    // A client that already said hello keeps working.
+    let status = call(&mut client, 2, "dictation.status", json!({})).await;
+    assert!(status.get("result").is_some());
+    drop(newcomer);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Authenticated clients have their own 64 slots.
+    let mut clients = vec![client];
+    for _ in 0..63 {
+        clients.push(connect_hello(&info).await);
+    }
+    let mut extra = ws_connect(&info.url, None, None).await.unwrap();
+    send(&mut extra, hello_request(&info.token, "1.0")).await;
+    assert!(closes(&mut extra, SECOND).await);
+    let status = call(&mut clients[0], 3, "dictation.status", json!({})).await;
+    assert!(status.get("result").is_some());
+    clients.pop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    connect_hello(&info).await;
 }
 
 #[test]

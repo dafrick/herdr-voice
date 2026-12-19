@@ -446,7 +446,8 @@ fn install(id: String, wait: bool, timeout: Option<u64>) -> Result<Output, Failu
             if method != "event.models" || event["id"] != params.id {
                 continue;
             }
-            let state = event["state"].as_str().unwrap_or_default().to_string();
+            // Printed, so cleaned: the service may be an older or an impostor one (harden-dependency-use design 6).
+            let state = crate::sink::text::label(event["state"].as_str().unwrap_or_default(), 32);
             if show_progress {
                 let received = event["received_bytes"].as_u64().unwrap_or(0);
                 let total = event["total_bytes"].as_u64().unwrap_or(1).max(1);

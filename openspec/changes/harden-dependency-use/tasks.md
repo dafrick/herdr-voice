@@ -11,7 +11,7 @@
 
 - [x] 2.1 Refuse a first message over 4 KiB before parsing; parse `hello` into a typed struct; cap the token at 64 characters; keep the version error reply
 - [x] 2.2 Evict the oldest pending connection when the slots are full; `HELLO_TIMEOUT` 500 ms; update `add-voice-dictation`'s design (hello limit, pending connections)
-- [x] 2.3 Clean device names (`cpal_source.rs`, cut to 128) and client names and versions (`hello`, cut to 64); clean service strings the CLI prints
+- [x] 2.3 Clean device names (`cpal_source.rs`, cut to 200, the `device` setting's limit) and client names and versions (`hello`, cut to 64); clean service strings the CLI prints
 - [x] 2.4 Check `earful.lock` (no `O_CREAT`, released at once) before trusting `connection.json`; remove a stale one and report no service
 
 ## 3. Whisper
