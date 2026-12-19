@@ -781,11 +781,11 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   a personal layout "Add the mic" edits it with `layout.set`; on a built-in one (main, terminals, win98) setup
   says why and "Make my copy with the mic" runs `layout.clone {name, as: "<name>-mic"}` (titled "Herdr + mic"),
   then `layout.set` on the copy, but only once herdr shows the copy: if the switch does not come within 2 s, setup
-  stops and changes nothing. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing and
-  notifies through herdr-app. A float is a structural edit, which herdr-app refuses on its own layouts, so on a
+  stops and changes nothing. "Skip, use the key" places a hidden copy (`props.hidden`), which draws nothing at
+  rest and the control while it has something to say (design 24). A float is a structural edit, which herdr-app refuses on its own layouts, so on a
   built-in layout even the hidden copy needs a copy of the layout: it is named `<name>-key`, titled "Herdr + key",
   since it shows no mic. Setup run again on one of our copies edits it in place and retitles it ("+ mic" or
-  "+ key"). "Remove the mic" takes it out and switches such a copy back to its original.
+  "+ key"). "Remove the mic" leaves the hidden copy (design 24).
 - **Leader** (design 11). Every placed copy gets each command and one acts (`lib/leader.js`): a dictation's own
   copy while it is under way (shared `herdr-voice.owner`), else the copy whose window has the focus
   (`window().active`, recorded in shared `herdr-voice.copies` at once when it changes, from render and at every
@@ -962,6 +962,56 @@ A first-time user's trial of rc.1 (herdr-app 0.1.21) found these; the fixes and 
   none is added until the sink can read the cell before the cursor.
 - **NixOS.** A missing `libasound.so.2` on NixOS (`/etc/NIXOS`) gets the README's Nix install line, since no
   package puts the library where the release looks.
+
+### 24. The mic's slot in every layout (task 7.18)
+
+The owner's rc.2 trial on real hardware: in a layout without the mic, Ctrl+Space showed nothing at all (no
+Starting, Recording, Transcribing, result or error), after skipping the mic in setup, after "Remove the mic", and
+after switching to a layout without it.
+
+- **A layout without any copy (the switch).** herdr delivers `herdr-voice.toggle` only to copies that run, so in
+  a layout without a copy of the mod nothing answers the key (design 23). Nothing in the mod reacted to a switch.
+- **Skipped and removed: what the journeys missed.** Both leave the hidden copy, which draws the control while it
+  has something to say. The journeys passed, but they could not have failed: the mic recorded what it would show
+  for `toShowInMod` before it decided whether to draw, so "Starting" or a note passed while nothing was drawn;
+  setup's "Skip, use the key" checked only the text that arrived; the removed paths checked a drawn control only
+  while recording. The mic now records `nothing` when it draws nothing, and every check of the slot asserts both
+  the words and a float with a size (`expectSlot`). We could not reproduce the hardware failure itself: in the
+  pinned sandbox (herdr-app 0.1.21, X11 under Weston, lavapipe) the hidden copy draws every state, measured by
+  its float's bounds, on our copy of a built-in layout and on a personal one, with and without the journey prop
+  (so with real timers and animations), after a dictation with the mic, and after `app.restart`. One difference
+  stays untested: the sandbox window never has the focus (`window().active` is false), so the journeys never run
+  the leader's focused-window branch (`lib/leader.js`); its unit tests do. The new journeys would show the
+  hardware failure if it came back in the sandbox.
+- **Choice: a slot follows the layout shown.** After setup, a layout herdr switches to that has neither the mic
+  nor its hidden copy gets the hidden copy (`keepSlot`, `lib/placement.js`): in place on a layout the person owns
+  (one invisible float; nothing else changes), and on herdr's own layouts, which take no structural edit, our copy
+  is shown instead, as setup does: "<name>-mic" when it has a copy of the mic, else "<name>-key" ("Herdr + key"),
+  cloned when missing. So the person sees the same layout under our copy's title. The tree is read from the
+  layout's file by name, so a switch herdr has not finished can never write one layout over another.
+  - Who runs it: herdr closes the old layout's copies before it names the new layout (`switch_layout`), and a
+    closing copy gets 250 ms; in the sandbox that was sometimes too short to see the new name. So the closing mic
+    opens a "keeper": the mod as an empty window overlay, which outlives the switch (herdr closes windows before
+    the copies), waits up to a second for the new name, places the slot if needed and closes itself. A close for
+    any other reason (Remove or Add on the same layout, a quit) sees no new name and changes nothing.
+  - *Rejected: the hidden copy in every layout at setup*: changes layouts the person is not using, and misses
+    those made later. *Rejected: the key bound to `mod.open`*: works without a copy, but opens and closes a dialog
+    on every press and moves the keyboard. *Rejected: placing it from `close()` itself*: too little time (above).
+  - Left: a layout herdr starts on that never had a copy of the mod (before this version, or chosen while none ran)
+    has no slot until "Add the mic"; "Voice: start or finish" there offers it (design 23).
+- **The one-time notice.** A hidden copy placed for a reason carries it (`props.notice`: `skipped`, `removed`,
+  `switched`) and says it once per layout and reason (shared `herdr-voice.notices`), as a 10 s note at the slot,
+  once setup has ended and nothing else has the person's attention (no popup or setup, no dictation, no other
+  note; checked at start and on the heartbeat). Dictating there first counts as told. The button is the action
+  the person most likely wants:
+  - switched: "This layout has no mic · the key still dictates" with **Add the mic**, which adds it to the layout
+    shown: the mic was lost by a switch, not by a choice;
+  - removed: "Mic removed · the key still dictates" with **Settings**: they just took it out, so adding it straight
+    back would undo it; the settings have "Add the mic";
+  - skipped: "No mic · the key dictates" with **Settings**, for the same reason ("No mic: the key dictates" is
+    setup's own line for that step).
+- **Buttons by key.** The mic's notes had no keyboard path. "Voice: press the message's button"
+  (`herdr-voice.act`) runs the button of the note shown, as a click does, for every note.
 
 ## Risks / Trade-offs
 
