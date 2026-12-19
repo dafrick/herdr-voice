@@ -111,7 +111,7 @@ test("what the mic says when Earful needs setup", () => {
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { ConnectError, TimeoutError, connectEarful, connectFailure, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
+import { ConnectError, HELLO_ATTEMPTS, TimeoutError, connectEarful, connectFailure, isLoopbackUrl, withTimeout } from "../../mod/lib/earful.js";
 
 const now = () => Promise.resolve();
 const never = () => new Promise<never>(() => {});
@@ -157,6 +157,41 @@ test("a start that fails says why, once: Earful's own message, not “Couldn't s
   const crashed = await connectEarful({ exec: async () => ({ code: 101, stdout: "", stderr: "thread 'main' panicked\n" }), connect: never, bin: "earful", spawn: () => {}, sleep: now }).catch((e: unknown) => e);
   assert.equal(connectFailure(crashed), "Couldn't start Earful: thread 'main' panicked");
   assert.equal(connectFailure(new Error("boom")), "Couldn't start Earful: boom");
+});
+
+test("a connection closed before hello is answered is opened again, a few times", async () => {
+  // Earful closes a connection whose hello comes too late, or that newer connections pushed out of its pending
+  // places; the mod connects again instead of showing "Couldn't start Earful" at once.
+  const socketThat = (answers: boolean) => {
+    const replies: (string | null)[] = [];
+    let wake: (() => void) | null = null;
+    return {
+      async read() {
+        while (!replies.length) await new Promise<void>((r) => (wake = r));
+        const r = replies.shift();
+        if (r === null) throw new Error("closed");
+        return r;
+      },
+      async write(text: string) {
+        const m = JSON.parse(text);
+        replies.push(answers ? JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "hello" ? { protocol: "1.0.0" } : {} }) : null);
+        wake?.();
+      },
+      async close() {},
+    };
+  };
+  // Only the retry's own pause passes; the call timeouts never fire.
+  const sleep = (ms: number) => (ms < 1000 ? Promise.resolve() : never());
+  let opened = 0;
+  const { client } = await connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => socketThat(++opened >= 3), bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep });
+  assert.equal(opened, 3);
+  client.close();
+  opened = 0;
+  await assert.rejects(
+    connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => (opened++, socketThat(false)), bin: "earful", spawn: (c: { run(): Promise<void> }) => void c.run(), sleep }),
+    (e: InstanceType<typeof ConnectError>) => e.kind === "hello" && e.message === "Couldn't start Earful",
+  );
+  assert.equal(opened, HELLO_ATTEMPTS);
 });
 
 test("a URL that is not loopback is refused before connecting", async () => {

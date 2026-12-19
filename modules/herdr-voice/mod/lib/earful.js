@@ -258,6 +258,32 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
   } catch (e) {
     throw new ConnectError("start", "Couldn't start Earful", e?.message ?? String(e));
   }
+  // A service that closes the connection before answering `hello` is busy, or another program's connections pushed
+  // this one out of its pending places (harden-dependency-use design 5): connect again, a few times.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await openAndHello(info, { connect, spawn, sleep, topics });
+    } catch (e) {
+      if (!(e instanceof HelloClosed) || attempt >= HELLO_ATTEMPTS) throw e instanceof HelloClosed ? e.failure : e;
+      await sleep(HELLO_RETRY_MS);
+    }
+  }
+}
+
+/** How often `connectEarful` opens the WebSocket and says `hello` before it gives up, and the wait in between. */
+export const HELLO_ATTEMPTS = 3;
+const HELLO_RETRY_MS = 200;
+
+/** The connection closed before `hello` was answered: worth another try; `failure` is what to report if not. */
+class HelloClosed extends Error {
+  constructor(failure) {
+    super(failure.message);
+    this.failure = failure;
+  }
+}
+
+/** One attempt of `connectEarful`: the WebSocket, `hello` and the subscription. */
+async function openAndHello(info, { connect, spawn, sleep, topics }) {
   let socket;
   try {
     socket = await withTimeout(connect(info.url), "connecting", sleep);
@@ -266,14 +292,13 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
   }
   const client = new RpcClient(socket);
   spawn(client);
+  let hello;
   try {
-    const hello = await withTimeout(
+    hello = await withTimeout(
       client.call("hello", { token: info.token, client: { name: CLIENT_NAME, version: MOD_VERSION }, protocol: NEEDED_PROTOCOL }),
       "hello",
       sleep,
     );
-    await withTimeout(client.call("events.subscribe", { topics }), "subscribing", sleep);
-    return { client, hello };
   } catch (e) {
     client.close();
     if (e instanceof TimeoutError) throw new ConnectError("start", "Couldn't start Earful", e.message);
@@ -281,6 +306,15 @@ export async function connectEarful({ exec, connect, bin, spawn, sleep, topics =
       const kind = e.is(ERROR.protocol_too_old) ? ERROR.protocol_too_old : ERROR.protocol_too_new;
       throw new ConnectError(kind, protocolMessage(kind, e.data?.service_protocol), e.message);
     }
+    const failure = new ConnectError("hello", "Couldn't start Earful", e?.message ?? String(e));
+    throw e?.code === CONNECTION_CLOSED ? new HelloClosed(failure) : failure;
+  }
+  try {
+    await withTimeout(client.call("events.subscribe", { topics }), "subscribing", sleep);
+    return { client, hello };
+  } catch (e) {
+    client.close();
+    if (e instanceof TimeoutError) throw new ConnectError("start", "Couldn't start Earful", e.message);
     throw new ConnectError("hello", "Couldn't start Earful", e?.message ?? String(e));
   }
 }

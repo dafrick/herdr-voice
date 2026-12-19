@@ -26,8 +26,13 @@ pub fn sanitize(text: &str) -> String {
             '\n' | '\t' => out.push(c),
             // Unicode's line and paragraph separators are line breaks too.
             '\u{2028}' | '\u{2029}' => out.push('\n'),
-            // Bidirectional embeddings, overrides and isolates can make text read differently from what it is.
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+            // Bidirectional marks, embeddings, overrides and isolates (Unicode's Bidi_Control) can make text read
+            // differently from what it is.
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => {}
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -41,7 +46,10 @@ pub fn label(text: &str, max: usize) -> String {
     text.chars()
         .filter(|&c| {
             !(c.is_control()
-                || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+                || matches!(
+                    c,
+                    '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                ))
         })
         .take(max)
         .collect()
@@ -114,11 +122,13 @@ mod tests {
 
     #[test]
     fn sanitize_drops_bidirectional_controls() {
-        let trojan = "x\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}y";
+        // All twelve of Unicode's Bidi_Control characters.
+        let trojan = "x\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}y";
         assert_eq!(sanitize(trojan), "xy");
+        assert_eq!(label(trojan, 64), "xy");
         assert_eq!(
-            sanitize("\u{200f}\u{2070}"),
-            "\u{200f}\u{2070}",
+            sanitize("\u{200d}\u{2070}\u{061b}"),
+            "\u{200d}\u{2070}\u{061b}",
             "neighbours stay"
         );
     }

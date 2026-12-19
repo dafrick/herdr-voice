@@ -261,6 +261,22 @@ fn rpc_failure(error: RpcError) -> Failure {
     Failure::new(&code, message, hint)
 }
 
+/// A running service that did not accept the connection, or refused this client.
+fn running_failure(err: ClientError) -> Failure {
+    match err {
+        ClientError::Connection(why) => unreachable_failure(&why),
+        ClientError::Rpc(error) => rpc_failure(error),
+    }
+}
+
+fn unreachable_failure(why: &str) -> Failure {
+    Failure::new(
+        "service_unreachable",
+        format!("Earful is running but did not accept the connection: {why}"),
+        "Try again in a moment. If it keeps happening, another program may be holding Earful's connections open.",
+    )
+}
+
 fn service_failure(err: ClientError) -> Failure {
     match err {
         ClientError::Connection(why) => Failure::new(
@@ -297,6 +313,7 @@ fn start_failure(err: StartError) -> Failure {
     match err {
         StartError::Dir(err) => dir_failure(err),
         StartError::Rpc(error) => rpc_failure(error),
+        StartError::Unreachable(why) => unreachable_failure(&why),
         StartError::Spawn(why) => Failure::new(
             "start_failed",
             format!("Cannot start the service: {why}"),
@@ -370,7 +387,10 @@ fn version() -> Output {
 /// The running service's state, if one answers.
 fn running_state(paths: &Paths) -> Result<Option<(Client, State)>, Failure> {
     runtime()?.block_on(async {
-        let Some(mut client) = client::connect_running(paths).await.map_err(rpc_failure)? else {
+        let Some(mut client) = client::connect_running(paths)
+            .await
+            .map_err(running_failure)?
+        else {
             return Ok(None);
         };
         let state = client
@@ -469,7 +489,10 @@ fn stop(now: bool) -> Result<Output, Failure> {
         Output::new(json!({"running": false}), "Earful is not running.").next(&["earful status"])
     };
     runtime()?.block_on(async {
-        let Some(mut client) = client::connect_running(&paths).await.map_err(rpc_failure)? else {
+        let Some(mut client) = client::connect_running(&paths)
+            .await
+            .map_err(running_failure)?
+        else {
             return Ok(not_running());
         };
         client
@@ -646,7 +669,10 @@ fn no_session(why: &str) -> Failure {
 
 /// Connects to the running service and names the session: `id`, or the active one. Never starts the service.
 async fn active_session(paths: &Paths, id: Option<String>) -> Result<(Client, String), Failure> {
-    let Some(mut client) = client::connect_running(paths).await.map_err(rpc_failure)? else {
+    let Some(mut client) = client::connect_running(paths)
+        .await
+        .map_err(running_failure)?
+    else {
         return Err(no_session("Earful is not running"));
     };
     let id = match id {
@@ -720,7 +746,10 @@ fn cancel(id: Option<String>) -> Result<Output, Failure> {
 fn last() -> Result<Output, Failure> {
     let paths = paths()?;
     let result: Option<DictationResult> = runtime()?.block_on(async {
-        match client::connect_running(&paths).await.map_err(rpc_failure)? {
+        match client::connect_running(&paths)
+            .await
+            .map_err(running_failure)?
+        {
             Some(mut client) => client
                 .call::<ResultLast>(&Empty {})
                 .await

@@ -7,6 +7,8 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ### Changes since 0.1.0-rc.2
 
+- Connecting to Earful tries again, up to three times, when Earful closes the connection before it answers: on a
+  busy machine the first try could otherwise end in "Couldn't start Earful".
 - Save in the settings works again: it showed "cx is no longer valid: …" after saving, and Copy and Insert again
   could too. When saving fails, the settings say why in plain words.
 - Enter in the recording limit saves, as Enter does elsewhere in the settings.

@@ -15,7 +15,7 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - A connection must send `hello` within 500 ms (was 2 s), and its first message may be at most 4 KiB. When 16
   connections wait for their `hello`, a new one closes the oldest instead of being refused, so idle sockets
   opened by another program can no longer keep clients out.
-- Device names and the client names sessions show as their owner lose their control characters and are cut to 128
+- Device names and the client names sessions show as their owner lose their control characters and are cut to 200
   and 64 characters. The CLI's text output drops control characters too, so nothing it prints can carry a terminal
   escape sequence.
 - The CLI no longer trusts a `connection.json` that no running service holds the lock for (one left by a service

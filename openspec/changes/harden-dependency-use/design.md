@@ -121,8 +121,9 @@ The audit's peer-UID check (`NETLINK_SOCK_DIAG`) and a Unix-socket transport are
 
 ### 6. Names lose their control characters at the source
 `text::sanitize` already strips control and bidi characters from dictated text. Device names are cleaned and cut to
-128 characters in `audio/cpal_source.rs`, before they enter `Device`, the device list and errors; a device name
-comes from the system, so it is cut, not refused. Client names and versions from `hello` are cleaned and cut to 64
+200 characters in `audio/cpal_source.rs`, before they enter `Device`, the device list and errors; a device name
+comes from the system, so it is cut, not refused. 200 is the `device` setting's own limit, so a saved name still
+matches, and a saved name is cleaned the same way before it is compared. Client names and versions from `hello` are cleaned and cut to 64
 characters before they become `Session.owner`. They are cut rather than refused (local-server R3 suggests
 `config::check_text`, which refuses): refusing would lock out a client over its name, and the mod's name is fixed
 and short, so nothing legitimate is lost. The CLI also
@@ -205,7 +206,11 @@ or impostor service (decision 9).
 - If the probe gets the lock, no service holds it, so `connection.json` is stale: `connect_running` removes it and
   reports no service running, instead of connecting to whatever now listens on that port. It still never starts a
   service; the callers that start one today (`connect_or_start`) do so, and status-only commands report that none
-  runs. Mutual authentication in `hello` (the service proving it knows the token) is a protocol change
+  runs.
+- If the probe shows a service but the connection is closed before `hello` is answered (a busy service, or one a
+  flood keeps evicting the CLI from), `connect_running` tries again every 50 ms for 2 s, then fails with
+  `service_unreachable` ("Earful is running but did not accept the connection"). A running service is never
+  reported as not running. Mutual authentication in `hello` (the service proving it knows the token) is a protocol change
 left for later.
 
 ### 10. The clipboard is cleared after a while, only while Earful owns it
@@ -312,7 +317,11 @@ go on the owner's audit review page. PR #61 edits the same files, so this lands 
   in `detail`.
 - **A remote `DISPLAY` no longer gets the clipboard.** Someone running Earful on one host with `DISPLAY` pointing at
   another loses the clipboard sink there (`kept`, `clipboard_unavailable`, and the detail). `ssh -X` still works.
-- **Eviction lets a flood still slow clients down**, only no longer lock them out with a handful of idle sockets.
+- **Eviction lets a flood still slow clients down**, only no longer lock them out with a handful of idle sockets. A
+  sustained flood of plain TCP connects can still evict the CLI before its `hello` is answered every time, so
+  `earful finish` and `earful cancel` fail (with `service_unreachable` after 2 s of retries, never "not running");
+  the mod's hotkey keeps working over its live connection. The real fix is a peer-UID check on accept (local-server
+  R2(b), `NETLINK_SOCK_DIAG`), a later step.
 - **The clipboard clear changes behaviour for everyone.** Text pasted more than 60 s after the dictation is gone
   where the clear works. It differs by backend: X11 and `wl-copy` clear, Wayland with data-control (KDE, wlroots
   compositors) does not, and the person cannot easily tell which they have. The setting's description and the

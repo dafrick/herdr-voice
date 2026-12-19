@@ -211,9 +211,15 @@ impl Client {
     }
 }
 
-/// Connects to the running service. `Ok(None)` when none answers (no connection file, or a stale one); an error
-/// when one answers but refuses this client, such as a protocol mismatch (ADR 0010). Never starts it.
-pub async fn connect_running(paths: &Paths) -> Result<Option<Client>, RpcError> {
+/// How long [`connect_running`] keeps trying a service that holds its lock but closed the connection before `hello`
+/// was answered: one too busy, or one whose pending slots a flood of connections keeps evicting this client from.
+pub const RUNNING_RETRY: Duration = Duration::from_secs(2);
+
+/// Connects to the running service. `Ok(None)` when none runs (no connection file, or a stale one). An error when
+/// one answers but refuses this client, such as a protocol mismatch (`ClientError::Rpc`, ADR 0010), or when one
+/// holds the lock but did not accept the connection within [`RUNNING_RETRY`] (`ClientError::Connection`): it runs,
+/// so it is never reported as not running. Never starts it.
+pub async fn connect_running(paths: &Paths) -> Result<Option<Client>, ClientError> {
     let Some(info) = runtime::read_connection(&paths.runtime_dir) else {
         return Ok(None);
     };
@@ -223,10 +229,31 @@ pub async fn connect_running(paths: &Paths) -> Result<Option<Client>, RpcError> 
         runtime::remove_connection(&paths.runtime_dir, &info.token);
         return Ok(None);
     }
-    match Client::connect(&info).await {
-        Ok(client) => Ok(Some(client)),
-        Err(ClientError::Connection(_)) => Ok(None),
-        Err(ClientError::Rpc(error)) => Err(error),
+    let deadline = Instant::now() + RUNNING_RETRY;
+    loop {
+        let why = match Client::connect(&info).await {
+            Ok(client) => return Ok(Some(client)),
+            Err(ClientError::Rpc(error)) => return Err(ClientError::Rpc(error)),
+            Err(ClientError::Connection(why)) => why,
+        };
+        // It stopped meanwhile: then it is not running, as before.
+        let same =
+            runtime::read_connection(&paths.runtime_dir).is_some_and(|now| now.token == info.token);
+        if !same || !runtime::service_holds_lock(&paths.runtime_dir) {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            return Err(ClientError::Connection(why));
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// [`connect_running`]'s error as a [`StartError`].
+fn running_error(err: ClientError) -> StartError {
+    match err {
+        ClientError::Rpc(error) => StartError::Rpc(error),
+        ClientError::Connection(why) => StartError::Unreachable(why),
     }
 }
 
@@ -251,6 +278,8 @@ pub enum StartError {
     Spawn(io::Error),
     /// A service answered but refused this client.
     Rpc(RpcError),
+    /// A service runs (it holds the lock) but did not accept the connection.
+    Unreachable(String),
     /// The service it started stopped with an error before it served.
     Exited,
     /// It did not answer within [`START_TIMEOUT`].
@@ -261,7 +290,7 @@ pub enum StartError {
 /// A service that exits without serving but without an error (it found the lock of one that was stopping) is
 /// started again; one that exits with an error ends the wait at once.
 pub async fn connect_or_start(paths: &Paths) -> Result<Client, StartError> {
-    if let Some(client) = connect_running(paths).await.map_err(StartError::Rpc)? {
+    if let Some(client) = connect_running(paths).await.map_err(running_error)? {
         return Ok(client);
     }
     runtime::ensure_dir(&paths.runtime_dir).map_err(StartError::Dir)?;
@@ -269,7 +298,7 @@ pub async fn connect_or_start(paths: &Paths) -> Result<Client, StartError> {
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         sleep(Duration::from_millis(25)).await;
-        if let Some(client) = connect_running(paths).await.map_err(StartError::Rpc)? {
+        if let Some(client) = connect_running(paths).await.map_err(running_error)? {
             let _ = child.try_wait();
             return Ok(client);
         }

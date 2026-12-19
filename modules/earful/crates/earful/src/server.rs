@@ -105,6 +105,9 @@ pub struct Options {
     /// How long the whole send of one message to a client may take ([`WRITE_TIMEOUT`]); a client that has not
     /// taken it in by then is disconnected. Tests shorten it.
     pub write_timeout: Duration,
+    /// How long a connection may take from accept to a `hello` with the right token ([`HELLO_TIMEOUT`]). Tests
+    /// lengthen it where the timeout is not what they test.
+    pub hello_timeout: Duration,
     /// Watches each connection's requests and events; test mode logs them ([`Traffic`]). `None` in releases.
     pub traffic: Option<Arc<dyn Traffic>>,
 }
@@ -137,6 +140,7 @@ impl Options {
             backend: crate::variant::backend(),
             engine: Deps::system(None),
             write_timeout: WRITE_TIMEOUT,
+            hello_timeout: HELLO_TIMEOUT,
             traffic: None,
         }
     }
@@ -217,6 +221,8 @@ struct Shared {
     clients: Arc<Semaphore>,
     /// [`Options::write_timeout`].
     write_timeout: Duration,
+    /// [`Options::hello_timeout`].
+    hello_timeout: Duration,
     /// [`Options::traffic`].
     traffic: Option<Arc<dyn Traffic>>,
 }
@@ -369,6 +375,7 @@ impl Server {
             pending: Pending::default(),
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
             write_timeout: options.write_timeout,
+            hello_timeout: options.hello_timeout,
             traffic: options.traffic,
         };
         Ok(Server {
@@ -608,10 +615,15 @@ async fn serve_connection(
         () = async { drop(closing.wait_for(|c| *c).await) } => return,
         // A dropped sender (the service going away) closes it too.
         _ = &mut slot.evicted => return,
-        accepted = timeout(HELLO_TIMEOUT, accept(stream, &shared)) => accepted,
+        accepted = timeout(shared.hello_timeout, accept(stream, &shared)) => accepted,
     };
+    // The token is proved: the pending place goes now, before the reply is written, so no newer connection can
+    // evict this client while it waits for its reply.
     drop(slot);
-    let Ok(Some((ws, client, slot))) = accepted else {
+    let Ok(Some(proved)) = accepted else {
+        return;
+    };
+    let Some((ws, client, slot)) = admit(proved, &shared).await else {
         return;
     };
     let me = ClientConnection {
@@ -626,12 +638,13 @@ async fn serve_connection(
     drop(slot);
 }
 
-/// The handshake and `hello`. Returns the WebSocket, the client's name and its client slot, or `None` when the
-/// connection was refused (and closed).
-async fn accept(
-    stream: TcpStream,
-    shared: &Shared,
-) -> Option<(WebSocketStream<TcpStream>, String, OwnedSemaphorePermit)> {
+/// A connection whose `hello` carried the right token, not answered yet: the WebSocket, the request id, the reply
+/// and the client's name.
+type Proved = (WebSocketStream<TcpStream>, Value, Value, String);
+
+/// The handshake and `hello`, up to the token check. Returns the connection once the token is proved, or `None`
+/// when it was refused (and closed). A protocol mismatch is answered here, as before.
+async fn accept(stream: TcpStream, shared: &Shared) -> Option<Proved> {
     let ws_config = ws_config();
     let port = shared.port;
     let origins = shared.config.get().clients.allowed_origins;
@@ -660,22 +673,7 @@ async fn accept(
         }
     };
     match hello(&text, shared) {
-        Ok((id, result, client)) => {
-            let Ok(slot) = shared.clients.clone().try_acquire_owned() else {
-                close(&mut ws, CloseCode::Again, "too many clients").await;
-                return None;
-            };
-            if !send(
-                &mut ws,
-                Response::ok(id, result).to_text(),
-                shared.write_timeout,
-            )
-            .await
-            {
-                return None;
-            }
-            Some((ws, client, slot))
-        }
+        Ok((id, result, client)) => Some((ws, id, result, client)),
         Err(HelloFailure::Reply(response)) => {
             let _ = send(&mut ws, response.to_text(), shared.write_timeout).await;
             close(&mut ws, CloseCode::Policy, "protocol mismatch").await;
@@ -691,6 +689,28 @@ async fn accept(
             None
         }
     }
+}
+
+/// Gives a proved connection its client slot and its `hello` reply, within the write timeout. `None` when all client
+/// slots are taken (closed with "try again later") or the reply could not be written.
+async fn admit(
+    (mut ws, id, result, client): Proved,
+    shared: &Shared,
+) -> Option<(WebSocketStream<TcpStream>, String, OwnedSemaphorePermit)> {
+    let Ok(slot) = shared.clients.clone().try_acquire_owned() else {
+        close(&mut ws, CloseCode::Again, "too many clients").await;
+        return None;
+    };
+    if !send(
+        &mut ws,
+        Response::ok(id, result).to_text(),
+        shared.write_timeout,
+    )
+    .await
+    {
+        return None;
+    }
+    Some((ws, client, slot))
 }
 
 enum HelloFailure {

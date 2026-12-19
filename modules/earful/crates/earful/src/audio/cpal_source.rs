@@ -25,8 +25,9 @@ impl CpalSource {
 /// as they are taken, so it would fill the recording limit in under a second.
 const PSEUDO_DEVICES: &[&str] = &["null"];
 
-/// The longest device name kept; longer ones are cut.
-const MAX_DEVICE_NAME_CHARS: usize = 128;
+/// The longest device name kept; longer ones are cut. The `device` setting's own limit, so every name the list
+/// shows can be saved, and a name saved before names were cut still matches.
+const MAX_DEVICE_NAME_CHARS: usize = crate::config::MAX_DEVICE_CHARS;
 
 /// A device's name as Earful shows and stores it. It comes from the kernel (for USB, the device's own product
 /// string) or ALSA's configuration, so it may hold anything: control characters are dropped, so it cannot carry
@@ -93,7 +94,9 @@ impl AudioSource for CpalSource {
             DeviceChoice::System => (default(), false),
             DeviceChoice::Named(name) => {
                 let named = host.input_devices().ok().and_then(|mut it| {
-                    it.find(|d| usable_name(d).as_deref() == Some(name.as_str()))
+                    // The saved name cleaned the same way, so one saved with characters now dropped still matches.
+                    let wanted = clean_name(name);
+                    it.find(|d| usable_name(d).as_deref() == Some(wanted.as_str()))
                 });
                 match named {
                     Some(d) => (Some(d), false),

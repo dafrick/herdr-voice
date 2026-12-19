@@ -9,8 +9,8 @@ Names that come from devices and clients reach terminals without control charact
 ### Requirement: Device and client names are cleaned
 The system SHALL remove control characters, line and paragraph separators, and bidirectional-control characters
 from audio device names and from the client name and version given in `hello`, before it stores, sends or prints
-them. It SHALL then cut device names to 128 characters and client names and versions to 64 characters; it SHALL
-NOT refuse a device or a client for a long name.
+them. It SHALL then cut device names to 200 characters (the `device` setting's limit) and client names and
+versions to 64 characters; it SHALL NOT refuse a device or a client for a long name.
 
 #### Scenario: A device name with an escape sequence
 - **GIVEN** a microphone whose name contains `ESC [ 2 J`
