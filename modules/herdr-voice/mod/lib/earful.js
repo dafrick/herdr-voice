@@ -148,9 +148,14 @@ async function dataCopy(exec) {
   return home ? `${home}/earful/bin/current/earful` : null;
 }
 
-/** A semver version (ADR 0016's lock and `earful version`): numbers and pre-release identifiers, or null. */
+/**
+ * A version in the semver grammar (the lock's and `earful version`'s): numbers without leading zeros and dot-separated
+ * pre-release identifiers, none empty, a numeric one without leading zeros; build metadata is ignored. Else null.
+ */
 function parseSemver(text) {
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(text ?? "").trim());
+  const num = "(0|[1-9]\\d*)";
+  const id = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+  const m = new RegExp(`^${num}\\.${num}\\.${num}(?:-(${id}(?:\\.${id})*))?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`).exec(String(text ?? "").trim());
   return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : [] } : null;
 }
 
@@ -183,9 +188,10 @@ export function compareVersions(a, b) {
  * that one fits. Resolves `{ok: true, bin, version, protocol}`, or `{ok: false, need, found?}` where `need` is
  * `install` (none found) or `update` (only copies that are too old or too new; `found` says what was found).
  *
- * `pinned`: the version in the mod's lock file. The data-folder copy is the mod's own install, so when it is older
- * than that it needs an update too (`fit: "outdated"`, review of #57). One on PATH is the person's: it is used
- * whatever its version. A data copy newer than the lock (an older mod put back) is used as it is (design 10).
+ * `pinned`: the version in the mod's lock file. The copy in Earful's data folder, when older than that, is still
+ * used (its protocol fits, so dictation keeps working), marked `outdated: {pinned}`: setup and the settings offer
+ * the update (review of #57 and #58). One on PATH is the person's: used whatever its version, never marked. A data
+ * copy newer than the lock (an older mod put back) is used as it is (design 10).
  */
 export async function resolveEarful(exec, { pinned = null } = {}) {
   const found = [];
@@ -196,12 +202,12 @@ export async function resolveEarful(exec, { pinned = null } = {}) {
     const v = await version(exec, bin);
     if (!v) continue;
     const fit = protocolFit(v.protocol);
-    if (fit === "ok" && bin === data && pinned && compareVersions(v.version, pinned) === -1) {
-      found.push({ bin, ...v, fit: "outdated", pinned });
+    if (fit !== "ok") {
+      found.push({ bin, ...v, fit });
       continue;
     }
-    if (fit === "ok") return { ok: true, bin, version: v.version, protocol: v.protocol };
-    found.push({ bin, ...v, fit });
+    const outdated = bin === data && pinned && compareVersions(v.version, pinned) === -1;
+    return { ok: true, bin, version: v.version, protocol: v.protocol, ...(outdated ? { outdated: { pinned } } : {}) };
   }
   return found.length ? { ok: false, need: "update", found: found[0] } : { ok: false, need: "install" };
 }
@@ -210,7 +216,6 @@ export async function resolveEarful(exec, { pinned = null } = {}) {
 export function setupMessage(found) {
   if (found?.need !== "update") return "Earful, the dictation service, is not installed";
   const f = found.found ?? {};
-  if (f.fit === "outdated") return `Earful ${f.version} needs updating to ${f.pinned} · open setup`;
   return protocolMessage(f.fit === "too_new" ? ERROR.protocol_too_new : ERROR.protocol_too_old, f.protocol);
 }
 
