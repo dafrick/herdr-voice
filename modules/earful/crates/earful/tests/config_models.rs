@@ -1224,6 +1224,7 @@ async fn config_set_validates_writes_atomically_and_applies() {
         ),
         (json!({"device": ""}), "device"),
         (json!({"idle_exit_s": 0}), "idle_exit_s"),
+        (json!({"clipboard_clear_s": 86_401}), "clipboard_clear_s"),
     ] {
         let reply = call(&mut ws, 2, "config.set", json!({ "patch": patch })).await;
         assert_eq!(reply["error"]["code"], 1011, "{patch}: {reply}");

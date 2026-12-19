@@ -238,8 +238,9 @@ As built (`crates/earful/src/sink/`):
 - **`hc`.** `hc` from PATH with Earful's environment, so it reaches the core of the herdr session that started
   Earful, plus `HERDR_TELEMETRY=0` and `DO_NOT_TRACK=1`.
 - **Clipboard.** `arboard` (Wayland data-control, else X11), kept for the service's life because a Linux
-  clipboard is served by the program that set it; then `wl-copy` (Wayland) or `xclip` / `xsel` (X11) if
-  installed, which serve from their own process; else `clipboard_unavailable`. What `arboard` set is gone when
+  clipboard is served by the program that set it; then `wl-copy` (Wayland) if installed, which serves from its
+  own process; else `clipboard_unavailable`. (`harden-dependency-use` removed `xclip` / `xsel`, refuses an X11
+  display on another host, and adds `wl-copy --sensitive` and a timed clear.) What `arboard` set is gone when
   the service exits (idle exit), unless a clipboard manager took it. Copied text is sanitised like inserted text.
   For ADR 0013, `arboard` copies carry `x-kde-passwordManagerHint` (`secret`), the common Linux sign for
   clipboard managers to keep a copy out of their history; the command-line tools offer no such hint, so text

@@ -1678,6 +1678,35 @@ fn started_service_has_no_terminal() {
 }
 
 #[test]
+fn started_service_does_not_inherit_a_wayland_socket() {
+    // WAYLAND_SOCKET hands one process a connected socket by number; a long-lived service must not take it, and
+    // wayland-client's handling of it is unsound in a threaded process (wayland-rs #950).
+    let env = TestEnv::new("waysock");
+    let out = env
+        .command(&["service", "connect", "--json"])
+        .env("WAYLAND_SOCKET", "99")
+        .env("WAYLAND_DISPLAY", "wayland-test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let pid = env.connection().unwrap().pid;
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let vars: Vec<&[u8]> = environ.split(|&b| b == 0).collect();
+    assert!(
+        !vars.iter().any(|v| v.starts_with(b"WAYLAND_SOCKET=")),
+        "the service has WAYLAND_SOCKET"
+    );
+    assert!(
+        vars.contains(&&b"WAYLAND_DISPLAY=wayland-test"[..]),
+        "the service lost WAYLAND_DISPLAY"
+    );
+}
+
+#[test]
 fn missing_runtime_dir_is_not_created() {
     let env = TestEnv::new("no-xdg-run");
     let missing = env.root.join("gone");

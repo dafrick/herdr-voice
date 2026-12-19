@@ -463,6 +463,11 @@ fn no_clipboard_keeps_the_text() {
         let outcome = idle(&mut ws, Duration::from_secs(2)).await;
         assert_eq!(outcome["code"], "kept");
         assert_eq!(outcome["reason"], "clipboard_unavailable");
+        // Why, in the clipboard's own words (harden-dependency-use design 8).
+        assert_eq!(
+            outcome["detail"],
+            "the clipboard is not available: the test script has no clipboard"
+        );
         assert_eq!(
             ok(&mut ws, "result.last", json!({})).await["text"],
             "kept text"
@@ -471,6 +476,27 @@ fn no_clipboard_keeps_the_text() {
             error_code(&mut ws, "result.copy", json!({})).await,
             "clipboard_unavailable"
         );
+    });
+}
+
+#[test]
+fn copying_a_kept_result_again_sanitises_it() {
+    // A transcript holding an escape sequence: the sinks sanitise it, and so must `result.copy`, or a later paste
+    // would hand the sequence to a terminal.
+    let (env, info) = serve_script("copyesc", text_script("red \u{1b}[31mtext\u{7}", 0), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        idle(&mut ws, Duration::from_secs(2)).await;
+        for variant in ["final", "raw"] {
+            ok(&mut ws, "result.copy", json!({ "variant": variant })).await;
+            assert_eq!(
+                fs::read_to_string(clipboard_file(&env)).unwrap(),
+                "red [31mtext",
+                "{variant}"
+            );
+        }
     });
 }
 

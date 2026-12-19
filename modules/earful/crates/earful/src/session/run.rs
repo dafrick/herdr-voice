@@ -479,7 +479,10 @@ pub(super) async fn run(
     // A sink missing from this build (it was there at start) or one that failed outright keeps the text, as
     // every ending without delivery must (ADR 0012), and says which sink.
     let (delivery, detail) = match delivered {
-        Ok(Some(Some(delivery))) => (delivery, None),
+        Ok(Some(Some(mut delivery))) => {
+            let detail = delivery.detail.take();
+            (delivery, detail)
+        }
         Ok(Some(None)) => (
             crate::sink::delivery(OutcomeCode::ErrorInternal),
             Some(format!("sink {name} is not available in this build")),
@@ -490,7 +493,7 @@ pub(super) async fn run(
         ),
     };
     if let Some(detail) = &detail {
-        eprintln!("earful: {detail}");
+        eprintln!("earful: {}", crate::sink::text::label(detail, 500));
     }
     notes.extend(delivery.notes);
     let outcome = Outcome {

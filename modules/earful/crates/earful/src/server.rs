@@ -446,7 +446,17 @@ impl Server {
         let mut idle_since = Instant::now();
         tokio::pin!(shutdown);
         let exit = loop {
-            let idle = Duration::from_secs(settings.borrow_and_update().idle_exit_s.into());
+            let (idle, clear_s) = {
+                let config = settings.borrow_and_update();
+                (
+                    Duration::from_secs(config.idle_exit_s.into()),
+                    config.clipboard_clear_s,
+                )
+            };
+            shared
+                .engine
+                .clipboard()
+                .set_clear_after(crate::sink::clipboard::clear_after(clear_s));
             // A model download counts as activity, so the service does not exit in the middle of one.
             let no_sessions = state.borrow_and_update().sessions.is_empty()
                 && *downloads.borrow_and_update() == 0;
@@ -493,6 +503,8 @@ impl Server {
         })
         .await;
         connections.abort_all();
+        // Text kept for a timed clear goes with the service (harden-dependency-use design 10).
+        shared.engine.clipboard().release();
         exit
     }
 }

@@ -166,8 +166,15 @@ fn config_and_patch() {
     round_trip::<Config>(json!({
         "model": "base", "language": "auto", "vocabulary": ["PostgreSQL"],
         "rules": [{"from": "cloud code", "to": "Claude Code"}], "limit_s": 300, "device": "system",
-        "idle_exit_s": 600, "clients": {"allowed_origins": []}
+        "idle_exit_s": 600, "clipboard_clear_s": 60, "clients": {"allowed_origins": []}
     }));
+    // A protocol 1.1 service sends no `clipboard_clear_s`: it reads as the default.
+    let old: Config = serde_json::from_value(json!({
+        "model": "base", "language": "auto", "vocabulary": [], "rules": [], "limit_s": 300, "device": "system",
+        "idle_exit_s": 600, "clients": {"allowed_origins": []}
+    }))
+    .expect("a 1.1 config parses");
+    assert_eq!(old.clipboard_clear_s, CLIPBOARD_CLEAR_S_DEFAULT);
     let set = round_trip::<ConfigSetParams>(json!({"patch": {"model": "small.en"}}));
     assert_eq!(set.patch.language, None);
     // Nested settings are patched key by key.

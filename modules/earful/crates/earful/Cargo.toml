@@ -21,7 +21,9 @@ vulkan = ["whisper-rs/vulkan"]
 test-mode = ["dep:hound"]
 
 [dependencies]
-arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+# Pinned: the X11 reconnect in sink/clipboard.rs relies on arboard 3.7.0's private owner count (harden-dependency-use
+# design 8); a bump must re-check it.
+arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"
 earful-proto = { version = "0.1.0-rc.2", path = "../earful-proto" }
@@ -65,6 +67,8 @@ path = "../../tests/models/main.rs"
 
 [dev-dependencies]
 hound = "=3.5.1"
+# The X11 clipboard test sends arboard's window a synthetic DestroyNotify; the version arboard already uses.
+x11rb = "=0.13.2"
 
 # The herdr-terminal sink against a real, isolated herdr-core (task 6.3); needs `hc` on PATH.
 [[test]]

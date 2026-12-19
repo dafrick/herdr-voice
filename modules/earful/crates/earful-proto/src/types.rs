@@ -466,6 +466,10 @@ pub struct Delivery {
     pub reason: Option<Reason>,
     /// Notes, possibly none.
     pub notes: Vec<Note>,
+    /// What failed, in the sink's own words, for `kept` (since protocol 1.2.0), such as why the clipboard could not
+    /// be reached. Shown as is, never parsed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// Which text of a result to copy.
@@ -520,6 +524,13 @@ pub struct ClientsConfig {
     pub allowed_origins: Vec<String>,
 }
 
+/// The default `Config.clipboard_clear_s`, in seconds.
+pub const CLIPBOARD_CLEAR_S_DEFAULT: u32 = 60;
+
+fn default_clipboard_clear_s() -> u32 {
+    CLIPBOARD_CLEAR_S_DEFAULT
+}
+
 /// The service's settings, stored in `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
@@ -537,6 +548,12 @@ pub struct Config {
     pub device: String,
     /// Seconds without an active session before the service exits.
     pub idle_exit_s: u32,
+    /// Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0
+    /// keeps it until something else is copied. It applies on X11 and through `wl-copy`; on Wayland with
+    /// data-control the text stays until replaced. Since protocol 1.2.0; a 1.1 service's config, which lacks it,
+    /// reads as the default, 60.
+    #[serde(default = "default_clipboard_clear_s")]
+    pub clipboard_clear_s: u32,
     /// Which clients may connect.
     pub clients: ClientsConfig,
 }
@@ -565,6 +582,9 @@ pub struct ConfigPatch {
     /// See `Config.idle_exit_s`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_exit_s: Option<u32>,
+    /// See `Config.clipboard_clear_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipboard_clear_s: Option<u32>,
     /// See `Config.clients`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clients: Option<ClientsPatch>,

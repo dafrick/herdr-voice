@@ -73,20 +73,22 @@ pub fn delivery(code: OutcomeCode) -> Delivery {
         code,
         reason: None,
         notes: Vec::new(),
+        detail: None,
     }
 }
 
 /// Text that could not reach its target (`reason`): put it on the clipboard (`fallback_copied`), or keep it
 /// (`kept`) when the clipboard fails too. Nothing is typed anywhere and Enter is not pressed (ADR 0012).
 pub fn fallback(clipboard: &dyn Clipboard, text: &str, reason: Reason) -> Delivery {
-    let code = match clipboard.set_text(&text::sanitize(text)) {
-        Ok(()) => OutcomeCode::FallbackCopied,
-        Err(_) => OutcomeCode::Kept,
+    let (code, detail) = match clipboard.set_text(&text::sanitize(text)) {
+        Ok(()) => (OutcomeCode::FallbackCopied, None),
+        Err(e) => (OutcomeCode::Kept, Some(e.to_string())),
     };
     Delivery {
         code,
         reason: Some(reason),
         notes: Vec::new(),
+        detail,
     }
 }
 
@@ -227,7 +229,8 @@ mod tests {
                 Delivery {
                     code: OutcomeCode::FallbackCopied,
                     reason: Some(reason),
-                    notes: vec![]
+                    notes: vec![],
+                    detail: None,
                 }
             );
         }
@@ -246,7 +249,8 @@ mod tests {
             Delivery {
                 code: OutcomeCode::Kept,
                 reason: Some(Reason::TargetGone),
-                notes: vec![]
+                notes: vec![],
+                detail: Some("the clipboard is not available: no clipboard in this test".into()),
             }
         );
     }
