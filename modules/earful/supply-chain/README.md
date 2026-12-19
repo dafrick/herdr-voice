@@ -68,13 +68,16 @@ Otherwise `cargo vet inspect`. Certify with `cargo vet certify <crate> <version>
 An AI agent may write an audit, but it counts only once a person (not an agent) has reviewed and approved it:
 
 - Until then its notes start with `AI-agent audit (not a human attestation; human review pending).`
-- On approval, `who` becomes the reviewer and the pending note is removed: the notes start with `AI-agent audit.`
+- On approval, `who` becomes the code owner who approved it, as `@<handle> <email>` with their GitHub noreply
+  address (`@dafrick <8029749+dafrick@users.noreply.github.com>`), and the pending note is removed: the notes start
+  with `AI-agent audit.`
 - A rejected audit is deleted; the crate goes back to an exemption with an end (section 5), or gets a new audit.
 
-A pending audit counts as no audit yet. cargo-vet accepts it, so `vet-check` passes; until a check can tell the two
-apart, review applies the rule: a pull request does not accept a new crate or version on a pending audit alone, and a
-release that is not a pre-release does not ship a critical crate (ADR 0005) whose only audit is pending. Find them
-with `rg -n 'human review pending' audits.toml`.
+A pending audit counts as no audit yet. cargo-vet accepts it, and so does `vet-check`: an audit counts as approved
+only when `who` is `@<handle> <email>` with a handle in `.github/CODEOWNERS`. `vet-check` fails when any other `who`
+lacks the marker, or an approved one keeps it, and prints how many audits are pending. Until a check refuses them, review applies the rule: a pull request does not accept a new crate or version
+on a pending audit alone, and a release that is not a pre-release does not ship a critical crate (ADR 0005) whose
+only audit is pending. Find them with `rg -n 'human review pending' audits.toml`.
 
 For a `-sys` crate: audit the Rust, `build.rs` and packaging, and check that the bundled sources match the upstream
 tag it names (diff against a fresh checkout). The upstream library gets its own tier 1 or 2 note.
@@ -89,6 +92,26 @@ with `cargo tree -p earful -e normal,build --target <triple>`.
 Until the code owner has approved it, write `Approval pending (@<handle>);` in place of `Approved by @<handle> on
 <date>;`, keeping the end. `vet-check` accepts that only up to `PENDING_UNTIL` in `scripts/check/vet.ts`; the code
 owner moves that date or approves each exemption by putting in the approval line.
+
+## Reviews and decisions
+
+A crate family (the crates behind one job, such as downloads or the microphone) has a review file in
+[`reviews/`](reviews/): the full, dated report (governance, code review, risk, recommendation, remediation), a
+re-review date, and at the end a **Decision**: status (approved, rejected or pending), by whom, the date, any
+conditions and the owner's comments. Copy the shape of an existing file.
+
+- **Records stay short.** An audit of a family's crate has notes of one line plus `Review: reviews/<family>.md.`
+  A family's tier 1 or tier 2 `trusted` entry ends its notes with `Governance: reviews/<family>.md#<governance
+  heading>; re-review by <date>.`
+- **Re-review date.** Governance is checked again by then, even when no version changes: add a dated section to the
+  file and move the date.
+- **Decisions live in git.** The owner may decide on a review page, but it is only an inbox: a pull request applies
+  each decision to the Decision block and the records (`who`, the pending marker, conditions in the notes).
+- **Small audits** of a crate outside any family keep their notes inline in `audits.toml`: the notes are the whole
+  report, and `who` with the pull request that set it is the decision. A condition goes in the notes; a crate whose
+  report or the owner's comments do not fit in a paragraph gets a review file.
+- **Withheld findings.** The repo is public. A finding that is not yet fixed or reported upstream is summarised
+  without its details; the details stay with the reviewer until the owner has had it reported.
 
 ## When to come back
 
@@ -111,3 +134,6 @@ Dated; each holds as of its date and is not updated in place.
   wasm-bindgen and wasm-bindgen-macro-support, within the window Mozilla's cargo-vet project trusts their pipeline for. 15 exemptions became
   audits the owner approved. 18 crates (19 entries) stay exempt: whisper-rs, whose approval is pending while Earful
   moves to transcribe-cpp, and 17 crates no release target builds.
+- 2026-12-19, decided by @dafrick: 25 AI-agent audits approved; 31 still pending, among them dasp_sample 0.11.0,
+  which lacked the pending marker until then. Deep-audit reports for seven families are in `reviews/`, each pending
+  the owner's review.
