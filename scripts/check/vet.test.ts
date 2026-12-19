@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { checkVet } from "./vet.ts";
+import { approvers, auditApprovals, checkVet } from "./vet.ts";
 import { writeTree } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
@@ -12,7 +12,7 @@ const config = '\n# cargo-vet config file\n\n[cargo-vet]\nversion = "0.10"\n';
 const exemption = '\n[[exemptions.thirdparty]]\nversion = "1.0.0"\ncriteria = "safe-to-deploy"\nnotes = "Synthetic crate for a test. Approved by @owner on 2026-12-19; ends 2027-03-19."\n';
 
 /** A repo whose module depends on `thirdparty` 1.0.0 from a vendored crates.io source. */
-function treeWithThirdParty(supplyChainConfig: string): string {
+function treeWithThirdParty(supplyChainConfig: string, supplyChainAudits = "\n# cargo-vet audits file\n\n[audits]\n"): string {
   const root = goodTree();
   writeTree(root, {
     "modules/demo/Cargo.toml": manifest.replace("[workspace]", '[dependencies]\nthirdparty = "1.0.0"\n\n[workspace]'),
@@ -21,7 +21,7 @@ function treeWithThirdParty(supplyChainConfig: string): string {
     "modules/demo/vendor/thirdparty/src/lib.rs": "",
     "modules/demo/vendor/thirdparty/.cargo-checksum.json": '{"files":{},"package":null}',
     "modules/demo/supply-chain/config.toml": supplyChainConfig,
-    "modules/demo/supply-chain/audits.toml": "\n# cargo-vet audits file\n\n[audits]\n",
+    "modules/demo/supply-chain/audits.toml": supplyChainAudits,
     "modules/demo/supply-chain/imports.lock": "\n# cargo-vet imports lock\n",
   });
   execFileSync("cargo", ["generate-lockfile", "--offline"], { cwd: join(root, "modules/demo"), stdio: "ignore" });
@@ -111,4 +111,59 @@ test("fails on a pending approval without a handle or an end", () => {
     });
     assert.deepEqual(rules(problems), ["modules/demo/supply-chain/config.toml:7: vet.exemption-approval"], tail);
   }
+});
+
+const agent = "agentbox agent <agent@agentbox>";
+const owner = "@owner <owner@users.noreply.github.com>";
+const audit = (who: string, notes: string) =>
+  `\n# cargo-vet audits file\n\n[[audits.thirdparty]]\nwho = "${who}"\ncriteria = "safe-to-deploy"\nversion = "1.0.0"\nnotes = "${notes}"\n`;
+const pendingNotes = "AI-agent audit (not a human attestation; human review pending). Read it all.";
+const check = (who: string, notes: string) => auditApprovals("audits.toml", audit(who, notes), ["owner"]);
+
+test("accepts an audit marked pending, and one a listed approver approved", () => {
+  assert.deepEqual(check(agent, pendingNotes), { problems: [], pending: 1 });
+  assert.deepEqual(check("Someone Else <someone@example.org>", pendingNotes), { problems: [], pending: 1 });
+  assert.deepEqual(check(owner, "AI-agent audit. Read it all."), { problems: [], pending: 0 });
+  assert.deepEqual(check(owner, "Read it all."), { problems: [], pending: 0 });
+});
+
+test("fails on an unmarked audit whose who is not a listed approver as @handle <email>, and names its line", () => {
+  for (const who of [agent, "agentbox <agent@elsewhere>", "Owner <owner@users.noreply.github.com>", "@owner", "@stranger <s@example.org>"]) {
+    for (const notes of ["Read it all.", "AI-agent audit. Read it all."]) {
+      const { problems } = check(who, notes);
+      assert.deepEqual(rules(problems), ["audits.toml:4: vet.audit-approval"], `${who}: ${notes}`);
+      assert.match(problems[0].message, /human review pending/, who);
+    }
+  }
+});
+
+test("fails on an audit that names a listed approver but is still marked pending", () => {
+  const { problems } = check(owner, pendingNotes);
+  assert.deepEqual(rules(problems), ["audits.toml:4: vet.audit-approval"]);
+});
+
+test("reads the approvers from CODEOWNERS", () => {
+  const root = goodTree();
+  writeTree(root, { ".github/CODEOWNERS": "# @commented\n* @owner\n/docs/ @other-one @owner\n" });
+  assert.deepEqual(approvers(root).sort(), ["other-one", "owner"]);
+});
+
+test("fails on an AI agent's unmarked audit through the whole check", () => {
+  const tree = treeWithThirdParty(config, audit(agent, "Read it all."));
+  writeTree(tree, { ".github/CODEOWNERS": "* @owner\n" });
+  assert.deepEqual(rules(checkVet(tree, { offline: true })), ["modules/demo/supply-chain/audits.toml:4: vet.audit-approval"]);
+});
+
+test("passes on a crate whose only audit is pending, and notes how many audits await review", () => {
+  const notes: string[] = [];
+  const tree = treeWithThirdParty(config, audit(agent, pendingNotes));
+  assert.deepEqual(rules(checkVet(tree, { offline: true }, notes)), []);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^modules\/demo\/supply-chain\/audits\.toml: 1 AI-agent audit awaits a person's review/);
+});
+
+test("passes on an audit a code owner approved, through the whole check", () => {
+  const tree = treeWithThirdParty(config, audit(owner, "AI-agent audit. Read it all."));
+  writeTree(tree, { ".github/CODEOWNERS": "* @owner\n" });
+  assert.deepEqual(rules(checkVet(tree, { offline: true })), []);
 });
