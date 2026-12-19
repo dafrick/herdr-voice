@@ -105,13 +105,23 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
     // bundled, audited source (harden-dependency-use design 1). [env] in .cargo/config.toml says the same, but only
     // where the variable is unset.
     AWS_LC_SYS_USE_SYSTEM: "0",
+    // aws-lc-sys reads the target-specific form first, so it is pinned too (the allowlist already drops any
+    // inherited one).
+    [`AWS_LC_SYS_USE_SYSTEM_${arch}_unknown_linux_gnu`]: "0",
+    // Empty turns off a rustc wrapper a cargo config file might name; the allowlist drops inherited ones.
+    RUSTC_WRAPPER: "",
+    RUSTC_WORKSPACE_WRAPPER: "",
+    // Outranks every source of rustflags, cargo config files included; the Vulkan build sets its own below.
+    CARGO_ENCODED_RUSTFLAGS: "",
   };
   // whisper-rs-sys's shipped bindings cover the CPU builds, so bindgen, libclang and clang need not run there. They
-  // lack the Vulkan functions, so the Vulkan build still generates its own.
+  // lack the Vulkan functions, so the Vulkan build still generates its own. They were generated for x86_64 Linux;
+  // their layout asserts hold on aarch64 too (the aarch64 build compiles them), and the one type that differs there,
+  // `wchar_t` (signed in them, unsigned on aarch64), Earful does not use.
   if (variant !== "vulkan") env.WHISPER_DONT_GENERATE_BINDINGS = "1";
   // whisper-rs-sys asks for -lvulkan without a search path; in the dev shell Nix's compiler wrapper supplies it,
   // zig does not. Linking only records libvulkan.so.1; at run time the system's loader is used.
-  if (variant === "vulkan") env.RUSTFLAGS = `-L native=${vulkanLibDir}`;
+  if (variant === "vulkan") env.CARGO_ENCODED_RUSTFLAGS = ["-L", `native=${vulkanLibDir}`].join("\x1f");
   // cargo-zigbuild and zig keep their caches in XDG_CACHE_HOME; keep them beside the build.
   env.XDG_CACHE_HOME = join(targetDir, "..", "cache");
   if (arch === "x86_64") for (const k of ggmlV3) env[k] = variant === "v3" ? "ON" : "OFF";
@@ -131,12 +141,15 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
  */
 const buildAllowed = [
   /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LC_[A-Z_]+|TZ|TZDIR|LOCALE_ARCHIVE|TMPDIR|TMP|TEMP|TEMPDIR)$/,
-  /^(CARGO_HOME|SSL_CERT_FILE|SSL_CERT_DIR|SOURCE_DATE_EPOCH)$/,
+  /^(CARGO_HOME|RUSTUP_HOME|SSL_CERT_FILE|SSL_CERT_DIR|SOURCE_DATE_EPOCH)$/,
+  // To fetch crates behind a proxy. They change where bytes come from, not what is built: Cargo.lock pins the hashes.
+  /^(HTTPS_PROXY|https_proxy|HTTP_PROXY|http_proxy|ALL_PROXY|all_proxy|NO_PROXY|no_proxy|CARGO_HTTP_PROXY|CARGO_HTTP_CAINFO|CARGO_HTTP_TIMEOUT|CARGO_NET_RETRY)$/,
   // The Nix wrappers' store, role and hardening settings, by name. Not NIX_CFLAGS_COMPILE, NIX_LDFLAGS and their
   // kin: the wrappers add those to every compile and link, as CFLAGS would.
   /^(NIX_STORE|NIX_CC|NIX_BINTOOLS|NIX_ENFORCE_NO_NATIVE|NIX_HARDENING_ENABLE)$/,
   /^NIX_(CC|BINTOOLS|PKG_CONFIG)_WRAPPER_TARGET_HOST_[a-z0-9_]+$/,
-  /^(PKG_CONFIG|PKG_CONFIG_PATH|NIXPKGS_CMAKE_PREFIX_PATH)$/,
+  // Not PKG_CONFIG: it names a program whose output becomes link flags, as CC does; the crate finds `pkg-config` on PATH.
+  /^(PKG_CONFIG_PATH|NIXPKGS_CMAKE_PREFIX_PATH)$/,
 ];
 /** What only the Vulkan build may take as well: it is the one that runs bindgen, which needs libclang. */
 const bindgenAllowed = /^(LIBCLANG_PATH|BINDGEN_EXTRA_CLANG_ARGS(_.+)?)$/;
@@ -180,18 +193,52 @@ export function shippedBindingsProblems(variant: Variant, generated: string[], s
   return generated.some((g) => g !== shipped) ? ["whisper-rs-sys generated its bindings instead of using the shipped ones"] : [];
 }
 
-/** Reads the build scripts' outputs and checks them with `buildOutputProblems` and `shippedBindingsProblems`. */
-function buildScriptsCheck(root: string, buildDir: string, variant: Variant): void {
-  const outputs: BuildOutput[] = [];
-  const generated: string[] = [];
-  for (const unit of buildScriptUnits(buildDir)) {
-    if (existsSync(unit.output)) outputs.push({ crate: unit.crate, text: readFileSync(unit.output, "utf8") });
-    const bindings = join(unit.out, "bindings.rs");
-    if (unit.crate === "whisper-rs-sys" && existsSync(bindings)) generated.push(readFileSync(bindings, "utf8"));
+/** The library the bundled AWS-LC of aws-lc-sys `version` links as: its `links` name, `aws_lc_<version>`, plus `_crypto`. */
+export function bundledAwsLcLib(version: string): string {
+  return `aws_lc_${version.replaceAll(".", "_")}_crypto`;
+}
+
+/** What the build scripts need to be checked against: the locked aws-lc-sys version and whisper-rs-sys's shipped bindings. */
+export interface BuildScriptsExpect {
+  awsLcSysVersion: string;
+  shippedBindings: string;
+}
+
+/**
+ * Checks the build scripts' output in `buildDir` (a target's `build` folder). Each check needs its output to be
+ * there, so a missing or moved output fails rather than passes:
+ * - aws-lc-sys's newest run must link its bundled AWS-LC (`static=aws_lc_<version>_crypto`) and must not report a
+ *   system one;
+ * - whisper-rs-sys's newest run must be there for every variant and must not have fallen back to its shipped
+ *   bindings; for the CPU builds, its `bindings.rs` must be the shipped one.
+ * Only the newest run of each counts, so a reused target folder with runs of an older crate version still checks.
+ */
+export function buildScriptsProblems(buildDir: string, variant: Variant, expect: BuildScriptsExpect): string[] {
+  const units = existsSync(buildDir) ? buildScriptUnits(buildDir) : [];
+  const problems: string[] = [];
+  const aws = newestRun(units, "aws-lc-sys");
+  if (!aws) problems.push(`found no aws-lc-sys build script output in ${buildDir}`);
+  else {
+    const text = readFileSync(aws.output, "utf8");
+    problems.push(...buildOutputProblems([{ crate: "aws-lc-sys", text }]));
+    const lib = bundledAwsLcLib(expect.awsLcSysVersion);
+    if (!text.split("\n").includes(`cargo:rustc-link-lib=static=${lib}`)) problems.push(`aws-lc-sys did not link its bundled AWS-LC (no static ${lib})`);
   }
-  const problems = buildOutputProblems(outputs);
-  if (variant !== "vulkan") problems.push(...shippedBindingsProblems(variant, generated, readFileSync(join(cratePath(root, "whisper-rs-sys"), "src", "bindings.rs"), "utf8")));
-  if (problems.length) fail(problems.join("\n"));
+  const whisper = newestRun(units, "whisper-rs-sys");
+  if (!whisper) problems.push(`found no whisper-rs-sys build script output in ${buildDir}`);
+  else {
+    problems.push(...buildOutputProblems([{ crate: "whisper-rs-sys", text: readFileSync(whisper.output, "utf8") }]));
+    const bindings = join(whisper.out, "bindings.rs");
+    problems.push(...shippedBindingsProblems(variant, existsSync(bindings) ? [readFileSync(bindings, "utf8")] : [], expect.shippedBindings));
+  }
+  return problems;
+}
+
+/** The newest run of `crate`'s build script among `units`: the one whose output was written last. */
+function newestRun(units: BuildScriptUnit[], crate: string): BuildScriptUnit | undefined {
+  return units
+    .filter((u) => u.crate === crate && existsSync(u.output))
+    .sort((a, b) => statSync(b.output).mtimeMs - statSync(a.output).mtimeMs)[0];
 }
 
 /** A build script run's saved output and its `OUT_DIR`, by crate name. */
@@ -222,12 +269,59 @@ export function buildScriptUnits(buildDir: string): BuildScriptUnit[] {
   return units;
 }
 
-/** The source folder of the locked crate `name` in Earful's workspace, from `cargo metadata` (offline). */
-function cratePath(root: string, name: string): string {
-  const r = must(run("cargo", ["metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", "modules/earful/Cargo.toml"], { cwd: root }), "cargo metadata");
-  const pkg = (JSON.parse(r.stdout) as { packages: { name: string; manifest_path: string }[] }).packages.find((p) => p.name === name);
-  if (!pkg) fail(`${name} is not in Earful's Cargo.lock`);
-  return join(pkg.manifest_path, "..");
+/** The version of `name` in a Cargo.lock's text; undefined when it is not there, or there more than once. */
+export function lockedVersion(lock: string, name: string): string | undefined {
+  const versions = [...lock.matchAll(/^\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"/gm)].filter((m) => m[1] === name).map((m) => m[2]);
+  return versions.length === 1 ? versions[0] : undefined;
+}
+
+/**
+ * The source folder of crate `name` at `version` in cargo's registry under `cargoHome`, which the build has just
+ * fetched it into. Read from the folder, not from `cargo metadata`, which resolves the whole workspace and fails
+ * offline for crates the release does not build (test-mode's, other platforms').
+ */
+export function registryCratePath(cargoHome: string, name: string, version: string): string | undefined {
+  const src = join(cargoHome, "registry", "src");
+  if (!existsSync(src)) return undefined;
+  for (const index of readdirSync(src).sort()) {
+    const dir = join(src, index, `${name}-${version}`);
+    if (existsSync(join(dir, "Cargo.toml"))) return dir;
+  }
+  return undefined;
+}
+
+/** The build-script check for the release build in `buildDir`, failing the release on any problem. */
+function buildScriptsCheck(root: string, buildDir: string, variant: Variant, cargoHome: string): void {
+  const lock = readFileSync(join(root, "modules", "earful", "Cargo.lock"), "utf8");
+  const version = (name: string) => lockedVersion(lock, name) ?? fail(`${name} is not in Earful's Cargo.lock once`);
+  const whisperDir = registryCratePath(cargoHome, "whisper-rs-sys", version("whisper-rs-sys")) ?? fail(`whisper-rs-sys ${version("whisper-rs-sys")} is not in ${cargoHome}/registry/src`);
+  const problems = buildScriptsProblems(buildDir, variant, {
+    awsLcSysVersion: version("aws-lc-sys"),
+    shippedBindings: readFileSync(join(whisperDir, "src", "bindings.rs"), "utf8"),
+  });
+  if (problems.length) fail(`${problems.join("\n")}\n(after a crate bump, a reused target folder may need \`cargo clean\`)`);
+}
+
+/**
+ * Cargo config files the release build would read besides the repo's: `$CARGO_HOME/config[.toml]` and any
+ * `.cargo/config[.toml]` in a folder above the repo. They can set a rustc wrapper, rustflags, a linker or [env]
+ * (CFLAGS, GGML_*), the very inputs the allowlist keeps out, so the release refuses to build while one exists.
+ */
+export function foreignCargoConfigs(root: string, cargoHome: string): string[] {
+  const found: string[] = [];
+  const names = ["config", "config.toml"];
+  for (const n of names) if (existsSync(join(cargoHome, n))) found.push(join(cargoHome, n));
+  let dir = join(root, "..");
+  for (;;) {
+    for (const n of names) {
+      const f = join(dir, ".cargo", n);
+      if (existsSync(f) && !found.includes(f)) found.push(f);
+    }
+    const up = join(dir, "..");
+    if (up === dir) break;
+    dir = up;
+  }
+  return found;
 }
 
 /** The cargo features a variant's build turns on besides the defaults: the build and its test-mode check use these. */
@@ -340,13 +434,16 @@ export function earfulBuild(root: string, variant: Variant): void {
   // Test mode must not be in it (ADR 0021): the same check as `release-features-check`, for this variant's features.
   const testMode = checkRelease(root, { featureSets: [variantFeatures(variant)] });
   if (testMode.length) fail(testMode.map(formatProblem).join("\n"));
+  const cargoHome = process.env.CARGO_HOME || join(process.env.HOME ?? "/", ".cargo");
+  const configs = foreignCargoConfigs(root, cargoHome);
+  if (configs.length) fail(`cargo would read ${configs.join(", ")}, which can set a rustc wrapper, rustflags or [env] for the release build; move it away to build a release`);
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
   const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildProcessEnv(arch, variant, targetDir, vulkanLibDir), exactEnv: true });
   process.stdout.write(r.output);
   if (r.status !== 0) fail(`the ${variant} build failed`);
   const out = builtBinary(root, arch, variant);
   mkdirSync(join(out, ".."), { recursive: true });
-  buildScriptsCheck(root, join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build"), variant);
+  buildScriptsCheck(root, join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build"), variant, cargoHome);
   copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
   elfCheck(out, arch, variant);
 }

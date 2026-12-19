@@ -53,7 +53,8 @@ every feature.
   `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (with their `TARGET_`, `HOST_` and `_<target>` forms), changes the build, and
   the `[env]` defaults in `.cargo/config.toml` apply only where you have not set one. When a build behaves oddly,
   check `env | grep -E 'GGML|WHISPER|CMAKE|FLAGS'`, then `cargo clean -p whisper-rs-sys`. Release builds see only
-  the variables `buildProcessEnv` in `scripts/release.ts` allows.
+  the variables `buildProcessEnv` in `scripts/release.ts` allows (proxy variables included), and refuse to start
+  while a cargo config file exists in `$CARGO_HOME` or above the checkout.
 - `nix build .#earful` builds a Nix package from this source (`nix/earful.nix` says how); `just flake-build` builds
   it and runs `earful version --json`, but not the tests.
 

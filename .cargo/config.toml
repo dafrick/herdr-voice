@@ -17,3 +17,7 @@ GGML_BMI2 = "ON"
 # bundled, audited source everywhere (harden-dependency-use design 1). `force`, because plain [env] loses to a
 # variable already set in the shell; release builds and the Nix package set it too.
 AWS_LC_SYS_USE_SYSTEM = { value = "0", force = true }
+# aws-lc-sys reads the target-specific form before the plain one, so a shell's
+# AWS_LC_SYS_USE_SYSTEM_<target>=1 would win over the line above; `just aws-lc-check` checks what the builds did.
+AWS_LC_SYS_USE_SYSTEM_x86_64_unknown_linux_gnu = { value = "0", force = true }
+AWS_LC_SYS_USE_SYSTEM_aarch64_unknown_linux_gnu = { value = "0", force = true }

@@ -97,7 +97,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
+check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -144,6 +144,11 @@ cli-check: clerical-build earful-build
     export HOME="$dev/home" XDG_RUNTIME_DIR="$dev/run" XDG_CONFIG_HOME="$dev/config" XDG_DATA_HOME="$dev/data"
     export PATH="$PWD/modules/earful/target/debug:$PATH"
     modules/clerical/target/debug/clerical check --config modules/earful/clerical.toml -- modules/earful/target/debug/earful
+
+# Check that the builds `just test` made linked the AWS-LC bundled in aws-lc-sys, not a system one
+[group('check')]
+aws-lc-check:
+    node scripts/check/aws-lc.ts
 
 # Check that release builds leave out test mode, and that a released version has its CHANGELOG section; a new release feature set goes in scripts/check/release.ts
 [group('check')]

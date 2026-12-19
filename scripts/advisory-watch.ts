@@ -77,39 +77,69 @@ export function inRange(version: string, range: string): boolean | null {
   return true;
 }
 
-/** The problems: each advisory that affects a locked version, or whose range cannot be read for one. */
+/**
+ * The problems: each advisory that affects a locked version, whose range cannot be read for one, or that this
+ * script cannot read at all (no affected packages, or none it recognises, FIPS builds aside). The last two count as
+ * affecting, as the spec says: a person must look.
+ */
 export function advisoryProblems(repo: string, advisories: Advisory[], versions: Map<string, string>): string[] {
   const out: string[] = [];
+  const report = (a: Advisory, why: string) => out.push(`${repo}: ${a.ghsa_id} ${why}${a.summary ? `: ${a.summary}` : ""}${a.html_url ? ` ${a.html_url}` : ""}`);
   for (const a of advisories) {
+    let read = false;
     for (const v of a.vulnerabilities ?? []) {
-      const key = packageKey(v.package.name);
-      const locked = key && versions.get(key);
-      if (!key || !locked) continue;
       const range = v.vulnerable_version_range ?? "";
-      if (/fips/i.test(range)) continue;
+      if (/fips/i.test(v.package.name) || /fips/i.test(range)) {
+        read = true;
+        continue;
+      }
+      const key = packageKey(v.package.name);
+      if (!key) continue;
+      read = true;
+      const locked = versions.get(key);
+      if (!locked) continue;
       const hit = inRange(locked, range);
       if (hit === false) continue;
-      const why = hit === null ? `has a range this script cannot read ("${range}"); check it by hand` : `affects ${key} ${locked} ("${range}")`;
-      out.push(`${repo}: ${a.ghsa_id} ${why}${a.summary ? `: ${a.summary}` : ""}${a.html_url ? ` ${a.html_url}` : ""}`);
+      report(a, hit === null ? `has a range this script cannot read ("${range}"); check it by hand` : `affects ${key} ${locked} ("${range}")`);
+    }
+    if (!read) {
+      const names = (a.vulnerabilities ?? []).map((v) => v.package.name.trim()).join(", ");
+      report(a, `cannot be read (${names ? `packages: ${names}` : "no affected packages listed"}); check it by hand`);
     }
   }
   return out;
 }
 
-function fetchAdvisories(repo: string): Advisory[] {
+/** The advisories of one repository, or why they could not be listed. */
+export type Fetched = { advisories: Advisory[] } | { error: string };
+
+/** Lists a repository's advisories through `gh api`. */
+export function ghAdvisories(repo: string): Fetched {
   const r = spawnSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/security-advisories`], { encoding: "utf8" });
-  if (r.status !== 0) {
-    console.error(`${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd());
-    console.error(`advisory-watch: gh api repos/${repo}/security-advisories failed`);
-    process.exit(1);
+  if (r.status !== 0) return { error: `gh api repos/${repo}/security-advisories failed: ${`${r.stdout ?? ""}${r.stderr ?? r.error?.message ?? ""}`.trim()}` };
+  try {
+    return { advisories: (JSON.parse(r.stdout) as Advisory[][]).flat() };
+  } catch (e) {
+    return { error: `gh api repos/${repo}/security-advisories returned no JSON: ${(e as Error).message}` };
   }
-  return (JSON.parse(r.stdout) as Advisory[][]).flat();
+}
+
+/**
+ * The whole watch over `lock`, with `fetch` listing each repository's advisories. A repository that cannot be listed
+ * fails the watch with the reason, so an outage never reads as a clean result.
+ */
+export function watch(lock: string, fetch: (repo: string) => Fetched): { versions: Map<string, string>; problems: string[] } {
+  const { versions, problems } = lockedVersions(lock);
+  for (const repo of watched) {
+    const r = fetch(repo);
+    if ("error" in r) problems.push(r.error);
+    else problems.push(...advisoryProblems(repo, r.advisories, versions));
+  }
+  return { versions, problems };
 }
 
 if (import.meta.main) {
-  const lock = readFileSync(join(repoRoot, "modules", "earful", "Cargo.lock"), "utf8");
-  const { versions, problems } = lockedVersions(lock);
-  for (const repo of watched) problems.push(...advisoryProblems(repo, fetchAdvisories(repo), versions));
+  const { versions, problems } = watch(readFileSync(join(repoRoot, "modules", "earful", "Cargo.lock"), "utf8"), ghAdvisories);
   if (problems.length) {
     for (const p of problems) console.error(`modules/earful/Cargo.lock:1: advisory-watch: ${p}`);
     process.exit(1);
