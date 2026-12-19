@@ -110,7 +110,7 @@ Depends on `add-repo-foundation` (workspace, dev shell, CI, schema tooling, rele
   slowly (a busy machine) is waited for: the CLI waits up to 10 s for a service it started instead of 2 s, and stops
   at once when that service exits with an error; setup says why a start failed, once (test script
   `start_delay_ms`)
-- [ ] 7.17 Setup updates the Earful it installed when the lock pins a newer release (review of #57, finding 2):
+- [x] 7.17 Setup updates the Earful it installed when the lock pins a newer release (review of #57, finding 2):
   the data copy older than the lock's `version` (semver order with pre-releases) needs "Update Earful", the old
   service is stopped and the new one started; a newer data copy and any fitting PATH copy are kept (design 10);
   journey J1.2 "Earful older than the pinned release"
