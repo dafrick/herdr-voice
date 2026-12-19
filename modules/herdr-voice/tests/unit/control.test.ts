@@ -2,7 +2,7 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
+import { Control, DURATION, SIZE, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth } from "../../mod/lib/control.js";
 
 const session = (state: string, extra: Record<string, unknown> = {}) => ({
   id: "d-1", state, owner: "herdr-voice", started_at: "", recorded_ms: 1000, limit_ms: 300_000, target_label: "t1", device: "", ...extra,
@@ -331,4 +331,44 @@ test("a press looks for Earful again only for a setup state from the disk, and o
   c.looking = false;
   c.attempt("t1");
   assert.equal(c.pressIgnored(), true);
+});
+
+// The one-time notice of the mic's slot (design 24, spec "Control without the mic").
+
+test("each reason for a hidden copy has its notice and the button the person most likely wants", () => {
+  const switched = noticeForm("switched");
+  assert.equal(switched.text, "This layout has no mic · the key still dictates");
+  assert.deepEqual(switched.action, { label: "Add the mic", command: "add-mic" }, "the mic was lost without asking: add it here");
+  for (const [why, text] of [["removed", "Mic removed · the key still dictates"], ["skipped", "No mic · the key dictates"]]) {
+    const form = noticeForm(why);
+    assert.equal(form.text, text);
+    assert.deepEqual(form.action, { label: "Settings", command: "settings" }, `${why}: the person chose it; no undo`);
+  }
+  for (const why of ["switched", "removed", "skipped"]) {
+    assert.equal(noticeForm(why).kind, "note");
+    assert.equal(noticeForm(why).ms, DURATION.notice);
+  }
+  assert.equal(noticeForm(undefined), null);
+  assert.equal(noticeForm("other"), null);
+});
+
+test("a hidden copy's notice shows once per layout, after setup, when nothing else has the person's attention", () => {
+  const ready = { layout: "main-key", seen: {}, setupDone: true, popupOpen: false, busy: false };
+  assert.equal(noticeDue("switched", ready), true);
+  assert.equal(noticeDue("switched", { ...ready, seen: { "main-key": "switched" } }), false, "once");
+  assert.equal(noticeDue("removed", { ...ready, seen: { "main-key": "switched" } }), true, "another reason is news");
+  assert.equal(noticeDue("switched", { ...ready, seen: { mine: "switched" } }), true, "another layout is news");
+  assert.equal(noticeDue("skipped", { ...ready, setupDone: false }), false, "not while setup runs");
+  assert.equal(noticeDue("removed", { ...ready, popupOpen: true }), false, "not under the settings");
+  assert.equal(noticeDue("switched", { ...ready, busy: true }), false, "not over a dictation or another message");
+  assert.equal(noticeDue(null, ready), false);
+});
+
+test("a notice's width fits its words and its button", () => {
+  const c = new Control();
+  c.show(noticeForm("switched"));
+  const v = c.view();
+  assert.equal(v.kind, "note");
+  assert.equal(v.action.label, "Add the mic");
+  assert.ok(v.width >= textWidth("This layout has no mic · the key still dictates") + textWidth("Add the mic"));
 });

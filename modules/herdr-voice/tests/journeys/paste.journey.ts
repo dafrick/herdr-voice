@@ -191,7 +191,7 @@ test.describe("J1.3 When it can't paste as is", () => {
       });
       await journey.check("no-mic-shown", "No mic is drawn; a hidden copy answers the key", async () => {
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
-        await expect(herdr).toShowInMod(mod, "mic");
+        await expect(herdr).toShowInMod(mod, "nothing");
       });
       await journey.you("press-key-key-only", "You press Ctrl+Space in the agent's pane", () => herdr.key("space", "Control_L"));
       await journey.check("recording-key-only", "The control appears at the mic's spot while it records", async () => {
@@ -207,7 +207,7 @@ test.describe("J1.3 When it can't paste as is", () => {
         expect(earful.clipboard()).toBe(lines);
       });
       await journey.check("gone-again", "Once the message ends, the control disappears again", async () => {
-        await expect(herdr).toShowInMod(mod, "mic");
+        await expect(herdr).toShowInMod(mod, "nothing");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       });
     });
