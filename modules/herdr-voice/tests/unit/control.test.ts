@@ -309,3 +309,26 @@ test("a cancel from elsewhere shows Discarded after 800 ms while the connection 
     mock.timers.reset();
   }
 });
+
+test("a press looks for Earful again only for a setup state from the disk, and only once at a time (review of #58)", () => {
+  const c = new Control();
+  assert.equal(c.lookAgain(), false);
+  // Found nothing on disk (or only a copy that does not fit): Earful may have come since.
+  c.setup = { need: "install", message: "" };
+  assert.equal(c.lookAgain(), true);
+  c.setup = { need: "update", message: "" };
+  assert.equal(c.lookAgain(), true);
+  // The running service refused us (protocol mismatch): the binary on disk fits, so looking again would clear it and
+  // skip setup; the press opens setup instead.
+  c.setup = { need: "update", message: "", fromService: true };
+  assert.equal(c.lookAgain(), false);
+  // A second click while the first press looks is ignored, so two clicks never start two dictations.
+  c.setup = { need: "install", message: "" };
+  assert.equal(c.pressIgnored(), false);
+  c.looking = true;
+  assert.equal(c.pressIgnored(), true);
+  assert.equal(c.lookAgain(), false);
+  c.looking = false;
+  c.attempt("t1");
+  assert.equal(c.pressIgnored(), true);
+});
