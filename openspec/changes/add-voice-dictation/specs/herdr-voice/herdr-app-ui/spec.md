@@ -115,9 +115,10 @@ countdown) at 14 px, so they read at a glance on the 32 px control in light and 
 - **THEN** the word is 14 px beside an 18 px spinner, on the 32 px control
 
 ### Requirement: Control without the mic
-When the mic is not in the layout (removed, or skipped in setup), the system SHALL still show the control at the
-mic's usual spot while it has something to say (a dictation starting, recording, transcribing, its check mark,
-"Discarded", and notes) and hide it again after, so its messages never need a herdr-app notification.
+The mic SHALL stay optional. In whatever layout herdr shows after setup, the toggle key SHALL dictate and the
+control SHALL show at the mic's usual spot while it has something to say (starting, recording, transcribing, the
+check mark, "Discarded", notes), then hide again, so its messages never need a herdr-app notification. At rest the
+spot SHALL show nothing.
 
 #### Scenario: Mic not in the layout
 - **GIVEN** the person removed the mic, or skipped adding it in setup
@@ -125,6 +126,35 @@ mic's usual spot while it has something to say (a dictation starting, recording,
 - **THEN** the control appears at the bottom right of the terminal area while the dictation starts, records and
   transcribes, and shows the check mark or the message that ends it
 - **AND** then it disappears again; no herdr-app notification is posted
+
+#### Scenario: A layout switched to has no mic
+- **GIVEN** setup has ended and herdr shows a layout with the mic or its hidden copy
+- **WHEN** the person switches to a layout that has neither
+- **THEN** that layout gets the hidden copy: in place on a layout the person owns, or, on herdr's own layout, in
+  our copy of it ("Herdr + key"), which herdr then shows; our copy that already has the mic is shown instead
+- **AND** the spot says "This layout has no mic · the key still dictates" with "Add the mic", which adds the mic
+  to that layout, and dictating with the key there shows every state at the spot
+
+### Requirement: Saying once why there is no mic
+When the mic is left out (skipped in setup, removed, or missing from a layout herdr switched to), the spot SHALL
+say so once, briefly, with the button the person most likely wants, which SHALL also work from the keyboard.
+
+#### Scenario: Mic removed
+- **WHEN** the person removes the mic in the settings and closes them
+- **THEN** the spot says "Mic removed · the key still dictates" with "Settings", which opens the settings
+
+#### Scenario: Mic skipped in setup
+- **WHEN** the person chose "Skip, use the key" and setup has ended
+- **THEN** the spot says "No mic · the key dictates" with "Settings"
+
+#### Scenario: Once
+- **GIVEN** the spot said why the mic is not there in a layout
+- **THEN** it does not say it again in that layout for the same reason
+
+#### Scenario: The button by key
+- **GIVEN** the control shows a note with a button
+- **WHEN** the person runs "Voice: press the message's button" from the palette
+- **THEN** the button's action runs, as a click on it does
 
 ### Requirement: Busy states
 The system SHALL show a small "Busy" state naming where the active dictation is, with × to cancel it, when the
@@ -193,8 +223,8 @@ each, and right-clicking the mic SHALL offer the same list.
 ### Requirement: Mod places the mic on request
 The system SHALL offer a one-click action that adds the mic at the bottom right of the current layout's terminal
 area: in place on a layout the person owns, or, on a built-in layout, in a copy it makes and switches to after
-saying why. It SHALL change no layout without that click. The popup SHALL offer to remove the mic while it shows,
-and to add it whenever it does not, so it can always come back. The key and palette SHALL work without it.
+saying why. It SHALL change no layout without that click but the slot of "Control without the mic". The popup
+SHALL offer to remove the mic while it shows, and to add it whenever it does not, so it can always come back. The key and palette SHALL work without it.
 
 #### Scenario: Own layout
 - **GIVEN** the current layout is one the person made
@@ -260,9 +290,10 @@ or in `keys.json`. It SHALL NOT replace a binding the person already has for tha
 - **THEN** the popup does not change the toggle key and says it can change once the dictation ends
 
 ### Requirement: Palette entries
-The system SHALL add command palette entries to toggle dictation, cancel it, and open the herdr-voice popup's
-settings, each titled with "Voice: " first, so the person finds them all under the mod's name: "Voice: start or
-finish", "Voice: cancel" and "Voice: settings". "Voice: start or finish" SHALL work without a copy of the mod in
+The system SHALL add command palette entries to toggle dictation, cancel it, open the herdr-voice popup's
+settings, and press the button of the note the control shows, each titled with "Voice: " first, so the person finds
+them all under the mod's name: "Voice: start or finish", "Voice: cancel", "Voice: settings" and "Voice: press the
+message's button". "Voice: start or finish" SHALL work without a copy of the mod in
 the layout, and SHALL never show herdr's "unknown command" error (design 23).
 
 #### Scenario: From the palette
