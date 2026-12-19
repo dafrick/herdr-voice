@@ -887,10 +887,9 @@ Where decisions 10, 11 and 15 leave room, setup reads them as follows:
   ("Copied ✓", "Inserted ✓", "Saved ✓"). Save is disabled while nothing is unsaved, and the popup stays open after
   it. What takes effect at once says so in the footer instead, since Save stays off: a microphone ("Saved · applies
   to the next dictation"), a key, and Remove or Add the mic ("Mic removed ✓ · the key still dictates", "Mic added
-  ✓"; rc.2 trial). Otherwise the footer holds errors and the lock note. Enter in the recording limit saves; the
-  text areas keep Enter for new lines. Errors are plain words, never the protocol's, serde's or herdr's text
-  (`saveErrorText`); the raw text goes to the log. Handlers that await run in `cx.spawn` (`run`): a handler's own
-  `cx` ends with it, and rc.2's Save showed herdr's "cx is no longer valid" for that.
+  ✓" for 3 s; rc.2 trial). Otherwise the footer holds errors and the lock note. Enter in the recording limit saves;
+  the text areas keep Enter for new lines. Errors are plain words, never the protocol's, serde's or herdr's text;
+  the raw text goes to the log.
 - **Model list.** Every model of `models.list` except the voice activity model, with its download size and
   "installed". An installed pick waits for Save; one not installed is downloaded at once with `models.install`
   (which verifies and selects it), showing "Downloading <id> · N%" in the model row with "Cancel download"

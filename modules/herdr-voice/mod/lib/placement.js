@@ -6,6 +6,14 @@
 // Plain functions on layout trees, so Node tests them (tests/unit/placement.test.ts).
 
 export const MOD = "herdr-voice";
+
+/** A reason the mod itself gives for not placing the mic: plain words, fit to show (herdr's own errors are not). */
+export class PlacementError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "PlacementError";
+  }
+}
 export const MIC_ID = "herdr-voice-mic";
 /** herdr-app's own layouts, replaced on every start: edits go into a copy. */
 export const BUILT_IN = ["main", "terminals", "win98"];
@@ -58,7 +66,7 @@ export async function placeMic(herdr, { hidden = false, journey = false, waitMs 
     }
   }
   for (let waited = 0; herdr.shared("layout") !== copy; waited += 50) {
-    if (waited >= waitMs) throw new Error(`herdr did not switch to the copy “${copyTitle(name, { hidden })}”; nothing was changed`);
+    if (waited >= waitMs) throw new PlacementError(`herdr did not switch to the copy “${copyTitle(name, { hidden })}”; nothing was changed`);
     await herdr.sleep(50);
   }
   herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), { hidden, journey }), title: copyTitle(name, { hidden }) } });
@@ -114,7 +122,7 @@ export function withMic(layout, { hidden = false, journey = false } = {}) {
   if (journey) props.journey = true;
   const copy = withoutMic(layout);
   const node = tabNode(copy);
-  if (!node) throw new Error("this layout shows no terminals to put the mic over");
+  if (!node) throw new PlacementError("this layout shows no terminals to put the mic over");
   const block = { id: MIC_ID, content: { mod: MOD, props: hidden ? { ...props, hidden: true } : props }, edge: "bottom", align: "end" };
   node.floating = [...(node.floating ?? []), block];
   return copy;
