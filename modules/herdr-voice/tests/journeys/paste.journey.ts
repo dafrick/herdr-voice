@@ -158,6 +158,8 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInTerminal(other, "> Rename the config loader");
         await expect(herdr).not.toShowInTerminal(other, "sent:");
         await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓");
+        // "Inserted ✓" shows even when the step after the insert failed (review of #60): the footer must be clear.
+        await expect(herdr).not.toShowInMod(`${mod}/popup`, "Couldn't insert");
       });
     });
   });

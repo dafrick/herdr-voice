@@ -215,13 +215,14 @@ and to add it whenever it does not, so it can always come back. The key and pale
 - **GIVEN** the mic shows, on a layout the person owns or on the copy of a built-in layout setup made
 - **WHEN** they click "Remove the mic" in the popup
 - **THEN** the mic is gone from that layout, the hidden copy takes its place, and the key still dictates
-- **AND** the popup says "Mic removed ✓ · the key still dictates"; Save stays off, since the change is already made
+- **AND** the popup says "Mic removed ✓ · the key still dictates" for a few seconds; Save stays off, since the
+  change is already made
 
 #### Scenario: Add the mic again
 - **GIVEN** the mic is not in the shown layout
 - **WHEN** the person clicks "Add the mic" in the popup
 - **THEN** the mic appears at the bottom right, in place or, on a built-in layout, in our copy of it
-- **AND** the popup says "Mic added ✓"
+- **AND** the popup says "Mic added ✓" for a few seconds
 
 #### Scenario: Our copy is already there
 - **GIVEN** herdr shows its built-in "Herdr" layout, and our copy of it from an earlier setup exists without the

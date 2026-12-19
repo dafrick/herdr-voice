@@ -76,8 +76,8 @@ async function savedAs(herdr: Herdr, earful: Earful, key: string, value: string 
 /** What Save says when it fails for a reason the person can do nothing about (mod/lib/settings.js). */
 const SAVE_FAILED = "Couldn't save the settings; try again";
 
-/** What herdr says when a handler's `cx` is used after an await: what rc.2's Save showed on real hardware. */
-const STALE_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
+/** What a failed layout change says (popup.js placeMic); the mod's own reasons add theirs after a colon. */
+const LAYOUT_FAILED = "Couldn't change the layout; try again";
 
 /**
  * The settings' recording limit once their body is scrolled to the end, in window pixels: at (550, 526) in the
@@ -230,7 +230,7 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.outcome("copied", "The button says “Copied ✓”; the text is on the clipboard", async () => {
       await expect(herdr).toShowInMod(popup, "Copied ✓");
       await expect(herdr).not.toShowInMod(popup, "Copied to clipboard");
-      await expect(herdr).not.toShowInMod(popup, STALE_CX);
+      await expect(herdr).not.toShowInMod(popup, "Couldn't copy");
       expect(earful.clipboard()).toBe("Copy me");
     });
     await journey.check("copy-back", "Then it says “Copy” again", async () => {
@@ -249,7 +249,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.outcome("saved", "The button says “Saved ✓”, and the language is saved", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");
-      await expect(herdr).not.toShowInMod(popup, STALE_CX);
+      await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
       await savedAs(herdr, earful, "language", "en");
     });
     await journey.check("save-off", "Then Save is off again: nothing is unsaved", async () => {
@@ -296,7 +296,6 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.outcome("saved-several", "Save says “Saved ✓” and the settings stay open, with no error; German and 120 seconds are saved", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");
       await expect(herdr).toShowOverlay(mod);
-      await expect(herdr).not.toShowInMod(popup, STALE_CX);
       await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
       await savedAs(herdr, earful, "language", "de");
       await savedAs(herdr, earful, "limit_s", 120);
@@ -327,7 +326,6 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.outcome("saved-downloading", "Save says “Saved ✓” with no error; German is saved, and small goes on downloading", async () => {
       await expect(herdr).toShowInMod(popup, "Saved ✓");
-      await expect(herdr).not.toShowInMod(popup, STALE_CX);
       await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
       await expect(herdr).toShowInMod(popup, "Cancel download");
       await expect(herdr).toShowInMod(popup, "model:base");
@@ -542,7 +540,7 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowLayout("main-mic");
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       await expect(herdr).toShowInMod(popup, "Add the mic");
-      await expect(herdr).not.toShowInMod(popup, "Couldn't change the layout");
+      await expect(herdr).not.toShowInMod(popup, LAYOUT_FAILED);
     });
     await journey.you("dictate-on-copy", "You close the popup and press Ctrl+Space in the agent's pane", async () => {
       await herdr.key("Escape");
@@ -653,7 +651,7 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
       await herdr.waitFor(() => layoutTitle(herdr, "main-mic") === "Herdr + mic", waitMs, "the copy's title to be “Herdr + mic”");
       await expect(herdr).toShowInMod(popup, "Remove the mic");
-      await expect(herdr).not.toShowInMod(popup, "Couldn't change the layout");
+      await expect(herdr).not.toShowInMod(popup, LAYOUT_FAILED);
     });
   });
 
