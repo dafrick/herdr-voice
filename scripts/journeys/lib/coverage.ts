@@ -199,22 +199,76 @@ const arrowForwarder = new RegExp(String.raw`\(\s*method\s*,\s*params\s*\)\s*=>\
 /** The text before it in a forwarding method: `call(method, params) { [try {] return [await] x.`. */
 const methodForwarder = new RegExp(String.raw`(?:^|[\s;{}])(?:async\s+)?call\s*\(\s*method\s*,\s*params\s*\)\s*\{\s*(?:try\s*\{\s*)?return\s+(?:await\s+)?${receiver}\??\.$`);
 
-/** Each function or method the mod defines, by name: the parameter names of every definition. */
-function functionParams(sources: string[]): Map<string, string[][]> {
-  const defs = new Map<string, string[][]>();
-  const add = (name: string, params: string) => defs.set(name, [...(defs.get(name) ?? []), params.split(",").map((p) => p.split("=")[0].trim())]);
+/** One definition of a function or method: its parameter names, and whether a call can reach it bare or through an object. */
+interface Definition {
+  params: string[];
+  /** Called as `name(…)`: a function declaration or expression, or an arrow bound to a variable. */
+  bare: boolean;
+  /** Called as `object.name(…)`: a class or object member, or a function stored in a property. */
+  member: boolean;
+}
+
+/** The control-flow keywords, whose `(…) {` is no definition. */
+const controlWords = new Set(["if", "for", "while", "switch", "catch", "with"]);
+
+/** True when `head`, the text before a `(`, makes it a function's or method's parameter list: `function name`, or a member `name` at the start of a class or object member. */
+function startsDefinition(head: string): boolean {
+  if (/\bfunction\s*\*?\s*(?:[\w$]+\s*)?$/.test(head)) return true;
+  const name = /([\w$]+)\s*$/.exec(head);
+  return !!name && !controlWords.has(name[1]) && /(?:^|[;{},])\s*(?:(?:static|async|get|set)\s+|\*\s*)*$/.test(head.slice(0, name.index));
+}
+
+/** The index of the unmatched `(` that a point after `before` sits inside, or null. */
+function enclosingParen(before: string): number | null {
+  let depth = 0;
+  for (let j = before.length - 1; j >= 0; j--) {
+    const c = before[j];
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth > 0) depth--;
+      else return c === "(" ? j : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Each function or method the mod defines, by name: every definition. A `(` counts as a parameter list only when it
+ * belongs to a definition: `function name(…) {`, `name = function (…) {`, `name = (…) =>`, or a method `name(…) {`
+ * that starts a class or object member (after `;`, `{`, `}` or `,`, or a modifier). A call followed by a block on the
+ * next line (`const x = wrap(call)` then `{ … }`) is none of these.
+ */
+function functionParams(sources: string[]): Map<string, Definition[]> {
+  const defs = new Map<string, Definition[]>();
+  const add = (name: string, params: string, kind: Pick<Definition, "bare" | "member">) =>
+    defs.set(name, [...(defs.get(name) ?? []), { params: params.split(",").map((p) => p.split("=")[0].trim()), ...kind }]);
   for (const src of sources) {
-    for (const m of src.matchAll(/(?:\bfunction\s+|(?:^|[\s;{}])(?:async\s+)?)([\w$]+)\s*\(([^()]*)\)\s*\{/g)) add(m[1], m[2]);
-    for (const m of src.matchAll(/([\w$]+)\s*=\s*(?:async\s+)?\(([^()]*)\)\s*=>/g)) add(m[1], m[2]);
+    for (const m of src.matchAll(/\bfunction\s*\*?\s*([\w$]+)\s*\(([^()]*)\)\s*\{/g)) add(m[1], m[2], { bare: true, member: false });
+    // A member: at the start of a class or object member, not after `function` (above) or inside an expression.
+    for (const m of src.matchAll(/([\w$]+)\s*\(([^()]*)\)\s*\{/g)) {
+      if (!/\bfunction\s*\*?\s*$/.test(src.slice(0, m.index)) && startsDefinition(src.slice(0, m.index + m[0].indexOf("(")))) add(m[1], m[2], { bare: false, member: true });
+    }
+    // `name = function (…) {`, `name: function (…) {`, `name = (…) =>` and `name: (…) =>`; a variable is called bare, a
+    // property or field through an object, and a plain `name =` could be either.
+    for (const m of src.matchAll(/(?<![\w$])((?:(?:const|let|var)\s+)?)([\w$]+)\s*([=:])\s*(?:async\s+)?(?:function\s*\*?\s*[\w$]*\s*\(([^()]*)\)\s*\{|\(([^()]*)\)\s*=>)/g)) {
+      const declared = m[1] !== "";
+      add(m[2], m[4] ?? m[5], { bare: declared || m[3] === "=", member: !declared });
+    }
   }
   return defs;
 }
 
 /**
- * Where a value passed as an argument goes, given the text before it (ending in `(` or `,`): the callee, and whether
- * every definition of it in the mod names that parameter `call`; null when the text does not end inside a call.
+ * Where a value passed as an argument goes, given the text before it (ending in `(` or `,`): the callee, whether the mod
+ * defines something that call can reach, and whether every such definition names that parameter `call`; null when the
+ * text does not end inside a call.
+ *
+ * The receiver is matched only as far as the text shows it: `name(…)` can reach functions, `object.name(…)` only
+ * members. Which object it is (`this.picker.present(call)` against `ui.present(call)`) would take types, so two classes
+ * that both define `present` are not told apart; a member with that name in the mod is enough. That is safe while
+ * herdr's API builds no protocol names, and a member that does not name its parameter `call` still fails the check.
  */
-function passedTo(before: string, definitions: Map<string, string[][]>): { callee: string | null; named: boolean } | null {
+function passedTo(before: string, definitions: Map<string, Definition[]>): { callee: string | null; defined: boolean; named: boolean } | null {
   if (!/[(,]\s*$/.test(before)) return null;
   let depth = 0;
   let position = 0;
@@ -227,9 +281,11 @@ function passedTo(before: string, definitions: Map<string, string[][]>): { calle
         continue;
       }
       if (c !== "(") return null;
-      const callee = /([\w$]+)\s*$/.exec(before.slice(0, j))?.[1] ?? null;
-      const defs = callee ? definitions.get(callee) : undefined;
-      return { callee, named: !!defs && defs.every((params) => params[position] === "call") };
+      const head = /([\w$]+)\s*$/.exec(before.slice(0, j));
+      const callee = head?.[1] ?? null;
+      const viaObject = /\??\.\s*$/.test(before.slice(0, head?.index ?? j));
+      const defs = (callee ? definitions.get(callee) ?? [] : []).filter((d) => (viaObject ? d.member : d.bare));
+      return { callee, defined: defs.length > 0, named: defs.length > 0 && defs.every((d) => d.params[position] === "call") };
     } else if (c === "," && depth === 0) position++;
   }
   return null;
@@ -239,12 +295,12 @@ function passedTo(before: string, definitions: Map<string, string[][]>): { calle
  * Where a forwarder goes, given the text before it: null when its calls stay named `call` (it is stored as `call`, or
  * passed to a function whose parameter there is `call` in every definition), else the problem.
  */
-function forwarderDestination(before: string, definitions: Map<string, string[][]>): string | null {
+function forwarderDestination(before: string, definitions: Map<string, Definition[]>): string | null {
   if (/(?:^|[^\w$])call\s*[=:]\s*$/.test(before)) return null;
   const to = passedTo(before, definitions);
   if (!to) return "a (method, params) forwarder held by something not named `call`; the calls made through it would not be checked";
   if (to.named) return null;
-  if (!to.callee || !definitions.has(to.callee)) {
+  if (!to.callee || !to.defined) {
     return `a (method, params) forwarder passed to ${to.callee ?? "an expression"}, which the mod does not define, so the calls made through it cannot be checked`;
   }
   return `a (method, params) forwarder passed to ${to.callee}, whose parameter is not named \`call\`; the calls made through it would not be checked`;
@@ -273,17 +329,20 @@ const callPath = String.raw`(?:[\w$]+\??\.)*call`;
  * reads: a parameter named `call`; an argument where every definition of the callee names that parameter `call`; a
  * whole forwarder assigned to `call`; and a copy from one `call` to another (`this.call = this.link.call`).
  */
-function referenceProblem(before: string, after: string, dotted: boolean, definitions: Map<string, string[][]>): string | null {
+function referenceProblem(before: string, after: string, dotted: boolean, definitions: Map<string, Definition[]>): string | null {
   const name = dotted ? "`.call`" : "`call`";
   if (/^\s*[=:]\s*(?:async\s*)?\(\s*method\s*,\s*params\s*\)\s*=>/.test(after)) return null;
   if (new RegExp(String.raw`^\s*=\s*${callPath}\s*(?:;|\n|$)`).test(after)) return null;
   if (/(?:^|[^\w$.])(?:[\w$]+\??\.)*call\s*=\s*$/.test(before) && /^\s*(?:;|\n|$)/.test(after)) return null;
   if (/^\s*[,)]/.test(after)) {
-    // A parameter: the list is followed by a body. Its uses are each a `call(` the check reads.
-    if (!dotted && /^\s*(?:\{|=>)/.test(afterGroup(after) ?? "")) return null;
+    // A parameter: the list belongs to a definition (an arrow, or a function or method head) and is followed by a
+    // body. Its uses are each a `call(` the check reads. A call followed by a block is not one.
+    const open = enclosingParen(before);
+    const body = /^\s*(\{|=>)/.exec(afterGroup(after) ?? "")?.[1];
+    if (!dotted && open !== null && (body === "=>" || (body === "{" && startsDefinition(before.slice(0, open))))) return null;
     const to = passedTo(before, definitions);
     if (to?.named) return null;
-    if (to?.callee && definitions.has(to.callee)) {
+    if (to?.callee && to.defined) {
       return `${name} passed to ${to.callee}, whose parameter is not named \`call\`; the calls made through it would not be checked`;
     }
     if (to?.callee) return `${name} passed to ${to.callee}, which the mod does not define, so the calls made through it cannot be checked`;
