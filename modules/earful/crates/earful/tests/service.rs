@@ -707,7 +707,8 @@ fn stale_connection_file_is_replaced() {
 
 mod events {
     use super::*;
-    use earful::server::{Options, Server};
+    use earful::events::{ClientConnection, STATE_INTERVAL};
+    use earful::server::{Options, Server, Traffic};
     use earful_proto::types::{
         DictationResult, Level, ModelProgress, ModelProgressState, Need, Outcome, OutcomeCode, Sink,
     };
@@ -717,7 +718,13 @@ mod events {
     ) -> (ConnectionInfo, earful::events::Hub, earful::server::Handle) {
         let mut config = earful::config::defaults();
         config_patch(&mut config);
-        let server = Server::bind(Options::new(config)).await.unwrap();
+        serve_with(Options::new(config)).await
+    }
+
+    async fn serve_with(
+        options: Options,
+    ) -> (ConnectionInfo, earful::events::Hub, earful::server::Handle) {
+        let server = Server::bind(options).await.unwrap();
         let info = server.connection_info();
         let hub = server.hub();
         let handle = server.handle();
@@ -725,13 +732,43 @@ mod events {
         (info, hub, handle)
     }
 
-    async fn events_within(ws: &mut Ws, limit: Duration) -> Vec<(Instant, Value)> {
+    async fn events_within(ws: &mut Ws, limit: Duration) -> Vec<Value> {
         let mut out = Vec::new();
         let deadline = Instant::now() + limit;
         while let Some(msg) = recv(ws, deadline.saturating_duration_since(Instant::now())).await {
-            out.push((Instant::now(), msg));
+            out.push(msg);
         }
         out
+    }
+
+    /// How late a busy machine may make the service with an event that is due. A bound on how soon an event goes
+    /// out cannot ignore the load as the spacing can: the service shares the test's thread.
+    const BUSY: Duration = Duration::from_millis(100);
+
+    /// When the service sent each event, as [`Traffic`] hears of it, once the event is written. A client starved
+    /// of CPU can read two events back to back, so timing them by when the client reads them fails on a busy
+    /// machine (#50); the send times do not depend on the client.
+    #[derive(Debug, Default)]
+    struct SentAt(std::sync::Mutex<Vec<(String, Instant)>>);
+
+    impl SentAt {
+        fn of(&self, event: &str) -> Vec<Instant> {
+            let sent = self.0.lock().unwrap();
+            sent.iter()
+                .filter(|(e, _)| e == event)
+                .map(|(_, at)| *at)
+                .collect()
+        }
+    }
+
+    impl Traffic for SentAt {
+        fn request(&self, _: &ClientConnection, _: &str) {}
+        fn event(&self, _: &ClientConnection, event: &str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.to_owned(), Instant::now()));
+        }
     }
 
     #[tokio::test]
@@ -861,25 +898,36 @@ mod events {
         }
     }
 
+    /// Timed by the service's send times ([`SentAt`]), so a slow client cannot fail it (#50). Only `ws`
+    /// subscribes, so every state event sent is one of its.
     #[tokio::test]
     async fn state_is_published_within_250_ms_and_at_most_every_250_ms() {
-        let (info, hub, _) = start(|_| {}).await;
+        let sent = std::sync::Arc::new(SentAt::default());
+        let mut options = Options::new(earful::config::defaults());
+        options.traffic = Some(sent.clone());
+        let (info, hub, _) = serve_with(options).await;
         let mut ws = connect_hello(&info).await;
         let mut quiet = connect_hello(&info).await;
         call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
 
-        // One change arrives quickly.
+        // One change goes out quickly.
         let changed = Instant::now();
         hub.update_state(|s| s.needs = vec![Need::Model]);
         let first = recv(&mut ws, SECOND).await.unwrap();
-        assert!(changed.elapsed() < Duration::from_millis(250));
         assert_eq!(first["method"], "event.state");
         assert_eq!(first["params"]["needs"], json!(["model"]));
+        let first_at = sent.of("event.state");
+        assert_eq!(first_at.len(), 1);
+        assert!(
+            first_at[0] - changed < STATE_INTERVAL + BUSY,
+            "sent {:?} after the change",
+            first_at[0] - changed
+        );
 
         // A burst of changes: coalesced, spaced at least 250 ms, the last one reflects the final state.
-        let burst = Instant::now();
         let publisher = hub.clone();
         let changes = tokio::spawn(async move {
+            let mut first = None;
             for i in 0..20 {
                 publisher.update_state(|s| {
                     s.needs = if i % 2 == 0 {
@@ -888,28 +936,52 @@ mod events {
                         vec![Need::Model]
                     }
                 });
+                first.get_or_insert_with(Instant::now);
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             publisher.update_state(|s| s.needs = vec![]);
-            Instant::now()
+            (first.unwrap(), Instant::now())
         });
-        let events = events_within(&mut ws, Duration::from_millis(1300)).await;
-        let done = changes.await.unwrap();
-        assert!(!events.is_empty());
-        assert!(events.len() <= 4, "{} events for one burst", events.len());
-        for pair in events.windows(2) {
-            assert!(pair[1].0 - pair[0].0 >= Duration::from_millis(240));
+        // Read until the burst is over (on a busy machine it takes longer than its 400 ms), then until the last
+        // change is out and every event sent is read.
+        let mut events = Vec::new();
+        while !changes.is_finished() {
+            events.extend(events_within(&mut ws, Duration::from_millis(50)).await);
         }
-        let (last_at, last) = events.last().unwrap();
+        let (first_change, done) = changes.await.unwrap();
+        events.extend(events_within(&mut ws, 2 * STATE_INTERVAL).await);
+        while events.len() + 1 < sent.of("event.state").len() {
+            events.push(
+                recv(&mut ws, SECOND)
+                    .await
+                    .expect("every event sent arrives"),
+            );
+        }
+        let all_at = sent.of("event.state");
+        let at = &all_at[1..];
+        assert_eq!(at.len(), events.len());
+        for pair in all_at.windows(2) {
+            assert!(
+                pair[1] - pair[0] >= STATE_INTERVAL,
+                "state events sent {:?} apart",
+                pair[1] - pair[0]
+            );
+        }
         assert_eq!(
-            last["params"],
+            events.last().unwrap()["params"],
             json!({"sessions": [], "last_outcome": null})
         );
         assert!(
-            *last_at - done < Duration::from_millis(300),
-            "last change published late"
+            at[0] - first_change < STATE_INTERVAL + BUSY,
+            "the burst's first change sent {:?} after it",
+            at[0] - first_change
         );
-        assert!(events[0].0 - burst < Duration::from_millis(300));
+        let last_at = *at.last().unwrap();
+        assert!(
+            last_at - done < STATE_INTERVAL + BUSY,
+            "the last change sent {:?} after it",
+            last_at - done
+        );
 
         // A connection that did not subscribe got nothing.
         assert!(

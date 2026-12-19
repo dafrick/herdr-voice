@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use earful_proto::types::Device;
@@ -43,6 +43,8 @@ pub struct FileSource {
     pace: Pace,
     repeat: bool,
     first_audio_after: Duration,
+    /// Samples sent to the capture so far, shared by its clones.
+    sent: Arc<AtomicUsize>,
 }
 
 impl FileSource {
@@ -56,7 +58,14 @@ impl FileSource {
             pace: Pace::RealTime,
             repeat: false,
             first_audio_after: Duration::ZERO,
+            sent: Arc::default(),
         }
+    }
+
+    /// How many samples it has sent to the capture so far.
+    #[cfg(test)]
+    pub(crate) fn sent(&self) -> usize {
+        self.sent.load(Ordering::Relaxed)
     }
 
     /// Plays the samples over and over instead of ending (a steady tone).
@@ -434,6 +443,7 @@ impl FileSource {
                 Pace::RealTime => {
                     sink.push(chunk);
                     sent += chunk.len();
+                    self.sent.fetch_add(chunk.len(), Ordering::Relaxed);
                     let due = started
                         + Duration::from_secs_f64(sent as f64 / f64::from(self.sample_rate));
                     std::thread::sleep(due.saturating_duration_since(Instant::now()));
@@ -449,6 +459,7 @@ impl FileSource {
                         }
                     }
                     sent += chunk.len();
+                    self.sent.fetch_add(chunk.len(), Ordering::Relaxed);
                     if self.pace == Pace::Fast
                         && self.at_end == AtEnd::Silence
                         && sent > self.samples.len()

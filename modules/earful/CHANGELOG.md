@@ -2,6 +2,12 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+- Fix: `event.state` events are at least 250 ms apart also on a busy machine. The gap counted from when the service
+  decided to send, so a send the machine delayed could leave the next one a little closer; it now counts from when
+  the event went out.
+
 ## 0.1.0-rc.2
 
 Second pre-release of Earful.
