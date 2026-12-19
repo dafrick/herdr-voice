@@ -194,6 +194,53 @@ test("a connection closed before hello is answered is opened again, a few times"
   assert.equal(opened, HELLO_ATTEMPTS);
 });
 
+test("a WebSocket handshake Earful drops is tried again too, but not one that timed out (#71 review)", async () => {
+  // Earful counts a connection's time from the TCP accept, so under a flood it may drop one during the handshake:
+  // herdr's connect then rejects. The mod's own 10 s timeout (the test above) is not tried again.
+  const answering = () => {
+    const replies: string[] = [];
+    let wake: (() => void) | null = null;
+    return {
+      async read() {
+        while (!replies.length) await new Promise<void>((r) => (wake = r));
+        return replies.shift();
+      },
+      async write(text: string) {
+        const m = JSON.parse(text);
+        replies.push(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: m.method === "hello" ? { protocol: "1.0.0" } : {} }));
+        wake?.();
+      },
+      async close() {},
+    };
+  };
+  const sleep = (ms: number) => (ms < 1000 ? Promise.resolve() : never());
+  let opened = 0;
+  const helloTimes: number[][] = [];
+  const { client } = await connectEarful({
+    exec: connectExec("ws://127.0.0.1:5/"),
+    connect: async () => {
+      if (++opened < 3) throw new Error("connection reset during the handshake");
+      return answering();
+    },
+    bin: "earful",
+    spawn: (c: { run(): Promise<void> }) => void c.run(),
+    sleep,
+    onHello: (ms: number, attempt: number) => helloTimes.push([ms, attempt]),
+  });
+  assert.equal(opened, 3);
+  client.close();
+  // The time from the open socket to hello's reply, and which attempt it was, for the stress journey to log.
+  assert.equal(helloTimes.length, 1);
+  assert.ok(helloTimes[0][0] >= 0);
+  assert.equal(helloTimes[0][1], 3);
+  opened = 0;
+  await assert.rejects(
+    connectEarful({ exec: connectExec("ws://127.0.0.1:5/"), connect: async () => { opened++; throw new Error("reset"); }, bin: "earful", spawn: () => {}, sleep }),
+    (e: InstanceType<typeof ConnectError>) => e.kind === "start" && e.message === "Couldn't start Earful",
+  );
+  assert.equal(opened, HELLO_ATTEMPTS);
+});
+
 test("a URL that is not loopback is refused before connecting", async () => {
   let connected = false;
   await assert.rejects(

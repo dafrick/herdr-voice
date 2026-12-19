@@ -12,7 +12,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { Reconnects, connectEarful, dataHome, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
+import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
@@ -819,6 +819,7 @@ export class Popup {
         connect: (url) => WebSocket.connect(url),
         bin: found.bin,
         sleep: (ms) => cx.sleep(ms),
+        onHello: (ms, attempt) => helloTime(this.journey, ms, attempt),
         // The state (Save is disabled while a dictation is active) and the microphone picker's levels.
         topics: [TOPIC.state, TOPIC.devices, TOPIC.models],
         spawn: (client) =>

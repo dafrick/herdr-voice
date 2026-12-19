@@ -43,7 +43,7 @@ import {
   writeTextFile,
 } from "herdr";
 import { BARS, Control, DURATION, MAIN_NOTES, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf } from "./lib/control.js";
-import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, openPopupId, practiceHold } from "./lib/leader.js";
@@ -297,6 +297,7 @@ class Mic {
         bin: this.earful.bin,
         spawn: (c) => this.follow(c, cx),
         sleep: (ms) => cx.sleep(ms),
+        onHello: (ms, attempt) => helloTime(this.journey, ms, attempt),
       }));
     } catch (e) {
       if (e instanceof ConnectError && e.kind.startsWith("protocol_")) {
