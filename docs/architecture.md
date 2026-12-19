@@ -148,7 +148,8 @@ trait Sink {
 ```
 
 - `return`: the text goes to the client in `event.result` / `earful last`. The client inserts it.
-- `clipboard`: `arboard` (Wayland data-control or X11), then `wl-copy`, `xclip` or `xsel` if installed.
+- `clipboard`: `arboard` (Wayland data-control, or X11 on a display of this machine), then `wl-copy
+  --sensitive` if installed. Text is cleared after `clipboard_clear_s` (X11 and `wl-copy`).
 - `herdr-terminal`: `hc connect`, framed `terminal.attach` at the current size, never FOCUS or RESIZE, bracketed
   paste when the terminal enabled it, otherwise typed with line breaks joined into spaces (note `joined_lines`),
   control characters removed; with `send`, a carriage return after the paste, 64 KiB limit. Cargo feature `sink-herdr`, on in release builds.
@@ -257,7 +258,7 @@ own code owners. A module uses another only through its published interface (ADR
 | Baseline | glibc 2.35 (built on Ubuntu 22.04) | macOS 13 | Windows 10 |
 | Audio | ALSA (`libasound.so.2`); PipeWire and PulseAudio reach it through their ALSA plugins | CoreAudio; microphone permission | WASAPI |
 | GPU | Vulkan loader (`libvulkan.so.1`), already required by herdr-app; CPU fallback | Metal | Vulkan or CPU |
-| Clipboard sink | Wayland data-control or X11 through `arboard`, else `wl-copy`, `xclip` or `xsel` | system | system |
+| Clipboard sink | Wayland data-control or local X11 through `arboard`, else `wl-copy` | system | system |
 | Install | `curl` and `sha256sum` (mod one-click), Nix, `cargo binstall` | same; Homebrew later | PowerShell, later |
 
 herdr-app already guarantees a desktop session, a Vulkan driver and `curl` on Linux. Earful adds nothing to install by

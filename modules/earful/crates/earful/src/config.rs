@@ -32,6 +32,8 @@ pub const MAX_RULE_TO_CHARS: usize = 200;
 pub const LIMIT_S: std::ops::RangeInclusive<u32> = 1..=1800;
 /// The idle time's range, in seconds.
 pub const IDLE_EXIT_S: std::ops::RangeInclusive<u32> = 1..=86_400;
+/// The allowed `clipboard_clear_s`: 0 (keep) up to a day.
+pub const CLIPBOARD_CLEAR_S: std::ops::RangeInclusive<u32> = 0..=86_400;
 /// The longest device name, in characters.
 pub const MAX_DEVICE_CHARS: usize = 200;
 /// The most allowed origins.
@@ -61,6 +63,7 @@ pub fn defaults() -> Config {
         limit_s: 300,
         device: "system".into(),
         idle_exit_s: 600,
+        clipboard_clear_s: earful_proto::types::CLIPBOARD_CLEAR_S_DEFAULT,
         clients: ClientsConfig::default(),
     }
 }
@@ -75,6 +78,7 @@ pub fn apply(config: &mut Config, patch: ConfigPatch) {
         limit_s,
         device,
         idle_exit_s,
+        clipboard_clear_s,
         clients,
     } = patch;
     if let Some(v) = model {
@@ -97,6 +101,9 @@ pub fn apply(config: &mut Config, patch: ConfigPatch) {
     }
     if let Some(v) = idle_exit_s {
         config.idle_exit_s = v;
+    }
+    if let Some(v) = clipboard_clear_s {
+        config.clipboard_clear_s = v;
     }
     if let Some(v) = clients.and_then(|c| c.allowed_origins) {
         config.clients.allowed_origins = v;
@@ -210,6 +217,7 @@ const FILE_KEYS: &[&str] = &[
     "limit_s",
     "device",
     "idle_exit_s",
+    "clipboard_clear_s",
     "clients",
 ];
 const CLIENTS_KEYS: &[&str] = &["allowed_origins"];
@@ -322,6 +330,17 @@ pub fn validate(config: &Config, catalogue: &Catalogue) -> Result<(), Invalid> {
                 config.idle_exit_s,
                 IDLE_EXIT_S.start(),
                 IDLE_EXIT_S.end()
+            ),
+        ));
+    }
+    if !CLIPBOARD_CLEAR_S.contains(&config.clipboard_clear_s) {
+        return Err(invalid(
+            "clipboard_clear_s",
+            format!(
+                "is {}; it must be between {} (keep the text) and {} seconds",
+                config.clipboard_clear_s,
+                CLIPBOARD_CLEAR_S.start(),
+                CLIPBOARD_CLEAR_S.end()
             ),
         ));
     }

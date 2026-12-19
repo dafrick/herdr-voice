@@ -27,6 +27,7 @@
   ffmpeg,
   weston,
   xwayland,
+  xvfb,
   imagemagick,
   stress-ng,
   uv,
@@ -92,6 +93,8 @@ mkShell {
     # sandbox-input.py through uv.
     weston
     xwayland
+    # Earful's X11 clipboard test (tests/x11_clipboard.rs) runs a real X server.
+    xvfb
     imagemagick
     mesa
     herdr.herdr-app

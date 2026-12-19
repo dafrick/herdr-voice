@@ -153,6 +153,13 @@
             "$ref": "#/components/schemas/ClientsConfig",
             "description": "Which clients may connect."
           },
+          "clipboard_clear_s": {
+            "default": 60,
+            "description": "Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0\nkeeps it until something else is copied. It applies on X11 and through `wl-copy`; on Wayland with\ndata-control the text stays until replaced. Since protocol 1.2.0; a 1.1 service's config, which lacks it,\nreads as the default, 60.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "device": {
             "description": "The input device name, or `system` for the system default.",
             "type": "string"
@@ -211,6 +218,12 @@
           "clients": {
             "$ref": "#/components/schemas/ClientsPatch",
             "description": "See `Config.clients`."
+          },
+          "clipboard_clear_s": {
+            "description": "See `Config.clipboard_clear_s`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "device": {
             "description": "See `Config.device`.",
@@ -290,6 +303,10 @@
           "code": {
             "$ref": "#/components/schemas/OutcomeCode",
             "description": "How it ended."
+          },
+          "detail": {
+            "description": "What failed, in the sink's own words, for `kept` (since protocol 1.2.0), such as why the clipboard could not\nbe reached. Shown as is, never parsed.",
+            "type": "string"
           },
           "notes": {
             "description": "Notes, possibly none.",
@@ -1368,7 +1385,7 @@
       "name": "Apache-2.0"
     },
     "title": "Earful protocol",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "methods": [
     {

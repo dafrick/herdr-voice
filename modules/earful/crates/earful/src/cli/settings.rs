@@ -29,7 +29,7 @@ pub(super) enum ConfigCommand {
     /// Change settings, each given as KEY=VALUE. A value is TOML (numbers, ["lists"], [{from = "a", to = "b"}]);
     /// anything else is taken as text. Refused while a dictation is active.
     #[command(
-        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clients.allowed_origins.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run"
+        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, clients.allowed_origins.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run"
     )]
     Set {
         /// The settings to change.
@@ -93,6 +93,7 @@ const KEYS: &[&str] = &[
     "limit_s",
     "device",
     "idle_exit_s",
+    "clipboard_clear_s",
     "clients.allowed_origins",
 ];
 

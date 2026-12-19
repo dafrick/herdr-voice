@@ -333,6 +333,7 @@ fn inserted(notes: Vec<Note>) -> Delivery {
         code: OutcomeCode::Inserted,
         reason: None,
         notes,
+        detail: None,
     }
 }
 
@@ -452,7 +453,8 @@ fn a_terminal_that_is_gone_falls_back_to_the_clipboard() {
         Delivery {
             code: OutcomeCode::FallbackCopied,
             reason: Some(Reason::TargetGone),
-            notes: vec![]
+            notes: vec![],
+            detail: None,
         }
     );
     assert_eq!(*clipboard.copied.lock().unwrap(), vec!["two\nlines"]);
@@ -470,7 +472,8 @@ fn a_terminal_that_is_gone_falls_back_to_the_clipboard() {
         Delivery {
             code: OutcomeCode::Kept,
             reason: Some(Reason::TargetGone),
-            notes: vec![]
+            notes: vec![],
+            detail: Some("the clipboard is not available: none in this test".into()),
         }
     );
 }
@@ -543,7 +546,8 @@ fn without_a_running_core_none_is_started() {
         Delivery {
             code: OutcomeCode::FallbackCopied,
             reason: Some(Reason::TargetGone),
-            notes: vec![]
+            notes: vec![],
+            detail: None,
         }
     );
     assert_eq!(*clipboard.copied.lock().unwrap(), vec!["hello"]);
@@ -581,7 +585,8 @@ fn exactly_64_kib_is_one_paste_and_more_falls_back() {
         Delivery {
             code: OutcomeCode::FallbackCopied,
             reason: Some(Reason::TooLarge),
-            notes: vec![]
+            notes: vec![],
+            detail: None,
         }
     );
     std::thread::sleep(Duration::from_millis(300));

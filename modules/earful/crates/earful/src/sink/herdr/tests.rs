@@ -308,6 +308,7 @@ fn inserted(notes: Vec<Note>) -> Delivery {
         code: OutcomeCode::Inserted,
         reason: None,
         notes,
+        detail: None,
     }
 }
 
@@ -316,6 +317,7 @@ fn fallback_copied(reason: Reason) -> Delivery {
         code: OutcomeCode::FallbackCopied,
         reason: Some(reason),
         notes: vec![],
+        detail: None,
     }
 }
 
@@ -667,7 +669,8 @@ fn without_a_clipboard_the_text_is_kept_with_the_reason() {
             Delivery {
                 code: OutcomeCode::Kept,
                 reason: Some(reason),
-                notes: vec![]
+                notes: vec![],
+                detail: Some("the clipboard is not available: no clipboard in this test".into()),
             }
         );
         assert!(s.typed().is_empty());

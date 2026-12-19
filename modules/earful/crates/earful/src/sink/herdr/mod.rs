@@ -275,6 +275,7 @@ impl<C: Connector> Sink for HerdrSink<C> {
                 code: OutcomeCode::Inserted,
                 reason: None,
                 notes,
+                detail: None,
             },
             Err(e) => fallback(self.clipboard.as_ref(), text, e.reason()),
         }

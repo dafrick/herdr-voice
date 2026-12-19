@@ -21,10 +21,10 @@
 
 ## 4. Text out
 
-- [ ] 4.1 Remove the `xclip`/`xsel` fallback; reconnect arboard's X11 clipboard once per copy (one mutex-held handle; `detail` points to `earful service stop`), pin `arboard = "=3.7.0"`, an Xvfb test that runs in `just check`, and the upstream issue draft; `wl-copy --sensitive` with a retry without it; the clipboard error in `detail`; update `docs/architecture.md` and `add-voice-dictation`'s design
-- [ ] 4.2 `text::sanitize` in `result.copy`
-- [ ] 4.3 Remove `WAYLAND_SOCKET` when spawning the service; refuse a `DISPLAY` whose host is not this machine (loopback and Unix sockets allowed)
-- [ ] 4.4 `clipboard_clear_s` setting (protocol minor, 0 to 86400, default 60); the delay restarts at every copy; clear on X11 while owner; `wl-copy --foreground` killed after the delay and when the service exits, background mode for 0; draft upstream issue for Wayland data-control in the pull request
+- [x] 4.1 Remove the `xclip`/`xsel` fallback; reconnect arboard's X11 clipboard once per copy (one mutex-held handle; `detail` points to `earful service stop`), pin `arboard = "=3.7.0"`, an Xvfb test that runs in `just check`, and the upstream issue draft; `wl-copy --sensitive` with a retry without it; the clipboard error in `detail`; update `docs/architecture.md` and `add-voice-dictation`'s design
+- [x] 4.2 `text::sanitize` in `result.copy`
+- [x] 4.3 Remove `WAYLAND_SOCKET` when spawning the service; refuse a `DISPLAY` whose host is not this machine (loopback and Unix sockets allowed)
+- [x] 4.4 `clipboard_clear_s` setting (protocol minor, 0 to 86400, default 60); the delay restarts at every copy; clear on X11 while owner; `wl-copy --foreground` killed after the delay and when the service exits, background mode for 0; draft upstream issue for Wayland data-control in the pull request
 
 ## 5. Downloads
 

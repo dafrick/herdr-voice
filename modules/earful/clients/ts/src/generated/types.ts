@@ -48,6 +48,13 @@ export interface Config {
    */
   clients: ClientsConfig;
   /**
+   * Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0
+   * keeps it until something else is copied. It applies on X11 and through `wl-copy`; on Wayland with
+   * data-control the text stays until replaced. Since protocol 1.2.0; a 1.1 service's config, which lacks it,
+   * reads as the default, 60.
+   */
+  clipboard_clear_s?: number;
+  /**
    * The input device name, or `system` for the system default.
    */
   device: string;
@@ -85,6 +92,10 @@ export interface ConfigPatch {
    * See `Config.clients`.
    */
   clients?: ClientsPatch;
+  /**
+   * See `Config.clipboard_clear_s`.
+   */
+  clipboard_clear_s?: number;
   /**
    * See `Config.device`.
    */
@@ -138,6 +149,11 @@ export interface Delivery {
    * How it ended.
    */
   code: OutcomeCode;
+  /**
+   * What failed, in the sink's own words, for `kept` (since protocol 1.2.0), such as why the clipboard could not
+   * be reached. Shown as is, never parsed.
+   */
+  detail?: string;
   /**
    * Notes, possibly none.
    */
