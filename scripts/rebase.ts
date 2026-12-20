@@ -50,9 +50,19 @@ function checksOf(files: string[], ctx: Context): { checks: Map<string, string>;
   return { checks, every: null };
 }
 
+/** A path CI runs every check for, a script a check uses, or a path quick-check cannot map. */
+function everyCheckPath(f: string, ctx: Context): boolean {
+  return [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || ctx.selfScripts.has(f) || ctx.usedBy.has(f) || stepsFor(f, ctx) === null;
+}
+
 /** The decision from the files the pull request changes and the files `main` changed since the main CI tested. */
-export function decide(prFiles: string[], mainFiles: string[], ctx: Context): Verdict {
+export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mainDeleted: string[] = []): Verdict {
   if (mainFiles.length === 0) return { needed: false, why: "main has not changed since CI tested the pull request" };
+  // A pull request that changes what the checks are never ran its checks on main's new files.
+  const changesChecks = [...prFiles].sort().find((f) => everyCheckPath(f, ctx));
+  if (changesChecks) return { needed: true, why: `the pull request changes ${changesChecks}, which every check depends on, and main changed since CI ran` };
+  const deleted = [...mainDeleted].sort()[0];
+  if (deleted) return { needed: true, why: `main deleted or renamed ${deleted} since CI ran, which the docs and link checks read` };
   const pr = new Set(prFiles);
   const shared = [...new Set(mainFiles)].filter((f) => pr.has(f)).sort();
   if (shared.length) return { needed: true, why: `main changed ${shared.join(", ")} since CI ran, and so does the pull request` };
@@ -62,14 +72,10 @@ export function decide(prFiles: string[], mainFiles: string[], ctx: Context): Ve
     return { needed: true, why: name.startsWith("ADR") ? `main and the pull request both add ${name}` : `main and the pull request both change ${name}` };
   }
   // What CI runs every check for, a script a check uses, or a path quick-check cannot map.
-  const everyCheck = [...mainFiles].sort().find((f) =>
-    [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || ctx.selfScripts.has(f) || ctx.usedBy.has(f) || stepsFor(f, ctx) === null);
+  const everyCheck = [...mainFiles].sort().find((f) => everyCheckPath(f, ctx));
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
   const mine = checksOf(prFiles, ctx);
   const theirs = checksOf(mainFiles, ctx);
-  if (mine.every && theirs.checks.size) {
-    return { needed: true, why: `the pull request changes ${mine.every}, which every check depends on, and main changed ${[...theirs.checks.values()][0]}` };
-  }
   const both = [...theirs.checks.keys()].find((c) => mine.checks.has(c));
   if (both) {
     return { needed: true, why: `main changed ${theirs.checks.get(both)} and the pull request ${mine.checks.get(both)}: both run ${both}` };
@@ -95,11 +101,13 @@ const names = (out: string) => out.split("\0").filter(Boolean);
  * The files `head` changes against the `main` CI tested (`tested`), and the files `main` changed since. Both from
  * git, with renames as both sides.
  */
-export function changedSince(root: string, head: string, tested: string, main: string): { prFiles: string[]; mainFiles: string[] } {
+export function changedSince(root: string, head: string, tested: string, main: string): { prFiles: string[]; mainFiles: string[]; mainDeleted: string[] } {
   const base = git(root, ["merge-base", tested, head]).trim();
   return {
     prFiles: names(git(root, ["diff", "--no-renames", "--name-only", "-z", base, head])),
     mainFiles: names(git(root, ["diff", "--no-renames", "--name-only", "-z", tested, main])),
+    // Without rename detection a renamed file is a deletion too.
+    mainDeleted: names(git(root, ["diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", tested, main])),
   };
 }
 
@@ -139,8 +147,8 @@ export function verify(root: string, pr: string): Verdict {
   const tested = recordedBase(ci.databaseId);
   if (!tested) return { needed: true, why: "CI did not record the main it tested (the ci-base artifact); rebase to run it again" };
   git(root, ["fetch", "--quiet", "origin", "main", `pull/${pr}/head`]);
-  const { prFiles, mainFiles } = changedSince(root, head, tested, "origin/main");
-  return decide(prFiles, mainFiles, contextIn(root));
+  const { prFiles, mainFiles, mainDeleted } = changedSince(root, head, tested, "origin/main");
+  return decide(prFiles, mainFiles, contextIn(root), mainDeleted);
 }
 
 /** CI: write the main this run tests, the first parent of the merge commit actions/checkout made, to `file`. */
