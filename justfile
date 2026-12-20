@@ -33,11 +33,21 @@ model-test:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features test-mode --test models
 
-# Measure Earful's nightly performance metrics (nightly-performance design 5): fetch the checksummed models, build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json
+# Measure Earful's nightly performance metrics (nightly-performance design 5): fetch the checksummed models, build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json and night.json; on GitHub, skip a commit the last night measured
 [group('dev')]
 perf-run:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
     node scripts/dev.ts env -- node scripts/perf.ts run
+
+# Compare tonight's night (.dev/perf/night.json) with the earlier nights of its source and CPU model (on GitHub, the perf.yml artifacts) and write the summary (nightly-performance design 9, 12)
+[group('dev')]
+perf-report source:
+    node scripts/perf.ts report {{quote(source)}}
+
+# Open an issue labelled perf-job for a failed nightly performance run, or comment on the open one (CI, with GH_TOKEN)
+[group('dev')]
+perf-failure-report:
+    node scripts/ci-issue.ts perf-job "Nightly performance run failed" 'Run `just perf-run` to reproduce it (nightly-performance design 5).'
 
 # Open an issue labelled model-test for a failed nightly model test, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]

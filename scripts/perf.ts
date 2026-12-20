@@ -14,7 +14,8 @@
 // modules/earful/tests/perf/metrics.json, and every metric there that needs only the test-mode build.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
 import { cacheFolder } from "./model-cache.ts";
@@ -157,6 +158,8 @@ export const tolerances: Record<string, { share: number; floor: number }> = {
 const referenceNights = 14;
 const minimumNights = 5;
 const windowDays = 60;
+/** How long a night's artifact is kept (design 7). */
+const keptDays = 90;
 
 const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 
@@ -343,6 +346,164 @@ export function readReferenceBlock(body: string, metric: string): FrozenReferenc
   return found.length === 1 ? found[0] : "tampered";
 }
 
+// ---- A night, its window and its summary (design 12) -------------------------------------------------------------
+
+/** A night as stored in its `night.json` artifact: the medians `assess` reads, and every run's sample. */
+export interface NightFile extends Night {
+  schema: 1;
+  image?: string;
+  runs: Record<string, number[]>;
+}
+
+/** The largest spread of a metric over a night's runs, (max − min) / median, before the night is invalid. */
+const maxSpread = 0.2;
+
+/** A night from `runs.json` (`{runs, samples}`): each metric's median, invalid with reason `spread` when a metric's runs differ too much. */
+export function nightFrom(
+  runs: { runs: number; samples: Record<string, number[]> },
+  about: { source: string; cpu_model?: string; image?: string; commit: string; night: string },
+): NightFile {
+  const metrics: Record<string, number> = {};
+  let spread = false;
+  for (const [name, values] of Object.entries(runs.samples)) {
+    const m = medianOf(values);
+    metrics[name] = m;
+    if (m > 0 && (Math.max(...values) - Math.min(...values)) / m > maxSpread) spread = true;
+  }
+  return { schema: 1, ...about, valid: !spread, ...(spread ? { reason: "spread" } : {}), metrics, runs: runs.samples };
+}
+
+/** The CPU model `/proc/cpuinfo` names. */
+export function cpuModel(cpuinfo: string): string | undefined {
+  return cpuinfo.match(/^model name\s*:\s*(.+?)\s*$/m)?.[1];
+}
+
+export type Gh = (args: string[]) => string;
+
+const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** A downloaded night, or undefined when it lacks what the comparison reads (the full schema is perf-ingest's). */
+function asNight(v: unknown): Night | undefined {
+  const n = v as Partial<Night> | null;
+  if (!n || typeof n !== "object" || typeof n.source !== "string" || !isDate(n.night) || typeof n.valid !== "boolean") return undefined;
+  if (typeof n.commit !== "string" || !/^[0-9a-f]{40}$/.test(n.commit)) return undefined;
+  if (!n.metrics || typeof n.metrics !== "object" || !Object.values(n.metrics).every((x) => typeof x === "number" && Number.isFinite(x))) return undefined;
+  return n as Night;
+}
+
+/**
+ * The earlier nights the comparison reads (design 7, 8): the `night` artifacts of successful `perf.yml` runs on
+ * `main` from the 90 days they are kept, from `want`'s source and CPU model, oldest first. All of them, not only
+ * the reference's 60 days: the nights before a step up keep it out of the reference. A run on another branch is never
+ * downloaded, whatever the listing's filter said.
+ */
+export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string): Night[] {
+  const listed = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/perf.yml/runs?branch=main&status=success&per_page=100`])) as {
+    workflow_runs: { id: number; head_branch: string; created_at: string }[];
+  };
+  const nights: Night[] = [];
+  for (const run of listed.workflow_runs) {
+    if (run.head_branch !== "main" || day(want.today) - day(run.created_at.slice(0, 10)) > keptDays) continue;
+    const artifacts = JSON.parse(gh(["api", `repos/${repo}/actions/runs/${run.id}/artifacts`])) as { artifacts: { name: string; expired: boolean }[] };
+    if (!artifacts.artifacts.some((a) => a.name === "night" && !a.expired)) continue;
+    const into = join(dir, String(run.id));
+    mkdirSync(into, { recursive: true });
+    gh(["run", "download", String(run.id), "-R", repo, "-n", "night", "-D", into]);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(join(into, "night.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const n = asNight(parsed);
+    if (n && n.source === want.source && n.cpu_model === want.cpu_model) nights.push(n);
+  }
+  return nights.sort((a, b) => a.night.localeCompare(b.night));
+}
+
+/** The commit of the newest night. */
+export function lastCommit(nights: Night[]): string | undefined {
+  return nights.at(-1)?.commit;
+}
+
+/** Text from a night for a code span: no backticks, no line breaks. */
+const span = (text: string) => `\`${text.replace(/[`\r\n]+/g, " ").replace(/\s+/g, " ").trim()}\``;
+
+/** The job summary of design 9: one table, metric by metric. */
+export function summary(source: string, cpu: string | undefined, assessments: Assessment[], metrics: Metric[]): string {
+  const unit = (m: Metric | undefined) => (m ? ` ${m.unit}` : "");
+  const fmt = (v: number | undefined, m: Metric | undefined) => (v === undefined ? "–" : `${Number(v.toPrecision(6))}${unit(m)}`);
+  const budget = (m: Metric | undefined) =>
+    !m?.budget ? "–" : [m.budget.min !== undefined ? `≥ ${m.budget.min}` : "", m.budget.max !== undefined ? `≤ ${m.budget.max}` : ""].filter(Boolean).join(", ");
+  const rows = assessments.map((a) => {
+    const m = metrics.find((x) => x.name === a.metric);
+    const change = a.change === undefined ? "–" : `${a.change >= 0 ? "+" : ""}${(a.change * 100).toFixed(1)}%`;
+    return `| \`${a.metric}\` | ${fmt(a.tonight, m)} | ${fmt(a.reference, m)} | ${change} | ${budget(m)} | ${a.status} |`;
+  });
+  return [
+    `## Nightly performance: ${source}${cpu ? ` on ${span(cpu)}` : ""}`,
+    "",
+    "| metric | tonight | reference | change | budget | status |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+    "",
+  ].join("\n");
+}
+
+function ghCli(args: string[]): string {
+  const r = spawnSync("gh", args, { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+  return r.stdout;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+function head(): string {
+  const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
+  if (r.status !== 0) throw new Error("git rev-parse HEAD failed");
+  return r.stdout.trim();
+}
+
+/** This machine as a night describes it: `github` in GitHub Actions, else `local`; its CPU model and runner image. */
+function machine(): { source: string; cpu_model?: string; image?: string } {
+  const cpuinfo = existsSync("/proc/cpuinfo") ? readFileSync("/proc/cpuinfo", "utf8") : "";
+  const image = process.env.ImageOS && process.env.ImageVersion ? `${process.env.ImageOS}/${process.env.ImageVersion}` : undefined;
+  // The characters and length design 10a allows.
+  const clean = (text: string | undefined) => text?.replace(/[^A-Za-z0-9 ._()@:-]/g, "").slice(0, 64);
+  const cpu = clean(cpuModel(cpuinfo));
+  return { source: process.env.GITHUB_ACTIONS === "true" ? "github" : "local", ...(cpu ? { cpu_model: cpu } : {}), ...(image ? { image: clean(image) } : {}) };
+}
+
+/** On GitHub (with GH_TOKEN): the earlier nights of this runner's source and CPU model. */
+function githubWindow(about: { source: string; cpu_model?: string }): Night[] | undefined {
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo || !process.env.GH_TOKEN) return undefined;
+  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  try {
+    return readWindow(ghCli, repo, { ...about, today: today() }, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** `report <source>`: compares tonight's night (`.dev/perf/night.json`) with its window and writes the summary. */
+function report(source: string): void {
+  const file = join(outDir, "night.json");
+  const out = process.env.GITHUB_STEP_SUMMARY;
+  const write = (text: string) => (out ? appendFileSync(out, text) : process.stdout.write(text));
+  if (!existsSync(file)) throw new Error(`${file} is missing; \`just perf-run\` writes it`);
+  const tonight = asNight(JSON.parse(readFileSync(file, "utf8")));
+  if (!tonight || tonight.source !== source) throw new Error(`${file} is not a ${source} night`);
+  if (tonight.reason === "skipped-unchanged") {
+    write(`## Nightly performance: ${source}\n\nNot measured: the last ${source} night measured the same commit.\n`);
+    return;
+  }
+  const window = githubWindow(tonight) ?? [];
+  const metrics = readMetrics();
+  const assessments = metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, [...window, tonight], {}));
+  write(summary(source, tonight.cpu_model, assessments, metrics));
+}
+
 const outDir = join(repoRoot, ".dev/perf");
 
 /** The most runs a night holds (design 10a). */
@@ -370,8 +531,16 @@ function run(count: number): void {
     console.error(`perf-run: ${missing.join(", ")} missing from ${models}; \`just perf-run\` fetches them`);
     process.exit(1);
   }
+  const about = machine();
+  const commit = head();
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
+  const writeNight = (night: NightFile) => writeFileSync(join(outDir, "night.json"), `${JSON.stringify(night, null, 2)}\n`);
+  if (about.source === "github" && lastCommit(githubWindow(about) ?? []) === commit) {
+    writeNight({ schema: 1, ...about, commit, night: today(), valid: false, reason: "skipped-unchanged", metrics: {}, runs: {} });
+    console.log(`perf-run: the last github night measured ${commit} too; no measurement tonight`);
+    return;
+  }
   const texts: string[] = [];
   for (let i = 1; i <= count; i++) {
     const out = join(outDir, `run-${i}.jsonl`);
@@ -393,14 +562,20 @@ function run(count: number): void {
   if (problems.length) process.exit(1);
   const sorted = Object.fromEntries(Object.entries(samples).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(join(outDir, "runs.json"), `${JSON.stringify({ runs: count, samples: sorted }, null, 2)}\n`);
+  writeNight(nightFrom({ runs: count, samples: sorted }, { ...about, commit, night: today() }));
   console.log(`perf-run: ${Object.keys(samples).length} metrics, ${count} runs, in .dev/perf/runs.json`);
 }
 
 if (import.meta.main) {
-  const count = runCount(process.argv.slice(2));
-  if (count === undefined) {
-    console.error(`usage: node scripts/perf.ts run [--runs N], N from 1 to ${maxRuns}`);
-    process.exit(2);
+  const args = process.argv.slice(2);
+  if (args[0] === "report" && args.length === 2 && /^(github|owner-[a-z0-9-]+)$/.test(args[1])) {
+    report(args[1]);
+  } else {
+    const count = runCount(args);
+    if (count === undefined) {
+      console.error(`usage: node scripts/perf.ts run [--runs N], N from 1 to ${maxRuns}\n       node scripts/perf.ts report <source>`);
+      process.exit(2);
+    }
+    run(count);
   }
-  run(count);
 }
