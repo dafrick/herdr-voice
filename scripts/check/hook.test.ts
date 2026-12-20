@@ -58,10 +58,11 @@ test("hook-env unsets every GIT_* variable, whatever its name, and keeps the res
   assert.match(r.stdout, /^KEEP_ME=yes$/m);
 });
 
-test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook variables", () => {
+test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook variables, and pre-push passes the refs", () => {
   const dump = "    @env | grep '^GIT_' > {{justfile_directory()}}/seen-$HOOK.txt || true\n";
   const recipes = fastChecks.map((c) => `${c}:\n    @true\n`).join("\n").replace("fmt-check:\n    @true\n", `fmt-check:\n${dump.replace("$HOOK", "commit")}`);
-  const root = hookTree({ justfile: `${recipes}\nquick-check:\n${dump.replace("$HOOK", "push")}`, "a.txt": "x\n" });
+  const pushed = "    @cat > {{justfile_directory()}}/pushed.txt\n";
+  const root = hookTree({ justfile: `${recipes}\nquick-check:\n${dump.replace("$HOOK", "push")}${pushed}`, "a.txt": "x\n" });
   const remote = makeTree({});
   const git = (cwd: string, ...args: string[]) =>
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env });
@@ -75,6 +76,8 @@ test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook 
   assert.equal(commit.status, 0, `${commit.stdout}${commit.stderr}`);
   const push = git(root, "push", "-q", "origin", "main");
   assert.equal(push.status, 0, `${push.stdout}${push.stderr}`);
+  // quick-check gets the pushed refs on stdin: `<local ref> <local sha> <remote ref> <remote sha>` (fast-checks design 2).
+  assert.match(readFileSync(join(root, "pushed.txt"), "utf8"), /^refs\/heads\/main [0-9a-f]{40} refs\/heads\/main 0{40}$/m);
   for (const hook of ["commit", "push"]) {
     assert.equal(readFileSync(join(root, `seen-${hook}.txt`), "utf8"), "", `the ${hook} hook leaked git variables`);
   }

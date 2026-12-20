@@ -1,12 +1,16 @@
-// quick-check's mapping from changed paths to checks (fast-checks design 1): the fail-safe paths run the full
-// suite, a module's files run that module's checks, docs run only the text checks, and the real repo has no file the
-// mapping does not know.
+// quick-check's mapping from changed paths to checks (fast-checks design 1, 2): the fail-safe paths and the scripts
+// the checks use run the full suite, rules add up, a module's files run that module's checks, docs run only the
+// text checks, the push's own refs decide what changed, and the real repo has no file or step the mapping misses.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { alwaysRun, changedPaths, checkOrder, describePlan, plan, rules, rustModuleSteps, rustModulesIn } from "./quick.ts";
+import {
+  alwaysRun, changedPaths, checkEntries, checkOrder, checkScriptsIn, ciOnly, contextOf, describePlan, dumpJustfile,
+  fallbacks, parsePushed, plan, prPlan, pushedPaths, rules, rustModuleSteps, rustModulesIn,
+} from "./quick.ts";
+import type { Context } from "./quick.ts";
 import { workspacesOf } from "./rust.ts";
-import { cleanGitEnv, makeTree } from "../lib/fixture.ts";
+import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
 
 /** An order of `just check`, `test` expanded, without timing-check, to show that a step missing from it is left out. */
@@ -18,19 +22,24 @@ const order = [
   "actions-check", "release-features-check", "notices-check",
 ];
 const rust = ["clerical", "earful"];
+const ctx: Context = { order, rustModules: rust, checkScripts: new Set(["scripts/dev.ts", "scripts/journeys/select.ts"]) };
 const steps = (paths: string[]) => {
-  const p = plan(paths, order, rust);
+  const p = plan(paths, ctx);
   assert.equal(p.full, null, `expected no full run for ${paths.join(", ")}, got: ${p.full}`);
   return p.steps.map((s) => s.step);
 };
 const text = alwaysRun.filter((s) => order.includes(s));
-const full = (path: string) => plan([path], order, rust).full;
+const full = (path: string) => plan([path], ctx).full;
 
 test("docs, plans and records run only the text checks", () => {
-  for (const path of ["README.md", "docs/adrs/0002-prefer-static-checks.md", "openspec/changes/x/tasks.md", "modules/earful/README.md", "LICENSE", "modules/earful/CODEOWNERS"]) {
+  for (const path of ["README.md", "docs/adrs/0002-prefer-static-checks.md", "openspec/changes/x/tasks.md", "modules/earful/README.md", "modules/herdr-voice/README.md", "LICENSE", "modules/earful/CODEOWNERS"]) {
     assert.deepEqual(steps([path]), text, path);
   }
-  assert.deepEqual(steps([]), text);
+});
+
+test("no changed file at all runs the full suite, never nothing", () => {
+  assert.equal(plan([], ctx).full, "no changed file was found");
+  assert.equal(prPlan([], ctx).full, "no changed file was found");
 });
 
 test("every fail-safe path runs the full suite", () => {
@@ -40,23 +49,30 @@ test("every fail-safe path runs the full suite", () => {
     ".github/workflows/ci.yml", ".github/CODEOWNERS", "lefthook.yml", "scripts/hook-env", "modules/earful/Cargo.lock",
     "pnpm-lock.yaml", "package.json", "modules/earful/clients/ts/package.json", "deny.toml", ".gitleaks.toml",
   ]) {
-    assert.match(full(path) ?? "", new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} changed$`), path);
+    assert.equal(full(path), `${path} changed`, path);
   }
 });
 
 test("a path no rule names runs the full suite and says so", () => {
   assert.match(full("somewhere/new.txt") ?? "", /somewhere\/new\.txt changed, and no rule in scripts\/check\/quick\.ts names it/);
-  // One unknown path among known ones is enough.
-  assert.notEqual(plan(["README.md", "tools/x.sh"], order, rust).full, null);
+  assert.notEqual(plan(["README.md", "tools/x.sh"], ctx).full, null);
+});
+
+test("a script a check runs or imports runs the full suite; another script runs the script tests", () => {
+  assert.equal(full("scripts/dev.ts"), "scripts/dev.ts changed, and a check runs or imports it");
+  assert.equal(full("scripts/journeys/select.ts"), "scripts/journeys/select.ts changed, and a check runs or imports it");
+  assert.deepEqual(steps(["scripts/ci-issue.ts"]).filter((s) => !text.includes(s)), ["script-test", "script-type-check"]);
 });
 
 test("a Rust file runs fmt, clippy and the tests of its module only, never journeys or model tests", () => {
   const s = steps(["modules/earful/crates/earful/src/session/mod.rs"]);
-  assert.deepEqual(s.slice(0, 3), ["fmt-check earful", "lint-check earful", "earful-test"]);
+  assert.deepEqual(s.slice(0, 4), ["fmt-check earful", "lint-check earful", "earful-test", "aws-lc-check"]);
   for (const never of ["clerical-test", "herdr-voice-test", "script-test", "journey-check", "model-test", "fmt-check", "lint-check"]) {
     assert.ok(!s.includes(never), `${never} in ${s.join(", ")}`);
   }
-  assert.deepEqual(steps(["modules/clerical/src/main.rs"]).slice(0, 3), ["fmt-check clerical", "lint-check clerical", "clerical-test"]);
+  const c = steps(["modules/clerical/src/main.rs"]);
+  assert.deepEqual(c.slice(0, 3), ["fmt-check clerical", "lint-check clerical", "clerical-test"]);
+  assert.ok(!c.includes("aws-lc-check"));
 });
 
 test("two modules merge into one step per recipe, in the order of just check", () => {
@@ -66,41 +82,131 @@ test("two modules merge into one step per recipe, in the order of just check", (
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
 });
 
-test("the protocol runs the schema and client checks; a manifest runs the dependency checks", () => {
+test("rules add up: the protocol's manifest runs the protocol checks and the dependency checks", () => {
+  const s = steps(["modules/earful/crates/earful-proto/Cargo.toml"]);
+  for (const step of ["schema-check", "mod-protocol-check", "deps-check", "vet-check", "notices-check", "release-features-check", "aws-lc-check", "earful-test"]) {
+    assert.ok(s.includes(step), `${step} missing from ${s.join(", ")}`);
+  }
   assert.ok(steps(["modules/earful/schema/earful.openrpc.json"]).includes("schema-check"));
-  assert.ok(steps(["modules/earful/crates/earful-proto/src/lib.rs"]).includes("mod-protocol-check"));
-  const manifest = steps(["modules/earful/crates/earful/Cargo.toml"]);
-  for (const s of ["deps-check", "vet-check", "notices-check", "earful-test"]) assert.ok(manifest.includes(s), s);
   assert.ok(steps(["modules/earful/supply-chain/audits.toml"]).includes("vet-check"));
   assert.ok(steps(["modules/earful/tests/models/PATHS"]).includes("actions-check"));
+  assert.ok(steps(["modules/herdr-voice/CHANGELOG.md"]).includes("release-features-check"));
 });
 
-test("the mod runs its tests and herdr-app's checks; scripts run the script tests and type check", () => {
+test("the mod runs its tests and herdr-app's checks, and none of the Rust ones", () => {
   const mod = steps(["modules/herdr-voice/mod/lib/earful.js"]);
   for (const s of ["herdr-voice-test", "mod-check", "mod-call-check", "mod-protocol-check"]) assert.ok(mod.includes(s), s);
   assert.ok(!mod.some((s) => s.startsWith("lint-check")));
-  assert.deepEqual(steps(["scripts/journeys/run.ts"]).filter((s) => !text.includes(s)), ["script-test", "script-type-check"]);
-  assert.ok(steps(["scripts/release.ts"]).includes("release-features-check"));
 });
 
-test("a step not in just check yet is left out, and the plan names what asked for each step", () => {
-  assert.ok(!steps([]).includes("timing-check"));
-  assert.ok(plan([], [...order, "timing-check"], rust).steps.some((s) => s.step === "timing-check"));
-  const p = plan(["modules/clerical/src/main.rs"], order, rust);
+test("a step not in just check is left out, and the plan names what asked for each step", () => {
+  assert.ok(!steps(["README.md"]).includes("timing-check"));
+  assert.ok(plan(["README.md"], { ...ctx, order: [...order, "timing-check"] }).steps.some((s) => s.step === "timing-check"));
+  const p = plan(["modules/clerical/src/main.rs"], ctx);
   assert.match(describePlan(p, 1), /lint-check clerical \(modules\/clerical\/src\/main\.rs\)/);
-  assert.match(describePlan(plan(["justfile"], order, rust), 1), /the full just check runs \(justfile changed\)/);
+  assert.match(describePlan(plan(["justfile"], ctx), 1), /the full just check runs \(justfile changed\)/);
 });
 
-test("in this repo: every step is a recipe of just check, and no tracked file is unknown to the mapping", () => {
-  const real = checkOrder(repoRoot);
-  const named = new Set([...alwaysRun, ...rules.flatMap((r) => (typeof r.steps === "function" ? r.steps("earful") : r.steps)), ...rustModuleSteps("earful")]
-    .map((s) => s.split(" ")[0]));
-  for (const recipe of named) assert.ok(real.includes(recipe), `${recipe} is not a step of just check`);
-  assert.ok(!real.includes("test"), "test is expanded into its parts");
+test("pr-check: docs and records take the quick plan, any code the full suite", () => {
+  const pr = (paths: string[]) => prPlan(paths, ctx);
+  assert.equal(pr(["README.md", "openspec/changes/x/design.md"]).full, null);
+  assert.deepEqual(pr(["modules/earful/supply-chain/audits.toml"]).steps.map((s) => s.step).filter((s) => !text.includes(s)), ["vet-check"]);
+  assert.equal(pr(["README.md", "modules/clerical/src/main.rs"]).full, "modules/clerical/src/main.rs is code");
+  assert.equal(pr(["scripts/ci-issue.ts"]).full, "scripts/ci-issue.ts is code");
+  assert.equal(pr(["justfile"]).full, "justfile changed");
+});
+
+test("in this repo: every step of just check has a trigger, every trigger is a step, no tracked file is unknown", () => {
+  const real = contextOf(repoRoot);
+  const named = new Set([
+    ...alwaysRun, ...[...rules, ...fallbacks].flatMap((r) => (typeof r.steps === "function" ? real.rustModules.flatMap((m) => (r.steps as (m: string) => string[])(m)) : r.steps)),
+    ...real.rustModules.flatMap(rustModuleSteps),
+  ].map((s) => s.split(" ")[0]));
+  for (const recipe of named) assert.ok(real.order.includes(recipe), `${recipe} is not a step of just check`);
+  for (const recipe of real.order) assert.ok(named.has(recipe) || ciOnly.has(recipe), `no rule runs ${recipe}; add one to scripts/check/quick.ts, or to ciOnly`);
+  assert.ok(!real.order.includes("test"), "test is expanded into its parts");
   assert.deepEqual(rustModulesIn(repoRoot), rust);
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8", env: cleanGitEnv() }).split("\0").filter(Boolean);
-  const unknown = files.filter((f) => /no rule/.test(plan([f], real, rust).full ?? ""));
+  const unknown = files.filter((f) => /no rule/.test(plan([f], real).full ?? ""));
   assert.deepEqual(unknown, [], "add a rule (or a fail-safe glob) for these files in scripts/check/quick.ts");
+});
+
+test("in this repo: the scripts the checks run or import are found, and checkEntries names every script a check recipe runs", () => {
+  const scripts = checkScriptsIn(repoRoot);
+  for (const f of ["scripts/dev.ts", "scripts/advisory-watch.ts", "scripts/release.ts", "scripts/journeys/select.ts", "scripts/codeowners.ts", ...checkEntries]) {
+    assert.ok(scripts.has(f), `${f} is not among the check scripts`);
+  }
+  assert.ok(![...scripts].some((f) => f.startsWith("scripts/check/") || f.startsWith("scripts/lib/") || f.endsWith(".test.ts")));
+  const dump = dumpJustfile(repoRoot);
+  for (const step of checkOrder(dump)) {
+    const body = JSON.stringify(dump.recipes[step]?.body ?? []);
+    for (const m of body.matchAll(/(?:\.\.\/)*\/?((?:[\w.-]+\/)*scripts\/[\w./-]+\.ts)/g)) {
+      const mention = m[1];
+      if (mention.startsWith("scripts/check/") || mention.startsWith("scripts/lib/")) continue;
+      assert.ok(checkEntries.some((e) => e.endsWith(mention)), `${step} runs ${mention}; add it to checkEntries in scripts/check/quick.ts`);
+    }
+  }
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env: cleanGitEnv() });
+}
+
+/** A clone whose origin/main is the first commit, on branch `work` with one commit that changes docs/a.md. */
+function pushRepo() {
+  const origin = makeTree({ "README.md": "# Fixture\n", "docs/a.md": "a\n", "modules/m/x.js": "x\n" });
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "add", ".");
+  git(origin, "commit", "-q", "-m", "first");
+  const root = makeTree({});
+  git(root, "clone", "-q", `file://${origin}`, ".");
+  const main = git(root, "rev-parse", "HEAD").trim();
+  git(root, "checkout", "-q", "-b", "work");
+  writeTree(root, { "docs/a.md": "a2\n" });
+  git(root, "commit", "-q", "-am", "one");
+  const one = git(root, "rev-parse", "HEAD").trim();
+  writeTree(root, { "modules/m/x.js": "x2\n" });
+  git(root, "commit", "-q", "-am", "two");
+  const two = git(root, "rev-parse", "HEAD").trim();
+  return { root, main, one, two };
+}
+const Z = "0".repeat(40);
+const line = (localRef: string, localSha: string, remoteRef: string, remoteSha: string) => `${localRef} ${localSha} ${remoteRef} ${remoteSha}\n`;
+
+test("pushed refs: a new branch is compared with its merge base with origin/main", () => {
+  const { root, two } = pushRepo();
+  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", Z)));
+  assert.deepEqual(r, { paths: ["docs/a.md", "modules/m/x.js"] });
+});
+
+test("pushed refs: an existing branch is compared with what the remote has, plus the working tree", () => {
+  const { root, one, two } = pushRepo();
+  writeTree(root, { "new.txt": "n\n" });
+  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", one)));
+  assert.deepEqual(r, { paths: ["modules/m/x.js", "new.txt"] });
+});
+
+test("pushed refs: a remote sha git does not have falls back to the merge base with origin/main", () => {
+  const { root, two } = pushRepo();
+  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", "1".repeat(40))));
+  assert.deepEqual(r, { paths: ["docs/a.md", "modules/m/x.js"] });
+});
+
+test("pushed refs: a push that is not HEAD, or a tag, runs the full suite; one that only deletes checks nothing", () => {
+  const { root, one, two } = pushRepo();
+  assert.match(JSON.stringify(pushedPaths(root, parsePushed(line("refs/heads/other", one, "refs/heads/other", Z)))), /is not HEAD/);
+  assert.match(JSON.stringify(pushedPaths(root, parsePushed(line("refs/tags/v1", two, "refs/tags/v1", Z)))), /a tag is pushed/);
+  assert.deepEqual(pushedPaths(root, parsePushed(line("(delete)", Z, "refs/heads/old", one))), { deletions: true });
+  // A deletion beside a real push adds nothing to it.
+  const mixed = pushedPaths(root, parsePushed(line("(delete)", Z, "refs/heads/old", one) + line("refs/heads/work", two, "refs/heads/work", one)));
+  assert.deepEqual(mixed, { paths: ["modules/m/x.js"] });
+});
+
+test("pushed refs: a push whose commits change nothing runs the full suite", () => {
+  const { root, two } = pushRepo();
+  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", two)));
+  assert.deepEqual(r, { paths: [] });
+  assert.equal(plan((r as { paths: string[] }).paths, ctx).full, "no changed file was found");
 });
 
 test("without origin/main it cannot tell what changed, which runs the full suite", () => {

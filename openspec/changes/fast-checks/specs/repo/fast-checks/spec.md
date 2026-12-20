@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: The pre-push hook runs the affected checks
-The pre-push hook SHALL run `just quick-check`, which runs, in the order of `just check`, the checks the files changed
-since the merge base with `origin/main` can affect, and the cheap repo-wide text checks. It SHALL NOT run journeys or
+The pre-push hook SHALL run `just quick-check`, which runs, in the order of `just check`, the checks the pushed
+commits and the working tree's changes can affect, and the cheap repo-wide text checks. It SHALL NOT run journeys or
 model tests. One script SHALL hold the mapping from paths to checks, with unit tests. `just check` SHALL remain the
 full suite.
 
@@ -18,8 +18,9 @@ full suite.
 
 ### Requirement: Quick check fails safe
 `just quick-check` SHALL run the full `just check` when a changed path matches no rule, when the changed files cannot
-be found, or when the change touches a justfile, `flake.nix`, `flake.lock`, `nix/`, the toolchain, `scripts/check/`,
-`scripts/lib/`, `.github/`, the hook setup, a lock file or a security tool's settings.
+be found or none are, when a pushed ref is a tag or not HEAD, or when the change touches a justfile, `flake.nix`,
+`flake.lock`, `nix/`, the toolchain, `scripts/check/`, `scripts/lib/`, a script a check runs or imports, `.github/`,
+the hook setup, a lock file or a security tool's settings.
 
 #### Scenario: An unknown path
 - **GIVEN** a branch that adds a file under a folder no rule names
@@ -47,3 +48,8 @@ owner.
 - **GIVEN** a docs pull request, and a merge to `main` since its CI that changed only Earful's code
 - **WHEN** the coordinator runs `just rebase-verify` on it
 - **THEN** it says no rebase is needed
+
+#### Scenario: A script a check imports
+- **GIVEN** a branch that changes `scripts/dev.ts`, which `mod-check` imports
+- **WHEN** it is pushed
+- **THEN** the full `just check` runs
