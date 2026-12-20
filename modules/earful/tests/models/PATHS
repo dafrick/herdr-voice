@@ -1,10 +1,24 @@
-# Pull requests that touch these paths run `just model-test` (add-repo-foundation design 2h, task 3.1c; fast-checks
-# design 3): the speech engine and transcription, the model catalogue, the model tests, Earful's dependencies and the
-# engine's build settings. Everything else waits for the nightly run. One glob per line; # starts a comment.
+# Pull requests that touch these paths run `just model-test` in CI's model-test job (add-repo-foundation design 2h;
+# fast-checks design 3): the speech engine and transcription, the model catalogue, the audio conversion that feeds the
+# engine, the model tests and the test helpers compiled into them, Earful's dependencies, the engine's build inputs
+# (the flake, the toolchain, the build settings, the recipe) and the workflows. Everything else waits for the nightly
+# run. `actions-check` keeps ci.yml's `models` filter equal to this list. One glob per line; # starts a comment.
 modules/earful/tests/models/**
 modules/earful/crates/earful/src/transcribe/**
 modules/earful/crates/earful/src/models/**
+modules/earful/crates/earful/src/audio/convert.rs
+modules/earful/crates/earful/src/audio/resample.rs
+modules/earful/crates/earful/tests/common/**
+modules/earful/crates/earful/tests/fixture_http/**
 modules/earful/crates/earful/Cargo.toml
 modules/earful/Cargo.lock
 .cargo/config.toml
+flake.nix
+flake.lock
+nix/**
+rust-toolchain.toml
+justfile
+modules/earful/justfile
 scripts/model-cache.ts
+.github/workflows/ci.yml
+.github/workflows/model-test.yml

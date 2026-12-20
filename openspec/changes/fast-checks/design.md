@@ -62,14 +62,30 @@ with `origin/main`, with the working tree and untracked files. Without `origin/m
 ### 3. CI by changed paths
 
 On `main` the `check` job runs `just check`. On a pull request it runs `just pr-check`, the same mapping in another
-mode: when every changed path asks only for light checks (docs, plans, records, the supply chain, the change logs) it
-runs the quick plan, which includes the text checks, the secrets scan and `vet-check`; any code change, any
-fail-safe path, or no change at all against `origin/main` runs `just check`. One mapping serves the hook and CI. The
-release dry runs drop `justfile` from their paths (a recipe is not a release change; the nightly run and a real
-release's own journeys still cover it), add every `Cargo.toml`, and run every night on `main`. The model tests run
-for the engine, transcription and the model catalogue (`PATHS`), and nightly as now. CodeQL runs on `main` and
-weekly, not on pull requests. `required` keeps its rule: every needed job passed, or was skipped because its filter
-matched nothing.
+mode: when every changed path asks only for light checks (docs, plans, records, the supply chain, the change logs) and
+the journey selection (`scripts/journeys/select.ts`) runs no journey for it, it runs the quick plan, which includes
+the text checks, the secrets scan and `vet-check`; any code change, a module's demo GIF, any fail-safe path, or no
+change at all runs `just check`. One mapping serves the hook and CI, and it agrees with the journey selection.
+
+Every check that can block a merge is a job of `ci.yml`, so `required`, the one check the ruleset requires, covers
+it: a path-filtered workflow reports nothing when its filter misses, so it cannot be required itself. The model tests
+(the `models` filter, equal to `PATHS`: the engine and transcription, the model catalogue, the audio conversion that
+feeds the engine, the model tests and their shared helpers, Earful's dependencies, the flake, the toolchain, the
+recipes and the workflows) and the aws-lc advisory watch get a job there each; `model-test.yml` and
+`advisories.yml` keep only their nightly and weekly runs. `required` passes a job skipped because its filter
+matched nothing, and fails one that ran and failed.
+
+The release dry runs stay separate workflows, on pull requests that change any workflow, the justfile, what their
+scripts import (`actions-check` keeps the paths covering the import graph of `scripts/release.ts` and, for the mod,
+`scripts/check/mod.ts`), and the build, packaging, lock and Cargo files. They are not required, and not scheduled,
+until switch-to-transcribe-cpp lands: Earful's build refuses whisper-rs before that (ADR 0022), so it would fail every
+time. That change makes them required (by moving their dry run into `ci.yml`) and adds the nightly run on `main`,
+skipped when `main` has not moved since the last green run and reported through `scripts/ci-issue.ts`.
+
+CodeQL runs on `main` and weekly, not on pull requests: `actions-check` (zizmor) covers workflows before the merge.
+
+This does not make a code pull request fast: its `check` job still runs every journey it selects, about 26 of its
+30 to 35 minutes. Cutting that (shards, selection by module, the slow journeys) is a follow-up, measured first.
 
 ### 4. Caches saved only from `main`
 

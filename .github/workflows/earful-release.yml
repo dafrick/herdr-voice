@@ -16,14 +16,24 @@ on:
   push:
     tags:
       - 'earful-v*'
-  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): its
-  # build, packaging, lock and Cargo files, not the justfile, and nightly on main (fast-checks design 3).
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): the
+  # workflows, the justfile, what scripts/release.ts imports (`actions-check` keeps these paths covering it), and the
+  # build, packaging, lock and Cargo files (fast-checks design 3). Not yet required, and not yet nightly: both wait
+  # for switch-to-transcribe-cpp, before which the build refuses whisper-rs (ADR 0022).
   pull_request:
     paths:
-      - '.github/workflows/earful-release.yml'
+      - '.github/workflows/**'
+      - 'justfile'
       - 'scripts/release.ts'
-      - 'scripts/lib/release.ts'
+      - 'scripts/lib/**'
+      - 'scripts/check/release.ts'
+      - 'scripts/check/earful-lock.ts'
       - 'scripts/notices.ts'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/**'
+      - 'rust-toolchain.toml'
+      - 'modules/earful/justfile'
       - 'modules/earful/CHANGELOG.md'
       - 'modules/earful/THIRD-PARTY-NOTICES'
       - 'modules/earful/about.toml'
@@ -32,12 +42,6 @@ on:
       - 'modules/earful/Cargo.lock'
       - 'modules/earful/Cargo.toml'
       - 'modules/earful/crates/*/Cargo.toml'
-      - 'flake.nix'
-      - 'flake.lock'
-      - 'nix/**'
-      - 'rust-toolchain.toml'
-  schedule:
-    - cron: '23 1 * * *'
   workflow_dispatch:
 
 permissions:

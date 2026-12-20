@@ -12,11 +12,15 @@
 //   (`@<40 hex> # v1.2.3`). Local `./` actions, reusable workflows and `docker://` images are refused, because this
 //   check cannot see the commands inside them; allow one here only with a reason.
 // - the workflow sets `permissions:` at the top, and only to `read` or `none`; a job that needs more asks for it.
-// - model-test.yml runs on pull requests that touch exactly the paths in modules/earful/tests/models/PATHS (design 2h).
+// - ci.yml's `models` path filter, which runs the model tests on a pull request, is exactly the globs in
+//   modules/earful/tests/models/PATHS (design 2h, fast-checks design 3);
+// - each release workflow runs its dry run on pull requests that change any workflow, the justfile, or any file its
+//   scripts import (`releaseEntries`), so a release cannot break unseen (fast-checks design 3).
 // zizmor (run by the same recipe with the pedantic persona) covers everything else.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { report, repoRoot } from "../lib/repo.ts";
+import { globMatches, report, repoRoot } from "../lib/repo.ts";
+import { importsOf } from "./quick.ts";
 import type { Problem } from "../lib/repo.ts";
 import { get, parseYaml, unsupported, YamlError } from "../lib/yaml.ts";
 import type { Node, Scalar } from "../lib/yaml.ts";
@@ -59,8 +63,14 @@ export const allowedActions = new Set([
 export const allowedRunEnv = new Map<string, RegExp>([["GH_TOKEN", /^\$\{\{ github\.token \}\}$/]]);
 const allowedRunEnvText: Record<string, string> = { GH_TOKEN: "`${{ github.token }}`" };
 
-/** The workflow whose pull-request paths must equal `modelPathsFile`. */
-export const modelWorkflow = `${workflowDir}/model-test.yml`;
+/** The workflow whose `models` path filter must equal `modelPathsFile`. */
+export const modelWorkflow = `${workflowDir}/ci.yml`;
+
+/** Each release workflow and the scripts its jobs run, whose imports its pull-request paths must cover. */
+export const releaseEntries: Record<string, string[]> = {
+  [`${workflowDir}/earful-release.yml`]: ["scripts/release.ts"],
+  [`${workflowDir}/herdr-voice-release.yml`]: ["scripts/release.ts", "scripts/check/mod.ts"],
+};
 export const modelPathsFile = "modules/earful/tests/models/PATHS";
 
 /** Variables that change what the shell, just, Nix or the dynamic loader run, refused in any `env:`. */
@@ -191,6 +201,7 @@ export function checkWorkflow(root: string, file: string): Problem[] {
   const problems: Problem[] = [
     ...checkPermissions(file, doc),
     ...checkModelPaths(root, file, doc),
+    ...checkReleasePaths(root, file, doc),
     ...checkShell(file, "`defaults.run`", get(get(doc, "defaults"), "run")),
     ...checkEnv(file, "the workflow `env:`", get(doc, "env")),
   ];
@@ -239,20 +250,64 @@ export function readPaths(text: string): string[] {
   return text.split("\n").map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
 }
 
-/** model-test.yml's `on.pull_request.paths` must be the globs in PATHS, so the file is the one place to change. */
+/** The globs of one filter in a dorny/paths-filter `filters:` block: the `- '<glob>'` lines under `<name>:`. */
+export function filterGlobs(filters: string, name: string): string[] | null {
+  const lines = filters.split("\n");
+  const start = lines.findIndex((l) => l.trim() === `${name}:`);
+  if (start < 0) return null;
+  const out: string[] = [];
+  for (const l of lines.slice(start + 1)) {
+    const m = l.match(/^\s*-\s*'([^']*)'\s*$/);
+    if (m) out.push(m[1]);
+    else if (l.trim() && !l.trim().startsWith("#")) break;
+  }
+  return out;
+}
+
+/** ci.yml's `models` filter must be the globs in PATHS, so the file is the one place to change. */
 function checkModelPaths(root: string, file: string, doc: Node): Problem[] {
   if (file !== modelWorkflow || !existsSync(join(root, modelPathsFile))) return [];
   const want = readPaths(readFileSync(join(root, modelPathsFile), "utf8"));
-  const pr = get(get(doc, "on"), "pull_request");
-  const paths = get(pr, "paths");
-  const have = paths?.kind === "seq" ? paths.items.map((i) => (i.kind === "scalar" ? i.value : "")) : [];
-  if (have.join("\n") === want.join("\n")) return [];
+  const steps = get(get(get(doc, "jobs"), "changes"), "steps");
+  const filter = steps?.kind === "seq" ? steps.items.find((st) => { const u = get(st, "uses"); return u?.kind === "scalar" && u.value.startsWith("dorny/paths-filter@"); }) : undefined;
+  const filters = get(get(filter, "with"), "filters");
+  const have = filters?.kind === "scalar" ? filterGlobs(filters.value, "models") : null;
+  if (have && have.join("\n") === want.join("\n")) return [];
   return [{
     file,
-    line: (paths ?? pr)?.line ?? 1,
+    line: (filters ?? filter)?.line ?? 1,
     rule: "actions.model-paths",
-    message: `\`on.pull_request.paths\` must list the globs in ${modelPathsFile}, in order: ${want.join(", ")}`,
+    message: `the \`models\` filter of the changes job must list the globs in ${modelPathsFile}, in order: ${want.join(", ")}`,
   }];
+}
+
+/** Every file `start` imports, directly or not (relative imports only), `start` included. */
+export function importClosure(root: string, start: string[]): string[] {
+  const seen = new Set<string>();
+  const queue = [...start];
+  while (queue.length) {
+    const f = queue.pop()!;
+    if (seen.has(f) || !existsSync(join(root, f))) continue;
+    seen.add(f);
+    queue.push(...importsOf(root, f));
+  }
+  return [...seen].sort();
+}
+
+/** A release workflow's pull-request paths must cover the workflows, the justfile and what its scripts import. */
+function checkReleasePaths(root: string, file: string, doc: Node): Problem[] {
+  const entries = releaseEntries[file];
+  if (!entries) return [];
+  const paths = get(get(get(doc, "on"), "pull_request"), "paths");
+  const globs = paths?.kind === "seq" ? paths.items.map((i) => (i.kind === "scalar" ? i.value : "")) : [];
+  const needed = [".github/workflows/x.yml", "justfile", ...importClosure(root, entries)];
+  const missing = needed.filter((f) => !globs.some((g) => globMatches(g, f)));
+  return missing.map((f) => ({
+    file,
+    line: (paths ?? get(doc, "on"))?.line ?? 1,
+    rule: "actions.release-paths",
+    message: `\`on.pull_request.paths\` does not cover ${f === ".github/workflows/x.yml" ? "every workflow (`.github/workflows/**`)" : f}, which the release depends on`,
+  }));
 }
 
 /** Every workflow file, relative to `root`. */

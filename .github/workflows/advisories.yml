@@ -1,24 +1,19 @@
 # The GitHub advisories of aws/aws-lc-rs and aws/aws-lc against Earful's Cargo.lock (harden-dependency-use design
-# 2): weekly, on pull requests that change the lock file or the watch, and by hand. RustSec, which `deps-check`
+# 2): weekly, and by hand; pull requests that change the lock file or the watch run it in ci.yml's advisory-watch job. RustSec, which `deps-check`
 # reads, does not carry all of them. A failed weekly run opens one issue labelled `advisories`, or comments on it.
 name: Advisories
 
 on:
   schedule:
     - cron: '41 4 * * 1'
-  pull_request:
-    paths:
-      - 'modules/earful/Cargo.lock'
-      - 'scripts/advisory-watch.ts'
-      - '.github/workflows/advisories.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   advisory-watch:

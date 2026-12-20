@@ -1,30 +1,21 @@
 # Earful with real models (add-repo-foundation design 2h, task 3.1c; add-voice-dictation design 16): nightly on
-# main, on pull requests that touch the paths in modules/earful/tests/models/PATHS (`actions-check` keeps the
-# `paths:` below equal to that file), and by hand. The models are cached, keyed on their list and the tests, and
-# saved only by runs that are not pull requests (fast-checks design 4). A failed nightly run opens one issue labelled
-# `model-test`, or comments on the open one.
+# main, and by hand. Pull requests that touch modules/earful/tests/models/PATHS run them in ci.yml's model-test job,
+# which `required` waits for (fast-checks design 3). The models are cached, keyed on their list and the tests, and
+# saved only from main (fast-checks design 4). A failed nightly run opens one issue labelled `model-test`, or
+# comments on the open one.
 name: Model tests
 
 on:
   schedule:
     - cron: '17 3 * * *'
-  pull_request:
-    paths:
-      - 'modules/earful/tests/models/**'
-      - 'modules/earful/crates/earful/src/transcribe/**'
-      - 'modules/earful/crates/earful/src/models/**'
-      - 'modules/earful/crates/earful/Cargo.toml'
-      - 'modules/earful/Cargo.lock'
-      - '.cargo/config.toml'
-      - 'scripts/model-cache.ts'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # Both architectures a release ships (switch-to-transcribe-cpp design 10): a new speech engine reaches no release
@@ -61,7 +52,7 @@ jobs:
             models-
       - name: Run the model tests
         run: nix develop -c just model-test
-      - if: github.event_name != 'pull_request' && steps.models.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.models.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .dev/cache/earful-test-models

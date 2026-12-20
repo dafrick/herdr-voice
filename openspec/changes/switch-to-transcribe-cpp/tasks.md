@@ -30,6 +30,9 @@
 - [ ] 3.8 Docs: Earful's README (the engine) and CONTRIBUTING ("Building whisper.cpp" becomes the engine's build: `TRANSCRIBE_CMAKE_ARGS`, when CMake reruns), `docs/architecture.md`, and the ADR 0014 and 0017 references in code comments, `about.toml` and docs pointed at ADR 0022 and 0023
 - [ ] 3.9 `just check`, `just model-test` (the no-speech baseline passes), the release dry run green on x86_64 and aarch64, and a run on a machine with an iGPU and a discrete GPU recorded in the pull request
 - [ ] 3.10 `modules/earful/CHANGELOG.md` under `## Unreleased`: the new engine and version, faster on CPU with less memory, damaged models fail cleanly, the same GPU as before, language codes only, the new and removed cargo-vet entries, and that no release ships it while an audit is pending
+- [ ] 3.11 The release dry runs as merge gates (fast-checks design 3): move both dry runs into `ci.yml` jobs that
+  `required` waits for, with the release workflows' paths as their filter, and run them nightly on `main`, skipped
+  when `main` has not moved since the last green run and reported through `scripts/ci-issue.ts`
 
 ## 4. Process isolation
 
