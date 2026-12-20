@@ -314,9 +314,7 @@ The owner decided these records on their own, as recommended in the exemption re
 - **Report:** an AI agent's deep audit, dated 2026-12-19, measured against the whisper-rs report above (its C, R
   and B labels). It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-audit:** on every version, a change of crates.io owner, a new `ggml/UPSTREAM` commit, and any model family
-  Earful starts to load (switch-to-transcribe-cpp design 2). A release that returns token probabilities for
-  Whisper also brings back the confidence half of Earful's per-segment rule (switch-to-transcribe-cpp design 7):
-  check them in that re-audit.
+  Earful starts to load (switch-to-transcribe-cpp design 2).
 - **Withheld:** W1, a GGUF hparam validation gap found in our audit; upstream report pending; and the details of L6–L8, three low-severity `.bin` loader
   findings not yet reported upstream.
 
