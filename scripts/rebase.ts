@@ -6,7 +6,9 @@
 //
 //   node scripts/rebase.ts <pr>     (from the repo root, with gh logged in)
 import { spawnSync } from "node:child_process";
-import { stepsFor, rustModulesIn } from "./check/quick.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { checkScriptsIn, stepsFor, rustModulesIn } from "./check/quick.ts";
 import { cleanGitEnv } from "./lib/tools.ts";
 
 export interface Verdict {
@@ -15,12 +17,12 @@ export interface Verdict {
 }
 
 /** The decision from the files the pull request changes and the files `main` changed since its CI run. */
-export function decide(prFiles: string[], mainFiles: string[], rustModules: string[]): Verdict {
+export function decide(prFiles: string[], mainFiles: string[], rustModules: string[], checkScripts: Set<string> = new Set()): Verdict {
   if (mainFiles.length === 0) return { needed: false, why: "main has not changed since CI tested the pull request" };
   const pr = new Set(prFiles);
   const shared = [...new Set(mainFiles)].filter((f) => pr.has(f)).sort();
   if (shared.length) return { needed: true, why: `main changed ${shared.join(", ")} since CI ran, and so does the pull request` };
-  const everyCheck = [...mainFiles].sort().find((f) => stepsFor(f, rustModules) === null);
+  const everyCheck = [...mainFiles].sort().find((f) => stepsFor(f, rustModules, checkScripts) === null);
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
   return { needed: false, why: `main changed ${mainFiles.length} file${mainFiles.length === 1 ? "" : "s"} since CI ran, none that the pull request changes or that every check depends on` };
 }
@@ -69,7 +71,9 @@ export function verify(root: string, pr: string): Verdict {
   const tested = mainAt(root, "origin/main", ci.createdAt);
   if (!tested) return { needed: true, why: `no commit of main is older than the CI run (${ci.createdAt})` };
   const { prFiles, mainFiles } = changedSince(root, head, tested, "origin/main");
-  return decide(prFiles, mainFiles, rustModulesIn(root));
+  // A checkout without scripts/check/ (a test's fixture) has no check scripts to follow.
+  const checkScripts = existsSync(join(root, "scripts/check")) ? checkScriptsIn(root) : new Set<string>();
+  return decide(prFiles, mainFiles, rustModulesIn(root), checkScripts);
 }
 
 if (import.meta.main) {
