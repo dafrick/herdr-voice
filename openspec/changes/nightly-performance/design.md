@@ -444,8 +444,8 @@ reference.
 
 ### 10. How the owner's machine runs and reports
 
-**Recommended: a pull-based job.** A systemd user timer runs `scripts/perf/nightly.sh` from a clone, as a
-dedicated user. The script works in four steps:
+**Recommended: a pull-based job.** A systemd timer runs `scripts/perf/nightly.sh` from a clone, as the dedicated
+user `earful-perf` (decision 11). The script works in four steps:
 
 1. **Picks a commit.** It fetches `origin/main` and takes the newest commit whose `required` check succeeded on
    the push to `main`. It asks the public API, which needs no token.
@@ -545,27 +545,47 @@ signed data, which is checked on arrival.
 - **The signing key and the token together.** They let someone forge the machine's nights, and so open or clear
   a regression. Both live on the machine, under the dedicated user. The key never leaves it.
 
-The token lives in a systemd credential (`LoadCredential=` from a 0600 file outside the clone) and expires after
-a year. The machine reads the expiry date from the `github-authentication-token-expiration` response header and
+The token reaches the script as a systemd credential (`LoadCredential=`, set by the agentos module) and expires
+after a year. The machine reads the expiry date from the `github-authentication-token-expiration` response header and
 sends it as `token_expires`. When fewer than 14 days are left, the job summary and the missing-run issue's
 warning say so.
 
 ### 11. The owner's machine: setup and quiet nights
 
-The setup doc, `scripts/perf/README.md`, says how to:
+**The owner's machine is configured by his agentos NixOS repo** (dafrick/agentos#39), not by hand. That module
+provides:
 
-- **install:** Nix with flakes; a dedicated user (`earful-perf`) with lingering on (`loginctl enable-linger`); a
-  clone of the repo in that user's home;
-- **add the token:** the fine-grained token (decision 10), saved as `~/.config/earful-perf/token`, mode 0600;
-- **make the signing key:** `ssh-keygen -t ed25519 -N '' -C earful-perf@<machine> -f ~/.config/earful-perf/sign`,
-  then a pull request that adds `<machine> namespaces="herdr-voice-perf" <public key>` to
-  `scripts/perf/allowed_signers` and the machine to `machines.json`. To rotate the key, repeat both;
-- **turn on the timer:** `earful-perf.service` and `earful-perf.timer`, every night at 03:30 local time, with
-  `Persistent=false`, so a run missed while the machine was off is not made up just after boot, when the machine
-  is busy;
-- **pause:** `systemctl --user --machine=earful-perf@ stop earful-perf.timer`, and `start` to resume. A pause
-  counts as a missed night, so the next morning the missing-run issue says so, and it gets a comment every
-  morning until the timer runs again.
+- the `earful-perf` system user and the clone;
+- `earful-perf.service` and `earful-perf.timer`, at 03:30 with `Persistent=false`, so a run missed while the
+  machine was off is not made up just after boot, when the machine is busy;
+- the token, through `LoadCredential=` from a secret;
+- the signing key, generated on the machine at `/var/lib/earful-perf/sign`;
+- a sleep inhibitor and the performance power profile during the window;
+- no other jobs in the window.
+
+**This repo ships `scripts/perf/nightly.sh`.** The script reads its inputs from the environment, so the module
+sets them and the script assumes no layout:
+
+- the token from `$CREDENTIALS_DIRECTORY/token`, or from `EARFUL_PERF_TOKEN_FILE` outside systemd;
+- the signing key from `EARFUL_PERF_SIGN_KEY`;
+- the machine id from `EARFUL_PERF_MACHINE`;
+- the clone from `EARFUL_PERF_REPO`.
+
+It fails with a clear message when any of them is missing. The repo's `earful-perf.service` and
+`earful-perf.timer` are a reference only.
+
+**`scripts/perf/README.md`** says three things:
+
+- The owner's machine is set up by agentos (it points to agentos#39).
+- What a new machine needs in this repo: a pull request that adds `<machine> namespaces="herdr-voice-perf"
+  <public key>` to `scripts/perf/allowed_signers`, and the machine to `machines.json`. To rotate a key, repeat
+  that pull request.
+- A manual fallback for other machines, as a numbered list: Nix with flakes, a dedicated user, the clone, the
+  token file (mode 0600), `ssh-keygen -t ed25519 -N '' -f <key path>`, the environment variables above, and the
+  reference units.
+
+**Pausing** is the module's job: disable it in agentos, or stop the timer. A pause counts as a missed night, so
+the next morning the missing-run issue says so. From the third missed night, releases are blocked.
 
 **During the run the machine must not:**
 

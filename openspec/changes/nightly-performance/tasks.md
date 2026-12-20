@@ -8,7 +8,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
 
 - [x] 0.1 Decide the sources and the history. Decided: GitHub's `ubuntu-24.04` (information only), the owner's
   machine as the gate, and run artifacts kept for 90 days (design 6, 7)
-- [ ] 0.2 After 3.4: set up the machine from `scripts/perf/README.md`, create its fine-grained token (Actions:
+- [ ] 0.2 After 3.4 and dafrick/agentos#39: turn on the agentos module, create its fine-grained token (Actions:
   write, this repo only, one year) and its signing key, and add the machine to `machines.json` and
   `allowed_signers`
 
@@ -67,9 +67,12 @@ One pull request per task. Each starts with a failing test. For a race, it start
     - a commit off `main`, or one that did not pass `required`.
   - Tests that the report renders no free text, that a tampered reference block is refused, and that artifacts
     of branch runs are ignored. zizmor finds no `${{ inputs.* }}` in `run:`.
-  - `scripts/perf/nightly.sh` and its systemd units: choosing the commit, the busy checks of design 11 (tests
+  - `scripts/perf/nightly.sh`, which takes the token, key, machine id and clone from the environment or
+    `$CREDENTIALS_DIRECTORY` (design 11); the units only as a reference. Tests first: each missing input fails
+    with its name. Then: choosing the commit, the busy checks of design 11 (tests
     with fake `/proc` files), the same-night re-run, and the dispatch.
-  - `scripts/perf/README.md`, the setup doc, including the signing key; `scripts/perf/allowed_signers` and
+  - `scripts/perf/README.md`: agentos sets up the owner's machine (agentos#39); a new machine's
+    `allowed_signers` pull request; the manual steps only as a fallback for other machines; `scripts/perf/allowed_signers` and
     `night.schema.json`.
 - [ ] 3.5 The release gate, once 3.3 and 3.4 have run on real nights: `release-publish earful` and its dry run
   refuse while a `perf-regression` issue is open, warn prominently after one or two missed nights, and refuse after three, with the count derived from the
