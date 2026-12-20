@@ -10,7 +10,7 @@
 - [x] 1.2 Start the service without `TRANSCRIBE_*` variables: `spawn_service`, the exec in `variant::start`, and one re-exec of `serve` without `libexec/`; a test with `TRANSCRIBE_DUMP_DIR` set (design 4)
 - [x] 1.3 Refuse a GGUF file before a model load (`error_model`), and a unit test that every catalogue entry is a `.bin` (design 5)
 - [x] 1.4 An aarch64 job in the model test workflow, on `ubuntu-22.04-arm` (design 10)
-- [ ] 1.5 `harden-dependency-use` task 3.1 (the hash check before every load) has landed; the switch checks that the Whisper and voice activity models both pass through it
+- [x] 1.5 `harden-dependency-use` task 3.1 (the hash check before every load) has landed; the switch checks that the Whisper and voice activity models both pass through it
 
 ## 2. cargo-vet audits (owner approval)
 
@@ -20,16 +20,16 @@
 
 ## 3. The switch (one pull request)
 
-- [ ] 3.1 Tests first: `english` refused by the engine's language lookup; the device choice over a device list; the per-segment rule on synthetic segments (no sound and low confidence dropped, a quiet confident word kept); the prompt drops `<|...|>` terms; every model's load options have `no_mmap` on; the instruction scan on a baseline library with and without AVX
-- [ ] 3.2 Only after 2.2 (ADR 0020: no crate is accepted on a pending audit alone), and the pull request merges only then: `transcribe-cpp = "=0.6.0"`, default features off, `vulkan` feature; whisper-rs and whisper-rs-sys removed; `deny.toml` bans whisper-rs, whisper-rs-sys and llama-cpp-sys-2 (design 1, 2)
-- [ ] 3.3 `transcribe/` on transcribe-cpp, rebuilt from `poc/transcribe-cpp`: `no_mmap` for every model, the device choice, the per-segment no-speech rule, language codes, cancel through the library's token without a helper thread, logging off once and `clippy.toml` banning `transcribe_cpp::init_logging` instead of `whisper_rs::print_system_info`, the prompt without `<|...|>` terms (design 4, 6–9)
-- [ ] 3.4 Build settings: `TRANSCRIBE_CMAKE_ARGS` in `.cargo/config.toml`, `nix/earful.nix` and `release.ts` `buildEnv` per variant, the `GGML_*` lines removed; `cpu_features` from the recorded settings; the instruction scan of the baseline and v3 libraries; no bindgen; the stray-variable test with `TRANSCRIBE_DIR`, `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`; the whisper-rs-sys bindings check removed (its requirement goes by this change's `REMOVED` delta) (design 3, 11)
-- [ ] 3.5 Supply chain: the whisper-rs and whisper-rs-sys bridge exemptions removed, `cargo vet prune`; the pull request names the supply-chain changes awaiting the owner's approval
-- [ ] 3.6 `advisory-watch` lists `handy-computer/transcribe.cpp`'s repository advisories (design 2)
-- [ ] 3.7 THIRD-PARTY-NOTICES: transcribe.cpp, its ggml, miniz and Silero VAD instead of whisper.cpp
-- [ ] 3.8 Docs: Earful's README (the engine) and CONTRIBUTING ("Building whisper.cpp" becomes the engine's build: `TRANSCRIBE_CMAKE_ARGS`, when CMake reruns), `docs/architecture.md`, and the ADR 0014 and 0017 references in code comments, `about.toml` and docs pointed at ADR 0022 and 0023
+- [x] 3.1 Tests first: `english` refused by the engine's language lookup; the device choice over a device list; the per-segment rule on synthetic segments (no sound and low confidence dropped, a quiet confident word kept; as built, no sound alone drops a segment and quiet speech is tested instead, design 7); the prompt drops `<|...|>` terms; every model's load options have `no_mmap` on; the instruction scan on a baseline library with and without AVX
+- [x] 3.2 Only after 2.2 (ADR 0020: no crate is accepted on a pending audit alone), and the pull request merges only then: `transcribe-cpp = "=0.6.0"`, default features off, `vulkan` feature; whisper-rs and whisper-rs-sys removed; `deny.toml` bans whisper-rs, whisper-rs-sys and llama-cpp-sys-2 (design 1, 2)
+- [x] 3.3 `transcribe/` on transcribe-cpp, rebuilt from `poc/transcribe-cpp`: `no_mmap` for every model, the device choice, the per-segment no-speech rule (no sound alone, design 7), language codes, cancel through the library's token without a helper thread, logging off once and `clippy.toml` banning `transcribe_cpp::init_logging` instead of `whisper_rs::print_system_info`, the prompt without `<|...|>` terms (design 4, 6–9)
+- [x] 3.4 Build settings: `TRANSCRIBE_CMAKE_ARGS` in `.cargo/config.toml`, `nix/earful.nix` and `release.ts` `buildEnv` per variant, the `GGML_*` lines removed; `cpu_features` from the recorded settings; the instruction scan of the baseline and v3 libraries; no bindgen; the stray-variable test with `TRANSCRIBE_DIR`, `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS`; the whisper-rs-sys bindings check removed (its requirement goes by this change's `REMOVED` delta) (design 3, 11)
+- [x] 3.5 Supply chain: the whisper-rs and whisper-rs-sys bridge exemptions removed, `cargo vet prune`; the pull request names the supply-chain changes awaiting the owner's approval
+- [x] 3.6 `advisory-watch` lists `handy-computer/transcribe.cpp`'s repository advisories (design 2)
+- [x] 3.7 THIRD-PARTY-NOTICES: transcribe.cpp, its ggml, miniz and Silero VAD instead of whisper.cpp
+- [x] 3.8 Docs: Earful's README (the engine) and CONTRIBUTING ("Building whisper.cpp" becomes the engine's build: `TRANSCRIBE_CMAKE_ARGS`, when CMake reruns), `docs/architecture.md`, and the ADR 0014 and 0017 references in code comments, `about.toml` and docs pointed at ADR 0022 and 0023
 - [ ] 3.9 `just check`, `just model-test` (the no-speech baseline passes), the release dry run green on x86_64 and aarch64, and a run on a machine with an iGPU and a discrete GPU recorded in the pull request
-- [ ] 3.10 `modules/earful/CHANGELOG.md` under `## Unreleased`: the new engine and version, faster on CPU with less memory, damaged models fail cleanly, the same GPU as before, language codes only, the new and removed cargo-vet entries, and that no release ships it while an audit is pending
+- [x] 3.10 `modules/earful/CHANGELOG.md` under `## Unreleased`: the new engine and version, faster on CPU with less memory, damaged models fail cleanly, the same GPU as before, language codes only, the new and removed cargo-vet entries, and that no release ships it while an audit is pending
 - [ ] 3.11 Earful's release dry run joins `required` (fast-checks design 3): move it into a `ci.yml` job that
   `required` waits for, with `earful-release.yml`'s pull-request paths as its filter, as the mod's `mod-release` job
   already is
