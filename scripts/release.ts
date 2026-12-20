@@ -425,10 +425,50 @@ export function elfCheck(file: string, arch: Arch, variant: Variant): void {
 const dist = (root: string, module: string) => join(root, "dist", module);
 const builtBinary = (root: string, arch: Arch, variant: Variant) => join(dist(root, "earful"), "build", arch, variant, "earful");
 
+/** The crates no release may ship (switch-to-transcribe-cpp design 15, ADR 0022). */
+const bannedEngineCrates = ["whisper-rs", "whisper-rs-sys"];
+
+type CargoMetadata = {
+  packages: Array<{ id: string; name: string; version: string }>;
+  workspace_members: string[];
+  resolve: { nodes: Array<{ id: string; deps: Array<{ pkg: string; dep_kinds: Array<{ kind: string | null }> }> }> } | null;
+};
+
+/** No release ships whisper-rs: what `cargo metadata` resolves for the workspace, without dev dependencies,
+ * must hold neither whisper-rs nor whisper-rs-sys. Until `switch-to-transcribe-cpp` lands it does, so the gate
+ * fails every release build, and with it the release dry run on pull requests that change release files. */
+export function whisperGateProblems(meta: CargoMetadata): string[] {
+  const nodes = new Map((meta.resolve?.nodes ?? []).map((n) => [n.id, n]));
+  const packages = new Map(meta.packages.map((p) => [p.id, p]));
+  const seen = new Set<string>();
+  const todo = [...meta.workspace_members];
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const d of nodes.get(id)?.deps ?? []) if (d.dep_kinds.some((k) => k.kind !== "dev")) todo.push(d.pkg);
+  }
+  const found = [...seen].map((id) => packages.get(id)).filter((p) => p && bannedEngineCrates.includes(p.name)).map((p) => `${p!.name} ${p!.version}`).sort();
+  if (!found.length) return [];
+  return [
+    `the build would ship ${found.join(", ")}, and no release ships whisper-rs (ADR 0022): releases wait for ` +
+      "switch-to-transcribe-cpp, so the release build and the release dry run, which pull requests that change " +
+      "release files run, fail until switch-to-transcribe-cpp lands",
+  ];
+}
+
+/** Refuses the release before building when the resolved graph holds whisper-rs. */
+function whisperGate(root: string): void {
+  const r = must(run("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: root }), "cargo metadata");
+  const problems = whisperGateProblems(JSON.parse(r.stdout) as CargoMetadata);
+  if (problems.length) fail(problems.join("\n"));
+}
+
 /** Builds one variant for this machine and copies it to dist/earful/build/<arch>/<variant>/earful. */
 export function earfulBuild(root: string, variant: Variant): void {
   const arch = hostArch();
   if (!archVariants(arch).includes(variant)) fail(`there is no ${variant} variant on ${arch}`);
+  whisperGate(root);
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
   // Test mode must not be in it (ADR 0021): the same check as `release-features-check`, for this variant's features.
@@ -725,6 +765,7 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
  * publish checks as dry runs (ADR 0004). `mod-check` runs first, from the recipe. */
 export async function dryRun(root: string): Promise<void> {
   const arch = hostArch();
+  whisperGate(root);
   for (const variant of archVariants(arch)) earfulBuild(root, variant);
   earfulPack(root);
   await publish(root, "earful", { publish: false, hostOnly: true });
