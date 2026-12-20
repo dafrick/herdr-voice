@@ -28,6 +28,33 @@ pub fn now() -> Instant {
     Instant::now() // timing: what a measurement measures
 }
 
+/// Waits for `child` to exit; kills it and panics after the hang ceiling.
+pub fn wait_within(mut child: std::process::Child, what: &str) -> std::process::Output {
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(mut s) = stdout {
+            let _ = std::io::Read::read_to_end(&mut s, &mut out);
+        }
+        let _ = tx.send(child.wait().map(|status| std::process::Output {
+            status,
+            stdout: out,
+            stderr: Vec::new(),
+        }));
+    });
+    match rx.recv_timeout(HANG) {
+        Ok(output) => output.unwrap(),
+        Err(_) => {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+            panic!("{what} did not end");
+        }
+    }
+}
+
 /// The next event called `method` for which `want` holds; panics after the hang ceiling.
 pub async fn until_event(ws: &mut Ws, method: &str, want: impl Fn(&Value) -> bool) -> Value {
     loop {
