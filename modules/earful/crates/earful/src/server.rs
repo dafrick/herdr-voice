@@ -68,6 +68,8 @@ pub const MAX_HELLO_BYTES: usize = 4 * 1024;
 const MAX_TOKEN_CHARS: usize = 64;
 /// The longest client name and version kept from `hello`; longer ones are cut.
 pub const MAX_CLIENT_LABEL_CHARS: usize = 64;
+/// How long a stopping service waits for cancelled installs to end.
+const INSTALLS_END_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long stopping at once waits for a cancelled session to end.
 const SESSION_END_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long stopping waits for connections to close.
@@ -341,6 +343,8 @@ impl Server {
             .models_dir
             .map(|dir| Models::new(dir, options.fetch, hub.clone(), store.clone()));
         if let Some(models) = &models {
+            // What a service that stopped or crashed during a download left.
+            models.remove_partials();
             models.refresh_needs();
             // Hash the selected model in the background, so the first dictation need not wait for it.
             models.warm();
@@ -485,6 +489,10 @@ impl Server {
         drop(listener);
         if let Some(models) = &shared.models {
             models.cancel_all();
+            // The cancelled installs end at once (their agents are shut down) and delete their partial files;
+            // wait a moment for that, so they are not left for the next start.
+            let mut active = models.watch_active();
+            let _ = timeout(INSTALLS_END_TIMEOUT, active.wait_for(|n| *n == 0)).await;
         }
         // A signal is a stop with `--now`: cancel the session and give it a moment to end, so its outcome is
         // published and its inference stopped before the runtime goes.

@@ -51,9 +51,15 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Cancelling a model download, or stopping the service, ends a download at once, even while the server sends
   nothing. A download that receives less than 64 KiB in a minute is cut and retried, then fails, instead of running
   for ever.
-- A download that stops unexpectedly reports `failed` instead of staying "downloading".
-- Downloads offer only the X25519MLKEM768 and X25519 key exchanges, and no longer accept
-  `cdn-lfs*.huggingface.co`, which Hugging Face no longer uses.
+- A download that stops unexpectedly reports `failed` instead of staying "downloading", deletes its partial file,
+  and no longer stops later installs until a restart. Partial files a stopped or crashed service left are deleted
+  when it starts.
+- A cancel also ends a download that is still connecting or looking up the host, within a second.
+- A download stops reading once the whole file is in, and a cut that came after real progress no longer uses up a
+  retry, so a large model downloads over a link that drops now and then.
+- Downloads offer only the X25519MLKEM768 and X25519 key exchanges (a server with neither fails at once with "the
+  server doesn't support modern key exchange"), and no longer accept `cdn-lfs*.huggingface.co`, which Hugging Face
+  no longer uses.
 
 ## 0.1.0-rc.2
 

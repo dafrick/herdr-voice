@@ -145,20 +145,35 @@ cleans every service string it prints in text mode (`owner`, `target_label`, `de
 or impostor service (decision 9).
 
 ### 7. Downloads can always be cancelled
-- Each install's `Running` entry holds a `download::Cancel`: the cancel flag and, while a download runs, a clone of
-  its `ureq::Agent`. `models.cancel` and `cancel_all` (service stop) set the flag and call `Agent::shutdown()`,
-  which makes a blocked read fail at once; a download that starts after the cancel is refused. Resolution and
-  connect are not interrupted by it, so `timeout_resolve` is set to 30 s.
-- The install thread holds a guard whose `Drop` removes the `running` entry and decrements `active`, and publishes
-  `failed` only when the thread ended without publishing `done` or `cancelled`, so a panic in ureq, rustls or
-  Earful no longer leaves a model "downloading" and the service unable to idle.
-- **Stall watchdog:** an attempt that receives less than 64 KiB in 60 s counts as a cut transfer (retried, then
-  failed). It is checked between reads, so a server that sends nothing at all is cut by the 30 s read timeout and
-  one that drips by the watchdog; the agent is not shut down for it. `timeout_global` is not used: a large model on a slow link legitimately takes long.
+- Each install's `Running` entry holds a `download::Cancel`: the cancel flag and the `ureq::Agent` of the attempt
+  in progress (each attempt has its own, since a shutdown is final). `models.cancel` and `cancel_all` (service stop)
+  set the flag and call `Agent::shutdown()`, which makes a blocked TLS handshake, response wait or read fail at
+  once; a download that starts after the cancel is refused. Resolving and connecting are not interrupted by a
+  shutdown, so the request is sent on a thread of its own, and the attempt stops waiting for it within 20 ms of a
+  cancel; the thread left behind ends within `timeout_resolve` and `timeout_connect` (30 s each).
+- The install thread holds a guard whose `Drop` removes the `running` entry and decrements `active`. When the thread
+  ended without publishing how (a panic in ureq, rustls or Earful), it publishes `installed` if the install had
+  committed, else deletes the partial file, publishes `failed` and refreshes `State.needs`. So a panic no longer
+  leaves a model "downloading", a partial file behind, or the service unable to idle. A panic while the `running`
+  lock is held poisons it; the map is changed only by single inserts and removes, so it is always consistent, and
+  the lock is taken anyway, so one panic does not stop every later install.
+- **Partial files:** a stopping service waits up to 2 s for its cancelled installs to end and delete their partial
+  files, and a starting one deletes any `*.partial` left in the models folder (a crash, or a stop that took
+  longer).
+- **Stall watchdog:** an attempt that receives less than 64 KiB of the file in 60 s is shut down and counts as a
+  cut transfer (retried, then failed). The watchdog is a thread beside the read: ureq keeps reading inside one
+  `read` call while bytes arrive that are not the file (chunked trailers), so a check between reads would never
+  run. `timeout_global` is not used: a large model on a slow link legitimately takes long.
+- **The end of the body:** an attempt stops reading once it holds the file's size; the SHA-256 check decides
+  whether it is the file, so the last chunk, trailers and the close are not waited for.
+- **Retries:** an attempt that brought at least 1 MiB of the file does not count against the four attempts, so the
+  budget limits attempts that get nowhere, not a long download over a link that drops now and then.
 - **Key exchange:** the crypto provider offers only `X25519MLKEM768` and `X25519`. A TLS 1.3 handshake offering
   only X25519 (`openssl s_client -tls1_3 -groups X25519`, 2026-12-19) succeeded with `huggingface.co`,
   `us.aws.cdn.hf.co` and `cas-bridge.xethub.hf.co`, the hosts the pinned URLs reach. The pull request repeats the
-  check with Earful's own client (a download through the restricted provider) before it lands.
+  check with Earful's own client (a download through the restricted provider) before it lands. A server that offers
+  neither fails at once, without retries, with "the server doesn't support modern key exchange (X25519MLKEM768 or
+  X25519)". P-256 stays out: Hugging Face's hosts all negotiate X25519MLKEM768 today.
 - **Allowed hosts:** `cdn-lfs*.huggingface.co` is removed from `is_hf_host`. None of `cdn-lfs`, `cdn-lfs-us-1` or
   `cdn-lfs-eu-1.huggingface.co` resolves any more (2026-12-19), the pinned URLs no longer redirect there, and the
   X25519 check could not cover it, so keeping it would only widen the allowlist (ADR 0005). Its test URL moves to

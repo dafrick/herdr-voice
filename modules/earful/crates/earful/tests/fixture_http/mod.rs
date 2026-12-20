@@ -1,6 +1,7 @@
 //! A local HTTP/1.1 server for model download tests, so no test needs the internet. It serves one body at every
 //! path, honours `Range: bytes=N-` and `If-Range` when asked to, and can cut a response short, slow it down,
-//! ignore ranges, send the wrong part, change the file's ETag, omit `Content-Length` or redirect.
+//! ignore ranges, send the wrong part, change the file's ETag, omit `Content-Length`, redirect, or send a chunked
+//! body whose end never comes.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -31,6 +32,9 @@ pub struct Behaviour {
     pub no_length: bool,
     /// Requests whose path starts with `/r/` are answered 302 with this `Location`.
     pub redirect_to: Option<String>,
+    /// Answer with a chunked body: one chunk of this many bytes of the file, the last chunk, and then a trailer
+    /// line every so often, for ever, so the response never ends while each read gets a byte in time.
+    pub chunked_then_trailers: Option<(usize, Duration)>,
 }
 
 /// One request the server saw.
@@ -150,6 +154,25 @@ fn answer(mut stream: TcpStream, behaviour: &Behaviour, log: &Mutex<Vec<Seen>>) 
         .and_then(|n| n.parse::<usize>().ok());
     if start.is_some() && behaviour.wrong_offset.get(index).copied().unwrap_or(false) {
         start = Some(0);
+    }
+    if let Some((sent, every)) = behaviour.chunked_then_trailers {
+        let part = &behaviour.body[..sent.min(len)];
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n{etag_header}Connection: close\r\n\r\n"
+        );
+        let mut out = head.into_bytes();
+        out.extend(format!("{:x}\r\n", part.len()).as_bytes());
+        out.extend(part);
+        out.extend(b"\r\n0\r\n");
+        if stream.write_all(&out).is_err() {
+            return;
+        }
+        loop {
+            std::thread::sleep(every);
+            if stream.write_all(b"X-Wait: 1\r\n").is_err() {
+                return;
+            }
+        }
     }
     let length_header = |n: usize| {
         if behaviour.no_length {
