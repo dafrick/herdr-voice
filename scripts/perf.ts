@@ -123,6 +123,8 @@ export interface Assessment {
   change?: number;
   /** The dates of the good nights the reference is the median of. */
   nights?: string[];
+  /** Earlier nights left out because a value was unusable, each `<date>: <why>`, for the report to name. */
+  skipped?: string[];
   /** Why it is worse: against the reference, against the spec budget, or both. */
   why: ("reference" | "budget")[];
 }
@@ -161,11 +163,12 @@ function breaksBudget(metric: Metric, value: number): boolean {
   return (metric.budget?.max !== undefined && value > metric.budget.max) || (metric.budget?.min !== undefined && value < metric.budget.min);
 }
 
-/** A night's value must be a finite number, at least 0; anything else is a bug upstream, and fails loudly. */
-function checked(metric: string, value: unknown, where: string): void {
-  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
-    throw new Error(`perf: ${metric} is ${String(value)} ${where}; a night holds only finite values of at least 0`);
-  }
+/** Why a night's value of `metric` is unusable (not a finite number of at least 0), or undefined when it is fine. */
+function badValue(metric: string, n: Night): string | undefined {
+  const bad = (v: unknown) => v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0);
+  if (bad(n.metrics[metric])) return `${metric} is ${String(n.metrics[metric])}`;
+  for (const v of [n.rerun?.base[metric], n.rerun?.head[metric]]) if (bad(v)) return `${metric} is ${String(v)} in the re-run`;
+  return undefined;
 }
 
 /**
@@ -179,15 +182,21 @@ function checked(metric: string, value: unknown, where: string): void {
  * reference and the budget decide, and two consecutive valid nights within both recover.
  */
 export function assess(metric: Metric, nights: Night[], state: MetricState): Assessment {
-  for (const n of nights) {
-    checked(metric.name, n.metrics[metric.name], `on ${n.night}`);
-    checked(metric.name, n.rerun?.base[metric.name], `in the re-run on ${n.night}`);
-    checked(metric.name, n.rerun?.head[metric.name], `in the re-run on ${n.night}`);
-  }
-  const sorted = [...nights].sort((a, b) => a.night.localeCompare(b.night));
-  const tonight = sorted.at(-1);
+  const all = [...nights].sort((a, b) => a.night.localeCompare(b.night));
+  const tonight = all.at(-1);
   const out: Assessment = { metric: metric.name, status: "none", why: [] };
   if (!tonight) return out;
+  // Values are checked when a night is written; one that slips through fails loudly tonight, and is skipped and
+  // named in an earlier night, so a single bad artifact cannot break the metric for the 90 days it is kept.
+  const tonightBad = badValue(metric.name, tonight);
+  if (tonightBad) throw new Error(`perf: ${tonightBad} on ${tonight.night}; a night holds only finite values of at least 0`);
+  const skipped: string[] = [];
+  const sorted = all.filter((n) => {
+    const why = n === tonight ? undefined : badValue(metric.name, n);
+    if (why) skipped.push(`${n.night}: ${why}`);
+    return !why;
+  });
+  if (skipped.length) out.skipped = skipped;
   out.tonight = tonight.metrics[metric.name];
   if (metric.kind === "calibration") return { ...out, status: "info" };
   if (!tonight.valid) return { ...out, status: "invalid" };
@@ -303,6 +312,8 @@ function parseFrozen(json: string): FrozenReference | undefined {
  * the metric has none or more than one.
  */
 export function readReferenceBlock(body: string, metric: string): FrozenReference | "tampered" | "missing" {
+  // The web editor saves a body with CRLF; the hash covers only the JSON line.
+  body = body.replace(/\r\n/g, "\n");
   const blocks = [...body.matchAll(/^```perf-reference(.*)$([\s\S]*?)^```$/gm)];
   if (blocks.length === 0) return /perf-reference/.test(body) ? "tampered" : "missing";
   const found: FrozenReference[] = [];
