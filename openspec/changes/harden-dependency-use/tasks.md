@@ -42,8 +42,8 @@ replaces whisper-rs. Task 3.1 is written for any speech engine and lands before 
 
 ## 7. Records
 
-- [ ] 7.1 Correct the notes: alsa's Mozilla chain, data-encoding, wayland-client #950, x11rb-protocol line counts, the aws-lc-sys and aws-lc-rs exemptions, arboard A1 (and the re-audit trigger "any arboard bump: re-check the X11 reset") and wl-clipboard-rs W2, tier 1 notes for tokio, serde_json and rustls, `OPEN_TIMEOUT`, design's OSS-Fuzz claim and FIPS wording
-- [ ] 7.2 signal-hook-registry exemption as a delta audit from 1.4.1, data-encoding as a full audit of 2.11.1; both AI-agent, human review pending
+- [x] 7.1 Correct the notes: alsa's Mozilla chain, data-encoding, wayland-client #950, x11rb-protocol line counts, the aws-lc-sys and aws-lc-rs exemptions, arboard A1 (and the re-audit trigger "any arboard bump: re-check the X11 reset") and wl-clipboard-rs W2, tier 1 notes for tokio, serde_json and rustls, `OPEN_TIMEOUT`, design's OSS-Fuzz claim and FIPS wording
+- [x] 7.2 signal-hook-registry exemption as a delta audit from 1.4.1, data-encoding as a full audit of 2.11.1; both AI-agent, human review pending
 
 ## 8. whisper.cpp (removed)
 

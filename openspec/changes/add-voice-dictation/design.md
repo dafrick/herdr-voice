@@ -144,8 +144,10 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
 - **Why aws-lc-rs.** ring has no X25519MLKEM768, which ADR 0005 asks for, and the Rust-only providers are young.
   aws-lc-rs and aws-lc-sys are maintained by AWS's cryptography team (`aws/aws-lc-rs`), are rustls's default
   provider, and are under ISC/Apache-2.0 with the OpenSSL-derived and MIT/BSD parts `deny.toml` allows. AWS-LC
-  is a BoringSSL fork that is fuzzed continuously (OSS-Fuzz), has parts formally verified (s2n-bignum, SAW proofs
-  of its AES-GCM, SHA-2 and other primitives), and has FIPS 140-3 validated releases. cargo-deny reports no open
+  is a BoringSSL fork, fuzzed in AWS's own CI (libFuzzer and cryptofuzz; BoringSSL, its origin, is on OSS-Fuzz,
+  AWS-LC is not), has parts formally verified (s2n-bignum, SAW proofs of its AES-GCM, SHA-2 and other
+  primitives), and has FIPS 140-3 validated branches (AWS-LC-FIPS, built by aws-lc-fips-sys; not the aws-lc-sys
+  build Earful uses). cargo-deny reports no open
   advisory. On x86_64 and aarch64 Linux it builds through `cc` from pregenerated sources, with no CMake and no
   bindgen (checked in the build output; the `cmake` crate is only its fallback builder, for FIPS and unusual
   targets). The cost is about 2 million lines of C and assembly, and extra compile time on clean and CI builds.
