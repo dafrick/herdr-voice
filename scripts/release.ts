@@ -902,14 +902,17 @@ export async function dryRun(root: string, runner: CommandRunner = run): Promise
 
 /**
  * The `binary_bytes` metric line of nightly-performance (design 5): the size of the x86_64 baseline `earful` that
- * `earful-build baseline` wrote, as `{"metric", "value", "unit"}`. A missing binary, or one that carries debug info
- * (a build that is not the release's), fails. The symbol table stays: the release ships it.
+ * `earful-build baseline` wrote, as `{"metric", "value", "unit"}`. A missing binary, one whose section table readelf
+ * cannot show, or one that carries debug info (`.debug_*` or compressed `.zdebug_*`: a build that is not the
+ * release's) fails. The symbol table stays: the release ships it.
  */
 export function binaryBytes(root: string, sections: (file: string) => string = readSections): string {
   const rel = "dist/earful/build/x86_64/baseline/earful";
   const file = join(root, rel);
   if (!existsSync(file)) fail(`${rel} is missing; build it with \`just earful-release-build baseline\` on x86_64 first`);
-  const debug = [...new Set([...sections(file).matchAll(/\s(\.debug_[a-z_]+)\s/g)].map((m) => m[1]))];
+  const table = sections(file);
+  if (!/^Section Headers:/m.test(table)) fail(`readelf found no section table in ${rel}, so it cannot tell whether it carries debug info`);
+  const debug = [...new Set([...table.matchAll(/\s(\.z?debug_[a-z_]+)\s/g)].map((m) => m[1]))];
   if (debug.length) fail(`${rel} carries debug info (${debug.join(", ")}), so it is not a release build`);
   return JSON.stringify({ metric: "binary_bytes", value: statSync(file).size, unit: "bytes" });
 }
