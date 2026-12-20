@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -434,16 +434,16 @@ test("a real release is refused without a change log section for its version; a 
 });
 
 /** A `cargo metadata` resolve: `earful` depends on each of `deps` (name, version, kind), and `deep` on nothing. */
-function metadata(deps: Array<[string, string, "normal" | "build" | "dev"]>, transitive: Array<[string, string, string]> = []) {
+function metadata(deps: Array<[string, string, "normal" | "build" | "dev"]>, transitive: Array<[string, string, string]> = [], links: Record<string, string> = {}) {
   const id = (name: string, version: string) => `registry+https://github.com/rust-lang/crates.io-index#${name}@${version}`;
   const earful = "path+file:///repo/modules/earful/crates/earful#0.1.0";
-  const packages = [{ id: earful, name: "earful", version: "0.1.0" }];
+  const packages: Array<{ id: string; name: string; version: string; links: string | null }> = [{ id: earful, name: "earful", version: "0.1.0", links: null }];
   const nodes: Array<{ id: string; deps: Array<{ pkg: string; dep_kinds: Array<{ kind: string | null }> }> }> = [];
   const edges = (list: Array<[string, string, string]>) =>
     list.map(([n, v, k]) => ({ pkg: id(n, v), dep_kinds: [{ kind: k === "normal" ? null : k }] }));
   nodes.push({ id: earful, deps: edges(deps) });
   for (const [n, v] of [...deps, ...transitive]) {
-    packages.push({ id: id(n, v), name: n, version: v });
+    packages.push({ id: id(n, v), name: n, version: v, links: links[n] ?? null });
     const below = transitive.filter(([, , parent]) => parent === n).map(([tn, tv]) => [tn, tv, "normal"] as [string, string, string]);
     nodes.push({ id: id(n, v), deps: edges(below) });
   }
@@ -465,4 +465,41 @@ test("the gate counts build dependencies but not dev dependencies, and passes wi
   assert.equal(whisperGateProblems(metadata([["whisper-rs-sys", "0.15.0", "build"]])).length, 1);
   assert.deepEqual(whisperGateProblems(metadata([["whisper-rs", "0.16.0", "dev"]])), []);
   assert.deepEqual(whisperGateProblems(metadata([["transcribe-cpp", "0.6.0", "normal"]], [["transcribe-cpp-sys", "0.6.0", "transcribe-cpp"]])), []);
+});
+
+test("the gate also refuses renamed whisper-rs crates and any package that links whisper", () => {
+  assert.equal(whisperGateProblems(metadata([["whisper-rs-2", "0.17.0", "normal"]])).length, 1);
+  const vendored = whisperGateProblems(metadata([["speech-bindings", "1.0.0", "normal"]], [], { "speech-bindings": "whisper" }));
+  assert.match(vendored[0], /speech-bindings 1\.0\.0/);
+  assert.deepEqual(whisperGateProblems(metadata([["whisperer", "1.0.0", "normal"]])), []);
+});
+
+test("the gate resolves Earful's workspace, as the release build does", () => {
+  assert.deepEqual(whisperGateArgs, ["metadata", "--format-version", "1", "--locked", "--manifest-path", "modules/earful/Cargo.toml"]);
+  const build = buildArgs("x86_64", "baseline");
+  assert.equal(whisperGateArgs[whisperGateArgs.indexOf("--manifest-path") + 1], build[build.indexOf("--manifest-path") + 1]);
+});
+
+/** A runner that answers only the gate's `cargo metadata`, with whisper-rs in the graph, and records each call. */
+function gateRunner() {
+  const calls: Array<{ cmd: string; args: string[]; cwd: string }> = [];
+  const runner = (cmd: string, args: string[], opts: { cwd: string }) => {
+    calls.push({ cmd, args, cwd: opts.cwd });
+    if (cmd !== "cargo" || args[0] !== "metadata") throw new Error(`ran ${cmd} ${args.join(" ")} after the gate`);
+    return { status: 0, output: "", stdout: JSON.stringify(metadata([["whisper-rs", "0.16.0", "normal"]])) };
+  };
+  return { calls, runner };
+}
+
+test("earfulBuild runs the gate before anything else and stops on it", () => {
+  const { calls, runner } = gateRunner();
+  const variant = archVariants(hostArch())[0];
+  assert.throws(() => earfulBuild("/nonexistent-root", variant, runner), (e: unknown) => e instanceof ReleaseFailure && /until switch-to-transcribe-cpp lands/.test(e.message));
+  assert.deepEqual(calls, [{ cmd: "cargo", args: whisperGateArgs, cwd: "/nonexistent-root" }]);
+});
+
+test("dryRun runs the gate before anything else and stops on it", async () => {
+  const { calls, runner } = gateRunner();
+  await assert.rejects(dryRun("/nonexistent-root", runner), (e: unknown) => e instanceof ReleaseFailure && /until switch-to-transcribe-cpp lands/.test(e.message));
+  assert.deepEqual(calls, [{ cmd: "cargo", args: whisperGateArgs, cwd: "/nonexistent-root" }]);
 });

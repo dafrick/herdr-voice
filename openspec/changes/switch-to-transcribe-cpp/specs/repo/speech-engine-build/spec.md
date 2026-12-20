@@ -34,7 +34,8 @@ variant's holds none. `earful version --json` SHALL report the CPU features each
 
 ### Requirement: No release ships whisper-rs
 The release build and the release dry run SHALL refuse to build when the resolved dependency graph of a release
-target holds `whisper-rs` or `whisper-rs-sys`, with an error that names the switch to transcribe-cpp
+target holds `whisper-rs` or `whisper-rs-sys`, a package named `whisper-rs-*` (a renamed fork) or a package
+whose `links` key is `whisper` (a vendored copy of the bindings), with an error that names the switch to transcribe-cpp
 (`switch-to-transcribe-cpp`). The refusal SHALL come before anything is built.
 
 #### Scenario: A release before the switch

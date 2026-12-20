@@ -338,9 +338,11 @@ export function buildArgs(arch: Arch, variant: Variant): string[] {
   return args;
 }
 
+/** Why a release step stopped. The CLI prints it and exits 1; tests catch it to see where a step stopped. */
+export class ReleaseFailure extends Error {}
+
 function fail(message: string): never {
-  console.error(`release: ${message}`);
-  process.exit(1);
+  throw new ReleaseFailure(message);
 }
 
 function must(r: RunResult, what: string): RunResult {
@@ -425,18 +427,25 @@ export function elfCheck(file: string, arch: Arch, variant: Variant): void {
 const dist = (root: string, module: string) => join(root, "dist", module);
 const builtBinary = (root: string, arch: Arch, variant: Variant) => join(dist(root, "earful"), "build", arch, variant, "earful");
 
-/** The crates no release may ship (switch-to-transcribe-cpp design 15, ADR 0022). */
-const bannedEngineCrates = ["whisper-rs", "whisper-rs-sys"];
+/** No release may ship these crates (switch-to-transcribe-cpp design 15, ADR 0022): any package named
+ * `whisper-rs` or `whisper-rs-<something>` (`whisper-rs-sys`, a renamed fork), or one whose `links` key is
+ * `whisper`, as whisper-rs-sys's is, so a vendored or renamed copy of the bindings is caught too. */
+function bannedEngineCrate(p: { name: string; links?: string | null }): boolean {
+  return p.name === "whisper-rs" || p.name.startsWith("whisper-rs-") || p.links === "whisper";
+}
 
 type CargoMetadata = {
-  packages: Array<{ id: string; name: string; version: string }>;
+  packages: Array<{ id: string; name: string; version: string; links?: string | null }>;
   workspace_members: string[];
   resolve: { nodes: Array<{ id: string; deps: Array<{ pkg: string; dep_kinds: Array<{ kind: string | null }> }> }> } | null;
 };
 
+/** The command the gate runs, from the repo root: Earful's workspace, as the release build resolves it. */
+export const whisperGateArgs = ["metadata", "--format-version", "1", "--locked", "--manifest-path", "modules/earful/Cargo.toml"];
+
 /** No release ships whisper-rs: what `cargo metadata` resolves for the workspace, without dev dependencies,
- * must hold neither whisper-rs nor whisper-rs-sys. Until `switch-to-transcribe-cpp` lands it does, so the gate
- * fails every release build, and with it the release dry run on pull requests that change release files. */
+ * must hold no banned engine crate. Until `switch-to-transcribe-cpp` lands it does, so the gate fails every
+ * release build, and with it the release dry run on pull requests that change release files. */
 export function whisperGateProblems(meta: CargoMetadata): string[] {
   const nodes = new Map((meta.resolve?.nodes ?? []).map((n) => [n.id, n]));
   const packages = new Map(meta.packages.map((p) => [p.id, p]));
@@ -448,7 +457,7 @@ export function whisperGateProblems(meta: CargoMetadata): string[] {
     seen.add(id);
     for (const d of nodes.get(id)?.deps ?? []) if (d.dep_kinds.some((k) => k.kind !== "dev")) todo.push(d.pkg);
   }
-  const found = [...seen].map((id) => packages.get(id)).filter((p) => p && bannedEngineCrates.includes(p.name)).map((p) => `${p!.name} ${p!.version}`).sort();
+  const found = [...seen].map((id) => packages.get(id)).filter((p) => p !== undefined && bannedEngineCrate(p)).map((p) => `${p!.name} ${p!.version}`).sort();
   if (!found.length) return [];
   return [
     `the build would ship ${found.join(", ")}, and no release ships whisper-rs (ADR 0022): releases wait for ` +
@@ -457,18 +466,21 @@ export function whisperGateProblems(meta: CargoMetadata): string[] {
   ];
 }
 
-/** Refuses the release before building when the resolved graph holds whisper-rs. */
-function whisperGate(root: string): void {
-  const r = must(run("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: root }), "cargo metadata");
+/** Runs a command; the release steps take one so tests can stand in for cargo. */
+export type CommandRunner = typeof run;
+
+/** Refuses the release before anything is built when the resolved graph holds whisper-rs. */
+function whisperGate(root: string, runner: CommandRunner): void {
+  const r = must(runner("cargo", whisperGateArgs, { cwd: root }), "cargo metadata");
   const problems = whisperGateProblems(JSON.parse(r.stdout) as CargoMetadata);
   if (problems.length) fail(problems.join("\n"));
 }
 
 /** Builds one variant for this machine and copies it to dist/earful/build/<arch>/<variant>/earful. */
-export function earfulBuild(root: string, variant: Variant): void {
+export function earfulBuild(root: string, variant: Variant, runner: CommandRunner = run): void {
   const arch = hostArch();
   if (!archVariants(arch).includes(variant)) fail(`there is no ${variant} variant on ${arch}`);
-  whisperGate(root);
+  whisperGate(root, runner);
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
   // Test mode must not be in it (ADR 0021): the same check as `release-features-check`, for this variant's features.
@@ -763,9 +775,9 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
 
 /** Everything a release does on this machine except publishing: every variant for this arch, both packs, both
  * publish checks as dry runs (ADR 0004). `mod-check` runs first, from the recipe. */
-export async function dryRun(root: string): Promise<void> {
+export async function dryRun(root: string, runner: CommandRunner = run): Promise<void> {
   const arch = hostArch();
-  whisperGate(root);
+  whisperGate(root, runner);
   for (const variant of archVariants(arch)) earfulBuild(root, variant);
   earfulPack(root);
   await publish(root, "earful", { publish: false, hostOnly: true });
@@ -779,17 +791,23 @@ export async function dryRun(root: string): Promise<void> {
 const usage = "usage: node scripts/release.ts earful-build <baseline|v3|vulkan> | earful-pack | mod-pack | dry-run | publish <earful|herdr-voice> [--publish] [--host-only]";
 
 if (import.meta.main) {
-  // Recipes run from the repo root; tests run it in a fixture tree.
-  const root = process.cwd();
-  const [cmd, ...args] = process.argv.slice(2);
-  if (cmd === "earful-build" && args.length === 1 && (variants as readonly string[]).includes(args[0])) earfulBuild(root, args[0] as Variant);
-  else if (cmd === "earful-pack" && args.length === 0) earfulPack(root);
-  else if (cmd === "mod-pack" && args.length === 0) modPack(root);
-  else if (cmd === "dry-run" && args.length === 0) await dryRun(root);
-  else if (cmd === "publish" && (args[0] === "earful" || args[0] === "herdr-voice") && args.slice(1).every((a) => a === "--publish" || a === "--host-only")) {
-    await publish(root, args[0], { publish: args.includes("--publish"), hostOnly: args.includes("--host-only") });
-  } else {
-    console.error(usage);
-    process.exit(2);
+  try {
+    // Recipes run from the repo root; tests run it in a fixture tree.
+    const root = process.cwd();
+    const [cmd, ...args] = process.argv.slice(2);
+    if (cmd === "earful-build" && args.length === 1 && (variants as readonly string[]).includes(args[0])) earfulBuild(root, args[0] as Variant);
+    else if (cmd === "earful-pack" && args.length === 0) earfulPack(root);
+    else if (cmd === "mod-pack" && args.length === 0) modPack(root);
+    else if (cmd === "dry-run" && args.length === 0) await dryRun(root);
+    else if (cmd === "publish" && (args[0] === "earful" || args[0] === "herdr-voice") && args.slice(1).every((a) => a === "--publish" || a === "--host-only")) {
+      await publish(root, args[0], { publish: args.includes("--publish"), hostOnly: args.includes("--host-only") });
+    } else {
+      console.error(usage);
+      process.exit(2);
+    }
+  } catch (e) {
+    if (!(e instanceof ReleaseFailure)) throw e;
+    console.error(`release: ${e.message}`);
+    process.exit(1);
   }
 }
