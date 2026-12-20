@@ -401,11 +401,36 @@ reference.
   `state_publish_ms` +18% on owner-1. Fix it, or close the issue to accept the new numbers." Closing the issue
   clears the block. The mod's release is not gated, since it measures nothing of the mod and pins an Earful that
   has already been released.
-- **A silent gate.** When the gate has no valid night for 3 nights in a row (the machine was busy, off, paused, or
-  its run failed), one `perf-not-running` issue opens. The next valid night closes it with one comment. This issue
-  does **not** block a release; the release check prints a warning that names it. A gate that blocks while the
-  owner's machine is away would hold every release hostage to one machine. The warning still means nobody
-  releases without knowing the gate was silent.
+- **A missed night, the next morning.** If the gate has no valid result for last night, one issue titled
+  "Nightly performance run missing" opens, labelled `perf-missing` and assigned to `dafrick` so he is notified.
+  Its text names the night and the reason when one is known:
+  - no run arrived;
+  - the machine was busy (with the busy check that tripped);
+  - the run failed;
+  - the payload was refused (with the check it failed).
+
+  There is only ever one such issue. Each further missed night adds a comment to it, and the next valid night
+  closes it with one comment. A `skipped: unchanged` night counts as valid.
+
+  Detection: an invalid night or a refused payload is reported as soon as `perf-ingest.yml` handles it. "No run
+  at all" cannot be reported by the machine, so `perf-watch.yml`, a scheduled GitHub workflow, looks every
+  morning for each listed machine's night (decision 12).
+
+- **Missed nights and the release check.**
+
+  | Consecutive missed or invalid nights | The release check |
+  |---|---|
+  | 1 or 2 | prints a prominent warning that names the issue, and goes on |
+  | 3 or more | refuses: "Earful is not released: no valid performance night from owner-1 on 2027-01-04, 01-05, 01-06. Get a valid night (see `scripts/perf/README.md`)." |
+
+  The next valid night clears both, the warning and the block.
+
+  The count is **derived from the artifacts**, not stored in the issue. It is the number of nights in the
+  machine's window since its last valid night, starting from the first valid night recorded in `machines.json`
+  (`since`), so a machine that has not started yet blocks nothing. The release check and `perf-watch.yml`
+  compute it with the same function in `scripts/perf.ts`. The issue only shows the count. Artifacts cannot be
+  edited, while an issue body can be edited by anyone with write access, and three nights are far inside the 90
+  days.
 - **A broken workflow.** One issue labelled `perf-job`, through `scripts/ci-issue.ts`.
 - **Never** a blocked push or pull request. The workflows have no `pull_request` or `push` trigger and are not in
   the `required` job.
@@ -419,7 +444,7 @@ dedicated user. The script works in four steps:
    the push to `main`. It asks the public API, which needs no token.
 2. **Checks the commit.** The commit must be an ancestor of `origin/main`; otherwise the script stops. It checks
    out that commit in a clean worktree. If the gate's last night has the same commit, it reports a `skipped:
-   unchanged` night, which counts as valid for the "not running" count.
+   unchanged` night, which counts as valid.
 3. **Measures.** It checks that the machine is quiet (below), then runs `just perf-run` in the Nix dev shell,
    inside its own systemd scope.
 4. **Reports.** It sends the night to `perf-ingest.yml` with `workflow_dispatch`. A night is a few KB, well inside
@@ -474,7 +499,8 @@ The setup doc, `scripts/perf/README.md`, says how to:
   `Persistent=false`, so a run missed while the machine was off is not made up just after boot, when the machine
   is busy;
 - **pause:** `systemctl --user --machine=earful-perf@ stop earful-perf.timer`, and `start` to resume. A pause
-  counts as missed nights, so after 3 nights the not-running issue says so.
+  counts as a missed night, so the next morning the missing-run issue says so, and it gets a comment every
+  morning until the timer runs again.
 
 **During the run the machine must not:**
 
@@ -501,9 +527,14 @@ group as `perf-ingest.yml`, so no two comparisons overlap. Each job runs one rec
 1. **`measure`** (`contents: read`): `just perf-run`. It skips the night when the last GitHub night is of the
    same commit, and uploads `night.json`.
 2. **`report`** (`actions: read`, `issues: write`): `just perf-report github`. It writes the summary, adds the
-   GitHub numbers to open `perf-regression` issues, and checks the gate's nights. Three missed nights open
-   `perf-not-running`.
+   GitHub numbers to open `perf-regression` issues.
 3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
+
+`perf-watch.yml` runs every morning at 08:00 UTC. That is after the night window that `scripts/perf/machines.json`
+records for each machine (03:30 to 05:00 local time for the owner's). It has one job (`actions: read`,
+`issues: write`), `just perf-watch-verify`. The job lists the ingest runs since the window began, and when no
+valid night is among them it opens or comments on the missing-run issue. It does not depend on the machine at
+all.
 
 ### 13. Cost
 
@@ -521,8 +552,8 @@ minutes a night, and about 40 on a night with a re-run.
 
 ## Risks / Trade-offs
 
-- **The gate depends on one machine.** A missed night neither passes nor fails. Three missed nights open an issue
-  and add a warning to the release check. The GitHub numbers keep the trend visible meanwhile.
+- **The gate depends on one machine.** A missed night neither passes nor fails. The next morning it opens or
+  updates the missing-run issue, assigned to the owner, and adds a warning to the release check. The GitHub numbers keep the trend visible meanwhile.
 - **A stolen machine token.** Its reach is listed in decision 10. The token is scoped to one repo and
   permission, and it expires. A forged night has to pass the same schema and commit checks as a real one.
 - **History is 90 days.** The reference of an open regression lives in its issue, so expiry never loses it.

@@ -79,17 +79,33 @@ their schema, a listed machine id, and the commit. The machine SHALL NOT be a Gi
 
 ### Requirement: A busy or missed night neither passes nor fails the gate
 A night on the owner's machine SHALL be marked invalid, with its reason, when the machine was busy, throttled or
-noisy. Invalid and missing nights SHALL neither confirm nor clear a regression. Three nights in a row without a
-valid night SHALL open one `perf-not-running` issue, and the next valid night SHALL close it with one comment.
+noisy. Invalid and missing nights SHALL neither confirm nor clear a regression.
 
 #### Scenario: The machine was busy
 - **GIVEN** CPU pressure above the limit during the run
 - **WHEN** the night is reported
 - **THEN** it is stored as invalid with that reason, and no issue opens or closes because of it
 
-#### Scenario: The gate goes silent
-- **WHEN** the owner's machine has had no valid night for three nights
-- **THEN** one `perf-not-running` issue opens
+### Requirement: A missed night is reported the next morning
+When the owner's machine has no valid result for a night, one issue titled "Nightly performance run missing" SHALL
+be opened, or commented on if it is open. It SHALL be assigned to the owner and name the night and the reason,
+when one is known. A scheduled GitHub workflow SHALL detect a night with no run at all, independently of the
+machine. The next valid night SHALL close the issue with one comment.
+
+#### Scenario: No run arrived
+- **GIVEN** the owner's machine was off all night
+- **WHEN** the morning check runs
+- **THEN** one "Nightly performance run missing" issue opens, assigned to the owner, saying that no run arrived
+  for that night
+
+#### Scenario: Another missed night
+- **GIVEN** the missing-run issue is open
+- **WHEN** the next night is invalid because the machine was busy
+- **THEN** the same issue gets one comment naming the night and the busy check that tripped
+
+#### Scenario: Back to valid
+- **WHEN** a valid night arrives while the missing-run issue is open
+- **THEN** the issue closes with one comment
 
 ### Requirement: The owner's machine gates performance regressions
 A metric SHALL be compared with a reference: the median of its last 14 good, valid nights from the owner's
@@ -132,10 +148,11 @@ close, or gate an issue.
 - **WHEN** the nights are compared
 - **THEN** no issue opens; the summary shows the GitHub numbers
 
-### Requirement: Earful is not released while a performance regression is open
+### Requirement: Earful is not released while a regression is open or the gate has been silent for three nights
 Earful's release SHALL refuse to publish, in its dry run too, while a `perf-regression` issue is open. It SHALL
-name each open issue and its metric, and say how to clear the block. An open `perf-not-running` issue SHALL NOT
-block a release; the release SHALL print a warning naming it.
+name each open issue and its metric, and say how to clear the block. After one or two consecutive nights without
+a valid result from the owner's machine, the release SHALL print a prominent warning. After three or more it
+SHALL refuse, naming the nights. The count SHALL be derived from the stored nights.
 
 #### Scenario: A regression is open
 - **GIVEN** an open `perf-regression` issue for `state_publish_ms`
@@ -143,7 +160,12 @@ block a release; the release SHALL print a warning naming it.
 - **THEN** it stops before publishing and names the issue, the metric, and "fix it, or close the issue to accept
   the new numbers"
 
-#### Scenario: The gate is silent
-- **GIVEN** an open `perf-not-running` issue and no `perf-regression` issue
+#### Scenario: One missed night
+- **GIVEN** last night had no valid result from the owner's machine, and no `perf-regression` issue is open
 - **WHEN** an Earful release runs
 - **THEN** it goes on and prints a warning that names the issue
+
+#### Scenario: Three missed nights
+- **GIVEN** no valid night from the owner's machine on each of the last three nights
+- **WHEN** an Earful release runs
+- **THEN** it stops before publishing and names the three nights; after the next valid night it goes on

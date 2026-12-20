@@ -52,8 +52,11 @@ One pull request per task. Each starts with a failing test. For a race, it start
   with a fake `gh` that listing and downloading the window picks only nights from the same source and CPU model.
   Dispatch it once on `main` and link the summary in the pull request
 - [ ] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
-  numbers next to the owner's, and `perf-not-running` after three missed nights. `scripts/ci-issue.ts` gains a
-  body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing night, one on recovery
+  numbers next to the owner's, and the missing-run issue (`perf-missing`, assigned to `dafrick`, one comment
+  per further missed night, closed by the next valid night). `perf-watch.yml` and `just perf-watch-verify` find a
+  night with no run at all. `scripts/ci-issue.ts` gains a
+  body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing regression, one on recovery; for the missing-run issue: no run,
+  a busy night, a refused payload, a second missed night that comments, and a valid night that closes it
 - [ ] 3.4 The owner's machine:
   - `perf-ingest.yml`, dispatch-only. Tests first that each of these is refused: a wrong hash, a broken schema,
     an unknown machine id, a commit off `main`, a commit that did not pass `required`.
@@ -61,8 +64,10 @@ One pull request per task. Each starts with a failing test. For a race, it start
     with fake `/proc` files), the same-night re-run, and the dispatch.
   - `scripts/perf/README.md`, the setup doc.
 - [ ] 3.5 The release gate, once 3.3 and 3.4 have run on real nights: `release-publish earful` and its dry run
-  refuse while a `perf-regression` issue is open, and warn on `perf-not-running`. Tests with a fake `gh`: refused
-  with the message of design 9, passing once the issue is closed, a warning only for `perf-not-running`, and the
+  refuse while a `perf-regression` issue is open, warn prominently after one or two missed nights, and refuse after three, with the count derived from the
+  artifacts (design 9). Tests with a fake `gh`: refused
+  with the message of design 9, passing once the issue is closed, a warning after one and two missed nights, a refusal naming the nights after three, cleared by a valid night,
+  nothing before the machine's first valid night, and the
   mod's release not gated
 
 ## 4. Speed assertions leave the push checks (inventory (a))

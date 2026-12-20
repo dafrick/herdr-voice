@@ -33,8 +33,9 @@ performance regularly, maybe on a nightly basis."
   - **GitHub's `ubuntu-24.04` runner is information only.** Its numbers are shown alongside the owner's and never
     open or gate an issue.
   - **Storage.** Results are workflow run artifacts, kept for 90 days. No job writes to the repo.
-  - **Silence.** Missed or invalid nights neither pass nor fail the gate. Three in a row open a non-blocking
-    "not running" issue.
+  - **Silence.** Missed or invalid nights neither pass nor fail the gate. The next morning a scheduled GitHub
+    workflow opens or updates one "Nightly performance run missing" issue, assigned to the owner. After one or two
+    missed nights the release check warns. After three in a row it refuses. The next valid night clears both.
   - Nothing here blocks a push or a pull request.
 
 ## Capabilities
@@ -61,7 +62,7 @@ None. The latency promises in Earful's specs stay as they are; only where they a
   - `modules/earful/tests/perf/`;
   - `scripts/perf.ts` and `scripts/perf/`, which holds the machine's script, its systemd units, `machines.json`
     and the setup README;
-  - `.github/workflows/perf.yml` and `perf-ingest.yml`;
-  - the labels `perf-regression`, `perf-not-running` and `perf-job`.
+  - `.github/workflows/perf.yml` and `perf-ingest.yml` and `perf-watch.yml`;
+  - the labels `perf-regression`, `perf-missing` and `perf-job`.
 - **The owner:** sets up the machine and creates its fine-grained token.
 - **CI cost:** one GitHub job a night, skipped when `main` has not moved, plus one small ingest run a night.
