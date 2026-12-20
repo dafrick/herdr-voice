@@ -85,6 +85,18 @@ test("crates are listed by name only, sorted and once, without the ones written 
   assert.notDeepEqual(crateLicenses(bumped, ["aws-lc-sys", "aws-lc-rs"]), list);
 });
 
+test("texts of one licence are in the same order whatever order cargo-about gives them in", () => {
+  // cargo-about orders texts of one licence used by as many crates differently on x86_64 and aarch64. Ours: by
+  // licence, then the most crates first, then by the crates' names.
+  const text = (t: string, ...crates: string[]) => ({ name: "MIT License", id: "MIT", text: t, used_by: crates.map((name) => ({ crate: { name, version: "1.0.0" } })) });
+  const isc = { name: "ISC License", id: "ISC", text: "ISC", used_by: [{ crate: { name: "i", version: "1.0.0" } }] };
+  const one: AboutJson = { licenses: [text("by z", "z"), text("by c and d", "d", "c"), text("by m", "m"), isc] };
+  const other: AboutJson = { licenses: [text("by m", "m"), text("by z", "z"), text("by c and d", "c", "d"), isc] };
+  const order = (a: AboutJson) => crateLicenses(a, []).map((l) => `${l.id} ${l.crates.join(",")}`);
+  assert.deepEqual(order(one), ["ISC i", "MIT c,d", "MIT m", "MIT z"]);
+  assert.deepEqual(order(other), order(one));
+});
+
 test("template placeholders fail, the Apache licence's own appendix does not", () => {
   const text = "Copyright [yyyy] [name of copyright owner]\nok\nCopyright (c) <year> <owner>.\nCopyright (c) 2004-2010 by Internet Systems Consortium, Inc. (\"ISC\")\nCopyright (c) <year> <copyright holders>\n";
   const problems = placeholderProblems(text);
