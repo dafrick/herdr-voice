@@ -29,6 +29,8 @@ jobs:
     outputs:
       nix: ${{ steps.filter.outputs.nix }}
       lock: ${{ steps.filter.outputs.lock }}
+      models: ${{ steps.filter.outputs.models }}
+      advisories: ${{ steps.filter.outputs.advisories }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +50,32 @@ jobs:
             lock:
               - 'modules/herdr-voice/mod/earful.lock.json'
               - 'scripts/check/earful-lock.ts'
+            # modules/earful/tests/models/PATHS, which actions-check keeps this list equal to.
+            models:
+              - 'modules/earful/tests/models/**'
+              - 'modules/earful/crates/earful/src/transcribe/**'
+              - 'modules/earful/crates/earful/src/models/**'
+              - 'modules/earful/crates/earful/src/audio/convert.rs'
+              - 'modules/earful/crates/earful/src/audio/resample.rs'
+              - 'modules/earful/crates/earful/tests/common/**'
+              - 'modules/earful/crates/earful/tests/fixture_http/**'
+              - 'modules/earful/crates/earful/Cargo.toml'
+              - 'modules/earful/Cargo.lock'
+              - '.cargo/config.toml'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
+              - 'rust-toolchain.toml'
+              - 'justfile'
+              - 'modules/earful/justfile'
+              - 'scripts/model-cache.ts'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/model-test.yml'
+            advisories:
+              - 'modules/earful/Cargo.lock'
+              - 'scripts/advisory-watch.ts'
+              - '.github/workflows/advisories.yml'
+              - '.github/workflows/ci.yml'
 
   check:
     name: check
@@ -176,13 +204,63 @@ jobs:
       - name: Check earful.lock.json against its Earful release
         run: nix develop -c just earful-lock-verify
 
-  # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and `flake` and
-  # `earful-lock` each succeeded, or were skipped because their path filter matched nothing. Its only step is `exit 1`, the one exception
-  # `actions-check` allows, so it needs no checkout and no Nix.
+  # Earful with real models, on pull requests that touch modules/earful/tests/models/PATHS (the `models` filter).
+  # model-test.yml runs the same recipe every night on main; this job restores its model cache and saves nothing.
+  model-test:
+    name: model-test
+    needs: changes
+    if: needs.changes.outputs.models == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dev/cache/earful-test-models
+          key: models-${{ hashFiles('modules/earful/tests/models/models.json', 'modules/earful/tests/models/*.rs') }}
+          restore-keys: |
+            models-
+      - name: Run the model tests
+        run: nix develop -c just model-test
+
+  # The aws-lc advisories, on pull requests that change Earful's lock file or the watch; advisories.yml runs it weekly.
+  advisory-watch:
+    name: advisory-watch
+    needs: changes
+    if: needs.changes.outputs.advisories == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Check the advisories
+        run: nix develop -c just advisory-watch-verify
+        env:
+          GH_TOKEN: ${{ github.token }} # reads public advisories; a token avoids the unauthenticated rate limit
+
+  # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and every other job
+  # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
+  # `actions-check` allows, so it needs no checkout and no Nix. The release dry runs are separate workflows and not
+  # required until switch-to-transcribe-cpp lands, since Earful's refuse to build before it (fast-checks design 3).
   required:
     name: required
     if: always()
-    needs: [changes, check, flake, earful-lock]
+    needs: [changes, check, flake, earful-lock, model-test, advisory-watch]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -193,5 +271,9 @@ jobs:
           (needs.flake.result != 'success' &&
           !(needs.flake.result == 'skipped' && needs.changes.outputs.nix != 'true')) ||
           (needs.earful-lock.result != 'success' &&
-          !(needs.earful-lock.result == 'skipped' && needs.changes.outputs.lock != 'true'))
+          !(needs.earful-lock.result == 'skipped' && needs.changes.outputs.lock != 'true')) ||
+          (needs.model-test.result != 'success' &&
+          !(needs.model-test.result == 'skipped' && needs.changes.outputs.models != 'true')) ||
+          (needs.advisory-watch.result != 'success' &&
+          !(needs.advisory-watch.result == 'skipped' && needs.changes.outputs.advisories != 'true'))
         run: exit 1

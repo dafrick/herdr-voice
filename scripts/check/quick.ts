@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { globMatches, listModules, repoRoot, toPosix } from "../lib/repo.ts";
 import { cleanGitEnv, run } from "../lib/tools.ts";
-import { changedFiles } from "../journeys/select.ts";
+import { changedFiles, ignoredBySelection } from "../journeys/select.ts";
 
 /** Paths whose change runs the full `just check`: what every check depends on, or what the mapping cannot judge. */
 export const fullSuite = [
@@ -66,7 +66,7 @@ export interface Rule {
  */
 export const rules: Rule[] = [
   // Docs, plans and records: the text checks of `alwaysRun` cover them; a change log also feeds the release check.
-  { globs: ["**/*.md", "docs/**", "modules/*/docs/**", "openspec/**", "LICENSE", "modules/*/LICENSE", "**/CODEOWNERS", ".claude/**", ".agents/**"], steps: [] },
+  { globs: ["**/*.md", "docs/**", "openspec/**", "LICENSE", "modules/*/LICENSE", "**/CODEOWNERS", ".claude/**", ".agents/**"], steps: [] },
   { globs: ["modules/*/CHANGELOG.md"], steps: ["release-features-check"] },
   { globs: ["modules/herdr-voice/mod/**"], steps: [...modSteps, "release-features-check"] },
   // Earful's supply chain, notices and release settings.
@@ -168,12 +168,14 @@ export const lightSteps = new Set([...alwaysRun, "vet-check", "notices-check", "
 
 /**
  * `just pr-check`, CI on a pull request (fast-checks design 3): the quick plan when no changed path is code, and the
- * full suite otherwise.
+ * full suite otherwise. A path is code when it asks for more than the light checks, or when the journey selection
+ * (`scripts/journeys/select.ts`) would run a journey for it, such as a module's demo GIF: the two mappings agree.
  */
 export function prPlan(paths: string[], ctx: Context): Plan {
   const quick = plan(paths, ctx);
   if (quick.full) return quick;
-  const code = [...paths].sort().find((p) => !(stepsFor(p, ctx.rustModules, ctx.checkScripts) ?? []).every((s) => lightSteps.has(s.split(" ")[0])));
+  const light = (p: string) => (stepsFor(p, ctx.rustModules, ctx.checkScripts) ?? []).every((s) => lightSteps.has(s.split(" ")[0]));
+  const code = [...paths].sort().find((p) => !light(p) || !ignoredBySelection(p));
   return code ? { full: `${code} is code`, steps: [] } : quick;
 }
 

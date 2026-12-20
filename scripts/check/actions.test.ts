@@ -196,7 +196,37 @@ test("a run step may set GH_TOKEN to the job's own token, and nothing else", () 
   assert.deepEqual(found(withEnv("GITHUB_TOKEN", "${{ github.token }}")), [".github/workflows/ci.yml:21: actions.env"]);
 });
 
-const modelWorkflow = (paths: string[]) => `name: Model tests
+const ciWorkflow = (paths: string[]) => `name: CI
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            nix:
+              - 'flake.nix'
+            models:
+${paths.map((p) => `              - '${p}'`).join("\n")}
+            lock:
+              - 'x'
+`;
+
+test("ci.yml's models filter runs the model tests on exactly the paths in PATHS", () => {
+  const paths = "# comment\nmodules/earful/tests/models/**\n\nscripts/model-cache.ts\n";
+  const ok = makeTree({ ".github/workflows/ci.yml": ciWorkflow(["modules/earful/tests/models/**", "scripts/model-cache.ts"]), "modules/earful/tests/models/PATHS": paths });
+  assert.deepEqual(checkActions(ok), []);
+  const stale = makeTree({ ".github/workflows/ci.yml": ciWorkflow(["modules/earful/tests/models/**"]), "modules/earful/tests/models/PATHS": paths });
+  assert.deepEqual(found(stale), [".github/workflows/ci.yml:13: actions.model-paths"]);
+  assert.match(checkActions(stale)[0].message, /scripts\/model-cache.ts/);
+});
+
+const releaseWorkflow = (paths: string[]) => `name: Earful release
 on:
   pull_request:
     paths:
@@ -204,17 +234,24 @@ ${paths.map((p) => `      - '${p}'`).join("\n")}
 permissions:
   contents: read
 jobs:
-  model-test:
+  build:
     runs-on: ubuntu-24.04
     steps:
-      - run: nix develop -c just model-test
+      - run: nix develop -c just earful-release-build baseline
 `;
 
-test("model-test.yml runs on pull requests touching exactly the paths in PATHS", () => {
-  const paths = "# comment\nmodules/earful/tests/models/**\n\nscripts/model-cache.ts\n";
-  const ok = makeTree({ ".github/workflows/model-test.yml": modelWorkflow(["modules/earful/tests/models/**", "scripts/model-cache.ts"]), "modules/earful/tests/models/PATHS": paths });
+test("a release workflow's pull-request paths cover every workflow, the justfile and what release.ts imports", () => {
+  const files = {
+    "scripts/release.ts": 'import { a } from "./lib/a.ts";\nimport { n } from "./notices.ts";\n',
+    "scripts/lib/a.ts": "export const a = 1;\n",
+    "scripts/notices.ts": "export const n = 1;\n",
+  };
+  const ok = makeTree({ ...files, ".github/workflows/earful-release.yml": releaseWorkflow([".github/workflows/**", "justfile", "scripts/release.ts", "scripts/lib/**", "scripts/notices.ts"]) });
   assert.deepEqual(checkActions(ok), []);
-  const stale = makeTree({ ".github/workflows/model-test.yml": modelWorkflow(["modules/earful/tests/models/**"]), "modules/earful/tests/models/PATHS": paths });
-  assert.deepEqual(found(stale), [".github/workflows/model-test.yml:5: actions.model-paths"]);
-  assert.match(checkActions(stale)[0].message, /scripts\/model-cache.ts/);
+  const short = makeTree({ ...files, ".github/workflows/earful-release.yml": releaseWorkflow([".github/workflows/earful-release.yml", "scripts/release.ts", "scripts/lib/**"]) });
+  const messages = checkActions(short).map((p) => `${p.rule}: ${p.message}`);
+  assert.equal(messages.length, 3, messages.join("\n"));
+  assert.match(messages.join("\n"), /every workflow/);
+  assert.match(messages.join("\n"), /justfile/);
+  assert.match(messages.join("\n"), /actions\.release-paths: .*scripts\/notices\.ts/);
 });

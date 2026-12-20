@@ -10,6 +10,7 @@ import {
 } from "./quick.ts";
 import type { Context } from "./quick.ts";
 import { workspacesOf } from "./rust.ts";
+import { ignoredBySelection } from "../journeys/select.ts";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
 
@@ -114,6 +115,17 @@ test("pr-check: docs and records take the quick plan, any code the full suite", 
   assert.equal(pr(["README.md", "modules/clerical/src/main.rs"]).full, "modules/clerical/src/main.rs is code");
   assert.equal(pr(["scripts/ci-issue.ts"]).full, "scripts/ci-issue.ts is code");
   assert.equal(pr(["justfile"]).full, "justfile changed");
+  // The journey selection runs a journey for these, so CI must run journey-check.
+  assert.equal(pr(["modules/herdr-voice/docs/demo.gif"]).full, "modules/herdr-voice/docs/demo.gif is code");
+  assert.equal(pr([".claude/settings.json"]).full, ".claude/settings.json is code");
+});
+
+test("pr-check agrees with the journey selection: every tracked file that takes the light path selects no journey", () => {
+  const real = contextOf(repoRoot);
+  const files = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8", env: cleanGitEnv() }).split("\0").filter(Boolean);
+  const light = files.filter((f) => prPlan([f], real).full === null);
+  assert.ok(light.includes("README.md"));
+  assert.deepEqual(light.filter((f) => !ignoredBySelection(f)), []);
 });
 
 test("in this repo: every step of just check has a trigger, every trigger is a step, no tracked file is unknown", () => {
