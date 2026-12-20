@@ -1,0 +1,39 @@
+# The morning check for missed performance nights (nightly-performance design 9, 12): after every machine's night
+# window, it looks for the night's perf-ingest.yml run, and when there was none at all opens the one missing-run
+# issue, or comments on it. It does not depend on the machine. Information only: not in `required`.
+name: Performance watch
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: watch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the ingest runs and their night artifacts
+      issues: write # open or comment on the `perf-missing` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Look for each machine's last night
+        run: nix develop -c just perf-watch-verify
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -14,7 +14,7 @@
 // modules/earful/tests/perf/metrics.json, and every metric there that needs only the test-mode build.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
@@ -139,6 +139,10 @@ export interface Assessment {
   change?: number;
   /** The dates of the good nights the reference is the median of. */
   nights?: string[];
+  /** The first night of the current run of suspect nights, its commit, and the last good night's commit before it. */
+  began?: string;
+  badCommit?: string;
+  goodCommit?: string;
   /** Earlier nights left out because a value was unusable, each `<date>: <why>`, for the report to name. */
   skipped?: string[];
   /** Why it is worse: against the reference, against the spec budget, or both. */
@@ -249,6 +253,8 @@ export function assess(metric: Metric, nights: Night[], state: MetricState): Ass
   const good: Night[] = [];
   let kept: { reference: number; nights: string[] } | undefined;
   let previousSuspect = false;
+  let streak: Night | undefined;
+  let lastGood: Night | undefined;
   let last: Assessment = out;
   for (const n of mine) {
     const value = n.metrics[metric.name];
@@ -267,9 +273,16 @@ export function assess(metric: Metric, nights: Night[], state: MetricState): Ass
         cleared = true;
       }
     } else if (status === "suspect" && previousSuspect) status = "confirmed";
-    previousSuspect = status === "suspect" || status === "confirmed";
-    if (status === "ok" && !cleared) good.push(n);
+    const worseTonight = status === "suspect" || status === "confirmed";
+    if (worseTonight && !previousSuspect) streak = n;
+    if (!worseTonight) streak = undefined;
+    previousSuspect = worseTonight;
+    if (status === "ok" && !cleared) {
+      good.push(n);
+      lastGood = n;
+    }
     last = { ...out, tonight: value, status, reference, nights: kept?.nights, change: change(value, reference), why: cleared ? [] : w };
+    if (streak) Object.assign(last, { began: streak.night, badCommit: streak.commit, ...(lastGood ? { goodCommit: lastGood.commit } : {}) });
   }
   return last;
 }
@@ -397,7 +410,7 @@ export type Gh = (args: string[]) => string;
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 /** A downloaded night, or undefined when it lacks what the comparison reads (the full schema is perf-ingest's). */
-function asNight(v: unknown): Night | undefined {
+export function asNight(v: unknown): Night | undefined {
   const n = v as Partial<Night> | null;
   if (!n || typeof n !== "object" || typeof n.source !== "string" || !isDate(n.night) || typeof n.valid !== "boolean") return undefined;
   if (typeof n.commit !== "string" || !/^[0-9a-f]{40}$/.test(n.commit)) return undefined;
@@ -456,16 +469,27 @@ function skippedLine(assessments: Assessment[]): string[] {
   return named.length ? [`Skipped earlier nights: ${named.join(", ")}.`, ""] : [];
 }
 
+/** A value with its unit, to six significant digits. */
+export function formatValue(value: number, metric: Metric | undefined): string {
+  return `${Number(value.toPrecision(6))}${metric?.unit ? ` ${metric.unit}` : ""}`;
+}
+
+/** A change against the reference in percent, signed. */
+export const formatChange = (change: number) => `${change >= 0 ? "+" : ""}${(change * 100).toFixed(1)}%`;
+
+/** A budget as `≥ min, ≤ max`, or – when there is none. */
+export function formatBudget(metric: Metric | undefined): string {
+  const b = metric?.budget;
+  return !b ? "–" : [b.min !== undefined ? `≥ ${b.min}` : "", b.max !== undefined ? `≤ ${b.max}` : ""].filter(Boolean).join(", ");
+}
+
 /** The job summary of design 9: one table, metric by metric. */
 export function summary(source: string, cpu: string | undefined, assessments: Assessment[], metrics: Metric[]): string {
-  const unit = (m: Metric | undefined) => (m ? ` ${m.unit}` : "");
-  const fmt = (v: number | undefined, m: Metric | undefined) => (v === undefined ? "–" : `${Number(v.toPrecision(6))}${unit(m)}`);
-  const budget = (m: Metric | undefined) =>
-    !m?.budget ? "–" : [m.budget.min !== undefined ? `≥ ${m.budget.min}` : "", m.budget.max !== undefined ? `≤ ${m.budget.max}` : ""].filter(Boolean).join(", ");
+  const fmt = (v: number | undefined, m: Metric | undefined) => (v === undefined ? "–" : formatValue(v, m));
   const rows = assessments.map((a) => {
     const m = metrics.find((x) => x.name === a.metric);
-    const change = a.change === undefined ? "–" : `${a.change >= 0 ? "+" : ""}${(a.change * 100).toFixed(1)}%`;
-    return `| \`${a.metric}\` | ${fmt(a.tonight, m)} | ${fmt(a.reference, m)} | ${change} | ${budget(m)} | ${a.status} |`;
+    const change = a.change === undefined ? "–" : formatChange(a.change);
+    return `| \`${a.metric}\` | ${fmt(a.tonight, m)} | ${fmt(a.reference, m)} | ${change} | ${formatBudget(m)} | ${a.status} |`;
   });
   return [
     `## Nightly performance: ${source}${cpu ? ` on ${span(cpu)}` : ""}`,
@@ -478,13 +502,13 @@ export function summary(source: string, cpu: string | undefined, assessments: As
   ].join("\n");
 }
 
-function ghCli(args: string[]): string {
+export function ghCli(args: string[]): string {
   const r = spawnSync("gh", args, { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${(r.stderr ?? "").trim()}`);
   return r.stdout;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+export const today = () => new Date().toISOString().slice(0, 10);
 
 function head(): string {
   const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
@@ -503,7 +527,7 @@ function machine(): { source: string; cpu_model?: string; image?: string } {
 }
 
 /** On GitHub (with GH_TOKEN): the earlier nights of this runner's source and CPU model. */
-function githubWindow(about: { source: string; cpu_model?: string }): Night[] | undefined {
+export function githubWindow(about: { source: string; cpu_model?: string }): Night[] | undefined {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo || !process.env.GH_TOKEN) return undefined;
   const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
@@ -514,25 +538,7 @@ function githubWindow(about: { source: string; cpu_model?: string }): Night[] | 
   }
 }
 
-/** `report <source>`: compares tonight's night (`.dev/perf/night.json`) with its window and writes the summary. */
-function report(source: string): void {
-  const file = join(outDir, "night.json");
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const write = (text: string) => (out ? appendFileSync(out, text) : process.stdout.write(text));
-  if (!existsSync(file)) throw new Error(`${file} is missing; \`just perf-run\` writes it`);
-  const tonight = asNight(JSON.parse(readFileSync(file, "utf8")));
-  if (!tonight || tonight.source !== source) throw new Error(`${file} is not a ${source} night`);
-  if (tonight.reason === "skipped-unchanged") {
-    write(`## Nightly performance: ${source}\n\nNot measured: the last ${source} night measured the same commit.\n`);
-    return;
-  }
-  const window = githubWindow(tonight) ?? [];
-  const metrics = readMetrics();
-  const assessments = metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, [...window, tonight], {}));
-  write(summary(source, tonight.cpu_model, assessments, metrics));
-}
-
-const outDir = join(repoRoot, ".dev/perf");
+export const outDir = join(repoRoot, ".dev/perf");
 
 /** The most runs a night holds (design 10a). */
 const maxRuns = 5;
@@ -608,15 +614,10 @@ function run(count: number): void {
 }
 
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  if (args[0] === "report" && args.length === 2 && /^(github|owner-[a-z0-9-]+)$/.test(args[1])) {
-    report(args[1]);
-  } else {
-    const count = runCount(args);
-    if (count === undefined) {
-      console.error(`usage: node scripts/perf.ts run [--runs N], N from 1 to ${maxRuns}\n       node scripts/perf.ts report <source>`);
-      process.exit(2);
-    }
-    run(count);
+  const count = runCount(process.argv.slice(2));
+  if (count === undefined) {
+    console.error(`usage: node scripts/perf.ts run [--runs N], N from 1 to ${maxRuns}`);
+    process.exit(2);
   }
+  run(count);
 }

@@ -50,8 +50,14 @@ class FakeGitHub {
       this.issues.push({ number: n, title: opt("--title"), labels: [opt("--label")], body: opt("--body"), state: "open", assignees: assignee, comments: [] });
       return `https://github.com/${repo}/issues/${n}\n`;
     }
-    if (a === "issue" && b === "edit") return void (issue(args[2]).body = opt("--body")) ?? "";
-    if (a === "issue" && b === "comment") return void issue(args[2]).comments.push(opt("--body")) ?? "";
+    if (a === "issue" && b === "edit") {
+      issue(args[2]).body = opt("--body");
+      return "";
+    }
+    if (a === "issue" && b === "comment") {
+      issue(args[2]).comments.push(opt("--body"));
+      return "";
+    }
     if (a === "issue" && b === "close") {
       const i = issue(args[2]);
       i.comments.push(opt("--comment"));

@@ -5,7 +5,62 @@
 // repository's owner.
 //
 //   node scripts/ci-issue.ts <label> <title> <how to reproduce> [--assign-owner]
+//
+// It also exports the issue calls the performance reports make (nightly-performance design 9): a list with bodies,
+// a body read with its comments, and create, edit, comment and close, each through a `gh` that tests can fake.
 import { spawnSync } from "node:child_process";
+
+/** Runs gh with `args` and returns its output; throws when gh fails. */
+export type Gh = (args: string[]) => string;
+
+export interface ListedIssue {
+  number: number;
+  title: string;
+  body: string;
+  closedAt: string | null;
+}
+
+/** Creates `label` or updates it, so a first issue never fails on a missing label. */
+export function ensureLabel(gh: Gh, label: string, description: string, color: string): void {
+  gh(["label", "create", label, "--force", "--description", description, "--color", color]);
+}
+
+/** The issues with `label` in `state`, newest first, with their bodies. */
+export function listIssues(gh: Gh, label: string, state: "open" | "closed"): ListedIssue[] {
+  return JSON.parse(gh(["issue", "list", "--label", label, "--state", state, "--json", "number,title,body,closedAt", "--limit", "100"])) as ListedIssue[];
+}
+
+/** An issue's body and its comments' bodies. */
+export function viewIssue(gh: Gh, issue: number): { body: string; comments: string[] } {
+  const v = JSON.parse(gh(["issue", "view", String(issue), "--json", "body,comments"])) as { body: string; comments: { body: string }[] };
+  return { body: v.body, comments: v.comments.map((c) => c.body) };
+}
+
+/** Who closed an issue, by login. */
+export function closedBy(gh: Gh, repo: string, issue: number): string | undefined {
+  return (JSON.parse(gh(["api", `repos/${repo}/issues/${issue}`])) as { closed_by?: { login?: string } | null }).closed_by?.login;
+}
+
+/** Opens an issue and returns its number. */
+export function createIssue(gh: Gh, issue: { title: string; label: string; body: string; assignee?: string }): number {
+  const url = gh(["issue", "create", "--title", issue.title, "--label", issue.label, "--body", issue.body, ...(issue.assignee ? ["--assignee", issue.assignee] : [])]);
+  const n = url.trim().match(/\/issues\/(\d+)$/);
+  if (!n) throw new Error(`ci-issue: gh issue create printed no issue link: ${url.trim().slice(0, 200)}`);
+  return Number(n[1]);
+}
+
+export function editIssue(gh: Gh, issue: number, body: string): void {
+  gh(["issue", "edit", String(issue), "--body", body]);
+}
+
+export function commentIssue(gh: Gh, issue: number, body: string): void {
+  gh(["issue", "comment", String(issue), "--body", body]);
+}
+
+/** Closes an issue with one comment. */
+export function closeIssue(gh: Gh, issue: number, comment: string): void {
+  gh(["issue", "close", String(issue), "--comment", comment]);
+}
 
 function gh(args: string[]): string {
   const r = spawnSync("gh", args, { encoding: "utf8" });

@@ -647,7 +647,7 @@ top level and each job names its own. Each job runs one recipe (ADR 0019):
 1. **`measure`** (`contents: read`, `actions: read`): `just perf-run`. When the last GitHub night is of the
    same commit, it measures nothing and stores a `skipped-unchanged` night. It uploads `night.json`, kept 90 days.
    It restores the models of `.dev/cache` that `model-test.yml` saves, and caches its own release build.
-2. **`report`** (`actions: read`, and `issues: write` from task 3.3): `just perf-report github`. It reads every
+2. **`report`** (`actions: read`, `issues: write`): `just perf-report github`. It reads every
    GitHub night of the 90 days, on the same CPU model, so the nights before a step up keep it out of the
    reference (decision 8); it reads every page of runs. A night is dated by the UTC day it starts. It writes the
    summary, and adds the GitHub numbers to open `perf-regression` issues.
