@@ -52,7 +52,7 @@ installing: `nix run github:dafrick/herdr-voice/earful-v<version>#earful -- vers
 
 ## Models
 
-Earful transcribes with OpenAI's Whisper models, run by whisper.cpp on your machine. No model comes with Earful;
+Earful transcribes with OpenAI's Whisper models, run by transcribe.cpp on your machine. No model comes with Earful;
 the first one is downloaded once, over HTTPS, from the official whisper.cpp files on Hugging Face, and checked
 against a SHA-256 that is built into Earful.
 

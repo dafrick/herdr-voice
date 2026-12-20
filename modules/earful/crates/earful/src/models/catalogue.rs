@@ -1,4 +1,4 @@
-//! The fixed model catalogue (design 6, ADR 0013, ADR 0014): every model Earful may download, with its source,
+//! The fixed model catalogue (design 6, ADR 0013, ADR 0022): every model Earful may download, with its source,
 //! size and SHA-256, compiled in. Nothing outside this list is ever downloaded.
 //!
 //! Source: the official whisper.cpp GGML conversions on Hugging Face, `ggerganov/whisper.cpp`, pinned to commit

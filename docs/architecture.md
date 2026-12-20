@@ -178,7 +178,7 @@ trait Sink {
 ## 5. Inside the service
 
 - **Process:** one instance per user, guarded by `flock` on `earful.lock`. Tokio runtime for the WebSocket server and timers;
-  audio on cpal's callback thread into a lock-free ring buffer; Whisper and llama.cpp on blocking threads.
+  audio on cpal's callback thread into a lock-free ring buffer; the speech engine (transcribe.cpp, ADR 0022) on its own worker thread.
 - **Session engine:** per session a state machine `starting → recording ⇄ paused → transcribing → cleaning →
   delivering → done`, with `cancel` from any state and errors ending the session with an outcome. `starting` lasts
   until the first audio frames arrive; clients tell people to speak only after that. One session may be capturing;
@@ -237,7 +237,7 @@ own code owners. A module uses another only through its published interface (ADR
 
 - Earful: semver tags `earful-v0.1.0`; one tarball per Linux architecture (x86_64, aarch64), each with SHA-256.
   Each holds CPU builds (the baseline and, on x86_64, x86-64-v3) and a Vulkan build; `earful` uses the Vulkan one
-  when the Vulkan loader and a device start, else the best CPU one (ADR 0017; `add-repo-foundation` design 5). Also a Nix package, and `cargo binstall` metadata.
+  when the Vulkan loader and a device start, else the best CPU one (ADR 0023; `add-repo-foundation` design 5). Also a Nix package, and `cargo binstall` metadata.
 - herdr-voice mod: tags `herdr-voice-v0.1.0`; the mod folder plus `RECIPE.md`, `preview.png` and `LICENSE` for herdr.dev/mods.
   Its `earful.lock.json` names the Earful release it was tested with.
 - **Updates.** A PATH-installed Earful is updated by its package manager. The mod-installed copy is updated when the

@@ -6,6 +6,16 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ### Changes since 0.1.0-rc.2
 
+- The speech engine is now transcribe.cpp 0.6.0, through the transcribe-cpp crates, instead of whisper.cpp
+  through whisper-rs (ADR 0022). It runs the same Whisper and Silero VAD models, from the same files, and is
+  faster on the CPU with less memory. A damaged model file ends the dictation with `error_model` instead of
+  crashing the service. The Vulkan build loads models onto the same GPU as before, the first one Vulkan lists
+  that is not a software renderer. The engine knows language codes only, as the config always required (a full
+  name such as `english` is refused). Text over a stretch with no sound is dropped only when the model is
+  unsure of it. The engine's log stays off. cargo-vet now holds audits of `transcribe-cpp`,
+  `transcribe-cpp-sys` and `transcribe-cpp-types` 0.6.0, which the owner approved; the whisper-rs exemption
+  and the whisper-rs-sys audit are gone. `cargo-deny` refuses whisper-rs, whisper-rs-sys and llama-cpp-sys-2,
+  since two copies of ggml cannot share a binary.
 - The service never runs with a `TRANSCRIBE_*` variable from the environment it is started in: the CLI and the
   release's start-up leave them out, and `earful serve` started by hand with one starts itself again without
   them. Earful also loads a model file only in the format its catalogue ships (ggml's), whatever its name:
@@ -14,9 +24,10 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Fix: `event.state` events are at least 250 ms apart also on a busy machine. The gap counted from when the service
   decided to send, so a send the machine delayed could leave the next one a little closer; it now counts from when
   the event went out.
-- Release builds always build the AWS-LC bundled with aws-lc-sys, never a system one they find, and the CPU builds
-  use whisper-rs-sys's shipped bindings instead of running bindgen. They see only an allowlist of environment
-  variables, use no compiler cache, and no longer record herdr-voice's commit as ggml's.
+- Release builds always build the AWS-LC bundled with aws-lc-sys, never a system one they find, and run no
+  bindgen. They see only an allowlist of environment variables, use no compiler cache, and no longer record
+  herdr-voice's commit as ggml's. Each build's CPU level goes to the engine through `TRANSCRIBE_CMAKE_ARGS`, and
+  the release checks the engine's libraries for it: no AVX instruction in a baseline build, AVX2 in the v3 one.
 - A connection must send `hello` within 500 ms (was 2 s), and its first message may be at most 4 KiB. When 16
   connections wait for their `hello`, a new one closes the oldest instead of being refused, so idle sockets
   opened by another program can no longer keep clients out.

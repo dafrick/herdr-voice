@@ -1,5 +1,5 @@
 // Names shared by the release tooling (scripts/release.ts) and the checks that read releases
-// (scripts/check/earful-lock.ts): add-repo-foundation design 5, ADR 0016, ADR 0017. The mod's installer depends on
+// (scripts/check/earful-lock.ts): add-repo-foundation design 5, ADR 0016, ADR 0023. The mod's installer depends on
 // these names, so they change only with it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 /** The GitHub repository releases are published to. */
 export const releaseRepo = "dafrick/herdr-voice";
 
-/** The Linux architectures Earful is released for (ADR 0017), as `uname -m` names them. */
+/** The Linux architectures Earful is released for (ADR 0023), as `uname -m` names them. */
 export const earfulArches = ["x86_64", "aarch64"] as const;
 export type Arch = (typeof earfulArches)[number];
 

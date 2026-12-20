@@ -131,7 +131,7 @@ jobs:
           path: .dev/ci-base/base.txt
           if-no-files-found: error
           retention-days: 7
-      # Cargo's registry and build output, so whisper.cpp (with its Vulkan shaders) is not rebuilt on every run
+      # Cargo's registry and build output, so transcribe.cpp (with its Vulkan shaders) is not rebuilt on every run
       # (design 2j). The build output is keyed on what changes it: the lock files, the toolchain, the flake and nix/
       # (compilers and libraries, as the Nix key) and .cargo/config.toml (ggml's CPU level); incremental files of
       # our own crates are left out, since they are rebuilt anyway.

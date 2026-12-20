@@ -2,12 +2,12 @@
 #
 # rustPlatform.buildRustPackage with the toolchain from rust-toolchain.toml, vendoring the crates from
 # modules/earful/Cargo.lock (crates.io only, deny.toml), so the build itself runs offline in the sandbox.
-# whisper-rs-sys builds whisper.cpp with CMake and generates its bindings with bindgen.
+# transcribe-cpp-sys builds transcribe.cpp and its ggml with CMake; it ships its bindings, so no bindgen runs.
 #
 # The default is the CPU build for the architecture's baseline (on x86_64 without AVX, AVX2, FMA, F16C, BMI2, like
 # the release's entry point), so it runs on every machine of that architecture. Overrides:
 #   ggmlV3 = true    x86-64-v3 CPU code (about ten times faster; needs AVX2, FMA, F16C), as development builds
-#   vulkan = true    whisper.cpp's Vulkan backend; links libvulkan.so.1 (vulkan-loader)
+#   vulkan = true    the engine's Vulkan backend; links libvulkan.so.1 (vulkan-loader)
 # Unlike the release tarball, this is one build that links Nix's glibc and libraries; it does not pick a variant
 # at start.
 {
@@ -31,8 +31,7 @@ let
     rustc = rustToolchain;
   };
   manifest = lib.importTOML ../modules/earful/Cargo.toml;
-  # ggml's x86 options for the chosen level; CMake ignores them elsewhere. Set here, they win over .cargo/config.toml's
-  # [env], which only fills variables that are unset.
+  # ggml's x86 options for the chosen level; ggml ignores them elsewhere (switch-to-transcribe-cpp design 3).
   ggmlX86 = [
     "GGML_SSE42"
     "GGML_AVX"
@@ -41,6 +40,16 @@ let
     "GGML_F16C"
     "GGML_BMI2"
   ];
+  # transcribe-cpp-sys passes only TRANSCRIBE_CMAKE_ARGS to CMake, never GGML_* variables. Set here, it wins over
+  # .cargo/config.toml's [env], which only fills variables that are unset. No -march=native, no OpenMP (ggml's own
+  # thread pool, as in the release builds), no compiler cache.
+  cmakeArgs = [
+    "-DGGML_NATIVE=OFF"
+    "-DGGML_OPENMP=OFF"
+    "-DGGML_CCACHE=OFF"
+  ]
+  ++ lib.optional (stdenv.hostPlatform.isx86_64 && !ggmlV3) "-DTRANSCRIBE_X86_CONSERVATIVE=ON"
+  ++ lib.optionals stdenv.hostPlatform.isx86_64 (map (k: "-D${k}=${if ggmlV3 then "ON" else "OFF"}") ggmlX86);
 in
 rustPlatform.buildRustPackage {
   pname = "earful";
@@ -74,7 +83,6 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     cmake
     pkg-config
-    rustPlatform.bindgenHook
   ]
   ++ lib.optional vulkan shaderc;
   buildInputs =
@@ -84,7 +92,7 @@ rustPlatform.buildRustPackage {
       vulkan-loader
       spirv-headers
     ];
-  # CMake is for whisper-rs-sys's build script, not for this package's own configure phase.
+  # CMake is for transcribe-cpp-sys's build script, not for this package's own configure phase.
   dontUseCmakeConfigure = true;
   # Build the C libraries the crates vendor (AWS-LC for rustls) from their pinned sources, as the release does,
   # rather than nixpkgs' versions, which need not match what the crates were written against.
@@ -94,16 +102,13 @@ rustPlatform.buildRustPackage {
     # Panic messages name the standard library's source files; without this they are /nix/store paths into the
     # toolchain (rust-src), which would make rustc, cargo and the C compiler runtime dependencies.
     RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rustc";
-    GGML_NATIVE = "OFF";
+    TRANSCRIBE_CMAKE_ARGS = lib.concatStringsSep " " cmakeArgs;
     # Never link a system AWS-LC that aws-lc-sys might detect; build the bundled source (harden-dependency-use
     # design 1). `dontCargoUseSystemLibs` only stops nixpkgs from forcing the system one.
     AWS_LC_SYS_USE_SYSTEM = "0";
-    # ggml's own thread pool, as in the release builds (design 5).
-    GGML_OPENMP = "OFF";
-  }
-  // lib.genAttrs ggmlX86 (_: if ggmlV3 then "ON" else "OFF");
+  };
 
-  # The same for the build folder (the vendored crates and whisper.cpp's sources); it is no store path, but the
+  # The same for the build folder (the vendored crates and transcribe.cpp's sources); it is no store path, but the
   # binary should not name where it was built.
   preBuild = ''
     export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$NIX_BUILD_TOP=/build"

@@ -40,19 +40,21 @@ write such files.
   sink's tests start their own herdr-cores with private folders; they need `hc` (in the Linux dev shell) and a bash
   with readline, and skip without them except in CI.
 
-## Building whisper.cpp
+## Building the speech engine
 
-`whisper-rs-sys` builds whisper.cpp with CMake. A clean debug build takes about 1.5 minutes on 8 cores; the
-`vulkan` feature adds about 7 minutes for its shaders, and `lint-check` builds it too, since it runs clippy with
-every feature.
+`transcribe-cpp-sys` builds transcribe.cpp and its ggml with CMake (ADR 0022). The `vulkan` feature adds its
+shaders, and `lint-check` builds it too, since it runs clippy with every feature.
 
-- On x86_64, development and CI builds target x86-64-v3 through the `GGML_*` variables in the root
-  `.cargo/config.toml`; without them inference is about ten times slower.
-- **CMake does not rerun** when such a variable changes: run `cargo clean -p whisper-rs-sys` after editing them.
-- **Your environment reaches CMake.** Every `GGML_*`, `WHISPER_*` and `CMAKE_*` variable, and `CFLAGS`,
-  `CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` (with their `TARGET_`, `HOST_` and `_<target>` forms), changes the build, and
-  the `[env]` defaults in `.cargo/config.toml` apply only where you have not set one. When a build behaves oddly,
-  check `env | grep -E 'GGML|WHISPER|CMAKE|FLAGS'`, then `cargo clean -p whisper-rs-sys`. Release builds see only
+- ggml's settings go through one variable, `TRANSCRIBE_CMAKE_ARGS`, never `GGML_*` ones. On x86_64, development
+  and CI builds target x86-64-v3 through it in the root `.cargo/config.toml`; without it ggml builds for your own
+  CPU (`GGML_NATIVE`).
+- CMake reruns when `TRANSCRIBE_CMAKE_ARGS`, `CMAKE_ARGS` or `TRANSCRIBE_DIR` changes, but a switch you remove
+  stays in its cache: run `cargo clean -p transcribe-cpp-sys` after removing one.
+- **Your environment reaches CMake.** `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS` are passed to it verbatim,
+  `TRANSCRIBE_DIR` links a prebuilt library instead of the bundled source, and `CMAKE_*`, `CFLAGS`, `CXXFLAGS`,
+  `CPPFLAGS` and `LDFLAGS` (with their `TARGET_`, `HOST_` and `_<target>` forms) change the build; the `[env]`
+  defaults in `.cargo/config.toml` apply only where you have not set one. When a build behaves oddly, check
+  `env | grep -E 'TRANSCRIBE|CMAKE|FLAGS'`, then `cargo clean -p transcribe-cpp-sys`. Release builds see only
   the variables `buildProcessEnv` in `scripts/release.ts` allows (proxy variables included), and refuse to start
   while a cargo config file exists in `$CARGO_HOME` or above the checkout.
 - `nix build .#earful` builds a Nix package from this source (`nix/earful.nix` says how); `just flake-build` builds
@@ -67,7 +69,7 @@ How a release is made: [Releases](../../CONTRIBUTING.md#releases).
 
 Each release binary may link only glibc, `libasound.so.2` and, for the Vulkan build, `libvulkan.so.1`; the build
 fails otherwise. So a new dependency that links another system library (or needs OpenMP or `libstdc++.so`) breaks
-the release: link it statically, load it at run time, or raise it in review first (ADR 0017).
+the release: link it statically, load it at run time, or raise it in review first (ADR 0023).
 
 **Licence notices.** After changing a dependency, `Cargo.lock`, `rust-toolchain.toml` or a build-tool pin in
 `flake.lock`, run `just notices-gen` and commit [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES); `scripts/notices.ts`
