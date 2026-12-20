@@ -288,6 +288,23 @@ export function reportMissing(gh: Gh, owner: string, machine: string, night: str
   createIssue(gh, { title: missingTitle, label: missingLabel, body, assignee: owner });
 }
 
+/**
+ * An owner's night as perf-ingest.yml stored it, the last of `nights`: compared on the gate (a valid night), and
+ * reported to the missing-run issue: an invalid night names its reason, a valid or `skipped-unchanged` one closes it.
+ */
+export function reportOwnerNight(gh: Gh, repo: string, owner: string, metrics: Metric[], nights: Night[]): Assessment[] {
+  const tonight = [...nights].sort((a, b) => a.night.localeCompare(b.night)).at(-1);
+  if (!tonight) return [];
+  const assessments = tonight.valid ? reportGate(gh, repo, metrics, nights) : [];
+  if (tonight.valid || tonight.reason === "skipped-unchanged") reportMissing(gh, owner, tonight.source, tonight.night, { valid: true });
+  else {
+    const reason = tonight.reason;
+    if (reason === "run-failed" || (reason !== undefined && busy.has(reason))) reportMissing(gh, owner, tonight.source, tonight.night, { reason: reason as BusyReason | "run-failed" });
+    else throw new Error(`perf: an invalid night needs a known reason`);
+  }
+  return assessments;
+}
+
 // ---- The morning watch ----------------------------------------------------------------------------------------
 
 /**
