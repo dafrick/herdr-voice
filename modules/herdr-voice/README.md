@@ -122,7 +122,9 @@ carry the same three levels as a dot or, for warnings, a warning icon.
 "Voice: settings" and a note's Show button open it at the last result; a right-click on the mic opens it at the
 microphone. It has the last result (Copy, Copy without replacements, Insert again, Clear) and Earful's settings:
 microphone, model, language, vocabulary (terms Whisper should know), replacement rules (`from = to`, one per line)
-and the recording limit. Changes apply to the next dictation; closing the popup with unsaved changes asks first.
+the recording limit, and when copied text is cleared from the clipboard (after 5 minutes unless you change it, if
+nothing else was copied since; "Keep" never clears it). Changes apply to the next dictation; closing the popup with
+unsaved changes asks first.
 
 ## Privacy
 

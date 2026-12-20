@@ -24,8 +24,9 @@ use super::{CheckError, DeliverOptions, Sink, delivery, text};
 
 /// How long a clipboard command may take before it counts as failed.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long a tool that serves the text must keep running after reading it to count as serving.
-const SERVING_SETTLE: Duration = Duration::from_millis(200);
+/// How long a tool that serves the text must keep running after reading it to count as serving; one that refuses
+/// an option exits well within it, even on a loaded machine.
+const SERVING_SETTLE: Duration = Duration::from_millis(300);
 
 /// Why the clipboard could not be set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,69 +64,292 @@ pub fn clear_after(clipboard_clear_s: u32) -> Option<Duration> {
     (clipboard_clear_s > 0).then(|| Duration::from_secs(clipboard_clear_s.into()))
 }
 
-/// When text Earful copied expires: each copy gets a new generation, and a clear only goes ahead if no newer
-/// copy has been made since its own.
+/// Hands out copy generations: each copy gets a new one, and a clear goes ahead only for the newest copy.
 #[derive(Debug, Default)]
-struct Expiry {
-    generation: AtomicU64,
-}
+struct Generations(AtomicU64);
 
-impl Expiry {
-    /// The generation of a new copy.
+impl Generations {
     fn next(&self) -> u64 {
-        self.generation.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    /// Whether `generation` is still the newest copy.
-    fn current(&self, generation: u64) -> bool {
-        self.generation.load(Ordering::SeqCst) == generation
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
     }
 }
 
-/// Runs `clear` after `after`, unless a newer copy was made by then.
-fn clear_later(expiry: &Arc<Expiry>, after: Duration, clear: impl FnOnce() + Send + 'static) {
-    let generation = expiry.next();
-    let expiry = Arc::clone(expiry);
-    let _ = std::thread::Builder::new()
-        .name("earful-clipboard-clear".into())
-        .spawn(move || {
-            std::thread::sleep(after);
-            if expiry.current(generation) {
-                clear();
+/// A value that copies replace and a clear may take, with the generation of the copy that set it. Both happen
+/// under one lock, so a clear for an older copy can never take a newer one: a copy in progress holds the lock
+/// until its generation is recorded (harden-dependency-use design 10).
+struct Owned<T> {
+    slot: Mutex<(Option<T>, u64)>,
+}
+
+impl<T> Default for Owned<T> {
+    fn default() -> Self {
+        Owned {
+            slot: Mutex::new((None, 0)),
+        }
+    }
+}
+
+impl<T> Owned<T> {
+    /// Runs `set` on the value under the lock; on success the value belongs to a new copy, whose generation is
+    /// returned.
+    fn set<E>(
+        &self,
+        generations: &Generations,
+        set: impl FnOnce(&mut Option<T>) -> Result<(), E>,
+    ) -> Result<u64, E> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        set(&mut slot.0)?;
+        slot.1 = generations.next();
+        Ok(slot.1)
+    }
+
+    /// Takes the value if it still belongs to copy `generation`.
+    fn take_if(&self, generation: u64) -> Option<T> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.1 == generation {
+            slot.0.take()
+        } else {
+            None
+        }
+    }
+
+    /// Marks the value as belonging to no copy, so no pending clear takes it.
+    fn disown(&self, generations: &Generations) {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).1 = generations.next();
+    }
+}
+
+/// One thread that runs the newest pending clear at its deadline. A new copy replaces the pending clear: only the
+/// newest copy's text can still be on the clipboard, so an older clear has nothing left to do.
+#[derive(Default)]
+struct Timer {
+    state: Mutex<TimerState>,
+    wake: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct TimerState {
+    pending: Option<(Instant, Box<dyn FnOnce() + Send>)>,
+    running: bool,
+    stopped: bool,
+}
+
+impl Timer {
+    /// Runs `clear` after `after`, unless another clear is scheduled first or the timer is stopped.
+    fn schedule(self: &Arc<Self>, after: Duration, clear: impl FnOnce() + Send + 'static) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.stopped {
+            return;
+        }
+        state.pending = Some((Instant::now() + after, Box::new(clear)));
+        if !state.running {
+            let timer = Arc::clone(self);
+            state.running = std::thread::Builder::new()
+                .name("earful-clipboard-clear".into())
+                .spawn(move || timer.run())
+                .is_ok();
+        }
+        self.wake.notify_all();
+    }
+
+    /// Drops the pending clear.
+    fn cancel(&self) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pending = None;
+    }
+
+    /// Drops the pending clear and ends the thread.
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending = None;
+        state.stopped = true;
+        self.wake.notify_all();
+    }
+
+    fn run(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if state.stopped {
+                state.running = false;
+                return;
             }
+            let wait = state
+                .pending
+                .as_ref()
+                .map(|(deadline, _)| deadline.saturating_duration_since(Instant::now()));
+            match wait {
+                None => state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner()),
+                Some(left) if !left.is_zero() => {
+                    state = self
+                        .wake
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                }
+                Some(_) => {
+                    if let Some((_, clear)) = state.pending.take() {
+                        drop(state);
+                        clear();
+                        state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The `wl-copy --foreground` processes serving text that is to be cleared, by copy generation, also listed in the
+/// runtime folder so a service that crashed can stop them when it starts again.
+#[derive(Default)]
+struct Served {
+    children: Vec<(u64, Child)>,
+    /// The service is exiting: a child that comes in now is stopped at once.
+    released: bool,
+    /// Where their process ids are kept (`clipboard-served` in the runtime folder), if anywhere.
+    record: Option<std::path::PathBuf>,
+}
+
+/// The file in the runtime folder that lists the `wl-copy` processes serving text that is to be cleared.
+pub const SERVED_FILE: &str = "clipboard-served";
+
+impl Served {
+    /// Adds the child serving copy `generation`; stops it at once if the service is exiting.
+    fn add(&mut self, generation: u64, mut child: Child) {
+        // Those replaced since have exited by themselves; forget them.
+        self.children
+            .retain_mut(|(_, c)| matches!(c.try_wait(), Ok(None)));
+        if self.released {
+            let _ = child.kill();
+            let _ = child.wait();
+        } else {
+            self.children.push((generation, child));
+        }
+        self.write();
+    }
+
+    /// Stops the child serving copy `generation`, if it still serves.
+    fn stop(&mut self, generation: u64) {
+        self.children.retain_mut(|(g, child)| {
+            if *g == generation {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            matches!(child.try_wait(), Ok(None))
         });
+        self.write();
+    }
+
+    /// Stops every child, and any that come in later.
+    fn release(&mut self) {
+        self.released = true;
+        for (_, child) in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.children.clear();
+        self.write();
+    }
+
+    /// Records the children's process ids and start times, or removes the record when there are none.
+    fn write(&self) {
+        let Some(record) = &self.record else { return };
+        let lines: Vec<String> = self
+            .children
+            .iter()
+            .filter_map(|(_, c)| process_start(c.id()).map(|start| format!("{} {start}", c.id())))
+            .collect();
+        if lines.is_empty() {
+            let _ = std::fs::remove_file(record);
+        } else {
+            let _ = std::fs::write(record, lines.join("\n") + "\n");
+        }
+    }
+}
+
+/// When process `pid` started, in clock ticks since boot (`/proc/<pid>/stat`, field 22): with the pid, it names one
+/// process, never a later one that reuses the number.
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name, in parentheses, may hold spaces; the fields after it do not.
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Stops the `wl-copy` processes a previous service left serving text that was to be cleared (it crashed or was
+/// killed before it could), from the record in `runtime_dir`, then removes the record.
+pub fn stop_left_behind(runtime_dir: &std::path::Path) {
+    let record = runtime_dir.join(SERVED_FILE);
+    let Ok(list) = std::fs::read_to_string(&record) else {
+        return;
+    };
+    for line in list.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(Ok(pid)), Some(Ok(start))) = (
+            fields.next().map(str::parse::<u32>),
+            fields.next().map(str::parse::<u64>),
+        ) else {
+            continue;
+        };
+        if process_start(pid) == Some(start)
+            && let Some(pid) = rustix::process::Pid::from_raw(pid as i32)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
+    }
+    let _ = std::fs::remove_file(record);
 }
 
 /// The desktop's clipboard: `arboard`, then the command-line tools.
 pub struct SystemClipboard {
     /// Created on first use and kept, so it keeps serving what it set; dropped after an error, so the next copy
-    /// tries a fresh one (the desktop may have come up since).
-    arboard: Arc<Mutex<Option<arboard::Clipboard>>>,
-    /// The clear delay ([`Clipboard::set_clear_after`]) and the copies it applies to.
+    /// tries a fresh one (the desktop may have come up since), and by a clear.
+    arboard: Arc<Owned<arboard::Clipboard>>,
+    /// The clear delay ([`Clipboard::set_clear_after`]).
     clear_after: Mutex<Option<Duration>>,
-    expiry: Arc<Expiry>,
-    /// The `wl-copy --foreground` processes serving text that is to be cleared, by generation. They end with the
-    /// service (see `Drop`), so the text does not outlive a clear that was asked for.
-    served: Arc<Mutex<Vec<(u64, Child)>>>,
+    generations: Arc<Generations>,
+    timer: Arc<Timer>,
+    /// The `wl-copy --foreground` processes serving text that is to be cleared. They end with the service
+    /// ([`Clipboard::release`]), so the text does not outlive a clear that was asked for.
+    served: Arc<Mutex<Served>>,
     /// Why arboard may not be used at all: a `DISPLAY` that is not on this machine, which arboard would reach
     /// over plain TCP (it falls back to X11 also when Wayland is there but has no data-control).
     arboard_refused: Option<String>,
+    /// How a copy goes through arboard ([`SystemClipboard::try_arboard`]; a fake in unit tests).
+    arboard_set: ArboardSet,
     commands: CommandClipboard,
 }
 
+type ArboardSet = fn(&mut Option<arboard::Clipboard>, &str) -> Result<(), String>;
+
 impl Default for SystemClipboard {
     fn default() -> Self {
+        SystemClipboard::new(None)
+    }
+}
+
+impl SystemClipboard {
+    /// The session's clipboard. With `runtime_dir`, the `wl-copy` processes serving text that is to be cleared are
+    /// recorded there, and those a previous service left behind are stopped now.
+    pub fn new(runtime_dir: Option<std::path::PathBuf>) -> SystemClipboard {
         let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty());
+        if let Some(dir) = &runtime_dir {
+            stop_left_behind(dir);
+        }
         SystemClipboard {
-            arboard: Arc::new(Mutex::new(None)),
+            arboard: Arc::default(),
             clear_after: Mutex::new(clear_after(crate::config::defaults().clipboard_clear_s)),
-            expiry: Arc::default(),
-            served: Arc::default(),
+            generations: Arc::default(),
+            timer: Arc::default(),
+            served: Arc::new(Mutex::new(Served {
+                record: runtime_dir.map(|d| d.join(SERVED_FILE)),
+                ..Served::default()
+            })),
             arboard_refused: display.filter(|d| !local_display(d)).map(|d| {
                 format!(
                     "DISPLAY={d} is on another host; Earful uses only a display on this machine"
                 )
             }),
+            arboard_set: SystemClipboard::try_arboard,
             commands: CommandClipboard::for_session(),
         }
     }
@@ -134,7 +358,8 @@ impl Default for SystemClipboard {
 /// Whether an X11 `DISPLAY` names a display on this machine: `:N`, `unix:N`, `unix/:N` or an absolute socket path
 /// (`/tmp/launch-x/org.xquartz:0`), or a loopback host, `localhost`, `127.0.0.1` or `::1` (also `[::1]`, and
 /// with a `tcp/` prefix), each with an optional `.S` screen. Loopback stays because `ssh -X` sets `localhost:N`,
-/// which reaches the person's own display through the SSH tunnel. Any other host would get the text in cleartext.
+/// which reaches the person's own display through the SSH tunnel. Any other host, the machine's own name
+/// included, would get the text in cleartext.
 pub fn local_display(display: &str) -> bool {
     if display.starts_with('/') {
         return true;
@@ -158,26 +383,28 @@ pub fn local_display(display: &str) -> bool {
 }
 
 impl SystemClipboard {
-    fn set_with_arboard(&self, text: &str) -> Result<(), String> {
+    /// Sets `text` through arboard and returns the copy's generation, taken under the same lock as the copy.
+    fn set_with_arboard(&self, text: &str) -> Result<u64, String> {
         if let Some(why) = &self.arboard_refused {
             return Err(why.clone());
         }
-        let mut slot = self.arboard.lock().unwrap_or_else(|e| e.into_inner());
-        let first = SystemClipboard::try_arboard(&mut slot, text);
-        let Err(first) = first else { return Ok(()) };
-        // One reconnect per copy: the X connection may have been lost, or another client stopped arboard's
-        // serving thread (text-out A1).
-        reset_arboard(slot.take());
-        SystemClipboard::try_arboard(&mut slot, text).map_err(|again| {
+        self.arboard.set(&self.generations, |slot| {
+            let first = (self.arboard_set)(slot, text);
+            let Err(first) = first else { return Ok(()) };
+            // One reconnect per copy: the X connection may have been lost, or another client stopped arboard's
+            // serving thread (text-out A1).
             reset_arboard(slot.take());
-            let why = if again == first {
-                again
-            } else {
-                format!("{first}; after reconnecting: {again}")
-            };
-            format!(
-                "{why} (stopping the service with `earful service stop` restores the clipboard)"
-            )
+            (self.arboard_set)(slot, text).map_err(|again| {
+                reset_arboard(slot.take());
+                let why = if again == first {
+                    again
+                } else {
+                    format!("{first}; after reconnecting: {again}")
+                };
+                format!(
+                    "{why} (stopping the service with `earful service stop` restores the clipboard)"
+                )
+            })
         })
     }
 
@@ -190,13 +417,40 @@ impl SystemClipboard {
             None => Err("no clipboard".into()),
         }
     }
+
+    /// Sets `text` through a tool that serves it until it is stopped, and schedules the stop.
+    fn set_served(&self, text: &str, after: Duration) -> Result<(), ClipboardError> {
+        let child = self.commands.set_text_served(text, true)?;
+        let generation = self.generations.next();
+        // A copy through a tool replaces what arboard served; its clear must not take arboard's next copy.
+        self.arboard.disown(&self.generations);
+        let Some(child) = child else {
+            // Set, and replaced already, or by a tool that serves on its own: nothing to stop.
+            self.timer.cancel();
+            return Ok(());
+        };
+        // The list's lock is held until the child is in it, so the clear cannot miss it.
+        self.served
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add(generation, child);
+        let served = Arc::clone(&self.served);
+        self.timer.schedule(after, move || {
+            served
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .stop(generation);
+        });
+        Ok(())
+    }
 }
 
 /// Drops `clipboard` so that the next `arboard::Clipboard::new()` connects afresh. arboard 3.7 keeps one global X11
 /// instance and tears it down only when a dropped handle sees exactly three owners (the global, its serving thread
 /// and that handle). Once the serving thread has exited, the last handle sees two, so the dead instance would be
 /// handed out for ever. Dropping a second handle while this one is held gives it the three; when the thread is still
-/// alive the extra handle is the fourth owner and dropping `clipboard` after it does the usual teardown.
+/// alive the extra handle is the fourth owner and dropping `clipboard` after it does the usual teardown. Any other
+/// live `arboard::Clipboard` in the process turns this into a no-op, so `SystemClipboard` holds the only one.
 fn reset_arboard(clipboard: Option<arboard::Clipboard>) {
     let Some(clipboard) = clipboard else { return };
     if let Ok(extra) = arboard::Clipboard::new() {
@@ -227,78 +481,59 @@ impl Drop for SystemClipboard {
 
 impl Clipboard for SystemClipboard {
     fn release(&self) {
-        self.expiry.next();
-        let mut served = self.served.lock().unwrap_or_else(|e| e.into_inner());
-        for (_, child) in served.iter_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        served.clear();
+        self.timer.stop();
+        self.arboard.disown(&self.generations);
+        self.served
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release();
     }
 
     fn set_text(&self, text: &str) -> Result<(), ClipboardError> {
+        // Every caller sanitises already; this keeps a new one from forgetting (ADR 0013).
+        let text = &text::sanitize(text);
         let after = *self.clear_after.lock().unwrap_or_else(|e| e.into_inner());
-        let arboard = match self.set_with_arboard(text) {
-            Ok(()) => {
+        // With a clear due and Wayland, `wl-copy --foreground` first: it can be stopped, so the text is cleared
+        // also on compositors with data-control, where arboard's copy cannot be (harden-dependency-use design 10).
+        let mut tried = Vec::new();
+        if let Some(after) = after
+            && self.commands.serves()
+        {
+            match self.set_served(text, after) {
+                Ok(()) => return Ok(()),
+                Err(ClipboardError::Unavailable(why)) => tried.push(why),
+            }
+        }
+        match self.set_with_arboard(text) {
+            Ok(generation) => {
                 // Dropping the instance clears the X11 selection only while Earful still owns it, because the
                 // history hint is set (arboard's X11 `Drop`), so it never wipes what the person copied since.
                 // On Wayland the instance holds nothing and the text stays until replaced: arboard and
-                // wl-clipboard-rs offer no way to stop serving it (harden-dependency-use design 10).
-                if let Some(after) = after {
-                    let slot = Arc::clone(&self.arboard);
-                    clear_later(&self.expiry, after, move || {
-                        drop(slot.lock().unwrap_or_else(|e| e.into_inner()).take());
-                    });
-                } else {
-                    self.expiry.next();
+                // wl-clipboard-rs offer no way to stop serving it.
+                match after {
+                    Some(after) => {
+                        let arboard = Arc::clone(&self.arboard);
+                        self.timer
+                            .schedule(after, move || drop(arboard.take_if(generation)));
+                    }
+                    None => self.timer.cancel(),
                 }
                 return Ok(());
             }
-            Err(e) => e,
-        };
-        let served = self
-            .commands
-            .set_text_served(text, after.is_some())
-            .map_err(|ClipboardError::Unavailable(commands)| {
-                ClipboardError::Unavailable(format!("arboard: {arboard}; {commands}"))
-            })?;
-        match (served, after) {
-            // `wl-copy --foreground` serves the text until it is killed; the compositor drops its offer then,
-            // only if it is still the selection. One replaced since has already exited.
-            (Some(child), Some(after)) => {
-                let mut served = self.served.lock().unwrap_or_else(|e| e.into_inner());
-                // Those replaced since have exited by themselves; forget them.
-                served.retain_mut(|(_, c)| matches!(c.try_wait(), Ok(None)));
-                let list = Arc::clone(&self.served);
-                // The list's lock is held until the child is in it, so the clear cannot miss it.
-                let generation = self.expiry.next();
-                served.push((generation, child));
-                drop(served);
-                let expiry = Arc::clone(&self.expiry);
-                let _ = std::thread::Builder::new()
-                    .name("earful-clipboard-clear".into())
-                    .spawn(move || {
-                        std::thread::sleep(after);
-                        if !expiry.current(generation) {
-                            return;
-                        }
-                        let mut served = list.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(i) = served.iter().position(|(g, _)| *g == generation) {
-                            let (_, mut child) = served.swap_remove(i);
-                            let _ = child.kill();
-                            let _ = child.wait();
-                        }
-                    });
-            }
-            (Some(mut child), None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            (None, _) => {
-                self.expiry.next();
-            }
+            Err(e) => tried.insert(0, format!("arboard: {e}")),
         }
-        Ok(())
+        if after.is_some() && self.commands.serves() {
+            return Err(ClipboardError::Unavailable(tried.join("; ")));
+        }
+        let served = self.commands.set_text_served(text, false);
+        self.arboard.disown(&self.generations);
+        self.timer.cancel();
+        served
+            .map(|_| ())
+            .map_err(|ClipboardError::Unavailable(commands)| {
+                tried.push(commands);
+                ClipboardError::Unavailable(tried.join("; "))
+            })
     }
 
     fn set_clear_after(&self, after: Option<Duration>) {
@@ -356,6 +591,11 @@ impl CommandClipboard {
         clipboard
     }
 
+    /// Whether these tools can serve the text as Earful's child, so it can be cleared ([`Self::with_foreground`]).
+    fn serves(&self) -> bool {
+        !self.foreground.is_empty()
+    }
+
     /// These commands, each a program and its arguments.
     pub fn new(commands: Vec<Vec<OsString>>) -> CommandClipboard {
         CommandClipboard {
@@ -384,17 +624,19 @@ impl CommandClipboard {
         let mut tried = Vec::new();
         for command in &self.foreground {
             match CommandClipboard::run_serving(command, text) {
-                Ok(child) => return Ok(Some(child)),
+                Ok(child) => return Ok(child),
                 Err(e) => tried.push(format!("{}: {e}", command[0].to_string_lossy())),
             }
         }
         Err(ClipboardError::Unavailable(tried.join("; ")))
     }
 
-    /// Runs a tool that reads the text and then keeps serving it. It has succeeded once it has read all of it
-    /// and is still running a moment later; one that exits by then failed (an older `wl-copy` refusing
-    /// `--sensitive` exits at once), or was replaced already.
-    fn run_serving(command: &[OsString], text: &str) -> io::Result<Child> {
+    /// Runs a tool that reads the text and then keeps serving it, returned while it serves. It has succeeded once it
+    /// has read all of it and is still running a moment later. One that exits by then with a failure refused
+    /// (an older `wl-copy` refusing `--sensitive`); one that exits successfully after reading the text set it and
+    /// was replaced already (`wl-copy` exits 0 when its selection is cancelled), which is `Ok(None)`: trying the
+    /// next tool would overwrite what was copied since.
+    fn run_serving(command: &[OsString], text: &str) -> io::Result<Option<Child>> {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| io::Error::other("empty command"))?;
@@ -409,21 +651,26 @@ impl CommandClipboard {
             let text = text.to_owned();
             std::thread::spawn(move || written_tx.send(stdin.write_all(text.as_bytes())));
         }
-        let wrote = written.recv_timeout(COMMAND_TIMEOUT);
-        std::thread::sleep(SERVING_SETTLE);
-        match child.try_wait()? {
-            Some(status) => {
-                let _ = child.wait();
-                Err(io::Error::other(format!("exited with {status}")))
+        let wrote = matches!(written.recv_timeout(COMMAND_TIMEOUT), Ok(Ok(())));
+        let deadline = Instant::now() + SERVING_SETTLE;
+        let exited = loop {
+            if let Some(status) = child.try_wait()? {
+                break Some(status);
             }
-            None => match wrote {
-                Ok(Ok(())) => Ok(child),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    Err(io::Error::other("did not read the text"))
-                }
-            },
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        match (exited, wrote) {
+            (None, true) => Ok(Some(child)),
+            (None, false) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(io::Error::other("did not read the text"))
+            }
+            (Some(status), true) if status.success() => Ok(None),
+            (Some(status), _) => Err(io::Error::other(format!("exited with {status}"))),
         }
     }
 
@@ -526,6 +773,7 @@ impl Sink for ClipboardSink {
 mod tests {
     use super::*;
     use crate::sink::FakeClipboard;
+    use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -650,14 +898,24 @@ mod tests {
 
     /// The system clipboard with arboard refused (as for a remote display), so only `commands` are tried.
     fn without_arboard(commands: CommandClipboard) -> SystemClipboard {
+        let mut clipboard = with_arboard(commands, |_, _| Err("not in this test".into()));
+        clipboard.arboard_refused = Some(
+            "DISPLAY=otherhost:0 is on another host; Earful uses only a display on this machine"
+                .into(),
+        );
+        clipboard
+    }
+
+    /// The system clipboard with a fake arboard, `set`, and `commands`.
+    fn with_arboard(commands: CommandClipboard, set: ArboardSet) -> SystemClipboard {
         SystemClipboard {
-            arboard: Arc::new(Mutex::new(None)),
+            arboard: Arc::default(),
             clear_after: Mutex::new(None),
-            expiry: Arc::default(),
+            generations: Arc::default(),
+            timer: Arc::default(),
             served: Arc::default(),
-            arboard_refused: Some(
-                "DISPLAY=otherhost:0 is on another host; Earful uses only a display on this machine".into(),
-            ),
+            arboard_refused: None,
+            arboard_set: set,
             commands,
         }
     }
@@ -719,26 +977,182 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_copy_is_not_cleared_by_an_older_ones_delay() {
-        let expiry = Arc::new(Expiry::default());
-        let cleared = Arc::new(AtomicU64::new(0));
-        let count = |c: &Arc<AtomicU64>| {
-            let c = Arc::clone(c);
-            move || {
-                c.fetch_add(1, Ordering::SeqCst);
-            }
-        };
-        clear_later(&expiry, Duration::from_millis(300), count(&cleared));
-        std::thread::sleep(Duration::from_millis(100));
-        clear_later(&expiry, Duration::from_millis(600), count(&cleared));
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(
-            cleared.load(Ordering::SeqCst),
-            0,
-            "the older delay cleared the newer copy"
+    fn an_older_copys_clear_never_takes_a_newer_copy_in_progress() {
+        // Copy A's clear comes due while copy B is being set (B holds the instance, as arboard does during the X
+        // round trip). It must not take B's instance once B is done.
+        let (owned, generations) = (
+            Arc::new(Owned::<&str>::default()),
+            Arc::new(Generations::default()),
         );
-        std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(cleared.load(Ordering::SeqCst), 1);
+        let a = owned
+            .set(&generations, |v| {
+                *v = Some("a");
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        let (inside_tx, inside) = std::sync::mpsc::channel();
+        let (go_tx, go) = std::sync::mpsc::channel::<()>();
+        let copy_b = {
+            let (owned, generations) = (Arc::clone(&owned), Arc::clone(&generations));
+            std::thread::spawn(move || {
+                owned.set(&generations, |v| {
+                    inside_tx.send(()).unwrap();
+                    go.recv().unwrap();
+                    *v = Some("b");
+                    Ok::<_, ()>(())
+                })
+            })
+        };
+        inside.recv().unwrap();
+        let clear_a = {
+            let owned = Arc::clone(&owned);
+            std::thread::spawn(move || owned.take_if(a))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        go_tx.send(()).unwrap();
+        let b = copy_b.join().unwrap().unwrap();
+        assert_eq!(clear_a.join().unwrap(), None, "copy A's clear took copy B");
+        assert_eq!(owned.take_if(b), Some("b"));
+    }
+
+    #[test]
+    fn only_the_newest_copys_clear_runs_and_one_timer_thread_serves_them_all() {
+        let timer = Arc::new(Timer::default());
+        let (cleared_tx, cleared) = std::sync::mpsc::channel();
+        for copy in 1..=20 {
+            let cleared_tx = cleared_tx.clone();
+            timer.schedule(Duration::from_millis(100), move || {
+                cleared_tx.send(copy).unwrap();
+            });
+        }
+        assert_eq!(cleared.recv_timeout(Duration::from_secs(5)), Ok(20));
+        assert!(
+            cleared.recv_timeout(Duration::from_millis(300)).is_err(),
+            "an older copy's clear ran"
+        );
+        // A clear dropped by a copy that is kept, or by the service exiting, does not run.
+        timer.schedule(Duration::from_millis(50), {
+            let cleared_tx = cleared_tx.clone();
+            move || cleared_tx.send(0).unwrap()
+        });
+        timer.cancel();
+        timer.schedule(Duration::from_millis(50), move || {
+            cleared_tx.send(0).unwrap()
+        });
+        timer.stop();
+        assert!(cleared.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn with_a_clear_on_wayland_wl_copy_serves_before_arboard_and_arboard_after_it() {
+        // On data-control compositors arboard succeeds but cannot clear; `wl-copy --foreground` can.
+        let s = Scratch::new("order");
+        let out = s.path("copied");
+        let serve = s.tool(
+            "serve",
+            &format!("cat > '{}'; exec sleep 30", out.display()),
+        );
+        let clipboard = with_arboard(
+            CommandClipboard::with_foreground(vec![], vec![serve]),
+            |_, _| Ok(()),
+        );
+        clipboard.set_clear_after(Some(Duration::from_secs(60)));
+        assert_eq!(clipboard.set_text("secret"), Ok(()));
+        assert_eq!(read(&out), "secret", "arboard was used before wl-copy");
+        // Without a clear, arboard comes first again (it serves without a process).
+        let _ = std::fs::remove_file(&out);
+        clipboard.set_clear_after(None);
+        assert_eq!(clipboard.set_text("kept"), Ok(()));
+        assert_eq!(read(&out), "");
+        // A serving tool that fails falls back to arboard.
+        let broken = s.tool("broken", "exit 1");
+        let clipboard = with_arboard(
+            CommandClipboard::with_foreground(vec![], vec![broken]),
+            |_, _| Ok(()),
+        );
+        clipboard.set_clear_after(Some(Duration::from_secs(60)));
+        assert_eq!(clipboard.set_text("x"), Ok(()));
+    }
+
+    #[test]
+    fn a_tool_replaced_while_it_settles_counts_as_copied_and_the_next_does_not_overwrite() {
+        // wl-copy exits 0 when another program copies right after it; the next command would replace that copy.
+        let s = Scratch::new("replaced");
+        let next = s.path("next");
+        let replaced = s.tool("replaced", "cat > /dev/null; exit 0");
+        let after = s.tool(
+            "after",
+            &format!("cat > '{}'; exec sleep 30", next.display()),
+        );
+        let clipboard = without_arboard(CommandClipboard::with_foreground(
+            vec![],
+            vec![replaced, after],
+        ));
+        clipboard.set_clear_after(Some(Duration::from_secs(60)));
+        assert_eq!(clipboard.set_text("x"), Ok(()));
+        assert_eq!(read(&next), "", "the next command overwrote the newer copy");
+    }
+
+    #[test]
+    fn a_copy_that_finishes_after_the_service_released_the_clipboard_does_not_serve() {
+        let s = Scratch::new("late");
+        let pid = s.path("pid");
+        let mut served = Served::default();
+        served.release();
+        let child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("echo $$ > '{}'; exec sleep 30", pid.display()),
+            ])
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while read(&pid).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        served.add(1, child);
+        assert!(
+            !alive(read(&pid).trim()),
+            "a late copy outlived the service"
+        );
+    }
+
+    #[test]
+    fn tools_a_crashed_service_left_serving_are_stopped_when_it_starts_again() {
+        let s = Scratch::new("left");
+        let spawn = || {
+            Command::new("sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut other = spawn();
+        let mut served = Served {
+            record: Some(s.path(SERVED_FILE)),
+            ..Served::default()
+        };
+        served.add(1, spawn());
+        // The crash: the service is gone without stopping it, and the record stays.
+        let (_, mut left) = served.children.pop().unwrap();
+        drop(served);
+        let record = read(&s.path(SERVED_FILE));
+        assert!(record.starts_with(&format!("{} ", left.id())), "{record}");
+        // A process whose start time does not match is not one Earful started.
+        std::fs::write(s.path(SERVED_FILE), format!("{record}{} 1\n", other.id())).unwrap();
+        stop_left_behind(&s.0);
+        assert!(
+            left.wait().unwrap().signal().is_some(),
+            "the left-behind tool was not stopped"
+        );
+        assert_eq!(
+            other.try_wait().unwrap(),
+            None,
+            "an unrelated process was stopped"
+        );
+        assert!(!s.path(SERVED_FILE).exists());
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 
     #[test]

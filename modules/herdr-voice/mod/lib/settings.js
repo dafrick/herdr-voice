@@ -99,6 +99,7 @@ export function unsavedChanges(config, fields) {
   if (JSON.stringify(textToVocabulary(fields.vocabulary)) !== JSON.stringify(config.vocabulary ?? [])) return true;
   const rules = textToRules(fields.rules);
   if (rules.error || JSON.stringify(rules.rules) !== JSON.stringify((config.rules ?? []).map((r) => ({ from: r.from, to: r.to })))) return true;
+  if (typeof fields.clear === "number" && typeof config.clipboard_clear_s === "number" && fields.clear !== config.clipboard_clear_s) return true;
   const limit = fields.limit.trim();
   if (limit === "") return false;
   const n = Number(limit);
@@ -147,9 +148,36 @@ export const FLASH_MS = 1500;
 /** How long a footer confirmation ("Mic removed ✓") stays: longer than a button's, as it says more. */
 export const FOOTER_MS = 3000;
 
-/** A button's label: `label`, or what it says while `flashed` names it. */
-export function buttonLabel(id, label, flashed) {
-  return flashed === id ? (DONE[id] ?? label) : label;
+/**
+ * A button's label: `label`, or what it says while `flashed` names it. A copy says when Earful clears it again
+ * (`clearS`, the service's `clipboard_clear_s`), so a paste that comes up empty later is no surprise.
+ */
+export function buttonLabel(id, label, flashed, clearS = 0) {
+  if (flashed !== id) return label;
+  const done = DONE[id] ?? label;
+  return id.startsWith("copy") ? withClear(done, clearS) : done;
+}
+
+/** `text` about a copy, with when it is cleared (`clearS` seconds; 0 or none: it stays). */
+export function withClear(text, clearS) {
+  return clearS > 0 ? `${text} · clears in ${clearName(clearS)}` : text;
+}
+
+/** The delays offered for clearing copied text, in seconds; 0 keeps it. */
+export const CLEAR_CHOICES = [0, 60, 300, 900, 3600];
+
+/** A clear delay in words: "Keep", "90 s", "5 min", "1 h". */
+export function clearName(seconds) {
+  if (!seconds) return "Keep";
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
+/** The clear list's rows: the usual delays and `current` (one set with `earful config set`) if it is another. */
+export function clearChoices(current) {
+  const values = CLEAR_CHOICES.includes(current) || typeof current !== "number" ? CLEAR_CHOICES : [...CLEAR_CHOICES, current].sort((a, b) => a - b);
+  return values.map((value) => ({ value, label: value ? `After ${clearName(value)}` : "Keep" }));
 }
 
 /** The settings Earful names in `invalid_config`'s detail, as the popup names them. */

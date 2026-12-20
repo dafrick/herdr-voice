@@ -243,8 +243,8 @@ As built (`crates/earful/src/sink/`):
   display on another host, and adds `wl-copy --sensitive` and a timed clear.) What `arboard` set is gone when
   the service exits (idle exit), unless a clipboard manager took it. Copied text is sanitised like inserted text.
   For ADR 0013, `arboard` copies carry `x-kde-passwordManagerHint` (`secret`), the common Linux sign for
-  clipboard managers to keep a copy out of their history; the command-line tools offer no such hint, so text
-  they copy can land in a clipboard manager's history. The clipboard stays on the machine either way.
+  clipboard managers to keep a copy out of their history; `wl-copy` gets `--sensitive`, the same hint, where it
+  knows it (wl-clipboard 2.3 and later), so only an older `wl-copy` copies without it. The clipboard stays on the machine either way.
 - **Tests.** Unit tests use a fake clipboard and a fake terminal transport, and fake `hc` scripts for the
   write timeout and hello. `tests/herdr_sink.rs` runs isolated real herdr-cores (own `HC_SESSION`, `HOME` and
   XDG folders, cleared environment, under `/tmp` when the temp folder is too long for a socket path): a fake

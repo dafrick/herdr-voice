@@ -74,13 +74,13 @@ for it. A service started by the CLI SHALL NOT inherit `WAYLAND_SOCKET`.
 
 ### Requirement: Clipboard text is cleared after a while
 The system SHALL clear text it put on the clipboard `clipboard_clear_s` seconds after that copy, only while it
-still owns the clipboard, on X11 and through `wl-copy`. A newer copy SHALL restart the delay, and a delay SHALL
-clear only the text that started it. When the service exits, the `wl-copy` processes it still keeps for a clear
-SHALL end with it.
+still owns the clipboard, on X11 and through `wl-copy`; on Wayland with a delay set it SHALL use `wl-copy` before
+data-control when `wl-copy` is installed. A newer copy SHALL restart the delay, and a delay SHALL clear only the
+text that started it, also when it comes due while a newer copy is being made.
 
 #### Scenario: Nobody copied since
-- **GIVEN** dictated text on the X11 clipboard and `clipboard_clear_s` of 60
-- **WHEN** 60 s pass and no other app copied anything
+- **GIVEN** dictated text on the X11 clipboard and `clipboard_clear_s` of 300
+- **WHEN** 300 s pass and no other app copied anything
 - **THEN** the clipboard no longer holds the text
 
 #### Scenario: The person copied something since
@@ -89,14 +89,29 @@ SHALL end with it.
 - **THEN** the clipboard still holds the link
 
 #### Scenario: Two dictations in a row
-- **GIVEN** `clipboard_clear_s` of 60, text A copied at 0 s and text B at 50 s
-- **WHEN** 60 s have passed since A
-- **THEN** the clipboard still holds B, and B is cleared at 110 s
+- **GIVEN** `clipboard_clear_s` of 300, text A copied at 0 s and text B at 250 s
+- **WHEN** 300 s have passed since A
+- **THEN** the clipboard still holds B, and B is cleared at 550 s
+
+### Requirement: Text kept for a clear does not outlive the service
+When the service exits, the `wl-copy` processes it still keeps for a clear SHALL end with it, also one that a copy
+still in progress hands over later, and a service that starts after one crashed SHALL end those the crashed one
+left. A `wl-copy` replaced while it starts SHALL count as a done copy.
+
+#### Scenario: Another app copies while wl-copy starts
+- **GIVEN** a Wayland session with `wl-copy` and a delay set
+- **WHEN** another app copies while Earful's `wl-copy` is starting, so it exits at once
+- **THEN** the copy counts as done, and Earful does not copy again over the other app's text
+
+#### Scenario: Starting after a crash
+- **GIVEN** a service that was killed while a `wl-copy` it started still served text for a clear
+- **WHEN** the next service starts
+- **THEN** that `wl-copy` ends
 
 ### Requirement: The clear delay is a setting
-`clipboard_clear_s` SHALL default to 60, SHALL keep the text until replaced when 0, and `config.set` SHALL accept 0
-to 86400 and refuse other values. The system SHALL NOT clear on Wayland compositors with data-control, and the
-setting's description SHALL say so.
+`clipboard_clear_s` SHALL default to 300, SHALL keep the text until replaced when 0, and `config.set` SHALL accept 0
+to 86400 and refuse other values. Without `wl-copy`, the system SHALL NOT clear on Wayland compositors with
+data-control, and the setting's description SHALL say so.
 
 #### Scenario: Clearing is off
 - **GIVEN** `clipboard_clear_s` of 0
@@ -106,3 +121,24 @@ setting's description SHALL say so.
 #### Scenario: Out of range
 - **WHEN** a client sets `clipboard_clear_s` to 86401
 - **THEN** `config.set` refuses it with `invalid_config` naming `clipboard_clear_s`
+
+### Requirement: The clear delay works with older versions and is shown
+`config.toml` SHALL hold `clipboard_clear_s` only when it differs from the default. The CLI SHALL refuse to set it
+on a running service whose protocol is older than 1.2. The mod SHALL show it, with 0 as "Keep", only for a service
+that has it, and a copy from the popup SHALL say when it is cleared.
+
+#### Scenario: An older service is still running
+- **GIVEN** a service with protocol 1.1 still running after an upgrade
+- **WHEN** the person runs `earful config set clipboard_clear_s=0`
+- **THEN** the CLI refuses it, naming the protocol and `earful service stop`, and sends nothing
+
+#### Scenario: Downgrading after the default
+- **GIVEN** a config saved by this version without the person changing the delay
+- **WHEN** Earful 0.1.0-rc.2 reads it
+- **THEN** it finds no key it does not know
+
+#### Scenario: Copying from the popup
+- **GIVEN** `clipboard_clear_s` of 300
+- **WHEN** the person presses Copy in the popup
+- **THEN** it says "Copied ✓ · clears in 5 min"; with 0 it says "Copied ✓"
+

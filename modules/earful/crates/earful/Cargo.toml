@@ -22,7 +22,9 @@ test-mode = ["dep:hound"]
 
 [dependencies]
 # Pinned: the X11 reconnect in sink/clipboard.rs relies on arboard 3.7.0's private owner count (harden-dependency-use
-# design 8); a bump must re-check it.
+# design 8); a bump must re-check it. Remove the workaround (`reset_arboard`) once arboard resets a dead X11 instance
+# itself: the upstream issue "X11: a synthetic DestroyNotify or a lost X connection makes the clipboard unusable for
+# the life of the process", drafted in PR #77, to be filed by the owner.
 arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"

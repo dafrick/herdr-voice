@@ -11,8 +11,9 @@ const SCHEMA = "modules/earful/schema/earful.openrpc.json";
 function schema(version: string, since11 = false): string {
   const sinks = since11 ? ["clipboard", "return", "inbox"] : ["clipboard", "return"];
   const startFields = since11 ? ["sink", "target", "extra"] : ["sink", "target"];
-  const methods = ["hello", "dictation.start", ...(since11 ? ["history.list"] : [])];
-  const params: Record<string, string> = { hello: "HelloParams", "dictation.start": "StartParams", "history.list": "HistoryParams" };
+  const methods = ["hello", "dictation.start", "config.set", ...(since11 ? ["history.list"] : [])];
+  const params: Record<string, string> = { hello: "HelloParams", "dictation.start": "StartParams", "config.set": "ConfigSetParams", "history.list": "HistoryParams" };
+  const patchFields = since11 ? ["device", "clear_s"] : ["device"];
   return JSON.stringify({
     info: { version },
     methods: methods.map((name) => ({ name, "x-params": { $ref: `#/components/schemas/${params[name]}` } })),
@@ -20,6 +21,8 @@ function schema(version: string, since11 = false): string {
       schemas: {
         HelloParams: { properties: { token: {}, protocol: {}, client: {} } },
         HistoryParams: { properties: {} },
+        ConfigSetParams: { properties: { patch: { $ref: "#/components/schemas/ConfigPatch" } } },
+        ConfigPatch: { properties: Object.fromEntries(patchFields.map((f) => [f, {}])) },
         StartParams: { properties: Object.fromEntries(startFields.map((f) => [f, f === "sink" ? { $ref: "#/components/schemas/Sink" } : {}])) },
         Sink: { oneOf: sinks.map((c) => ({ const: c })) },
         Outcome: { oneOf: [{ const: "done" }] },
@@ -81,6 +84,7 @@ test("a JavaScript client's uses are what it sends: methods, params and values, 
   const uses = jsUses("mod", { f: src }).map((u) => `${u.kind} ${u.of ?? ""} ${u.name}${u.value ? "=" + u.value : ""}`);
   assert.deepEqual(uses.sort(), [
     "enum value Sink return",
+    "field method dictation.start deep",
     "field method dictation.start patch",
     "field method dictation.start sink",
     "field method dictation.start target",
@@ -172,4 +176,28 @@ test("the code in this repo passes (offline, against the schema in git)", () => 
   if (git("rev-parse", "--is-shallow-repository") === "true" || !git("tag", "--list", "earful-v*")) return;
   const r = spawnSync("node", ["scripts/protocol-needs.ts"], { cwd: repoRoot, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr + r.stdout);
+});
+
+test("fields inside a params object count: an object literal, a variable the file builds, and the CLI's config keys", () => {
+  const current = { current: schema("1.1.0", true) };
+  const literal = messages(env({ "modules/herdr-voice/mod/main.js": 'client.call("config.set", { patch: { device: id, clear_s: 5 } });' }, current));
+  assert.equal(literal.length, 1, literal.join("\n"));
+  assert.match(literal[0], /main\.js:1: .*field "clear_s" of "patch" in method config\.set/);
+  const built = 'const patch = { device: d };\nif (x) patch.clear_s = 5;\nclient.call("config.set", { patch });';
+  assert.equal(messages(env({ "modules/herdr-voice/mod/popup.js": built }, current)).length, 1);
+  const keys = 'use crate::client::Client;\nconst KEYS: &[&str] = &["device", "clear_s"];';
+  const cli = messages(env({ "modules/earful/crates/earful/src/settings.rs": keys }, current)).filter((m) => m.includes("the CLI"));
+  assert.equal(cli.length, 1, cli.join("\n"));
+  assert.match(cli[0], /field "clear_s" of "patch" in method config\.set/);
+});
+
+test("a field the client lists as added later, and checks hello for, is not held to NEEDED_PROTOCOL", () => {
+  const current = { current: schema("1.1.0", true) };
+  const mod = {
+    "modules/herdr-voice/mod/lib/earful.js": `${MOD_EARFUL}\nexport const FIELDS_SINCE = { clear_s: "1.1" };`,
+    "modules/herdr-voice/mod/popup.js": 'const patch = { device: d };\npatch.clear_s = 5;\nclient.call("config.set", { patch });',
+  };
+  assert.deepEqual(messages(env(mod, current)), []);
+  const cli = 'use crate::client::Client;\nconst KEYS: &[&str] = &["device", "clear_s"];\nconst KEYS_SINCE: &[(&str, &str)] = &[("clear_s", "1.1")];';
+  assert.deepEqual(messages(env({ "modules/earful/crates/earful/src/settings.rs": cli }, current)), []);
 });

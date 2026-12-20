@@ -204,6 +204,9 @@ or impostor service (decision 9).
   reports `kept` with `clipboard_unavailable` and the detail "DISPLAY=otherhost:0 is on another host; Earful uses
   only a display on this machine". `result.copy` returns the same message with error `clipboard_unavailable`. Today
   such a setup works, so this is a change people can notice; the CHANGELOG names it.
+  The machine's own host name (`myhost:0`) is refused too: it may resolve to a non-loopback address. Not done here:
+  the audit's optional check against a squatted abstract socket for `:N` (text-out X1, U4); `:N` keeps using the
+  socket the X library picks.
 - The clipboard sink and the fallback now put the clipboard error into the outcome's `detail`, so a `kept` is not
   silent about why. A machine with neither a working X11 nor a Wayland clipboard (a bare console, a GNOME Wayland
   without `wl-copy`) keeps getting `kept` / `clipboard_unavailable`, as today, now with the reason in `detail`.
@@ -228,34 +231,59 @@ or impostor service (decision 9).
 left for later.
 
 ### 10. The clipboard is cleared after a while, only while Earful owns it
-Text Earful put on the clipboard is cleared after `clipboard_clear_s` (a new setting, default 60 s; 0 keeps it until
+Text Earful put on the clipboard is cleared after `clipboard_clear_s` (a new setting, default 300 s; 0 keeps it until
 replaced), but only if Earful still owns the selection, so it never wipes what the person copied since. The timer
 restarts at every copy, and a clear applies only to the text that started it: text A copied at 0 s and text B at
-50 s means B is cleared at 110 s, not at 60 s (each copy gets a generation number; a timer whose generation is no
-longer the newest does nothing). `config.set` accepts 0 to 86400 and refuses anything else with `invalid_config`.
+250 s means B is cleared at 550 s, not at 300 s. `config.set` accepts 0 to 86400 and refuses anything else with
+`invalid_config`.
 
+- **Generations under the lock:** each copy gets a generation number when it is made, under the same lock as the
+  copy itself, and a clear takes the copy only under that lock and only if the generation is still its own. So a
+  clear that comes due while a newer copy is being made (an X round trip, or a reconnect) waits for it and then
+  does nothing.
+- **One timer:** a single thread holds the newest pending clear and its deadline; a new copy replaces it, as only
+  the newest copy's text can still be Earful's. No thread per copy sleeps for up to a day.
 - **X11:** Earful keeps one `arboard::Clipboard`. Dropping it after the delay clears the selection only while
   Earful owns it, because the history hint is set (arboard `x11.rs`, `Drop`). The next copy creates a new one.
-- **Wayland (data-control):** arboard ignores `wait_until` on Wayland, and its `clear()` clears even when another
-  app owns the selection; wl-clipboard-rs serves in a thread Earful cannot stop. So Earful cannot clear safely
-  there yet. The pull request carries a draft issue for wl-clipboard-rs (a deadline or a cancel handle for the
-  background copy) and arboard (honour `wait_until` on Wayland), and the setting says it applies to X11 and to
-  `wl-copy`.
+- **Wayland:** arboard ignores `wait_until` on Wayland, and its `clear()` clears even when another app owns the
+  selection; wl-clipboard-rs serves in a thread Earful cannot stop. So with a delay set, Earful tries
+  `wl-copy --foreground` first, also on compositors with data-control, and uses arboard only when `wl-copy` fails.
+  Without `wl-copy`, data-control's copy is not cleared. The pull request carries draft issues for wl-clipboard-rs
+  (a deadline or a cancel handle for the background copy) and arboard (honour `wait_until` on Wayland).
 - **`wl-copy`:** with a delay set, it is run with `--foreground` and kept as a child; killing it after the delay ends
   its source, which the compositor drops only if it is still the selection. A `wl-copy` that has already been
-  replaced has exited by itself. When the service exits (idle, `service.stop`, a signal), it kills the children it
-  still holds, so the text goes with it rather than outliving it: the person chose a clear, and an exit before the
-  delay should not keep the text longer. With `clipboard_clear_s = 0`, `wl-copy` runs in its usual background mode
-  and is not kept, as today, so the text stays until replaced, even after the service exits.
+  replaced has exited by itself. One that exits successfully within the first 300 ms after reading the text was
+  replaced at once (`wl-copy` exits 0 when its selection is cancelled, wl-clipboard 2.3.0): the copy counts as done
+  and the next command (without `--sensitive`) is not run, so it cannot overwrite the other app's copy. Only a
+  failed exit tries the next one.
+- **Ending with the service:** when the service exits (idle, `service.stop`, a signal), it kills the children it
+  still holds, and one that a copy still in progress hands over later is killed at once, so the text goes with it
+  rather than outliving it: the person chose a clear, and an exit before the delay should not keep the text longer.
+  The children's process ids and start times are kept in `clipboard-served` in the runtime folder; a service that
+  starts stops those a crashed one left (a matching start time, so a reused process id is never hit).
+  `PR_SET_PDEATHSIG` would not do: it fires when the spawning thread exits, and tokio's blocking threads exit
+  when idle. With `clipboard_clear_s = 0`, `wl-copy` runs in its usual background mode and is not kept, so the text
+  stays until replaced, even after the service exits.
 
-The setting is a new `Config` field, a protocol minor version (1.2.0), set with `earful config set` or `config.set`.
-Its description in the schema and in `earful config set --help` says that it applies on X11 and through `wl-copy`
-and not on Wayland compositors with data-control. The mod's settings do not show it in this change.
+The setting is a new `Config` field, a protocol minor version (1.2.0), set with `earful config set`, `config.set` or
+the mod's settings ("Clear copied text", with "Keep" for 0). Its description in the schema and in
+`earful config set --help` says where it applies. The popup's Copy says when the text is cleared ("Copied ✓ · clears
+in 5 min").
 
+- **Older services:** a 1.1 service ignores the key in a patch and replies with its config, so a newer CLI would
+  report a delay that was never set. The CLI lists keys a later minor added (`KEYS_SINCE`) and refuses them when the
+  service's `hello` protocol lacks them; the mod lists them (`FIELDS_SINCE`) and shows the setting only then.
+  `protocol-needs-check` now also reads fields inside a params object (`{ patch: { ... } }`, and a `patch` variable
+  the file builds) and the CLI's `KEYS`, and accepts a field above `NEEDED_PROTOCOL` only when it is listed so.
+- **Downgrade:** `config.toml` holds the key only when it differs from the default, since 0.1.0-rc.2 refuses a key
+  it does not know; a person who set a delay of their own and then downgrades gets rc.2's error naming the key.
 - *Alternative: a fixed delay.* Simpler and no protocol change, but text a person means to paste later would
   vanish with no way to keep it. Rejected.
 - *Alternative: default 0 (off).* Changes nothing for anyone, but then the privacy gain reaches only people who
-  find the setting. The owner chose a clear by default; 60 s covers dictating and pasting in one go.
+  find the setting. The owner chose a clear by default.
+- *Alternative: 60 s.* The first choice. The clipboard matters most after an explicit Copy or a failed insert, and
+  people often paste a minute or two later in another app; five minutes still stops dictated text being pasted
+  somewhere much later and ends background `wl-copy` serving it for good. The review of #77 chose 300 s.
 
 ### 11. Fuzzing the protocol parser
 A cargo-fuzz crate in `modules/earful/fuzz/` (its own workspace, out of the release) with two targets:

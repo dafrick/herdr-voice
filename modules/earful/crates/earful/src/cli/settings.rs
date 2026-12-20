@@ -29,7 +29,7 @@ pub(super) enum ConfigCommand {
     /// Change settings, each given as KEY=VALUE. A value is TOML (numbers, ["lists"], [{from = "a", to = "b"}]);
     /// anything else is taken as text. Refused while a dictation is active.
     #[command(
-        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, clients.allowed_origins.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run"
+        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, clients.allowed_origins.\n\nclipboard_clear_s: seconds until text Earful copied is cleared, if it is still on the clipboard (0 keeps it; on X11 and through wl-copy, not through Wayland data-control without wl-copy).\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run"
     )]
     Set {
         /// The settings to change.
@@ -96,6 +96,32 @@ const KEYS: &[&str] = &[
     "clipboard_clear_s",
     "clients.allowed_origins",
 ];
+
+/// The keys a later protocol minor added, with that minor. The CLI needs only `NEEDED_PROTOCOL` (client.rs), so it
+/// still reaches an older service that is still running; that service would ignore such a key and reply as if it
+/// were saved, so `config set` refuses it there instead. `protocol-needs-check` accepts a key above
+/// `NEEDED_PROTOCOL` only when it is listed here.
+const KEYS_SINCE: &[(&str, &str)] = &[("clipboard_clear_s", "1.2")];
+
+/// Refuses `changes` that name a key the running service's protocol (`service`, from `hello`) lacks.
+fn refuse_unknown_to(service: &str, changes: &[String]) -> Result<(), Failure> {
+    for change in changes {
+        let key = change
+            .split_once('=')
+            .map_or(change.as_str(), |(k, _)| k)
+            .trim();
+        if let Some((_, since)) = KEYS_SINCE.iter().find(|(k, _)| *k == key)
+            && crate::server::negotiate(service, since).is_err()
+        {
+            return Err(Failure::new(
+                "service_too_old",
+                format!("The running Earful (protocol {service}) has no {key}"),
+                "Run `earful service stop` and try again; the next command starts this version's service.",
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn usage(message: String) -> Failure {
     Failure {
@@ -203,6 +229,7 @@ pub(super) fn config(command: ConfigCommand) -> Result<Output, Failure> {
                 return Ok(output.next(&["earful config set (without --dry-run)"]));
             }
             let config = with_service(|mut client| async move {
+                refuse_unknown_to(&client.hello.protocol, &changes)?;
                 client
                     .call::<ConfigSet>(&ConfigSetParams { patch })
                     .await

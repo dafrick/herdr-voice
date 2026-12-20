@@ -67,80 +67,203 @@ impl Drop for Xvfb {
     }
 }
 
-/// Sends the owner of the CLIPBOARD selection (arboard's window) a `DestroyNotify` it did not ask for, as any X
-/// client can.
-fn send_destroy_notify() {
-    use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{
-        ConnectionExt, DESTROY_NOTIFY_EVENT, DestroyNotifyEvent, EventMask,
-    };
-    use x11rb::wrapper::ConnectionExt as _;
-    let (conn, _) = x11rb::connect(None).unwrap();
-    let clipboard = conn
-        .intern_atom(false, b"CLIPBOARD")
-        .unwrap()
-        .reply()
-        .unwrap()
-        .atom;
-    let owner = conn
-        .get_selection_owner(clipboard)
-        .unwrap()
-        .reply()
-        .unwrap()
-        .owner;
-    assert_ne!(owner, x11rb::NONE, "nobody owns the clipboard");
-    let event = DestroyNotifyEvent {
-        response_type: DESTROY_NOTIFY_EVENT,
-        sequence: 0,
-        event: owner,
-        window: owner,
-    };
-    conn.send_event(false, owner, EventMask::STRUCTURE_NOTIFY, event)
-        .unwrap();
-    conn.flush().unwrap();
-    conn.sync().unwrap();
-    // arboard's thread reads it and stops.
-    std::thread::sleep(Duration::from_millis(200));
+/// A separate X client, as another program on the display would be.
+struct XClient {
+    conn: x11rb::rust_connection::RustConnection,
+    window: u32,
+    clipboard: u32,
 }
 
-/// What the clipboard holds, read the way another program would (a fresh arboard connection; `None` when empty).
-fn clipboard_text() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok()
+impl XClient {
+    fn connect() -> XClient {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, WindowClass};
+        let (conn, screen) = x11rb::connect(None).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        let clipboard = XClient::atom(&conn, b"CLIPBOARD");
+        XClient {
+            conn,
+            window,
+            clipboard,
+        }
+    }
+
+    fn atom(conn: &x11rb::rust_connection::RustConnection, name: &[u8]) -> u32 {
+        use x11rb::protocol::xproto::ConnectionExt;
+        conn.intern_atom(false, name).unwrap().reply().unwrap().atom
+    }
+
+    /// The window that owns CLIPBOARD (`x11rb::NONE` when nobody does).
+    fn owner(&self) -> u32 {
+        use x11rb::protocol::xproto::ConnectionExt;
+        self.conn
+            .get_selection_owner(self.clipboard)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner
+    }
+
+    /// What the clipboard's owner serves as UTF-8 text; `None` when nobody owns it or the owner does not answer
+    /// within half a second.
+    fn text(&self) -> Option<String> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::Event;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+        let (utf8, property) = (
+            XClient::atom(&self.conn, b"UTF8_STRING"),
+            XClient::atom(&self.conn, b"EARFUL_TEST_READ"),
+        );
+        self.conn
+            .convert_selection(
+                self.window,
+                self.clipboard,
+                utf8,
+                property,
+                x11rb::CURRENT_TIME,
+            )
+            .unwrap();
+        self.conn.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            match self.conn.poll_for_event().unwrap() {
+                Some(Event::SelectionNotify(e)) => {
+                    if e.property == x11rb::NONE {
+                        return None;
+                    }
+                    let reply = self
+                        .conn
+                        .get_property(true, self.window, property, AtomEnum::ANY, 0, u32::MAX)
+                        .unwrap()
+                        .reply()
+                        .unwrap();
+                    return String::from_utf8(reply.value).ok();
+                }
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        None
+    }
+
+    /// Copies, as another program would: this client's window becomes CLIPBOARD's owner.
+    fn take_clipboard(&self) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt;
+        self.conn
+            .set_selection_owner(self.window, self.clipboard, x11rb::CURRENT_TIME)
+            .unwrap();
+        self.conn.flush().unwrap();
+        assert_eq!(self.owner(), self.window);
+    }
+
+    /// Sends the owner of the CLIPBOARD selection (arboard's window) a `DestroyNotify` it did not ask for, as any
+    /// X client can, and waits until the owner stops answering: arboard's serving thread has stopped.
+    fn send_destroy_notify(&self) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{
+            ConnectionExt, DESTROY_NOTIFY_EVENT, DestroyNotifyEvent, EventMask,
+        };
+        let owner = self.owner();
+        assert_ne!(owner, x11rb::NONE, "nobody owns the clipboard");
+        let event = DestroyNotifyEvent {
+            response_type: DESTROY_NOTIFY_EVENT,
+            sequence: 0,
+            event: owner,
+            window: owner,
+        };
+        self.conn
+            .send_event(false, owner, EventMask::STRUCTURE_NOTIFY, event)
+            .unwrap();
+        self.conn.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.text().is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "arboard still serves after the DestroyNotify"
+            );
+        }
+    }
+}
+
+/// Points `DISPLAY` at `xvfb`.
+fn use_display(xvfb: &Xvfb) {
+    // SAFETY: this file's only test; the other threads (arboard's, Earful's timer) read no environment.
+    unsafe {
+        std::env::set_var("DISPLAY", format!(":{}", xvfb.display));
+    }
+}
+
+/// Polls `check` for up to five seconds.
+fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
 fn the_x11_clipboard_copies_reconnects_and_clears() {
     let first = Xvfb::start(None);
-    // SAFETY: this file's only test, and nothing else in the process reads the environment yet.
+    use_display(&first);
+    // SAFETY: as in `use_display`.
     unsafe {
-        std::env::set_var("DISPLAY", format!(":{}", first.display));
         std::env::remove_var("WAYLAND_DISPLAY");
     }
     let clipboard = SystemClipboard::default();
     clipboard.set_clear_after(None);
     assert_eq!(clipboard.set_text("first"), Ok(()));
-    assert_eq!(clipboard_text().as_deref(), Some("first"));
+    let reader = XClient::connect();
+    assert_eq!(reader.text().as_deref(), Some("first"));
 
     // Another X client stops arboard's serving thread.
-    send_destroy_notify();
+    reader.send_destroy_notify();
     assert_eq!(clipboard.set_text("after destroy"), Ok(()));
-    assert_eq!(clipboard_text().as_deref(), Some("after destroy"));
+    assert_eq!(reader.text().as_deref(), Some("after destroy"));
 
-    // The X server goes away and comes back on the same display: arboard's connection and its serving thread are
-    // gone, and the next copy must still work.
-    let display = first.display;
+    // The X server goes away and another comes up: arboard's connection and its serving thread are gone, and the
+    // next copy must still work. A new display number, so no other Xvfb on the machine can take the old one.
+    drop(reader);
     drop(first);
-    let _second = Xvfb::start(Some(display));
+    let second = Xvfb::start(None);
+    use_display(&second);
     assert_eq!(clipboard.set_text("second"), Ok(()));
-    assert_eq!(clipboard_text().as_deref(), Some("second"));
+    let reader = XClient::connect();
+    assert_eq!(reader.text().as_deref(), Some("second"));
 
     // A timed clear empties the clipboard while Earful still owns it.
     clipboard.set_clear_after(Some(Duration::from_millis(500)));
     assert_eq!(clipboard.set_text("third"), Ok(()));
-    assert_eq!(clipboard_text().as_deref(), Some("third"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while clipboard_text().as_deref() == Some("third") {
-        assert!(Instant::now() < deadline, "the clipboard was not cleared");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert_eq!(reader.text().as_deref(), Some("third"));
+    eventually("the clipboard was not cleared", || {
+        reader.owner() == x11rb::NONE
+    });
+
+    // The person copies something else before the delay is over: the clear leaves it alone.
+    assert_eq!(clipboard.set_text("fourth"), Ok(()));
+    assert_eq!(reader.text().as_deref(), Some("fourth"));
+    let other = XClient::connect();
+    other.take_clipboard();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        reader.owner(),
+        other.window,
+        "the clear took another program's copy"
+    );
 }

@@ -119,7 +119,7 @@ test.describe("Stress: the microphone list under load", () => {
           const end = Date.now() + seconds * 1000;
           while (Date.now() < end) {
             await herdr.key("c");
-            await expect(herdr).toShowInMod(popup, "Copied ✓", { keep: true });
+            await expect(herdr).toShowInMod(popup, "Copied ✓ · clears in 5 min", { keep: true });
             copies++;
             // Let the held "Copied ✓" go, so the next press shows it anew.
             await herdr.do(`${mod}.journey-release`);
