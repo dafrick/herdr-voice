@@ -103,10 +103,14 @@ async fn recording(ws: &mut Ws, id: &mut u64) -> String {
 /// Cancels `session` and waits until it has ended as cancelled.
 async fn cancel(ws: &mut Ws, id: &mut u64, session: &str) {
     ok(ws, id, "dictation.cancel", json!({"id": session})).await;
-    until_status(ws, id, |s| {
-        s["sessions"] == json!([]) && s["last_outcome"]["code"] == "cancelled"
-    })
-    .await;
+    until_status(ws, id, |s| ended_cancelled(s, session)).await;
+}
+
+/// Whether `status` says `session` has ended as cancelled: no session left, and the last outcome is its own.
+fn ended_cancelled(status: &Value, session: &str) -> bool {
+    status["sessions"] == json!([])
+        && status["last_outcome"]["id"] == session
+        && status["last_outcome"]["code"] == "cancelled"
 }
 
 /// A pure check, so it runs in `just check`: an earlier session's cancel does not count for this one.
@@ -154,8 +158,12 @@ async fn stop_to_transcribing_ms_and_level_stop_ms() {
         ok(&mut ws, &mut id, "dictation.finish", json!({"id": session})).await;
         until_status(&mut ws, &mut id, |s| state_is(s, "transcribing")).await;
         transcribing.push(ms_since(stopped));
-        // Wait until no level has come for the quiet window.
+        // Wait until no level has come for the quiet window; levels that never stop fail the run.
         loop {
+            assert!(
+                now().duration_since(stopped) < HANG,
+                "the levels did not stop after Stop"
+            );
             tokio::time::sleep(QUIET).await; // timing: the quiet window that says the levels stopped
             let last = *arrivals.lock().unwrap().last().unwrap();
             if now().duration_since(last) >= QUIET {

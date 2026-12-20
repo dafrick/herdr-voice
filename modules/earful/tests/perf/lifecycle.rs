@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::fixture_http::{self, Behaviour};
-use crate::measure::{HANG, SAMPLES, ms_since, now, until_event, until_status};
+use crate::measure::{HANG, SAMPLES, ms_since, now, until_event, until_status, wait_within};
 use crate::metric::{self, median};
 use crate::svc_common::{TestEnv, call, connect_hello, wait_for};
 
@@ -24,9 +24,17 @@ fn service_start_ms() {
     for i in 0..SAMPLES {
         let env = TestEnv::new(&format!("perf-connect-{i}"));
         let started = now();
-        let (code, value) = env.run_json(&["service", "connect", "--json"]);
+        let child = env
+            .command(&["service", "connect", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let output = wait_within(child, "service connect");
         samples.push(ms_since(started));
-        assert_eq!(code, 0, "{value}");
+        let value: Value =
+            serde_json::from_slice(&output.stdout).expect("service connect prints JSON");
+        assert_eq!(output.status.code(), Some(0), "{value}");
         assert!(value["url"].is_string(), "{value}");
         // Dropping the folders stops the service.
     }
@@ -50,7 +58,7 @@ async fn exit_ms() {
         )
         .unwrap();
         // The process is this test's own, so its exit is waited for, not polled.
-        let mut child = env
+        let child = env
             .command(&["serve", "--test-script", script.to_str().unwrap()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -79,10 +87,10 @@ async fn exit_ms() {
         let stopped = now();
         id += 1;
         call(&mut ws, id, "service.stop", json!({"now": true})).await;
-        let status = tokio::task::spawn_blocking(move || child.wait())
+        let status = tokio::task::spawn_blocking(move || wait_within(child, "the service"))
             .await
             .unwrap()
-            .unwrap();
+            .status;
         samples.push(ms_since(stopped));
         assert_eq!(status.code(), Some(0));
     }
