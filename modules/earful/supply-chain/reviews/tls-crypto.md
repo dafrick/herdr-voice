@@ -1,7 +1,7 @@
 # Review: TLS crypto (aws-lc-rs, aws-lc-sys)
 
 - **Covers:** aws-lc-rs 1.20.0, aws-lc-sys 0.48.0, and AWS-LC v5.16.0 bundled in it.
-- **Records:** `audits.toml`: `trusted.aws-lc-rs` (tier 2). `config.toml`: exemption `aws-lc-sys`.
+- **Records:** `audits.toml`: `trusted.aws-lc-rs` (tier 2), `aws-lc-sys` 0.48.0 (approved).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 
@@ -242,3 +242,10 @@ ADR 0020 (PR #31) accepts aws-lc-rs at tier 2 because "it passes TLS data to AWS
 - **Date:** —
 - **Conditions:** —
 - **Comments:** —
+
+### Records decided on their own
+
+The owner decided these records on their own, as recommended in the exemption review of 2026-12-19; their notes in
+`audits.toml` and `config.toml` hold the audit and its conditions. The report above stays pending:
+
+- `audits.aws-lc-sys` 0.48.0: **approved** by @dafrick on 2026-12-19.
