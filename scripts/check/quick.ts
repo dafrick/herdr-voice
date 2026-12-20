@@ -46,7 +46,8 @@ export const fullRecipes = new Set(["check", "quick-check"]);
  */
 export const alwaysRun = [
   "lock-check", "spec-check", "adr-check", "docs-check", "module-check", "just-check", "secrets-check",
-  "suppress-check", "timing-check",
+  // Without clippy, which needs a build: lint-check runs the same lints for every changed Rust module.
+  "suppress-check --markers-only", "timing-check",
 ];
 
 /** The checks of a Rust module (a module with a Cargo.toml), for any of its files no earlier rule names. */
@@ -198,7 +199,7 @@ export function plan(paths: string[], ctx: Context): Plan {
  * Checks that read only a few files and start no build: a change that asks for nothing else is not code, so a pull
  * request with only such changes skips the tests and journeys in CI.
  */
-export const lightSteps = new Set([...alwaysRun, "vet-check", "notices-check", "release-features-check", "actions-check"]);
+export const lightSteps = new Set([...alwaysRun.map((s) => s.split(" ")[0]), "vet-check", "notices-check", "release-features-check", "actions-check"]);
 
 /** Paths whose change runs the full `just check` in CI, though quick-check maps them: what the checks themselves are. */
 export const ciFullSuite = [...justfiles, "scripts/check/**", "scripts/lib/**", ".github/**"];

@@ -218,10 +218,11 @@ journey-summary-report:
 just-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/just.ts
 
-# Check that every lint suppression gives a reason (#[expect(…, reason = "…")] in Rust, a reason after other markers)
+# Check that every lint suppression gives a reason (#[expect(…, reason = "…")] in Rust, a reason after other markers); --markers-only leaves out clippy, which lint-check also runs
 [group('check')]
-suppress-check:
-    node scripts/check/suppress.ts
+[positional-arguments]
+suppress-check *flags:
+    node scripts/check/suppress.ts "$@"
 
 # Check that no test depends on elapsed time: clock readings, sleeps and time limits in test code fail unless they name a hang ceiling or carry a `timing:` marker; until the clean-up ends, findings listed in scripts/check/timing-allow.json pass (nightly-performance design 4)
 [group('check')]

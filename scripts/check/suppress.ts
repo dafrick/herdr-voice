@@ -185,9 +185,14 @@ function checkDenyFiles(root: string): Problem[] {
     .flatMap((f) => denyEntriesWithoutReason(f, readFileSync(join(root, f), "utf8")));
 }
 
-/** Every suppression without a reason: clippy's lints over each Rust workspace, then the other markers. */
-export function checkSuppressions(root: string): ToolProblem[] {
-  return [...checkRustSuppressions(root), ...checkMarkers(root), ...checkDenyFiles(root)];
+/**
+ * Every suppression without a reason: clippy's lints over each Rust workspace, then the other markers. Without
+ * `rust` (`--markers-only`, quick-check's text checks) clippy is left out: lint-check runs the same lints.
+ */
+export function checkSuppressions(root: string, { rust = true }: { rust?: boolean } = {}): ToolProblem[] {
+  return [...(rust ? checkRustSuppressions(root) : []), ...checkMarkers(root), ...checkDenyFiles(root)];
 }
 
-if (import.meta.main) reportTool("suppress-check", checkSuppressions(repoRoot));
+if (import.meta.main) {
+  reportTool("suppress-check", checkSuppressions(repoRoot, { rust: !process.argv.includes("--markers-only") }));
+}
