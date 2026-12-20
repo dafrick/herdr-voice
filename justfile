@@ -53,6 +53,23 @@ journey-failure-report:
 advisory-watch-verify:
     node scripts/advisory-watch.ts
 
+# Fuzz Earful's protocol parser (parse_request, the hello parse) for SECONDS each from the seed corpus in modules/earful/fuzz/corpus (weekly in CI)
+[group('dev')]
+earful-fuzz-run seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd modules/earful/fuzz
+    for target in request hello; do
+        work="target/corpus/$target"
+        mkdir -p "$work"
+        cargo fuzz run --sanitizer none "$target" "$work" "corpus/$target" -- -max_total_time={{seconds}} -max_len=8192
+    done
+
+# Open an issue labelled fuzz for a failed weekly fuzz run, or comment on the open one (CI, with GH_TOKEN)
+[group('dev')]
+earful-fuzz-failure-report:
+    node scripts/ci-issue.ts fuzz "Weekly fuzz run failed" 'Run `just earful-fuzz-run` to reproduce it; the crash input is in the artifacts of the run (modules/earful/fuzz/artifacts).'
+
 # Open an issue labelled advisories for a failed weekly advisory watch, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 advisory-watch-failure-report:

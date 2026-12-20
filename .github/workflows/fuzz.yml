@@ -1,0 +1,71 @@
+# The protocol parser's fuzz targets (harden-dependency-use design 11): weekly, on pull requests that change the
+# parser or the targets, and by hand. A crash fails the run and keeps its input as an artifact; a failed weekly run
+# opens one issue labelled `fuzz`, or comments on it.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  pull_request:
+    paths:
+      - 'modules/earful/crates/earful/src/jsonrpc.rs'
+      - 'modules/earful/crates/earful-proto/**'
+      - 'modules/earful/fuzz/**'
+      - '.github/workflows/fuzz.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Fuzz the parser
+        run: nix develop -c just earful-fuzz-run 300
+      - name: Keep the crash input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: modules/earful/fuzz/artifacts/
+          if-no-files-found: ignore
+
+  # Only for the weekly run: pull requests show their own failure, and a run by hand is watched.
+  report:
+    name: report
+    needs: fuzz
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `fuzz` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Open or update the fuzz issue
+        run: nix develop -c just earful-fuzz-failure-report
+        env:
+          GH_TOKEN: ${{ github.token }}

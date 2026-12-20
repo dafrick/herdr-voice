@@ -15,6 +15,12 @@ test("finds the Cargo root of each module, with or without [workspace]", () => {
   assert.deepEqual(cargoWorkspaces(root), ["modules/demo/Cargo.toml", "modules/lone/Cargo.toml"]);
 });
 
+test("a module's fuzz workspace is a Cargo root of its own", () => {
+  const root = goodTree();
+  writeTree(root, { "modules/demo/fuzz/Cargo.toml": '[package]\nname = "demo-fuzz"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[workspace]\n' });
+  assert.deepEqual(cargoWorkspaces(root), ["modules/demo/Cargo.toml", "modules/demo/fuzz/Cargo.toml"]);
+});
+
 test("a module package without [workspace] is checked too", () => {
   const root = goodTree();
   writeTree(root, {

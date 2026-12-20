@@ -301,11 +301,22 @@ in 5 min").
 
 ### 11. Fuzzing the protocol parser
 A cargo-fuzz crate in `modules/earful/fuzz/` (its own workspace, out of the release) with two targets:
-`jsonrpc::parse_request` on arbitrary text, and the `hello` parse (decision 5) on arbitrary bytes. `just
-earful-fuzz` runs each for a short time from a small seed corpus kept in the repo; CI runs it weekly, not on every
-pull request, and a crash fails the run. cargo-fuzz needs a nightly compiler for its sanitizer flags; the pull
-request either runs it with `--sanitizer none` on the pinned toolchain or adds a nightly toolchain to the dev
-shell, whichever works, and says which. Its dependencies (`libfuzzer-sys`, `arbitrary`) are vetted like any other.
+`jsonrpc::parse_request` on arbitrary text, and the `hello` parse (decision 5) on arbitrary bytes. The hello parse
+moves from `server.rs` to `jsonrpc::parse_hello`, so the targets include `jsonrpc.rs` by path and depend only on
+`earful-proto`, serde and `libfuzzer-sys`, not on all of Earful. `just earful-fuzz-run [seconds]` runs each target
+for a while (60 s by default) from a small seed corpus kept in the repo; CI runs it weekly for 300 s each (and on
+pull requests that change the parser or the targets), not on every pull request, and a crash fails the run and
+keeps its input.
+
+It runs with `--sanitizer none` on the pinned stable toolchain, which cargo-fuzz 0.13 supports: the parser is safe
+Rust, so a sanitizer would add little, and no nightly toolchain enters the dev shell. `cargo-fuzz` joins the dev
+shell.
+
+The fuzz workspace is checked like a module's (`cargoWorkspaces` lists `modules/<m>/fuzz/Cargo.toml`): fmt,
+clippy, lock, cargo-deny and cargo-vet. Its vet records are in `modules/earful/fuzz/supply-chain/`, with the same
+imports and policy `safe-to-run` (it is never distributed); the entries it shares with Earful are copied from
+Earful's, and `libfuzzer-sys` is trusted as the Bytecode Alliance trusts its publisher. `libfuzzer-sys` carries
+libFuzzer's NCSA licence, allowed in `deny.toml` for that crate only.
 
 ### 12. whisper.cpp 1.9.6 (removed)
 Removed on 2026-12-19. The plan was whisper.cpp 1.9.6 or later through a patched `whisper-rs-sys`, by 2027-03-31

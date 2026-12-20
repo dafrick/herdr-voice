@@ -14,3 +14,6 @@ node_modules/
 # Storyboards are built into .dev/journeys/storyboards/, never committed (ADR 0021; journey.committed)
 /modules/*/docs/journeys/
 /scripts/journeys/sample/docs/journeys/
+
+# Crash inputs of `just earful-fuzz-run` (modules/earful/fuzz)
+modules/earful/fuzz/artifacts/
