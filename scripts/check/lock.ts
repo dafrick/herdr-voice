@@ -41,14 +41,30 @@ function checkPnpm(root: string): ToolProblem[] {
     message: "has no pnpm-lock.yaml in its folder or above; run `pnpm install` there and commit the lock file",
   }));
   for (const lock of locks) {
-    const r = run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--offline", "--ignore-scripts"], {
+    // `--trust-lockfile` leaves out pnpm's supply-chain policy check: offline it needs registry metadata for every
+    // entry, other platforms' included, which a cache need not hold (#101). The online `pnpm install
+    // --frozen-lockfile` of script-type-check enforces the policy, and a change to a lock or manifest runs it.
+    const r = run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--offline", "--trust-lockfile", "--ignore-scripts"], {
       cwd: join(root, dirname(lock)),
     });
-    if (r.status !== 0) {
-      problems.push({ file: lock, rule: "lock.pnpm", message: "out of date with package.json; run `pnpm install` and commit it", output: r.output });
-    }
+    if (r.status === 0) continue;
+    const failure = pnpmFailure(r.output);
+    const message =
+      failure === "out-of-date"
+        ? "out of date with package.json; run `pnpm install` and commit it"
+        : failure === "cache-miss"
+          ? "not checked: pnpm needs registry metadata its cache lacks, and lock-check stays offline; run `pnpm install` once, then lock-check again"
+          : "pnpm could not check it; see its output";
+    problems.push({ file: lock, rule: "lock.pnpm", message, output: r.output });
   }
   return problems;
+}
+
+/** Why an offline `pnpm install --frozen-lockfile` failed: a lock out of date, a cache miss, or something else. */
+export function pnpmFailure(output: string): "out-of-date" | "cache-miss" | "other" {
+  if (output.includes("ERR_PNPM_OUTDATED_LOCKFILE")) return "out-of-date";
+  if (/ERR_PNPM_NO_OFFLINE_(META|TARBALL)|ERR_PNPM_META_FETCH_FAIL/.test(output)) return "cache-miss";
+  return "other";
 }
 
 function checkFlake(root: string, problems: ToolProblem[], notes: string[]): void {
