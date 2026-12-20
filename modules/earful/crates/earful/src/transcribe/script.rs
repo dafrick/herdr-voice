@@ -173,6 +173,10 @@ pub enum ScriptAudio {
         /// The device's name, as `devices.list` and `Session.device` show it (default `file:<path>`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<String>,
+        /// A gate: after the file, silence until this file exists, and only then `at_end` (relative to the script's
+        /// folder; at most [`GATE_MAX`]). A journey holds "unplugged" with it until the step that shows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<PathBuf>,
     },
     /// No input device at all: a dictation ends with `error_no_mic`.
     None,
@@ -266,10 +270,15 @@ impl Script {
                 *gate = base.join(&*gate);
             }
         }
-        if let ScriptAudio::Wav { path, .. } = &mut script.audio
-            && path.is_relative()
-        {
-            *path = base.join(&*path);
+        if let ScriptAudio::Wav { path, until, .. } = &mut script.audio {
+            if path.is_relative() {
+                *path = base.join(&*path);
+            }
+            if let Some(gate) = until
+                && gate.is_relative()
+            {
+                *gate = base.join(&*gate);
+            }
         }
         if let ScriptClipboard::File { path } = &mut script.clipboard
             && path.is_relative()
@@ -326,6 +335,7 @@ impl Script {
                 path,
                 at_end,
                 device,
+                until,
             } => {
                 let source = FileSource::from_wav(path)?;
                 let source = match device {
@@ -335,6 +345,7 @@ impl Script {
                 Box::new(
                     source
                         .at_end(*at_end)
+                        .end_until(until.clone())
                         .pace(Pace::RealTime)
                         .first_audio_after(late),
                 )
@@ -502,7 +513,8 @@ mod tests {
             ScriptAudio::Wav {
                 path: "/scripts/hello.wav".into(),
                 at_end: AtEnd::Lost,
-                device: None
+                device: None,
+                until: None
             }
         );
         assert_eq!(s.transcripts.len(), 3);
@@ -537,7 +549,23 @@ mod tests {
             ScriptAudio::Wav {
                 path: "/a.wav".into(),
                 at_end: AtEnd::Silence,
-                device: None
+                device: None,
+                until: None
+            }
+        );
+        // The end's gate is relative to the script's folder, as the others are.
+        let gated = Script::parse(
+            r#"{"version":1,"audio":{"source":"wav","path":"a.wav","at_end":"lost","until":"lost"}}"#,
+            Path::new("/x"),
+        )
+        .unwrap();
+        assert_eq!(
+            gated.audio,
+            ScriptAudio::Wav {
+                path: "/x/a.wav".into(),
+                at_end: AtEnd::Lost,
+                device: None,
+                until: Some("/x/lost".into())
             }
         );
     }

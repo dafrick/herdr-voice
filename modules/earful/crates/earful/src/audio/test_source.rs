@@ -43,6 +43,8 @@ pub struct FileSource {
     pace: Pace,
     repeat: bool,
     first_audio_after: Duration,
+    /// A gate: after the last sample, silence until this file exists, then `at_end` (test scripts' `audio.until`).
+    end_until: Option<std::path::PathBuf>,
     /// Samples sent to the capture so far, shared by its clones.
     sent: Arc<AtomicUsize>,
 }
@@ -58,6 +60,7 @@ impl FileSource {
             pace: Pace::RealTime,
             repeat: false,
             first_audio_after: Duration::ZERO,
+            end_until: None,
             sent: Arc::default(),
         }
     }
@@ -89,6 +92,12 @@ impl FileSource {
     /// Sets what happens after the last sample (default: silence).
     pub fn at_end(mut self, at_end: AtEnd) -> Self {
         self.at_end = at_end;
+        self
+    }
+
+    /// Holds the end (`at_end`) until `gate` exists, with silence meanwhile (at most [`crate::transcribe::script::GATE_MAX`]).
+    pub fn end_until(mut self, gate: Option<std::path::PathBuf>) -> Self {
+        self.end_until = gate;
         self
     }
 
@@ -423,12 +432,24 @@ impl FileSource {
             );
         }
         let started = Instant::now();
+        let gate_deadline = Instant::now() + crate::transcribe::script::GATE_MAX;
+        let gate_shut = || {
+            self.end_until
+                .as_ref()
+                .is_some_and(|g| !g.exists() && Instant::now() < gate_deadline)
+        };
         while !stop.load(Ordering::Acquire) {
             let chunk: &[f32] = if self.repeat && !self.samples.is_empty() {
                 let at = sent % self.samples.len();
                 &self.samples[at..(at + block).min(self.samples.len())]
             } else if sent < self.samples.len() {
                 &self.samples[sent..(sent + block).min(self.samples.len())]
+            } else if gate_shut() {
+                // The end waits for its gate: silence meanwhile, never faster than real time.
+                if self.pace != Pace::RealTime {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                &silence
             } else {
                 match self.at_end {
                     AtEnd::Silence => &silence,
