@@ -61,8 +61,8 @@ fails, it SHALL load the model on the CPU.
 - **THEN** it runs on the CPU
 
 ### Requirement: Text invented from silence is dropped
-Earful SHALL drop a segment whose part of the recording holds no sound by the energy gate's measure and whose text
-the model is not confident of, and segments that are only an annotation or punctuation, in addition to the engine's
+Earful SHALL drop a segment whose part of the recording holds no sound by the energy gate's measure, however sure
+its text (the engine gives no token probabilities for Whisper), and segments that are only an annotation or punctuation, in addition to the engine's
 own no-speech rule, the energy gate and the voice activity model. Silence and noise SHALL end as `no_speech` at
 least as often as recorded in the no-speech baseline, and speech SHALL give the words recorded there.
 
@@ -73,12 +73,17 @@ least as often as recorded in the no-speech baseline, and speech SHALL give the 
 - **THEN** every case the no-speech baseline records as `no_speech` ends `no_speech`, and every speech case gives
   the words the baseline records
 
-#### Scenario: Low-confidence text over silence
-- **GIVEN** a segment "Thank you." whose span holds no sound and whose mean token log probability is below -1.0
+#### Scenario: Text over silence
+- **GIVEN** a segment "Thank you." whose span holds no sound
 - **WHEN** the segments are joined into the transcript
 - **THEN** that segment is dropped
 
-#### Scenario: A quiet, clear word
-- **GIVEN** a segment "Yes." whose span holds no sound but whose mean token log probability is above -1.0
+#### Scenario: A quiet word
+- **GIVEN** a segment "Yes." over a word spoken at -40 dBFS in an otherwise silent recording
 - **WHEN** the segments are joined into the transcript
 - **THEN** the transcript is "Yes."
+
+#### Scenario: Quiet speech
+- **GIVEN** the English and German speech fixtures played 20 dB and 30 dB quieter
+- **WHEN** each is transcribed
+- **THEN** its word error rate stays within the limit it has at full level
