@@ -7,7 +7,8 @@ use earful_proto::types::Device;
 use super::{AudioError, AudioSource, DeviceChoice, FrameSink, InputInfo, OpenInput};
 use crate::sink::text::label;
 
-/// How long cpal may take to set up a stream.
+/// cpal's `timeout` for the input stream. On the ALSA host it is the capture worker's `poll()` timeout, not a
+/// deadline on opening the device: `snd_pcm_open` itself is not bounded by it.
 const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The system's audio inputs through cpal's default host.

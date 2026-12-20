@@ -23,7 +23,7 @@ notes = "AI-agent audit. Read src/lib.rs in full (369 lines; no build.rs, no pro
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "3.7.0"
-notes = "AI-agent audit. Linux paths read in full: no unsafe on Linux; text is served from memory to the X server or the Wayland compositor. Condition (@dafrick): re-audit before Earful ships on Windows or macOS, whose backends were only scanned. Review: reviews/text-out.md."
+notes = "AI-agent audit. Linux paths read in full: no unsafe on Linux; text is served from memory to the X server or the Wayland compositor. Known (A1): the X11 serving thread stops on any DestroyNotify, a synthetic one from another client included, and the clipboard stays dead; Earful drops and reconnects it on the next copy. Condition (@dafrick): re-audit before Earful ships on Windows or macOS, whose backends were only scanned. Re-audit trigger: any arboard bump: re-check the X11 reset. Review: reviews/text-out.md."
 
 [[audits.audio-codec-algorithms]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -102,6 +102,12 @@ who = "agentbox agent <agent@agentbox>"
 criteria = "safe-to-deploy"
 version = "0.11.0"
 notes = 'AI-agent audit (not a human attestation; human review pending). Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
+
+[[audits.data-encoding]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "2.11.1"
+notes = "AI-agent audit (not a human attestation; human review pending). Full-version audit of src/lib.rs (2,810 lines, the whole crate); package identical to upstream commit 834737d, tag v2.11.1; no build.rs, no proc macros, no I/O; tungstenite base64-encodes Sec-WebSocket-Accept and decodes the client's Sec-WebSocket-Key with the BASE64 constant. 6 unsafe sites, sound for the built-in encodings. Review: reviews/local-server.md."
 
 [[audits.digest]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -419,7 +425,7 @@ notes = "AI-agent audit. Full review (828 lines): window-function formulas over 
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.9.5"
-notes = "AI-agent audit. No unsafe; serves the text from memory to the compositor's pipe; no temp files or processes. Review: reviews/text-out.md."
+notes = "AI-agent audit. No unsafe; serves the text from memory to the compositor's pipe; no temp files or processes. Known (W2): each paste writes the whole text with a blocking write, so a reader that never reads wedges that copy's serving thread for text over 64 KiB (the pipe buffer); a denial of service of that copy and the text kept in memory, no memory-safety issue. Review: reviews/text-out.md."
 
 [[audits.zeroize]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -476,7 +482,7 @@ criteria = "safe-to-deploy"
 user-id = 156764 # Justin W Smith (justsmth)
 start = "2023-04-11"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Critical (ADR 0005): the crypto provider under rustls for model downloads. Tier 2, not 3, by the owner's decision of 2026-12-19: it passes TLS data to AWS-LC and does not parse it itself. Signals: AWS's cryptography team (aws/aws-lc-rs), published by justsmth; rustls's default provider, widely used; no RustSec advisories; no Scorecard result. Risk review of 1.20.0: build.rs only checks features and test cfgs and selects aws-lc-sys; 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Not reviewed: the unsafe FFI wrappers line by line. AWS-LC, the C it binds, is a tier 1 upstream (s2n-bignum and SAW proofs, FIPS validation, fuzzing); aws-lc-sys, which builds it, is covered separately. Governance: reviews/tls-crypto.md#3-governance; re-review by 2027-06-19."
+notes = "Tier 2: our own decision. Critical (ADR 0005): the crypto provider under rustls for model downloads. Tier 2, not 3, by the owner's decision of 2026-12-19: it passes TLS data to AWS-LC and does not parse it itself. Signals: AWS's cryptography team (aws/aws-lc-rs), published by justsmth; rustls's default provider, widely used; no RustSec advisories; no Scorecard result. Risk review of 1.20.0: build.rs only checks features and test cfgs and selects aws-lc-sys; 35.5k lines, 397 unsafe, all FFI to AWS-LC, concentrated in evp_pkey, ec, cipher, rsa and hmac; no file, network or process code. Advisories: none in RustSec, but one in the repository only, GHSA-xv35-xp83-5wrf (an out-of-bounds write in StreamingDecryptingKey for CBC/ECB with PKCS#7, which rustls does not use), fixed in 1.17.4 and 1.18.1, before the locked version; the advisory watch of aws/aws-lc-rs (harden-dependency-use task 1.4) covers such repository-only advisories, which deps-check cannot see. Not reviewed: the unsafe FFI wrappers line by line. AWS-LC, the C it binds, is a tier 1 upstream (s2n-bignum and SAW proofs for parts of the arithmetic, AWS's own libFuzzer and cryptofuzz CI, which is not OSS-Fuzz, and FIPS 140-3 validation of the AWS-LC-FIPS branches, not of this build); aws-lc-sys, which builds it, is covered separately. Governance: reviews/tls-crypto.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.bytes]]
 criteria = "safe-to-deploy"
@@ -547,13 +553,6 @@ user-id = 65038 # rustaudio-publish-bot
 start = "2019-12-11"
 end = "2027-06-19"
 notes = "Tier 2: our own decision. Critical (ADR 0005): Earful's microphone input. Signals: RustAudio organisation, released by its rustaudio-publish-bot; Scorecard 5.0 on 2026-11-30 (Maintained 10, Security-Policy 10); no RustSec advisories; the common Rust audio I/O crate. Risk review of 0.18.2: build.rs only reads CPAL_ASIO_DIR to set a cfg; on Linux with default features only the core (Data::from_parts slice casts) and host/alsa (about 1.9k lines, 10 unsafe) compile; read the wake pipe (libc pipe/read/write/close), unsafe impl Sync for StreamInner and the capture buffer (period_size*frame_size, passed to readi, bounded by the buffer length). The realtime feature casts into alsa::PCM's private layout; it is off. Local audio only, no network input. Not reviewed: the other hosts (pipewire, pulse, jack, wasapi, coreaudio, aaudio, webaudio; about 20k lines). Governance: reviews/microphone.md#3-governance; re-review by 2027-06-19."
-
-[[trusted.data-encoding]]
-criteria = "safe-to-deploy"
-user-id = 3036 # Julien Cretin (ia0)
-start = "2020-02-22"
-end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: maintainer ia0; Scorecard 6.0 on 2026-11-16 (Maintained 10, Security-Policy 10, Fuzzing 10); no RustSec advisories. Risk review of 2.11.1: about 1.5k lines, 6 unsafe, no build.rs, no I/O. tungstenite uses it only to base64-encode the handshake's Sec-WebSocket-Accept, with no unsafe in that path. Not reviewed: the decode paths and their unsafe. Governance: reviews/local-server.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.dyn-clone]]
 criteria = "safe-to-deploy"
@@ -1195,7 +1194,7 @@ criteria = "safe-to-deploy"
 user-id = 63221 # Uli Schlachter (psychon)
 start = "2022-06-12"
 end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: no_std, #![forbid(unsafe_code)], no build.rs; about 142k lines, almost all generated bounds-checked parsers; xauth.rs reads XAUTHORITY or ~/.Xauthority. The peer is the X server. Not reviewed: the generated code line by line. Governance: reviews/text-out.md#3-governance; re-review by 2027-06-19."
+notes = "Tier 2: our own decision. Signals: maintainer psychon; Scorecard 5.3 on 2026-11-30 (Maintained 10). Risk review of 0.13.2: no_std, #![forbid(unsafe_code)], no build.rs; about 142k lines, almost all generated bounds-checked parsers, of which about 31k compile with the features arboard turns on (xproto 26.4k plus bigreq, ge, xc_misc and mod.rs; resource_manager is not compiled); xauth.rs reads XAUTHORITY or ~/.Xauthority. The peer is the X server. Not reviewed: the generated code line by line. Governance: reviews/text-out.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.zmij]]
 criteria = "safe-to-deploy"

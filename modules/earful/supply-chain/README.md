@@ -123,6 +123,9 @@ a month (`rg -n '^end = ' audits.toml`).
 
 Dated; each holds as of its date and is not updated in place.
 
+- 2026-12-20, correction to the entry below (harden-dependency-use 7.1): the evidence for AWS-LC as a tier 1
+  upstream is proofs of parts of it, AWS's own fuzzing CI (not OSS-Fuzz), and FIPS 140-3 validation of its
+  AWS-LC-FIPS branches, not of the aws-lc-sys build Earful uses.
 - 2026-12-19, decided by @dafrick: aws-lc-rs is tier 2. It passes TLS data to AWS-LC without parsing it itself;
   AWS-LC is a tier 1 upstream (proofs, FIPS validation, fuzzing).
 - 2026-12-16, snapshot at Earful 0.1.0-rc.2: about 250 crates; 64 exempt, eight of them critical (cpal, alsa,
