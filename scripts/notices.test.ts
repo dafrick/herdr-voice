@@ -76,7 +76,7 @@ const about: AboutJson = {
 
 test("crates are listed by name only, sorted and once, without the ones written out by hand", () => {
   const list = crateLicenses(about, ["aws-lc-sys", "aws-lc-rs"]);
-  assert.deepEqual(list.map((l) => [l.id, l.crates]), [["MIT", ["a", "b"]], ["Apache-2.0", ["b"]]]);
+  assert.deepEqual(list.map((l) => [l.id, l.crates]), [["Apache-2.0", ["b"]], ["MIT", ["a", "b"]]]);
   // A version bump changes nothing; a new licence text does.
   const bumped = structuredClone(about);
   bumped.licenses[0].used_by[0].crate.version = "1.3.0";
