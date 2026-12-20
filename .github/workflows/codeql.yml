@@ -38,3 +38,23 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
+
+  # When this workflow fails on main: open one issue labelled `main-red`, assigned to the owner, or comment on the
+  # open one (fast-checks design 6).
+  main-red:
+    name: main-red
+    needs: [analyze]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `main-red` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Open or update the main-red issue
+        run: nix develop -c just main-red-report
+        env:
+          GH_TOKEN: ${{ github.token }}

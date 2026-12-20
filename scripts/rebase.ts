@@ -1,14 +1,19 @@
 // `just rebase-verify <pr>` (fast-checks design 6): whether a pull request must be rebased before it merges, or
-// whether the CI result it has still holds. CI tested the pull request merged with the `main` of the moment its run
-// started; a rebase is needed when `main` has since changed a file the pull request changes too, or a path every
-// check depends on (the fail-safe paths of scripts/check/quick.ts). It exits 0 when no rebase is needed, and 1 when
-// one is, or when CI has not passed on the pull request's head.
+// whether the CI result it has still holds. CI tested the pull request merged with the `main` it recorded (`just
+// ci-base-report`, the `ci-base` artifact); a rebase is needed when `main` has since changed a file the pull request
+// changes too, a path every check depends on, a name both sides take that must be unique (an ADR number, an OpenSpec
+// change or spec), or anything that runs a check the pull request's files also run, beyond the text checks
+// (quick-check's mapping). It exits 0 when no rebase is needed, and 1 when one is, when CI has not passed on the pull
+// request's head, or when its run recorded no base.
 //
 //   node scripts/rebase.ts <pr>     (from the repo root, with gh logged in)
+//   node scripts/rebase.ts record <file>   (CI: write the main this run tests, HEAD's first parent)
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { ciFullSuite, contextOf, fullSuite, rustModulesIn, stepsFor } from "./check/quick.ts";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { alwaysRun, ciFullSuite, contextOf, fullSuite, stepsFor } from "./check/quick.ts";
+import type { Context } from "./check/quick.ts";
 import { globMatches } from "./lib/repo.ts";
 import { cleanGitEnv } from "./lib/tools.ts";
 
@@ -17,18 +22,65 @@ export interface Verdict {
   why: string;
 }
 
-/** The decision from the files the pull request changes and the files `main` changed since its CI run. */
-export function decide(prFiles: string[], mainFiles: string[], rustModules: string[], checkScripts: Set<string> = new Set()): Verdict {
+/** The names a path takes that must be unique across the repo: its ADR number, OpenSpec change, or spec. */
+export function uniqueNames(path: string): string[] {
+  const names: string[] = [];
+  const adr = path.match(/^docs\/adrs\/(\d{4})-/);
+  if (adr) names.push(`ADR ${adr[1]}`);
+  const change = path.match(/^openspec\/changes\/(?:archive\/\d{4}-\d{2}-\d{2}-)?([^/]+)\//);
+  if (change && change[1] !== "archive") names.push(`the OpenSpec change ${change[1]}`);
+  const spec = path.match(/^openspec\/(?:changes\/(?:archive\/)?[^/]+\/)?specs\/([^/]+\/[^/]+)\//);
+  if (spec) names.push(`the spec ${spec[1]}`);
+  return names;
+}
+
+const textChecks = new Set(alwaysRun.map((s) => s.split(" ")[0]));
+
+/** The checks beyond the text ones that `files` run, or null when one of them needs every check. */
+function checksOf(files: string[], ctx: Context): { checks: Map<string, string>; every: string | null } {
+  const checks = new Map<string, string>();
+  for (const f of [...files].sort()) {
+    const steps = stepsFor(f, ctx);
+    if (steps === null) return { checks, every: f };
+    for (const s of steps) {
+      const recipe = s.split(" ")[0];
+      if (!textChecks.has(recipe) && !checks.has(recipe)) checks.set(recipe, f);
+    }
+  }
+  return { checks, every: null };
+}
+
+/** The decision from the files the pull request changes and the files `main` changed since the main CI tested. */
+export function decide(prFiles: string[], mainFiles: string[], ctx: Context): Verdict {
   if (mainFiles.length === 0) return { needed: false, why: "main has not changed since CI tested the pull request" };
   const pr = new Set(prFiles);
   const shared = [...new Set(mainFiles)].filter((f) => pr.has(f)).sort();
   if (shared.length) return { needed: true, why: `main changed ${shared.join(", ")} since CI ran, and so does the pull request` };
+  const prNames = new Set(prFiles.flatMap(uniqueNames));
+  const name = [...new Set(mainFiles.flatMap(uniqueNames))].sort().find((n) => prNames.has(n));
+  if (name) {
+    return { needed: true, why: name.startsWith("ADR") ? `main and the pull request both add ${name}` : `main and the pull request both change ${name}` };
+  }
   // What CI runs every check for, a script a check uses, or a path quick-check cannot map.
-  const ctx = { order: [], rustModules, usedBy: new Map(), selfScripts: checkScripts, justfileReaders: [], githubReaders: [] };
   const everyCheck = [...mainFiles].sort().find((f) =>
-    [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || checkScripts.has(f) || stepsFor(f, ctx) === null);
+    [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || ctx.selfScripts.has(f) || ctx.usedBy.has(f) || stepsFor(f, ctx) === null);
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
-  return { needed: false, why: `main changed ${mainFiles.length} file${mainFiles.length === 1 ? "" : "s"} since CI ran, none that the pull request changes or that every check depends on` };
+  const mine = checksOf(prFiles, ctx);
+  const theirs = checksOf(mainFiles, ctx);
+  if (mine.every && theirs.checks.size) {
+    return { needed: true, why: `the pull request changes ${mine.every}, which every check depends on, and main changed ${[...theirs.checks.values()][0]}` };
+  }
+  const both = [...theirs.checks.keys()].find((c) => mine.checks.has(c));
+  if (both) {
+    return { needed: true, why: `main changed ${theirs.checks.get(both)} and the pull request ${mine.checks.get(both)}: both run ${both}` };
+  }
+  return { needed: false, why: `main changed ${mainFiles.length} file${mainFiles.length === 1 ? "" : "s"} since CI ran, none that the pull request changes, that every check depends on, or that runs a check the pull request's files run` };
+}
+
+/** The sha a CI run recorded as the main it tested, or null. */
+export function testedBase(text: string): string | null {
+  const sha = text.trim();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
 function git(root: string, args: string[]): string {
@@ -51,40 +103,56 @@ export function changedSince(root: string, head: string, tested: string, main: s
   };
 }
 
-/** The newest commit of `main` (first parent) made before `time`: what a run started then merged the pull request with. */
-export function mainAt(root: string, main: string, time: string): string | null {
-  return git(root, ["rev-list", "-1", "--first-parent", `--before=${time}`, main]).trim() || null;
-}
-
 function gh(args: string[]): string {
   const r = spawnSync("gh", args, { encoding: "utf8" });
   if (r.error || r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${r.error?.message ?? r.stderr.trim()}`);
   return r.stdout;
 }
 
-/** The verdict for pull request `pr`, from GitHub (its head and its latest CI run) and git in `root`. */
+/** The main the CI run `runId` recorded (its `ci-base` artifact), or null when it has none. */
+function recordedBase(runId: number): string | null {
+  const dir = mkdtempSync(join(tmpdir(), "rebase-verify-"));
+  try {
+    const r = spawnSync("gh", ["run", "download", String(runId), "-n", "ci-base", "-D", dir], { encoding: "utf8" });
+    if (r.error || r.status !== 0 || !existsSync(join(dir, "base.txt"))) return null;
+    return testedBase(readFileSync(join(dir, "base.txt"), "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** quick-check's context for the repo at `root`; a checkout without scripts/check/ (a test's fixture) maps nothing. */
+function contextIn(root: string): Context {
+  if (existsSync(join(root, "scripts/check"))) return contextOf(root);
+  return { order: [], rustModules: [], usedBy: new Map(), selfScripts: new Set(), justfileReaders: [], githubReaders: [] };
+}
+
+/** The verdict for pull request `pr`, from GitHub (its head, its latest CI run and the base it recorded) and git. */
 export function verify(root: string, pr: string): Verdict {
   const head = gh(["pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"]).trim();
-  const runs = JSON.parse(gh(["run", "list", "--workflow", "ci.yml", "--event", "pull_request", "--commit", head, "--limit", "1", "--json", "createdAt,status,conclusion"])) as
-    { createdAt: string; status: string; conclusion: string }[];
+  const runs = JSON.parse(gh(["run", "list", "--workflow", "ci.yml", "--event", "pull_request", "--commit", head, "--limit", "1", "--json", "databaseId,status,conclusion"])) as
+    { databaseId: number; status: string; conclusion: string }[];
   const ci = runs[0];
   if (!ci) return { needed: true, why: `CI has not run on the head ${head.slice(0, 12)}; push or re-run it` };
   if (ci.status !== "completed") return { needed: true, why: "CI is still running on the head; wait for it" };
   if (ci.conclusion !== "success") return { needed: true, why: `CI on the head ended ${ci.conclusion}; fix that first` };
+  const tested = recordedBase(ci.databaseId);
+  if (!tested) return { needed: true, why: "CI did not record the main it tested (the ci-base artifact); rebase to run it again" };
   git(root, ["fetch", "--quiet", "origin", "main", `pull/${pr}/head`]);
-  const tested = mainAt(root, "origin/main", ci.createdAt);
-  if (!tested) return { needed: true, why: `no commit of main is older than the CI run (${ci.createdAt})` };
   const { prFiles, mainFiles } = changedSince(root, head, tested, "origin/main");
-  // A checkout without scripts/check/ (a test's fixture) has no check scripts to follow.
-  let checkScripts = new Set<string>();
-  if (existsSync(join(root, "scripts/check"))) {
-    const c = contextOf(root);
-    checkScripts = new Set([...c.usedBy.keys(), ...c.selfScripts]);
-  }
-  return decide(prFiles, mainFiles, rustModulesIn(root), checkScripts);
+  return decide(prFiles, mainFiles, contextIn(root));
 }
 
-if (import.meta.main) {
+/** CI: write the main this run tests, the first parent of the merge commit actions/checkout made, to `file`. */
+export function recordBase(root: string, file: string): void {
+  const sha = git(root, ["rev-parse", "HEAD^1"]).trim();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${sha}\n`);
+}
+
+if (import.meta.main && process.argv[2] === "record") {
+  recordBase(process.cwd(), process.argv[3] ?? ".dev/ci-base/base.txt");
+} else if (import.meta.main) {
   const pr = process.argv[2];
   if (!pr || !/^\d+$/.test(pr)) {
     console.error("usage: node scripts/rebase.ts <pull request number>");

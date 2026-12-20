@@ -129,16 +129,30 @@ by a personal account.
 
 ### 6. Rebase only when it matters
 
-`just rebase-verify <pr>` finds the `main` commit the pull request's latest CI run tested (the newest `main` commit
-before the run started), the files `main` changed since, and the files the pull request changes. A rebase is needed
-when the two sets share a file, or when `main`'s changes include a full-suite path (decision 1). Otherwise CI's
-result still holds and the pull request can merge as it is. This only helps once the owner turns off "Require
-branches to be up to date" in the `main` ruleset.
+`just rebase-verify <pr>` reads the `main` commit the pull request's latest CI run tested: the `check` job records
+the first parent of the merge commit it checked out (`just ci-base-report`, the `ci-base` artifact), and a run
+without one asks for a rebase. Commit dates would not do: a commit made before the run but pushed after it would
+count as tested. It then takes the files `main` changed since and the files the pull request changes, and a rebase
+is needed when:
 
-A semantic conflict between unrelated files can still turn `main` red. A `main-red` job in `ci.yml` runs when a job
-of a push to `main` failed, and opens one issue labelled `main-red`, assigned to the repository's owner, or comments
-on the open one (`just main-red-report`). A job in the same run, rather than a `workflow_run` workflow, needs no
-trigger that runs with write access on another run's behalf; it has `issues: write` only and runs on `main`'s code.
+- the two sets share a file;
+- both take a name that must be unique: an ADR number (`adr-check` fails on two ADRs 0024), an OpenSpec change, or a
+  spec (the repo has no migrations);
+- `main`'s changes include a path CI runs every check for, a script a check uses, or a path quick-check cannot map;
+- the checks the two sets run under quick-check's mapping (decision 1), the text checks left out, meet: two edits in
+  one crate both run that module's build and tests, and a mod change and a protocol change both run the protocol
+  checks. A pull request's own unmappable path meets any check.
+
+Otherwise CI's result still holds and the pull request can merge as it is; a docs pull request after a code merge
+needs no rebase. This only helps once the owner turns off "Require branches to be up to date" in the `main` ruleset.
+
+A semantic conflict the mapping misses can still turn `main` red. Each workflow that runs on a push to `main`
+(`ci.yml`, `codeql.yml`, `scorecard.yml`) has a `main-red` job that runs when one of its jobs failed, and opens one
+issue labelled `main-red`, assigned to the repository's owner, or comments on the open one (`just
+main-red-report`). The nightly and weekly workflows report their own failures to their own labels. A job in the same
+run, rather than a `workflow_run` workflow, needs no trigger that runs with write access on another run's behalf
+(zizmor's dangerous-triggers); it has `issues: write` only and runs on `main`'s code. In Scorecard's workflow it is a
+job beside `analysis`, which keeps to the actions Scorecard accepts.
 
 ## Risks
 

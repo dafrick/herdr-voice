@@ -119,6 +119,17 @@ jobs:
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           gc-max-store-size-linux: 8G
           save: ${{ github.event_name == 'push' }}
+      # The main this run tests, the merge commit's first parent, for `just rebase-verify` (fast-checks design 6).
+      - name: Record the main this run tests
+        if: github.event_name == 'pull_request'
+        run: nix develop -c just ci-base-report
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-base
+          path: .dev/ci-base/base.txt
+          if-no-files-found: error
+          retention-days: 7
       # Cargo's registry and build output, so whisper.cpp (with its Vulkan shaders) is not rebuilt on every run
       # (design 2j). The build output is keyed on what changes it: the lock files, the toolchain, the flake and nix/
       # (compilers and libraries, as the Nix key) and .cargo/config.toml (ggml's CPU level); incremental files of
@@ -316,7 +327,7 @@ jobs:
   # open one (fast-checks design 6). Not in `required`'s needs: it runs only on main, after the failure.
   main-red:
     name: main-red
-    needs: [changes, check, flake, earful-lock, model-test, advisory-watch]
+    needs: [changes, check, flake, earful-lock, model-test, advisory-watch, mod-release]
     if: failure() && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
