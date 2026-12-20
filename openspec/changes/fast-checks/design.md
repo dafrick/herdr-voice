@@ -21,45 +21,63 @@ Measured on 2026-12-20 from the last 100 CI runs and one local run:
 
 ### 1. One mapping, in `scripts/check/quick.ts`
 
-`plan(paths, context)` is a pure function. Each changed path takes the first group that matches:
+`plan(paths, context)` is a pure function; `contextOf` reads the context from the repo. Each changed path takes the
+first group that matches:
 
-1. **Full suite** (`fullSuite`): justfiles, the flake and `nix/`, the toolchain, `.cargo/`, the dev container,
-   `scripts/check/` and `scripts/lib/`, `.github/`, the hooks, every lock file and `package.json`, and the settings
-   of cargo-deny, gitleaks and git. So does every script a check runs or imports (`checkScriptsIn`: the check
-   scripts and `checkEntries`, followed through their imports), such as `scripts/dev.ts`, `scripts/release.ts` and
-   `scripts/journeys/select.ts`, which quick-check itself relies on. A path no rule names lands here too, and the
-   output names it.
-2. **Rules** (`rules`). They add up: a path runs the steps of every rule that matches it, so the protocol's
+1. **Every local check** (`fullSuite`): the flake and `nix/`, the toolchain, `.cargo/`, the dev container, the hooks,
+   every lock file and `package.json`, and the settings of cargo-deny, gitleaks and git. So do the scripts
+   quick-check itself imports (`selfScripts`: `quick.ts`, the journey selection, `scripts/lib/repo.ts` and
+   `tools.ts`), since a bug in one could make it check less, and a path no rule names; the output names the path.
+   "Every local check" is `just check` without `journey-check` (`localSteps`): no journey runs in the hook, ever.
+   The first hook ran the whole `just check` here, journeys included, and a one-recipe justfile change took 44
+   minutes to push. CI runs the journeys whenever their paths change.
+2. **The justfile** (`justfileSteps`): `just --dump` of the justfile at each base and in the working tree, compared
+   recipe by recipe. A changed, new or removed recipe runs the local checks that are it, depend on it or that it
+   depends on (`test` runs its parts, `release-dry-run` runs `mod-check`), plus `just-check` and the checks whose
+   recipe or scripts read the justfile (`justfileReaders`). A change to `check`, `quick-check`, a setting, a
+   variable such as `check_steps`, or an import is group 1, and so is a justfile `just` cannot read.
+3. **Rules** (`rules`). They add up: a path runs the steps of every rule that matches it, so the protocol's
    `Cargo.toml` runs both the protocol checks and the dependency checks. Docs, plans and records run nothing beyond
    the text checks; Earful's supply chain runs `vet-check`; its protocol runs the schema and client checks; a
-   manifest runs the dependency checks; the mod runs its tests and herdr-app's checks.
-3. **Fallbacks**, only for a path no rule matched: the mod's other files run its tests, the other scripts run
+   manifest runs the dependency checks; the mod runs its tests and herdr-app's checks. `.github/` runs
+   `actions-check` and the checks whose scripts read it (`githubReaders`).
+4. **Fallbacks**, only for a path no rule matched: the mod's other files run its tests, the scripts run
    `script-test` and `script-type-check`, and any other file of a module with a `Cargo.toml` runs that module's
    rustfmt, clippy and tests, `cli-check` and `protocol-needs-check` (and for Earful `aws-lc-check`).
 
+On top of groups 3 and 4, a script runs every check that uses it (`usedBy`): for each step of `just check`, the
+`.ts` files its recipe and the recipes it depends on name (from the root, or from a module's folder through
+`source_directory()`), followed through their imports and the repo paths they name, and the files under `scripts/`
+whose name one of them mentions, such as `timing-allow.json`. So `scripts/check/docs.ts` runs `docs-check`, and
+`scripts/lib/fixture.ts`, which only tests use, runs only the script tests.
+
 The text checks (`alwaysRun`: lock, spec, adr, docs, module, just, secrets, suppress and timing) run on every push.
 Each reads the whole tree in seconds, so they run in full rather than on the changed files; that is stricter and
-needs no file arguments. No changed path at all runs the full suite: quick-check never runs less because it found
+needs no file arguments. No changed path at all runs every local check: quick-check never runs less because it found
 nothing.
 
 Granularity is the module, not the crate: Earful's crates depend on one another and `earful-test` is one recipe.
-`fmt-check` and `lint-check` take module names; with none they check every module, as `just check` calls them.
+`fmt-check` and `lint-check` take module names; with none they check every module, as `just check` calls them, and a
+step asked for both ways runs for every module.
 
 Steps run in the order of `check_steps`, with `test` expanded into its parts. Tests on the real repo keep the
 mapping whole in both directions: every tracked file is known, every step a rule names is in `check_steps`, every
-step of `check_steps` has a rule or is CI's alone (`ciOnly`: `journey-check`), and `checkEntries` names every script
-a check recipe runs.
+step of `check_steps` has a rule or is CI's alone (`ciOnly`: `journey-check`), and every `.ts` file a check recipe
+names maps to that check.
 
 ### 2. What changed
 
 In the hook, what is pushed: lefthook passes git's refs on stdin (`use_stdin`) to `just quick-check --stdin`, which
 reads stdin only with that flag, so run by hand it never waits on a terminal or an open pipe. Each pushed commit is
 diffed against its merge base with `origin/main`, as CI sees the branch, so a change an earlier push brought is
-checked again, and against the remote's old commit when git has it, plus the working tree's changes, since the
-checks run on the working tree. A pushed ref that is not HEAD, a tag, or a diff git cannot
-make runs the full suite; a push that only deletes refs checks nothing. Run by hand, `just quick-check` uses the same
+checked again (`origin/main` is fetched first: a stale one would count main's newer commits as the branch's), and
+against the remote's old commit when the push builds on it, plus the working tree's changes. After a rebase the old
+commit is not an ancestor and is left out: a diff from it would hold every change main brought, and the force push of
+#88 fell back to every check for it, since the
+checks run on the working tree. The same commits are the bases the justfile is compared with. A pushed ref that is not
+HEAD, a tag, or a diff git cannot make runs every local check; a push that only deletes refs checks nothing. Run by hand, `just quick-check` uses the same
 rule as the journey selection (`changedFiles` in `scripts/journeys/select.ts`): the diff from the merge base of HEAD
-with `origin/main`, with the working tree and untracked files. Without `origin/main` the full suite runs.
+with `origin/main`, with the working tree and untracked files. Without `origin/main` every local check runs.
 
 ### 3. CI by changed paths
 
@@ -67,7 +85,9 @@ On `main` the `check` job runs `just check`. On a pull request it runs `just pr-
 mode: when every changed path asks only for light checks (docs, plans, records, the supply chain, the change logs) and
 the journey selection (`scripts/journeys/select.ts`) runs no journey for it, it runs the quick plan, which includes
 the text checks, the secrets scan and `vet-check`; any code change, a module's demo GIF, any fail-safe path, or no
-change at all runs `just check`. One mapping serves the hook and CI, and it agrees with the journey selection.
+change at all runs `just check`, and so do the justfiles, `scripts/check/`, `scripts/lib/` and `.github/`
+(`ciFullSuite`), which the hook maps more finely: in CI they change what the checks are. One mapping serves the hook
+and CI, and it agrees with the journey selection.
 
 Every check that can block a merge is a job of `ci.yml`, so `required`, the one check the ruleset requires, covers
 it: a path-filtered workflow reports nothing when its filter misses, so it cannot be required itself. The model tests

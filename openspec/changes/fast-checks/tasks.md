@@ -12,6 +12,8 @@ Three pull requests, each test-first.
 - [x] 2.1 `just pr-check` for pull requests, the release dry runs' paths and nightly run,
   the model-test paths, CodeQL off pull requests, and the `required` rule (design 3)
 - [x] 2.2 Caches saved only from `main`, and the `cargo-target` key split (design 4)
+- [x] 2.3 A cheaper quick-check: no journeys in its fallback, the justfile by changed recipe, scripts by the checks
+  that use them (design 1)
 
 ## 3. Rebase only when it matters
 

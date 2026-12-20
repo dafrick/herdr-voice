@@ -44,7 +44,7 @@ test("pre-commit runs exactly the fast checks of design 2c through just, via the
   assert.deepEqual(hookRuns("pre-commit").map(recipeOf), fastChecks);
 });
 
-test("pre-push runs just quick-check, which falls back to the full just check, via the hook-env wrapper", () => {
+test("pre-push runs just quick-check, which falls back to every check but the journeys, via the hook-env wrapper", () => {
   assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["quick-check --stdin"]);
 });
 
