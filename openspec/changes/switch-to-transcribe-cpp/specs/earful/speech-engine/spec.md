@@ -84,6 +84,6 @@ least as often as recorded in the no-speech baseline, and speech SHALL give the 
 - **THEN** the transcript is "Yes."
 
 #### Scenario: Quiet speech
-- **GIVEN** the English and German speech fixtures played 20 dB and 30 dB quieter
+- **GIVEN** the English and German speech fixtures played 20, 25 and 30 dB quieter
 - **WHEN** each is transcribed
 - **THEN** its word error rate stays within the limit it has at full level

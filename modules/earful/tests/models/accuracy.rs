@@ -2,7 +2,7 @@
 //! detected, and vocabulary hints.
 
 use earful::models::catalogue;
-use earful::transcribe::{Language, Transcriber, WhisperTranscriber};
+use earful::transcribe::{Language, Transcriber, Transcript, WhisperTranscriber};
 
 use crate::common::{BASE, TINY, fixture, model, request, word_error_rate, words};
 
@@ -121,7 +121,7 @@ fn vocabulary_hints_spell_words() {
 
 /// Quiet speech is still heard (switch-to-transcribe-cpp design 7): the per-segment rule drops a segment on "no
 /// sound" alone, since transcribe.cpp gives no token probabilities for Whisper, so a softly spoken recording must
-/// not lose words to it. Each fixture is played 20 dB and 30 dB quieter, with the same limits as at full level.
+/// not lose words to it. Each fixture is played 20, 25 and 30 dB quieter, with the same limits as at full level.
 #[test]
 fn quiet_speech_stays_within_the_limits() {
     let mut over = Vec::new();
@@ -130,12 +130,16 @@ fn quiet_speech_stays_within_the_limits() {
             return;
         };
         for case in CASES {
-            for db in [20.0f32, 30.0] {
+            for db in [20.0f32, 25.0, 30.0] {
                 let gain = 10f32.powf(-db / 20.0);
                 let audio = fixture(case.fixture).iter().map(|s| s * gain).collect();
                 let mut r = request(&model, audio);
                 r.language = Language::Code(case.language.into());
-                let heard = words(&w.transcribe(r).unwrap());
+                // No speech counts as every word missed, so each level is reported.
+                let heard = match w.transcribe(r).unwrap() {
+                    Transcript::Text(t) => t.to_lowercase(),
+                    Transcript::NoSpeech => String::new(),
+                };
                 let wer = word_error_rate(case.text, &heard);
                 eprintln!(
                     "{name} {} at -{db} dB: WER {:.1}%: {heard}",
