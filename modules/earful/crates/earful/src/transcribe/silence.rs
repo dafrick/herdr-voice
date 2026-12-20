@@ -1,6 +1,6 @@
 //! Silence detection (design 5, dictation-session spec "Silence produces no result"): an energy gate before
 //! inference, so a silent recording never reaches the model, then a rule per segment that drops text over a part of
-//! the audio with no sound when the model is not confident of it (switch-to-transcribe-cpp design 7).
+//! the audio with no sound (switch-to-transcribe-cpp design 7).
 
 use super::Transcript;
 use crate::audio::SAMPLE_RATE;
@@ -19,7 +19,7 @@ pub const GATE_MIN_RUN: usize = 3;
 /// Above this no-speech probability the engine skips a 30 s window as silence (whisper.cpp's and OpenAI's default),
 /// ...
 pub const NO_SPEECH_THRESHOLD: f32 = 0.6;
-/// ... when its mean token log probability is also below this; Earful's per-segment rule uses the same bound.
+/// ... when its mean token log probability is also below this.
 pub const LOGPROB_THRESHOLD: f32 = -1.0;
 /// Whisper's segment timestamps are approximate: a segment's span is widened by this much (200 ms) on each side
 /// before it is checked for sound.
@@ -78,12 +78,35 @@ fn sound_frames(frames: &[f32], threshold: f32) -> (usize, usize) {
 }
 
 /// The sound threshold of the whole of `audio`, which [`keeps`] measures each segment against, so a span that is
-/// all speech is not measured against its own floor: 10 dB above the recording's noise floor, and at least
-/// [`SEGMENT_RMS`].
+/// all speech is not measured against its own floor: 10 dB above the recording's noise floor (its 10th percentile
+/// frame), capped at the gate's -40 dBFS so a recording that is nearly all speech keeps its softer phrases, and at
+/// least [`SEGMENT_RMS`].
 pub fn sound_threshold(audio: &[f32]) -> f32 {
-    let mut sorted = frame_levels(audio);
+    let mut sorted = segment_levels(audio);
     sorted.sort_by(f32::total_cmp);
-    SEGMENT_RMS.max(sorted.get(sorted.len() / 10).copied().unwrap_or(0.0) * GATE_ABOVE_FLOOR)
+    let floor = sorted.get(sorted.len() / 10).copied().unwrap_or(0.0) * GATE_ABOVE_FLOOR;
+    floor.min(GATE_RMS * GATE_ABOVE_FLOOR).max(SEGMENT_RMS)
+}
+
+/// The per-segment rule's high-pass corner (80 Hz), below the speech band.
+const SEGMENT_HIGH_PASS_HZ: f32 = 80.0;
+
+/// The RMS of each 30 ms frame of `audio` after a second-order high-pass at [`SEGMENT_HIGH_PASS_HZ`], so a slow drift
+/// or a mic-handling thump is not sound against the per-segment floor, which is far below the gate's.
+fn segment_levels(audio: &[f32]) -> Vec<f32> {
+    let rc = 1.0 / (std::f32::consts::TAU * SEGMENT_HIGH_PASS_HZ);
+    let a = rc / (rc + 1.0 / SAMPLE_RATE as f32);
+    let mut filtered = audio.to_vec();
+    for _ in 0..2 {
+        let (mut prev_x, mut prev_y) = (filtered.first().copied().unwrap_or(0.0), 0.0f32);
+        for x in &mut filtered {
+            let y = a * (prev_y + *x - prev_x);
+            prev_x = *x;
+            prev_y = y;
+            *x = y;
+        }
+    }
+    frame_levels(&filtered)
 }
 
 /// The per-segment rule's absolute floor (about -65 dBFS). It is below the energy gate's [`GATE_RMS`], since with no
@@ -136,7 +159,7 @@ pub fn keeps(segment: &Segment, audio: &[f32], threshold: f32) -> bool {
         .end
         .saturating_add(SEGMENT_MARGIN)
         .clamp(start, audio.len());
-    let (_, longest) = sound_frames(&frame_levels(&audio[start..end]), threshold);
+    let (_, longest) = sound_frames(&segment_levels(&audio[start..end]), threshold);
     longest >= GATE_MIN_RUN
 }
 
@@ -314,11 +337,10 @@ mod tests {
         let audio = quiet_word();
         let threshold = sound_threshold(&audio);
         let keeps = |s: &Segment| keeps(s, &audio, threshold);
-        assert!(keeps(&at(" Yes.", 1000, 1400)), "a quiet confident word");
-        assert!(keeps(&at(" Yes.", 1000, 1400)), "a quiet unsure word");
+        assert!(keeps(&at(" Yes.", 1000, 1400)), "a quiet word");
         assert!(
             !keeps(&at(" Yes.", 2000, 2600)),
-            "confident text over silence"
+            "text over silence, however sure"
         );
         assert!(
             !keeps(&at(" Thank you.", 2000, 2600)),
@@ -375,12 +397,16 @@ mod tests {
         thump.extend(vec![0.0; 16_000]);
         assert!(!keeps(&seg(" Thank you."), &thump, sound_threshold(&thump)));
         // Speech riding on the drift is still sound.
-        let on_drift: Vec<f32> = drift
-            .iter()
-            .zip(tone(0.01, 2000))
-            .map(|(d, t)| d + t)
-            .collect();
-        assert!(keeps(&seg(" Yes."), &on_drift, sound_threshold(&on_drift)));
+        // A quiet word riding on the drift, half way through, is still sound.
+        let mut word = vec![0.0; 16_000];
+        word.extend(tone(0.003, 400));
+        word.resize(32_000, 0.0);
+        let on_drift: Vec<f32> = drift.iter().zip(word).map(|(d, w)| d + w).collect();
+        assert!(keeps(
+            &at(" Yes.", 1000, 1400),
+            &on_drift,
+            sound_threshold(&on_drift)
+        ));
     }
 
     #[test]

@@ -270,7 +270,7 @@ export function scanDisassembly(text: string): Omit<LibraryScan, "lib"> {
     const insn = m[2].trim().replace(/\s+/g, " ");
     if (sample.length < 5) sample.push(insn);
     const mnemonic = insn.split(" ")[0];
-    const isAvx2 = /%ymm/.test(insn) && (/^vp/.test(mnemonic) || /^v(p?gather|inserti128|extracti128)/.test(mnemonic)) && !/^vperm(il|2f128)/.test(mnemonic);
+    const isAvx2 = /%ymm/.test(insn) && (/^vp/.test(mnemonic) || /^v(p?gather|inserti128|extracti128)/.test(mnemonic)) && !/^(vperm(il|2f128)|vptest)/.test(mnemonic);
     if (isAvx2) avx2++;
   }
   return { vex, avx2, sample };
@@ -296,15 +296,31 @@ export function instructionProblems(arch: Arch, variant: Variant, scans: Library
   return out;
 }
 
+/**
+ * Disassembles `lib` (an object file or static library) with objdump and scans it. awk keeps only the lines that
+ * start with a VEX or EVEX prefix, since the whole disassembly is too large to hold, and counts every instruction
+ * line. The scan fails closed: objdump failing (pipefail), or a library with no instruction at all, fails the
+ * release instead of passing as "no AVX".
+ */
+export function scanLibrary(lib: string): Omit<LibraryScan, "lib"> & { instructions: number } {
+  const insn = String.raw`^[[:space:]]*[0-9a-f]+:` + "\t";
+  const vexLine = String.raw`^[[:space:]]*[0-9a-f]+:[[:space:]]+((26|2e|36|3e|64|65|67) )*(c4|c5|62) `;
+  const script = `set -o pipefail; objdump -d -w "$1" | awk '/${insn}/ { n++ } /${vexLine}/ { print } END { print "instructions " n + 0 }'`;
+  const r = spawnSync("bash", ["-c", script, "bash", lib], { encoding: "utf8", maxBuffer: 1 << 30 });
+  if (r.status !== 0 || r.error) fail(`objdump ${lib} failed: ${r.error?.message ?? r.stderr.trim()}`);
+  const instructions = Number(/^instructions (\d+)$/m.exec(r.stdout)?.[1] ?? 0);
+  if (instructions === 0) fail(`objdump found no instruction in ${lib}`);
+  return { ...scanDisassembly(r.stdout), instructions };
+}
+
 /** Disassembles each library with objdump and checks the variant's CPU level, failing the release on any problem. */
 function instructionScan(buildDir: string, arch: Arch, variant: Variant): void {
   if (arch !== "x86_64") return;
   const scans: LibraryScan[] = [];
   for (const lib of engineLibraries(buildDir)) {
-    // Only the lines that start with a VEX or EVEX prefix: the whole disassembly is too large to hold.
-    const r = spawnSync("sh", ["-c", 'objdump -d -w "$1" | grep -E "^\s+[0-9a-f]+:\s+((26|2e|36|3e|64|65|67) )*(c4|c5|62) " || true', "sh", lib], { encoding: "utf8", maxBuffer: 1 << 30 });
-    if (r.status !== 0 || r.error) fail(`objdump ${lib} failed: ${r.error?.message ?? r.stderr}`);
-    scans.push({ lib, ...scanDisassembly(r.stdout) });
+    const { instructions, ...scan } = scanLibrary(lib);
+    scans.push({ lib, ...scan });
+    console.log(`release: ${basename(lib)}: ${instructions} instructions`);
   }
   const problems = instructionProblems(arch, variant, scans);
   if (problems.length) fail(problems.join("\n"));
