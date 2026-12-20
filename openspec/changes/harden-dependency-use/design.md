@@ -260,7 +260,9 @@ restarts at every copy, and a clear applies only to the text that started it: te
   still holds, and one that a copy still in progress hands over later is killed at once, so the text goes with it
   rather than outliving it: the person chose a clear, and an exit before the delay should not keep the text longer.
   The children's process ids and start times are kept in `clipboard-served` in the runtime folder; a service that
-  starts stops those a crashed one left (a matching start time, so a reused process id is never hit).
+  starts stops those a crashed one left (a matching start time, so a reused process id is never hit). It does so
+  only once it holds the instance lock, and a service that never served leaves the file alone, so a second
+  `earful serve` that loses the race does not stop the running service's children.
   `PR_SET_PDEATHSIG` would not do: it fires when the spawning thread exits, and tokio's blocking threads exit
   when idle. With `clipboard_clear_s = 0`, `wl-copy` runs in its usual background mode and is not kept, so the text
   stays until replaced, even after the service exits.

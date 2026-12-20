@@ -647,6 +647,40 @@ fn second_instance_exits() {
     assert_eq!(env.connection(), Some(first));
 }
 
+#[test]
+fn a_second_instance_leaves_the_running_services_clipboard_tools_alone() {
+    // The running service serves a copy that is to be cleared (a `wl-copy` it recorded). A second `serve` that
+    // loses the race for the lock must not stop it: only the lock holder stops what a crashed service left.
+    let mut env = TestEnv::new("second-clip");
+    env.serve();
+    let mut tool = std::process::Command::new("sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let stat = fs::read_to_string(format!("/proc/{}/stat", tool.id())).unwrap();
+    let start = stat[stat.rfind(')').unwrap() + 1..]
+        .split_whitespace()
+        .nth(19)
+        .unwrap()
+        .to_string();
+    let record = env.runtime_dir().join("clipboard-served");
+    fs::write(&record, format!("{} {start}\n", tool.id())).unwrap();
+    let output = env.run(&["serve", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        tool.try_wait().unwrap(),
+        None,
+        "the second instance stopped the running service's clipboard tool"
+    );
+    assert!(
+        record.exists(),
+        "the second instance removed the running service's record"
+    );
+    tool.kill().unwrap();
+    tool.wait().unwrap();
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // 2.2 CLI
 

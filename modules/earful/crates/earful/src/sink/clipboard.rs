@@ -206,6 +206,9 @@ struct Served {
     released: bool,
     /// Where their process ids are kept (`clipboard-served` in the runtime folder), if anywhere.
     record: Option<std::path::PathBuf>,
+    /// Whether this service wrote the record: one that never served (a second instance that lost the race for the
+    /// lock) leaves the running service's record alone.
+    recorded: bool,
 }
 
 /// The file in the runtime folder that lists the `wl-copy` processes serving text that is to be cleared.
@@ -251,7 +254,7 @@ impl Served {
     }
 
     /// Records the children's process ids and start times, or removes the record when there are none.
-    fn write(&self) {
+    fn write(&mut self) {
         let Some(record) = &self.record else { return };
         let lines: Vec<String> = self
             .children
@@ -259,9 +262,12 @@ impl Served {
             .filter_map(|(_, c)| process_start(c.id()).map(|start| format!("{} {start}", c.id())))
             .collect();
         if lines.is_empty() {
-            let _ = std::fs::remove_file(record);
+            if self.recorded {
+                let _ = std::fs::remove_file(record);
+            }
         } else {
             let _ = std::fs::write(record, lines.join("\n") + "\n");
+            self.recorded = true;
         }
     }
 }
@@ -276,7 +282,8 @@ fn process_start(pid: u32) -> Option<u64> {
 }
 
 /// Stops the `wl-copy` processes a previous service left serving text that was to be cleared (it crashed or was
-/// killed before it could), from the record in `runtime_dir`, then removes the record.
+/// killed before it could), from the record in `runtime_dir`, then removes the record. Only a service that holds
+/// the instance lock calls it, so it never stops a running service's processes.
 pub fn stop_left_behind(runtime_dir: &std::path::Path) {
     let record = runtime_dir.join(SERVED_FILE);
     let Ok(list) = std::fs::read_to_string(&record) else {
@@ -329,12 +336,10 @@ impl Default for SystemClipboard {
 
 impl SystemClipboard {
     /// The session's clipboard. With `runtime_dir`, the `wl-copy` processes serving text that is to be cleared are
-    /// recorded there, and those a previous service left behind are stopped now.
+    /// recorded there; the service stops those a previous one left once it holds the instance lock
+    /// ([`stop_left_behind`]).
     pub fn new(runtime_dir: Option<std::path::PathBuf>) -> SystemClipboard {
         let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty());
-        if let Some(dir) = &runtime_dir {
-            stop_left_behind(dir);
-        }
         SystemClipboard {
             arboard: Arc::default(),
             clear_after: Mutex::new(clear_after(crate::config::defaults().clipboard_clear_s)),
