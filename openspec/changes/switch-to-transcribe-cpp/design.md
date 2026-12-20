@@ -234,10 +234,8 @@ ships transcribe.cpp before both have passed on aarch64.
   this change carries a `REMOVED` delta for its requirement "Baseline and v3 builds use the shipped bindings" in
   `repo/release-build-environment`, so the requirement does not stay in the specs when both are archived.
   `harden-dependency-use` is therefore archived before this change.
-- **The fallback.** The removals assume the switch ships. If no Earful release ships transcribe.cpp by
-  **2027-03-31**, a new OpenSpec change, `whisper-cpp-fallback-upgrade`, is started for the whisper.cpp 1.9.6 or
-  later upgrade (the old group 8 of `harden-dependency-use`, which by then may be archived), under the existing
-  whisper-rs and whisper-rs-sys exemptions; it also sets those exemptions' end, which a later switch then removes.
+- No release ships whisper-rs (decision 15), so nothing replaces the old upgrade: if the switch slips, releases
+  wait for it.
 
 Each is noted in that change's design and tasks.
 
@@ -264,8 +262,11 @@ summary, the findings table row, the two remediation items, and §4.6 (dropped w
 the risk assessment, the comparison table and the conditions. The review-file pull request is checked for this
 before it is pushed.
 
-The `whisper-rs` and `whisper-rs-sys` exemptions go, and `cargo vet prune` removes the entries of crates that
-leave the graph (fs_extra, bindgen, clang-sys and the others the pull request lists).
+Until the switch, the `whisper-rs` and `whisper-rs-sys` exemptions are a bridge for development builds only. Their notes
+say "Development builds only until the switch to transcribe-cpp merges; never in a release (release gate)". `vet-check`
+accepts their pending marker until 2027-01-19; if the switch has not merged by then, the owner approves the bridge on
+those terms. The switch pull request removes them, and `cargo vet prune` removes the entries of crates that leave the
+graph (fs_extra, bindgen, clang-sys and the others the pull request lists).
 
 Every pull request that touches `modules/earful/supply-chain/` needs the owner's explicit approval before it
 merges, and says in its description which audits await his approval.
@@ -284,6 +285,7 @@ So the ship date outlives this change, it is kept in a tracking issue and in the
 entry.
 
 ### 14. Pull requests
+0. **Release gate** (decision 15), test-first in `scripts/release.test.ts`.
 1. **No-speech baseline** (tests only, on whisper-rs): the model test of decision 7 and its baseline file.
 2. **Engine-agnostic work**, each small and test-first where it changes code: the `TRANSCRIBE_*` clearing
    (decision 4), the GGUF refusal and the catalogue test (decision 5), and the aarch64 model test job (decision
@@ -298,6 +300,14 @@ entry.
    approval of the three audits (3 done), and his approval for its supply-chain changes.
 5. **Process isolation proposal** (decision 13), its own OpenSpec change.
 6. **Archive.**
+
+### 15. No release ships whisper-rs
+The owner decided on 2026-12-20 that no Earful release ships whisper-rs, the first release included. The release
+build and the release dry run (`scripts/release.ts`) therefore refuse to build when the resolved dependency graph
+(`cargo metadata` on the locked `Cargo.lock`, the normal and build dependencies of every release target) holds
+`whisper-rs` or `whisper-rs-sys`, with an error that names `switch-to-transcribe-cpp`. It is the first Phase 2 pull
+request, so from then on no release can go out until the switch lands. After the switch, `deny.toml` bans both
+crates (decision 1), and the gate stays as a second guard.
 
 ## Risks / Trade-offs
 

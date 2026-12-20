@@ -49,9 +49,8 @@ replaces whisper-rs. Task 3.1 is written for any speech engine and lands before 
 
 Group 8 (whisper.cpp 1.9.6 through a patched `whisper-rs-sys`) was removed on 2026-12-19: `switch-to-transcribe-cpp`
 replaces whisper.cpp with transcribe.cpp. That change also removes task 1.2's bindings check, with whisper-rs-sys,
-and its requirement by a `REMOVED` delta. Fallback: if no Earful release ships transcribe.cpp by 2027-03-31, a new change,
-`whisper-cpp-fallback-upgrade`, takes up group 8 under the existing whisper-rs and whisper-rs-sys exemptions and
-also sets those exemptions' end (`switch-to-transcribe-cpp` task 5.1); this change may be archived by then.
+and its requirement by a `REMOVED` delta. No release ships whisper-rs (that change's release gate), so there is no
+upgrade to come back to: if the switch slips, releases wait for it.
 
 ## 9. Change log and archive
 
