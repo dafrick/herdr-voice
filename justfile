@@ -75,7 +75,7 @@ earful-fuzz-failure-report:
 advisory-watch-failure-report:
     node scripts/ci-issue.ts advisories "Advisory watch failed" 'Run `just advisory-watch-verify` to see which advisory affects Earful.'
 
-# Open an issue labelled main-red, assigned to the owner, for a failed run on main of a workflow that runs on push (CI, CodeQL, Scorecard), or comment on the open one (CI, with GH_TOKEN)
+# Open an issue labelled main-red, assigned to the owner, for a failed run on main of a workflow that runs on push (CI, CodeQL, Scorecard) or of a nightly release dry run, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 main-red-report:
     node scripts/ci-issue.ts main-red "A workflow failed on main" 'The failed job names its recipe; run it at the failed commit to reproduce it (`just check` for CI). Merges wait until main is green (fast-checks design 6).' --assign-owner
@@ -89,6 +89,11 @@ ci-base-report:
 [group('dev')]
 rebase-verify pr:
     node scripts/rebase.ts {{quote(pr)}}
+
+# Say whether a release workflow runs: not on the schedule when main has not moved since its last passing dry run (CI's release workflows, with GH_TOKEN)
+[group('release')]
+release-nightly-verify release:
+    node scripts/release-nightly.ts {{quote(release)}}
 
 # Run every journey on main unless it has not moved since the last run whose journeys passed (CI's journeys.yml, with GH_TOKEN; ADR 0021)
 [group('dev')]

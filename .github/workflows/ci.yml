@@ -34,6 +34,7 @@ jobs:
       models: ${{ steps.filter.outputs.models }}
       advisories: ${{ steps.filter.outputs.advisories }}
       mod-release: ${{ steps.filter.outputs.mod-release }}
+      earful-release: ${{ steps.filter.outputs.earful-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,6 +101,29 @@ jobs:
               - 'modules/herdr-voice/RECIPE.md'
               - 'modules/herdr-voice/preview.png'
               - 'modules/herdr-voice/mod/**'
+            # Earful's release dry run: the workflows, the justfiles, what scripts/release.ts imports (actions-check
+            # keeps this list covering it), the toolchain, and Earful's build, packaging, lock and Cargo files.
+            earful-release:
+              - '.github/workflows/**'
+              - 'justfile'
+              - 'scripts/release.ts'
+              - 'scripts/lib/**'
+              - 'scripts/check/release.ts'
+              - 'scripts/check/earful-lock.ts'
+              - 'scripts/notices.ts'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
+              - 'rust-toolchain.toml'
+              - 'modules/earful/justfile'
+              - 'modules/earful/CHANGELOG.md'
+              - 'modules/earful/THIRD-PARTY-NOTICES'
+              - 'modules/earful/about.toml'
+              - '.cargo/config.toml'
+              - 'modules/earful/crates/earful/src/variant.rs'
+              - 'modules/earful/Cargo.lock'
+              - 'modules/earful/Cargo.toml'
+              - 'modules/earful/crates/*/Cargo.toml'
 
   check:
     name: check
@@ -351,7 +375,8 @@ jobs:
         run: nix develop -c just earful-lock-verify
 
   # The mod's release without publishing it (herdr-voice-release.yml's pack and dry run), on changes the `mod-release`
-  # filter names; `required` gates on it. herdr-voice-release.yml keeps the tagged release and the journeys it needs.
+  # filter names; `required` gates on it. herdr-voice-release.yml keeps the tagged release, the journeys it needs and
+  # the nightly dry run.
   mod-release:
     name: mod-release
     needs: changes
@@ -377,6 +402,108 @@ jobs:
         run: nix develop -c just herdr-voice-release-pack
       - name: Check the release without publishing it
         run: nix develop -c just release-publish herdr-voice
+
+  # Earful's release without publishing it (earful-release.yml's builds, packs and dry run), on changes the
+  # `earful-release` filter names; `required` gates on the dry run. earful-release.yml keeps the tagged release, the
+  # journeys it needs and the nightly dry run. Like the release, no cache: the builds start clean.
+  earful-release-build:
+    name: earful-release build ${{ matrix.arch }} ${{ matrix.variant }}
+    needs: changes
+    if: needs.changes.outputs.earful-release == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: baseline
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: v3
+          - arch: x86_64
+            runner: ubuntu-22.04
+            variant: vulkan
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            variant: baseline
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+            variant: vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # One step per variant: a step runs a fixed recipe, never one built from an expression (actions-check).
+      - name: Build the baseline variant
+        if: matrix.variant == 'baseline'
+        run: nix develop -c just earful-release-build baseline
+      - name: Build the x86-64-v3 variant
+        if: matrix.variant == 'v3'
+        run: nix develop -c just earful-release-build v3
+      - name: Build the Vulkan variant
+        if: matrix.variant == 'vulkan'
+        run: nix develop -c just earful-release-build vulkan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earful-build-${{ matrix.arch }}-${{ matrix.variant }}
+          path: dist/earful/build/
+          if-no-files-found: error
+          retention-days: 7
+
+  earful-release-pack:
+    name: earful-release pack ${{ matrix.arch }}
+    needs: earful-release-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: earful-build-${{ matrix.arch }}-*
+          path: dist/earful/build/
+          merge-multiple: true
+      - name: Pack the tarball and run it
+        run: nix develop -c just earful-release-pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earful-tarball-${{ matrix.arch }}
+          path: dist/earful/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  earful-release:
+    name: earful-release
+    needs: earful-release-pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release check asks whether HEAD is on origin/main.
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: earful-tarball-*
+          path: dist/earful/
+          merge-multiple: true
+      - name: Check the release without publishing it
+        run: nix develop -c just release-publish earful
 
   # Earful with real models, on pull requests that touch modules/earful/tests/models/PATHS (the `models` filter).
   # model-test.yml runs the same recipe every night on main; this job restores its model cache and saves nothing.
@@ -442,7 +569,7 @@ jobs:
   # open one (fast-checks design 6). Not in `required`'s needs: it runs only on main, after the failure.
   main-red:
     name: main-red
-    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release]
+    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release, earful-release]
     if: failure() && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -465,13 +592,12 @@ jobs:
 
   # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and every other job
   # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
-  # `actions-check` allows, so it needs no checkout and no Nix. The mod's release dry run is the `mod-release` job;
-  # Earful's is in earful-release.yml and joins this job in switch-to-transcribe-cpp, since its builds refuse to run
-  # before it (fast-checks design 3).
+  # `actions-check` allows, so it needs no checkout and no Nix. The releases' dry runs are the `mod-release` and
+  # `earful-release` jobs (fast-checks design 3, switch-to-transcribe-cpp task 3.11).
   required:
     name: required
     if: always()
-    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release]
+    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release, earful-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -490,5 +616,7 @@ jobs:
           (needs.advisory-watch.result != 'success' &&
           !(needs.advisory-watch.result == 'skipped' && needs.changes.outputs.advisories != 'true')) ||
           (needs.mod-release.result != 'success' &&
-          !(needs.mod-release.result == 'skipped' && needs.changes.outputs.mod-release != 'true'))
+          !(needs.mod-release.result == 'skipped' && needs.changes.outputs.mod-release != 'true')) ||
+          (needs.earful-release.result != 'success' &&
+          !(needs.earful-release.result == 'skipped' && needs.changes.outputs.earful-release != 'true'))
         run: exit 1

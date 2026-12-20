@@ -66,13 +66,18 @@ const allowedRunEnvText: Record<string, string> = { GH_TOKEN: "`${{ github.token
 /** The workflow whose `models` path filter must equal `modelPathsFile`. */
 export const modelWorkflow = `${workflowDir}/ci.yml`;
 
-/** Each release workflow and the scripts its jobs run, whose imports its pull-request paths must cover. */
-export const releaseEntries: Record<string, string[]> = {
-  [`${workflowDir}/earful-release.yml`]: ["scripts/release.ts"],
-};
+/**
+ * A release workflow that runs on pull requests, and the scripts its jobs run, whose imports its pull-request paths
+ * must cover. None does: the releases' dry runs on pull requests are ci.yml jobs (`releaseJobs`).
+ */
+export const releaseEntries: Record<string, string[]> = {};
 
-/** The mod's release dry run: a ci.yml job behind a filter of the changes job, which must cover the same. */
-export const modRelease = { workflow: `${workflowDir}/ci.yml`, job: "mod-release", filter: "mod-release", entries: ["scripts/release.ts", "scripts/check/mod.ts"] };
+/** The releases' dry runs: ci.yml jobs, each behind the changes job's filter of its name, which must cover the same. */
+export const releaseWorkflow = `${workflowDir}/ci.yml`;
+export const releaseJobs = [
+  { job: "mod-release", entries: ["scripts/release.ts", "scripts/check/mod.ts"] },
+  { job: "earful-release", entries: ["scripts/release.ts"] },
+];
 export const modelPathsFile = "modules/earful/tests/models/PATHS";
 
 /** Variables that change what the shell, just, Nix or the dynamic loader run, refused in any `env:`. */
@@ -298,7 +303,7 @@ export function importClosure(root: string, start: string[]): string[] {
 
 /** A release workflow's pull-request paths must cover the workflows, the justfile and what its scripts import. */
 function checkReleasePaths(root: string, file: string, doc: Node): Problem[] {
-  if (file === modRelease.workflow && get(get(doc, "jobs"), modRelease.job)) return checkModReleaseFilter(root, file, doc);
+  if (file === releaseWorkflow) return releaseJobs.filter((r) => get(get(doc, "jobs"), r.job)).flatMap((r) => checkReleaseFilter(root, file, doc, r.job, r.entries));
   const entries = releaseEntries[file];
   if (!entries) return [];
   const paths = get(get(get(doc, "on"), "pull_request"), "paths");
@@ -313,18 +318,18 @@ function checkReleasePaths(root: string, file: string, doc: Node): Problem[] {
   }));
 }
 
-/** ci.yml's `mod-release` filter must cover the workflows, the justfile and what the mod's release scripts import. */
-function checkModReleaseFilter(root: string, file: string, doc: Node): Problem[] {
+/** A ci.yml release filter must cover the workflows, the justfile and what its release's scripts import. */
+function checkReleaseFilter(root: string, file: string, doc: Node, job: string, entries: string[]): Problem[] {
   const steps = get(get(get(doc, "jobs"), "changes"), "steps");
   const filter = steps?.kind === "seq" ? steps.items.find((st) => { const u = get(st, "uses"); return u?.kind === "scalar" && u.value.startsWith("dorny/paths-filter@"); }) : undefined;
   const filters = get(get(filter, "with"), "filters");
-  const globs = (filters?.kind === "scalar" ? filterGlobs(filters.value, modRelease.filter) : null) ?? [];
-  const needed = [".github/workflows/x.yml", "justfile", ...importClosure(root, modRelease.entries)];
+  const globs = (filters?.kind === "scalar" ? filterGlobs(filters.value, job) : null) ?? [];
+  const needed = [".github/workflows/x.yml", "justfile", ...importClosure(root, entries)];
   return needed.filter((f) => !globs.some((g) => globMatches(g, f))).map((f) => ({
     file,
     line: (filters ?? get(doc, "jobs"))?.line ?? 1,
     rule: "actions.release-paths",
-    message: `the \`${modRelease.filter}\` filter of the changes job does not cover ${f === ".github/workflows/x.yml" ? "every workflow (`.github/workflows/**`)" : f}, which the release depends on`,
+    message: `the \`${job}\` filter of the changes job does not cover ${f === ".github/workflows/x.yml" ? "every workflow (`.github/workflows/**`)" : f}, which the release depends on`,
   }));
 }
 

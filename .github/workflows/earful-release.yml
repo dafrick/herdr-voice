@@ -1,10 +1,12 @@
-# Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0023). On an `earful-vX.Y.Z` tag: each
+# Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0017). On an `earful-vX.Y.Z` tag: each
 # variant is built on its architecture's runner (`build`), packed into one tarball per architecture and run there
 # (`pack`), `journeys` runs every user journey (ADR 0021), and `publish` creates the release, with SHA256SUMS, the
 # protocol schema and build attestations, only when every other job passed: as a draft first, published once every
-# file is up. Run by hand (workflow_dispatch), or on a pull request that changes the release files, it is a dry run:
-# the same builds, packs and journeys, then `dry-run` checks the release and lists what would be published, with a
-# read-only token, so it can never create one.
+# file is up. Run by hand (workflow_dispatch) or nightly on main, it is a dry run: the same builds and packs, then
+# `dry-run` checks the release and lists what would be published, with a read-only token, so it can never create one.
+# The nightly run (switch-to-transcribe-cpp task 3.12) does nothing when main has not moved since the last run whose
+# dry run passed (`nightly`), leaves the journeys to journeys.yml, and reports a failure through the main-red issue.
+# On pull requests, CI's `earful-release` jobs run the same builds, packs and dry run, and `required` gates on them.
 #
 # Builds run on Ubuntu 22.04 runners, whose glibc is 2.35, so `pack` runs the tarball on the oldest glibc we
 # support. The binaries themselves are linked for glibc 2.35 by zig inside the Nix shell (scripts/release.ts), not
@@ -16,32 +18,8 @@ on:
   push:
     tags:
       - 'earful-v*'
-  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): the
-  # workflows, the justfile, what scripts/release.ts imports (`actions-check` keeps these paths covering it), and the
-  # build, packaging, lock and Cargo files (fast-checks design 3). Not yet required, and not yet nightly: both wait
-  # for switch-to-transcribe-cpp, before which the build refuses whisper-rs (ADR 0022).
-  pull_request:
-    paths:
-      - '.github/workflows/**'
-      - 'justfile'
-      - 'scripts/release.ts'
-      - 'scripts/lib/**'
-      - 'scripts/check/release.ts'
-      - 'scripts/check/earful-lock.ts'
-      - 'scripts/notices.ts'
-      - 'flake.nix'
-      - 'flake.lock'
-      - 'nix/**'
-      - 'rust-toolchain.toml'
-      - 'modules/earful/justfile'
-      - 'modules/earful/CHANGELOG.md'
-      - 'modules/earful/THIRD-PARTY-NOTICES'
-      - 'modules/earful/about.toml'
-      - '.cargo/config.toml'
-      - 'modules/earful/crates/earful/src/variant.rs'
-      - 'modules/earful/Cargo.lock'
-      - 'modules/earful/Cargo.toml'
-      - 'modules/earful/crates/*/Cargo.toml'
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -49,11 +27,34 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
+  # Whether to run at all: always, except on the schedule when main has not moved since its dry run passed.
+  nightly:
+    name: nightly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # release-nightly finds the last run whose dry run passed
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - id: decide
+        name: Decide whether to run
+        run: nix develop -c just release-nightly-verify earful
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   build:
     name: build ${{ matrix.arch }} ${{ matrix.variant }}
+    needs: nightly
+    if: needs.nightly.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -129,7 +130,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # A dry run (by hand or on a pull request): check the release and list what would be published. Read-only token.
+  # A dry run (by hand or nightly): check the release and list what would be published. Read-only token.
   dry-run:
     name: dry run
     if: github.event_name != 'push'
@@ -152,9 +153,11 @@ jobs:
         run: nix develop -c just release-publish earful
 
   # Every user journey at the tagged commit, which the release needs (ADR 0021): the same run as the nightly one,
-  # from this workflow's own definition. Dry runs run it too, so a release is not the first time it runs here.
+  # from this workflow's own definition. A run by hand runs it too, so a release is not the first time it runs here.
   journeys:
     name: journeys
+    needs: nightly
+    if: needs.nightly.outputs.run == 'true' && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -201,5 +204,24 @@ jobs:
           subject-path: dist/earful/*.tar.gz
       - name: Publish the release
         run: nix develop -c just release-publish earful --publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Only for the nightly run: a run by hand is watched. The release is main's, so a failure is main red.
+  report:
+    name: report
+    needs: [nightly, build, pack, dry-run]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `main-red` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Open or update the main-red issue
+        run: nix develop -c just main-red-report
         env:
           GH_TOKEN: ${{ github.token }}
