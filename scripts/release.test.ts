@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -239,6 +239,16 @@ test("the instruction scan finds VEX and EVEX code, and AVX2 among it, from the 
   const all = scanDisassembly([sse2, avx, avx2, avx2Gather, evex, bmi2].join("\n"));
   assert.equal(all.vex, 5);
   assert.equal(all.avx2, 2);
+});
+
+test("the engine's libraries are found where CMake installed them, lib or lib64", () => {
+  for (const dir of ["lib", "lib64"]) {
+    const build = buildFolder("nested", null, "cargo:rustc-link-lib=static=transcribe\n");
+    const out = join(build, "transcribe-cpp-sys", "fedcba9876543210", "out", dir);
+    mkdirSync(out, { recursive: true });
+    for (const f of ["libggml-cpu.a", "libggml.a", "transcribe-link.json"]) writeFileSync(join(out, f), "");
+    assert.deepEqual(engineLibraries(build), [join(out, "libggml-cpu.a"), join(out, "libggml.a")], dir);
+  }
 });
 
 test("AVX's vptest on ymm registers is not AVX2", () => {
