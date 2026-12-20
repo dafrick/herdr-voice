@@ -365,7 +365,8 @@ same machine.
 **Reference.** A metric's reference is the median of its last 14 good, valid nights from the same source, taken
 from the last 60 days. That leaves 30 days of artifacts as margin before they expire.
 
-- A good night is one on which that metric was not regressed.
+- A good night is a valid one on which that metric was neither suspect nor cleared by a re-run. A step up
+  therefore never enters the reference, however many nights it lasts.
 - Before there are 5 such nights, only the spec budget is checked.
 - While an issue is open for a metric, its reference is frozen and written into the issue body, in a
   machine-readable block. Artifacts expiring therefore never lose it, and the slowdown cannot become the new
@@ -381,6 +382,8 @@ the tolerance and the floor, or when it breaks its spec budget:
 | times | 10% | 5 ms |
 | memory | 5% | 1 MiB |
 | binary size | 1% | 64 KiB |
+| rates (higher is better) | 10% | 0.5 Hz |
+| ratios (real-time factor) | 10% | 0.01 |
 
 **Confirmed** in one of two ways:
 

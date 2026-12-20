@@ -37,7 +37,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
 
 ## 3. Comparing, storing, reporting
 
-- [ ] 3.1 `scripts/perf.ts`: the pure comparison of design 8. Tests first, with fixture histories:
+- [x] 3.1 `scripts/perf.ts`: the pure comparison of design 8. Tests first, with fixture histories:
   - fewer than 5 nights;
   - another CPU model;
   - one suspect night;
