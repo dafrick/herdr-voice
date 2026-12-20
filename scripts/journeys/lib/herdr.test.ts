@@ -92,19 +92,29 @@ test("a screenshot waits until the frame stopped changing, also when each captur
   assert.equal((await settleOver(["a", "a"], 10, { intervalMs: 100, quietMs: 750 })).captures, 8);
 });
 
-/** A raw frame as `import` writes it (PPM): `w` x `h` grey pixels, one of them changed when `pixel` is given. */
-function ppm(w: number, h: number, pixel?: number): Buffer {
-  const header = Buffer.from(`P6\n${w} ${h}\n255\n`);
-  const body = Buffer.alloc(w * h * 3, 0x80);
-  if (pixel !== undefined) body[pixel * 3] = 0x81;
+/** A raw frame as `sandbox grab` writes it (BMP3, 24 bits, no compression): `w` x `h` grey pixels, one of them changed when `pixel` is given. */
+function bmp(w: number, h: number, pixel?: number): Buffer {
+  const row = Math.ceil((w * 3) / 4) * 4;
+  const header = Buffer.alloc(54);
+  header.write("BM", 0);
+  header.writeUInt32LE(54 + row * h, 2);
+  header.writeUInt32LE(54, 10);
+  header.writeUInt32LE(40, 14);
+  header.writeInt32LE(w, 18);
+  header.writeInt32LE(h, 22);
+  header.writeUInt16LE(1, 26);
+  header.writeUInt16LE(24, 28);
+  header.writeUInt32LE(row * h, 34);
+  const body = Buffer.alloc(row * h, 0x80);
+  if (pixel !== undefined) body[Math.floor(pixel / w) * row + (pixel % w) * 3] = 0x81;
   return Buffer.concat([header, body]);
 }
 
 test("the settle compares raw frames at full size and exactly: one pixel off keeps it going", async () => {
   // The encoder here loses all detail, as a resize can lose a pixel: only the raw frames show the change.
   const blur = () => "png:the same picture";
-  const still = await settleOver([ppm(64, 48)], 300, {}, blur);
-  const onePixel = await settleOver([ppm(64, 48), ppm(64, 48, 1000), ppm(64, 48, 1000)], 300, {}, blur);
+  const still = await settleOver([bmp(64, 48)], 300, {}, blur);
+  const onePixel = await settleOver([bmp(64, 48), bmp(64, 48, 1000), bmp(64, 48, 1000)], 300, {}, blur);
   assert.equal(still.captures, 3);
   assert.equal(onePixel.captures, still.captures + 1, "the changed pixel restarted the quiet period");
   // Only the settled frame is encoded, once.
