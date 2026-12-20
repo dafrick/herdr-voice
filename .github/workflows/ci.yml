@@ -432,7 +432,7 @@ jobs:
   # open one (fast-checks design 6). Not in `required`'s needs: it runs only on main, after the failure.
   main-red:
     name: main-red
-    needs: [changes, check, flake, earful-lock, model-test, advisory-watch, mod-release]
+    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release]
     if: failure() && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
