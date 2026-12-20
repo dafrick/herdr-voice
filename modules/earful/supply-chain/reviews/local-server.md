@@ -1,7 +1,7 @@
 # Review: local server (tungstenite, tokio-tungstenite, serde_json, tokio, signal-hook-registry)
 
 - **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 in part.
-- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `trusted.data-encoding` (tier 2). `config.toml`: exemption `signal-hook-registry`.
+- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `trusted.data-encoding` (tier 2). `signal-hook-registry` 1.4.1 -> 1.4.9 (approved).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 
@@ -299,6 +299,8 @@ Draft upstream issue text for R5 (not filed):
 The owner decided these records on their own; the report above stays pending:
 
 - **Approved** by @dafrick on 2026-12-19: `audits.tungstenite` 0.30.0, `audits.tokio-tungstenite` 0.30.0.
+- `audits.signal-hook-registry` 1.4.1 -> 1.4.9: **approved** by @dafrick on 2026-12-19; its notes in `audits.toml`
+  hold the audit.
 
 ## Audit notes
 

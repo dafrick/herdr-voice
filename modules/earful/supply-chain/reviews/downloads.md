@@ -1,7 +1,7 @@
 # Review: downloads (ureq, ureq-proto, rustls, rustls-webpki)
 
 - **Covers:** ureq 3.6.0, ureq-proto 0.7.2, rustls 0.23.49, rustls-webpki 0.103.17.
-- **Records:** `config.toml`: exemption `ureq`. `audits.toml`: `ureq-proto` 0.5.3 -> 0.7.2 and `rustls-webpki` 0.103.16 -> 0.103.17 (approved), `trusted.rustls` and `trusted.rustls-webpki` (tier 1).
+- **Records:** `audits.toml`: `ureq` 3.6.0 (approved), `ureq-proto` 0.5.3 -> 0.7.2 and `rustls-webpki` 0.103.16 -> 0.103.17 (approved), `trusted.rustls` and `trusted.rustls-webpki` (tier 1).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
@@ -488,6 +488,8 @@ cheaply by R1–R3, and the theoretical native-code RCE, which only R6 would con
 The owner decided these records on their own; the report above stays pending:
 
 - **Approved** by @dafrick on 2026-12-19: `audits.ureq-proto` 0.5.3 -> 0.7.2, `audits.rustls-webpki` 0.103.16 -> 0.103.17.
+- `audits.ureq` 3.6.0: **approved** by @dafrick on 2026-12-19; its notes in `audits.toml` hold the audit and its
+  conditions.
 
 ## Audit notes
 

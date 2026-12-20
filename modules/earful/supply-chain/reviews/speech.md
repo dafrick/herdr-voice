@@ -1,7 +1,8 @@
 # Review: speech (whisper-rs, whisper-rs-sys)
 
 - **Covers:** whisper-rs 0.16.0, whisper-rs-sys 0.15.0, and whisper.cpp v1.8.3 / ggml 0.9.5 bundled in it.
-- **Records:** `config.toml`: exemptions `whisper-rs` and `whisper-rs-sys`.
+- **Records:** `audits.toml`: `whisper-rs-sys` 0.15.0 (approved). `config.toml`: exemption `whisper-rs` (approval pending; ends
+  2027-03-31, as Earful moves to transcribe-cpp, #74).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
@@ -291,3 +292,11 @@ build-from-source supply chain while removing the C++ loader.
 - **Date:** —
 - **Conditions:** —
 - **Comments:** —
+
+### Records decided on their own
+
+The owner decided these records on their own, as recommended in the exemption review of 2026-12-19; their notes in
+`audits.toml` and `config.toml` hold the audit and its conditions. The report above stays pending:
+
+- `audits.whisper-rs-sys` 0.15.0: **approved** by @dafrick on 2026-12-19.
+- Exemption `whisper-rs` 0.16.0: approval pending (@dafrick); ends 2027-03-31.

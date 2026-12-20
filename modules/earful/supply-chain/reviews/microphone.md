@@ -1,7 +1,7 @@
 # Review: microphone (cpal, alsa, alsa-sys)
 
 - **Covers:** cpal 0.18.2, alsa 0.11.0, alsa-sys 0.4.0, and the system's alsa-lib.
-- **Records:** `audits.toml`: `trusted.cpal` (tier 2). `config.toml`: exemptions `alsa` and `alsa-sys`.
+- **Records:** `audits.toml`: `trusted.cpal` (tier 2), `alsa` 0.11.0 and `alsa-sys` 0.4.0 (approved).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
@@ -308,3 +308,10 @@ Conditions:
 - **Date:** —
 - **Conditions:** —
 - **Comments:** —
+
+### Records decided on their own
+
+The owner decided these records on their own, as recommended in the exemption review of 2026-12-19; their notes in
+`audits.toml` and `config.toml` hold the audit and its conditions. The report above stays pending:
+
+- `audits.alsa` 0.11.0 and `audits.alsa-sys` 0.4.0: **approved** by @dafrick on 2026-12-19.
