@@ -505,7 +505,7 @@ class Mic {
       const params = practice ? { sink: SINK.return } : { sink: SINK["herdr-terminal"], target: targetOf(terminal) };
       const { id } = await withTimeout(client.call("dictation.start", params), "dictation.start", (ms) => cx.sleep(ms));
       // Cancelled while `dictation.start` was under way: cancelled now, so it never shows recording.
-      if (c.started(id, terminal, { practice })) await this.call("dictation.cancel", { id });
+      if (c.started(id, terminal, { practice })) await this.stop("cancel", id, cx);
       // Setup follows the practice on its own connection.
       if (practice) setShared(PRACTICE_SESSION_KEY, { id });
       // The reply can come after the state events of the session, even after the one that ended it.
@@ -549,9 +549,11 @@ class Mic {
     const c = this.control;
     const session = ourStart(c.sessions, terminal, practice);
     if (!session) return "none";
-    c.started(session.id, terminal, { practice });
+    // Cancelled meanwhile: the adopted session is cancelled at once, as a started one is (review of #76).
+    const cancel = c.started(session.id, terminal, { practice });
     if (practice) setShared(PRACTICE_SESSION_KEY, { id: session.id });
     this.applyState({ sessions: c.sessions, last_outcome: c.last }, cx);
+    if (cancel) await this.stop("cancel", session.id, cx);
     return "adopted";
   }
 
