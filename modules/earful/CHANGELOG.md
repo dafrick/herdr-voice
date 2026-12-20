@@ -11,8 +11,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
   faster on the CPU with less memory. A damaged model file ends the dictation with `error_model` instead of
   crashing the service. The Vulkan build loads models onto the same GPU as before, the first one Vulkan lists
   that is not a software renderer. The engine knows language codes only, as the config always required (a full
-  name such as `english` is refused). Text over a stretch with no sound is dropped only when the model is
-  unsure of it. The engine's log stays off. cargo-vet now holds audits of `transcribe-cpp`,
+  name such as `english` is refused). Text the model writes over a stretch with no sound is dropped,
+  however sure the model is, since the new engine gives no confidence per word; quiet speech is still kept. The engine's log stays off. cargo-vet now holds audits of `transcribe-cpp`,
   `transcribe-cpp-sys` and `transcribe-cpp-types` 0.6.0, which the owner approved; the whisper-rs exemption
   and the whisper-rs-sys audit are gone. `cargo-deny` refuses whisper-rs, whisper-rs-sys and llama-cpp-sys-2,
   since two copies of ggml cannot share a binary.

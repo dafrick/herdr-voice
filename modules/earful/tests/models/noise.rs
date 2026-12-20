@@ -185,7 +185,6 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
         Transcript::Text(t) => Some(t),
         Transcript::NoSpeech => None,
     };
-    let round = |x: f32| (f64::from(x) * 1000.0).round() / 1000.0;
     let segments: Vec<serde_json::Value> = w
         .last_segments()
         .iter()
@@ -194,7 +193,6 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
                 "text": d.segment.text,
                 "start_ms": d.segment.start / 16,
                 "end_ms": d.segment.end / 16,
-                "avg_logprob": round(d.segment.avg_logprob),
                 "kept": d.kept,
             })
         })
