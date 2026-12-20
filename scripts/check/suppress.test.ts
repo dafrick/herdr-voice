@@ -141,3 +141,11 @@ test("suppress-check reads deny.toml in the tree", () => {
   const root = makeTree({ "deny.toml": '[advisories]\nignore = ["RUSTSEC-2099-0001"]\n' });
   assert.deepEqual(checkSuppressions(root).map((p) => `${p.file}:${p.line}: ${p.rule}`), ["deny.toml:2: suppress.reason"]);
 });
+
+test("with markers only, clippy does not run: a Rust suppression without a reason is lint-check's to find", () => {
+  const root = goodTree();
+  writeTree(root, {
+    "modules/demo/src/lib.rs": `${lib}\n/// Unused.\n#[expect(dead_code)]\nfn unused() {}\n`,
+  });
+  assert.deepEqual(checkSuppressions(root, { rust: false }), []);
+});

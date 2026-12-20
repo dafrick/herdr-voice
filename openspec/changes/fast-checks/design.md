@@ -53,7 +53,9 @@ whose name one of them mentions, such as `timing-allow.json`. So `scripts/check/
 
 The text checks (`alwaysRun`: lock, spec, adr, docs, module, just, secrets, suppress and timing) run on every push.
 Each reads the whole tree in seconds, so they run in full rather than on the changed files; that is stricter and
-needs no file arguments. No changed path at all runs every local check: quick-check never runs less because it found
+needs no file arguments. `suppress-check` runs there with `--markers-only`: its clippy pass needs a build, which
+cost minutes on a records-only push in a clone whose build was stale, and `lint-check` runs the same lints for every
+changed Rust module. No changed path at all runs every local check: quick-check never runs less because it found
 nothing.
 
 Granularity is the module, not the crate: Earful's crates depend on one another and `earful-test` is one recipe.

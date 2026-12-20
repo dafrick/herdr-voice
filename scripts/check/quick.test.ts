@@ -43,13 +43,19 @@ const steps = (paths: string[]) => {
   assert.equal(p.full, null, `expected no full run for ${paths.join(", ")}, got: ${p.full}`);
   return p.steps.map((s) => s.step);
 };
-const text = alwaysRun.filter((s) => order.includes(s));
+const text = alwaysRun.filter((s) => order.includes(s.split(" ")[0]));
 const full = (path: string) => plan([path], ctx).full;
 
 test("docs, plans and records run only the text checks", () => {
   for (const path of ["README.md", "docs/adrs/0002-prefer-static-checks.md", "openspec/changes/x/tasks.md", "modules/earful/README.md", "modules/herdr-voice/README.md", "LICENSE", "modules/earful/CODEOWNERS"]) {
     assert.deepEqual(steps([path]), text, path);
   }
+});
+
+test("the text checks leave clippy out of suppress-check: lint-check runs the same lints for each changed Rust module", () => {
+  assert.ok(steps(["README.md"]).includes("suppress-check --markers-only"));
+  assert.ok(rustModuleSteps("clerical").includes("lint-check clerical"));
+  assert.ok(steps(["modules/clerical/src/main.rs"]).includes("suppress-check --markers-only"));
 });
 
 test("no changed file at all runs every check, never nothing", () => {
