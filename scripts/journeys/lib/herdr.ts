@@ -151,62 +151,84 @@ export const settleTally = {
 const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name) => explainDifference(a, b, failuresDir(), name) };
 
 /**
- * Captures frames with `capture` into `file` until the frame stopped changing: `repeats` identical captures in a
- * row (the same frame encodes to the same PNG bytes) spanning at least `quietMs`. Animations have then finished,
- * however slow the machine. This is a heuristic, not a guarantee: an animation that pauses for longer than the
- * captures span, or repeats at their spacing, can look still. Throws after `timeoutMs`, saying how often and when
- * the frame changed and where it differed (`explainDifference`), or that a capture itself hung; `file` then holds
- * the last frame. `capture` gets the time left before the ceiling, to bound the process it runs.
+ * Where `settle` gets frames: `grab` writes the window's raw frame (BMP: full size, uncompressed) to a file; `encode` turns
+ * one into the PNG screenshot. Each gets the time it may take, to bound the process it runs.
  */
-export async function settle(capture: (file: string, timeoutMs: number) => Promise<void>, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
+export interface FrameSource {
+  grab(raw: string, timeoutMs: number): Promise<void>;
+  encode(raw: string, png: string, timeoutMs: number): Promise<void>;
+}
+
+/**
+ * Grabs raw frames until the frame stopped changing, then encodes the last one into `file`: `repeats` identical
+ * frames in a row spanning at least `quietMs`. Frames are compared raw and at full size, byte for byte, so pixel for
+ * pixel; only the settled frame is encoded (and resized). Animations have then finished, however slow the machine.
+ * This is a heuristic, not a guarantee: an animation that pauses for longer than the grabs span, or repeats at their
+ * spacing, can look still. Throws after `timeoutMs`, saying how often and when the frame changed and where it
+ * differed (`explainDifference`), or that a grab itself hung; `file` then holds the last frame.
+ */
+export async function settle(source: FrameSource, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
   const o = { ...settleDefaults, ...options };
   const start = deps.now();
-  const next = `${file}.next.png`;
-  const before = `${file}.before.png`;
+  const [raw, next, before] = ["raw", "next", "before"].map((k) => `${file}.${k}.bmp`);
+  const beforePng = `${file}.before.png`;
   const changes: number[] = [];
-  /** One capture, raced against the ceiling: a hung capture fails here, not at the test's timeout. */
-  const bounded = async (out: string) => {
-    const left = Math.max(1, o.timeoutMs - (deps.now() - start));
+  /** One step, raced against the ceiling: a hung grab fails here, not at the test's timeout. A grab is a capture. */
+  const bounded = async (run: (left: number) => Promise<void>, left = Math.max(1, o.timeoutMs - (deps.now() - start)), capture = true) => {
     let timer: NodeJS.Timeout | undefined;
     const hung = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`the screenshot did not finish within the ${o.timeoutMs} ms ceiling`)), left);
     });
     const t0 = deps.now(); // timing: the opt-in step timing's measurement, never asserted
     try {
-      await Promise.race([capture(out, left), hung]);
+      await Promise.race([run(left), hung]);
     } finally {
       clearTimeout(timer);
-      settleTally.captures++;
-      settleTally.captureMs += deps.now() - t0; // timing: the opt-in step timing's measurement, never asserted
+      if (capture) {
+        settleTally.captures++;
+        settleTally.captureMs += deps.now() - t0; // timing: the opt-in step timing's measurement, never asserted
+      }
     }
   };
+  const grab = (out: string) => bounded((left) => source.grab(out, left));
+  // The encode of the frame to keep gets a ceiling of its own: it also runs after the settle's ran out.
+  const encode = (from: string, to: string) => bounded((left) => source.encode(from, to, left), o.timeoutMs, false);
   try {
-    await bounded(file);
+    await grab(raw);
     let stillSince = deps.now();
     for (let same = 0; ; ) {
       if (same >= o.repeats && deps.now() - stillSince >= o.quietMs) break;
       if (deps.now() - start > o.timeoutMs) {
-        const where = changes.length ? `; the last change: ${deps.explain(before, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}` : "";
+        let where = "";
+        if (changes.length) {
+          await encode(before, beforePng);
+          await encode(raw, file);
+          where = `; the last change: ${deps.explain(beforePng, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}`;
+        }
         throw new Error(`the window did not settle within ${o.timeoutMs} ms: the frame changed ${changes.length} times, last ${changes.length ? `${changes.at(-1)} ms` : "never"} after the first capture${where}`);
       }
       const p0 = deps.now(); // timing: the opt-in step timing's measurement, never asserted
       await deps.sleep(o.intervalMs);
       settleTally.pauses++;
       settleTally.pauseMs += deps.now() - p0; // timing: the opt-in step timing's measurement, never asserted
-      await bounded(next);
-      if (readFileSync(file).equals(readFileSync(next))) {
+      await grab(next);
+      if (readFileSync(raw).equals(readFileSync(next))) {
         same++;
       } else {
         same = 0;
         changes.push(deps.now() - start);
-        renameSync(file, before);
+        renameSync(raw, before);
         stillSince = deps.now();
       }
-      renameSync(next, file);
+      renameSync(next, raw);
     }
+    await encode(raw, file);
+  } catch (e) {
+    // The last frame, for the report: what kept changing, or what was on screen when a grab hung.
+    if (existsSync(raw) && !existsSync(file)) await encode(raw, file).catch(() => {});
+    throw e;
   } finally {
-    rmSync(next, { force: true });
-    rmSync(before, { force: true });
+    for (const f of [raw, next, before, beforePng]) rmSync(f, { force: true });
   }
 }
 
@@ -519,7 +541,11 @@ export class Herdr {
    */
   async shot(file: string, options: Partial<SettleOptions> = {}): Promise<void> {
     mkdirSync(dirname(file), { recursive: true });
-    await settle((out, timeoutMs) => this.sandbox(["shot", out], timeoutMs).then(() => {}), file, options);
+    const source: FrameSource = {
+      grab: (raw, timeoutMs) => this.sandbox(["grab", raw], timeoutMs).then(() => {}),
+      encode: (raw, png, timeoutMs) => this.sandbox(["encode", raw, png], timeoutMs).then(() => {}),
+    };
+    await settle(source, file, options);
   }
 
   /**

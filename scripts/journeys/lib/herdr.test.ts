@@ -49,20 +49,30 @@ test("a sandbox command that hangs fails within its timeout, naming the command"
   assert.match(r.stderr, /sleep 30 did not finish within 300 ms/);
 });
 
-/** `settle` with frames from a list (by capture) and a clock that each capture advances by `captureMs`. */
-async function settleOver(frames: string[], captureMs: number, options = {}) {
+/**
+ * `settle` with raw frames from a list (by grab), a clock that each grab advances by `captureMs`, and an encoder that
+ * writes `png:<raw>` (or what `encodeAs` makes of the raw frame); `encodes` counts its calls.
+ */
+async function settleOver(frames: (string | Buffer)[], captureMs: number, options = {}, encodeAs = (raw: Buffer) => `png:${raw.toString("utf8")}`) {
   const dir = mkdtempSync("/tmp/hvt-settle-");
   let t = 0;
   let n = 0;
+  let encodes = 0;
   const deps = { now: () => t, sleep: async (ms: number) => void (t += ms), explain: (a: string, b: string) => `${readFileSync(a, "utf8")} -> ${readFileSync(b, "utf8")}` };
-  const capture = async (file: string) => {
-    t += captureMs;
-    writeFileSync(file, frames[Math.min(n++, frames.length - 1)]);
+  const source = {
+    grab: async (out: string) => {
+      t += captureMs;
+      writeFileSync(out, frames[Math.min(n++, frames.length - 1)]);
+    },
+    encode: async (raw: string, png: string) => {
+      encodes++;
+      writeFileSync(png, encodeAs(readFileSync(raw)));
+    },
   };
   const file = join(dir, "01-step.png");
   try {
-    const error = await settle(capture, file, options, deps).then(() => null, (e: Error) => e.message);
-    return { error, captures: n, last: readFileSync(file, "utf8"), left: readdirSync(dir).sort() };
+    const error = await settle(source, file, options, deps).then(() => null, (e: Error) => e.message);
+    return { error, captures: n, encodes, last: readFileSync(file, "utf8"), left: readdirSync(dir).sort() };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -77,16 +87,35 @@ test("the opt-in step timing tallies each settle's captures and pauses, for JOUR
 
 test("a screenshot waits until the frame stopped changing, also when each capture is slow", async () => {
   const r = await settleOver(["a", "b", "c", "c", "c"], 2_000);
-  assert.deepEqual(r, { error: null, captures: 5, last: "c", left: ["01-step.png"] });
+  assert.deepEqual(r, { error: null, captures: 5, encodes: 1, last: "png:c", left: ["01-step.png"] });
   // Fast captures: three identical ones are not enough until they span quietMs.
   assert.equal((await settleOver(["a", "a"], 10, { intervalMs: 100, quietMs: 750 })).captures, 8);
+});
+
+/** A raw frame as `import` writes it (PPM): `w` x `h` grey pixels, one of them changed when `pixel` is given. */
+function ppm(w: number, h: number, pixel?: number): Buffer {
+  const header = Buffer.from(`P6\n${w} ${h}\n255\n`);
+  const body = Buffer.alloc(w * h * 3, 0x80);
+  if (pixel !== undefined) body[pixel * 3] = 0x81;
+  return Buffer.concat([header, body]);
+}
+
+test("the settle compares raw frames at full size and exactly: one pixel off keeps it going", async () => {
+  // The encoder here loses all detail, as a resize can lose a pixel: only the raw frames show the change.
+  const blur = () => "png:the same picture";
+  const still = await settleOver([ppm(64, 48)], 300, {}, blur);
+  const onePixel = await settleOver([ppm(64, 48), ppm(64, 48, 1000), ppm(64, 48, 1000)], 300, {}, blur);
+  assert.equal(still.captures, 3);
+  assert.equal(onePixel.captures, still.captures + 1, "the changed pixel restarted the quiet period");
+  // Only the settled frame is encoded, once.
+  assert.deepEqual([still.encodes, onePixel.encodes], [1, 1]);
 });
 
 test("a window that never stops changing fails at the ceiling, naming how often it changed, with its last frame", async () => {
   const frames = Array.from({ length: 200 }, (_, i) => `frame ${i % 2}`);
   const r = await settleOver(frames, 500, { timeoutMs: 20_000 });
-  assert.match(r.error ?? "", /did not settle within 20000 ms: the frame changed \d+ times, last \d+ ms after the first capture; the last change: frame [01] -> frame [01]$/);
-  assert.match(r.last, /^frame [01]$/);
+  assert.match(r.error ?? "", /did not settle within 20000 ms: the frame changed \d+ times, last \d+ ms after the first capture; the last change: png:frame [01] -> png:frame [01]$/);
+  assert.match(r.last, /^png:frame [01]$/);
   assert.deepEqual(r.left, ["01-step.png"]);
 });
 
@@ -94,19 +123,23 @@ test("a capture that hangs fails at the ceiling, naming it, with the last frame 
   const dir = mkdtempSync("/tmp/hvt-settle-");
   const file = join(dir, "01-step.png");
   let n = 0;
-  const capture = (out: string) => {
-    if (n++ === 0) {
-      writeFileSync(out, "first");
-      return Promise.resolve();
-    }
-    return new Promise<void>(() => {}); // never ends, as a hung `import`
+  // The frame source; named as the capture it replaced, which timing-allow.json records this test's limit by.
+  const capture = {
+    grab: (out: string) => {
+      if (n++ === 0) {
+        writeFileSync(out, "first");
+        return Promise.resolve();
+      }
+      return new Promise<void>(() => {}); // never ends, as a hung `import`
+    },
+    encode: async (raw: string, png: string) => writeFileSync(png, `png:${readFileSync(raw, "utf8")}`),
   };
   try {
     const t0 = Date.now();
     await assert.rejects(settle(capture, file, { timeoutMs: 300, intervalMs: 10 }), /the screenshot did not finish within the 300 ms ceiling/);
     assert.ok(Date.now() - t0 < 5_000);
     assert.deepEqual(readdirSync(dir), ["01-step.png"]);
-    assert.equal(readFileSync(file, "utf8"), "first");
+    assert.equal(readFileSync(file, "utf8"), "png:first");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

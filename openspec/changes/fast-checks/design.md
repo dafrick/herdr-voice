@@ -185,6 +185,15 @@ and writes the summary. `required` needs the shards and the merge. Locally `just
 
 A shard with nothing to run still builds Earful's test mode (restored from the cache), about a minute.
 
+### 8. Raw frames in the settle
+
+The screenshot settle (`settle`) took 54% of the journeys' time in settings and setup, a median of three captures per
+step at about 337 ms each in CI. A capture was an `import` to PNG and a `magick` resize to PNG; the settle compared
+those resized PNGs. It now grabs raw frames (`sandbox grab`, BMP at full size, about 80 ms where the old capture took
+about 270 ms here) and compares them byte for byte, so pixel for pixel at full size, and encodes only the settled
+frame (`sandbox encode`, about 100 ms, the same bytes as the old screenshot). The rule is unchanged: `repeats`
+identical frames spanning `quietMs`. A change too small to survive the resize now keeps the settle going.
+
 ## Risks
 
 - A wrong rule hides a broken check until CI. CI runs every affected check on the pull request, so nothing broken

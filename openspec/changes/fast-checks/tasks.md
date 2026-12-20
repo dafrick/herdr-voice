@@ -15,6 +15,7 @@ Three pull requests, each test-first.
 - [x] 2.3 A cheaper quick-check: no journeys in its fallback, the justfile by changed recipe, scripts by the checks
   that use them, `suppress-check --markers-only` in the text checks (design 1), and a rebased push diffed from the
   merge base with a fetched `origin/main`, the fetch cut off after a minute (design 2)
+- [x] 2.5 Raw frames in the settle, compared at full size; only the settled frame encoded (design 8)
 
 - [x] 2.4 The journeys in four shards and a merge job (design 7)
 

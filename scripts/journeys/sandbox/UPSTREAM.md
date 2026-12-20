@@ -12,7 +12,7 @@ Upstream files (sha256):
 
 ## Our changes
 
-Four changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to
+Five changes to `sandbox`, each marked `herdr-voice patch`; `sandbox-input.py` is unchanged. To ask upstream to
 take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch.
 
 1. `start_window` runs `cargo build` in the herdr-app source tree on every `up`, which we do not have; it now skips
@@ -52,6 +52,12 @@ take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch
 +  local until=$((SECONDS + 60))
 +  while ((SECONDS < until)); do
 ```
+
+5. `grab <bmp>` writes the window's raw frame (`import`, BMP: full size, no compression) and `encode <bmp> <png>`
+   makes the screenshot from one (`magick`, resized as `shot` does; the same pixels as `shot`, where a PPM frame
+   differs in a few). `settle` compares raw frames and encodes only the settled one: a grab takes about 80 ms where
+   `shot` takes about 270 ms (an `import` to PNG and a `magick` resize to PNG), and a change no longer hides in the
+   resize. `shot` is unchanged.
 
 Weston picks a free X display itself; its "failed to bind ... Address already in use" lines are that search.
 
