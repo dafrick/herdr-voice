@@ -119,8 +119,11 @@ hash check (the audit's in-place rewrite case).
 - **Hash before every load.** `harden-dependency-use` task 3.1 (the SHA-256 on the load path, cached by file
   identity) is written for any engine and stays there. It lands before the switch: the audit makes it a condition,
   and the switch pull request checks that both models (Whisper and Silero) pass through it.
-- **Only today's formats.** Before a load, Earful reads the file's first four bytes and refuses a GGUF file
-  (`GGUF`) with `error_model`, whatever its name, so a GGUF file never reaches the engine's family loaders. The
+- **Only today's formats.** Earful opens a model once and reads the first four bytes from that handle. It loads
+  only a file whose magic is on an allowlist of the formats the catalogue ships (ggml's `lmgg`, for Whisper and
+  Silero), and ends the dictation with `error_model` for anything else, whatever its name: a GGUF file (with its
+  own message), a file it cannot read, one too short to be a model. So a GGUF file never reaches the engine's family
+  loaders, and the engine reads the very file that was checked (`/proc/self/fd/<n>`). The
   catalogue holds the same `.bin` Whisper files and the Silero v6.2.0 `.bin` as today, unchanged (same URLs,
   sizes and hashes), and a unit test fails if any catalogue entry is not a `.bin`.
 - **No GGUF until fixed.** There is a GGUF hparam validation gap found in our audit; upstream report pending. No
