@@ -72,7 +72,8 @@ export interface Script {
   models?: ScriptModel[];
   audio?:
     | { source: "silence" }
-    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string }
+    // `until`: the end (`at_end`) waits for that gate, with silence meanwhile (`release`).
+    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string; until?: string }
     | { source: "none" }
     | { source: "unavailable"; device: string };
   /** Several input devices, each a steady tone at `level` (0 silence, 1 full scale), in place of `audio`. */

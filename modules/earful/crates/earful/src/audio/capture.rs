@@ -997,4 +997,23 @@ mod tests {
         assert!(events.contains(&CaptureEvent::Lost));
         assert_eq!(rec.samples.len(), 3200);
     }
+
+    #[test]
+    fn file_end_waits_for_its_gate() {
+        // `until`: after the samples, silence until the gate exists; then the end (here: lost).
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("lost");
+        let source = FileSource::new("test", vec![0.0; 3200], 16_000)
+            .at_end(AtEnd::Lost)
+            .end_until(Some(gate.clone()))
+            .pace(Pace::Fast);
+        let (rec, events) = record(&source, Duration::from_millis(100));
+        assert!(!rec.mic_lost, "held while the gate is shut");
+        assert!(!events.contains(&CaptureEvent::Lost));
+        assert!(rec.samples.len() >= 3200);
+        std::fs::write(&gate, "").unwrap();
+        let (rec, events) = record(&source, Duration::from_millis(100));
+        assert!(rec.mic_lost, "lost once it is open");
+        assert!(events.contains(&CaptureEvent::Lost));
+    }
 }
