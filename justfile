@@ -97,7 +97,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check mod-call-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
+check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check mod-call-check journey-check just-check deps-check vet-check secrets-check suppress-check timing-check actions-check release-features-check notices-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -209,6 +209,16 @@ just-check:
 [group('check')]
 suppress-check:
     node scripts/check/suppress.ts
+
+# Check that no test depends on elapsed time: clock readings, sleeps and time limits in test code fail unless they name a hang ceiling or carry a `timing:` marker; until the clean-up ends, findings listed in scripts/check/timing-allow.json pass (nightly-performance design 4)
+[group('check')]
+timing-check:
+    node scripts/check/timing.ts
+
+# Drop the entries of scripts/check/timing-allow.json that timing-check no longer finds; it never adds one
+[group('dev')]
+timing-allow-gen:
+    node scripts/check/timing.ts --prune
 
 # Scan the commits, the staged and the unstaged changes for secrets (gitleaks, .gitleaks.toml); a secret that was committed must be revoked
 [group('check')]

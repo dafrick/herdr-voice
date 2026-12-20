@@ -14,7 +14,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
 
 ## 1. The guard, first
 
-- [ ] 1.1 `scripts/check/timing.ts` in ratchet mode, and `timing-check` in `check_steps` (design 4), with the
+- [x] 1.1 `scripts/check/timing.ts` in ratchet mode, and `timing-check` in `check_steps` (design 4), with the
   current findings' fingerprints in `timing-allow.json` (design 4). Failing fixtures first:
   - each rule fires: `Duration`, `SECOND`, `recv_timeout`, a bare `sleep(`, a shell `sleep 0.5`, `timeout:`;
   - a new finding fails, also when the same change removes another; a listed finding no longer found fails; a

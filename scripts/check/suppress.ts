@@ -41,6 +41,13 @@ const markers: Marker[] = [
     hint: "add the reason after the marker, such as `-- synthetic value for a test`",
   },
   {
+    // timing-check's exception (nightly-performance design 4): the reason follows the colon.
+    name: "// tim" + "ing:",
+    pattern: new RegExp(String.raw`//\s*tim` + String.raw`ing:(.*)`),
+    hasReason: (rest) => restText(rest).length > 0,
+    hint: "add the reason after the colon, such as `// timing: a lower bound marked before the timer starts`",
+  },
+  {
     // rustfmt has no reason field, so the reason is a comment on the same line or the line above.
     name: "#[rustfmt" + "::skip]",
     pattern: new RegExp(String.raw`#!?\[rustfmt` + String.raw`::skip[^\]]*\](.*)`),
