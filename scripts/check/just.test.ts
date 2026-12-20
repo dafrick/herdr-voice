@@ -76,6 +76,14 @@ test("fails on a check that is not in the check group or not run by just check",
   ]);
 });
 
+test("quick-check runs check steps and is not one; any other recipe like it is", () => {
+  const root = goodTree();
+  writeTree(root, { justfile: `${good}\n# Run the affected checks\n[group('check')]\nquick-check:\n    true\n` });
+  assert.deepEqual(found(root), []);
+  writeTree(root, { justfile: `${good}\n# Run some checks\n[group('check')]\nsome-check:\n    true\n` });
+  assert.deepEqual(found(root), ["justfile: just.check-step: recipe some-check is not in check_steps, so just check does not run it"]);
+});
+
 test("fails on a check step that is not a recipe", () => {
   const root = goodTree();
   writeTree(root, { justfile: good.replace('"test fmt-check"', '"test fmt-check lint-check"') });

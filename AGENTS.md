@@ -4,8 +4,9 @@
 - How to work here (changes, releases, commands, conventions): [CONTRIBUTING.md](CONTRIBUTING.md). It applies to
   agents as much as to people.
 - Writing or changing docs: follow "Writing docs" in [CONTRIBUTING.md](CONTRIBUTING.md#writing-docs).
-- Commands: run `just help` first. Run `just check` and see it pass before every push (the pre-push hook enforces it);
-  never push to find out whether CI passes.
+- Commands: run `just help` first. Before every push the hook runs `just quick-check`, the checks your change can
+  affect; see it pass and never skip it. `just check` runs everything, as CI does. Never push to find out whether
+  CI passes.
 - Decisions: before changing a file, run `just adr-list <path>` and read the summaries of the records that apply
   ([`docs/adrs/`](docs/adrs/)). Read the rest of a record only when you need it.
 - Finishing a change: tick its tasks in the pull requests that do them, except the last: a pull request of its own
