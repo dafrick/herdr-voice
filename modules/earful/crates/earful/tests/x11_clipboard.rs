@@ -120,14 +120,22 @@ impl XClient {
     }
 
     /// What the clipboard's owner serves as UTF-8 text; `None` when nobody owns it or the owner does not answer
-    /// within half a second.
+    /// within half a second. Each read asks for a property of its own, so a late answer to an earlier read that
+    /// timed out is not taken for this one's.
     fn text(&self) -> Option<String> {
+        self.text_within(Duration::from_millis(500))
+    }
+
+    /// [`XClient::text`], waiting up to `wait` for the answer.
+    fn text_within(&self, wait: Duration) -> Option<String> {
         use x11rb::connection::Connection;
         use x11rb::protocol::Event;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+        static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let read = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (utf8, property) = (
             XClient::atom(&self.conn, b"UTF8_STRING"),
-            XClient::atom(&self.conn, b"EARFUL_TEST_READ"),
+            XClient::atom(&self.conn, format!("EARFUL_TEST_READ_{read}").as_bytes()),
         );
         self.conn
             .convert_selection(
@@ -139,10 +147,14 @@ impl XClient {
             )
             .unwrap();
         self.conn.flush().unwrap();
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
             match self.conn.poll_for_event().unwrap() {
-                Some(Event::SelectionNotify(e)) => {
+                Some(Event::SelectionNotify(e))
+                    if e.requestor == self.window
+                        && (e.property == property || e.property == x11rb::NONE)
+                        && e.target == utf8 =>
+                {
                     if e.property == x11rb::NONE {
                         return None;
                     }
@@ -173,7 +185,9 @@ impl XClient {
     }
 
     /// Sends the owner of the CLIPBOARD selection (arboard's window) a `DestroyNotify` it did not ask for, as any
-    /// X client can, and waits until the owner stops answering: arboard's serving thread has stopped.
+    /// X client can, and waits until the owner stops answering: arboard's serving thread has stopped. A read that
+    /// timed out on a busy machine could look the same, so the stop is confirmed: the window still owns the
+    /// clipboard and does not answer for three seconds. Only a reconnect can serve the next copy.
     fn send_destroy_notify(&self) {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{
@@ -198,6 +212,12 @@ impl XClient {
                 "arboard still serves after the DestroyNotify"
             );
         }
+        assert_eq!(self.owner(), owner, "the owner changed instead of stopping");
+        assert_eq!(
+            self.text_within(Duration::from_secs(3)),
+            None,
+            "arboard still serves after the DestroyNotify"
+        );
     }
 }
 
@@ -232,7 +252,7 @@ fn the_x11_clipboard_copies_reconnects_and_clears() {
     let reader = XClient::connect();
     assert_eq!(reader.text().as_deref(), Some("first"));
 
-    // Another X client stops arboard's serving thread.
+    // Another X client stops arboard's serving thread (confirmed), so only a reconnect can serve the next copy.
     reader.send_destroy_notify();
     assert_eq!(clipboard.set_text("after destroy"), Ok(()));
     assert_eq!(reader.text().as_deref(), Some("after destroy"));

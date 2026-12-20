@@ -137,6 +137,8 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
 }
 
 fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
+    // Only the service that holds the lock: one that lost the race must not stop the running one's `wl-copy`.
+    crate::sink::clipboard::stop_left_behind(&paths.runtime_dir);
     let config = config::load(&paths.config_file).map_err(|err| match err {
         config::ConfigError::Io(err) => err,
         config::ConfigError::Invalid(invalid) => io::Error::new(
