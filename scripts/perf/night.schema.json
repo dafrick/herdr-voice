@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A night from a machine, as perf-ingest.yml accepts it (nightly-performance design 10a). Every run's value is sent; the medians are taken on arrival. Metric names and their bounds are checked against modules/earful/tests/perf/metrics.json as well.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "machine", "commit", "night", "valid", "metrics"],
+  "properties": {
+    "schema": { "const": 1 },
+    "machine": { "type": "string", "pattern": "^owner-[a-z0-9-]{1,32}$" },
+    "commit": { "$ref": "#/$defs/commit" },
+    "night": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "valid": { "type": "boolean" },
+    "reason": { "enum": ["busy-load", "busy-pressure", "busy-cpu", "throttled", "calibration", "spread", "skipped-unchanged", "run-failed"] },
+    "cpu_model": { "$ref": "#/$defs/text" },
+    "image": { "$ref": "#/$defs/text" },
+    "token_expires": { "$ref": "#/$defs/text" },
+    "metrics": { "$ref": "#/$defs/metrics" },
+    "rerun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_commit", "base", "head"],
+      "properties": {
+        "base_commit": { "$ref": "#/$defs/commit" },
+        "base": { "$ref": "#/$defs/metrics" },
+        "head": { "$ref": "#/$defs/metrics" }
+      }
+    }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "text": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9 ._()@:-]*$" },
+    "metrics": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9_.]{1,64}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["runs"],
+        "properties": {
+          "runs": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "type": "number", "minimum": 0, "maximum": 1073741824 } }
+        }
+      }
+    }
+  }
+}
