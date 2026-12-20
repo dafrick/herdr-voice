@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -584,4 +584,16 @@ test("dryRun runs the gate before anything else and stops on it", async () => {
   const { calls, runner } = gateRunner();
   await assert.rejects(dryRun("/nonexistent-root", runner), (e: unknown) => e instanceof ReleaseFailure && /until switch-to-transcribe-cpp lands/.test(e.message));
   assert.deepEqual(calls, [{ cmd: "cargo", args: whisperGateArgs, cwd: "/nonexistent-root" }]);
+});
+
+test("binary_bytes is the size of the built x86_64 baseline, refused when it is missing or carries debug info", () => {
+  const root = mkdtempSync(join(tmpdir(), "release-size-"));
+  const file = join(root, "dist/earful/build/x86_64/baseline/earful");
+  const sections = (debug: boolean) => () => `  [ 1] .text PROGBITS\n  [ 2] .symtab SYMTAB\n${debug ? "  [ 3] .debug_info PROGBITS\n" : ""}`;
+  assert.throws(() => binaryBytes(root, sections(false)), (e: unknown) => e instanceof ReleaseFailure && /dist\/earful\/build\/x86_64\/baseline\/earful is missing; build it with `just earful-release-build baseline`/.test(e.message));
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, Buffer.alloc(4096));
+  assert.throws(() => binaryBytes(root, sections(true)), (e: unknown) => e instanceof ReleaseFailure && /carries debug info \(\.debug_info\), so it is not a release build/.test(e.message));
+  assert.deepEqual(JSON.parse(binaryBytes(root, sections(false))), { metric: "binary_bytes", value: 4096, unit: "bytes" });
+  rmSync(root, { recursive: true });
 });
