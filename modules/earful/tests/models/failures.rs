@@ -235,18 +235,25 @@ fn a_damaged_model_fails_until_installing_it_again_replaces_it() {
         sha256_hex(&vad),
     );
     rt().block_on(async {
-        // A model file of the right size but damaged, next to a good VAD model: listed as installed (listing
-        // checks only the size), so the dictation starts, and fails to load it.
+        // A model file of the right size but damaged, next to a good VAD model: its SHA-256 does not match, so
+        // whisper.cpp never reads it. The start is refused, saying so, and the state needs a model
+        // (harden-dependency-use design 3).
         let svc = start_with("damaged", tiny_entry, vad_entry, |models| {
             fs::create_dir_all(models).unwrap();
             fs::write(models.join(TINY), vec![0x55; tiny.len()]).unwrap();
             fs::write(models.join(catalogue::VAD_FILE), &vad).unwrap();
         })
         .await;
-        let ended = dictate(&svc.info, Then::Finish(AFTER_SPEECH)).await;
-        assert_eq!(ended.outcome["code"], "error_model", "{ended:?}");
-        let detail = ended.outcome["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("cannot load model"), "{detail}");
+        let mut ws = connect_hello(&svc.info).await;
+        let reply = call(&mut ws, 2, "dictation.start", json!({"sink": "return"})).await;
+        assert_eq!(reply["error"]["data"]["code"], "error_model", "{reply}");
+        let detail = reply["error"]["data"]["detail"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(detail.contains("model tiny is damaged"), "{detail}");
+        let status = ok(&svc.info, "dictation.status", json!({})).await;
+        assert_eq!(status["needs"], json!(["model"]), "{status}");
+        assert_eq!(svc.whisper.loads(), 0, "the damaged file was loaded");
 
         // Installing it again checks it, finds the damage and downloads it anew; then it works.
         assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
