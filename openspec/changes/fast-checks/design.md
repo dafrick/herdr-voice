@@ -148,6 +148,12 @@ is needed when:
   one crate both run that module's build and tests, and a mod change and a protocol change both run the protocol
   checks. A pull request's own unmappable path meets any check.
 
+Of the workflows, only those `required` depends on count as paths every check depends on: `ci.yml` and any workflow
+it calls, read on either side, and shared actions under `.github/actions/`. Any other workflow (a nightly, a release,
+#78's `fuzz.yml`) counts only for the recipes its steps run and for `actions-check`, read on its own side (the pull
+request's head, or `main`); one that cannot be read there counts as everything, and so does any other `.github/`
+file.
+
 Otherwise CI's result still holds and the pull request can merge as it is; a docs pull request after a code merge
 needs no rebase. This only helps once the owner turns off "Require branches to be up to date" in the `main` ruleset.
 
