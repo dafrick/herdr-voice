@@ -141,9 +141,14 @@ pub struct Detector {
 impl Detector {
     /// Loads the model at `path` on the CPU (it is small: about 1 ms per second of audio on one core).
     pub fn load(path: &Path) -> Result<Self, String> {
+        Self::load_as(path, path)
+    }
+
+    /// Loads the model at `path` from `source`, the open file the transcriber checked (`/proc/self/fd/<n>`).
+    pub fn load_as(source: &Path, path: &Path) -> Result<Self, String> {
         const REINSTALL: &str = "install a model again to replace it";
-        let utf8 = path_str(path)?;
-        match check_file(path) {
+        let utf8 = path_str(source)?;
+        match check_file(source) {
             VadFile::Ready => {}
             VadFile::Missing => return Err("the file does not exist".into()),
             VadFile::Damaged(why) => {

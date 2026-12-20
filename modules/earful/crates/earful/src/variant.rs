@@ -388,10 +388,9 @@ pub fn start() -> Option<ExitCode> {
 #[cfg(unix)]
 fn restart_without_engine_variables(argv0: OsString, args: &[OsString]) -> ExitCode {
     use std::os::unix::process::CommandExt;
-    let err = match std::env::current_exe() {
-        Ok(exe) => without_engine_variables(Command::new(exe).arg0(argv0).args(args)).exec(),
-        Err(err) => err,
-    };
+    // `/proc/self/exe` is this very image, even when the file was replaced since it started (an upgrade).
+    let err =
+        without_engine_variables(Command::new("/proc/self/exe").arg0(argv0).args(args)).exec();
     eprintln!(
         "earful: error: cannot start the service without the {ENGINE_ENV_PREFIX}* variables: {err}"
     );

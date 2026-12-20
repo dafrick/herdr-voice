@@ -8,8 +8,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 - The service never runs with a `TRANSCRIBE_*` variable from the environment it is started in: the CLI and the
   release's start-up leave them out, and `earful serve` started by hand with one starts itself again without
-  them. Earful also refuses to load a GGUF file as a model, whatever its name; the dictation ends with
-  `error_model`.
+  them. Earful also loads a model file only in the format its catalogue ships (ggml's), whatever its name:
+  a GGUF file, a file it cannot read or anything else ends the dictation with `error_model`. The engine reads the
+  very file that was checked.
 - Fix: `event.state` events are at least 250 ms apart also on a busy machine. The gap counted from when the service
   decided to send, so a send the machine delayed could leave the next one a little closer; it now counts from when
   the event went out.

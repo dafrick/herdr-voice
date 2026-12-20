@@ -398,7 +398,9 @@ impl Worker {
     /// the one checked is loaded, and one that changed during the load is dropped again.
     fn ensure(&mut self, model: &CheckedFile) -> Result<&mut Loaded, TranscribeError> {
         let path = model.path.as_path();
-        let file = model.before_load()?;
+        // The engine reads the open file that was checked, not whatever is at the path by the time it opens it.
+        let opened = model.open()?;
+        let file = Some(opened.id());
         if self
             .loaded
             .as_ref()
@@ -418,11 +420,11 @@ impl Worker {
             }
             // Drop the old model first, so two never share memory.
             self.loaded = None;
-            match load(path, file) {
+            match load(path, &opened.engine_path(), file) {
                 Ok(l) => {
                     self.shared.loads.fetch_add(1, Ordering::Relaxed);
                     // Rewritten while it was read: what was parsed may not be what was checked.
-                    if model.unchanged()? != file {
+                    if !opened.unchanged() {
                         return Err(TranscribeError::Load {
                             model: path.to_owned(),
                             message: "the file changed while it was loaded; try again".into(),
@@ -463,7 +465,15 @@ impl Worker {
             ),
         };
         let path = file.path.clone();
-        let id = file.before_load()?;
+        if vad::check_file(&path) == vad::VadFile::Missing {
+            return Err(TranscribeError::Load {
+                model: path,
+                message: "the voice activity model is not installed; install a model to add it"
+                    .into(),
+            });
+        }
+        let opened = file.open()?;
+        let id = Some(opened.id());
         // A detector is kept once parsed (its bytes are in memory); a request for another checked file loads that.
         if self
             .vad
@@ -471,19 +481,15 @@ impl Worker {
             .is_none_or(|(d, loaded)| d.path() != path || (file.checked.is_some() && *loaded != id))
         {
             self.vad = None;
-            if vad::check_file(&path) == vad::VadFile::Missing {
-                return Err(TranscribeError::Load {
-                    model: path,
-                    message: "the voice activity model is not installed; install a model to add it"
-                        .into(),
-                });
-            }
-            let detector = vad::Detector::load(&path).map_err(|message| TranscribeError::Load {
-                model: path.clone(),
-                message,
-            })?;
+            let detector =
+                vad::Detector::load_as(&opened.engine_path(), &path).map_err(|message| {
+                    TranscribeError::Load {
+                        model: path.clone(),
+                        message,
+                    }
+                })?;
             self.shared.vad_loads.fetch_add(1, Ordering::Relaxed);
-            if file.unchanged()? != id {
+            if !opened.unchanged() {
                 return Err(TranscribeError::Load {
                     model: path,
                     message: "the file changed while it was loaded; try again".into(),
@@ -635,15 +641,15 @@ fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
     token.is_cancelled() || shared.shutdown.load(Ordering::Acquire)
 }
 
-/// Loads the model at `path`; `file` is its identity, taken before reading it, so a file replaced during the load
-/// is loaded again by the next request.
-fn load(path: &Path, file: Option<FileId>) -> Result<Loaded, String> {
-    if !path.is_file() {
+/// Loads the model at `path` from `source` (the open file [`CheckedFile::open`] checked); `file` is its identity,
+/// taken before reading it, so a file replaced during the load is loaded again by the next request.
+fn load(path: &Path, source: &Path, file: Option<FileId>) -> Result<Loaded, String> {
+    if !source.is_file() {
         return Err("the file does not exist".into());
     }
     let mut cparams = WhisperContextParameters::new();
     cparams.use_gpu(cfg!(feature = "vulkan"));
-    let ctx = WhisperContext::new_with_params(path, cparams).map_err(|e| e.to_string())?;
+    let ctx = WhisperContext::new_with_params(source, cparams).map_err(|e| e.to_string())?;
     let multilingual = ctx.is_multilingual();
     let eot = ctx.token_eot();
     let state = ctx.create_state().map_err(|e| e.to_string())?;
