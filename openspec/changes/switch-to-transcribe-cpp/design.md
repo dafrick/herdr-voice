@@ -209,7 +209,11 @@ The energy gate's fixed -50 dBFS floor then dropped quiet speech: at -30 dB, `ti
 `no_speech` (WER 100%; the loudest 30 ms frame was 0.0035 RMS against 0.00316, so no run of 3 frames). Decided with
 the owner: the per-segment threshold is the recording's noise floor plus 10 dB, with an absolute floor of
 -65 dBFS (`SEGMENT_RMS`), so digital silence has no sound; `GATE_MIN_RUN` stays 3, and the energy gate in front
-of the model keeps its -50 dBFS. Measured on x86_64 with `--test-threads=1`:
+of the model keeps its -50 dBFS. From review: the segment levels are taken after a second-order 80 Hz high-pass, so a
+slow drift or a mic-handling thump is not sound; and when the recording's levels vary (90th percentile frame over
+the 10th above 2), as dense speech's do, the floor term is capped at -40 dBFS, so a softer last phrase is kept.
+Steady noise (a hum, a fan) does not vary and stays its own floor; steady noise louder than -40 dBFS with speech in
+it counts as sound, a known limit. Measured on x86_64 with `--test-threads=1`:
 
 | WER | -20 dB | -25 dB | -30 dB (gate floor) | -30 dB (-65 dBFS floor) | limit |
 |---|---|---|---|---|---|
@@ -219,7 +223,8 @@ of the model keeps its -50 dBFS. Measured on x86_64 with `--test-threads=1`:
 | `base` Erlkönig | 32.3% | 29.0% | 100% | 25.8% | 35% |
 
 The no-speech baseline does not change: of 32 cases per model, the pipeline's 21 and the straight-to-model 34
-segment decisions, and every delivered text, are the same with either floor. `speech_in_noise` passes. Token probabilities (or a per-segment mean log probability) for Whisper are a feature
+segment decisions, and every delivered text, are the same with either floor, and with the high-pass and the
+conditional cap. (An unconditional cap moved one: `base` straight to the model wrote "you" over the 50 Hz hum.) `speech_in_noise` passes. Token probabilities (or a per-segment mean log probability) for Whisper are a feature
 request for upstream, for the owner to file; when a release has them, the confidence half comes back, and that
 release's re-audit checks it.
 
