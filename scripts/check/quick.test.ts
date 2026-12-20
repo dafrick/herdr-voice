@@ -338,6 +338,17 @@ test("pushed refs: a force push after a rebase is compared with the new merge ba
   assert.deepEqual(r, { paths: ["docs/a.md", "modules/m/x.js"], bases: [moved] }, "not justfile: main brought it");
 });
 
+test("pushed refs: a fetch of origin/main that hangs is cut off, and every check runs", () => {
+  const { root, two } = pushRepo();
+  // An origin whose transport never answers within the ceiling: the fake's 20 s sleep is far past 0.2 s.
+  // timing: the fake transport that hangs, the state this test needs
+  git(root, "config", "core.sshCommand", "sleep 20; :");
+  git(root, "remote", "set-url", "origin", "ssh://hang.invalid/repo");
+  // timing: the hook's fetch ceiling, the code under test, set low so the hang shows
+  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", Z)), 200);
+  assert.deepEqual(r, { error: "git fetch origin main did not finish in 0.2 s" });
+});
+
 test("pushed refs: a remote sha git does not have falls back to the merge base with origin/main", () => {
   const { root, main, two } = pushRepo();
   const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", "1".repeat(40))));

@@ -461,14 +461,20 @@ function gitOut(root: string, args: string[]): string | null {
  * full suite runs (an error) for a tag, for a commit that is not HEAD, which the checks of the working tree would not
  * see, and when git cannot say what changed.
  */
-export function pushedPaths(root: string, refs: PushedRef[]): Changes | { deletions: true } | { error: string } {
+export function pushedPaths(root: string, refs: PushedRef[], fetchCeilingMs = 60_000): Changes | { deletions: true } | { error: string } {
   const live = refs.filter((r) => !zero.test(r.localSha));
   if (refs.length > 0 && live.length === 0) return { deletions: true };
   const head = gitOut(root, ["rev-parse", "HEAD"])?.trim();
   const paths = new Set<string>();
   const allBases = new Set<string>();
-  // A stale origin/main makes main's newer commits look like the branch's own after a rebase; offline, it stays.
-  if (live.length) gitOut(root, ["fetch", "--quiet", "--no-tags", "origin", "main"]);
+  // A stale origin/main makes main's newer commits look like the branch's own after a rebase. Offline, it stays as it
+  // is, which only checks more; a fetch that hangs is cut off, and then every check runs.
+  if (live.length) {
+    const f = spawnSync("git", ["fetch", "--quiet", "--no-tags", "origin", "main"], { cwd: root, env: cleanGitEnv(), stdio: "ignore", timeout: fetchCeilingMs, killSignal: "SIGKILL" });
+    if (f.signal || (f.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+      return { error: `git fetch origin main did not finish in ${fetchCeilingMs / 1000} s` };
+    }
+  }
   for (const r of live) {
     if (r.localRef.startsWith("refs/tags/") || r.remoteRef.startsWith("refs/tags/")) return { error: `a tag is pushed (${r.remoteRef})` };
     if (r.localSha !== head) return { error: `${r.localRef} is not HEAD, and the checks run on the working tree` };

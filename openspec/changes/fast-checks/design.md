@@ -72,7 +72,8 @@ names maps to that check.
 In the hook, what is pushed: lefthook passes git's refs on stdin (`use_stdin`) to `just quick-check --stdin`, which
 reads stdin only with that flag, so run by hand it never waits on a terminal or an open pipe. Each pushed commit is
 diffed against its merge base with `origin/main`, as CI sees the branch, so a change an earlier push brought is
-checked again (`origin/main` is fetched first: a stale one would count main's newer commits as the branch's), and
+checked again (`origin/main` is fetched first: a stale one would count main's newer commits as the branch's;
+offline it stays as it is, and a fetch still running after a minute is cut off and every local check runs), and
 against the remote's old commit when the push builds on it, plus the working tree's changes. After a rebase the old
 commit is not an ancestor and is left out: a diff from it would hold every change main brought, and the force push of
 #88 fell back to every check for it, since the
@@ -99,12 +100,15 @@ recipes and the workflows) and the aws-lc advisory watch get a job there each; `
 `advisories.yml` keep only their nightly and weekly runs. `required` passes a job skipped because its filter
 matched nothing, and fails one that ran and failed.
 
-The release dry runs stay separate workflows, on pull requests that change any workflow, the justfile, what their
-scripts import (`actions-check` keeps the paths covering the import graph of `scripts/release.ts` and, for the mod,
-`scripts/check/mod.ts`), and the build, packaging, lock and Cargo files. They are not required, and not scheduled,
-until switch-to-transcribe-cpp lands: Earful's build refuses whisper-rs before that (ADR 0022), so it would fail every
-time. That change makes them required (by moving their dry run into `ci.yml`) and adds the nightly run on `main`,
-skipped when `main` has not moved since the last green run and reported through `scripts/ci-issue.ts`.
+The release dry runs run on pull requests that change any workflow, the justfile, what their scripts import
+(`actions-check` keeps the paths covering the import graph of `scripts/release.ts` and, for the mod,
+`scripts/check/mod.ts`), and the build, packaging, lock and Cargo files. The mod's passes today, so it is the
+`mod-release` job of `ci.yml`, behind the `mod-release` filter, and `required` gates on it; `herdr-voice-release.yml`
+keeps the tagged release and runs on pull requests no more. Earful's stays in `earful-release.yml`, not required and
+not scheduled, until switch-to-transcribe-cpp lands: its build refuses whisper-rs before that (ADR 0022), so it fails
+on every pull request that triggers it, as expected. That change moves it into `ci.yml` behind `required` and adds
+the nightly run on `main`, skipped when `main` has not moved since the last green run and reported through
+`scripts/ci-issue.ts`.
 
 CodeQL runs on `main` and weekly, not on pull requests: `actions-check` (zizmor) covers workflows before the merge.
 
@@ -138,5 +142,6 @@ It has `issues: write` only, checks out `main`, and runs no pull request code.
 ## Risks
 
 - A wrong rule hides a broken check until CI. CI runs every affected check on the pull request, so nothing broken
-  merges; the unknown-file test and the fail-safe paths keep the gap small.
+  merges, except a broken Earful release until switch-to-transcribe-cpp gates its dry run; the unknown-file test and
+  the fail-safe paths keep the gap small.
 - Without CodeQL on pull requests a finding shows up after the merge, on `main`.

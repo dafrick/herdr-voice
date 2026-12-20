@@ -255,3 +255,38 @@ test("a release workflow's pull-request paths cover every workflow, the justfile
   assert.match(messages.join("\n"), /justfile/);
   assert.match(messages.join("\n"), /actions\.release-paths: .*scripts\/notices\.ts/);
 });
+
+/** A ci.yml with the mod's release dry run behind the `mod-release` filter. */
+const modReleaseCi = (paths: string[]) => `name: CI
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            mod-release:
+${paths.map((p) => `              - '${p}'`).join("\n")}
+  mod-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: nix develop -c just herdr-voice-release-pack
+`;
+
+test("ci.yml's mod-release filter covers every workflow, the justfile and what release.ts and mod.ts import", () => {
+  const files = {
+    "scripts/release.ts": 'import { a } from "./lib/a.ts";\n',
+    "scripts/lib/a.ts": "export const a = 1;\n",
+    "scripts/check/mod.ts": 'import { d } from "../dev.ts";\n',
+    "scripts/dev.ts": "export const d = 1;\n",
+  };
+  const all = [".github/workflows/**", "justfile", "scripts/release.ts", "scripts/lib/**", "scripts/check/mod.ts", "scripts/dev.ts"];
+  assert.deepEqual(checkActions(makeTree({ ...files, ".github/workflows/ci.yml": modReleaseCi(all) })), []);
+  const short = checkActions(makeTree({ ...files, ".github/workflows/ci.yml": modReleaseCi(all.filter((p) => p !== "scripts/dev.ts")) }));
+  assert.deepEqual(short.map((p) => `${p.rule}: ${p.message}`), ["actions.release-paths: the `mod-release` filter of the changes job does not cover scripts/dev.ts, which the release depends on"]);
+});
