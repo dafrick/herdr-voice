@@ -1,4 +1,4 @@
 {
-  "about": "The machines whose nights gate Earful's releases (nightly-performance design 9, 11): an id (owner-<id>), its IANA time zone, its night window in local time, and `since`, its first valid night, from which missed nights count. A machine without `since` has not started and blocks nothing. A new machine also needs its key in allowed_signers (scripts/perf/README.md).",
+  "about": "The machines whose nights gate Earful's releases (nightly-performance design 9, 11): an id (owner-<id>), its night window in UTC (`window_utc`, `HH:MM-HH:MM`; a night is dated by the UTC day its window starts), and `since`, its first valid night, from which missed nights count. A machine without `since` has not started and blocks nothing. A new machine also needs its key in allowed_signers (scripts/perf/README.md).",
   "machines": []
 }

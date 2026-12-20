@@ -246,57 +246,44 @@ export function reportMissing(gh: Gh, owner: string, machine: string, night: str
 
 // ---- The morning watch ----------------------------------------------------------------------------------------
 
-/** A machine of `scripts/perf/machines.json`: its id, time zone, night window, and its first valid night. */
+/**
+ * A machine of `scripts/perf/machines.json`: its id, its night window in UTC (`HH:MM-HH:MM`, across midnight when
+ * the end is earlier), and `since`, its first valid night. A night is dated by the UTC day its window starts.
+ */
 export interface Machine {
   id: string;
-  timezone: string;
-  window: { start: string; end: string };
+  window_utc: string;
   since?: string;
 }
 
 const machinesFile = join(repoRoot, "scripts/perf/machines.json");
+const windowPattern = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
 
 export function readMachines(file = machinesFile): Machine[] {
   const { machines } = JSON.parse(readFileSync(file, "utf8")) as { machines: Machine[] };
-  const hhmm = (v: unknown): v is string => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
   for (const m of machines) {
+    const extra = Object.keys(m).filter((k) => !["id", "window_utc", "since"].includes(k));
+    if (extra.length) throw new Error(`${file}: ${String(m.id)} has unknown keys: ${extra.join(", ")}`);
     if (!isGateSource(m.id)) throw new Error(`${file}: id ${JSON.stringify(m.id)} is not owner-<id>`);
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: m.timezone });
-    } catch {
-      throw new Error(`${file}: ${m.id}'s timezone ${JSON.stringify(m.timezone)} is not an IANA time zone`);
-    }
-    if (!hhmm(m.window?.start) || !hhmm(m.window?.end) || m.window.start >= m.window.end) throw new Error(`${file}: ${m.id}'s window must be HH:MM to a later HH:MM`);
+    const w = typeof m.window_utc === "string" ? m.window_utc.match(windowPattern) : null;
+    if (!w || `${w[1]}:${w[2]}` === `${w[3]}:${w[4]}`) throw new Error(`${file}: ${m.id}'s window_utc must be HH:MM-HH:MM, start and end different`);
     if (m.since !== undefined && !isDay(m.since)) throw new Error(`${file}: ${m.id}'s since must be a date`);
   }
   return machines;
 }
 
-/** The wall-clock parts of `t` in `tz`. */
-function wall(t: number, tz: string): { date: string; ms: number } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
-      .formatToParts(new Date(t))
-      .map((p) => [p.type, p.value]),
-  );
-  const date = `${parts.year}-${parts.month}-${parts.day}`;
-  return { date, ms: Date.parse(`${date}T${parts.hour}:${parts.minute}:${parts.second}Z`) };
-}
+const dayMs = 86_400_000;
 
-/** The instant `date` `time` is in `tz`. */
-function instant(date: string, time: string, tz: string): Date {
-  const asUtc = Date.parse(`${date}T${time}:00Z`);
-  let t = asUtc - (wall(asUtc, tz).ms - asUtc);
-  t = asUtc - (wall(t, tz).ms - t);
-  return new Date(t);
-}
-
-/** The machine's last night whose window has ended by `now`: its local date and when its window began. */
+/** The machine's last night whose window has ended by `now`: the UTC date it started on, and when it started. */
 export function lastNight(machine: Machine, now: Date): { night: string; start: Date } {
-  const today = wall(now.getTime(), machine.timezone).date;
-  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-  const night = now >= instant(today, machine.window.end, machine.timezone) ? today : yesterday;
-  return { night, start: instant(night, machine.window.start, machine.timezone) };
+  const [, sh, sm, eh, em] = machine.window_utc.match(windowPattern)!.map(Number);
+  const startOffset = (sh * 60 + sm) * 60_000;
+  let endOffset = (eh * 60 + em) * 60_000;
+  if (endOffset <= startOffset) endOffset += dayMs;
+  const today = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  for (let day = today; ; day -= dayMs) {
+    if (day + endOffset <= now.getTime()) return { night: new Date(day).toISOString().slice(0, 10), start: new Date(day + startOffset) };
+  }
 }
 
 /**

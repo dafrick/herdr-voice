@@ -654,7 +654,9 @@ top level and each job names its own. Each job runs one recipe (ADR 0019):
 3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
 
 `perf-watch.yml` runs every morning at 08:00 UTC. That is after the night window that `scripts/perf/machines.json`
-records for each machine (03:30 to 05:00 local time for the owner's). It has one job (`actions: read`,
+records for each machine in UTC (`window_utc`, for example `01:00-05:00`; no time zone is kept, so none is public,
+and the owner sets his when he adds his machine with agentos#39). A night is dated by the UTC day its window
+starts. It has one job (`actions: read`,
 `issues: write`), `just perf-watch-verify`. The job lists the ingest runs since the window began, and when no
 valid night is among them it opens or comments on the missing-run issue. It does not depend on the machine at
 all.
