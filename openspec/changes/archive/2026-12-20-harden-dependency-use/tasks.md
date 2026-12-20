@@ -54,5 +54,5 @@ upgrade to come back to: if the switch slips, releases wait for it.
 
 ## 9. Change log and archive
 
-- [ ] 9.1 `modules/earful/CHANGELOG.md` entries for the user-visible changes (in each pull request), including: no `xclip`/`xsel`, a remote `DISPLAY` refused, the clipboard clear by default after 60 s (0 keeps it; not on Wayland data-control), and a damaged model shown as not installed
-- [ ] 9.2 Archive the change
+- [x] 9.1 `modules/earful/CHANGELOG.md` entries for the user-visible changes (in each pull request), including: no `xclip`/`xsel`, a remote `DISPLAY` refused, the clipboard clear by default after 300 s (0 keeps it; not on Wayland data-control), and a damaged model shown as not installed
+- [x] 9.2 Archive the change
