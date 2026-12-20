@@ -32,4 +32,4 @@ notes = "The fuzz targets run only on a developer's machine and in CI's weekly f
 [[exemptions.r-efi]]
 version = "7.2.0"
 criteria = "safe-to-run"
-notes = "Not built for Linux, where the fuzz targets run: UEFI bindings, a dependency of getrandom only on UEFI targets. Assess it (ADR 0020) in the change that builds a fuzz target for that target. Approval pending (@dafrick); until a fuzz target builds for a UEFI target."
+notes = "Not built for Linux, where the fuzz targets run: UEFI bindings, a dependency of getrandom only on UEFI targets. Assess it (ADR 0020) in the change that builds a fuzz target for that target. Approved by @dafrick on 2026-12-20; until a fuzz target builds for a UEFI target."
