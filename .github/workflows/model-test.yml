@@ -36,10 +36,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Both architectures a release ships (switch-to-transcribe-cpp design 10): a new speech engine reaches no release
+  # before its model tests have passed on aarch64.
   model-test:
-    name: model-test
-    runs-on: ubuntu-24.04
+    name: model-test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

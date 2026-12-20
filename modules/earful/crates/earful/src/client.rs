@@ -261,7 +261,9 @@ fn running_error(err: ClientError) -> StartError {
 /// session (setsid) itself. A second start while one runs exits at once, so racing starters end with one service.
 fn spawn_service() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
-    Command::new(exe)
+    let mut command = Command::new(exe);
+    // The speech engine's run-time variables never reach the service (switch-to-transcribe-cpp design 4).
+    crate::variant::without_engine_variables(&mut command)
         .args(["serve", "--detach"])
         // A Wayland socket passed down by number belongs to the starter, not to a long-lived service, and
         // wayland-client takes it out of the environment in a way that is unsound in a threaded process

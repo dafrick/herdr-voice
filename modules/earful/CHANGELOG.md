@@ -6,6 +6,10 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ### Changes since 0.1.0-rc.2
 
+- The service never runs with a `TRANSCRIBE_*` variable from the environment it is started in: the CLI and the
+  release's start-up leave them out, and `earful serve` started by hand with one starts itself again without
+  them. Earful also refuses to load a GGUF file as a model, whatever its name; the dictation ends with
+  `error_model`.
 - Fix: `event.state` events are at least 250 ms apart also on a busy machine. The gap counted from when the service
   decided to send, so a send the machine delayed could leave the next one a little closer; it now counts from when
   the event went out.

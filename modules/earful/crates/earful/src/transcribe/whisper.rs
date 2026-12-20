@@ -398,7 +398,7 @@ impl Worker {
     /// the one checked is loaded, and one that changed during the load is dropped again.
     fn ensure(&mut self, model: &CheckedFile) -> Result<&mut Loaded, TranscribeError> {
         let path = model.path.as_path();
-        let file = model.unchanged()?;
+        let file = model.before_load()?;
         if self
             .loaded
             .as_ref()
@@ -463,7 +463,7 @@ impl Worker {
             ),
         };
         let path = file.path.clone();
-        let id = file.unchanged()?;
+        let id = file.before_load()?;
         // A detector is kept once parsed (its bytes are in memory); a request for another checked file loads that.
         if self
             .vad
