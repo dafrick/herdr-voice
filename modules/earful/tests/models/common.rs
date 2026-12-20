@@ -8,7 +8,7 @@ use earful::models::catalogue;
 use earful::transcribe::{CancelToken, Language, Request, Transcript, Vad};
 
 /// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.
-const MODELS_JSON: &str = include_str!("models.json");
+pub const MODELS_JSON: &str = include_str!("models.json");
 
 /// The multilingual Whisper models the tests run, smallest first.
 pub const TINY: &str = "ggml-tiny.bin";

@@ -356,3 +356,29 @@ fn missing_and_corrupt_models_fail_to_load() {
         "{result:?}"
     );
 }
+
+#[test]
+fn every_model_file_is_in_a_format_earful_opens() {
+    // switch-to-transcribe-cpp design 5: the format allowlist holds the magic of every model file the catalogue
+    // ships. models.json holds one file of each kind: Whisper (multilingual and English-only, two sizes) and
+    // Silero; the catalogue's other sizes come from the same Hugging Face repository in the same format.
+    let list: serde_json::Value = serde_json::from_str(crate::common::MODELS_JSON).unwrap();
+    for entry in list["models"].as_array().unwrap() {
+        let name = entry["name"].as_str().unwrap();
+        let Some(path) = crate::common::model(name) else {
+            return;
+        };
+        let mut magic = [0u8; 4];
+        std::io::Read::read_exact(&mut std::fs::File::open(&path).unwrap(), &mut magic).unwrap();
+        assert!(
+            earful::transcribe::MODEL_MAGICS.contains(&magic),
+            "{name} starts with {magic:02x?}"
+        );
+        assert!(
+            earful::transcribe::CheckedFile::unchecked(&path)
+                .open()
+                .is_ok(),
+            "{name}"
+        );
+    }
+}
