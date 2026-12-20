@@ -174,9 +174,10 @@ journey-timings-gen *results:
 
 # Merge the journey shards CI's journey jobs ran (in .dev/journeys/shards/), then check the demo GIF and the smoke coverage and write the summary, as an unsharded journey-check does (CI)
 [group('dev')]
-journey-shards-report:
+[positional-arguments]
+journey-shards-report *all:
     pnpm install --frozen-lockfile --ignore-scripts --silent
-    node scripts/dev.ts env -- node scripts/journeys/run.ts check --merge
+    node scripts/dev.ts env -- node scripts/journeys/run.ts check --merge "$@"
 
 # Check that the Rust code of every module, or of the modules named, is formatted (rustfmt); `just fmt` fixes it
 [group('check')]

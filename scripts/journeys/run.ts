@@ -258,9 +258,13 @@ export function readTimings(file = timingsFile): Record<string, number> {
 
 /**
  * The timing file after a run: each path that passed, with its duration; the paths it did not pass keep their time
- * from `before`, so a partial run forgets none. Sorted by path, for a stable diff.
+ * from `before`, so a partial run forgets none. Sorted by path, for a stable diff. Refuses results with no passing
+ * path that has a duration: they would rewrite nothing and look like fresh data.
  */
 export function timingsFrom(results: PathResult[], before: Record<string, number> = {}): Record<string, number> {
+  if (!results.some((r) => r.status === "passed" && typeof r.ms === "number")) {
+    throw new Error("journey-timings-gen: the results have no passing path with a duration; take them from a run on main that ran the journeys");
+  }
   const t: Record<string, number> = { ...before };
   for (const r of results) if (r.status === "passed" && typeof r.ms === "number") t[r.id] = Math.round(r.ms);
   return Object.fromEntries(Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1)));

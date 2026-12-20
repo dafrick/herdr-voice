@@ -226,7 +226,13 @@ jobs:
           key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-${{ hashFiles('modules/*/Cargo.lock') }}
           restore-keys: |
             cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-
-      - name: Run this shard of the journeys
+      # On main every journey runs: a pull request merged without a rebase is checked there (main-red), and the run
+      # gives journey-timings-gen every path's time.
+      - name: Run this shard of every journey
+        if: github.event_name == 'push'
+        run: nix develop -c just journey-check all
+      - name: Run this shard of the journeys the pull request selects
+        if: github.event_name != 'push'
         run: nix develop -c just journey-check
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -270,7 +276,11 @@ jobs:
         with:
           pattern: journey-shard-*
           path: .dev/journeys/shards
-      - name: Merge the journey shards
+      - name: Merge the shards of every journey
+        if: github.event_name == 'push'
+        run: nix develop -c just journey-shards-report all
+      - name: Merge the shards of the journeys the pull request selects
+        if: github.event_name != 'push'
         run: nix develop -c just journey-shards-report
       # The storyboards of the journeys that ran, and the screenshots of any that failed (ADR 0021). A run with no
       # journey uploads nothing.

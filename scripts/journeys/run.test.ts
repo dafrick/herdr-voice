@@ -192,6 +192,17 @@ test("the timing file: each path's duration from a run's passing results", () =>
   ];
   // Kept from before: paths this run did not pass, so a partial run never forgets a time.
   assert.deepEqual(timingsFrom(results, { b: 5000, a: 1 }), { a: 1235, b: 5000 });
+  // A run with no passing path that has a duration (none ran, or results from before durations) is refused, not
+  // written as "no change".
+  for (const none of [[], results.slice(1)]) assert.throws(() => timingsFrom(none, { a: 1 }), /no passing path with a duration/);
+});
+
+test("ci.yml: a push to main runs every journey, sharded, and the merge checks all of them", () => {
+  const ci = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const job = (name: string) => ci.slice(ci.indexOf(`\n  ${name}:\n`), ci.indexOf("\n\n  ", ci.indexOf(`\n  ${name}:\n`) + 1));
+  const steps = (text: string, recipe: string) => [...text.matchAll(new RegExp(`if: (.*)\\n\\s+run: nix develop -c just ${recipe}(.*)`, "g"))].map((m) => `${m[1]} -> ${recipe}${m[2]}`);
+  assert.deepEqual(steps(job("journey-shard"), "journey-check"), ["github.event_name == 'push' -> journey-check all", "github.event_name != 'push' -> journey-check"]);
+  assert.deepEqual(steps(job("journeys"), "journey-shards-report"), ["github.event_name == 'push' -> journey-shards-report all", "github.event_name != 'push' -> journey-shards-report"]);
 });
 
 test("journey-check takes --shard=i/n and --merge besides `all`, and refuses anything else", () => {
