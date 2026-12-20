@@ -48,6 +48,12 @@ One `## <version>` section per release, exactly the version (no date). The secti
   starts after a crash stops the `wl-copy` the crashed one left serving.
 - `result.copy` removes control characters from the text, as every delivery already did.
 - A service started by the CLI no longer inherits `WAYLAND_SOCKET`.
+- Cancelling a model download, or stopping the service, ends a download at once, even while the server sends
+  nothing. A download that receives less than 64 KiB in a minute is cut and retried, then fails, instead of running
+  for ever.
+- A download that stops unexpectedly reports `failed` instead of staying "downloading".
+- Downloads offer only the X25519MLKEM768 and X25519 key exchanges, and no longer accept
+  `cdn-lfs*.huggingface.co`, which Hugging Face no longer uses.
 
 ## 0.1.0-rc.2
 

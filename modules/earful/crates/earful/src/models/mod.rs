@@ -31,7 +31,7 @@ use crate::config::{ConfigError, Store};
 use crate::events::Hub;
 use crate::transcribe::{CheckedFile, FileId, file_id, file_id_of};
 use catalogue::{Catalogue, Entry};
-use download::{DownloadError, Fetch};
+use download::{Cancel, DownloadError, Fetch};
 
 /// Why a models call was refused.
 #[derive(Debug)]
@@ -62,7 +62,8 @@ impl std::fmt::Display for ModelError {
 /// A download in progress.
 #[derive(Debug)]
 struct Running {
-    cancel: Arc<AtomicBool>,
+    /// Its cancel, which also shuts its download's agent down (harden-dependency-use design 7).
+    cancel: Arc<Cancel>,
     /// Past the commit: the file is in place and the model selected; it can no longer be cancelled.
     committed: bool,
 }
@@ -118,6 +119,37 @@ fn hash_checked(path: &Path, cancel: &AtomicBool) -> Result<(String, FileId), Do
         )));
     }
     Ok((digest, id))
+}
+
+/// The end of an install thread, in its `Drop`: the install leaves `running` and `active`, and when the thread
+/// stopped before it published how the install ended (a panic), `failed` is published for it.
+struct Ended {
+    models: Models,
+    entry: Entry,
+    /// Set once `installed`, `cancelled` or `failed` was published.
+    published: bool,
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let inner = &self.models.inner;
+        inner
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.entry.id);
+        if !self.published {
+            let received =
+                fs::metadata(self.models.partial_path(&self.entry)).map_or(0, |m| m.len());
+            self.models.publish(
+                &self.entry,
+                ModelProgressState::Failed,
+                received,
+                Some("the install stopped unexpectedly; try again".into()),
+            );
+        }
+        inner.active.send_modify(|n| *n = n.saturating_sub(1));
+    }
 }
 
 /// How an install ended.
@@ -381,7 +413,7 @@ impl Models {
     pub fn cancel_all(&self) {
         if let Ok(running) = self.inner.running.lock() {
             for job in running.values().filter(|j| !j.committed) {
-                job.cancel.store(true, Ordering::Relaxed);
+                job.cancel.cancel();
             }
         }
     }
@@ -407,7 +439,7 @@ impl Models {
     /// nothing more.
     pub fn install(&self, id: &str) -> Result<(), ModelError> {
         let (entry, companion) = self.entry(id)?;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(Cancel::default());
         {
             let mut running = self.running()?;
             if running.contains_key(id) {
@@ -426,6 +458,13 @@ impl Models {
         let spawned = std::thread::Builder::new()
             .name(format!("earful-install-{id}"))
             .spawn(move || {
+                // However the thread ends, a panic in ureq, rustls or Earful included, the install leaves
+                // `running` and `active`, and its subscribers hear how it ended.
+                let mut guard = Ended {
+                    models: models.clone(),
+                    entry: entry.clone(),
+                    published: false,
+                };
                 let end = if companion {
                     models.run_companion(&entry, &cancel)
                 } else {
@@ -435,6 +474,7 @@ impl Models {
                     running.remove(&entry.id);
                 }
                 models.refresh_needs();
+                guard.published = true;
                 match end {
                     End::Installed => models.publish(
                         &entry,
@@ -452,7 +492,6 @@ impl Models {
                         models.publish(&entry, ModelProgressState::Failed, received, Some(detail))
                     }
                 }
-                models.inner.active.send_modify(|n| *n -= 1);
             });
         if let Err(err) = spawned {
             if let Ok(mut running) = self.inner.running.lock() {
@@ -473,7 +512,7 @@ impl Models {
     }
 
     /// Installs the companion alone (`models.install` of its id): download, verify, rename; nothing is selected.
-    fn run_companion(&self, entry: &Entry, cancel: &AtomicBool) -> End {
+    fn run_companion(&self, entry: &Entry, cancel: &Cancel) -> End {
         let _one_at_a_time = self.inner.vad_fetch.lock();
         self.publish(entry, ModelProgressState::Downloading, 0, None);
         let mut progress = |received: u64| {
@@ -519,7 +558,7 @@ impl Models {
         Ok(placed)
     }
 
-    fn run_install(&self, entry: &Entry, cancel: &AtomicBool) -> End {
+    fn run_install(&self, entry: &Entry, cancel: &Cancel) -> End {
         let ended = |err: DownloadError, received: u64| match err {
             DownloadError::Cancelled => End::Cancelled(received),
             err => End::Failed(err.to_string(), received),
@@ -663,7 +702,7 @@ impl Models {
     fn fetch(
         &self,
         entry: &Entry,
-        cancel: &AtomicBool,
+        cancel: &Cancel,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), DownloadError> {
         fs::create_dir_all(&self.inner.dir)?;
@@ -682,7 +721,7 @@ impl Models {
         let running = self.running()?;
         Ok(match running.get(id) {
             Some(job) if !job.committed => {
-                job.cancel.store(true, Ordering::Relaxed);
+                job.cancel.cancel();
                 true
             }
             _ => false,
@@ -769,7 +808,7 @@ mod tests {
         models.inner.running.lock().unwrap().insert(
             id.into(),
             Running {
-                cancel: Arc::new(AtomicBool::new(false)),
+                cancel: Arc::default(),
                 committed: false,
             },
         );
@@ -802,7 +841,7 @@ mod tests {
         std::fs::write(tmp.path().join("ggml-w.bin"), b"wwww").unwrap();
         std::fs::write(tmp.path().join("ggml-v.bin"), b"vvv").unwrap();
         // The companion's check before the install, then the model's own.
-        let end = models.run_install(&entry("w", b"wwww"), &AtomicBool::new(false));
+        let end = models.run_install(&entry("w", b"wwww"), &download::Cancel::default());
         assert!(matches!(end, End::Installed));
         assert!(models.checked("w").is_ok());
         assert!(models.checked_vad().unwrap().is_ok());
@@ -861,5 +900,55 @@ mod tests {
         let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
         assert!(results.iter().all(|r| r.is_ok()), "{results:?}");
         assert_eq!(models.hashed(), 1, "one file was hashed by several checks");
+    }
+
+    #[test]
+    fn an_install_thread_that_panics_still_ends_its_install() {
+        // A panic in ureq, rustls or Earful unwinds through the guard: the install leaves `running` and `active`,
+        // and `failed` is published, so the model is not left "downloading" and the service can still idle.
+        let tmp = tempfile::Builder::new()
+            .prefix("models-guard-")
+            .tempdir()
+            .unwrap();
+        let entry = Entry {
+            id: "w".into(),
+            file: "ggml-w.bin".into(),
+            url: "https://127.0.0.1/w".into(),
+            sha256: "00".into(),
+            size_bytes: 4,
+            english_only: false,
+        };
+        let store = Store::new(
+            crate::config::defaults(),
+            None,
+            Catalogue::new(vec![entry.clone()]),
+        );
+        let hub = Hub::default();
+        let models = Models::new(tmp.path().into(), Fetch::default(), hub.clone(), store);
+        let mut events = hub.subscribe_models();
+        models.inner.running.lock().unwrap().insert(
+            "w".into(),
+            Running {
+                cancel: Arc::default(),
+                committed: false,
+            },
+        );
+        models.inner.active.send_modify(|n| *n += 1);
+        let guard = Ended {
+            models: models.clone(),
+            entry,
+            published: false,
+        };
+        let panicked = std::thread::spawn(move || {
+            let _guard = guard;
+            panic!("a bug in the download");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(models.inner.running.lock().unwrap().is_empty());
+        assert_eq!(*models.watch_active().borrow(), 0);
+        let ended = events.try_recv().unwrap();
+        assert_eq!(ended.state, ModelProgressState::Failed);
+        assert!(ended.detail.unwrap().contains("stopped unexpectedly"));
     }
 }

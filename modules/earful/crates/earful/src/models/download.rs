@@ -9,9 +9,9 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -19,6 +19,54 @@ use super::catalogue::Entry;
 
 /// The most redirects followed for one request.
 const MAX_REDIRECTS: usize = 5;
+
+/// The stall watchdog (harden-dependency-use design 7): an attempt that receives less than this many bytes in
+/// [`Fetch::stall_window`] is cut and counts as a broken transfer, so a server that drips a byte now and then
+/// (each read inside the read timeout) cannot hold an install for ever.
+const STALL_BYTES: u64 = 64 * 1024;
+
+/// Stops an install: the flag every loop checks, and the agent of the transfer in progress. Cancelling shuts that
+/// agent down, which makes a read blocked on the network fail at once instead of after the read timeout. Name
+/// resolution and connecting are not interrupted (they are bounded by [`Fetch::timeout`]). It reads as the flag.
+#[derive(Debug, Default)]
+pub struct Cancel {
+    flag: AtomicBool,
+    agent: Mutex<Option<ureq::Agent>>,
+}
+
+impl Cancel {
+    /// Cancels: sets the flag and shuts the current agent down.
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Relaxed);
+        let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(agent) = agent {
+            agent.shutdown();
+        }
+    }
+
+    /// Makes `agent` the one [`Cancel::cancel`] shuts down. `Cancelled` when that already happened: the flag is
+    /// read under the same lock, so a cancel can never miss the agent.
+    fn attach(&self, agent: &ureq::Agent) -> Result<(), DownloadError> {
+        let mut slot = self.agent.lock().unwrap_or_else(|e| e.into_inner());
+        if self.flag.load(Ordering::Relaxed) {
+            return Err(DownloadError::Cancelled);
+        }
+        *slot = Some(agent.clone());
+        Ok(())
+    }
+
+    /// Forgets the agent of a download that ended.
+    fn detach(&self) {
+        self.agent.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
+impl std::ops::Deref for Cancel {
+    type Target = AtomicBool;
+    fn deref(&self) -> &AtomicBool {
+        &self.flag
+    }
+}
 
 /// How a download behaves. [`Fetch::default`] is what the service uses; tests shorten the waits.
 #[derive(Debug, Clone)]
@@ -29,8 +77,10 @@ pub struct Fetch {
     pub retry_delay: Duration,
     /// The shortest gap between two progress reports.
     pub progress_interval: Duration,
-    /// How long connecting, the response head and each read may take.
+    /// How long resolving the host name, connecting, the response head and each read may take.
     pub timeout: Duration,
+    /// The stall watchdog's window: less than 64 KiB in this long cuts the attempt.
+    pub stall_window: Duration,
     /// Allows `http://127.0.0.1:<port>` URLs as well as Hugging Face's hosts, for the fixture server of the tests.
     /// Exists only in `test-mode` builds, never in a release.
     #[cfg(feature = "test-mode")]
@@ -47,6 +97,7 @@ impl Default for Fetch {
             retry_delay: Duration::from_secs(1),
             progress_interval: Duration::from_millis(250),
             timeout: Duration::from_secs(30),
+            stall_window: Duration::from_secs(60),
             #[cfg(feature = "test-mode")]
             allow_loopback_http: false,
             #[cfg(feature = "test-mode")]
@@ -109,12 +160,15 @@ impl From<io::Error> for DownloadError {
 }
 
 /// The TLS settings: the aws-lc-rs provider with only its TLS 1.3 cipher suites, so no older version can be
-/// negotiated, and its key exchange groups, which put X25519MLKEM768 first.
+/// negotiated, and only two groups for the handshake (harden-dependency-use design 7): the hybrid
+/// X25519MLKEM768 first, then plain X25519. The NIST curves and the other hybrids are never offered.
 fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    use rustls::crypto::aws_lc_rs::kx_group;
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider
         .cipher_suites
         .retain(|suite| matches!(suite, rustls::SupportedCipherSuite::Tls13(_)));
+    provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::X25519];
     Arc::new(provider)
 }
 
@@ -214,6 +268,8 @@ fn agent(fetch: &Fetch, proxy: Option<ureq::Proxy>) -> ureq::Agent {
         .max_redirects(0)
         .max_redirects_will_error(false)
         .user_agent(concat!("earful/", env!("CARGO_PKG_VERSION")))
+        // Resolution is not interrupted by `Agent::shutdown`, so it gets its own limit.
+        .timeout_resolve(Some(fetch.timeout))
         .timeout_connect(Some(fetch.timeout))
         .timeout_recv_response(Some(fetch.timeout))
         .timeout_per_read(Some(fetch.timeout))
@@ -221,12 +277,11 @@ fn agent(fetch: &Fetch, proxy: Option<ureq::Proxy>) -> ureq::Agent {
     config.build().new_agent()
 }
 
-/// Whether `host` is one of Hugging Face's: `huggingface.co`, its CDN (`*.hf.co`, where the pinned URLs redirect
-/// as of 2026-12, and the older `cdn-lfs*.huggingface.co`).
+/// Whether `host` is one of Hugging Face's: `huggingface.co` or its CDN (`*.hf.co`, where the pinned URLs redirect
+/// as of 2026-12). The older `cdn-lfs*.huggingface.co` no longer resolves and is refused (harden-dependency-use
+/// design 7).
 fn hugging_face_host(host: &str) -> bool {
-    host == "huggingface.co"
-        || (host.ends_with(".hf.co") && host.len() > ".hf.co".len())
-        || (host.starts_with("cdn-lfs") && host.ends_with(".huggingface.co"))
+    host == "huggingface.co" || (host.ends_with(".hf.co") && host.len() > ".hf.co".len())
 }
 
 /// Refuses every URL but `https://` to a Hugging Face host on the default port (and `http://127.0.0.1:<port>` in
@@ -301,7 +356,7 @@ pub fn download(
     entry: &Entry,
     partial: &Path,
     fetch: &Fetch,
-    cancel: &AtomicBool,
+    cancel: &Cancel,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
     check_url(&entry.url, fetch)?;
@@ -314,6 +369,21 @@ pub fn download(
         );
     }
     let agent = agent(fetch, proxy);
+    cancel.attach(&agent)?;
+    let result = attempts(&agent, entry, partial, fetch, cancel, progress);
+    cancel.detach();
+    result
+}
+
+/// [`download`]'s attempts, with backoff between them.
+fn attempts(
+    agent: &ureq::Agent,
+    entry: &Entry,
+    partial: &Path,
+    fetch: &Fetch,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), DownloadError> {
     let mut delay = fetch.retry_delay;
     let mut last_error = String::from("no attempt was made");
     let mut validator: Option<String> = None;
@@ -322,15 +392,20 @@ pub fn download(
             sleep_unless_cancelled(delay, cancel)?;
             delay = delay.saturating_mul(2);
         }
-        match one_attempt(
-            &agent,
+        let outcome = one_attempt(
+            agent,
             entry,
             partial,
             fetch,
             cancel,
             progress,
             &mut validator,
-        ) {
+        );
+        // A read that failed because a cancel shut the agent down is a cancel, not a network error.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(DownloadError::Cancelled);
+        }
+        match outcome {
             Ok(Attempt::Complete) => return finish(entry, partial, cancel),
             Ok(Attempt::Retry(why)) => last_error = why,
             Err(err) => {
@@ -558,10 +633,22 @@ fn one_attempt(
         }
     };
     report(have, false);
+    let mut window = (Instant::now(), have);
     loop {
         if cancel.load(Ordering::Relaxed) {
             file.flush()?;
             return Err(DownloadError::Cancelled);
+        }
+        if window.0.elapsed() >= fetch.stall_window {
+            if have - window.1 < STALL_BYTES {
+                file.flush()?;
+                report(have, true);
+                return Ok(Attempt::Retry(format!(
+                    "the transfer stalled (less than 64 KiB in {} s)",
+                    fetch.stall_window.as_secs()
+                )));
+            }
+            window = (Instant::now(), have);
         }
         let n = match body.read(&mut buf) {
             Ok(0) => break,
@@ -601,7 +688,6 @@ mod tests {
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/x/ggml-tiny.bin",
             "https://us.aws.cdn.hf.co/xet-bridge-us/abc?sig=1",
             "https://cas-bridge.xethub.hf.co/x",
-            "https://cdn-lfs-us-1.huggingface.co/x",
             "https://HuggingFace.co:443/x",
         ] {
             assert!(check_url(ok, &fetch).is_ok(), "{ok}");
@@ -615,6 +701,9 @@ mod tests {
             "https://user@huggingface.co/x",
             "https://huggingface.co:8443/x",
             "http://127.0.0.1:80/x",
+            // The old LFS CDN no longer resolves (2026-12-19), so it is no longer allowed.
+            "https://cdn-lfs-us-1.huggingface.co/x",
+            "https://cdn-lfs.huggingface.co/x",
             "file:///etc/passwd",
             "huggingface.co/x",
         ] {
@@ -753,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn tls_is_1_3_only_with_hybrid_key_exchange_first() {
+    fn tls_is_1_3_only_with_hybrid_key_exchange_first_and_x25519_only_after_it() {
         let provider = crypto_provider();
         assert!(!provider.cipher_suites.is_empty());
         assert!(
@@ -762,10 +851,61 @@ mod tests {
                 .iter()
                 .all(|s| matches!(s, rustls::SupportedCipherSuite::Tls13(_)))
         );
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
         assert_eq!(
-            provider.kx_groups[0].name(),
-            rustls::NamedGroup::X25519MLKEM768
+            groups,
+            [
+                rustls::NamedGroup::X25519MLKEM768,
+                rustls::NamedGroup::X25519
+            ]
         );
+    }
+
+    /// The restricted key exchange against the real hosts: the built-in voice activity model (under 1 MiB) from
+    /// `huggingface.co`, redirected to its CDN. Needs the internet, so it runs only when asked:
+    /// `cargo test -p earful --lib real_download -- --ignored`.
+    #[test]
+    #[ignore = "downloads from huggingface.co"]
+    fn a_real_download_with_the_restricted_key_exchange() {
+        let vad = crate::models::catalogue::Catalogue::builtin()
+            .vad()
+            .cloned()
+            .unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("real-dl-")
+            .tempdir()
+            .unwrap();
+        let partial = dir.path().join("vad.partial");
+        let mut last = 0;
+        download(
+            &vad,
+            &partial,
+            &Fetch::default(),
+            &Cancel::default(),
+            &mut |n| last = n,
+        )
+        .unwrap();
+        assert_eq!(last, vad.size_bytes);
+    }
+
+    #[test]
+    fn a_cancel_shuts_the_agent_down_and_one_after_it_refuses_the_next() {
+        let agent = agent(&Fetch::default(), None);
+        let cancel = Cancel::default();
+        cancel.attach(&agent).unwrap();
+        cancel.cancel();
+        assert!(cancel.load(Ordering::Relaxed));
+        // Shut down: a clone fails new requests at once, without a network.
+        let refused = agent.get("https://huggingface.co/x").call();
+        assert!(
+            matches!(&refused, Err(ureq::Error::Io(e)) if e.kind() == io::ErrorKind::NotConnected),
+            "{refused:?}"
+        );
+        // A download that starts after the cancel never attaches.
+        assert!(matches!(
+            cancel.attach(&agent),
+            Err(DownloadError::Cancelled)
+        ));
     }
 
     #[test]

@@ -28,10 +28,10 @@
 
 ## 5. Downloads
 
-- [ ] 5.1 Keep each install's `ureq::Agent`; `shutdown()` on cancel and on stop
-- [ ] 5.2 Drop guard in the install thread: remove `running`, decrement `active`, publish `failed` unless `done` or `cancelled` was published
-- [ ] 5.3 Stall watchdog (64 KiB in 60 s) and `timeout_resolve` of 30 s
-- [ ] 5.4 Offer only X25519MLKEM768 and X25519; check a real download from `huggingface.co` and `us.aws.cdn.hf.co` with the restricted provider and record it in the pull request; remove `cdn-lfs*.huggingface.co` from `is_hf_host`, its test (to the refused cases) and `add-voice-dictation`'s design
+- [x] 5.1 Keep each install's `ureq::Agent`; `shutdown()` on cancel and on stop
+- [x] 5.2 Drop guard in the install thread: remove `running`, decrement `active`, publish `failed` unless `done` or `cancelled` was published
+- [x] 5.3 Stall watchdog (64 KiB in 60 s) and `timeout_resolve` of 30 s
+- [x] 5.4 Offer only X25519MLKEM768 and X25519; check a real download from `huggingface.co` and `us.aws.cdn.hf.co` with the restricted provider and record it in the pull request; remove `cdn-lfs*.huggingface.co` from `is_hf_host`, its test (to the refused cases) and `add-voice-dictation`'s design
 
 ## 6. Fuzzing
 
