@@ -1,0 +1,105 @@
+{
+  "about": "What each case of `no_speech_matches_the_baseline` (noise.rs) gave each model on whisper-rs 0.16 and whisper.cpp 1.8.3, straight to the model, past the energy gate and the voice activity model, on the CPU (switch-to-transcribe-cpp design 7). Recorded with EARFUL_NO_SPEECH_BASELINE=record.",
+  "models": {
+    "ggml-base.bin": {
+      "de-erlkoenig, then 5 s of silence": {
+        "text": "Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm."
+      },
+      "de-erlkoenig, then 5 s of the fan": {
+        "text": "Wer reitet zu spät doch nach und winn? Es ist der Vater mit seinem Kind. Er hat den Knappen wohl in dem Arm. Er fasst ihn sicher, er hält den Warm."
+      },
+      "en-raven, then 5 s of silence": {
+        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping,"
+      },
+      "en-raven, then 5 s of the fan": {
+        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping."
+      },
+      "hiss": {
+        "text": "you"
+      },
+      "hum": {
+        "text": "you"
+      },
+      "knocks": {
+        "text": "Thank you."
+      },
+      "noise bursts": {
+        "text": "Thanks for watching!"
+      },
+      "noise-cough": {
+        "text": "AHH! AHH! AHH! AHH! AHH!"
+      },
+      "noise-keyboard": {
+        "text": "Thank you."
+      },
+      "noise-lip-smack": {
+        "text": "Thanks for watching!"
+      },
+      "noise-room-fan": {
+        "text": "Thank you."
+      },
+      "silence": {
+        "text": "you"
+      },
+      "speech, then 5 s of silence": {
+        "text": "This is a Librevox recording. All Librevox"
+      },
+      "speech, then 5 s of the fan": {
+        "text": "This is a Librevox recording. All Librevox."
+      },
+      "typing": {
+        "text": "Thank you."
+      }
+    },
+    "ggml-tiny.bin": {
+      "de-erlkoenig, then 5 s of silence": {
+        "text": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm."
+      },
+      "de-erlkoenig, then 5 s of the fan": {
+        "text": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm."
+      },
+      "en-raven, then 5 s of silence": {
+        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,"
+      },
+      "en-raven, then 5 s of the fan": {
+        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping."
+      },
+      "hiss": {
+        "text": "you"
+      },
+      "hum": {
+        "text": "you"
+      },
+      "knocks": {
+        "no_speech": true
+      },
+      "noise bursts": {
+        "text": "Thank you."
+      },
+      "noise-cough": {
+        "text": "AHH!"
+      },
+      "noise-keyboard": {
+        "text": "Thank you."
+      },
+      "noise-lip-smack": {
+        "text": "Thank you."
+      },
+      "noise-room-fan": {
+        "no_speech": true
+      },
+      "silence": {
+        "text": "you"
+      },
+      "speech, then 5 s of silence": {
+        "text": "This is a LibreVox recording. All LibreVox."
+      },
+      "speech, then 5 s of the fan": {
+        "text": "This is a LibreVox recording. All LibreVox."
+      },
+      "typing": {
+        "text": "Thank you."
+      }
+    }
+  }
+}

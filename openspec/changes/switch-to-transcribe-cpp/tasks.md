@@ -6,7 +6,7 @@
 
 ## 1. Before the switch (works with whisper-rs)
 
-- [ ] 1.1 No-speech baseline: a model test that feeds silence, the synthetic noises, the four noise fixtures and each speech fixture followed by 5 s of silence or fan noise straight to the model (a test-mode-only option past the energy gate and the voice activity model), for `tiny` and `base` on the CPU, with today's outcomes in `tests/models/no-speech-baseline.json` (design 7)
+- [x] 1.1 No-speech baseline: a model test that feeds silence, the synthetic noises, the four noise fixtures and each speech fixture followed by 5 s of silence or fan noise straight to the model (a test-mode-only option past the energy gate and the voice activity model), for `tiny` and `base` on the CPU, with today's outcomes in `tests/models/no-speech-baseline.json` (design 7)
 - [ ] 1.2 Start the service without `TRANSCRIBE_*` variables: `spawn_service`, the exec in `variant::start`, and one re-exec of `serve` without `libexec/`; a test with `TRANSCRIBE_DUMP_DIR` set (design 4)
 - [ ] 1.3 Refuse a GGUF file before a model load (`error_model`), and a unit test that every catalogue entry is a `.bin` (design 5)
 - [ ] 1.4 An aarch64 job in the model test workflow, on `ubuntu-22.04-arm` (design 10)
