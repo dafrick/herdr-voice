@@ -31,6 +31,7 @@ jobs:
       lock: ${{ steps.filter.outputs.lock }}
       models: ${{ steps.filter.outputs.models }}
       advisories: ${{ steps.filter.outputs.advisories }}
+      mod-release: ${{ steps.filter.outputs.mod-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +77,27 @@ jobs:
               - 'scripts/advisory-watch.ts'
               - '.github/workflows/advisories.yml'
               - '.github/workflows/ci.yml'
+            # The mod's release dry run: the workflows, the justfiles, what scripts/release.ts and scripts/check/mod.ts
+            # import (actions-check keeps this list covering it), the toolchain, and the mod's packaging and files.
+            mod-release:
+              - '.github/workflows/**'
+              - 'justfile'
+              - 'scripts/release.ts'
+              - 'scripts/lib/**'
+              - 'scripts/check/release.ts'
+              - 'scripts/check/earful-lock.ts'
+              - 'scripts/notices.ts'
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
+              - 'rust-toolchain.toml'
+              - 'scripts/check/mod.ts'
+              - 'scripts/dev.ts'
+              - 'modules/herdr-voice/justfile'
+              - 'modules/herdr-voice/CHANGELOG.md'
+              - 'modules/herdr-voice/RECIPE.md'
+              - 'modules/herdr-voice/preview.png'
+              - 'modules/herdr-voice/mod/**'
 
   check:
     name: check
@@ -204,6 +226,34 @@ jobs:
       - name: Check earful.lock.json against its Earful release
         run: nix develop -c just earful-lock-verify
 
+  # The mod's release without publishing it (herdr-voice-release.yml's pack and dry run), on changes the `mod-release`
+  # filter names; `required` gates on it. herdr-voice-release.yml keeps the tagged release and the journeys it needs.
+  mod-release:
+    name: mod-release
+    needs: changes
+    if: needs.changes.outputs.mod-release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release check asks whether HEAD is on origin/main.
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          gc-max-store-size-linux: 8G
+          save: false
+      - name: Check earful.lock.json against its Earful release
+        run: nix develop -c just earful-lock-verify
+      - name: Check and zip the mod
+        run: nix develop -c just herdr-voice-release-pack
+      - name: Check the release without publishing it
+        run: nix develop -c just release-publish herdr-voice
+
   # Earful with real models, on pull requests that touch modules/earful/tests/models/PATHS (the `models` filter).
   # model-test.yml runs the same recipe every night on main; this job restores its model cache and saves nothing.
   model-test:
@@ -255,12 +305,13 @@ jobs:
 
   # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and every other job
   # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
-  # `actions-check` allows, so it needs no checkout and no Nix. The release dry runs are separate workflows and not
-  # required until switch-to-transcribe-cpp lands, since Earful's refuse to build before it (fast-checks design 3).
+  # `actions-check` allows, so it needs no checkout and no Nix. The mod's release dry run is the `mod-release` job;
+  # Earful's is in earful-release.yml and joins this job in switch-to-transcribe-cpp, since its builds refuse to run
+  # before it (fast-checks design 3).
   required:
     name: required
     if: always()
-    needs: [changes, check, flake, earful-lock, model-test, advisory-watch]
+    needs: [changes, check, flake, earful-lock, model-test, advisory-watch, mod-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -275,5 +326,7 @@ jobs:
           (needs.model-test.result != 'success' &&
           !(needs.model-test.result == 'skipped' && needs.changes.outputs.models != 'true')) ||
           (needs.advisory-watch.result != 'success' &&
-          !(needs.advisory-watch.result == 'skipped' && needs.changes.outputs.advisories != 'true'))
+          !(needs.advisory-watch.result == 'skipped' && needs.changes.outputs.advisories != 'true')) ||
+          (needs.mod-release.result != 'success' &&
+          !(needs.mod-release.result == 'skipped' && needs.changes.outputs.mod-release != 'true'))
         run: exit 1

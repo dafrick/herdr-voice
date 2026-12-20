@@ -69,8 +69,10 @@ export const modelWorkflow = `${workflowDir}/ci.yml`;
 /** Each release workflow and the scripts its jobs run, whose imports its pull-request paths must cover. */
 export const releaseEntries: Record<string, string[]> = {
   [`${workflowDir}/earful-release.yml`]: ["scripts/release.ts"],
-  [`${workflowDir}/herdr-voice-release.yml`]: ["scripts/release.ts", "scripts/check/mod.ts"],
 };
+
+/** The mod's release dry run: a ci.yml job behind a filter of the changes job, which must cover the same. */
+export const modRelease = { workflow: `${workflowDir}/ci.yml`, job: "mod-release", filter: "mod-release", entries: ["scripts/release.ts", "scripts/check/mod.ts"] };
 export const modelPathsFile = "modules/earful/tests/models/PATHS";
 
 /** Variables that change what the shell, just, Nix or the dynamic loader run, refused in any `env:`. */
@@ -296,6 +298,7 @@ export function importClosure(root: string, start: string[]): string[] {
 
 /** A release workflow's pull-request paths must cover the workflows, the justfile and what its scripts import. */
 function checkReleasePaths(root: string, file: string, doc: Node): Problem[] {
+  if (file === modRelease.workflow && get(get(doc, "jobs"), modRelease.job)) return checkModReleaseFilter(root, file, doc);
   const entries = releaseEntries[file];
   if (!entries) return [];
   const paths = get(get(get(doc, "on"), "pull_request"), "paths");
@@ -307,6 +310,21 @@ function checkReleasePaths(root: string, file: string, doc: Node): Problem[] {
     line: (paths ?? get(doc, "on"))?.line ?? 1,
     rule: "actions.release-paths",
     message: `\`on.pull_request.paths\` does not cover ${f === ".github/workflows/x.yml" ? "every workflow (`.github/workflows/**`)" : f}, which the release depends on`,
+  }));
+}
+
+/** ci.yml's `mod-release` filter must cover the workflows, the justfile and what the mod's release scripts import. */
+function checkModReleaseFilter(root: string, file: string, doc: Node): Problem[] {
+  const steps = get(get(get(doc, "jobs"), "changes"), "steps");
+  const filter = steps?.kind === "seq" ? steps.items.find((st) => { const u = get(st, "uses"); return u?.kind === "scalar" && u.value.startsWith("dorny/paths-filter@"); }) : undefined;
+  const filters = get(get(filter, "with"), "filters");
+  const globs = (filters?.kind === "scalar" ? filterGlobs(filters.value, modRelease.filter) : null) ?? [];
+  const needed = [".github/workflows/x.yml", "justfile", ...importClosure(root, modRelease.entries)];
+  return needed.filter((f) => !globs.some((g) => globMatches(g, f))).map((f) => ({
+    file,
+    line: (filters ?? get(doc, "jobs"))?.line ?? 1,
+    rule: "actions.release-paths",
+    message: `the \`${modRelease.filter}\` filter of the changes job does not cover ${f === ".github/workflows/x.yml" ? "every workflow (`.github/workflows/**`)" : f}, which the release depends on`,
   }));
 }
 

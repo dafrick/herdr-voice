@@ -9,11 +9,12 @@ Three pull requests, each test-first.
 
 ## 2. CI by changed paths
 
-- [x] 2.1 `just pr-check` for pull requests, the release dry runs' paths and nightly run,
-  the model-test paths, CodeQL off pull requests, and the `required` rule (design 3)
+- [x] 2.1 `just pr-check` for pull requests, the release dry runs' paths, the mod's dry run as a `ci.yml` job behind
+  `required`, the model-test paths, CodeQL off pull requests, and the `required` rule (design 3)
 - [x] 2.2 Caches saved only from `main`, and the `cargo-target` key split (design 4)
 - [x] 2.3 A cheaper quick-check: no journeys in its fallback, the justfile by changed recipe, scripts by the checks
-  that use them (design 1)
+  that use them, `suppress-check --markers-only` in the text checks (design 1), and a rebased push diffed from the
+  merge base with a fetched `origin/main`, the fetch cut off after a minute (design 2)
 
 ## 3. Rebase only when it matters
 

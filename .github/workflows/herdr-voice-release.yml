@@ -2,38 +2,15 @@
 # `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the
 # mod with herdr-app and zips it with RECIPE.md, preview.png and LICENSE; `journeys` runs every user journey (ADR
 # 0021); `publish` creates the release with SHA256SUMS and a build attestation, only if both passed, and refuses a mod
-# without a lock file. Run by hand (workflow_dispatch), or on a pull request that changes the release files, it is a
-# dry run with a read-only token. Like Earful's release it restores no cache.
+# without a lock file. Run by hand (workflow_dispatch) it is a dry run with a read-only token. On pull requests, CI's
+# `mod-release` job runs the same pack and dry run, and `required` gates on it (fast-checks design 3). Like Earful's
+# release it restores no cache.
 name: herdr-voice release
 
 on:
   push:
     tags:
       - 'herdr-voice-v*'
-  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): the
-  # workflows, the justfile, what scripts/release.ts and scripts/check/mod.ts import (`actions-check` keeps these
-  # paths covering it), and the mod's packaging and files (fast-checks design 3). Not yet required, and not yet
-  # nightly: both wait for switch-to-transcribe-cpp, with Earful's.
-  pull_request:
-    paths:
-      - '.github/workflows/**'
-      - 'justfile'
-      - 'scripts/release.ts'
-      - 'scripts/lib/**'
-      - 'scripts/check/release.ts'
-      - 'scripts/check/earful-lock.ts'
-      - 'scripts/notices.ts'
-      - 'flake.nix'
-      - 'flake.lock'
-      - 'nix/**'
-      - 'rust-toolchain.toml'
-      - 'scripts/check/mod.ts'
-      - 'scripts/dev.ts'
-      - 'modules/herdr-voice/justfile'
-      - 'modules/herdr-voice/CHANGELOG.md'
-      - 'modules/herdr-voice/RECIPE.md'
-      - 'modules/herdr-voice/preview.png'
-      - 'modules/herdr-voice/mod/**'
   workflow_dispatch:
 
 permissions:
