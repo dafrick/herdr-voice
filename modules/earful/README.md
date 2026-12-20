@@ -88,6 +88,8 @@ earful service stop               # optional; Earful exits on its own after 10 m
 
 `--sink clipboard` puts the text on the clipboard, `--sink return` hands it back to the client that asked,
 and `herdr-terminal` types it into a herdr-app terminal (`--terminal ID`). Nothing is ever submitted with Enter.
+Text Earful copies is cleared after 5 minutes if nothing else was copied since (`earful config set
+clipboard_clear_s=0` keeps it).
 Without a model, `earful start` fails with `error_model`, and without a working microphone with `error_mic` or
 `error_no_mic`; each tells you what to run next.
 

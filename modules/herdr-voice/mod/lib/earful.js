@@ -178,6 +178,20 @@ export function protocolFit(reported, needed = NEEDED_PROTOCOL) {
   return "ok";
 }
 
+/**
+ * The settings a later protocol minor added, with that minor. The mod needs only `NEEDED_PROTOCOL`, so it still
+ * works with an older Earful that is still running; it shows and sends such a setting only to an Earful whose
+ * `hello` protocol has it (`serviceHas`). `protocol-needs-check` accepts a field above `NEEDED_PROTOCOL` only
+ * when it is listed here.
+ */
+export const FIELDS_SINCE = { clipboard_clear_s: "1.2" };
+
+/** Whether an Earful that reported `protocol` in `hello` has the setting `field` (FIELDS_SINCE). */
+export function serviceHas(protocol, field) {
+  const since = FIELDS_SINCE[field];
+  return !!since && protocolFit(protocol, since) === "ok";
+}
+
 /** Runs `earful version --json` with `bin`; resolves `{version, protocol}` or null when it cannot run. */
 async function version(exec, bin) {
   try {

@@ -28,19 +28,24 @@ One `## <version>` section per release, exactly the version (no date). The secti
   now shows as not installed in `earful models list` and in the popup, which offer to install it again; a
   dictation with it ends with `error_model` and says it is damaged. Each file is hashed once: by its install, or
   in the background when the service starts or a model is selected.
-- Protocol 1.2.0 (compatible with 1.0 and 1.1 clients): a new setting, `clipboard_clear_s` (default 60, 0 keeps
+- Protocol 1.2.0 (compatible with 1.0 and 1.1 clients): a new setting, `clipboard_clear_s` (default 300, 0 keeps
   the text). Text Earful put on the clipboard is cleared after that many seconds if nothing else was copied since,
-  on X11 and through `wl-copy`. On Wayland compositors with data-control it stays until replaced, for now.
+  on X11 and through `wl-copy`, which is now used first on Wayland when a delay is set. On Wayland without
+  `wl-copy` it stays until replaced, for now. `config.toml` holds the setting only when you change it, so 0.1.0-rc.2
+  can still read a config this version saved; one with a delay of your own, rc.2 refuses, naming the key.
+- `earful config set clipboard_clear_s=…` refuses, and says to run `earful service stop`, while an older Earful
+  service that lacks the setting is still running, instead of reporting a value it never saved.
 - The clipboard no longer falls back to `xclip` or `xsel`, which kept serving the text after Earful exited and
   told clipboard managers nothing. `wl-copy` is run with `--sensitive`, so clipboard managers that honour it leave
   the text out of their history (an older `wl-copy` without the flag is still used).
 - The clipboard is used only on an X display of this machine (`ssh -X`'s `localhost:N` still works): with
-  `DISPLAY` set to another host, the text would cross the network unencrypted, so the delivery is kept with
+  `DISPLAY` set to another host, this machine's own name included, the text would cross the network unencrypted, so the delivery is kept with
   `clipboard_unavailable` instead, and the outcome's `detail` says why.
 - A `kept` because of the clipboard now says why in the outcome's `detail` (and in `Delivery.detail`).
 - After the X server restarts, or another program stops Earful's X11 clipboard, the next copy reconnects instead of
   failing until Earful restarts.
-- With a clear delay set, text copied through `wl-copy` is also cleared when the service exits.
+- With a clear delay set, text copied through `wl-copy` is also cleared when the service exits, and a service that
+  starts after a crash stops the `wl-copy` the crashed one left serving.
 - `result.copy` removes control characters from the text, as every delivery already did.
 - A service started by the CLI no longer inherits `WAYLAND_SOCKET`.
 

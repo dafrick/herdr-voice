@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
+import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -67,6 +67,29 @@ test("buttons say on themselves that they worked", () => {
   assert.equal(buttonLabel("copy", "Copy", "copy-raw"), "Copy", "only the button clicked");
   assert.equal(buttonLabel("insert", "Insert again", "insert"), "Inserted ✓");
   assert.equal(buttonLabel("save", "Save", "save"), "Saved ✓");
+});
+
+test("a copy says when Earful clears it again, and nothing when it stays", () => {
+  assert.equal(buttonLabel("copy", "Copy", "copy", 300), "Copied ✓ · clears in 5 min");
+  assert.equal(buttonLabel("copy-raw", "Copy without replacements", "copy-raw", 3600), "Copied ✓ · clears in 1 h");
+  assert.equal(buttonLabel("copy", "Copy", "copy", 0), "Copied ✓");
+  assert.equal(buttonLabel("save", "Save", "save", 300), "Saved ✓", "only copies");
+  assert.equal(clearName(90), "90 s");
+});
+
+test("the clear delay: Keep for 0, the usual delays, and one set elsewhere in its place", () => {
+  assert.deepEqual(
+    clearChoices(300).map((c: { label: string }) => c.label),
+    ["Keep", "After 1 min", "After 5 min", "After 15 min", "After 1 h"],
+  );
+  assert.deepEqual(
+    clearChoices(90).map((c: { value: number }) => c.value),
+    [0, 60, 90, 300, 900, 3600],
+  );
+  const withClear = { ...config, clipboard_clear_s: 300 };
+  assert.equal(unsavedChanges(withClear, { ...fields, clear: 300 }), false);
+  assert.equal(unsavedChanges(withClear, { ...fields, clear: 0 }), true);
+  assert.equal(unsavedChanges(config, { ...fields, clear: undefined }), false, "an older Earful has no such setting");
 });
 
 test("a recording limit that is not a number of seconds is an error, not a silent no-op", () => {

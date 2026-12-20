@@ -173,6 +173,42 @@ fn the_cli_works_with_a_service_that_speaks_protocol_1_0() {
 }
 
 #[test]
+fn a_setting_an_older_running_service_lacks_is_refused_not_ignored() {
+    // Right after an upgrade the old service still runs: it would drop `clipboard_clear_s` and reply with its
+    // config, so the person would believe a delay was set that never was.
+    let env = TestEnv::new("old-service-key");
+    let mut stand_in = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let seen = fake_service_1_0(&env, stand_in.id());
+    let (code, out) = env.run_json(&["config", "set", "clipboard_clear_s=0", "--json"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["error"]["code"], "service_too_old", "{out}");
+    assert_eq!(
+        out["error"]["message"], "The running Earful (protocol 1.0.0) has no clipboard_clear_s",
+        "{out}"
+    );
+    assert!(
+        out["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("earful service stop"),
+        "{out}"
+    );
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r["method"] == "config.set"),
+        "the patch was sent"
+    );
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+}
+
+#[test]
 fn first_message_must_be_hello_with_the_token() {
     let mut env = TestEnv::new("token");
     let info = env.serve();

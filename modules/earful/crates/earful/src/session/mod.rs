@@ -121,7 +121,7 @@ impl Deps {
     /// The real machine: the microphone through cpal, Whisper (started on first use), the system clipboard and
     /// this build's sinks, the service's models, and `last.json` in `runtime_dir`.
     pub fn system(runtime_dir: Option<PathBuf>) -> Deps {
-        let clipboard: Arc<dyn Clipboard> = Arc::new(SystemClipboard::default());
+        let clipboard: Arc<dyn Clipboard> = Arc::new(SystemClipboard::new(runtime_dir.clone()));
         Deps {
             audio: Arc::new(CpalSource::new()),
             transcriber: Arc::new(LazyWhisper::default()),

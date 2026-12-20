@@ -442,7 +442,13 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let text = toml::to_string(config).map_err(io::Error::other)?;
+    let mut table = toml::Table::try_from(config).map_err(io::Error::other)?;
+    // Written only when it differs from the default: Earful 0.1.0-rc.2 refuses a file with a key it does not
+    // know, so a config this version saved stays readable after a downgrade unless the person changed it.
+    if config.clipboard_clear_s == earful_proto::types::CLIPBOARD_CLEAR_S_DEFAULT {
+        table.remove("clipboard_clear_s");
+    }
+    let text = toml::to_string(&table).map_err(io::Error::other)?;
     let mut file = tempfile::Builder::new()
         .prefix(".config.toml.")
         .suffix(".tmp")
@@ -686,6 +692,29 @@ mod tests {
                 other => panic!("{text}: {other:?}"),
             }
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_clear_delay_is_saved_only_when_changed_so_0_1_0_rc_2_can_still_read_the_file() {
+        // rc.2 refuses a key it does not know ("is not a setting"); it reads this version's file unless the person
+        // set a delay of their own.
+        let dir = temp_dir("rc2");
+        let path = dir.join("earful").join("config.toml");
+        let mut config = defaults();
+        config.limit_s = 90;
+        save(&path, &config).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("clipboard_clear_s"), "{text}");
+        assert_eq!(load(&path).unwrap(), config);
+        config.clipboard_clear_s = 0;
+        save(&path, &config).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("clipboard_clear_s = 0")
+        );
+        assert_eq!(load(&path).unwrap(), config);
         fs::remove_dir_all(&dir).unwrap();
     }
 

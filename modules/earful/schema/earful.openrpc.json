@@ -154,8 +154,8 @@
             "description": "Which clients may connect."
           },
           "clipboard_clear_s": {
-            "default": 60,
-            "description": "Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0\nkeeps it until something else is copied. It applies on X11 and through `wl-copy`; on Wayland with\ndata-control the text stays until replaced. Since protocol 1.2.0; a 1.1 service's config, which lacks it,\nreads as the default, 60.",
+            "default": 300,
+            "description": "Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0\nkeeps it until something else is copied. It applies on X11 and through `wl-copy`, which Earful uses first on\nWayland when a clear is set; on Wayland without `wl-copy` the text stays until replaced. Since protocol\n1.2.0; a 1.1 service's config, which lacks it, reads as the default, 300.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"

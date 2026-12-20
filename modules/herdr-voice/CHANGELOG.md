@@ -7,6 +7,9 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ### Changes since 0.1.0-rc.2
 
+- The settings have "Clear copied text": how long Earful leaves what it copied on the clipboard (5 minutes by
+  default, "Keep" for never), shown with an Earful that has the setting. Copy then says when it clears, for example
+  "Copied ✓ · clears in 5 min".
 - Connecting to Earful tries again, up to three times, when Earful closes the connection before it answers: on a
   busy machine the first try could otherwise end in "Couldn't start Earful".
 - Save in the settings works again: it showed "cx is no longer valid: …" after saving, and Copy and Insert again

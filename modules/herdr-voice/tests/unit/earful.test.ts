@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { MOD_VERSION, protocolFit, resolveEarful, unreachableDetail } from "../../mod/lib/earful.js";
+import { MOD_VERSION, protocolFit, resolveEarful, serviceHas, unreachableDetail } from "../../mod/lib/earful.js";
 
 test("protocol fit: same major and at least our minor", () => {
   assert.equal(protocolFit("1.0.0", "1.0.0"), "ok");
@@ -500,4 +500,12 @@ test("why Earful can't be reached is said in plain words, never the raw error (r
   assert.equal(unreachableDetail(new ConnectError("hello", "Couldn't start Earful", "Invalid params: unknown field `x`")), "");
   assert.equal(unreachableDetail(new Error("WebSocket error: Connection refused (os error 111)")), "");
   assert.equal(unreachableDetail(undefined), "");
+});
+
+test("a setting a later protocol added is used only with an Earful that has it", () => {
+  assert.equal(serviceHas("1.2.0", "clipboard_clear_s"), true);
+  assert.equal(serviceHas("1.3.0", "clipboard_clear_s"), true);
+  assert.equal(serviceHas("1.1.0", "clipboard_clear_s"), false, "an older Earful still running");
+  assert.equal(serviceHas(null, "clipboard_clear_s"), false);
+  assert.equal(serviceHas("1.2.0", "language"), false, "only settings listed in FIELDS_SINCE");
 });

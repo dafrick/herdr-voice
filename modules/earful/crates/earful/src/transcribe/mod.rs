@@ -98,8 +98,9 @@ pub struct CheckedFile {
 }
 
 impl CheckedFile {
-    /// `path`, checked as the file with identity `checked`.
-    pub fn new(path: impl Into<PathBuf>, checked: FileId) -> CheckedFile {
+    /// `path`, checked as the file with identity `checked`. Only `Models` makes one in release code, from the
+    /// identity it hashed; outside this crate nothing can, so a client of the library cannot claim a check.
+    pub(crate) fn new(path: impl Into<PathBuf>, checked: FileId) -> CheckedFile {
         CheckedFile {
             path: path.into(),
             checked: Some(checked),

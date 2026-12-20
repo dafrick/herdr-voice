@@ -525,7 +525,7 @@ pub struct ClientsConfig {
 }
 
 /// The default `Config.clipboard_clear_s`, in seconds.
-pub const CLIPBOARD_CLEAR_S_DEFAULT: u32 = 60;
+pub const CLIPBOARD_CLEAR_S_DEFAULT: u32 = 300;
 
 fn default_clipboard_clear_s() -> u32 {
     CLIPBOARD_CLEAR_S_DEFAULT
@@ -549,9 +549,9 @@ pub struct Config {
     /// Seconds without an active session before the service exits.
     pub idle_exit_s: u32,
     /// Seconds after which text Earful put on the clipboard is cleared, if Earful still owns the clipboard; 0
-    /// keeps it until something else is copied. It applies on X11 and through `wl-copy`; on Wayland with
-    /// data-control the text stays until replaced. Since protocol 1.2.0; a 1.1 service's config, which lacks it,
-    /// reads as the default, 60.
+    /// keeps it until something else is copied. It applies on X11 and through `wl-copy`, which Earful uses first on
+    /// Wayland when a clear is set; on Wayland without `wl-copy` the text stays until replaced. Since protocol
+    /// 1.2.0; a 1.1 service's config, which lacks it, reads as the default, 300.
     #[serde(default = "default_clipboard_clear_s")]
     pub clipboard_clear_s: u32,
     /// Which clients may connect.

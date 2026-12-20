@@ -21,17 +21,24 @@
 //
 // - The mod (plain JavaScript): the literals it passes to `call("method", { field: value, ... })` in its source
 //   files: the method, the top-level keys of the params object, and the values it sends, either string literals or
-//   `SINK["x"]` of a constant made by `known("Sink", [...])` (known.js).
+//   `SINK["x"]` of a constant made by `known("Sink", [...])` (known.js). One level deeper too: the keys of an object
+//   literal given as a field's value (`{ patch: { device: id } }`), or of a variable given there (`{ patch }`) that
+//   the same file makes with `const patch = { ... }` and extends with `patch.key = ...`.
 // - The CLI (Rust): in the files that import `crate::client` and in client.rs, the methods it calls
 //   (`call::<Type>`, with the method name from the table in rpc.rs), the fields of the params structs it builds
 //   (`Params { field: .., }`: a Rust literal names every field) and `Enum::Variant` paths of enums a params type holds.
+//   `config set` builds its patch from text, so the keys in its `KEYS` list count as fields of `config.set`'s `patch`.
+//
+// A setting a later minor added may still be sent to a service that has it: a client lists such fields with the
+// minor that added them (the CLI's `KEYS_SINCE`, the mod's `FIELDS_SINCE`) and checks `hello` before it sends them.
+// A listed field is not held to `NEEDED_PROTOCOL`; an unlisted one is.
 // - The TypeScript client: only what its own code (src/client.ts) sends: the `hello` call and its params. The
 //   library can call any method of the schema it was generated from, but what an application calls is its own business.
 //
 // A client that yields no `hello` call fails, so a renamed `call` or a moved file cannot pass without being looked at.
 //
-// Limits: fields nested inside a params object, a method named by a variable or template, and `types::*` imports are
-// not looked at. An item found neither in the needed schema nor in the current one is ignored here: the compiler (CLI),
+// Limits: fields nested more than one level inside a params object, a method named by a variable or template, and
+// `types::*` imports are not looked at. An item found neither in the needed schema nor in the current one is ignored here: the compiler (CLI),
 // known.js (mod) and tsc (TypeScript) already refuse it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +59,10 @@ export interface Use {
   /** For `value`: the string literal sent in field `name` of `of`. */
   value?: string;
   of?: string;
+  /** For a nested `field`: the field of `of` whose object holds `name` (`patch` of `method config.set`). */
+  via?: string;
+  /** Listed by the client as added by a later minor, and sent only to a service that has it. */
+  gated?: boolean;
   file: string;
   line: number;
 }
@@ -76,6 +87,8 @@ export interface SchemaIndex {
   types: Map<string, Set<string>>;
   /** The enum each field holds, by owner (`method <name>` or `type <Name>`), when it holds one. */
   fieldEnums: Map<string, Map<string, string>>;
+  /** The struct type each field holds, by owner, when it holds one. */
+  fieldTypes: Map<string, Map<string, string>>;
   /** The struct and enum types a client can send: the params of every method and what they hold, transitively. */
   sendTypes: Set<string>;
   sendEnums: Set<string>;
@@ -104,13 +117,19 @@ export function schemaIndex(text: string): SchemaIndex {
     else if (s.properties) types.set(name, props(name));
   }
   const fieldEnums = new Map<string, Map<string, string>>();
+  const fieldTypes = new Map<string, Map<string, string>>();
   const ownerEnums = (owner: string, schemaName: string) => {
     const m = new Map<string, string>();
+    const t = new Map<string, string>();
     for (const [field, node] of Object.entries(schemas[schemaName]?.properties ?? {})) {
-      const e = [...refsIn(node)].find((r) => enums.has(r));
+      const refs = [...refsIn(node)];
+      const e = refs.find((r) => enums.has(r));
       if (e) m.set(field, e);
+      const ty = refs.find((r) => types.has(r));
+      if (ty) t.set(field, ty);
     }
     fieldEnums.set(owner, m);
+    fieldTypes.set(owner, t);
   };
   const methods = new Map<string, Set<string>>();
   const paramNames: string[] = [];
@@ -135,6 +154,7 @@ export function schemaIndex(text: string): SchemaIndex {
     enums,
     types,
     fieldEnums,
+    fieldTypes,
     sendTypes: new Set([...sent].filter((n) => types.has(n))),
     sendEnums: new Set([...sent].filter((n) => enums.has(n))),
   };
@@ -229,15 +249,33 @@ export function jsUses(client: string, files: Record<string, string>): Use[] {
   for (const [, text] of blanked) {
     for (const m of text.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*known\(\s*["'](\w+)["']/g)) consts.set(m[1], m[2]);
   }
+  // Fields a later minor added, sent only to a service that has them: `FIELDS_SINCE = { field: "1.2", ... }`.
+  const gated = new Set<string>();
+  for (const [, text] of blanked) {
+    const m = /\bFIELDS_SINCE\s*=\s*\{/.exec(text);
+    if (m) for (const { key } of topLevelPairs(text, m.index + m[0].length - 1, false)) gated.add(key);
+  }
   const uses: Use[] = [];
   for (const [file, text] of blanked) {
     const add = (u: Omit<Use, "client" | "file" | "line">, index: number) => uses.push({ client, file, line: lineOf(text, index), ...u });
+    /** The keys of the object a field's value is: an object literal, or a variable this file makes as one. */
+    const nestedKeys = (value: string): string[] => {
+      const v = value.trim();
+      if (v.startsWith("{")) return topLevelPairs(v, 0, false).map((p) => p.key);
+      if (!/^[A-Za-z_]\w*$/.test(v)) return [];
+      const made = new RegExp(`\\b(?:const|let|var)\\s+${v}\\s*=\\s*\\{`).exec(text);
+      if (!made) return [];
+      const keys = topLevelPairs(text, made.index + made[0].length - 1, false).map((p) => p.key);
+      for (const a of text.matchAll(new RegExp(`\\b${v}\\.(\\w+)\\s*=(?!=)`, "g"))) keys.push(a[1]);
+      return keys;
+    };
     for (const m of text.matchAll(/\bcall\(\s*(["'])([\w.]+)\1\s*(,\s*\{)?/g)) {
       const method = m[2];
       add({ kind: "method", name: method }, m.index);
       if (!m[3]) continue;
       for (const { key, value } of topLevelPairs(text, m.index + m[0].length - 1, false)) {
         add({ kind: "field", of: `method ${method}`, name: key }, m.index);
+        for (const inner of nestedKeys(value)) add({ kind: "field", of: `method ${method}`, via: key, name: inner, gated: gated.has(inner) }, m.index);
         const rest = value.replace(/\b(\w+)(?:\[\s*["']([^"']+)["']\s*\]|\.(\w+))/g, (all, name: string, a?: string, b?: string) => {
           const e = consts.get(name);
           if (e) add({ kind: "enum value", of: e, name: (a ?? b)! }, m.index);
@@ -267,6 +305,15 @@ export function cliUses(input: { rpc: string; files: Record<string, string>; kno
     for (const m of text.matchAll(/\b([A-Z]\w*)::([A-Z]\w*)\b/g)) {
       if (input.known.enums.includes(m[1])) add({ kind: "enum value", of: m[1], name: m[2] }, m.index);
     }
+    // `config set`'s keys, the fields of `config.set`'s patch, and those it checks `hello` for (`KEYS_SINCE`).
+    const since = /\bKEYS_SINCE\s*:[^=]*=\s*&\[([\s\S]*?)\];/.exec(text);
+    const gated = new Set([...(since?.[1] ?? "").matchAll(/\(\s*"([\w.]+)"/g)].map((k) => k[1]));
+    const keys = /\bconst KEYS\s*:[^=]*=\s*&\[([\s\S]*?)\];/.exec(text);
+    if (keys) {
+      for (const k of keys[1].matchAll(/"([\w.]+)"/g)) {
+        add({ kind: "field", of: "method config.set", via: "patch", name: k[1].split(".")[0], gated: gated.has(k[1]) }, keys.index + k.index);
+      }
+    }
     for (const type of input.known.types) {
       for (const m of text.matchAll(new RegExp(`(?<!struct |enum |impl |-> )\\b${type}\\s*\\{`, "g"))) {
         for (const { key } of topLevelPairs(text, m.index + m[0].length - 1, true)) add({ kind: "field", of: `type ${type}`, name: key }, m.index);
@@ -279,7 +326,7 @@ export function cliUses(input: { rpc: string; files: Record<string, string>; kno
 function dedupe(uses: Use[]): Use[] {
   const seen = new Set<string>();
   return uses.filter((u) => {
-    const key = [u.client, u.kind, u.of, u.name, u.value, u.file].join("\0");
+    const key = [u.client, u.kind, u.of, u.via, u.name, u.value, u.file].join("\0");
     return !seen.has(key) && seen.add(key);
   });
 }
@@ -294,6 +341,12 @@ function has(s: SchemaIndex, u: Use): boolean | "skip" {
       return !!s.enums.get(u.of ?? "")?.some((v) => normal(v) === normal(u.name));
     case "field": {
       const [kind, owner] = (u.of ?? " ").split(" ");
+      if (u.via) {
+        // A field of the object held in field `via`; a missing `via` is reported by its own use.
+        const holder = s.fieldTypes.get(u.of ?? "")?.get(u.via);
+        const fields = holder ? s.types.get(holder) : undefined;
+        return fields ? fields.has(u.name) : "skip";
+      }
       const fields = kind === "method" ? s.methods.get(owner) : s.types.get(owner);
       return fields ? fields.has(u.name) : "skip"; // a missing owner is reported by its own use
     }
@@ -308,7 +361,7 @@ function has(s: SchemaIndex, u: Use): boolean | "skip" {
 function describe(u: Use): string {
   switch (u.kind) {
     case "field":
-      return `field "${u.name}" of ${u.of}`;
+      return u.via ? `field "${u.name}" of "${u.via}" in ${u.of}` : `field "${u.name}" of ${u.of}`;
     case "enum value":
       return `value "${u.name}" of enum ${u.of}`;
     case "value":
@@ -322,6 +375,8 @@ function describe(u: Use): string {
 export function checkNeeds(uses: Use[], ctx: { client: string; needed: string; tag: string; schema: SchemaIndex; current: SchemaIndex }): Problem[] {
   const problems: Problem[] = [];
   for (const u of uses) {
+    // Sent only to a service whose `hello` says it has it.
+    if (u.gated) continue;
     if (has(ctx.schema, u) !== false) continue;
     // Not in the current schema either: the client's own compile or load check refuses it, so skip it here.
     if (has(ctx.current, u) === false) continue;
@@ -331,7 +386,8 @@ export function checkNeeds(uses: Use[], ctx: { client: string; needed: string; t
       rule: RULE,
       message:
         `${ctx.client} needs protocol ${ctx.needed}, but sends ${describe(u)}, which is not in ${ctx.tag}'s schema (protocol ${ctx.schema.version}); ` +
-        `it needs protocol ${minor(ctx.current.version)} or later: raise its NEEDED_PROTOCOL`,
+        `it needs protocol ${minor(ctx.current.version)} or later: raise its NEEDED_PROTOCOL` +
+        (u.via ? ", or list the field in KEYS_SINCE (CLI) or FIELDS_SINCE (mod) and send it only to a service that has it" : ""),
     });
   }
   return problems;

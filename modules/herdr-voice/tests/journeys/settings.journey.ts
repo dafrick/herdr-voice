@@ -225,17 +225,17 @@ test.describe("J1.6 Settings and the mic", () => {
     await journey.you("copy", "You press C: “Copy”", async () => {
       await herdr.key("c");
       // The step's picture waits for the copy, so it never shows Copy and Copied ✓ by turns.
-      await expect(herdr).toShowInMod(popup, "Copied ✓", { keep: true });
+      await expect(herdr).toShowInMod(popup, "Copied ✓ · clears in 5 min", { keep: true });
     });
-    await journey.outcome("copied", "The button says “Copied ✓”; the text is on the clipboard", async () => {
-      await expect(herdr).toShowInMod(popup, "Copied ✓");
+    await journey.outcome("copied", "The button says “Copied ✓ · clears in 5 min”; the text is on the clipboard", async () => {
+      await expect(herdr).toShowInMod(popup, "Copied ✓ · clears in 5 min");
       await expect(herdr).not.toShowInMod(popup, "Copied to clipboard");
       await expect(herdr).not.toShowInMod(popup, "Couldn't copy");
       expect(earful.clipboard()).toBe("Copy me");
     });
     await journey.check("copy-back", "Then it says “Copy” again", async () => {
       await expect(herdr).toShowInMod(popup, "Copy");
-      await expect(herdr).not.toShowInMod(popup, "Copied ✓");
+      await expect(herdr).not.toShowInMod(popup, "Copied ✓ · clears in 5 min");
     });
     await journey.you("pick-and-save", "You pick English as the language and press Enter: “Save”", async () => {
       await herdr.key("g");
