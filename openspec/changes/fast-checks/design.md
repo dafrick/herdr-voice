@@ -161,7 +161,10 @@ job beside `analysis`, which keeps to the actions Scorecard accepts.
 
 ### 7. Journeys in four shards
 
-The journeys run in four `journey-shard` jobs of `ci.yml` at once, a matrix that sets `JOURNEY_SHARD=<i>` and
+On a push to `main` the shards and the merge run every journey (`journey-check all`): a pull request merged without a
+rebase (decision 6) is checked there, and `main-red` opens an issue when it breaks; that run's `journey-results`
+also feed `just journey-timings-gen`, which refuses results with no passing path that has a duration. On a pull
+request they run the journeys it selects. The journeys run in four `journey-shard` jobs of `ci.yml` at once, a matrix that sets `JOURNEY_SHARD=<i>` and
 `JOURNEY_SHARDS=4` in the job's `env:` (a value never goes inline into `run:`), each running `just journey-check`:
 the same selection, then its shard of it (`run.ts` `shardOf`). A shard holds whole journeys, since a journey's
 storyboard and its check that shared steps look the same need all its paths in one run. A journey weighs the sum of
