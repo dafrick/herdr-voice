@@ -151,8 +151,12 @@ is needed when:
 Of the workflows, only those `required` depends on count as paths every check depends on: `ci.yml` and any workflow
 it calls, read on either side, and shared actions under `.github/actions/`. Any other workflow (a nightly, a release,
 #78's `fuzz.yml`) counts only for the recipes its steps run and for `actions-check`, read on its own side (the pull
-request's head, or `main`); one that cannot be read there counts as everything, and so does any other `.github/`
-file.
+request's head, or `main`), and for what those recipes read, mapped as quick-check maps a check: the scripts they run,
+import or name, and every file of each module their body, their justfile or those scripts name (`earful-fuzz-run`
+reads `modules/earful/**`). So `fuzz.yml` against a main that changed a fuzz target or the protocol crate needs a
+rebase, since fuzz could otherwise go red on main where nothing watches it. A recipe whose inputs cannot be told (not
+in the justfile, or no check and naming nothing) counts as everything, as does a workflow that cannot be read on its
+side, and any other `.github/` file.
 
 Otherwise CI's result still holds and the pull request can merge as it is; a docs pull request after a code merge
 needs no rebase. This only helps once the owner turns off "Require branches to be up to date" in the `main` ruleset.

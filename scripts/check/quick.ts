@@ -253,7 +253,7 @@ export function checkOrder(dump: Dump): string[] {
 }
 
 /** A recipe and every recipe it depends on, directly or not. */
-function withDependencies(dump: Dump, recipe: string): Set<string> {
+export function withDependencies(dump: Dump, recipe: string): Set<string> {
   const seen = new Set<string>();
   const queue = [recipe];
   while (queue.length) {
@@ -347,7 +347,7 @@ function scriptDataFiles(root: string): string[] {
 }
 
 /** The folder of the justfile that defines `recipe`: a module's (`modules/<m>`), or the root's (""). */
-function recipeDir(root: string, recipe: string): string {
+export function recipeDir(root: string, recipe: string): string {
   const defines = new RegExp(`^@?${recipe.replace(/[-]/g, "\\-")}\\b[^\\n=]*:`, "m");
   for (const m of listModules(root)) {
     const file = join(root, "modules", m, "justfile");

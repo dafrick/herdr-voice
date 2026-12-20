@@ -9,12 +9,12 @@
 //   node scripts/rebase.ts <pr>     (from the repo root, with gh logged in)
 //   node scripts/rebase.ts record <file>   (CI: write the main this run tests, HEAD's first parent)
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { alwaysRun, ciFullSuite, contextOf, fullSuite, stepsFor } from "./check/quick.ts";
-import type { Context } from "./check/quick.ts";
-import { globMatches } from "./lib/repo.ts";
+import { alwaysRun, ciFullSuite, contextOf, filesOfStep, fullSuite, recipeDir, stepsFor, withDependencies } from "./check/quick.ts";
+import type { Context, Dump } from "./check/quick.ts";
+import { globMatches, listModules } from "./lib/repo.ts";
 import { cleanGitEnv } from "./lib/tools.ts";
 
 export interface Verdict {
@@ -60,6 +60,74 @@ function workflowChecks(f: string, workflows: Workflows): string[] | undefined {
   return steps ? [...steps, "actions-check"] : undefined;
 }
 
+/**
+ * What a recipe reads, as globs, or null when rebase-verify cannot tell. A workflow outside `required` counts for these
+ * too: main changing a fuzz target overlaps a pull request that changes how fuzz.yml runs it.
+ */
+export type RecipeInputs = (recipe: string) => string[] | null;
+
+/**
+ * The modules a text names, by path (`modules/earful/fuzz`) or by path parts (`"modules", "earful"`); "all" when it
+ * names `modules` in any other way, such as `modules/${m}`, since then it may read any of them.
+ */
+export function moduleRefs(text: string): Set<string> | "all" {
+  const found = new Set<string>();
+  const named = /\bmodules(?:\/|["'`]\s*,\s*["'`])([a-z][a-z0-9-]*)/g;
+  for (const m of text.matchAll(named)) found.add(m[1]);
+  const all = [...text.matchAll(/\bmodules\b/g)].length;
+  return all > [...text.matchAll(named)].length ? "all" : found;
+}
+
+/** Paths as globs: a folder a script names stands for every file in it. */
+function dirsAsGlobs(root: string, paths: string[]): string[] {
+  return paths.map((f) => (statSync(join(root, f), { throwIfNoEntry: false })?.isDirectory() ? `${f}/**` : f));
+}
+
+/**
+ * Each recipe's inputs, as quick-check maps a check's: the `.ts` files it and its dependencies run, import or name
+ * (`filesOfStep`), and every file of each module that its body, its justfile or those files name (a module's crates
+ * build together). A recipe that is not in the justfile is null, and so is one that is no check and names nothing.
+ */
+export function recipeInputs(root: string, dump: Dump, order: string[]): RecipeInputs {
+  const modules = new Set(listModules(root));
+  return (recipe) => {
+    if (!dump.recipes[recipe]) return null;
+    const files = [...filesOfStep(root, dump, recipe)];
+    const texts = [...withDependencies(dump, recipe)].map((r) => JSON.stringify(dump.recipes[r].body));
+    for (const f of files) if (f.endsWith(".ts") && existsSync(join(root, f))) texts.push(readFileSync(join(root, f), "utf8"));
+    const named = new Set<string>();
+    for (const r of withDependencies(dump, recipe)) {
+      const dir = recipeDir(root, r);
+      if (dir) named.add(dir.slice("modules/".length));
+    }
+    for (const t of texts) {
+      const refs = moduleRefs(t);
+      if (refs === "all") return [...dirsAsGlobs(root, files), "modules/**"];
+      for (const m of refs) if (modules.has(m)) named.add(m);
+    }
+    const globs = [...dirsAsGlobs(root, files), ...[...named].sort().map((m) => `modules/${m}/**`)];
+    return globs.length || order.includes(recipe) ? globs : null;
+  };
+}
+
+/**
+ * Why one side's workflow outside `required` overlaps the other side's files through what its recipes read, or null.
+ * A recipe whose inputs are unknown makes the workflow count as everything.
+ */
+function readsOverlap(files: string[], others: string[], side: "pr" | "main", workflows: Workflows, inputsOf: RecipeInputs): string | null {
+  for (const f of [...files].sort()) {
+    if (!workflowChecks(f, workflows)) continue;
+    for (const recipe of workflows.get(f) ?? []) {
+      const globs = inputsOf(recipe);
+      const of = `${recipe} of ${f}${side === "main" ? " on main" : ""}`;
+      if (globs === null) return `${side === "pr" ? "the pull request" : "main"} changes ${f}, and rebase-verify cannot tell what it reads (${of}), so it counts as every check`;
+      const hit = [...others].sort().find((o) => globs.some((g) => globMatches(g, o)));
+      if (hit) return side === "pr" ? `main changed ${hit} since CI ran, which ${of} reads` : `the pull request changes ${hit}, which ${of} reads`;
+    }
+  }
+  return null;
+}
+
 /** The checks beyond the text ones that `files` run, or null when one of them needs every check. */
 function checksOf(files: string[], ctx: Context, workflows: Workflows): { checks: Map<string, string>; every: string | null } {
   const checks = new Map<string, string>();
@@ -84,7 +152,9 @@ function everyCheckPath(f: string, ctx: Context, workflows: Workflows): boolean 
 }
 
 /** The decision from the files the pull request changes and the files `main` changed since the main CI tested. */
-export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mainDeleted: string[] = [], workflows: Workflows = new Map()): Verdict {
+export function decide(
+  prFiles: string[], mainFiles: string[], ctx: Context, mainDeleted: string[] = [], workflows: Workflows = new Map(), inputsOf: RecipeInputs = () => null,
+): Verdict {
   if (mainFiles.length === 0) return { needed: false, why: "main has not changed since CI tested the pull request" };
   // A pull request that changes what the checks are never ran its checks on main's new files.
   const changesChecks = [...prFiles].sort().find((f) => everyCheckPath(f, ctx, workflows));
@@ -99,6 +169,9 @@ export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mai
   if (name) {
     return { needed: true, why: name.startsWith("ADR") ? `main and the pull request both add ${name}` : `main and the pull request both change ${name}` };
   }
+  // A workflow outside `required` against what the other side changed in the files its recipes read.
+  const reads = readsOverlap(prFiles, mainFiles, "pr", workflows, inputsOf) ?? readsOverlap(mainFiles, prFiles, "main", workflows, inputsOf);
+  if (reads) return { needed: true, why: reads };
   // What CI runs every check for, a script a check uses, or a path quick-check cannot map.
   const everyCheck = [...mainFiles].sort().find((f) => everyCheckPath(f, ctx, workflows));
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
@@ -158,7 +231,7 @@ function recordedBase(runId: number): string | null {
 }
 
 /** quick-check's context for the repo at `root`; a checkout without scripts/check/ (a test's fixture) maps nothing. */
-function contextIn(root: string): Context {
+function contextIn(root: string): Context & { dump?: Dump } {
   if (existsSync(join(root, "scripts/check"))) return contextOf(root);
   return { order: [], rustModules: [], usedBy: new Map(), selfScripts: new Set(), justfileReaders: [], githubReaders: [] };
 }
@@ -176,7 +249,9 @@ export function verify(root: string, pr: string): Verdict {
   if (!tested) return { needed: true, why: "CI did not record the main it tested (the ci-base artifact); rebase to run it again" };
   git(root, ["fetch", "--quiet", "origin", "main", `pull/${pr}/head`]);
   const { prFiles, mainFiles, mainDeleted } = changedSince(root, head, tested, "origin/main");
-  return decide(prFiles, mainFiles, contextIn(root), mainDeleted, workflowsAt(root, prFiles, mainFiles, head, "origin/main"));
+  const ctx = contextIn(root);
+  const inputs: RecipeInputs = ctx.dump ? recipeInputs(root, ctx.dump, ctx.order) : () => null;
+  return decide(prFiles, mainFiles, ctx, mainDeleted, workflowsAt(root, prFiles, mainFiles, head, "origin/main"), inputs);
 }
 
 /**

@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { calledWorkflows, changedSince, decide, recordBase, testedBase, workflowsAt, workflowSteps } from "./rebase.ts";
+import { calledWorkflows, changedSince, decide, moduleRefs, recipeInputs, recordBase, testedBase, workflowsAt, workflowSteps } from "./rebase.ts";
+import { contextOf } from "./check/quick.ts";
+import { repoRoot } from "./lib/repo.ts";
 import type { Context } from "./check/quick.ts";
 import { cleanGitEnv, makeTree, writeTree } from "./lib/fixture.ts";
 
@@ -66,12 +68,20 @@ test("a rebase for any change on main when the pull request changes what the che
 test("a workflow `required` does not depend on counts only for the checks it runs and actions-check (#78's fuzz.yml)", () => {
   const fuzz = ".github/workflows/fuzz.yml";
   const workflows = new Map([[fuzz, ["earful-fuzz-run"]], [".github/workflows/journeys.yml", ["journey-check"]]]);
+  const inputs = (recipe: string) => (recipe === "earful-fuzz-run" ? ["modules/earful/**"] : []);
   // Main moved on in code fuzz.yml does not run: CI's result holds.
-  const code = decide([fuzz], ["modules/herdr-voice/mod/lib/x.js", "modules/clerical/src/main.rs"], ctx, [], workflows);
+  const code = decide([fuzz], ["modules/herdr-voice/mod/lib/x.js", "modules/clerical/src/main.rs"], ctx, [], workflows, inputs);
   assert.equal(code.needed, false, code.why);
   // Main changed what `required` runs, or another workflow (both run actions-check): rebase.
-  assert.match(decide([fuzz], [".github/workflows/ci.yml"], ctx, [], workflows).why, /main changed \.github\/workflows\/ci\.yml since CI ran, which every check depends on/);
-  assert.match(decide([fuzz], [".github/workflows/journeys.yml"], ctx, [], workflows).why, /: both run actions-check$/);
+  assert.match(decide([fuzz], [".github/workflows/ci.yml"], ctx, [], workflows, inputs).why, /main changed \.github\/workflows\/ci\.yml since CI ran, which every check depends on/);
+  assert.match(decide([fuzz], [".github/workflows/journeys.yml"], ctx, [], workflows, inputs).why, /: both run actions-check$/);
+  // Main changed what fuzz.yml's recipe reads, or the pull request changed it under a fuzz.yml main changed: rebase.
+  const target = decide([fuzz], ["modules/earful/fuzz/fuzz_targets/rpc.rs"], ctx, [], workflows, inputs);
+  assert.equal(target.needed, true);
+  assert.match(target.why, /main changed modules\/earful\/fuzz\/fuzz_targets\/rpc\.rs since CI ran, which earful-fuzz-run of \.github\/workflows\/fuzz\.yml reads/);
+  assert.match(decide(["modules/earful/fuzz/fuzz_targets/rpc.rs"], [fuzz], ctx, [], workflows, inputs).why, /the pull request changes modules\/earful\/fuzz\/fuzz_targets\/rpc\.rs, which earful-fuzz-run of \.github\/workflows\/fuzz\.yml on main reads/);
+  // Fail-safe: a recipe whose inputs are unknown makes its workflow count as everything.
+  assert.match(decide([fuzz], ["modules/clerical/src/main.rs"], ctx, [], workflows).why, /cannot tell what it reads \(earful-fuzz-run of \.github\/workflows\/fuzz\.yml\)/);
   // Fail-safe: a workflow whose checks are unknown (not read), a shared action, and any other .github file still
   // count as everything.
   for (const unknown of [".github/workflows/other.yml", ".github/actions/setup/action.yml", ".github/dependabot.yml"]) {
@@ -80,6 +90,36 @@ test("a workflow `required` does not depend on counts only for the checks it run
   }
   // A workflow ci.yml calls is part of `required`: everything, whatever it runs.
   assert.equal(decide([".github/workflows/reused.yml"], ["README.md"], ctx, [], new Map([[".github/workflows/reused.yml", null]])).needed, true);
+});
+
+test("in this repo: fuzz.yml needs a rebase when main changed a fuzz target, the fuzz workspace or the protocol crate (#105 review)", () => {
+  const real = contextOf(repoRoot);
+  const inputs = recipeInputs(repoRoot, real.dump, real.order);
+  const fuzz = ".github/workflows/fuzz.yml";
+  const workflows = new Map([[fuzz, workflowSteps(readFileSync(join(repoRoot, fuzz), "utf8"))]]);
+  for (const main of ["modules/earful/fuzz/fuzz_targets/rpc.rs", "modules/earful/fuzz/Cargo.toml", "modules/earful/crates/earful-proto/src/lib.rs"]) {
+    const v = decide([fuzz], [main], real, [], workflows, inputs);
+    assert.equal(v.needed, true, `${main}: ${v.why}`);
+  }
+  // Code fuzz never builds still leaves CI's result standing.
+  const other = decide([fuzz], ["modules/clerical/src/main.rs"], real, [], workflows, inputs);
+  assert.equal(other.needed, false, other.why);
+  // Every recipe a workflow outside `required` runs has inputs rebase-verify can tell, or counts as everything.
+  for (const recipe of ["earful-fuzz-run", "earful-release-build", "herdr-voice-release-pack", "release-publish", "journey-nightly-run"]) {
+    assert.ok(real.dump.recipes[recipe], `${recipe} is not a recipe`);
+    assert.notEqual(inputs(recipe), undefined, recipe);
+  }
+  assert.equal(inputs("no-such-recipe"), null);
+  // A folder a script names stands for its files; a script that names modules/ by a variable reads every module.
+  assert.ok(inputs("earful-release-build")!.includes("modules/**"));
+  assert.ok(inputs("earful-release-build")!.includes("scripts/lib/**"));
+});
+
+test("the modules a text names: by path or by path parts; any other mention of modules/ means every module", () => {
+  assert.deepEqual(moduleRefs("cd modules/earful/fuzz"), new Set(["earful"]));
+  assert.deepEqual(moduleRefs('join(root, "modules", "earful", "Cargo.lock"); "modules/herdr-voice/mod"'), new Set(["earful", "herdr-voice"]));
+  assert.equal(moduleRefs("for (const m of listModules(root)) join(root, `modules/${m}`)"), "all");
+  assert.deepEqual(moduleRefs("node scripts/release.ts publish"), new Set());
 });
 
 test("what a workflow runs, and which workflows ci.yml calls", () => {
