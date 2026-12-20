@@ -1,60 +1,111 @@
 # Tasks
 
-One pull request per numbered task unless it says otherwise. Each starts with a failing test, or, for a race, with
-a reproduction under load (`stress-ng --cpu 16`, as #62 did) that fails before and passes after.
+One pull request per task. Each starts with a failing test. For a race, it starts with a reproduction under load
+(`stress-ng --cpu 16`, as #62 did) that fails before and passes after. Each clean-up pull request lowers
+`timing-allow.json` by what it fixes.
 
 ## 0. Owner
 
-- [ ] 0.1 Choose the runner (design 5) and where the history lives (design 6); the recommendations stand unless
-  changed here
+- [x] 0.1 Decide the sources and the history. Decided: GitHub's `ubuntu-24.04` (information only), the owner's
+  machine as the gate, and run artifacts kept for 90 days (design 6, 7)
+- [ ] 0.2 After 3.4: set up the machine from `scripts/perf/README.md`, create its fine-grained token (Actions:
+  write, this repo only, one year), and add its id to `scripts/perf/machines.json`
 
-## 1. Correctness tests stop racing the clock (design inventory (b) and (c))
+## 1. The guard, first
 
-- [ ] 1.1 Earful's shared `HANG` ceiling (60 s) and `wait_until(HANG, …)` in `tests/common` and the unit tests;
-  the 18 Rust ceilings of (c) move to it, and each hanging fake hangs for an hour. Check, by removing each
-  timeout in the code under test, that its test still fails (at the ceiling)
-- [ ] 1.2 A `Clock` for the capture worker; the six capture tests of (b) run on a stepped clock. Failing first: a
-  test that steps the clock past the stall window without delivering audio and expects `Lost`
-- [ ] 1.3 Paused tokio time and gates in `src/session/tests.rs` (the 200 ms sleep at `:294`) and in the download
-  tests (`cfg:240`, `:256`, `:639`, `:1616`: a "request seen" signal and a held body in `fixture_http`)
-- [ ] 1.4 `service.rs` and `sessions.rs`: poll instead of `svc:704`'s sleep, the idle exit timed from before the
-  connect, level events ordered by the `transcribing` event, barrier requests for the three "nothing arrives"
-  windows, and a test-mode wait for `ses:761`
-- [ ] 1.5 TypeScript: `scripts/dev.test.ts:82` polls `/proc`; journey ceilings to 60 s (`waitMs` and the small
-  ones of (c)); `herdr.test.ts` asserts the error, not the time
-- [ ] 1.6 Journeys: the popup's focus marker (six 500 ms sleeps), the keeper's pass count (four in
-  `slot.journey.ts`), state waits in `setup.journey.ts:669`/`:675`, and `until` gates in `dictate.journey.ts`.
-  Run each touched journey ten times at a load above 10
+- [ ] 1.1 `scripts/check/timing.ts` in ratchet mode, and `timing-check` in `check_steps` (design 4), with the
+  current counts in `timing-allow.json`. Failing fixtures first:
+  - each rule fires: `Duration`, `SECOND`, `recv_timeout`, a bare `sleep(`, a shell `sleep 0.5`, `timeout:`;
+  - a count above the list fails, and a count below the list fails;
+  - a ceiling passes, and a fake file passes;
+  - a marker without a reason fails (`suppress-check` gains it).
 
-## 2. Speed checks move to a nightly measurement (design inventory (a), decision 4)
+## 2. The measurement
 
-- [ ] 2.1 `modules/earful/tests/perf/` behind `EARFUL_PERF=1` and `just perf-run`, with the test-mode metrics:
-  state publish, start to recording, Stop to transcribing, level stop and rate, cancels, service start, exit.
-  Test first: each metric prints one valid JSON line. In the same pull request the matching (a) assertions leave
-  `service.rs`, `sessions.rs`, `config_models.rs`, `src/session/tests.rs` and `src/audio/capture.rs`; the tests
-  keep their outcome and order checks
-- [ ] 2.2 Real-model metrics: model load, real-time factor and Stop to text for tiny and base on the fixtures,
-  peak memory, and the inference cancel; `mt/engine.rs:272` and `:314` lose their time bounds
-- [ ] 2.3 Binary size of the stripped release `earful`
+- [ ] 2.1 `modules/earful/tests/perf/` behind `EARFUL_PERF=1`, and `just perf-run`, with `state_publish_ms`,
+  `start_to_recording_ms` and `cpu_calibration_ms`. Test first: each prints one line that matches the night
+  schema
+- [ ] 2.2 The other test-mode metrics: Stop to transcribing, level stop and rates, the cancels, service start and
+  exit
+- [ ] 2.3 The real-model metrics: model load, real-time factor and Stop to text for tiny and base, and peak
+  memory. Test first: a missing model fails the run with its name. The Vulkan metrics follow in their own pull
+  request once `switch-to-transcribe-cpp` gives Earful a Vulkan device
+- [ ] 2.4 `binary_bytes` from the release build in `scripts/release.ts`. Test first: the recipe fails on a missing
+  or unstripped binary
 
-## 3. The nightly job
+## 3. Comparing, storing, reporting
 
-- [ ] 3.1 `scripts/perf.ts` compare: medians, baseline, tolerance and floor, budgets, two nights in a row. Tests
-  first with fixture histories: fewer than 5 nights, another CPU model, one night over, two nights over, under
-  the floor, a budget broken, back to normal
-- [ ] 3.2 `scripts/ci-issue.ts` takes a body (the table and the commits since the last good night) and the "back to
-  normal" comment; tests with a fake `gh`
-- [ ] 3.3 `.github/workflows/perf.yml` and `just perf-report`: nightly and by hand, skipped when `main` has not
-  moved; the history saved per design 6, only that job with `contents: write`; `actions-check` and zizmor clean;
-  not in the `required` job
-- [ ] 3.4 Dispatch it once by hand on `main` and link the first night's summary in the pull request
+- [ ] 3.1 `scripts/perf.ts`: the pure comparison of design 8. Tests first, with fixture histories:
+  - fewer than 5 nights;
+  - another CPU model;
+  - one suspect night;
+  - two consecutive valid nights;
+  - an invalid night in between, which neither confirms nor resets;
+  - a re-run that clears;
+  - under the floor;
+  - a broken budget;
+  - a frozen reference read from an issue body;
+  - recovery;
+  - a reference reset after a person closes the issue.
+- [ ] 3.2 `perf.yml` (design 12), GitHub as information only: artifacts kept 90 days, the window read with
+  `actions: read`, the summary, `perf-job` on failure. `actions-check` and zizmor clean; not in `required`. Test
+  with a fake `gh` that listing and downloading the window picks only nights from the same source and CPU model.
+  Dispatch it once on `main` and link the summary in the pull request
+- [ ] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
+  numbers next to the owner's, and `perf-not-running` after three missed nights. `scripts/ci-issue.ts` gains a
+  body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing night, one on recovery
+- [ ] 3.4 The owner's machine:
+  - `perf-ingest.yml`, dispatch-only. Tests first that each of these is refused: a wrong hash, a broken schema,
+    an unknown machine id, a commit off `main`, a commit that did not pass `required`.
+  - `scripts/perf/nightly.sh` and its systemd units: choosing the commit, the busy checks of design 11 (tests
+    with fake `/proc` files), the same-night re-run, and the dispatch.
+  - `scripts/perf/README.md`, the setup doc.
+- [ ] 3.5 The release gate, once 3.3 and 3.4 have run on real nights: `release-publish earful` and its dry run
+  refuse while a `perf-regression` issue is open, and warn on `perf-not-running`. Tests with a fake `gh`: refused
+  with the message of design 9, passing once the issue is closed, a warning only for `perf-not-running`, and the
+  mod's release not gated
 
-## 4. The check
+## 4. Speed assertions leave the push checks (inventory (a))
 
-- [ ] 4.1 `scripts/check/timing.ts` and `timing-check` in `check_steps` (design 2), with failing fixtures for
-  each rule, a marker without a reason (`suppress-check`), and a hang ceiling that passes; `timing:` markers on
-  the allowed lower bounds; one line in CONTRIBUTING's "Commands" pointing to the rule
+Each task starts only once its metrics have been recorded on two nights of each source.
 
-## 5. Archive
+- [ ] 4.1 The state and start assertions: `svc:1196`, `svc:715`, `svc:1549`, `svc:1566` (upper half), `ses:168`
+- [ ] 4.2 The rates: `ses:183`, `ses:1209`, `E/src/audio/capture.rs:647`, `E/src/audio/monitor.rs:282`
+- [ ] 4.3 Cancel and exit: `ses:307`, `ses:946`, `ses:966`, `cancel_at_once`, `cfg:646`, `cfg:1624`, `cfg:1659`
+- [ ] 4.4 The model tests: `mt/engine.rs:272`, `:314`
 
-- [ ] 5.1 Tick this task and run `openspec archive nightly-performance --yes`, in a pull request of its own
+## 5. Helpers and ceilings (inventory B1, (c))
+
+- [ ] 5.1 `HANG` and `MODEL_HANG` (design, "(c)"), and fakes that block forever, in their own process group and
+  killed on drop. Test first: an aborted test leaves no child process behind
+- [ ] 5.2 `tests/common`: `serve`, `connect_hello`, `call` and the receive helpers lose their limit; the call
+  sites in `svc` change
+- [ ] 5.3 The call sites in `ses`, `cfg` and `device_tests.rs`
+- [ ] 5.4 `E/src/session/tests.rs` (`wait_until` without a limit) and the unit ceilings of (c) in `src/`
+- [ ] 5.5 `herdr_sink.rs` and `x11_clipboard.rs`, including `text()` waiting up to the ceiling
+- [ ] 5.6 The journeys: `waitMs` raised to 60 s, and the small ceilings in `lib/` and `j/helpers.ts`; clerical:
+  the fixtures' `timeout = 1` and `cli-check`'s 10 s
+
+## 6. Races (inventory B2 to B7)
+
+- [ ] 6.1 Product timers in tests set to the ceiling through `Options` and `Fetch` (B2), including `svc:317`
+- [ ] 6.2 Barriers for the "nothing arrives" windows (B3), with the hub's ordering test first and the reason
+  written next to each barrier; the `monitor.rs` test that nothing comes after `ended`
+- [ ] 6.3 The fixed sleeps of B4 in `svc`, `ses`, `src/session/tests.rs`, `monitor.rs` and `device_tests.rs`
+- [ ] 6.4 The fixed sleeps of B4 in `herdr_sink.rs`, `x11_clipboard.rs` and `clipboard.rs:957`
+- [ ] 6.5 The capture `Clock` for the worker and `FileSource` (B5). Test first: stepping the clock past the stall
+  window without delivering audio gives `Lost`
+- [ ] 6.6 The download gates (B5): a "request seen" signal and a held body in `fixture_http`
+- [ ] 6.7 `svc:855` marked before `env.serve()`, `ses:761` without its upper bound, and clerical's timeout fixture
+  (B7)
+- [ ] 6.8 TypeScript: `scripts/dev.test.ts` and `sandbox.test.ts` (a FIFO before `exec`)
+- [ ] 6.9 Journeys, part 1: the `until` gates in `dictate.journey.ts`, `audio.until` for J1.4's 12 s tone, and the
+  limit gate for J1.5
+- [ ] 6.10 Journeys, part 2: the popup focus marker and the keeper's pass count, and state waits in
+  `setup.journey.ts`. Run each touched journey ten times at a load above 10
+
+## 7. Done
+
+- [ ] 7.1 `timing-allow.json` is empty: delete it and the ratchet mode; the `timing:` markers on the allowed lower
+  bounds; one line in CONTRIBUTING's "Commands" that points to the rule
+- [ ] 7.2 Tick this task and run `openspec archive nightly-performance --yes`, in a pull request of its own

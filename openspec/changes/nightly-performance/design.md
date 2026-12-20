@@ -2,125 +2,311 @@
 
 ## Context
 
-`just check` runs on every push (pre-push hook) and in CI. Its tests and journeys pass or fail on time in three
-ways: they assert that something is fast, they race a timer, or they stop a hung test. Only the last kind belongs
-there. Flakes so far, all under load: #50 (20 failures in 200 stressed runs before #62), the capture stop tests
-of #62 (100 of 100 at load 25 to 35), #41, #14, #34, #52, J1.2 (#73), J1.4 (#80), and #72, still open (sample
-"Greet" and J1.3 time out at load 6 to 10).
+`just check` runs on every push (pre-push hook) and in CI. Some of its tests and journeys depend on time in one
+of three ways. They assert that something is fast. They race a timer. Or they stop a hung test. Only the last kind
+belongs there. Every flake so far happened under load:
 
-The inventory below is from main at 18bfcd6. Paths: `svc` = `modules/earful/crates/earful/tests/service.rs`,
-`ses` = `…/tests/sessions.rs`, `cfg` = `…/tests/config_models.rs`, `src/` = `…/crates/earful/src/`, `mt` =
-`modules/earful/tests/models/`, `j/` = `modules/herdr-voice/tests/journeys/`, `lib/` = `scripts/journeys/lib/`.
+- #50: 20 failures in 200 stressed runs before #62 fixed it.
+- #62's capture-stop tests: 100 failures in 100 runs at a load of 25 to 35.
+- #14, #34, #41, #52.
+- J1.2 (#73) and J1.4 (#80).
+- #72, still open: sample "Greet" and J1.3 run into the 30 s ceiling at a load of 6 to 10.
 
-### (a) Speed assertions: 17, all leave `just check`
+The inventory is taken from main at 18bfcd6. Path abbreviations:
 
-| Where | Asserts | Flaked |
+| Short | Path |
+|---|---|
+| `E/` | `modules/earful/crates/earful/` |
+| `svc` | `E/tests/service.rs` |
+| `ses` | `E/tests/sessions.rs` |
+| `cfg` | `E/tests/config_models.rs` |
+| `common` | `E/tests/common/mod.rs` |
+| `mt/` | `modules/earful/tests/models/` |
+| `j/` | `modules/herdr-voice/tests/journeys/` |
+| `lib/` | `scripts/journeys/lib/` |
+
+### (a) Speed assertions: 18, all move to the nightly job
+
+| Where | What it asserts | Flaked |
 |---|---|---|
-| `svc:1196` | a state change goes out at most 100 ms after it is due (3 callers) | #50, #62 |
+| `svc:1196` | a state change goes out at most 100 ms late (3 callers) | #50, #62 |
 | `svc:715` | `service connect` starts the service in under 3 s | |
-| `svc:1549` | connect while the old service stops, under 3 s | |
-| `svc:1566` | pre-hello close under 2 s (the 500 ms lower half stays) | |
+| `svc:1549` | a connect while the old service stops takes under 3 s | |
+| `svc:1566` | a pre-hello connection closes in under 2 s (the 500 ms lower half stays) | |
 | `ses:168` | `recording` within 750 ms | |
-| `ses:183`, `ses:1209` | at least 8 level / device-level events in one second | |
-| `ses:307` | cancel while transcribing, under 500 ms | |
-| `ses:946`, `ses:966` | exit within 1 s of a signal or `stop --now` | |
-| `src/session/tests.rs:995` | `cancel_at_once`: cancelled within 1 s (9 callers) | |
-| `src/audio/capture.rs:647` | at least 6 level events in about a second | |
+| `ses:183`, `ses:1209` | at least 8 level or device-level events in one second | |
+| `ses:307` | a cancel while transcribing takes under 500 ms | |
+| `ses:946`, `ses:966` | the service exits within 1 s of a signal or `stop --now` | |
+| `E/src/session/tests.rs:995` | `cancel_at_once`: cancelled within 1 s (9 callers) | |
+| `E/src/audio/capture.rs:647` | at least 6 level events in about a second | |
+| `E/src/audio/monitor.rs:282` | after 550 ms, both devices are open and at least 4 levels were seen | |
 | `cfg:646`, `cfg:1624`, `cfg:1659` | a download cancel ends within 1 s | |
-| `mt/engine.rs:272`, `mt/engine.rs:314` | voice-detection cancel under 2 s; inference cancel under 60 s (model-test, which blocks pull requests on its paths) | |
+| `mt/engine.rs:272`, `mt/engine.rs:314` | the voice-detection cancel takes under 2 s and the inference cancel under 60 s (model-test blocks pull requests on its paths) | |
 
-Each push test keeps what it checks besides speed (the outcome, the order of events) with a hang ceiling; the
-time becomes a nightly metric (decision 4).
+Each push test keeps the checks that are not about speed, such as the outcome and the order of events. Its time
+becomes a nightly metric (decision 5). The assertion is removed only after the nightly job records that metric
+(tasks).
 
-### (b) Correctness tests that race the clock: 33 sites, fixed
+### (b) Races with the clock: fixed by pattern
+
+**B1. Short limits passed to shared helpers.**
+
+- `common:97` (`serve`, 5 s), `common:244` (`connect_hello`, 2 s) and `common:258` (`call`, 2 s) cap every RPC in
+  `svc` and `ses`.
+- About 150 call sites pass 250 ms to 5 s to the helpers. The grep finds 165, a few of which are recording
+  lengths. The helpers are `recv`, `until_state`, `until_event`, `idle`, `ended`, `closes`, `wait_exit`,
+  `wait_for`, `wait_until`, `device_levels`, `finish_within` and `events_within`. Examples: `ses:256` (3 s),
+  `ses:641` (2 s), `svc:264` (1 s), `E/src/session/tests.rs:255` (250 ms), and about 25 more `wait_until(2–5 s)`
+  in that file.
+- There are 14 `recv_timeout` calls, plus `lib/herdr.test.ts:47` and `:100`.
+
+**Fix:** helpers take no limit. They all wait up to the shared hang ceiling (decision 2). A test that wants to
+show that nothing arrives uses a barrier (B3), not a short wait.
+
+**B2. Product timers that a passing test has to beat.**
+
+- `HELLO_TIMEOUT` (500 ms) applies to every `connect_hello`.
+- `svc:317` sleeps 100 ms against that same 500 ms.
+- `write_timeout` is 500 ms (`svc:1404`).
+- The download stall windows are 500 ms (`cfg:665`, `cfg:1676`) and so is the default `test_fetch`.
+
+**Fix:** tests set every product timer to the hang ceiling through `Options` or `Fetch`, except in the one test
+about that timer. Such a test either runs on a fake clock, or the timer firing is its expected outcome and the
+fixture gives the service nothing to beat. For example, the stall tests use a fixture that stops sending, so
+load can only make the cut come later. `svc:317` sets a hello timeout far above its 100 ms.
+
+**B3. "Nothing arrives within N ms" windows.**
+
+- `svc:1055`, `svc:1281`, `svc:1308`, `svc:1360`, `svc:1392`, `svc:1599`
+- `ses:268`, `ses:308`, `ses:1216`, `ses:1242`, `ses:1259`
+- `E/tests/device_tests.rs:176`
+- `E/tests/herdr_sink.rs:279`, `:409`, `:432`, `:554`, `:592`
+- `E/src/sink/clipboard.rs:1035`, `:1048`
+
+**Fix:** a barrier. After the moment of interest, the test sends a request on the same connection. It then
+asserts that no unwanted event came before the reply. This holds because each connection writes its events and
+replies in the order they were queued, one queue per connection, and a hub test pins that ordering. So an event
+that the service produced before it handled the request is read before the reply.
+
+Periodic events are not tied to any one request. They need their own argument at each site:
+
+- At `ses:1216`, the other client sends its barrier only after the first client has read a device event. Any
+  event meant for the other client was queued at the same publish, so it would come before that barrier's reply.
+- At `ses:1242`, the existing order check already proves that the first test's `ended` comes before the second
+  test's first event. The 500 ms window goes. In its place, a `monitor.rs` test on the fake clock checks that a
+  test sends nothing after its `ended`.
+
+The same reasoning is written next to every barrier. A site where it does not hold uses a gate instead.
+
+**B4. Fixed sleeps before a check.**
 
 | Where | Race | Fix |
 |---|---|---|
-| `svc:704` | sleeps 300 ms, then expects the files gone | poll with the hang ceiling |
-| `svc:855` | idle exit timed from after the subscribe, so a slow connect makes it look early | time from before the connect |
-| `ses:194` | a level event read 250 ms after Stop counts as late | order: no level event after the `transcribing` state event |
-| `ses:308`, `ses:1216`, `ses:1242` | "nothing arrives within 300 / 500 ms" | barrier: a request whose reply must come after |
-| `ses:761` | `start` waits between 15 and 15.9 s | a gate that never opens; assert the "starting" answer; the 15 s wait read from test mode so the test takes a second |
-| `src/session/tests.rs:294` | sleeps 200 ms and expects `starting` from a 400 ms mic | gate the mic's opening |
-| `src/audio/capture.rs:670`, `:687`, `:885`, `:900` | stall and first-audio watches of 100 to 300 ms against real time | fake clock: the capture worker reads time through a `Clock` the tests drive |
-| `src/audio/capture.rs:820`, `:626` | `recorded_ms` after two 300 ms sleeps; a level count bounded by elapsed time | the same fake clock |
-| `cfg:240` | `models.install` returns within 500 ms | the fixture holds the body until the reply has arrived |
-| `cfg:256` | progress-report bound from elapsed time | fake clock in the throttle |
-| `cfg:639`, `cfg:1616` | sleep 500 ms "until the download waits" before the cancel | wait for the fixture or proxy to report the request |
-| `scripts/dev.test.ts:82` | sleeps 200 ms before `reap` | poll `/proc/<pid>/environ` until the variable shows |
-| `j/helpers.ts:206`, `j/paste.journey.ts:132`, `:151`, `j/settings.journey.ts:48`, `:429`, `:681` | sleep 500 ms "until the popup takes the keyboard" | the popup writes a focus marker to its mod text; wait for it |
-| `j/slot.journey.ts:144`, `:166`, `:306`, `:320` | sleep 1.5 to 6.5 s, then "nothing changed" | the keeper counts its passes in the shared state; wait for the next pass |
-| `j/setup.journey.ts:669`, `:675` | keys 1.5 s apart, then Esc | wait for the state each key leads to |
-| `j/dictate.journey.ts:16`, `:24` | a 400 ms `delay_ms` holds "Transcribing" for its picture | an `until` gate the next step releases, as #73 and #80 did |
+| `svc:704`, `svc:752` | sleep 300 ms, then expect the files gone or one `serve` left | poll with the hang ceiling |
+| `svc:1606`, `svc:1618` | sleep 100 ms after a drop, then connect into the freed slot | poll the hub's connection count |
+| `ses:999` | sleeps 300 ms, then expects the dictation over | wait for the `returned` outcome in `earful last` |
+| `E/src/session/tests.rs:294` | sleeps 200 ms and expects `starting` from a 400 ms mic | a gate on the mic's opening |
+| `E/src/audio/monitor.rs:345` | sleeps 250 ms, then expects one device open | wait for the open count |
+| `E/tests/device_tests.rs:196`, `:226` | sleep 300 or 100 ms against a 400 ms open | gates on the fake devices' opening |
+| `E/tests/herdr_sink.rs:240` | sleeps 500 ms "until readline turns bracketed paste on" | the fake shell prints a marker once its mode is set; wait for it |
+| `E/tests/x11_clipboard.rs:126`, `:283` | `text()` gives up after 500 ms; a 1500 ms sleep | wait up to the ceiling; poll for the owner |
+| `E/src/sink/clipboard.rs:957` | clears after 600 ms, sleeps 1500 ms | wait for the serving tool to exit |
+| `scripts/dev.test.ts:82` | sleeps 200 ms before `reap` | poll `/proc/<pid>/environ` |
+| `scripts/journeys/sandbox/sandbox.test.ts:25–41` | shell `sleep 0.1`, `0.3`, `0.7` race the child's `sleep 0.5; exec` | the child blocks on a FIFO before `exec`; the test checks, opens the FIFO, then polls `/proc/<pid>/cmdline`; it polls for the zombie |
 
-### (c) Hang ceilings: 28, kept and made large
+**B5. The clock inside a test's own subject.**
 
-Rust: `src/variant.rs:616` (5 s), `src/sink/herdr/conn.rs:537` (3 s), `src/sink/clipboard.rs:1229` (timeout
-+ 2 s) and `:1243` (5 s), `src/serve.rs:236` (2 s), `src/session/tests.rs:829`, `:847`, `:1144` (2 s),
-`src/audio/capture.rs:925` (5 s), `:930`, `:947`, `:954` (2 s), `src/transcribe/script.rs:763` (1 s against a
-5 s delay), `cfg:1694`, `cfg:1729` (20 s), `cfg:1737` (4 s), `svc:1449` (15 s), `mt/engine.rs:297` (120 s).
-TypeScript: `lib/herdr.test.ts:47`, `:100` (5 s), `lib/herdr.ts:95` `waitMs` (30 s), `lib/herdr.ts:125` settle
-(60 s), `scripts/journeys/journey.ts:199` (10 s), `scripts/journeys/playwright.config.ts:22` (600 s),
-`j/helpers.ts:127`, `:168` (10 s, 20 s), `lib/earful.ts:344`, `:348` (10 s, 3 s).
+- `E/src/audio/capture.rs:670`, `:687`, `:885`, `:900`: the stall and first-audio watches.
+- `E/src/audio/capture.rs:820`: `recorded_ms` after two sleeps.
+- `E/src/audio/capture.rs:626`: a level count bounded by elapsed time.
+- `cfg:240` (install returns within 500 ms) and `cfg:256` (the progress throttle bound).
+- `cfg:639` and `cfg:1616`: a 500 ms sleep before the cancel.
 
-Rust tests get one `HANG` of 60 s, and every fake that hangs (`sleep 30`, a 5 s delay) hangs for an hour, so
-the ceiling is the only bound and it never decides a passing run. Journeys raise `waitMs` to 60 s and the small
-ones to it. A wait ends as soon as its state shows, so a passing run pays nothing; a minute is twice the longest
-stall seen (#72, at 30 s).
+**Fix:** decision 3 covers the fake clock, the held body and the "request seen" signal.
 
-#72's two remaining failures (sample "Greet", J1.3's key) hit the 30 s ceiling itself. They are a stall to find,
-not a ceiling to tune; they stay in #72.
+**B6. Real-time audio and limits in journeys.**
 
-### Allowed as is: lower bounds timed from before their cause
+| Where | Race | Fix |
+|---|---|---|
+| `j/dictate.journey.ts:16`, `:24` | a 400 ms `delay_ms` holds "Transcribing" for its picture | an `until` gate, as #73 and #80 did |
+| `j/problems.journey.ts:162` | 12 s of real audio, then `at_end: "lost"`; `recording-usb` must land first | `audio.until`: the end of the file waits for a gate |
+| `j/limits.journey.ts:54` | `limit_s = 32` races its countdown check | the test-mode script holds the limit's last 30 s behind a gate |
+| `j/helpers.ts:206`, `j/paste.journey.ts:132`, `:151`, `j/settings.journey.ts:48`, `:429`, `:681` | 500 ms "until the popup takes the keyboard" | the popup writes a focus marker to its mod text; wait for it |
+| `j/slot.journey.ts:144`, `:166`, `:306`, `:320` | 1.5 to 6.5 s, then "nothing changed" | the keeper counts its passes in the shared state; wait for the next pass |
+| `j/setup.journey.ts:669`, `:675` | keys 1.5 s apart | wait for the state each key leads to |
 
-`ses:445`, `ses:738`, `ses:1342`, `ses:1361`, `svc:958`, `svc:1258` (spacing from the service's own send
-times), `src/session/tests.rs:300`, `src/transcribe/script.rs:713`, and the 5.5 s waits past
-`RECONNECT_AFTER_MS` (`j/setup.journey.ts:170`, `:182`, `j/settings.journey.ts:52`). Load only makes them longer,
-so they cannot fail on a slow machine. They get a `timing:` marker (decision 2).
+**B7. Three more fixes.**
+
+- `svc:855`, idle exit: the mark is taken after `env.serve()`, but the idle timer started inside the service
+  (`E/src/server.rs:450`). A slow start therefore makes the close look early. The mark moves to before
+  `env.serve()`. It is then taken before the timer starts, which is the lower-bound rule (below), so load can
+  only make the wait longer.
+- `ses:761`, the start wait: the upper bound goes. The 15 s wait comes from test mode, set to 1 s. The test
+  asserts the "starting" answer, plus a lower bound marked before the command.
+- `modules/clerical/tests/rules.rs:30`: every fixture run gets `timeout = 1`. Fixtures that are not about the
+  timeout get the ceiling. The timeout fixture runs a command that blocks forever, so the timeout is its only
+  way to end.
+
+### (c) Hang ceilings: kept, never lowered
+
+**Rust**
+
+| Where | Ceiling |
+|---|---|
+| `E/src/variant.rs:616` | 5 s |
+| `E/src/sink/herdr/conn.rs:537` | 3 s |
+| `E/src/sink/clipboard.rs:1229` | timeout + 2 s |
+| `E/src/sink/clipboard.rs:1243` | 5 s |
+| `E/src/serve.rs:236` | 2 s |
+| `E/src/server.rs:1359` | 1 s |
+| `E/src/server.rs:1690` | 50 polls of 20 ms |
+| `E/src/session/tests.rs:829`, `:847`, `:1144` | 2 s |
+| `E/src/audio/capture.rs:925` | 5 s |
+| `E/src/audio/capture.rs:930`, `:947`, `:954` | 2 s |
+| `E/src/transcribe/script.rs:763` | 1 s, against a 5 s delay |
+| `E/tests/device_tests.rs:149`, `:163`, `:232`, `:237`, `:256` | 1 to 5 s |
+| `E/tests/herdr_sink.rs:266` | 15 s |
+| `E/tests/x11_clipboard.rs:51`, `:208`, `:217`, `:234` | 3 to 10 s |
+| `cfg:1694`, `cfg:1729` | 20 s |
+| `cfg:1737` | 4 s |
+| `svc:1449` | 15 s |
+| `mt/engine.rs:297` | 120 s |
+
+**TypeScript and config**
+
+| Where | Ceiling |
+|---|---|
+| `lib/herdr.test.ts:47`, `:100` | 5 s |
+| `lib/herdr.ts:95` (`waitMs`) | 30 s |
+| `lib/herdr.ts:125` (settle) | 60 s |
+| `scripts/journeys/journey.ts:199` | 10 s |
+| `scripts/journeys/playwright.config.ts:22` | 600 s |
+| `j/helpers.ts:127`, `:168` | 10 s, 20 s |
+| `lib/earful.ts:344`, `:348` | 10 s, 3 s |
+| `modules/earful/clerical.toml:7` (`cli-check`, per command) | 10 s |
+
+**Fix:** one ceiling per suite, never below today's value.
+
+- Earful's tests get `HANG = 60 s`.
+- The model tests get `MODEL_HANG = 300 s`, which covers a cold model load on CI and stays above
+  `mt/engine.rs:297`'s 120 s.
+- Journeys raise `waitMs` to 60 s, and the small journey ceilings move up to it. The 600 s test timeout and the
+  60 s settle stay.
+- `cli-check` gets 60 s.
+
+A wait ends as soon as its state shows, so a passing run never pays for the ceiling. The fakes behind the
+"hanging" tests (`sleep 30`, a 5 s delay) block forever, so the ceiling is the only bound. They run in their own
+process group, and the test's scratch guard kills that group on drop, so a failed or aborted run leaves no
+process behind.
+
+#72's two stalls (sample "Greet", J1.3's key) run into the ceiling itself. They are a stall to find, not a
+ceiling to tune, so they stay in #72.
+
+### Allowed: lower bounds marked before their timer starts
+
+A test may assert "at least N ms" when its mark is taken before the timer under test starts. Load then only makes
+the measured time longer. These qualify:
+
+- `ses:445`, `ses:738`, `ses:1342`, `ses:1361`, `svc:958`, `svc:1566` (the lower half), `svc:855` after B7
+- `svc:1258`, which checks spacing from the service's own send times
+- `E/src/session/tests.rs:300`, `E/src/transcribe/script.rs:713`
+
+The 5.5 s journey sleeps past `RECONNECT_AFTER_MS` (`j/setup.journey.ts:170`, `:182`,
+`j/settings.journey.ts:52`) are safe from the other side: they start after `connectedAt` is set. Each of these
+sites gets a `timing:` marker (decision 4).
 
 ## Goals / Non-Goals
 
-**Goals:** no push fails because the machine is busy; the latency promises in the specs are still measured, every
-night, with a history; a regression reaches a person as one issue.
+**Goals:**
 
-**Non-Goals:** benchmarks of the mod or herdr-app; charts (the JSON history allows them later); performance
-budgets for metrics no spec promises (they are tracked against their own history only); finding #72's stall.
+- No push fails because the machine is busy.
+- The latency promises in the specs are still measured every night.
+- One steady machine gates Earful's releases on performance.
+- Each regression reaches a person as one issue.
+- Nothing here can block a push or a pull request.
+
+**Non-Goals:**
+
+- benchmarks of the mod or of herdr-app;
+- history beyond 90 days, or charts: that would need a database, which is out of scope;
+- budgets for metrics no spec promises (those are tracked against their own history);
+- finding #72's stall.
 
 ## Decisions
 
 ### 1. The rule
 
-A test in `just check`, `model-test` or a journey may wait on time only as a hang ceiling (`HANG`, `waitMs`) or as
-a lower bound timed from before its cause. Everything else waits for an event, a gate, or a fake clock. "Fast
-enough" is the nightly job's question.
+A test in `just check`, in the model tests or in a journey may depend on time in only two ways:
 
-### 2. `timing-check`
+- a wait up to its suite's hang ceiling;
+- a lower bound whose mark is taken before the timer under test starts.
 
-`scripts/check/timing.ts`, in `check_steps`. It reads Rust test code (`tests/` folders, and `src/` files from
-their `#[cfg(test)]` line on), `*.test.ts`, and the journey files and their helpers. It reports:
+Every other wait is on an event, a gate, a barrier or a fake clock. Whether something is fast enough is a question
+for the nightly job.
 
-- `timing.wall-clock`: `.elapsed()`, `Instant::now()`, `Date.now()` or `performance.now()`;
-- `timing.sleep`: `thread::sleep`, `time::sleep` or `setTimeout(`;
+### 2. Helpers take no limit
 
-unless the line uses `HANG` or `waitMs`, or it or the line above carries `// timing: <reason>`. `suppress-check`
-gains the marker, so one without a reason fails. It is a line scan, not a parser: a little noise is cheaper
-than a type-level rule, and the marker makes every exception visible in review (ADR 0002). It lands last, when
-the fixes have left it green.
+The Rust helpers in `common`, in `E/src/session/tests.rs` and in the capture tests all wait up to `HANG`, and
+`HANG` is the only `Duration` they accept. The journey helpers wait up to `waitMs`. A caller cannot pass a short
+limit, which also leaves the lint far fewer lines to check.
 
 ### 3. Fake clocks and gates
 
-- Engine and session tests: `#[tokio::test(start_paused = true)]` (tokio's `test-util`, a dev-dependency feature)
-  where the code waits on tokio time.
-- The capture worker runs on its own thread with `Instant`; it gets a small `Clock` (real in the service, stepped
-  in tests).
-- Gates: Earful's test scripts already have `open_until` and `until` files; the download fixtures get a "request
-  seen" signal and a held body.
+- **Paused tokio time** (`start_paused = true`; tokio's `test-util` as a dev-dependency feature) only in tests
+  where every wait is on tokio time. When paused, tokio jumps the clock forward whenever the runtime is idle. If a
+  std thread works meanwhile, a deadline fires at once. So the session tests, whose fake mic runs a
+  `std::thread` (`E/src/session/tests.rs:67`), use gates instead.
+- **A `Clock` for capture.** Both the capture worker and the test source (`FileSource`) read time from it. That
+  covers the worker's poll wait, `Pace::RealTime` and `first_audio_after`. The service uses the real clock. Tests
+  use a stepped clock, so the source delivers audio only when the test steps it, and the worker waits on the
+  clock rather than calling `thread::sleep`.
+- **Gates.** Earful's test scripts already have `open_until` and `until`. `audio.until` and a gate on the limit
+  countdown are added. The download fixtures get a "request seen" signal and a held body. The fake devices get
+  open gates.
 
-### 4. What the nightly job measures
+### 4. `timing-check`
 
-One run of `modules/earful/tests/perf/` (a cargo test target in release mode, behind `EARFUL_PERF=1`, as
-`tests/models/` is behind `EARFUL_MODEL_TEST=1`) prints one JSON line per metric. Five runs; the median is kept,
-with the spread.
+`scripts/check/timing.ts` runs in `check_steps`. It reads test code:
+
+- Rust under `tests/`, and every `src/` file from its `#[cfg(test)]` line on;
+- `*.test.ts`;
+- the journey files and their helpers.
+
+It reports each match with `file:line: rule: message`:
+
+| Rule | Matches |
+|---|---|
+| `timing.wall-clock` | `Instant::now`, `.elapsed()`, `Date.now()`, `performance.now()` |
+| `timing.sleep` | any `sleep(` (also after `use std::thread::sleep`), `setTimeout(`, a shell `sleep <n>` inside a string |
+| `timing.limit` | `Duration::from_*`, `SECOND`, `recv_timeout`, `timeout(`, `timeout_at`, `wait_timeout`, `set_read_timeout`, `set_write_timeout`, a numeric `timeout:` or `timeoutMs:` |
+
+A line passes in any of these cases:
+
+- It names a ceiling (`HANG`, `MODEL_HANG`, `waitMs`).
+- It, or the line above it, carries `// timing: <reason>`. `suppress-check` gains this marker, so a marker
+  without a reason fails.
+- It is in a file the check lists as fake behaviour. The list is short and fixed: `E/tests/fixture_http/`,
+  `E/tests/fixture_proxy/`, `E/src/audio/test_source.rs`, `modules/herdr-voice/tests/unit/fake-earful.ts` and
+  `herdr-stubs.ts`. In these files a duration is what the fake does, not a limit on the test.
+
+It is a line scan. Ordering-only waits, such as `setup.test.ts:231` and `earful.test.ts:121`, get a marker.
+Races that hide in a script's `delay_ms` are not syntax. Review catches those (ADR 0002).
+
+**It lands first, in ratchet mode.** A committed file, `scripts/check/timing-allow.json`, holds the current
+number of findings per file and rule. The check fails when a count goes up, which means a new finding. It also
+fails when a count goes down without the file being lowered, so every clean-up pull request lowers the file in
+the same diff. The last clean-up task deletes the file, and with it the mode. Exceptions after that are only
+inline markers.
+
+The alternative was to land the check last. That leaves the many pull requests of the clean-up unguarded, and new
+timing tests could arrive in the meantime. The ratchet blocks from day one, as ADR 0002 asks, and a code owner
+reviews the file, which can only shrink.
+
+### 5. What the nightly job measures
+
+One run of `modules/earful/tests/perf/` prints one JSON line per metric. It is a release-mode cargo test target
+behind `EARFUL_PERF=1`, as `tests/models/` is behind `EARFUL_MODEL_TEST=1`. A night is five runs, and the median
+and spread of each metric are kept.
 
 | Metric | How | Budget from the spec |
 |---|---|---|
@@ -129,58 +315,220 @@ with the spread.
 | `stop_to_transcribing_ms`, `level_stop_ms` | Stop to the state event; to the last level event | 250 |
 | `stop_to_text_ms.{tiny,base}` | Stop to `event.result`, real model, `speech.wav` | none, trend |
 | `cancel_ms.{recording,transcribing,download}` | cancel to `cancelled` | 1000 |
-| `level_rate_hz` | level events a second while recording | 8 to 12 |
+| `level_rate_hz`, `device_level_rate_hz` | events a second | 8 to 12 |
 | `model_load_ms.{tiny,base}` | load into the engine, file in page cache | none, trend |
 | `rtf.{tiny,base}` | transcription time / audio length, each fixture | none, trend |
 | `rss_peak_mib` | service `VmHWM` after a base transcription | none, trend |
-| `binary_bytes` | the release `earful`, stripped | none, trend |
-| `service_start_ms` | `service connect` with no service to accepting requests | 2000 |
+| `binary_bytes` | `earful` for linux-x86_64, built by the release build in `scripts/release.ts` | none, trend |
+| `service_start_ms` | `service connect` with no service, until it accepts requests | 2000 |
 | `exit_ms` | `stop --now` to exit | 1000 |
+| `rtf.base.vulkan`, `stop_to_text_ms.base.vulkan` | as above, on the Vulkan device; only on a machine with a GPU, once `switch-to-transcribe-cpp` gives Earful one | none, trend |
+| `cpu_calibration_ms` | a fixed integer loop; describes the machine, never a regression | none |
 
-### 5. Runner (owner's choice)
+### 6. Two sources, one gate (owner's decision)
 
-**Recommended: GitHub's standard `ubuntu-24.04`**, the runner every other job uses: free for a public repo and
-in the same Nix environment (ADR 0019). Its machines differ, so each result records the CPU model and image
-version, and a night is compared only with nights on the same CPU model. Alternatives: a larger hosted runner
-(steadier, paid per minute); a self-hosted one (steadiest, but it runs a public repo's code on our machine, and a
-busy agent machine is the noise this change removes).
+Each night has a **source**, keyed by machine id, and a night is only ever compared with earlier nights of the
+same machine.
 
-### 6. History (owner's choice)
+- **`owner-<id>`, the owner's machine: the gate.** It is reserved for this job, so its numbers are steady, and it
+  has a GPU for the Vulkan metrics. Only its confirmed regressions open issues, and only those issues block a
+  release (decision 9).
+- **`github`, GitHub's standard `ubuntu-24.04` runner: information only.** It is free for a public repo and runs
+  the same Nix environment (ADR 0019). Hosted machines vary, so each GitHub night records the CPU model, the image
+  version and `cpu_calibration_ms`, and it is compared only with GitHub nights on the same CPU model. Its numbers
+  appear in the job summary and next to the owner's in an open issue. They never open, close or gate one.
 
-**Recommended: an orphan branch `perf-data`**, one file a night, `nights/<date>-<sha7>.json` (about 2 KB). It
-keeps every night for good, anyone can read or plot it with `git`, and the baseline is a `git fetch` of one
-branch. Workflow artifacts would need no write token, but they last at most 90 days and the baseline would
-download 14 artifacts through the API each night. Only the job that saves the night gets `contents: write`;
-`main` and the tags stay protected by their rulesets.
+### 7. History: workflow run artifacts, 90 days (owner's decision)
 
-### 7. Regression rule
+- **Where nights are stored.** Each night is a `night.json` artifact of a workflow run, kept for 90 days
+  (`retention-days: 90`). GitHub nights come from `perf.yml`. The owner's nights come from `perf-ingest.yml`
+  (decision 10).
+- **How the comparison reads them.** It lists and downloads earlier runs' artifacts through the API with
+  `actions: read`.
+- **No write access to the repo.** No branch holds results, and no job has `contents: write`.
+- **Longer history** would need a database, which is out of scope.
 
-- Baseline: the median of the last 14 saved nights on the same CPU model; no comparison with fewer than 5.
-- A metric regresses when tonight's median is worse than the baseline by more than its tolerance (20% for times,
-  5% for sizes and memory) and by more than a floor (5 ms, 256 KiB), so tiny values do not trip it.
-- Over its spec budget counts as a regression too.
-- It is reported when it holds two nights in a row, so one noisy night opens nothing.
+### 8. Reference and regressions
 
-### 8. What a person sees
+**Reference.** A metric's reference is the median of its last 14 good, valid nights from the same source, taken
+from the last 60 days. That leaves 30 days of artifacts as margin before they expire.
 
-- Every night: the job summary, one table of metric, tonight, baseline, change and budget.
-- On a regression: one open issue labelled `performance` (`scripts/ci-issue.ts`, extended with a body): the
-  table of the regressed metrics, the commits since the last good night, and how to reproduce
-  (`just perf-run`). A further night comments on it; a night back within tolerance comments "back to normal".
-  A person closes it.
-- Nothing else: the workflow is not in the `required` job and blocks no push or merge.
+- A good night is one on which that metric was not regressed.
+- Before there are 5 such nights, only the spec budget is checked.
+- While an issue is open for a metric, its reference is frozen and written into the issue body, in a
+  machine-readable block. Artifacts expiring therefore never lose it, and the slowdown cannot become the new
+  normal.
+- When a person closes the issue themselves, they accept the new numbers. The reference then starts again from
+  the nights after the close.
 
-### 9. Cost
+**Suspect.** A metric is suspect on a valid night when its median is worse than the reference by more than both
+the tolerance and the floor, or when it breaks its spec budget:
 
-Nightly, and skipped when `main` has not moved since the last saved night (as `journey-nightly-run` does). The
-release build and the models come from caches shared with `model-test`. About 25 minutes a night, `timeout-minutes:
-45`: about 12 hours of free runner time a month.
+| Kind | Tolerance | Floor |
+|---|---|---|
+| times | 10% | 5 ms |
+| memory | 5% | 1 MiB |
+| binary size | 1% | 64 KiB |
+
+**Confirmed** in one of two ways:
+
+- The metric is suspect on two consecutive valid nights of the gate. Missing and invalid nights are skipped:
+  they neither confirm nor reset.
+- It is suspect again the same night, in a re-run on the owner's machine. The re-run measures the last good
+  night's commit and tonight's, five runs each, interleaved. The machine starts it as soon as something is
+  suspect, if it can finish in its night window. A slow night on its own therefore never gates.
+
+**Recovered.** A confirmed metric recovers after two consecutive valid nights within tolerance of its frozen
+reference.
+
+### 9. What a person sees
+
+- **The summary.** Every run's job summary has one table: metric, tonight, reference, change and budget, one
+  column per source, with suspect and confirmed metrics marked.
+- **A confirmed regression on the gate.** One issue per metric, titled "Performance: `<metric>` regressed" and
+  labelled `perf-regression`. Its body holds:
+  - the frozen reference;
+  - the nights since the regression began;
+  - the A/B numbers when there was a re-run;
+  - the commits between the last good night and the first bad one;
+  - how to reproduce the measurement (`just perf-run`);
+  - the GitHub numbers alongside.
+
+  Each later night edits the body; no comment is posted. On recovery the job posts one comment and closes the
+  issue.
+- **The release check.** `release-publish earful` refuses while any `perf-regression` issue is open. This also
+  covers its dry run. It says: "Earful is not released while a performance regression is open: #N
+  `state_publish_ms` +18% on owner-1. Fix it, or close the issue to accept the new numbers." Closing the issue
+  clears the block. The mod's release is not gated, since it measures nothing of the mod and pins an Earful that
+  has already been released.
+- **A silent gate.** When the gate has no valid night for 3 nights in a row (the machine was busy, off, paused, or
+  its run failed), one `perf-not-running` issue opens. The next valid night closes it with one comment. This issue
+  does **not** block a release; the release check prints a warning that names it. A gate that blocks while the
+  owner's machine is away would hold every release hostage to one machine. The warning still means nobody
+  releases without knowing the gate was silent.
+- **A broken workflow.** One issue labelled `perf-job`, through `scripts/ci-issue.ts`.
+- **Never** a blocked push or pull request. The workflows have no `pull_request` or `push` trigger and are not in
+  the `required` job.
+
+### 10. How the owner's machine runs and reports
+
+**Recommended: a pull-based job.** A systemd user timer runs `scripts/perf/nightly.sh` from a clone, as a
+dedicated user. The script works in four steps:
+
+1. **Picks a commit.** It fetches `origin/main` and takes the newest commit whose `required` check succeeded on
+   the push to `main`. It asks the public API, which needs no token.
+2. **Checks the commit.** The commit must be an ancestor of `origin/main`; otherwise the script stops. It checks
+   out that commit in a clean worktree. If the gate's last night has the same commit, it reports a `skipped:
+   unchanged` night, which counts as valid for the "not running" count.
+3. **Measures.** It checks that the machine is quiet (below), then runs `just perf-run` in the Nix dev shell,
+   inside its own systemd scope.
+4. **Reports.** It sends the night to `perf-ingest.yml` with `workflow_dispatch`. A night is a few KB, well inside
+   GitHub's limits for dispatch inputs (at most 65,535 characters of inputs in all). The night goes in one input,
+   `night`, with its SHA-256 in a second input.
+
+**What `perf-ingest.yml` does.** It is dispatch-only. Its `ingest` job (`contents: read`) checks four things:
+
+- the hash;
+- the schema;
+- that the machine id is listed in `scripts/perf/machines.json`;
+- that the commit is on `main` and passed `required`.
+
+It then stores the night as its artifact. Its `report` job (`actions: read`, `issues: write`) runs the gate's
+comparison and updates the issues, with code from `main`.
+
+**The alternative, a GitHub self-hosted runner.**
+
+- What it offers: no token on the machine at all, since a job gets an ephemeral one, and logs and artifacts in
+  the usual place.
+- Why not: the repo is public and belongs to a user account, and runner groups, which limit a runner to chosen
+  workflows, exist only for organizations. A pull request can change a workflow to `runs-on` the runner. First-time
+  contributors need approval, which is a weak guard. GitHub advises against self-hosted runners on public repos.
+- What would make it safer: an ephemeral runner, under a dedicated user, with no secrets, triggered only by
+  `schedule` and `workflow_dispatch`. Even then, every workflow change needs review for this one risk.
+
+The pull-based job runs only reviewed code from `main`, and it never accepts work from GitHub.
+
+**The machine's credential.** There are two options.
+
+| Option | Token | Where the comparison runs | If the token is stolen |
+|---|---|---|---|
+| **A (recommended)** | fine-grained, this repo only, **Actions: write** | GitHub, in `perf-ingest.yml`, code from `main` | Forge or delete perf nights, which can open or clear a release block. Delete workflow runs, logs and artifacts of the repo. Cancel, re-run or dispatch workflows, enable or disable them (for example turn off CI, which stops merges until a person turns it back on). Dispatch only runs code already on a branch. It cannot push code, read secrets, approve, or publish a release: the publish jobs run only for a pushed tag. |
+| B | fine-grained, this repo only, **Issues: write** | on the machine | Open, edit, close or comment on any issue, which also includes clearing the release block or rewriting the owner's issues. It cannot touch code, workflows or artifacts. The machine's nights would not be in run artifacts (artifacts can only be uploaded by a run), so history and comparison code would live on the machine. |
+
+A is recommended. It keeps one history and one comparison, in reviewed code from `main`, and the machine sends
+only data, which is checked on arrival. The worst outcomes of a stolen token are the same kind for both options: a
+forged or cleared gate, and disruption that can be undone. A's extra reach, deleting run history and disabling
+workflows, is visible and recoverable. B's reach is to rewrite any issue in the repo.
+
+The token lives in a systemd credential (`LoadCredential=` from a 0600 file outside the clone) and expires after
+a year. The owner renews it from a reminder issue the job opens 14 days before expiry.
+
+### 11. The owner's machine: setup and quiet nights
+
+The setup doc, `scripts/perf/README.md`, says how to:
+
+- **install:** Nix with flakes; a dedicated user (`earful-perf`) with lingering on (`loginctl enable-linger`); a
+  clone of the repo in that user's home;
+- **add the token:** the fine-grained token (decision 10), saved as `~/.config/earful-perf/token`, mode 0600;
+- **turn on the timer:** `earful-perf.service` and `earful-perf.timer`, every night at 03:30 local time, with
+  `Persistent=false`, so a run missed while the machine was off is not made up just after boot, when the machine
+  is busy;
+- **pause:** `systemctl --user --machine=earful-perf@ stop earful-perf.timer`, and `start` to resume. A pause
+  counts as missed nights, so after 3 nights the not-running issue says so.
+
+**During the run the machine must not:**
+
+- run agents, builds, journeys, a browser or video;
+- be on battery or in a power-saving profile;
+- sleep.
+
+**How a busy night is detected.** A night is marked `valid: false`, with its reason, when any of these holds:
+
+- the 1-minute load is above 0.5 when the run starts;
+- `/proc/pressure/cpu` `some avg10` is above 5% in any sample taken during the run;
+- CPU time outside the job's own scope is above 5% of one core over the run;
+- the CPU is throttled (`thermal_throttle` counters rose);
+- `cpu_calibration_ms` is more than 10% off the machine's reference;
+- a metric's spread over the five runs, (max − min) / median, is above 20%.
+
+An invalid night is still stored and shown. It neither confirms nor clears a regression.
+
+### 12. The GitHub workflow
+
+`perf.yml` runs nightly and by hand, with `concurrency: { group: perf, cancel-in-progress: false }`, the same
+group as `perf-ingest.yml`, so no two comparisons overlap. Each job runs one recipe (ADR 0019):
+
+1. **`measure`** (`contents: read`): `just perf-run`. It skips the night when the last GitHub night is of the
+   same commit, and uploads `night.json`.
+2. **`report`** (`actions: read`, `issues: write`): `just perf-report github`. It writes the summary, adds the
+   GitHub numbers to open `perf-regression` issues, and checks the gate's nights. Three missed nights open
+   `perf-not-running`.
+3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
+
+### 13. Cost
+
+The GitHub job is skipped when `main` has not moved. It uses three caches:
+
+- **Cargo:** `modules/earful/target`, keyed on `Cargo.lock`, `rust-toolchain.toml` and the profile, with prefix
+  `perf-target-`, written only by this workflow;
+- **models:** the same `path` and `key` expressions as `model-test.yml`, so each workflow restores the other's
+  entry;
+- **Nix:** as in every job.
+
+A cold release build takes up to about 40 minutes on 4 cores, and a warm one about 5. The five runs take about 15
+minutes, and `timeout-minutes` is 90. A public repo pays no runner minutes. The owner's machine spends about 20
+minutes a night, and about 40 on a night with a re-run.
 
 ## Risks / Trade-offs
 
-- [Hosted runners are noisy] → median of five, same CPU model only, tolerance plus floor, two nights in a row.
-- [A slow regression creeps under the rolling baseline] → the spec budgets are absolute; the history shows the
-  trend.
-- [Moving a speed check out of `just check` lets a slow change merge] → it is caught within a night and named in
-  the issue with the commits since the last good night.
-- [`timing-check` is a line scan] → noise is answered with a marker and a reason, reviewed in the diff.
+- **The gate depends on one machine.** A missed night neither passes nor fails. Three missed nights open an issue
+  and add a warning to the release check. The GitHub numbers keep the trend visible meanwhile.
+- **A stolen machine token.** Its reach is listed in decision 10. The token is scoped to one repo and
+  permission, and it expires. A forged night has to pass the same schema and commit checks as a real one.
+- **History is 90 days.** The reference of an open regression lives in its issue, so expiry never loses it.
+  Longer trends would need a database.
+- **A slow change merges once its speed check leaves `just check`.** The gate catches it within a night or two,
+  and it blocks the release until it is fixed or accepted. The nightly job records each metric before its
+  assertion is removed.
+- **`timing-check` is a line scan.** Every exception is a marker with a reason, reviewed in the diff, and the
+  ratchet file can only shrink.
