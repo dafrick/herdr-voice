@@ -31,14 +31,14 @@ export type { Herdr, Earful };
 export { waitMs };
 export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 
-/** What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. */
+/**
+ * What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. Not where the
+ * reporter writes: a blob report keeps the metadata of the shard that ran it, so the reporter takes its folders from
+ * the run it reports in (`storyboardsDir()/<project>/`, with the demo GIF there as demo.gif).
+ */
 export interface JourneyProject {
-  /** Where the reporter writes the storyboards: .dev/journeys/storyboards/<project>/. */
-  out: string;
   /** The mods installed in the sandbox before it starts. */
   mods: Mod[];
-  /** Where the reporter writes the demo GIF: demo.gif in `out`; run.ts compares it with the committed one. */
-  demo: string;
 }
 
 export interface StepOptions {

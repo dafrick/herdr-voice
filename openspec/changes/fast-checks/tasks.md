@@ -17,7 +17,8 @@ Three pull requests, each test-first.
   merge base with a fetched `origin/main`, the fetch cut off after a minute (design 2)
 - [x] 2.5 Raw frames in the settle, compared at full size; only the settled frame encoded (design 8)
 
-- [x] 2.4 The journeys in four shards and a merge job (design 7)
+- [x] 2.4 The journeys in shards and a merge job (design 7)
+- [x] 2.6 Six shards by path: blob reports, replayed through the journey reporter at the merge (design 7)
 
 ## 3. Rebase only when it matters
 

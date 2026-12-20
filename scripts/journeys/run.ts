@@ -55,6 +55,47 @@ export const pathId = (p: JourneyPath) => [p.project, p.file, ...p.titles].join(
 /** The journey's name: its file name without `.journey.ts`. */
 export const journeyOfFile = (file: string) => basename(file).replace(/\.journey\.ts$/, "");
 
+/** `playwright <args>` through pnpm; its status and, captured, its output (stdout then stderr). */
+function playwright(args: string[], env: Record<string, string>): { status: number; output: string } {
+  const r = spawnSync("pnpm", ["exec", "playwright", ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", ...env },
+  });
+  if (r.error) return { status: 127, output: `pnpm: ${r.error.message}; enter the dev shell (nix develop)` };
+  return { status: r.status ?? 1, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
+
+/** A run of `config`'s tests (`args` as `playwright test` takes them) with its own reporters. */
+export function runPlaywright(cfg: string, args: string[], env: Record<string, string> = {}): { status: number; output: string } {
+  return playwright(["test", "-c", cfg, ...args], env);
+}
+
+/**
+ * One shard: the tests in `list` (a test list), reported only as a blob (`blob`) and to the log; the journey reporter
+ * runs at the merge, over every shard's paths (`mergeBlobs`), so storyboards and the shared-step checks see whole
+ * journeys whichever shard ran each path.
+ */
+export function runBlob(cfg: string, list: string, blob: string, env: Record<string, string> = {}): { status: number; output: string } {
+  return playwright(["test", "-c", cfg, "--test-list", list, "--reporter=list,blob"], { ...env, PLAYWRIGHT_BLOB_OUTPUT_FILE: blob });
+}
+
+/**
+ * The merge: every blob report in `dir` replayed through `cfg`'s reporters (the log and the journey reporter). It
+ * fails as one run fails: on a failed path, and on a problem the journey reporter found, which `merge-reports` does
+ * not count, so it is read from the reporter's file (`reporterProblemsFile`); without that file the reporter did not
+ * run, which fails too.
+ */
+export function mergeBlobs(cfg: string, dir: string, env: Record<string, string> = {}): { status: number; output: string } {
+  const problemsFile = join(env.HERDR_VOICE_DEV_DIR || process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev"), "journeys/reporter-problems.txt");
+  rmSync(problemsFile, { force: true });
+  const r = playwright(["merge-reports", "-c", cfg, dir], env);
+  if (!existsSync(problemsFile)) return { status: 1, output: `${r.output}\njourney-check: the journey reporter did not run at the merge\n` };
+  const problems = readFileSync(problemsFile, "utf8").trim();
+  return { status: r.status !== 0 || problems ? 1 : 0, output: r.output };
+}
+
 function pnpmPlaywright(args: string[], env: Record<string, string>, capture: boolean): { status: number; stdout: string; stderr: string } {
   const r = spawnSync("pnpm", ["exec", "playwright", "test", "-c", config, ...args], {
     cwd: repoRoot,
@@ -271,30 +312,22 @@ export function timingsFrom(results: PathResult[], before: Record<string, number
 }
 
 /**
- * The paths of shard `index` of `count`: whole journeys, so each journey's storyboard and its check that shared steps
- * look the same see all its paths. A journey weighs the sum of its paths' measured times (`ms`, the timing file); a
- * path with no time weighs the mean of those that have one. The heaviest journey goes first onto the lightest shard
- * (ties: the lower shard). The split depends only on the paths and the times, never on their order, so every runner
- * computes the same one.
+ * The paths of shard `index` of `count`, balanced by the paths' measured times (`ms`, the timing file; a path with no
+ * time weighs the mean of those that have one): the heaviest path first onto the lightest shard (ties: the lower
+ * shard, then the path id). Paths of one journey may land in different shards: the merge replays every shard through
+ * the journey reporter (`mergeBlobs`), so storyboards and shared-step checks see whole journeys. The split depends
+ * only on the paths and the times, never on their order, so every runner computes the same one.
  */
 export function shardOf(paths: JourneyPath[], index: number, count: number, ms: Record<string, number> = {}): JourneyPath[] {
   const known = paths.map((p) => ms[pathId(p)]).filter((t): t is number => typeof t === "number");
   const mean = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
-  const byJourney = new Map<string, { paths: JourneyPath[]; weight: number }>();
-  for (const p of paths) {
-    const key = `${p.project} › ${p.file}`;
-    const j = byJourney.get(key) ?? { paths: [], weight: 0 };
-    j.paths.push(p);
-    j.weight += ms[pathId(p)] ?? mean;
-    byJourney.set(key, j);
-  }
-  const journeys = [...byJourney].sort(([a, ja], [b, jb]) => jb.weight - ja.weight || (a < b ? -1 : 1));
+  const weighed = paths.map((p) => ({ p, id: pathId(p), w: ms[pathId(p)] ?? mean })).sort((a, b) => b.w - a.w || (a.id < b.id ? -1 : 1));
   const load = Array.from({ length: count }, () => 0);
   const mine: JourneyPath[] = [];
-  for (const [, j] of journeys) {
+  for (const { p, w } of weighed) {
     const lightest = load.indexOf(Math.min(...load));
-    load[lightest] += j.weight;
-    if (lightest === index - 1) mine.push(...j.paths);
+    load[lightest] += w;
+    if (lightest === index - 1) mine.push(p);
   }
   return [...mine].sort((a, b) => (pathId(a) < pathId(b) ? -1 : 1));
 }
@@ -334,42 +367,27 @@ export function mergeProblems(reports: ShardReport[], results: PathResult[], sel
   return [...missing, ...failed, ...paths];
 }
 
+/** Where a shard writes its blob report, uploaded for the merge. */
+export const shardBlobFile = () => join(journeysDir(), "blob", "report.zip");
+
 /**
- * The shards' files, put together for the checks after a run: their results in `resultsFile`, each shard's
- * storyboards under `storyboards/shard-<i>/`, each project's demo GIF where an unsharded run writes it, and a top
- * index that links the shards' own. Returns the reports.
+ * The shards' files, put together for the merge: each shard's blob report into `blobs`, its failure screenshots under
+ * `failures/shard-<i>/`. Returns the reports.
  */
-function gatherShards(): ShardReport[] {
+function gatherShards(blobs: string): ShardReport[] {
   const reports: ShardReport[] = [];
-  const results: PathResult[] = [];
-  const top = storyboardsDir();
-  for (const d of [top, failuresDir()]) rmSync(d, { recursive: true, force: true });
-  mkdirSync(top, { recursive: true });
-  const links: string[] = [];
+  for (const d of [storyboardsDir(), failuresDir(), blobs]) rmSync(d, { recursive: true, force: true });
+  mkdirSync(blobs, { recursive: true });
   const dirs = existsSync(shardsDir()) ? readdirSync(shardsDir()).sort() : [];
   for (const d of dirs) {
     const dir = join(shardsDir(), d);
     if (!existsSync(join(dir, "shard.json"))) continue;
     const report = JSON.parse(readFileSync(join(dir, "shard.json"), "utf8")) as ShardReport;
     reports.push(report);
-    const own = existsSync(join(dir, "results.json")) ? (JSON.parse(readFileSync(join(dir, "results.json"), "utf8")) as PathResult[]) : [];
-    results.push(...own);
-    const name = `shard-${report.shard.split("/")[0]}`;
-    links.push(`<li><a href="${name}/index.html">shard ${report.shard}</a>: ${own.length} paths${report.status ? ", failed" : ""}</li>`);
-    if (existsSync(join(dir, "failures"))) cpSync(join(dir, "failures"), join(failuresDir(), name), { recursive: true });
-    const boards = join(dir, "storyboards");
-    if (!existsSync(boards)) continue;
-    cpSync(boards, join(top, name), { recursive: true });
-    for (const project of readdirSync(boards)) {
-      const gif = join(boards, project, "demo.gif");
-      if (existsSync(gif)) {
-        mkdirSync(join(top, project), { recursive: true });
-        copyFileSync(gif, join(top, project, "demo.gif"));
-      }
-    }
+    const i = report.shard.split("/")[0];
+    if (existsSync(join(dir, "blob", "report.zip"))) copyFileSync(join(dir, "blob", "report.zip"), join(blobs, `shard-${i}.zip`));
+    if (existsSync(join(dir, "failures"))) cpSync(join(dir, "failures"), join(failuresDir(), `shard-${i}`), { recursive: true });
   }
-  writeFileSync(resultsFile(), `${JSON.stringify(results, null, 2)}\n`);
-  writeFileSync(join(top, "index.html"), `<!doctype html>\n<meta charset="utf-8">\n<title>Journeys</title>\n<h1>Journeys, by shard</h1>\n<ul>\n${links.join("\n")}\n</ul>\n`);
   return reports;
 }
 
@@ -566,7 +584,10 @@ function timingsGen(args: string[]): number {
   return 0;
 }
 
-/** A shard's run: its part of the selection, then its report for the merge; the merge job does the checks after it. */
+/**
+ * A shard's run: its paths of the selection, reported as a blob for the merge, which runs the journey reporter and
+ * the checks after a run over every shard's paths; then its report (`shard.json`).
+ */
 function shardRun(selection: Selection, all: () => JourneyPath[], shard: Shard): number {
   const nothing = !selection.all && !selection.smoke && selection.journeys.size === 0;
   const paths = nothing ? [] : shardOf(pathsFor(selection, all()), shard.index, shard.count, readTimings());
@@ -576,8 +597,17 @@ function shardRun(selection: Selection, all: () => JourneyPath[], shard: Shard):
     for (const p of untagged) console.error(formatProblem(p));
     if (untagged.length) return 1;
   }
-  rmSync(resultsFile(), { force: true });
-  const status = paths.length ? runPaths(paths, all()) : 0;
+  for (const f of [dirname(shardBlobFile()), failuresDir(), resultsFile()]) rmSync(f, { recursive: true, force: true });
+  let status = 0;
+  if (paths.length) {
+    const listFile = join(journeysDir(), "test-list.txt");
+    mkdirSync(journeysDir(), { recursive: true });
+    writeFileSync(listFile, testList(paths));
+    console.log(`journeys: shard ${name} runs ${paths.length} of ${all().length} paths`);
+    const r = runBlob(config, listFile, shardBlobFile());
+    console.log(r.output);
+    status = r.status;
+  }
   mkdirSync(dirname(shardReportFile()), { recursive: true });
   const report: ShardReport = { shard: name, status };
   writeFileSync(shardReportFile(), `${JSON.stringify(report, null, 2)}\n`);
@@ -585,20 +615,33 @@ function shardRun(selection: Selection, all: () => JourneyPath[], shard: Shard):
   return status ? 1 : 0;
 }
 
-/** The merge of the shards: the same checks after a run, and the same summary, as an unsharded journey-check. */
+/**
+ * The merge of the shards: every shard's blob replayed through the journey reporter (storyboards, the shared-step
+ * checks, results), then the same checks after a run, and the same summary, as an unsharded journey-check.
+ */
 function mergeRun(selection: Selection, all: () => JourneyPath[]): number {
-  const reports = gatherShards();
+  const blobs = join(journeysDir(), "blobs");
+  const reports = gatherShards(blobs);
   // The count CI's matrix runs (JOURNEY_SHARDS, which a test keeps equal to the matrix), so a shard that never
   // reported is named.
   const count = Number(process.env.JOURNEY_SHARDS) || (reports.length ? Number(reports[0].shard.split("/")[1]) : 1);
   const nothing = !selection.all && !selection.smoke && selection.journeys.size === 0;
   const selected = nothing ? [] : pathsFor(selection, all());
+  rmSync(resultsFile(), { force: true });
+  let status = 0;
+  if (readdirSync(blobs).length) {
+    const planFile = join(journeysDir(), "plan.json");
+    writeFileSync(planFile, `${JSON.stringify(planOf(all(), commitName()), null, 2)}\n`);
+    const r = mergeBlobs(config, blobs, { JOURNEY_PLAN: planFile });
+    console.log(r.output);
+    status = r.status;
+  }
   const results = readResults();
   writeFileSync(summaryFile(), `${JSON.stringify(runSummary(selection, selected, results, commitName()), null, 2)}\n`);
   const projects = journeyProjects(repoRoot);
   const problems = mergeProblems(reports, results, selected, count);
   if (problems.length === 0 && selected.length) {
-    problems.push(...problemsAfterRun(0, projects, all(), selected));
+    problems.push(...problemsAfterRun(status, projects, all(), selected));
     if (problems.length === 0) problems.push(...smokeCoverageProblems(all(), selected, results, projects));
   }
   for (const p of problems) console.error(formatProblem(p));

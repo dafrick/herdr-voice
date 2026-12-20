@@ -7,14 +7,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
 import { repoRoot } from "../lib/repo.ts";
-import type { DemoOptions, JourneyProject } from "./journey.ts";
+import type { DemoOptions } from "./journey.ts";
 import { annotationType, demoAnnotation, shotPrefix, trafficAttachment } from "./journey.ts";
 import { mergeGraph, slug } from "./lib/graph.ts";
 import { failuresDir, storyboardsDir } from "./lib/projects.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
 import { demoWidth, explainDifference, realTools, sharedStepDifferences, writeJourneys } from "./lib/output.ts";
 import type { Demo } from "./lib/output.ts";
-import { readPlan, resultsFile } from "./lib/plan.ts";
+import { readPlan, reporterProblemsFile, resultsFile } from "./lib/plan.ts";
 import type { PathResult } from "./lib/plan.ts";
 import { renderTopIndex } from "./lib/storyboard.ts";
 import type { RunInfo } from "./lib/storyboard.ts";
@@ -95,8 +95,9 @@ export default class JourneyReporter implements Reporter {
       return;
     }
     if (!project) return;
-    const meta = project.metadata as JourneyProject;
-    const entry = this.projects.get(project.name) ?? { out: meta.out, demo: meta.demo, journeys: new Map<string, Collected>() };
+    // The folders of this run, not the project's metadata: a merged blob report keeps the metadata of its shard.
+    const out = join(storyboardsDir(), project.name);
+    const entry = this.projects.get(project.name) ?? { out, demo: join(out, "demo.gif"), journeys: new Map<string, Collected>() };
     this.projects.set(project.name, entry);
     const name = journeyName(test.location.file);
     const j: Collected = entry.journeys.get(name) ?? { title: journeyTitle(test), paths: [], shots: new Map() };
@@ -152,6 +153,7 @@ export default class JourneyReporter implements Reporter {
     const top = storyboardsDir();
     mkdirSync(top, { recursive: true });
     writeFileSync(resultsFile(), `${JSON.stringify(this.results, null, 2)}\n`);
+    writeFileSync(reporterProblemsFile(), problems.map((p) => `${p}\n`).join(""));
     writeFileSync(join(top, "index.html"), renderTopIndex(written, { commit: plan.commit }, this.failed));
     console.log(`\njourneys: storyboards in ${relative(repoRoot, join(top, "index.html"))}`);
     if (this.failed.length || result.status !== "passed") {

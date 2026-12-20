@@ -3,8 +3,9 @@
 # requires only the `required` job (design 3a), which needs every other job, so a new job needs no ruleset change.
 # On `main` the check job runs `just ci-check`, every check but the journeys; on a pull request `just pr-check`,
 # which runs those too unless the change is only docs, plans and records (fast-checks design 3). The journeys run in
-# the `journey-shard` jobs, whole journeys balanced across four, and the `journeys` job merges their storyboards and
-# runs the checks after a run: the demo GIF, the smoke coverage, the summary (fast-checks design 7). Caches are saved only on `main` (fast-checks design 4): a
+# six `journey-shard` jobs, paths balanced by their times, and the `journeys` job replays their blob reports through
+# the journey reporter and runs the checks after a run: the demo GIF, the smoke coverage, the summary (fast-checks
+# design 7). Caches are saved only on `main` (fast-checks design 4): a
 # pull request restores them, so it cannot push `main`'s entries out of the repository's 10 GB.
 name: CI
 
@@ -203,11 +204,11 @@ jobs:
             !modules/*/target/*/incremental
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
-  # One shard of the journeys journey-check selects: whole journeys, the heaviest by scripts/journeys/timings.json first
-  # onto the lightest shard, so every shard computes the same split (scripts/journeys/run.ts). Each uploads its report, results, storyboards and
-  # failures for the `journeys` job.
+  # One shard of the journeys journey-check selects: paths, the heaviest by scripts/journeys/timings.json first onto
+  # the lightest shard, so every shard computes the same split (scripts/journeys/run.ts). Each uploads its report, its
+  # blob report and its failures for the `journeys` job.
   journey-shard:
-    name: journey-shard (${{ matrix.shard }}/4)
+    name: journey-shard (${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -215,11 +216,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       JOURNEY_SHARD: ${{ matrix.shard }}
       # The matrix's length; run.test.ts keeps it, the matrix and the journeys job's equal.
-      JOURNEY_SHARDS: 4
+      JOURNEY_SHARDS: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,14 +265,14 @@ jobs:
           name: journey-shard-${{ matrix.shard }}
           path: |
             .dev/journeys/shard.json
-            .dev/journeys/results.json
-            .dev/journeys/storyboards/
+            .dev/journeys/blob/
             .dev/journeys/failures/
           if-no-files-found: ignore
           retention-days: 1
 
-  # The shards put together: a shard that failed or did not report, a selected path that ran in none, the demo GIF and
-  # the smoke coverage, as an unsharded journey-check checks after its run; then the storyboards and the summary.
+  # The shards put together: their blob reports replayed through the journey reporter (storyboards, the shared-step
+  # check, results), then a shard that failed or did not report, a selected path that did not run or ran twice, the
+  # demo GIF and the smoke coverage, as an unsharded journey-check checks after its run; then the artifacts and summary.
   journeys:
     name: journeys
     if: always()
@@ -283,7 +284,7 @@ jobs:
       actions: read # journey-summary-report finds this run's storyboards artifact through the API
     env:
       # The shards the merge expects, so one that never reported is named.
-      JOURNEY_SHARDS: 4
+      JOURNEY_SHARDS: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -570,7 +571,7 @@ jobs:
   main-red:
     name: main-red
     needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release, earful-release]
-    if: failure() && github.event_name == 'push'
+    if: (failure() || cancelled()) && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

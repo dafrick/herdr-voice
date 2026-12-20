@@ -10,6 +10,7 @@ import { contextOf } from "./check/quick.ts";
 import { repoRoot } from "./lib/repo.ts";
 import type { Context } from "./check/quick.ts";
 import { cleanGitEnv, makeTree, writeTree } from "./lib/fixture.ts";
+import { repoRoot } from "./lib/repo.ts";
 
 /** quick-check's context, as for this repo but small: the steps each path runs come from its real rules. */
 const ctx: Context = {
@@ -251,4 +252,13 @@ test("CI records the main it tests: the first parent of the merge commit it chec
   git(root, "merge", "-q", "--no-ff", "-m", "merge", head);
   recordBase(root, join(root, ".dev/ci-base/base.txt"));
   assert.equal(readFileSync(join(root, ".dev/ci-base/base.txt"), "utf8"), `${tested}\n`);
+});
+
+test("every main-red job also reports a cancelled job, not only a failed one", () => {
+  for (const wf of ["ci.yml", "codeql.yml", "scorecard.yml"]) {
+    const text = readFileSync(join(repoRoot, ".github/workflows", wf), "utf8");
+    const job = text.slice(text.indexOf("\n  main-red:\n"));
+    assert.ok(job.length < text.length, `${wf} has a main-red job`);
+    assert.match(job.split("\n    steps:")[0], /if: \(failure\(\) \|\| cancelled\(\)\) && github\.event_name == 'push'/, wf);
+  }
 });

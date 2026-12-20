@@ -166,22 +166,23 @@ test("Playwright itself never runs a real-audio journey, even for `all`", async 
 /** n paths of one journey file. */
 const journey = (file: string, n: number) => Array.from({ length: n }, (_, i) => path(file, `P${i}`));
 
-test("shards: whole journeys, balanced by their measured time, the same split on every runner", () => {
+test("shards: paths, balanced by their measured time, the same split on every runner", () => {
   const paths = [...journey("setup.journey.ts", 21), ...journey("settings.journey.ts", 15), ...journey("slot.journey.ts", 8), ...journey("limits.journey.ts", 7), ...journey("demo.journey.ts", 1)];
-  // Measured: setup's paths are quick, settings' slow; the demo journey has no time yet.
+  // Measured: setup's paths are quick, settings' slow; the demo journey has no time yet (the mean).
   const ms: Record<string, number> = {};
-  for (const p of paths) if (!p.file.startsWith("modules/m/tests/journeys/demo")) ms[pathId(p)] = p.file.includes("settings") ? 40_000 : p.file.includes("setup") ? 10_000 : 20_000;
-  const shards = [1, 2, 3, 4].map((i) => shardOf(paths, i, 4, ms));
+  for (const p of paths) if (!p.file.includes("demo")) ms[pathId(p)] = p.file.includes("settings") ? 40_000 : p.file.includes("setup") ? 10_000 : 20_000;
+  const weight = (s: JourneyPath[]) => s.reduce((a, p) => a + (ms[pathId(p)] ?? 0), 0);
+  const shards = [1, 2, 3, 4, 5, 6].map((i) => shardOf(paths, i, 6, ms));
   // Every path in exactly one shard.
   assert.deepEqual(shards.flat().map(pathId).sort(), paths.map(pathId).sort());
-  // A journey never splits: its storyboard and its shared-step check need all its paths in one run.
-  for (const s of shards) for (const file of new Set(s.map((p) => p.file))) assert.equal(s.filter((p) => p.file === file).length, paths.filter((p) => p.file === file).length);
-  // By time: settings (600 s) alone, setup (210 s), slot (160 s) and limits with the demo at the mean per path.
-  const files = (s: JourneyPath[]) => [...new Set(s.map((p) => p.file.split("/").pop()))].sort();
-  assert.deepEqual(shards.map(files), [["settings.journey.ts"], ["setup.journey.ts"], ["slot.journey.ts"], ["demo.journey.ts", "limits.journey.ts"]]);
-  assert.deepEqual(shardOf([...paths].reverse(), 3, 4, ms).map(pathId), shards[2].map(pathId), "the order of the listing does not matter");
+  // A journey may split now (the merge replays every shard through the reporter): settings' 600 s spread out.
+  assert.ok(shards.filter((s) => s.some((p) => p.file.includes("settings"))).length > 1);
+  // Balanced: no shard is more than one path's time above the mean (1110 s / 6 = 185 s).
+  const mean = weight(paths) / 6;
+  for (const s of shards) assert.ok(weight(s) <= mean + 40_000, `${weight(s)} ms`);
+  assert.deepEqual(shardOf([...paths].reverse(), 3, 6, ms).map(pathId), shards[2].map(pathId), "the order of the listing does not matter");
   // With no times at all (or a stale file naming none of them), each path weighs the same.
-  assert.deepEqual([1, 2, 3, 4].map((i) => shardOf(paths, i, 4, {}).length), [21, 15, 8, 8]);
+  assert.deepEqual([1, 2, 3, 4].map((i) => shardOf(paths, i, 4, {}).length), [13, 13, 13, 13]);
 });
 
 test("the timing file: each path's duration from a run's passing results", () => {
@@ -241,6 +242,7 @@ test("ci.yml: the shard matrix and the merge job agree on JOURNEY_SHARDS", () =>
   const count = [...ci.matchAll(/JOURNEY_SHARDS: (\d+)/g)].map((m) => Number(m[1]));
   assert.equal(count.length, 2, "the journey-shard and journeys jobs each set JOURNEY_SHARDS");
   assert.equal(count[0], count[1]);
+  assert.equal(count[0], 6);
   const matrix = ci.match(/shard: \[([\d, ]+)\]/);
   assert.deepEqual(matrix?.[1].split(",").map((n) => Number(n.trim())), Array.from({ length: count[0] }, (_, i) => i + 1));
 });
