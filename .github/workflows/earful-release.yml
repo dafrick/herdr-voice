@@ -16,7 +16,8 @@ on:
   push:
     tags:
       - 'earful-v*'
-  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main).
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): its
+  # build, packaging, lock and Cargo files, not the justfile, and nightly on main (fast-checks design 3).
   pull_request:
     paths:
       - '.github/workflows/earful-release.yml'
@@ -29,11 +30,14 @@ on:
       - '.cargo/config.toml'
       - 'modules/earful/crates/earful/src/variant.rs'
       - 'modules/earful/Cargo.lock'
+      - 'modules/earful/Cargo.toml'
+      - 'modules/earful/crates/*/Cargo.toml'
       - 'flake.nix'
       - 'flake.lock'
       - 'nix/**'
       - 'rust-toolchain.toml'
-      - 'justfile'
+  schedule:
+    - cron: '23 1 * * *'
   workflow_dispatch:
 
 permissions:

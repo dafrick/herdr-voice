@@ -8,7 +8,8 @@
 //   2. its rules: the checks of the module or area it is in (`rules`).
 // The cheap repo-wide text checks (`alwaysRun`) run on every push. Journeys and model tests never run here: CI and
 // the nightly jobs run them. Every step is a recipe of `just check` (`check_steps`, or a part of `test`), run in
-// that order, and the first failure stops the run with its name.
+// that order, and the first failure stops the run with its name. With `--pr` (`just pr-check`, CI on a pull request)
+// any code change runs the full suite: only docs, plans and records take the quick plan.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
