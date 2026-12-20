@@ -48,9 +48,9 @@ is a recipe in the `release` group of `just help`; output goes to `dist/`.
 
 **Try it first.** `just release-dry-run` does everything a release does on this machine's architecture except
 publishing, and prints the files, checksums and `gh` commands it would run (a full build takes about half an hour on
-8 cores). The release workflows also dry-run by themselves on a pull request that changes the release files, and by
-hand (`gh workflow run earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run that way they
-never publish.
+8 cores). CI dry-runs both releases on a pull request that changes the release files (`required` waits for them),
+the release workflows dry-run every night on `main` once it has moved, and by hand (`gh workflow run
+earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run that way they never publish.
 
 **Earful.**
 

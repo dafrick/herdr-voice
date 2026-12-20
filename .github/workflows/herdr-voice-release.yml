@@ -2,15 +2,19 @@
 # `earful-lock-verify`, which refuses an earful.lock.json whose Earful release or checksums do not exist, checks the
 # mod with herdr-app and zips it with RECIPE.md, preview.png and LICENSE; `journeys` runs every user journey (ADR
 # 0021); `publish` creates the release with SHA256SUMS and a build attestation, only if both passed, and refuses a mod
-# without a lock file. Run by hand (workflow_dispatch) it is a dry run with a read-only token. On pull requests, CI's
-# `mod-release` job runs the same pack and dry run, and `required` gates on it (fast-checks design 3). Like Earful's
-# release it restores no cache.
+# without a lock file. Run by hand (workflow_dispatch) or nightly on main it is a dry run with a read-only token. The
+# nightly run (switch-to-transcribe-cpp task 3.12) does nothing when main has not moved since the last run whose dry
+# run passed (`nightly`), leaves the journeys to journeys.yml, and reports a failure through the main-red issue. On
+# pull requests, CI's `mod-release` job runs the same pack and dry run, and `required` gates on it (fast-checks
+# design 3). Like Earful's release it restores no cache.
 name: herdr-voice release
 
 on:
   push:
     tags:
       - 'herdr-voice-v*'
+  schedule:
+    - cron: '47 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,11 +22,34 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
+  # Whether to run at all: always, except on the schedule when main has not moved since its dry run passed.
+  nightly:
+    name: nightly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # release-nightly finds the last run whose dry run passed
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - id: decide
+        name: Decide whether to run
+        run: nix develop -c just release-nightly-verify herdr-voice
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   pack:
     name: pack
+    needs: nightly
+    if: needs.nightly.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -62,9 +89,11 @@ jobs:
         run: nix develop -c just release-publish herdr-voice
 
   # Every user journey at the tagged commit, which the release needs (ADR 0021): the same run as the nightly one,
-  # from this workflow's own definition. Dry runs run it too, so a release is not the first time it runs here.
+  # from this workflow's own definition. A run by hand runs it too, so a release is not the first time it runs here.
   journeys:
     name: journeys
+    needs: nightly
+    if: needs.nightly.outputs.run == 'true' && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -109,5 +138,24 @@ jobs:
           subject-path: dist/herdr-voice/*.zip
       - name: Publish the release
         run: nix develop -c just release-publish herdr-voice --publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Only for the nightly run: a run by hand is watched. The release is main's, so a failure is main red.
+  report:
+    name: report
+    needs: [nightly, pack, dry-run]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `main-red` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Open or update the main-red issue
+        run: nix develop -c just main-red-report
         env:
           GH_TOKEN: ${{ github.token }}
