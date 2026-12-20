@@ -25,3 +25,15 @@ ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # Our own crates (publish = false) are Earful, under the LICENSE next to it.
 private = { ignore = true }
+
+# transcribe-cpp-sys ships six licence files: its own, a copy of it for the Rust binding, the texts of ggml, miniz
+# and Silero VAD, and THIRD-PARTY-LICENSES.md, which collects those three. Left to itself, cargo-about picks among
+# them differently on different runners. Pinned here to its own LICENSE; scripts/notices.ts writes out the vendored
+# texts (engineNotices) and stops when the crate ships a licence file it does not know.
+[transcribe-cpp-sys.clarify]
+license = "MIT"
+
+[[transcribe-cpp-sys.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "86a53633b56f6b029d3cb42158bcc7aac0cdff898aceb13e83b93e368bbc4ac6"

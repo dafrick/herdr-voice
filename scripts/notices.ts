@@ -40,6 +40,47 @@ export const byHand = ["aws-lc-sys", "aws-lc-rs"];
  * targets and its tests). */
 export const stdCrates = ["addr2line", "adler2", "cfg-if", "gimli", "hashbrown", "libc", "memchr", "miniz_oxide", "object", "rustc-demangle"];
 
+/** The licence files transcribe-cpp-sys ships that the notices write out, by component. */
+const engineFiles = [
+  { file: "transcribe.cpp: LICENSE", path: "LICENSE" },
+  { file: "ggml: ggml/LICENSE", path: "ggml/LICENSE" },
+  { file: "miniz: src/third_party/miniz/LICENSE", path: "src/third_party/miniz/LICENSE" },
+  { file: "Silero VAD (the segmentation code): src/third_party/silero_vad/LICENSE", path: "src/third_party/silero_vad/LICENSE" },
+];
+/** Files in transcribe-cpp-sys that are copies of `engineFiles`: the Rust binding's LICENSE, and the collected texts. */
+const engineCopy = "bindings/rust/sys/LICENSE";
+const engineCollected = "THIRD-PARTY-LICENSES.md";
+const licenceName = /^(licen[cs]e|copying|notice|third-party-licen[cs]es)([.-].*)?$/i;
+
+function filesUnder(dir: string, prefix = ""): string[] {
+  return readdirSync(join(dir, prefix), { withFileTypes: true }).flatMap((e) => {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    return e.isDirectory() ? filesUnder(dir, rel) : [rel];
+  });
+}
+
+/**
+ * The licence texts of transcribe.cpp and what it vendors, from transcribe-cpp-sys's sources (`dir`). Every licence
+ * file the crate ships must be one of them or a copy of them; a new one stops the generation, so it is never left out.
+ */
+export function engineNotices(dir: string): { file: string; text: string }[] {
+  const engine = engineFiles.map((e) => ({ file: e.file, text: readFileSync(join(dir, e.path), "utf8") }));
+  const flat = (t: string) => t.split(/\s+/).filter(Boolean).join(" ");
+  const known = new Set(engine.map((e) => flat(e.text)));
+  for (const f of filesUnder(dir).filter((f) => licenceName.test(f.split("/").pop()!)).sort()) {
+    if (engineFiles.some((e) => e.path === f)) continue;
+    const text = readFileSync(join(dir, f), "utf8");
+    if (f === engineCopy && known.has(flat(text))) continue;
+    if (f === engineCollected) {
+      const sections = text.split(/^## /m).slice(1);
+      const blocks = sections.map((sec) => [...sec.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)].map((m) => flat(m[1])));
+      if (sections.length && blocks.every((b) => b.length && b.every((t) => known.has(t)))) continue;
+    }
+    throw new Error(`transcribe-cpp-sys ships ${f}, which the notices do not carry; add it to engineFiles in scripts/notices.ts`);
+  }
+  return engine;
+}
+
 /** cargo-about's JSON output, the parts used here. */
 export interface AboutJson {
   licenses: { name: string; id: string; text: string; source_path?: string | null; used_by: { crate: { name: string; version: string } }[] }[];
@@ -336,12 +377,7 @@ export function generate(root: string): Generated {
     const otherIds = [...new Set(inTree.flatMap((e) => e.license.split(/\s+(?:OR|AND|WITH)\s+|[()]/)).map((s) => s.trim()).filter((s) => s && !["Apache-2.0", "MIT", "LLVM-exception"].includes(s)))].sort();
     const inputs: NoticeInputs = {
       crates: crateLicenses(crates, byHand),
-      engine: [
-        { file: "transcribe.cpp: LICENSE", text: readFileSync(join(engineDir, "LICENSE"), "utf8") },
-        { file: "ggml: ggml/LICENSE", text: readFileSync(join(engineDir, "ggml/LICENSE"), "utf8") },
-        { file: "miniz: src/third_party/miniz/LICENSE", text: readFileSync(join(engineDir, "src/third_party/miniz/LICENSE"), "utf8") },
-        { file: "Silero VAD (the segmentation code): src/third_party/silero_vad/LICENSE", text: readFileSync(join(engineDir, "src/third_party/silero_vad/LICENSE"), "utf8") },
-      ],
+      engine: engineNotices(engineDir),
       yarn: lineWith(readFileSync(join(engineDir, "ggml/src/ggml-cpu/ops.cpp"), "utf8"), /MIT licensed\. Copyright/, "transcribe-cpp-sys/ggml/src/ggml-cpu/ops.cpp"),
       vulkan,
       awsLc: [
