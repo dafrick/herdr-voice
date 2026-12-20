@@ -381,7 +381,9 @@ jobs:
         with:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
-          save: false
+          gc-max-store-size-linux: 8G
+          # The check job saves the x86_64 store; no other job runs on ARM, so this one saves it there, on main only.
+          save: ${{ github.event_name == 'push' && matrix.arch == 'aarch64' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .dev/cache/earful-test-models
