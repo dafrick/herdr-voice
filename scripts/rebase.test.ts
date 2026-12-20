@@ -27,6 +27,7 @@ test("a rebase when main changed something every check depends on, or a path the
   assert.equal(decide(["README.md"], ["modules/earful/Cargo.lock"], rust).needed, true);
   assert.equal(decide(["README.md"], [".github/workflows/ci.yml"], rust).needed, true);
   assert.equal(decide(["README.md"], ["somewhere/new.txt"], rust).needed, true);
+  assert.equal(decide(["README.md"], ["scripts/dev.ts"], rust, new Set(["scripts/dev.ts"])).needed, true);
 });
 
 function git(cwd: string, ...args: string[]): string {
