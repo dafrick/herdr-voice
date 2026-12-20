@@ -206,6 +206,12 @@ mod tests {
         }
     }
 
+    fn tone_at(hz: f32, amplitude: f32, ms: usize) -> Vec<f32> {
+        (0..SAMPLE_RATE as usize * ms / 1000)
+            .map(|i| amplitude * (TAU * hz * i as f32 / 16_000.0).sin())
+            .collect()
+    }
+
     fn tone(amplitude: f32, ms: usize) -> Vec<f32> {
         (0..SAMPLE_RATE as usize * ms / 1000)
             .map(|i| amplitude * (TAU * 220.0 * i as f32 / 16_000.0).sin())
@@ -384,6 +390,24 @@ mod tests {
         let threshold = sound_threshold(&audio);
         assert!(threshold <= GATE_RMS * GATE_ABOVE_FLOOR, "{threshold}");
         assert!(keeps(&at(", thanks.", 3000, 3600), &audio, threshold));
+    }
+
+    #[test]
+    fn steady_hum_is_not_sound_and_speech_over_steady_noise_is() {
+        // Steady noise is its own floor, uncapped: a 50 Hz hum of 0.1 has no sound, so text over it is dropped.
+        let hum: Vec<f32> = (0..48_000)
+            .map(|i| 0.1 * (TAU * 50.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        assert!(!keeps(&seg(" you"), &hum, sound_threshold(&hum)));
+        // A steady fan-like noise (a 300 Hz tone of 0.02) with a word 12 dB above it in the middle: the word is
+        // sound, the noise around it is not.
+        let mut fan = tone_at(300.0, 0.02, 3000);
+        for (x, w) in fan[16_000..22_400].iter_mut().zip(tone(0.08, 400)) {
+            *x += w;
+        }
+        let threshold = sound_threshold(&fan);
+        assert!(keeps(&at(" Yes.", 1000, 1400), &fan, threshold));
+        assert!(!keeps(&at(" you", 2200, 3000), &fan, threshold));
     }
 
     #[test]
