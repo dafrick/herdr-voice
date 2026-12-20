@@ -15,20 +15,17 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { FrameRecord, StepKind, StepRecord } from "./lib/graph.ts";
-import { appendFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { clientName, modTraffic } from "./lib/coverage.ts";
 import { Earful, earfulBinDir, placeInstalledEarful, scriptPath } from "./lib/earful.ts";
 import { smokeTag } from "./select.ts";
 import { Herdr, settleTally, waitMs } from "./lib/herdr.ts";
-
-/**
- * Opt-in per-step timing, off by default: with JOURNEY_STEP_TIMING=<file>, each step appends one JSON line with the
- * time its body (the action and its checks), its screenshot (captures and the pauses of `settle`) and the release of
- * held notes took. A measurement for speeding the journeys up; nothing asserts on it.
- */
-const stepTimingFile = process.env.JOURNEY_STEP_TIMING ?? "";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
+import { recordStepTiming } from "./lib/step-timing.ts";
+
+/** Opt-in per-step timing, off by default (lib/step-timing.ts). */
+const stepTimingFile = process.env.JOURNEY_STEP_TIMING ?? "";
 
 export type { Herdr, Earful };
 export { waitMs };
@@ -169,7 +166,9 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
           const { captures, captureMs, pauses, pauseMs } = settleTally;
           // timing: the opt-in step timing's measurement, never asserted
           const releaseMs = Date.now() - t2;
-          appendFileSync(stepTimingFile, `${JSON.stringify({ path: testInfo.title, step: id, kind, bodyMs: t1 - t0, shotMs: t2 - t1, captures, captureMs, pauses, pauseMs, releaseMs })}\n`);
+          // titlePath starts with the journey file, so the line names one path across journeys and projects.
+          const path = [testInfo.project.name, ...testInfo.titlePath].join(" › ");
+          recordStepTiming(stepTimingFile, { path, step: id, kind, bodyMs: t1 - t0, shotMs: t2 - t1, captures, captureMs, pauses, pauseMs, releaseMs });
         }
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
