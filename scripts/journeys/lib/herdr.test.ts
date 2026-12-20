@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Herdr, runBounded, settle } from "./herdr.ts";
+import { Herdr, runBounded, settle, settleTally } from "./herdr.ts";
 
 const canRun = process.platform === "linux" && Boolean(process.env.EARFUL_JOURNEY_VK_ICD) && spawnSync("sh", ["-c", "command -v herdr-app"]).status === 0;
 const startEnv = { ...process.env, XDG_RUNTIME_DIR: "/tmp", HERDR_VOICE_DEV_DIR: "/nonexistent/.dev" };
@@ -67,6 +67,13 @@ async function settleOver(frames: string[], captureMs: number, options = {}) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("the opt-in step timing tallies each settle's captures and pauses, for JOURNEY_STEP_TIMING", async () => {
+  settleTally.reset();
+  const r = await settleOver(["a", "b", "c", "c", "c"], 2_000);
+  assert.equal(settleTally.captures, r.captures);
+  assert.equal(settleTally.pauses, r.captures - 1);
+});
 
 test("a screenshot waits until the frame stopped changing, also when each capture is slow", async () => {
   const r = await settleOver(["a", "b", "c", "c", "c"], 2_000);

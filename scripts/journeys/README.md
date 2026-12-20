@@ -24,6 +24,9 @@ top `index.html`), never committed.
 - A journey of one path marked `demo` in its options is also written to the module's `docs/demo.gif` (the README
   demo), the one committed file. `journey-run` rewrites it when a run of every path of its journey makes a GIF that
   differs; `journey-check` fails while it is stale.
+- `JOURNEY_STEP_TIMING=<file>` (off by default) appends one JSON line per step to `<file>`: how long its body, its
+  screenshot (the captures and pauses of `settle`) and the release of held notes took. It is for speeding the
+  journeys up; nothing asserts on it.
 - Journeys run on Linux only, in the dev shell; on macOS and Windows, use the dev container. `just dev-clean`
   stops sandboxes left behind.
 
