@@ -328,9 +328,9 @@ and spread of each metric are kept.
 | `stop_to_text_ms.{tiny,base}` | Stop to `event.result`, real model, `speech.wav` | none, trend |
 | `cancel_ms.{recording,transcribing,download}` | cancel to `cancelled` (the session's from `dictation.status`) | 1000 |
 | `level_rate_hz`, `device_level_rate_hz` | events a second | 8 to 12 |
-| `model_load_ms.{tiny,base}` | load into the engine, file in page cache | none, trend |
+| `model_load_ms.{tiny,base}` | load into the engine, file in page cache: the first request after a preload less a warm one, through the service's `Transcriber`, so any engine | none, trend |
 | `rtf.{tiny,base}` | transcription time / audio length, each fixture | none, trend |
-| `rss_peak_mib` | service `VmHWM` after a base transcription | none, trend |
+| `rss_peak_mib` | `VmHWM` of the in-process service over the base dictations, reset first (`clear_refs`) | none, trend |
 | `binary_bytes` | `earful` for linux-x86_64, built by the release build in `scripts/release.ts` | none, trend |
 | `service_start_ms` | `service connect` with no service, until it accepts requests | 2000 |
 | `exit_ms` | `stop --now` to exit | 1000 |

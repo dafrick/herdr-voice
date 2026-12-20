@@ -1,4 +1,6 @@
-// The nightly performance measurement (nightly-performance design 5), run by `just perf-run`.
+// The nightly performance measurement (nightly-performance design 5), run by `just perf-run`, which first fetches
+// the models of metrics.json's `models` into $XDG_CACHE_HOME/earful-test-models/; a run without them fails, naming
+// each missing file.
 //
 //   node scripts/perf.ts run [--runs N]   build Earful's perf target in release mode, run it N times (1 to 5,
 //                                         default 5), check every run's lines and write .dev/perf/runs.json
@@ -12,9 +14,10 @@
 // modules/earful/tests/perf/metrics.json, and every metric there that needs only the test-mode build.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
+import { cacheFolder } from "./model-cache.ts";
 
 export interface Metric {
   name: string;
@@ -32,6 +35,18 @@ const metricsFile = join(repoRoot, "modules/earful/tests/perf/metrics.json");
 /** The fixed list of metrics. */
 export function readMetrics(file = metricsFile): Metric[] {
   return (JSON.parse(readFileSync(file, "utf8")) as { metrics: Metric[] }).metrics;
+}
+
+/** The model files the model metrics use (metrics.json's `models`), which `just perf-run` fetches. */
+export const perfModels: string[] = Object.entries(
+  (JSON.parse(readFileSync(metricsFile, "utf8")) as { models: Record<string, string> }).models,
+)
+  .filter(([role]) => role !== "about")
+  .map(([, file]) => file);
+
+/** The model files of `perfModels` that are not in `dir`. */
+export function missingModels(dir: string): string[] {
+  return perfModels.filter((file) => !existsSync(join(dir, file)));
 }
 
 /**
@@ -344,6 +359,17 @@ export function runCount(args: string[]): number | undefined {
 }
 
 function run(count: number): void {
+  const cache = process.env.XDG_CACHE_HOME;
+  if (!cache) {
+    console.error("perf-run: XDG_CACHE_HOME is not set; run it through `just perf-run`");
+    process.exit(1);
+  }
+  const models = join(cache, cacheFolder);
+  const missing = missingModels(models);
+  if (missing.length) {
+    console.error(`perf-run: ${missing.join(", ")} missing from ${models}; \`just perf-run\` fetches them`);
+    process.exit(1);
+  }
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const texts: string[] = [];
@@ -354,7 +380,7 @@ function run(count: number): void {
     const r = spawnSync(
       "cargo",
       ["test", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--features", "test-mode", "--test", "perf", "--", "--test-threads=1"],
-      { cwd: repoRoot, stdio: "inherit", env: { ...process.env, EARFUL_PERF: "1", EARFUL_PERF_OUT: out } },
+      { cwd: repoRoot, stdio: "inherit", env: { ...process.env, EARFUL_PERF: "1", EARFUL_PERF_OUT: out, EARFUL_PERF_MODELS: models } },
     );
     if (r.status !== 0) {
       console.error(`perf-run: run ${i} failed`);
@@ -362,7 +388,7 @@ function run(count: number): void {
     }
     texts.push(readFileSync(out, "utf8"));
   }
-  const { problems, samples } = checkRuns(texts, readMetrics());
+  const { problems, samples } = checkRuns(texts, readMetrics(), ["test-mode", "model"]);
   for (const p of problems) console.error(`perf-run: ${p}`);
   if (problems.length) process.exit(1);
   const sorted = Object.fromEntries(Object.entries(samples).sort(([a], [b]) => a.localeCompare(b)));

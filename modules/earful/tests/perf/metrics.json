@@ -1,5 +1,11 @@
 {
   "about": "Every metric the nightly performance job may record (nightly-performance design 5): its unit, the largest value a run may report, which way is better, its kind (for the tolerance of design 8) and the spec budget, if any, and what a run needs to measure it: test-mode (always), model (the real models), gpu (a Vulkan device) or release (the release build). A run that reports a name not listed here, or a value out of bounds, is refused.",
+  "models": {
+    "about": "The model files the model metrics use, by role, from tests/models/models.json; `just perf-run` fetches them into $XDG_CACHE_HOME/earful-test-models/.",
+    "tiny": "ggml-tiny.bin",
+    "base": "ggml-base.bin",
+    "vad": "ggml-silero-v6.2.0.bin"
+  },
   "metrics": [
     {
       "name": "state_publish_ms",
