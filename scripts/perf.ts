@@ -420,25 +420,25 @@ export function asNight(v: unknown): Night | undefined {
 }
 
 /**
- * The earlier nights the comparison reads (design 7, 8): the `night` artifacts of successful `perf.yml` runs on
+ * The earlier nights the comparison reads (design 7, 8): the `night` artifacts of successful `workflow` runs on
  * `main` from the 90 days they are kept, from `want`'s source and CPU model, oldest first. All of them, not only
  * the reference's 60 days: the nights before a step up keep it out of the reference. A run on another branch is never
  * downloaded, whatever the listing's filter said.
  */
-export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string): Night[] {
+export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string, workflow = "perf.yml"): Night[] {
   // Every page of the 90 days, newest first: two runs a day pass one page long before the oldest night expires.
   const since = new Date(Date.parse(`${want.today}T00:00:00Z`) - keptDays * 86_400_000).toISOString().slice(0, 10);
-  const listed = { workflow_runs: [] as { id: number; head_branch: string; created_at: string }[] };
+  type Run = { id: number; head_branch: string; event: string; created_at: string };
+  const listed = { workflow_runs: [] as Run[] };
   for (let page = 1; ; page++) {
-    const r = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/perf.yml/runs?branch=main&status=success&created=%3E%3D${since}&per_page=100&page=${page}`])) as {
-      workflow_runs: { id: number; head_branch: string; created_at: string }[];
-    };
+    const r = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/${workflow}/runs?branch=main&status=success&created=%3E%3D${since}&per_page=100&page=${page}`])) as { workflow_runs: Run[] };
     listed.workflow_runs.push(...r.workflow_runs);
     if (r.workflow_runs.length < 100 || page >= 50) break;
   }
   const nights: Night[] = [];
   for (const run of listed.workflow_runs) {
-    if (run.head_branch !== "main" || day(want.today) - day(run.created_at.slice(0, 10)) > keptDays) continue;
+    // Only main's scheduled or dispatched runs (design 10a): a run on another branch, or a pull request's, cannot plant a night.
+    if (run.head_branch !== "main" || !["schedule", "workflow_dispatch"].includes(run.event) || day(want.today) - day(run.created_at.slice(0, 10)) > keptDays) continue;
     const artifacts = JSON.parse(gh(["api", `repos/${repo}/actions/runs/${run.id}/artifacts`])) as { artifacts: { name: string; expired: boolean }[] };
     if (!artifacts.artifacts.some((a) => a.name === "night" && !a.expired)) continue;
     const into = join(dir, String(run.id));
@@ -548,13 +548,13 @@ function machine(): { source: string; cpu_model?: string; image?: string } {
   return { source: process.env.GITHUB_ACTIONS === "true" ? "github" : "local", ...(cpu ? { cpu_model: cpu } : {}), ...(image ? { image: clean(image) } : {}) };
 }
 
-/** On GitHub (with GH_TOKEN): the earlier nights of this runner's source and CPU model. */
-export function githubWindow(about: { source: string; cpu_model?: string }): Night[] | undefined {
+/** On GitHub (with GH_TOKEN): the earlier nights of `about`'s source and CPU model, from `workflow`'s artifacts. */
+export function githubWindow(about: { source: string; cpu_model?: string }, workflow = "perf.yml"): Night[] | undefined {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo || !process.env.GH_TOKEN) return undefined;
   const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
   try {
-    return readWindow(ghCli, repo, { ...about, today: today() }, dir);
+    return readWindow(ghCli, repo, { ...about, today: today() }, dir, workflow);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
