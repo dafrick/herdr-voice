@@ -109,6 +109,29 @@ fn other_commands_never_hand_over() {
     assert!(out.contains("\"protocol\""), "{out}");
 }
 
+#[test]
+fn the_chosen_build_starts_without_engine_variables() {
+    // switch-to-transcribe-cpp design 4: transcribe.cpp reads `TRANSCRIBE_*` at run time, and
+    // `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk.
+    let root = release(
+        "engine-env",
+        &[(
+            "earful-v3",
+            "echo \"v3 $*\"; env | grep '^TRANSCRIBE_' || true",
+        )],
+    );
+    let out = run_env(
+        &root,
+        &["serve", "--detach"],
+        &[
+            ("EARFUL_VARIANT", "v3"),
+            ("TRANSCRIBE_DUMP_DIR", "/nonexistent/dump"),
+            ("TRANSCRIBE_NO_MMAP", "1"),
+        ],
+    );
+    assert_eq!(out, "v3 serve --detach\n");
+}
+
 #[cfg(not(feature = "vulkan"))]
 #[test]
 fn the_probe_fails_in_a_build_without_vulkan() {

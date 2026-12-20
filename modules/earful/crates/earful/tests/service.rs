@@ -1776,6 +1776,50 @@ fn started_service_does_not_inherit_a_wayland_socket() {
     );
 }
 
+/// The `TRANSCRIBE_` variables in the environment of the process `pid`.
+fn engine_variables(pid: u32) -> Vec<String> {
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+    environ
+        .split(|&b| b == 0)
+        .filter(|v| v.starts_with(b"TRANSCRIBE_"))
+        .map(|v| String::from_utf8_lossy(v).into_owned())
+        .collect()
+}
+
+#[test]
+fn started_service_has_no_engine_variables() {
+    // switch-to-transcribe-cpp design 4: the engine reads `TRANSCRIBE_*` at run time, and
+    // `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to that folder.
+    let env = TestEnv::new("engine-env");
+    let dump = env.root.join("dump");
+    fs::create_dir_all(&dump).unwrap();
+    let out = env
+        .command(&["service", "connect", "--json"])
+        .env("TRANSCRIBE_DUMP_DIR", &dump)
+        .env("TRANSCRIBE_BACKENDS", "cpu")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let pid = env.connection().unwrap().pid;
+    assert_eq!(engine_variables(pid), Vec::<String>::new());
+}
+
+#[test]
+fn a_service_started_by_hand_drops_engine_variables() {
+    // No `libexec/` here (a development build): `serve` starts itself again without them, as the same process.
+    let mut env = TestEnv::new("engine-env-hand");
+    let dump = env.root.join("dump");
+    fs::create_dir_all(&dump).unwrap();
+    let info = env.serve_with_env(&[], &[("TRANSCRIBE_DUMP_DIR", dump.as_os_str())]);
+    assert_eq!(engine_variables(info.pid), Vec::<String>::new());
+    let (code, value) = env.run_json(&["status", "--json"]);
+    assert_eq!(code, 0, "{value}");
+}
+
 #[test]
 fn missing_runtime_dir_is_not_created() {
     let env = TestEnv::new("no-xdg-run");

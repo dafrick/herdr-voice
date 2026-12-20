@@ -171,6 +171,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_builtin_model_is_a_bin_file() {
+        // switch-to-transcribe-cpp design 5: no GGUF model comes into the catalogue (a GGUF hparam validation gap
+        // found in our audit; upstream report pending).
+        let catalogue = Catalogue::builtin();
+        let vad = catalogue.vad().unwrap();
+        for entry in catalogue.entries().iter().chain([vad]) {
+            assert!(entry.file.ends_with(".bin"), "{}: {}", entry.id, entry.file);
+            assert!(entry.url.ends_with(".bin"), "{}: {}", entry.id, entry.url);
+        }
+    }
+
+    #[test]
     fn builtin_lists_every_size_in_both_variants() {
         let catalogue = Catalogue::builtin();
         for size in ["tiny", "base", "small", "medium"] {
