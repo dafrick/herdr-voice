@@ -15,6 +15,7 @@ mod fixture_http;
 mod lifecycle;
 mod measure;
 mod metric;
+mod models;
 /// The service tests' WebSocket helpers and private folders.
 #[path = "../../crates/earful/tests/common/mod.rs"]
 #[expect(
