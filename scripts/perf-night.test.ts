@@ -37,16 +37,16 @@ test("the CPU model comes from /proc/cpuinfo", () => {
 });
 
 /** A fake gh: the listed runs of perf.yml, each run's artifacts, and the night each one downloads. */
-function fakeGh(runs: { id: number; branch: string; created: string; night?: Partial<Night>; expired?: boolean }[]) {
+function fakeGh(runs: { id: number; branch: string; created: string; night?: Partial<Night>; expired?: boolean; event?: string }[], workflow = "perf.yml") {
   const calls: string[][] = [];
   const gh = (args: string[]) => {
     calls.push(args);
-    if (args[0] === "api" && args[1].includes("/workflows/perf.yml/runs")) {
+    if (args[0] === "api" && args[1].includes(`/workflows/${workflow}/runs`)) {
       // GitHub's pages: per_page runs each, newest first, from `page` (1 by default).
       const perPage = Number(args[1].match(/per_page=(\d+)/)?.[1] ?? 30);
       const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1);
       const listed = [...runs].sort((a, b) => b.created.localeCompare(a.created)).slice((page - 1) * perPage, page * perPage);
-      return JSON.stringify({ workflow_runs: listed.map((r) => ({ id: r.id, head_branch: r.branch, created_at: `${r.created}T04:00:00Z` })) });
+      return JSON.stringify({ workflow_runs: listed.map((r) => ({ id: r.id, head_branch: r.branch, event: r.event ?? "schedule", created_at: `${r.created}T04:00:00Z` })) });
     }
     const artifacts = args[1]?.match(/\/runs\/(\d+)\/artifacts$/);
     if (args[0] === "api" && artifacts) {
@@ -76,12 +76,13 @@ test("the window holds only main's nights of the 90 days artifacts are kept, fro
     { id: 7, branch: "main", created: "2026-12-15" },
     { id: 8, branch: "main", created: "2026-12-14", night: { night: "2026-12-14", metrics: { exit_ms: Number.NaN } } },
     { id: 9, branch: "main", created: "2026-12-13", night: { night: "2026-12-13" } },
+    { id: 11, branch: "main", created: "2026-12-12", night: { night: "2026-12-12" }, event: "pull_request" },
   ]);
   const window = readWindow(gh, "dafrick/herdr-voice", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir);
   assert.deepEqual(window.map((n) => n.night), ["2026-10-01", "2026-12-13", "2026-12-20"]);
-  // The branch run and the one older than 90 days are never downloaded.
+  // The branch run, the pull request's and the one older than 90 days are never downloaded.
   const downloaded = calls.filter((c) => c[1] === "download").map((c) => c[2]);
-  assert.ok(!downloaded.includes("2") && !downloaded.includes("3"), String(downloaded));
+  assert.ok(!downloaded.includes("2") && !downloaded.includes("3") && !downloaded.includes("11"), String(downloaded));
   assert.equal(lastCommit(window), info.commit);
   assert.equal(lastCommit([]), undefined);
   rmSync(dir, { recursive: true });
@@ -95,6 +96,14 @@ test("the window reads every page of runs, so the oldest nights of the 90 days s
   const { gh, calls } = fakeGh(runs);
   assert.deepEqual(readWindow(gh, "o/r", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir).map((n) => n.night), [at(149)]);
   assert.ok(calls.some((c) => /[?&]page=2/.test(c[1] ?? "")), "page 2 was listed");
+  rmSync(dir, { recursive: true });
+});
+
+test("the owner's window comes from perf-ingest.yml's runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const owner = { source: "owner-1", cpu_model: info.cpu_model };
+  const { gh } = fakeGh([{ id: 1, branch: "main", created: "2026-12-20", night: { night: "2026-12-20", ...owner }, event: "workflow_dispatch" }], "perf-ingest.yml");
+  assert.deepEqual(readWindow(gh, "o/r", { ...owner, today: "2026-12-21" }, dir, "perf-ingest.yml").map((n) => n.night), ["2026-12-20"]);
   rmSync(dir, { recursive: true });
 });
 
