@@ -8,7 +8,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { checkScriptsIn, stepsFor, rustModulesIn } from "./check/quick.ts";
+import { ciFullSuite, contextOf, fullSuite, rustModulesIn, stepsFor } from "./check/quick.ts";
+import { globMatches } from "./lib/repo.ts";
 import { cleanGitEnv } from "./lib/tools.ts";
 
 export interface Verdict {
@@ -22,7 +23,10 @@ export function decide(prFiles: string[], mainFiles: string[], rustModules: stri
   const pr = new Set(prFiles);
   const shared = [...new Set(mainFiles)].filter((f) => pr.has(f)).sort();
   if (shared.length) return { needed: true, why: `main changed ${shared.join(", ")} since CI ran, and so does the pull request` };
-  const everyCheck = [...mainFiles].sort().find((f) => stepsFor(f, rustModules, checkScripts) === null);
+  // What CI runs every check for, a script a check uses, or a path quick-check cannot map.
+  const ctx = { order: [], rustModules, usedBy: new Map(), selfScripts: checkScripts, justfileReaders: [], githubReaders: [] };
+  const everyCheck = [...mainFiles].sort().find((f) =>
+    [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || checkScripts.has(f) || stepsFor(f, ctx) === null);
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
   return { needed: false, why: `main changed ${mainFiles.length} file${mainFiles.length === 1 ? "" : "s"} since CI ran, none that the pull request changes or that every check depends on` };
 }
@@ -72,7 +76,11 @@ export function verify(root: string, pr: string): Verdict {
   if (!tested) return { needed: true, why: `no commit of main is older than the CI run (${ci.createdAt})` };
   const { prFiles, mainFiles } = changedSince(root, head, tested, "origin/main");
   // A checkout without scripts/check/ (a test's fixture) has no check scripts to follow.
-  const checkScripts = existsSync(join(root, "scripts/check")) ? checkScriptsIn(root) : new Set<string>();
+  let checkScripts = new Set<string>();
+  if (existsSync(join(root, "scripts/check"))) {
+    const c = contextOf(root);
+    checkScripts = new Set([...c.usedBy.keys(), ...c.selfScripts]);
+  }
   return decide(prFiles, mainFiles, rustModulesIn(root), checkScripts);
 }
 
