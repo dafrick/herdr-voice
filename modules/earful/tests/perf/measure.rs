@@ -53,13 +53,30 @@ impl Traffic for SentAt {
     }
 }
 
-/// A state change to the moment the service has sent it (spec: within 250 ms), timed on the service's side so
-/// the client's reading does not count.
-#[tokio::test(flavor = "multi_thread")]
-async fn state_publish_ms() {
-    if !metric::enabled() {
-        return;
+impl SentAt {
+    /// The send times so far.
+    fn all(&self) -> Vec<Instant> {
+        self.0.lock().unwrap().clone()
     }
+
+    /// The first send at or after `at`, once there is one; panics after the hang ceiling.
+    async fn first_from(&self, at: Instant) -> Instant {
+        let found = async {
+            loop {
+                if let Some(t) = self.all().into_iter().find(|t| *t >= at) {
+                    return t;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(HANG, found)
+            .await
+            .expect("the service never recorded the send")
+    }
+}
+
+/// An in-process service that records its state sends, and a client subscribed to state.
+async fn state_service() -> (Arc<SentAt>, earful::events::Hub, Ws) {
     let sent = Arc::new(SentAt::default());
     let mut options = Options::new(earful::config::defaults());
     options.traffic = Some(sent.clone());
@@ -69,31 +86,106 @@ async fn state_publish_ms() {
     tokio::spawn(server.run(std::future::pending(), || {}));
     let mut ws = connect_hello(&info).await;
     call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
+    (sent, hub, ws)
+}
+
+fn needs(i: usize) -> Vec<Need> {
+    if i.is_multiple_of(2) {
+        vec![Need::Model]
+    } else {
+        vec![]
+    }
+}
+
+/// Milliseconds from `due` to `at`, or 0 when `at` came first.
+fn late_ms(at: Instant, due: Instant) -> f64 {
+    at.saturating_duration_since(due).as_secs_f64() * 1000.0
+}
+
+/// A state change to the moment the service has sent it (spec: within 250 ms), timed on the service's side so
+/// the client's reading does not count. Each change is due at once: the last event is an interval back. The
+/// first of the samples is cold; the median absorbs it, so there is no warm-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn state_publish_ms() {
+    if !metric::enabled() {
+        return;
+    }
+    let (sent, hub, mut ws) = state_service().await;
     let mut samples = Vec::new();
     for i in 0..SAMPLES {
         // A change within the interval of the last event is held back by design; measure only one that is due.
         tokio::time::sleep(STATE_INTERVAL * 2).await; // timing: lets the state interval pass between samples
         let changed = now();
-        hub.update_state(|s| {
-            s.needs = if i.is_multiple_of(2) {
-                vec![Need::Model]
-            } else {
-                vec![]
-            }
-        });
+        hub.update_state(|s| s.needs = needs(i));
         until_event(&mut ws, "event.state", |_| true).await;
-        // The client has the event, so the write is done; Traffic hears of it right after.
-        while sent.0.lock().unwrap().len() <= i {
-            tokio::task::yield_now().await;
-        }
-        let at = sent.0.lock().unwrap()[i];
-        samples.push(at.duration_since(changed).as_secs_f64() * 1000.0);
+        let at = sent.first_from(changed).await;
+        samples.push(late_ms(at, changed));
     }
     metric::record("state_publish_ms", median(samples));
 }
 
-/// `dictation.start` to the first state event that says `recording` (spec: within 500 ms), with the test-mode
-/// microphone, through a service started as its own process.
+/// How late a burst's state events go out (spec: at most every 250 ms, each as soon as it is due). In a burst of
+/// changes 20 ms apart, an event is due at its change or one interval after the previous event, whichever is
+/// later; this is the lateness of the burst's first held-back event and of its last, the larger of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn state_burst_late_ms() {
+    if !metric::enabled() {
+        return;
+    }
+    // The client stays subscribed, so the service sends; the measure is its send times, not what the client reads.
+    let (sent, hub, _ws) = state_service().await;
+    let mut samples = Vec::new();
+    for _ in 0..SAMPLES / 2 {
+        tokio::time::sleep(STATE_INTERVAL * 2).await; // timing: lets the state interval pass between bursts
+        let before = sent.all().len();
+        let mut first_change = None;
+        for i in 0..20 {
+            // Times are taken before each change, so a send can never come before its due time's start.
+            first_change.get_or_insert_with(now);
+            hub.update_state(|s| s.needs = needs(i + 1));
+            tokio::time::sleep(STATE_INTERVAL / 12).await; // timing: the burst's spacing, as svc:1196
+        }
+        let done = now();
+        hub.update_state(|s| s.needs = vec![]);
+        // No change follows, so once two intervals are quiet the last send is the final state's.
+        tokio::time::sleep(STATE_INTERVAL * 2).await; // timing: lets the burst's last event go out
+        sent.first_from(done).await;
+        let burst = sent.all()[before..].to_vec();
+        assert!(
+            burst.len() >= 3,
+            "a burst of 21 changes sent {} events",
+            burst.len()
+        );
+        let first_change = first_change.unwrap();
+        let n = burst.len();
+        let held = late_ms(burst[1], first_change.max(burst[0] + STATE_INTERVAL));
+        let end = late_ms(burst[n - 1], done.max(burst[n - 2] + STATE_INTERVAL));
+        samples.push(held.max(end));
+    }
+    metric::record("state_burst_late_ms", median(samples));
+}
+
+/// The state of the first session, polled with `dictation.status` until `want` holds; panics after the hang
+/// ceiling. Status replies are not held back by the state interval, as state events are.
+async fn until_status(ws: &mut Ws, id: &mut u64, want: impl Fn(&Value) -> bool) {
+    let polled = async {
+        loop {
+            *id += 1;
+            let reply = call(ws, *id, "dictation.status", json!({})).await;
+            if want(&reply["result"]) {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(HANG, polled)
+        .await
+        .expect("the status never changed");
+}
+
+/// `dictation.start` until the session records (spec: within 500 ms), with the test-mode microphone, through a
+/// service started as its own process. Read from `dictation.status`: the state event that says `recording`
+/// follows the one that says `starting` and is held back by the state interval, so it would measure the
+/// interval. A median at the interval says that happened again and fails the run.
 #[tokio::test(flavor = "multi_thread")]
 async fn start_to_recording_ms() {
     if !metric::enabled() {
@@ -104,24 +196,30 @@ async fn start_to_recording_ms() {
     std::fs::write(&script, json!({"version": 1}).to_string()).unwrap();
     let info = env.serve_with(&["--test-script", script.to_str().unwrap()]);
     let mut ws = connect_hello(&info).await;
-    call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
+    let mut id = 10;
     let mut samples = Vec::new();
-    for i in 0..SAMPLES {
-        let id = 10 + i as u64 * 2;
+    for _ in 0..SAMPLES {
+        id += 1;
         let started = now();
         let reply = call(&mut ws, id, "dictation.start", json!({"sink": "return"})).await;
         let session = reply["result"]["id"]
             .as_str()
             .expect("a dictation id")
             .to_owned();
-        until_event(&mut ws, "event.state", |s| {
+        until_status(&mut ws, &mut id, |s| {
             s["sessions"][0]["state"] == "recording"
         })
         .await;
         samples.push(ms_since(started));
-        call(&mut ws, id + 1, "dictation.cancel", json!({"id": session})).await;
-        until_event(&mut ws, "event.state", |s| s["sessions"] == json!([])).await;
+        id += 1;
+        call(&mut ws, id, "dictation.cancel", json!({"id": session})).await;
+        until_status(&mut ws, &mut id, |s| s["sessions"] == json!([])).await;
     }
+    let interval = STATE_INTERVAL.as_secs_f64() * 1000.0;
+    assert!(
+        !metric::clusters_at(&samples, interval),
+        "start_to_recording_ms measures the state interval, not the start: {samples:?}"
+    );
     metric::record("start_to_recording_ms", median(samples));
 }
 
