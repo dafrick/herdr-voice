@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allowEntries, findTimings, ratchet } from "./timing.ts";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { allowEntries, allowPath, findTimings, ratchet } from "./timing.ts";
 import { checkMarkers } from "./suppress.ts";
 import { makeTree } from "../lib/fixture.ts";
 
@@ -71,7 +74,7 @@ test("only test code is read: a src file from its cfg(test) line on, test files,
 test("a ceiling, a marker with a reason, a fake file and a comment pass", () => {
   const root = makeTree({
     [rustTest]: [
-      `const HANG: Duration = Duration::from_secs(60);`,
+      `const HANG: Duration = Duration::` + `from_secs(60); ${marker} the suite's hang ceiling`,
       `recv(&mut ws, HANG).await;`,
       `let t = ${instant}; ${marker} a lower bound marked before the timer starts`,
       `${marker} the fake mic delivers in real time`,
@@ -117,4 +120,110 @@ test("ratchet: identical lines are counted, so a copy of an allowed line is new"
   const once = `let a = ${dur};\n`;
   assert.deepEqual(ratchetOf(once, once + once), ["2: timing.new"]);
   assert.deepEqual(ratchetOf(once + once, once + once), []);
+});
+
+// Review of #85: the bypasses and gaps.
+
+test("a trailing marker covers only its own line; a marker alone on its line covers the next one only", () => {
+  const root = makeTree({
+    [rustTest]: [
+      `let a = ${instant}; ${marker} measured on purpose`,
+      `let b = ${instant};`,
+      `${marker} the next line only`,
+      `let c = ${instant};`,
+      `let d = ${instant};`,
+    ].join("\n"),
+  });
+  assert.deepEqual(found(root), [`${rustTest}:2: timing.wall-clock`, `${rustTest}:5: timing.wall-clock`]);
+});
+
+test("a ceiling counts only as the argument of the timing call itself, outside strings and comments", () => {
+  const hang = "HA" + "NG";
+  const wait = "wait" + "Ms";
+  const root = makeTree({
+    [rustTest]: [
+      `${sleepCall}${hang});`,
+      `rx.${recvT}(${hang});`,
+      `let s = "${hang}"; ${sleepCall}d);`,
+      `${sleepCall}d); /* ${hang} */`,
+      `const ${hang}: Duration = Duration::` + `from_secs(60);`,
+    ].join("\n"),
+    "scripts/x.test.ts": `${setT}r, 100); const ${wait} = 1;\n`,
+  });
+  assert.deepEqual(found(root), [
+    `${rustTest}:3: timing.sleep`,
+    `${rustTest}:4: timing.sleep`,
+    `${rustTest}:5: timing.limit`,
+    "scripts/x.test.ts:1: timing.sleep",
+  ]);
+});
+
+test("scope: files declared by a cfg(test) mod, inner cfg(test), cfg(all(test, …)), and every TypeScript file under tests/", () => {
+  const cfgTest = "#[cfg(" + "test)]";
+  const root = makeTree({
+    "modules/m/src/lib.rs": `${cfgTest}\nmod test_util;\npub fn run() { let d = ${dur}; }\n`,
+    "modules/m/src/test_util.rs": `pub fn t() { let d = ${dur}; }\n`,
+    "modules/m/src/a.rs": `${cfgTest}\nmod helpers;\nfn f() {}\n`,
+    "modules/m/src/a/helpers.rs": `fn t() { let d = ${dur}; }\n`,
+    "modules/m/src/inner.rs": `#![cfg(` + `test)]\nfn t() { let d = ${dur}; }\n`,
+    "modules/m/src/raw.rs": `#[cfg(` + `test)]\nmod tests {\n    const S: &str = r#"{"a": "}"}"#;\n    fn t() { let d = ${dur}; }\n}\n`,
+    "modules/m/src/all.rs": `fn run() { let d = ${dur}; }\n#[cfg(all(` + `test, feature = "x"))]\nfn t() {\n    let d = ${dur};\n}\nfn after() { let d = ${dur}; }\n`,
+    "modules/m/src/mode.rs": `#![cfg(feature = "test-mode")]\nfn run() { let d = ${dur}; }\n`,
+    "modules/m/src/either.rs": `#[cfg(any(` + `test, feature = "test-mode"))]\nmod scripted;\nfn f() {}\n`,
+    "modules/m/src/either/scripted.rs": `fn run() { let d = ${dur}; }\n`,
+    "modules/m/tests/unit/helper.ts": `const t = ${dateNow};\n`,
+    "modules/m/tests/stress/a.stress.ts": `const t = ${dateNow};\n`,
+  });
+  assert.deepEqual(found(root), [
+    "modules/m/src/a/helpers.rs:1: timing.limit",
+    "modules/m/src/all.rs:4: timing.limit",
+    "modules/m/src/inner.rs:2: timing.limit",
+    "modules/m/src/raw.rs:4: timing.limit",
+    "modules/m/src/test_util.rs:1: timing.limit",
+    "modules/m/tests/stress/a.stress.ts:1: timing.wall-clock",
+    "modules/m/tests/unit/helper.ts:1: timing.wall-clock",
+  ]);
+});
+
+test("more forms: a Duration made with new, the system time, intervals, waiting for a timeout, and aliases of Instant and sleep", () => {
+  const root = makeTree({
+    [rustTest]: [
+      `let d = Duration::` + `new(1, 0);`,
+      `let t = SystemTime::` + `now();`,
+      `let mut tick = tokio::time::inter` + `val(d);`,
+      `use std::time::Instant as Clock;`,
+      `let t = Clock::now();`,
+      `use tokio::time::sl` + `eep as nap;`,
+      `nap(d).await;`,
+    ].join("\n"),
+    "modules/m/tests/journeys/a.journey.ts": [
+      `await page.waitFor` + `Timeout(500);`,
+      `import { set` + `Timeout as wait } from "node:timers/promises";`,
+      `await wait(5);`,
+    ].join("\n"),
+  });
+  assert.deepEqual(found(root), [
+    "modules/m/tests/a.rs:1: timing.limit",
+    "modules/m/tests/a.rs:2: timing.wall-clock",
+    "modules/m/tests/a.rs:3: timing.limit",
+    "modules/m/tests/a.rs:5: timing.wall-clock",
+    "modules/m/tests/a.rs:7: timing.sleep",
+    "modules/m/tests/journeys/a.journey.ts:1: timing.limit",
+    "modules/m/tests/journeys/a.journey.ts:3: timing.sleep",
+  ]);
+});
+
+test("--prune drops the entries no longer found and never adds one; the check reports a stale entry", () => {
+  const root = makeTree({ [rustTest]: `let a = ${dur};\n`, [allowPath]: "{}" });
+  const allowed = allowEntries(findTimings(root));
+  writeFileSync(join(root, allowPath), JSON.stringify({ about: "x", findings: [...allowed, `${rustTest} timing.wall-clock 0000000000000000 1`] }));
+  // A new finding the list does not hold: prune must not add it.
+  writeFileSync(join(root, rustTest), `let a = ${dur};\nrx.${recvT}(x);\n`);
+  const run = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "timing.ts"), "--root", root, ...args], { encoding: "utf8" });
+  const check = run();
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /timing\.stale/);
+  assert.match(check.stderr, /a\.rs:2: timing\.new/);
+  assert.equal(run("--prune").status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, allowPath), "utf8")).findings, allowed);
 });
