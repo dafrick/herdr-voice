@@ -52,9 +52,11 @@ a check recipe runs.
 
 ### 2. What changed
 
-In the hook, what is pushed: lefthook passes git's refs on stdin (`use_stdin`), and each pushed commit is diffed
-against the remote's old commit, or for a new branch against its merge base with `origin/main`, plus the working
-tree's changes, since the checks run on the working tree. A pushed ref that is not HEAD, a tag, or a diff git cannot
+In the hook, what is pushed: lefthook passes git's refs on stdin (`use_stdin`) to `just quick-check --stdin`, which
+reads stdin only with that flag, so run by hand it never waits on a terminal or an open pipe. Each pushed commit is
+diffed against its merge base with `origin/main`, as CI sees the branch, so a change an earlier push brought is
+checked again, and against the remote's old commit when git has it, plus the working tree's changes, since the
+checks run on the working tree. A pushed ref that is not HEAD, a tag, or a diff git cannot
 make runs the full suite; a push that only deletes refs checks nothing. Run by hand, `just quick-check` uses the same
 rule as the journey selection (`changedFiles` in `scripts/journeys/select.ts`): the diff from the merge base of HEAD
 with `origin/main`, with the working tree and untracked files. Without `origin/main` the full suite runs.

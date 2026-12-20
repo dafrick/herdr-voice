@@ -113,10 +113,11 @@ check:
     done
     echo "check: all passed"
 
-# Run the checks the changes since origin/main can affect, or all of `just check` when it cannot tell (the pre-push hook; no journeys or model tests: CI runs those)
+# Run the checks the changes since origin/main can affect, or all of `just check` when it cannot tell (the pre-push hook, with --stdin for git's pushed refs; --plan only prints; no journeys or model tests: CI runs those)
 [group('check')]
-quick-check:
-    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts
+[positional-arguments]
+quick-check *flags:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts "$@"
 
 # Run what a pull request needs (CI): every check, or only those of `just quick-check` when the changes since origin/main are only docs, plans and records
 [group('check')]

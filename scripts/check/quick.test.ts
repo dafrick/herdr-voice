@@ -3,7 +3,8 @@
 // text checks, the push's own refs decide what changed, and the real repo has no file or step the mapping misses.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { join } from "node:path";
 import {
   alwaysRun, changedPaths, checkEntries, checkOrder, checkScriptsIn, ciOnly, contextOf, describePlan, dumpJustfile,
   fallbacks, parsePushed, plan, prPlan, pushedPaths, rules, rustModuleSteps, rustModulesIn,
@@ -191,11 +192,22 @@ test("pushed refs: a new branch is compared with its merge base with origin/main
   assert.deepEqual(r, { paths: ["docs/a.md", "modules/m/x.js"] });
 });
 
-test("pushed refs: an existing branch is compared with what the remote has, plus the working tree", () => {
+test("pushed refs: an existing branch is checked whole against origin/main, so an earlier push is checked again, plus the working tree", () => {
   const { root, one, two } = pushRepo();
   writeTree(root, { "new.txt": "n\n" });
   const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", one)));
-  assert.deepEqual(r, { paths: ["modules/m/x.js", "new.txt"] });
+  assert.deepEqual(r, { paths: ["docs/a.md", "modules/m/x.js", "new.txt"] });
+});
+
+test("quick-check reads stdin only with --stdin, so a pipe that never closes cannot block it", async () => {
+  // stdin stays open: were it read, the child would wait for it forever.
+  const child = spawn("node", [join(import.meta.dirname, "quick.ts"), "--plan"], { cwd: repoRoot, stdio: ["pipe", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  const status = await new Promise<number | null>((done) => child.on("close", done));
+  child.stdin.destroy();
+  assert.equal(status, 0);
+  assert.match(out, /^quick-check: /);
 });
 
 test("pushed refs: a remote sha git does not have falls back to the merge base with origin/main", () => {
@@ -211,12 +223,13 @@ test("pushed refs: a push that is not HEAD, or a tag, runs the full suite; one t
   assert.deepEqual(pushedPaths(root, parsePushed(line("(delete)", Z, "refs/heads/old", one))), { deletions: true });
   // A deletion beside a real push adds nothing to it.
   const mixed = pushedPaths(root, parsePushed(line("(delete)", Z, "refs/heads/old", one) + line("refs/heads/work", two, "refs/heads/work", one)));
-  assert.deepEqual(mixed, { paths: ["modules/m/x.js"] });
+  assert.deepEqual(mixed, { paths: ["docs/a.md", "modules/m/x.js"] });
 });
 
-test("pushed refs: a push whose commits change nothing runs the full suite", () => {
-  const { root, two } = pushRepo();
-  const r = pushedPaths(root, parsePushed(line("refs/heads/work", two, "refs/heads/work", two)));
+test("pushed refs: a push whose branch is main itself changes nothing, which runs the full suite", () => {
+  const { root, main } = pushRepo();
+  git(root, "checkout", "-q", "main");
+  const r = pushedPaths(root, parsePushed(line("refs/heads/main", main, "refs/heads/main", main)));
   assert.deepEqual(r, { paths: [] });
   assert.equal(plan((r as { paths: string[] }).paths, ctx).full, "no changed file was found");
 });

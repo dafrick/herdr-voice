@@ -1,5 +1,5 @@
 # Git hooks (ADR 0002, design 2c), through the same `just` recipes CI runs. Install once per clone with
-# `just hook-install`. pre-push runs `just quick-check` on the refs git passes on stdin (`use_stdin`): the checks the
+# `just hook-install`. pre-push runs `just quick-check --stdin` on the refs git passes on stdin (`use_stdin`): the checks the
 # pushed changes can affect, or the full `just check` when it cannot tell (fast-checks design 1, 2); CI runs
 # everything. pre-commit runs the fast checks. Git exports GIT_DIR and friends to hooks; every command runs through
 # scripts/hook-env, which unsets every GIT_* variable, so no recipe (a fixture `git init` in a test, herdr in a
@@ -7,7 +7,7 @@
 pre-push:
   commands:
     check:
-      run: scripts/hook-env just quick-check
+      run: scripts/hook-env just quick-check --stdin
       use_stdin: true
 pre-commit:
   parallel: true

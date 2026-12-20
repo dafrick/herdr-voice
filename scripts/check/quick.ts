@@ -285,8 +285,8 @@ function gitOut(root: string, args: string[]): string | null {
 }
 
 /**
- * The paths a push changes (fast-checks design 2): each pushed commit against what the remote has (its old sha, or
- * for a new branch the merge base with origin/main), and the working tree's changes, since the checks run on the
+ * The paths a push changes (fast-checks design 2): each pushed commit against its merge base with origin/main and
+ * against what the remote had (its old sha, when git has it), and the working tree's changes, since the checks run on the
  * working tree. A deleted ref adds nothing; `deletions` says that every ref was deleted, which needs no check. The
  * full suite runs (an error) for a tag, for a commit that is not HEAD, which the checks of the working tree would not
  * see, and when git cannot say what changed.
@@ -299,12 +299,17 @@ export function pushedPaths(root: string, refs: PushedRef[]): { paths: string[] 
   for (const r of live) {
     if (r.localRef.startsWith("refs/tags/") || r.remoteRef.startsWith("refs/tags/")) return { error: `a tag is pushed (${r.remoteRef})` };
     if (r.localSha !== head) return { error: `${r.localRef} is not HEAD, and the checks run on the working tree` };
+    // The whole branch against its merge base with origin/main, as CI sees it, so a change an earlier push brought is
+    // checked again; and against what the remote had, for a branch that is not based on main.
     const known = !zero.test(r.remoteSha) && gitOut(root, ["cat-file", "-e", `${r.remoteSha}^{commit}`]) !== null;
-    const base = known ? r.remoteSha : gitOut(root, ["merge-base", r.localSha, "origin/main"])?.trim();
-    if (!base) return { error: `git cannot find what ${r.remoteRef} had, or the merge base with origin/main` };
-    const diff = gitOut(root, ["diff", "--no-renames", "--name-only", "-z", base, r.localSha]);
-    if (diff === null) return { error: `git diff ${base}..${r.localSha} failed` };
-    for (const p of diff.split("\0").filter(Boolean)) paths.add(p);
+    const mainBase = gitOut(root, ["merge-base", r.localSha, "origin/main"])?.trim();
+    const bases = [...new Set([mainBase, known ? r.remoteSha : null].filter((b): b is string => !!b))];
+    if (bases.length === 0) return { error: `git cannot find what ${r.remoteRef} had, or the merge base with origin/main` };
+    for (const base of bases) {
+      const diff = gitOut(root, ["diff", "--no-renames", "--name-only", "-z", base, r.localSha]);
+      if (diff === null) return { error: `git diff ${base}..${r.localSha} failed` };
+      for (const p of diff.split("\0").filter(Boolean)) paths.add(p);
+    }
   }
   const tree = gitOut(root, ["diff", "--no-renames", "--name-only", "-z", "HEAD"]);
   const untracked = gitOut(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
@@ -319,9 +324,12 @@ function runStep(just: string, step: string): boolean {
   return r.status === 0;
 }
 
-/** The refs on stdin when the pre-push hook passes them (lefthook's `use_stdin`); none when run by hand. */
+/**
+ * The refs on stdin, read only with `--stdin`, which the pre-push hook passes along with them (lefthook's
+ * `use_stdin`). Run by hand, quick-check never reads stdin, so a terminal or a pipe that never closes cannot block it.
+ */
 function readPushed(): PushedRef[] {
-  if (process.stdin.isTTY) return [];
+  if (!process.argv.includes("--stdin") || process.stdin.isTTY) return [];
   try {
     return parsePushed(readFileSync(0, "utf8"));
   } catch {
