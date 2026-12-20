@@ -2,6 +2,7 @@
 // 0003, 0004, 0005, 0016, 0017). The just recipes in the root justfile run it; the release workflows run those.
 //
 //   node scripts/release.ts earful-build <baseline|v3|vulkan>   build one Earful variant for this machine's arch
+//   node scripts/release.ts earful-size                         print the x86_64 baseline's size as the binary_bytes metric
 //   node scripts/release.ts earful-pack                         pack this arch's variants into one tarball, test it
 //   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md, preview.png and LICENSE
 //   node scripts/release.ts publish <earful|herdr-voice> [--publish] [--host-only]
@@ -899,9 +900,27 @@ export async function dryRun(root: string, runner: CommandRunner = run): Promise
   console.log(`release: dry run done for ${arch}; the other architecture is built by the release workflow`);
 }
 
+/**
+ * The `binary_bytes` metric line of nightly-performance (design 5): the size of the x86_64 baseline `earful` that
+ * `earful-build baseline` wrote, as `{"metric", "value", "unit"}`. A missing binary, or one that carries debug info
+ * (a build that is not the release's), fails. The symbol table stays: the release ships it.
+ */
+export function binaryBytes(root: string, sections: (file: string) => string = readSections): string {
+  const rel = "dist/earful/build/x86_64/baseline/earful";
+  const file = join(root, rel);
+  if (!existsSync(file)) fail(`${rel} is missing; build it with \`just earful-release-build baseline\` on x86_64 first`);
+  const debug = [...new Set([...sections(file).matchAll(/\s(\.debug_[a-z_]+)\s/g)].map((m) => m[1]))];
+  if (debug.length) fail(`${rel} carries debug info (${debug.join(", ")}), so it is not a release build`);
+  return JSON.stringify({ metric: "binary_bytes", value: statSync(file).size, unit: "bytes" });
+}
+
+function readSections(file: string): string {
+  return must(run("readelf", ["-W", "-S", file], { cwd: "/" }), `readelf ${file}`).stdout;
+}
+
 // ---- CLI --------------------------------------------------------------------------------------------------------
 
-const usage = "usage: node scripts/release.ts earful-build <baseline|v3|vulkan> | earful-pack | mod-pack | dry-run | publish <earful|herdr-voice> [--publish] [--host-only]";
+const usage = "usage: node scripts/release.ts earful-build <baseline|v3|vulkan> | earful-size | earful-pack | mod-pack | dry-run | publish <earful|herdr-voice> [--publish] [--host-only]";
 
 if (import.meta.main) {
   try {
@@ -909,6 +928,7 @@ if (import.meta.main) {
     const root = process.cwd();
     const [cmd, ...args] = process.argv.slice(2);
     if (cmd === "earful-build" && args.length === 1 && (variants as readonly string[]).includes(args[0])) earfulBuild(root, args[0] as Variant);
+    else if (cmd === "earful-size" && args.length === 0) console.log(binaryBytes(root));
     else if (cmd === "earful-pack" && args.length === 0) earfulPack(root);
     else if (cmd === "mod-pack" && args.length === 0) modPack(root);
     else if (cmd === "dry-run" && args.length === 0) await dryRun(root);

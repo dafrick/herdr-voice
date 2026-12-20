@@ -32,7 +32,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
 - [ ] 2.3 The real-model metrics: model load, real-time factor and Stop to text for tiny and base, and peak
   memory. Test first: a missing model fails the run with its name. The Vulkan metrics follow in their own pull
   request once `switch-to-transcribe-cpp` gives Earful a Vulkan device
-- [ ] 2.4 `binary_bytes` from the release build in `scripts/release.ts`. Test first: the recipe fails on a missing
+- [x] 2.4 `binary_bytes` from the release build in `scripts/release.ts`. Test first: the recipe fails on a missing
   or unstripped binary
 
 ## 3. Comparing, storing, reporting

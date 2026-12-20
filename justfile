@@ -330,6 +330,11 @@ notices-check:
 earful-release-build variant:
     node scripts/release.ts earful-build {{quote(variant)}}
 
+# Print the size of the x86_64 baseline release build as the nightly binary_bytes metric; fails when it is missing or carries debug info
+[group('release')]
+earful-size-report:
+    node scripts/release.ts earful-size
+
 # Pack this architecture's Earful variants into one tarball in dist/earful/, then unpack and run it
 [group('release')]
 earful-release-pack:
