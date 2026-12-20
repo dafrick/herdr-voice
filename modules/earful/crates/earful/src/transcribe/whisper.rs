@@ -722,9 +722,17 @@ fn load(path: &Path, source: &Path, file: Option<FileId>, threads: i32) -> Resul
     })
 }
 
-/// Threads for inference: the machine's cores, at most 8 (more rarely helps ggml).
+/// Threads for inference: half the CPUs this process may use ([`threads_for`]). `available_parallelism` counts
+/// those the affinity mask and the cgroup quota allow; when it cannot tell, 4.
 fn threads() -> i32 {
-    std::thread::available_parallelism().map_or(4, |n| n.get().min(8) as i32)
+    std::thread::available_parallelism().map_or(4, |n| threads_for(n.get()))
+}
+
+/// Half of `cpus`, at least 1 and at most 8 (more rarely helps ggml). ggml's threads wait for each other at every
+/// step, so with one on every CPU a single busy thread elsewhere stalls them all, and a transcription takes 3 to
+/// 20 times as long (#102). Half leaves that room, and with SMT it is about the physical cores, which do the work.
+fn threads_for(cpus: usize) -> i32 {
+    (cpus / 2).clamp(1, 8) as i32
 }
 
 #[cfg(test)]
