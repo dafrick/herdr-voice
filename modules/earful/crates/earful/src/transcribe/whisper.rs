@@ -731,6 +731,17 @@ fn threads() -> i32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn inference_leaves_half_the_cpus_free_with_at_least_one_and_at_most_eight() {
+        // ggml's threads wait for each other at every step, so one busy CPU stalls them all when they take every
+        // CPU (#102); half leaves room for the rest of the machine and is about the physical cores with SMT.
+        let rule: Vec<i32> = [1, 2, 3, 4, 6, 8, 12, 16, 32, 64]
+            .into_iter()
+            .map(threads_for)
+            .collect();
+        assert_eq!(rule, [1, 1, 1, 2, 3, 4, 6, 8, 8, 8]);
+    }
+
     fn speechlike() -> Vec<f32> {
         // Bursts of tone with pauses, enough to pass the energy gate.
         (0..16_000)
