@@ -256,12 +256,21 @@ jobs:
 
   # Earful with real models, on pull requests that touch modules/earful/tests/models/PATHS (the `models` filter).
   # model-test.yml runs the same recipe every night on main; this job restores its model cache and saves nothing.
+  # Both architectures a release ships, as model-test.yml (switch-to-transcribe-cpp design 10).
   model-test:
-    name: model-test
+    name: model-test (${{ matrix.arch }})
     needs: changes
     if: needs.changes.outputs.models == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
