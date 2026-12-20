@@ -244,3 +244,112 @@ pub trait Transcriber: Send + Sync {
     /// in order.
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    /// A file named `name` in a folder of its own, holding `bytes`.
+    fn file(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("checked-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.bin");
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn checked(path: &Path) -> CheckedFile {
+        CheckedFile::new(path, file_id(path).unwrap())
+    }
+
+    fn refusal(file: &CheckedFile) -> String {
+        match file.open() {
+            Err(TranscribeError::Load { model, message }) => {
+                assert_eq!(model, file.path);
+                message
+            }
+            Ok(_) => panic!("{} was opened for the engine", file.path.display()),
+            Err(err) => panic!("{err:?}"),
+        }
+    }
+
+    #[test]
+    fn only_the_formats_the_catalogue_ships_are_opened() {
+        // switch-to-transcribe-cpp design 5: an allowlist, so GGUF and any format nobody has listed never reach
+        // the engine's loaders.
+        let ggml = file("ggml", b"lmgg\x00\x00\x00\x00");
+        assert!(checked(&ggml).open().is_ok());
+        let gguf = file("gguf", b"GGUF\x03\x00\x00\x00");
+        assert!(refusal(&checked(&gguf)).contains("GGUF"));
+        for (name, bytes) in [
+            ("zeros", &[0u8; 64][..]),
+            ("elf", b"\x7fELF\x02\x01\x01\x00"),
+        ] {
+            let path = file(name, bytes);
+            assert!(
+                refusal(&checked(&path)).contains("not in a model format Earful loads"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_too_short_to_be_a_model_is_refused() {
+        let path = file("short", b"lm");
+        assert!(refusal(&checked(&path)).contains("too short"));
+        let empty = file("empty", b"");
+        assert!(refusal(&checked(&empty)).contains("too short"));
+    }
+
+    #[test]
+    fn a_file_the_check_cannot_read_is_refused() {
+        // A failed read never lets the file through to the engine's own open.
+        let missing = CheckedFile::unchecked("/nonexistent/model.bin");
+        assert!(refusal(&missing).contains("does not exist"));
+        let dir = std::env::temp_dir().join(format!("checked-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(refusal(&CheckedFile::unchecked(&dir)).contains("cannot read"));
+    }
+
+    #[test]
+    fn a_file_swapped_before_the_open_is_refused() {
+        let path = file("swapped-before", b"lmggAAAA");
+        let checked = checked(&path);
+        let other = path.with_file_name("other.bin");
+        std::fs::write(&other, b"lmggBBBB").unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        assert!(refusal(&checked).contains("changed since it was checked"));
+    }
+
+    #[test]
+    fn the_engine_reads_the_checked_file_when_it_is_swapped_after_the_check() {
+        // The identity and format checks and the engine read one open file: a rename over the path between the
+        // check and the load does not change what the engine parses.
+        let path = file("swapped-after", b"lmggAAAA");
+        let opened = checked(&path).open().unwrap();
+        let other = path.with_file_name("other.bin");
+        std::fs::write(&other, b"lmggBBBB").unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let mut read = Vec::new();
+        std::fs::File::open(opened.engine_path())
+            .unwrap()
+            .read_to_end(&mut read)
+            .unwrap();
+        assert_eq!(read, b"lmggAAAA");
+        assert!(
+            opened.unchanged(),
+            "a rename over the path does not change the open file"
+        );
+    }
+
+    #[test]
+    fn a_file_rewritten_in_place_after_the_open_is_noticed() {
+        let path = file("rewritten", b"lmggAAAA");
+        let opened = checked(&path).open().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, b"lmggBBBB").unwrap();
+        assert!(!opened.unchanged());
+    }
+}

@@ -1814,6 +1814,7 @@ fn a_service_started_by_hand_drops_engine_variables() {
     let mut env = TestEnv::new("engine-env-hand");
     let dump = env.root.join("dump");
     fs::create_dir_all(&dump).unwrap();
+    // `serve_with_env` waits for the connection file of the process it spawned, so this is that same process.
     let info = env.serve_with_env(&[], &[("TRANSCRIBE_DUMP_DIR", dump.as_os_str())]);
     assert_eq!(engine_variables(info.pid), Vec::<String>::new());
     let (code, value) = env.run_json(&["status", "--json"]);
