@@ -292,11 +292,18 @@ A line passes in any of these cases:
 It is a line scan. Ordering-only waits, such as `setup.test.ts:231` and `earful.test.ts:121`, get a marker.
 Races that hide in a script's `delay_ms` are not syntax. Review catches those (ADR 0002).
 
-**It lands first, in ratchet mode.** A committed file, `scripts/check/timing-allow.json`, holds the current
-number of findings per file and rule. The check fails when a count goes up, which means a new finding. It also
-fails when a count goes down without the file being lowered, so every clean-up pull request lowers the file in
-the same diff. The last clean-up task deletes the file, and with it the mode. Exceptions after that are only
-inline markers.
+**It lands first, in ratchet mode.** Today the rules find about 715 lines in 43 files. A committed file,
+`scripts/check/timing-allow.json`, holds one fingerprint per finding.
+
+- **The fingerprint.** It is the file, the rule, and the SHA-256 of the line after normalizing: trimmed, with runs
+  of whitespace collapsed. Identical lines in one file also get an occurrence number. There is no line number, so
+  moving code keeps a finding's fingerprint, but editing the line changes it.
+- **What fails.** The check fails on a finding whose fingerprint is not in the file. That is a new finding, even
+  when the same pull request removes another. It also fails on a listed fingerprint that is no longer found, so
+  every clean-up pull request removes its entries in the same diff. Changing a listed `2 s` to `3 s` makes a new
+  fingerprint, so the line has to be fixed, not tuned.
+- **The end.** The last clean-up task deletes the file, and the ratchet mode with it. Exceptions after that are
+  only inline markers.
 
 The alternative was to land the check last. That leaves the many pull requests of the clean-up unguarded, and new
 timing tests could arrive in the meantime. The ratchet blocks from day one, as ADR 0002 asks, and a code owner
@@ -447,19 +454,68 @@ dedicated user. The script works in four steps:
    unchanged` night, which counts as valid.
 3. **Measures.** It checks that the machine is quiet (below), then runs `just perf-run` in the Nix dev shell,
    inside its own systemd scope.
-4. **Reports.** It sends the night to `perf-ingest.yml` with `workflow_dispatch`. A night is a few KB, well inside
-   GitHub's limits for dispatch inputs (at most 65,535 characters of inputs in all). The night goes in one input,
-   `night`, with its SHA-256 in a second input.
+4. **Signs and reports.** It signs the night with the machine's SSH key:
+   `ssh-keygen -Y sign -n herdr-voice-perf`. It then dispatches `perf-ingest.yml` on `main` with three inputs:
+   - `night`, the JSON;
+   - `signature`, the armoured signature;
+   - `machine`, the id.
 
-**What `perf-ingest.yml` does.** It is dispatch-only. Its `ingest` job (`contents: read`) checks four things:
+   A night is a few KB, well inside GitHub's limit for dispatch inputs (65,535 characters in all).
 
-- the hash;
-- the schema;
-- that the machine id is listed in `scripts/perf/machines.json`;
-- that the commit is on `main` and passed `required`.
+### 10a. `perf-ingest.yml`: who sent it, and what it accepts
 
-It then stores the night as its artifact. Its `report` job (`actions: read`, `issues: write`) runs the gate's
-comparison and updates the issues, with code from `main`.
+**Permissions.** The workflow has `permissions: {}` at the top level. Each job names only what it needs:
+
+| Job | Permissions | What it does |
+|---|---|---|
+| `ingest` | `contents: read`, `checks: read` | verifies the night, then uploads `night.json` as its artifact |
+| `report` | `actions: read`, `issues: write` | compares and updates the issues, from verified data only |
+
+**Who sent it.** Every job runs only if both of these hold:
+
+- `github.triggering_actor == 'dafrick'`;
+- `github.ref == 'refs/heads/main'`, since a dispatch on another branch would run that branch's workflow file
+  and scripts.
+
+`ingest` then verifies the signature with `ssh-keygen -Y verify -n herdr-voice-perf`, against
+`scripts/perf/allowed_signers`. That file is committed and has one entry per machine in `machines.json`. With
+the signature, a stolen Actions token alone cannot inject a night, and neither can another collaborator or a
+workflow token.
+
+**What it accepts.** A JSON Schema, `scripts/perf/night.schema.json`, tested with failing fixtures:
+
+- `additionalProperties: false` at every level;
+- `schema` is a fixed version;
+- `machine` must be an id from `machines.json`;
+- `commit` is 40 lowercase hex;
+- `night` is a date;
+- `valid` is a boolean;
+- `reason` is an enum (`busy-load`, `busy-pressure`, `busy-cpu`, `throttled`, `calibration`, `spread`,
+  `skipped-unchanged`, `run-failed`);
+- `metrics` is a map whose keys come only from the fixed set of names in decision 5, each value an object of
+  finite numbers within bounds (for example `0 ≤ ms ≤ 600000`, `0 ≤ rtf ≤ 100`, at most 5 runs);
+- `cpu_model`, `image` and `token_expires` are strings of at most 64 characters, matching `[A-Za-z0-9 ._()@:-]`.
+
+The commit must be on `main` (compare API) and must have a successful `required` check run (`checks: read`).
+Anything else is refused. The run log names the failed check by its enum value (`signature`, `actor`, `ref`,
+`schema`, `commit-not-on-main`, `commit-not-passed`) and never prints the payload's text.
+
+**No injection.**
+
+- `inputs.*` reach the scripts only through `env:`. They are never interpolated with `${{ }}` in `run:`, and
+  zizmor enforces that. The validator is the first thing to read them, and nothing prints payload text to
+  stdout, where a line such as `::stop-commands::` would be read as a workflow command.
+- Issue bodies are rendered only from validated numbers, enums, dates and the commit, never from free text. The
+  CPU model and image appear only in the job summary, inside a code span with backticks and newlines stripped.
+- A refused payload is reported, in the missing-run issue, only by its enum reason.
+- The frozen reference sits in a fenced block that starts with `perf-reference v1`. It holds the metric, the
+  reference numbers, the nights they came from, and a SHA-256 of the canonical JSON of those fields. The report
+  parses that block strictly and checks the hash. A block that fails is treated as missing, and the issue gets
+  one comment saying so. A copy pasted into a comment is never read: only the body written by the workflow is.
+
+**What it reads.** The report, `perf-watch.yml` and the release check read only artifacts from
+`perf-ingest.yml` and `perf.yml` runs with `head_branch == main` and an `event` of `workflow_dispatch` or
+`schedule`, so a run on another branch cannot plant a night.
 
 **The alternative, a GitHub self-hosted runner.**
 
@@ -477,16 +533,22 @@ The pull-based job runs only reviewed code from `main`, and it never accepts wor
 
 | Option | Token | Where the comparison runs | If the token is stolen |
 |---|---|---|---|
-| **A (recommended)** | fine-grained, this repo only, **Actions: write** | GitHub, in `perf-ingest.yml`, code from `main` | Forge or delete perf nights, which can open or clear a release block. Delete workflow runs, logs and artifacts of the repo. Cancel, re-run or dispatch workflows, enable or disable them (for example turn off CI, which stops merges until a person turns it back on). Dispatch only runs code already on a branch. It cannot push code, read secrets, approve, or publish a release: the publish jobs run only for a pushed tag. |
+| **A (recommended)** | fine-grained, this repo only, **Actions: write** | GitHub, in `perf-ingest.yml`, code from `main` | It cannot forge a night: that also needs the machine's signing key. It can delete perf artifacts, which then count as missed nights. Delete workflow runs, logs and artifacts of the repo. Cancel, re-run or dispatch workflows, enable or disable them (for example turn off CI, which stops merges until a person turns it back on). Dispatch only runs code already on a branch. It cannot push code, read secrets, approve, or publish a release: the publish jobs run only for a pushed tag. |
 | B | fine-grained, this repo only, **Issues: write** | on the machine | Open, edit, close or comment on any issue, which also includes clearing the release block or rewriting the owner's issues. It cannot touch code, workflows or artifacts. The machine's nights would not be in run artifacts (artifacts can only be uploaded by a run), so history and comparison code would live on the machine. |
 
-A is recommended. It keeps one history and one comparison, in reviewed code from `main`, and the machine sends
-only data, which is checked on arrival. The worst outcomes of a stolen token are the same kind for both options: a
-forged or cleared gate, and disruption that can be undone. A's extra reach, deleting run history and disabling
-workflows, is visible and recoverable. B's reach is to rewrite any issue in the repo.
+A is recommended. It keeps one history and one comparison, in reviewed code from `main`. The machine sends only
+signed data, which is checked on arrival.
+
+- **A stolen token alone.** It cannot forge a night or clear a regression. What it can do is visible and
+  recoverable: delete run history, or disable workflows.
+- **B.** A stolen token can rewrite any issue in the repo, including clearing the release block.
+- **The signing key and the token together.** They let someone forge the machine's nights, and so open or clear
+  a regression. Both live on the machine, under the dedicated user. The key never leaves it.
 
 The token lives in a systemd credential (`LoadCredential=` from a 0600 file outside the clone) and expires after
-a year. The owner renews it from a reminder issue the job opens 14 days before expiry.
+a year. The machine reads the expiry date from the `github-authentication-token-expiration` response header and
+sends it as `token_expires`. When fewer than 14 days are left, the job summary and the missing-run issue's
+warning say so.
 
 ### 11. The owner's machine: setup and quiet nights
 
@@ -495,6 +557,9 @@ The setup doc, `scripts/perf/README.md`, says how to:
 - **install:** Nix with flakes; a dedicated user (`earful-perf`) with lingering on (`loginctl enable-linger`); a
   clone of the repo in that user's home;
 - **add the token:** the fine-grained token (decision 10), saved as `~/.config/earful-perf/token`, mode 0600;
+- **make the signing key:** `ssh-keygen -t ed25519 -N '' -C earful-perf@<machine> -f ~/.config/earful-perf/sign`,
+  then a pull request that adds `<machine> namespaces="herdr-voice-perf" <public key>` to
+  `scripts/perf/allowed_signers` and the machine to `machines.json`. To rotate the key, repeat both;
 - **turn on the timer:** `earful-perf.service` and `earful-perf.timer`, every night at 03:30 local time, with
   `Persistent=false`, so a run missed while the machine was off is not made up just after boot, when the machine
   is busy;
@@ -522,7 +587,8 @@ An invalid night is still stored and shown. It neither confirms nor clears a reg
 ### 12. The GitHub workflow
 
 `perf.yml` runs nightly and by hand, with `concurrency: { group: perf, cancel-in-progress: false }`, the same
-group as `perf-ingest.yml`, so no two comparisons overlap. Each job runs one recipe (ADR 0019):
+group as `perf-ingest.yml`, so no two comparisons overlap. As in every perf workflow, `permissions: {}` is set at the
+top level and each job names its own. Each job runs one recipe (ADR 0019):
 
 1. **`measure`** (`contents: read`): `just perf-run`. It skips the night when the last GitHub night is of the
    same commit, and uploads `night.json`.
