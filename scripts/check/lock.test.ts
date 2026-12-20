@@ -1,8 +1,9 @@
 // lock-check: every lock file matches its manifest (ADR 0005: builds use the committed lock files unchanged).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkLock } from "./lock.ts";
+import { checkLock, pnpmFailure } from "./lock.ts";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree, writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
@@ -46,6 +47,51 @@ test("lock-check fails when package.json changed without pnpm-lock.yaml", () => 
     "pnpm-lock.yaml": emptyPnpmLock,
   });
   assert.deepEqual(rules(checkLock(root).problems), ["pnpm-lock.yaml: lock.pnpm"]);
+});
+
+// The repo's own pnpm files: a lock with entries whose registry metadata (some for other platforms) a fresh cache lacks.
+const repoPnpm = (): Record<string, string> =>
+  Object.fromEntries(
+    ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "modules/earful/clients/ts/package.json"].map((f) => [
+      f,
+      readFileSync(join(import.meta.dirname, "../..", f), "utf8"),
+    ]),
+  );
+
+/** Runs `body` with an empty pnpm cache, as on a CI runner where no `pnpm install` ran yet (#101). */
+function withEmptyPnpmCache<T>(body: () => T): T {
+  const saved = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = makeTree({});
+  try {
+    return body();
+  } finally {
+    if (saved === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = saved;
+  }
+}
+
+test("an up-to-date pnpm-lock.yaml passes with an empty pnpm cache", () => {
+  const root = goodTree();
+  writeTree(root, repoPnpm());
+  assert.deepEqual(rules(withEmptyPnpmCache(() => checkLock(root).problems)), []);
+});
+
+test("a pnpm-lock.yaml out of date fails as out of date with an empty pnpm cache", () => {
+  const root = goodTree();
+  const files = repoPnpm();
+  files["package.json"] = files["package.json"].replace('"typescript": ', '"left-pad": "1.3.0",\n    "typescript": ');
+  writeTree(root, files);
+  const problems = withEmptyPnpmCache(() => checkLock(root).problems);
+  assert.deepEqual(rules(problems), ["pnpm-lock.yaml: lock.pnpm"]);
+  assert.match(problems[0].message, /out of date with package\.json/);
+});
+
+test("pnpm's missing offline metadata is a cache miss, never an out-of-date lock", () => {
+  const miss = "Error: ERR_PNPM_META_FETCH_FAIL\n  ╰─▶ ERR_PNPM_NO_OFFLINE_META: Failed to resolve playwright-core in package mirror";
+  assert.equal(pnpmFailure(miss), "cache-miss");
+  const drift = "Error: ERR_PNPM_OUTDATED_LOCKFILE\n  ╰─▶ Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date";
+  assert.equal(pnpmFailure(drift), "out-of-date");
+  assert.equal(pnpmFailure("Error: ERR_PNPM_SOMETHING_ELSE"), "other");
 });
 
 test("lock-check fails when package.json has no pnpm-lock.yaml", () => {

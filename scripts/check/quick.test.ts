@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   alwaysRun, changedPaths, checkOrder, ciOnly, contextOf, describePlan, dumpJustfile, fallbacks, justfileChangeSince,
@@ -15,6 +16,8 @@ import { workspacesOf } from "./rust.ts";
 import { ignoredBySelection } from "../journeys/select.ts";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
+import { get, parseYaml } from "../lib/yaml.ts";
+import type { Node } from "../lib/yaml.ts";
 
 /** An order of `just check`, `test` expanded, without timing-check, to show that a step missing from it is left out. */
 const order = [
@@ -399,4 +402,42 @@ test("justfileChangeSince reads the justfile at each base from git, and its impo
   assert.deepEqual(justfileChangeSince(root, [base], after, ["lint"]), { steps: ["lint"] });
   assert.match(JSON.stringify(justfileChangeSince(root, [main], after, ["lint"])), /just cannot read the justfile at/, "main has no justfile");
   assert.deepEqual(justfileChangeSince(root, [], after, ["lint"]), { full: "git cannot say what the justfile was" });
+});
+
+test("in this repo: a change to a pnpm lock or manifest always runs a step that enforces pnpm's supply-chain policy online", () => {
+  // lock-check checks pnpm-lock.yaml offline with --trust-lockfile (#101), so the policy rests on these steps.
+  const real = contextOf(repoRoot);
+  const lines = (recipe: string) => JSON.stringify(real.dump.recipes[recipe]?.body ?? []);
+  const enforces = (recipe: string) =>
+    /pnpm install --frozen-lockfile/.test(lines(recipe)) && !/pnpm install[^"]*--(offline|trust-lockfile|lockfile-only)/.test(lines(recipe));
+  const policySteps = real.order.filter(enforces);
+  assert.ok(policySteps.includes("script-type-check"), `no check installs online: ${policySteps.join(", ")}`);
+  // No setting may trust the lock file, which would skip the policy for every install.
+  for (const f of ["pnpm-workspace.yaml", ".npmrc", "package.json"]) {
+    if (existsSync(join(repoRoot, f))) assert.doesNotMatch(readFileSync(join(repoRoot, f), "utf8"), /trust-?lockfile/i, f);
+  }
+  const ran = (p: { full: string | null; steps: { step: string }[] }) =>
+    p.full ? localSteps(real.order).map((s) => s.step) : p.steps.map((s) => s.step.split(" ")[0]);
+  for (const path of ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "modules/earful/clients/ts/package.json", "modules/new/package.json"]) {
+    for (const [name, p] of [["quick-check", plan([path], real)], ["pr-check", prPlan([path], real)]] as const) {
+      assert.ok(ran(p).some((s) => policySteps.includes(s)), `${name} on ${path} runs no step that enforces the policy`);
+    }
+  }
+  // CI: the check job runs on every pull request and push, whatever paths changed, and runs pr-check or a full check.
+  const job = get(get(parseYaml(readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8")), "jobs"), "check");
+  assert.ok(job, "ci.yml has no check job");
+  assert.equal(get(job, "if"), undefined, "the check job must not depend on the changed paths");
+  const needs = get(job, "needs");
+  assert.ok(!needs || !JSON.stringify(needs).includes("changes"), "the check job must not wait on the path filters");
+  const steps = (get(job, "steps") as Extract<Node, { kind: "seq" }>).items;
+  const checks = steps.flatMap((st) => {
+    const run = get(st, "run");
+    const m = run?.kind === "scalar" ? /^nix develop -c just (check|ci-check|pr-check)$/.exec(run.value) : null;
+    const when = get(st, "if");
+    return m ? [{ recipe: m[1], when: when?.kind === "scalar" ? when.value : "" }] : [];
+  });
+  const on = (event: "push" | "pull_request") =>
+    checks.filter(({ when }) => when === "" || when === `github.event_name ${event === "push" ? "==" : "!="} 'push'`).map((c) => c.recipe);
+  assert.ok(on("pull_request").includes("pr-check"), `a pull request runs no pr-check: ${JSON.stringify(checks)}`);
+  assert.ok(on("push").some((r) => r !== "pr-check"), `a push to main runs no full check: ${JSON.stringify(checks)}`);
 });
