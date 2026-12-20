@@ -71,18 +71,20 @@ export const live: Record<string, Fn> = {
   connect: async () => null,
   panes: () => [],
   window: () => ({ visible: true }),
+  notify: () => "o-toast",
+  closeOverlay: () => {},
 };
 const via = (name: string) => (...args: unknown[]) => live[name](...args);
 const herdr = {
   appHome: () => "/tmp/herdr-home",
   checking: via("checking"),
-  closeOverlay: () => {},
+  closeOverlay: via("closeOverlay"),
   exec: via("exec"),
   focused: via("focused"),
   keys: () => [{ keys: "ctrl-space", action: "herdr-voice.toggle", section: "global" }],
   layout: via("layout"),
   layouts: () => [],
-  notify: () => {},
+  notify: via("notify"),
   nextCommand: () => new Promise(() => {}),
   openOverlay: () => {},
   panes: via("panes"),
