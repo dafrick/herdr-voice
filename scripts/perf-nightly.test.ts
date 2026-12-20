@@ -11,8 +11,8 @@ const script = new URL("./perf/nightly.sh", import.meta.url).pathname;
 
 /** Runs nightly.sh with only `env` (and PATH), with a fake `nix` that prints what it would run. */
 function nightly(env: Record<string, string>) {
-  const bin = makeTree({ nix: '#!/bin/sh\necho "nix $*"\n' });
-  spawnSync("chmod", ["+x", join(bin, "nix")]);
+  const bin = makeTree({ nix: '#!/bin/sh\necho "nix $*"\n', git: '#!/bin/sh\necho "git $*"\n' });
+  spawnSync("chmod", ["+x", join(bin, "nix"), join(bin, "git")]);
   return spawnSync("sh", [script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin:${process.env.PATH}`, ...env } });
 }
 
@@ -21,6 +21,7 @@ test("nightly.sh fails naming each missing input, and reads the token from the s
   const all = { CREDENTIALS_DIRECTORY: join(files, "creds"), EARFUL_PERF_SIGN_KEY: join(files, "key"), EARFUL_PERF_MACHINE: "owner-1", EARFUL_PERF_REPO: join(files, "repo") };
   const ok = nightly(all);
   assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^git checkout --quiet --detach FETCH_HEAD$/m);
   assert.match(ok.stdout, /^nix develop .* -c node scripts\/perf-nightly\.ts$/m);
   assert.doesNotMatch(ok.stdout + ok.stderr, /t0ken/);
   const { CREDENTIALS_DIRECTORY: _, ...noCreds } = all;
@@ -39,14 +40,14 @@ test("nightly.sh fails naming each missing input, and reads the token from the s
   missing({ ...all, EARFUL_PERF_MACHINE: "Owner 1" }, /EARFUL_PERF_MACHINE/);
 });
 
-test("the commit is main's newest whose required check succeeded", () => {
+test("the commit is main's newest whose required check succeeded", async () => {
   const checks: Record<string, string[]> = { c3: ["failure"], c2: ["success"], c1: ["success"] };
   const get = (path: string) => {
     const sha = path.match(/commits\/(\w+)\/check-runs\?check_name=required/)?.[1];
     return { check_runs: (checks[sha ?? ""] ?? []).map((conclusion) => ({ conclusion })) };
   };
-  assert.equal(pickCommit(get, "o/r", ["c4", "c3", "c2", "c1"]), "c2");
-  assert.equal(pickCommit(get, "o/r", ["c4", "c3"]), undefined);
+  assert.equal(await pickCommit(get, "o/r", ["c4", "c3", "c2", "c1"]), "c2");
+  assert.equal(await pickCommit(get, "o/r", ["c4", "c3"]), undefined);
 });
 
 /** A fake /proc and /sys: the load, the CPU pressure, the CPU times, the job's cgroup and the throttle counters. */
@@ -72,12 +73,12 @@ test("the sampler reads the load, the pressure, the CPU times and the throttle c
 });
 
 test("a night is busy for the first check that trips, and quiet otherwise", () => {
-  const quiet = { startLoad: 0.1, pressures: [0.5, 1], throttle: [4, 4], outside: 0.01, calibration: 102, calibrationReference: 100 };
+  const quiet = { startLoad: 0.1, pressures: [0.5, 1], throttle: [4, 4] as [number, number], outside: 0.01, calibration: 102, calibrationReference: 100 };
   assert.equal(busyReason(quiet), undefined);
   assert.equal(busyReason({ ...quiet, startLoad: 0.6 }), "busy-load");
   assert.equal(busyReason({ ...quiet, pressures: [0.5, 5.5] }), "busy-pressure");
   assert.equal(busyReason({ ...quiet, outside: 0.06 }), "busy-cpu");
-  assert.equal(busyReason({ ...quiet, throttle: [4, 5] }), "throttled");
+  assert.equal(busyReason({ ...quiet, throttle: [4, 5] as [number, number] }), "throttled");
   assert.equal(busyReason({ ...quiet, calibration: 111 }), "calibration");
   assert.equal(busyReason({ ...quiet, calibration: 89 }), "calibration");
   // Without a reference yet, the calibration is not checked.

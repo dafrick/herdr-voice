@@ -60,7 +60,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
   night with no run at all. `scripts/ci-issue.ts` gains a
   body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing regression, one on recovery; for the missing-run issue: no run,
   a busy night, a refused payload, a second missed night that comments, and a valid night that closes it
-- [ ] 3.4 The owner's machine:
+- [x] 3.4 The owner's machine:
   - `perf-ingest.yml`, dispatch-only, with `permissions: {}` and per-job permissions (design 10a). Tests first
     that each of these is refused, naming only its enum reason:
     - another actor, another ref, a bad or missing signature, a key not in `allowed_signers`;
