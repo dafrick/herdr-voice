@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use earful::events::Hub;
 use earful::models::catalogue::{Catalogue, Entry};
-use earful::models::download::Fetch;
+use earful::models::download::{Fetch, PanicAt};
 use earful::runtime::ConnectionInfo;
 use earful::server::{Options, Server};
 use earful_proto::types::{Session, SessionState};
@@ -66,6 +66,8 @@ fn test_fetch() -> Fetch {
         stall_window: Duration::from_secs(60),
         allow_loopback_http: true,
         proxy: None,
+        panic_at: Default::default(),
+        resolver_hangs: false,
     }
 }
 
@@ -641,7 +643,7 @@ async fn cancel_interrupts_a_read_the_server_keeps_waiting() {
     let events = progress_until_done(&mut ws, "base").await;
     assert_eq!(events.last().unwrap().1["state"], "cancelled");
     assert!(
-        cancelled_at.elapsed() < Duration::from_secs(5),
+        cancelled_at.elapsed() < Duration::from_secs(1),
         "the cancel waited for the read: {:?}",
         cancelled_at.elapsed()
     );
@@ -1579,4 +1581,285 @@ fn cli_models_list_install_dry_run_and_remove() {
     assert_eq!(code, 1, "{value}");
     assert_eq!(value["error"]["code"], "model_not_found");
     env.run(&["service", "stop", "--now"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_ends_an_install_that_waits_for_its_connection_within_a_second() {
+    // A proxy that takes the connection and never answers the CONNECT: the request is still being set up, where
+    // shutting the agent down does not reach (like a resolver that never answers). The cancel still ends the
+    // install within a second.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", silent.local_addr().unwrap());
+    let held = std::thread::spawn(move || {
+        silent
+            .incoming()
+            .take(1)
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>()
+    });
+    let fetch = Fetch {
+        timeout: Duration::from_secs(30),
+        proxy: Some(proxy),
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "cancel-connect",
+        Catalogue::new(vec![
+            entry("tiny", "http://127.0.0.1:9", &[1]),
+            entry("base", "http://127.0.0.1:9", &body(4096)),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let cancelled_at = Instant::now();
+    let reply = call(&mut ws, 3, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": true}), "{reply}");
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "cancelled");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(1),
+        "the cancel waited for the connection: {:?}",
+        cancelled_at.elapsed()
+    );
+    drop(held);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_ends_an_install_whose_name_lookup_never_answers_within_a_second() {
+    // A resolver that does not answer: `Agent::shutdown` does not reach name resolution, so only waiting for the
+    // request beside it lets the cancel end the install.
+    let fetch = Fetch {
+        timeout: Duration::from_secs(30),
+        resolver_hangs: true,
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "cancel-resolve",
+        Catalogue::new(vec![
+            entry("tiny", "http://127.0.0.1:9", &[1]),
+            entry("base", "https://huggingface.co", &body(4096)),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let cancelled_at = Instant::now();
+    let reply = call(&mut ws, 3, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": true}), "{reply}");
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "cancelled");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(1),
+        "the cancel waited for the name lookup: {:?}",
+        cancelled_at.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_whose_end_never_comes_is_cut_by_the_watchdog() {
+    // Part of the file in one chunk, then trailer lines every 100 ms for ever: each read gets bytes in time, and
+    // ureq keeps reading inside one `read` call, so only a watchdog beside the read can end the attempt.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunked_then_trailers: Some((1024, Duration::from_millis(100))),
+        ..Behaviour::default()
+    });
+    let fetch = Fetch {
+        stall_window: Duration::from_millis(500),
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "trailers",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = tokio::time::timeout(
+        Duration::from_secs(20),
+        progress_until_done(&mut ws, "base"),
+    )
+    .await
+    .expect("the attempt was never cut");
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{last}");
+    assert!(
+        last["detail"].as_str().unwrap().contains("stalled"),
+        "{last}"
+    );
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_ends_once_the_whole_file_is_in_without_waiting_for_the_response_to_end() {
+    // The whole file in one chunk, then trailers for ever: the file is complete and its SHA-256 matches, so the
+    // install does not wait for the rest of the response.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunked_then_trailers: Some((served.len(), Duration::from_millis(100))),
+        ..Behaviour::default()
+    });
+    let svc = start_fetching(
+        "whole-then-trailers",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        test_fetch(),
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    let started = Instant::now();
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = tokio::time::timeout(
+        Duration::from_secs(20),
+        progress_until_done(&mut ws, "base"),
+    )
+    .await
+    .expect("the install waited for the end of the response");
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attempts_that_make_progress_do_not_use_up_the_retries() {
+    // Each response is cut after 1.5 MiB of a 4 MiB file, and only two attempts are allowed: each one moves the
+    // download on, so it resumes until it is complete.
+    let served = body(4 * 1024 * 1024);
+    let cut = 3 * 512 * 1024;
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ranges: true,
+        etags: vec!["\"v1\"".into()],
+        cut_after: vec![Some(cut), Some(cut), Some(cut)],
+        chunk: 64 * 1024,
+        ..Behaviour::default()
+    });
+    let fetch = Fetch {
+        attempts: 2,
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "progress-resets",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(
+        events.last().unwrap().1["state"],
+        "installed",
+        "{:?}",
+        events.last()
+    );
+    assert_eq!(fixture.seen().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_under_the_models_lock_fails_that_install_and_the_next_one_works() {
+    let served = body(4096);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let fetch = test_fetch();
+    *fetch.panic_at.lock().unwrap() = Some(PanicAt::InCommit);
+    let svc = start_fetching(
+        "panic-commit",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{last}");
+    assert_eq!(
+        last["detail"],
+        "the install stopped unexpectedly; try again"
+    );
+    assert_eq!(
+        svc.model_files(),
+        Vec::<String>::new(),
+        "the partial file stayed"
+    );
+    // The lock the panic poisoned does not stop the next install.
+    let reply = call(&mut ws, 3, "models.install", json!({"id": "base"})).await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "installed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_after_the_install_committed_reports_it_installed() {
+    let served = body(4096);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        ..Behaviour::default()
+    });
+    let fetch = test_fetch();
+    *fetch.panic_at.lock().unwrap() = Some(PanicAt::AfterCommit);
+    let svc = start_fetching(
+        "panic-after-commit",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(
+        events.last().unwrap().1["state"],
+        "installed",
+        "{:?}",
+        events.last()
+    );
+    assert_eq!(svc.model_files(), vec!["ggml-base.bin".to_string()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn partial_files_a_stopped_service_left_are_removed_when_it_starts() {
+    let svc = start_holding(
+        "stale-partial",
+        Catalogue::new(vec![entry("tiny", "http://127.0.0.1:9", &[1])]),
+        "tiny",
+        test_fetch(),
+        &[("ggml-base.bin.partial", b"half"), ("ggml-tiny.bin", &[1])],
+    )
+    .await;
+    assert_eq!(svc.model_files(), vec!["ggml-tiny.bin".to_string()]);
 }

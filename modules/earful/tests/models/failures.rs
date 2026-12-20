@@ -95,6 +95,8 @@ async fn start_with(name: &str, tiny: Entry, vad: Entry, prepare: impl FnOnce(&P
         stall_window: Duration::from_secs(60),
         allow_loopback_http: true,
         proxy: None,
+        panic_at: Default::default(),
+        resolver_hangs: false,
     };
     // Whisper and the service's own models; the microphone plays the fixture.
     let mut deps = testmode::scripted(&script(speech("silence"), json!([])), None).unwrap();

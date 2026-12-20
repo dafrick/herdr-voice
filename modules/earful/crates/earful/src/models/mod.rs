@@ -122,7 +122,8 @@ fn hash_checked(path: &Path, cancel: &AtomicBool) -> Result<(String, FileId), Do
 }
 
 /// The end of an install thread, in its `Drop`: the install leaves `running` and `active`, and when the thread
-/// stopped before it published how the install ended (a panic), `failed` is published for it.
+/// stopped before it published how the install ended (a panic), it is published for it: `installed` when the
+/// install had committed, else `failed`, after its partial file is deleted.
 struct Ended {
     models: Models,
     entry: Entry,
@@ -133,20 +134,30 @@ struct Ended {
 impl Drop for Ended {
     fn drop(&mut self) {
         let inner = &self.models.inner;
-        inner
+        let committed = inner
             .running
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.entry.id);
+            .remove(&self.entry.id)
+            .is_some_and(|job| job.committed);
         if !self.published {
-            let received =
-                fs::metadata(self.models.partial_path(&self.entry)).map_or(0, |m| m.len());
-            self.models.publish(
-                &self.entry,
-                ModelProgressState::Failed,
-                received,
-                Some("the install stopped unexpectedly; try again".into()),
-            );
+            if committed {
+                self.models.publish(
+                    &self.entry,
+                    ModelProgressState::Installed,
+                    self.entry.size_bytes,
+                    None,
+                );
+            } else {
+                let received = self.models.discard(&self.entry);
+                self.models.publish(
+                    &self.entry,
+                    ModelProgressState::Failed,
+                    received,
+                    Some("the install stopped unexpectedly; try again".into()),
+                );
+            }
+            self.models.refresh_needs();
         }
         inner.active.send_modify(|n| *n = n.saturating_sub(1));
     }
@@ -295,11 +306,11 @@ impl Models {
         self.verified(vad).is_ok()
     }
 
-    fn running(&self) -> Result<MutexGuard<'_, HashMap<String, Running>>, ModelError> {
-        self.inner
-            .running
-            .lock()
-            .map_err(|_| ModelError::Io(io::Error::other("the models lock is poisoned")))
+    /// The installs that run. A panic while it was held (in an install thread) leaves the map consistent, as it
+    /// is changed only by single inserts and removes, so a poisoned lock is taken anyway: one panic must not stop
+    /// every later install, cancel and remove.
+    fn running(&self) -> MutexGuard<'_, HashMap<String, Running>> {
+        self.inner.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn final_path(&self, entry: &Entry) -> PathBuf {
@@ -411,9 +422,20 @@ impl Models {
 
     /// Cancels every install that has not committed, as the service stops.
     pub fn cancel_all(&self) {
-        if let Ok(running) = self.inner.running.lock() {
-            for job in running.values().filter(|j| !j.committed) {
-                job.cancel.cancel();
+        for job in self.running().values().filter(|j| !j.committed) {
+            job.cancel.cancel();
+        }
+    }
+
+    /// Deletes the `*.partial` files in the models folder: what a service that stopped or crashed during a download
+    /// left. Called when the service starts, before any install runs.
+    pub fn remove_partials(&self) {
+        let Ok(entries) = fs::read_dir(&self.inner.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().ends_with(".partial") {
+                let _ = fs::remove_file(entry.path());
             }
         }
     }
@@ -441,7 +463,7 @@ impl Models {
         let (entry, companion) = self.entry(id)?;
         let cancel = Arc::new(Cancel::default());
         {
-            let mut running = self.running()?;
+            let mut running = self.running();
             if running.contains_key(id) {
                 return Ok(());
             }
@@ -470,9 +492,7 @@ impl Models {
                 } else {
                     models.run_install(&entry, &cancel)
                 };
-                if let Ok(mut running) = models.inner.running.lock() {
-                    running.remove(&entry.id);
-                }
+                models.running().remove(&entry.id);
                 models.refresh_needs();
                 guard.published = true;
                 match end {
@@ -494,9 +514,7 @@ impl Models {
                 }
             });
         if let Err(err) = spawned {
-            if let Ok(mut running) = self.inner.running.lock() {
-                running.remove(id);
-            }
+            self.running().remove(id);
             self.inner.active.send_modify(|n| *n -= 1);
             return Err(ModelError::Io(err));
         }
@@ -542,9 +560,7 @@ impl Models {
 
     /// Renames a verified companion into place unless cancelled, under the installs lock.
     fn commit_companion(&self, entry: &Entry, cancel: &AtomicBool) -> Result<io::Result<()>, ()> {
-        let Ok(mut running) = self.inner.running.lock() else {
-            return Ok(Err(io::Error::other("the models lock is poisoned")));
-        };
+        let mut running = self.running();
         if cancel.load(Ordering::Relaxed) {
             return Err(());
         }
@@ -629,7 +645,11 @@ impl Models {
         // Commit once no dictation is active, so a running dictation keeps the settings it started with.
         loop {
             match self.commit(entry, cancel, installed) {
-                Ok(Some(Ok(()))) => return End::Installed,
+                Ok(Some(Ok(()))) => {
+                    #[cfg(feature = "test-mode")]
+                    self.inner.fetch.panic_if(download::PanicAt::AfterCommit);
+                    return End::Installed;
+                }
                 Ok(Some(Err(err))) => {
                     return End::Failed(
                         format!("it could not be installed or selected: {err}"),
@@ -667,14 +687,12 @@ impl Models {
         cancel: &AtomicBool,
         installed: bool,
     ) -> Result<Option<Result<(), ConfigError>>, ()> {
-        let Ok(mut running) = self.inner.running.lock() else {
-            return Ok(Some(Err(
-                io::Error::other("the models lock is poisoned").into()
-            )));
-        };
+        let mut running = self.running();
         if cancel.load(Ordering::Relaxed) {
             return Err(());
         }
+        #[cfg(feature = "test-mode")]
+        self.inner.fetch.panic_if(download::PanicAt::InCommit);
         let done = self.inner.hub.while_idle(|| {
             if !installed {
                 place(&self.partial_path(entry), &self.final_path(entry))?;
@@ -718,7 +736,7 @@ impl Models {
     /// Cancels the install of model `id`. True when one was running and had not committed yet.
     pub fn cancel(&self, id: &str) -> Result<bool, ModelError> {
         self.entry(id)?;
-        let running = self.running()?;
+        let running = self.running();
         Ok(match running.get(id) {
             Some(job) if !job.committed => {
                 job.cancel.cancel();
@@ -732,7 +750,7 @@ impl Models {
     /// and for the selected model while a dictation is active.
     pub fn remove(&self, id: &str) -> Result<(), ModelError> {
         let (entry, companion) = self.entry(id)?;
-        let running = self.running()?;
+        let running = self.running();
         if running.contains_key(id) {
             return Err(ModelError::Downloading(id.into()));
         }
@@ -900,55 +918,5 @@ mod tests {
         let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
         assert!(results.iter().all(|r| r.is_ok()), "{results:?}");
         assert_eq!(models.hashed(), 1, "one file was hashed by several checks");
-    }
-
-    #[test]
-    fn an_install_thread_that_panics_still_ends_its_install() {
-        // A panic in ureq, rustls or Earful unwinds through the guard: the install leaves `running` and `active`,
-        // and `failed` is published, so the model is not left "downloading" and the service can still idle.
-        let tmp = tempfile::Builder::new()
-            .prefix("models-guard-")
-            .tempdir()
-            .unwrap();
-        let entry = Entry {
-            id: "w".into(),
-            file: "ggml-w.bin".into(),
-            url: "https://127.0.0.1/w".into(),
-            sha256: "00".into(),
-            size_bytes: 4,
-            english_only: false,
-        };
-        let store = Store::new(
-            crate::config::defaults(),
-            None,
-            Catalogue::new(vec![entry.clone()]),
-        );
-        let hub = Hub::default();
-        let models = Models::new(tmp.path().into(), Fetch::default(), hub.clone(), store);
-        let mut events = hub.subscribe_models();
-        models.inner.running.lock().unwrap().insert(
-            "w".into(),
-            Running {
-                cancel: Arc::default(),
-                committed: false,
-            },
-        );
-        models.inner.active.send_modify(|n| *n += 1);
-        let guard = Ended {
-            models: models.clone(),
-            entry,
-            published: false,
-        };
-        let panicked = std::thread::spawn(move || {
-            let _guard = guard;
-            panic!("a bug in the download");
-        })
-        .join();
-        assert!(panicked.is_err());
-        assert!(models.inner.running.lock().unwrap().is_empty());
-        assert_eq!(*models.watch_active().borrow(), 0);
-        let ended = events.try_recv().unwrap();
-        assert_eq!(ended.state, ModelProgressState::Failed);
-        assert!(ended.detail.unwrap().contains("stopped unexpectedly"));
     }
 }

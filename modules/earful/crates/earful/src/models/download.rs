@@ -9,7 +9,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,14 +20,20 @@ use super::catalogue::Entry;
 /// The most redirects followed for one request.
 const MAX_REDIRECTS: usize = 5;
 
-/// The stall watchdog (harden-dependency-use design 7): an attempt that receives less than this many bytes in
-/// [`Fetch::stall_window`] is cut and counts as a broken transfer, so a server that drips a byte now and then
-/// (each read inside the read timeout) cannot hold an install for ever.
+/// The stall watchdog (harden-dependency-use design 7): an attempt that receives less than this many bytes of the
+/// file in [`Fetch::stall_window`] is cut and counts as a broken transfer, so a server that drips a byte now and then
+/// (each read inside the read timeout), or sends bytes that are not the file (chunked trailers, for ever), cannot
+/// hold an install for ever. The watchdog runs beside the read and shuts the attempt's agent down.
 const STALL_BYTES: u64 = 64 * 1024;
 
-/// Stops an install: the flag every loop checks, and the agent of the transfer in progress. Cancelling shuts that
+/// An attempt that brought at least this much of the file does not count against [`Fetch::attempts`]: the budget
+/// limits attempts that get nowhere, not long downloads over a flaky link.
+const PROGRESS_BYTES: u64 = 1024 * 1024;
+
+/// Stops an install: the flag every loop checks, and the agent of the attempt in progress. Cancelling shuts that
 /// agent down, which makes a read blocked on the network fail at once instead of after the read timeout. Name
-/// resolution and connecting are not interrupted (they are bounded by [`Fetch::timeout`]). It reads as the flag.
+/// resolution and connecting, which a shutdown does not reach, run on a thread of their own that the attempt stops
+/// waiting for (`call`). It reads as the flag.
 #[derive(Debug, Default)]
 pub struct Cancel {
     flag: AtomicBool,
@@ -88,6 +94,55 @@ pub struct Fetch {
     /// A proxy for the tests' fake proxy, used instead of the environment's. Exists only in `test-mode` builds.
     #[cfg(feature = "test-mode")]
     pub proxy: Option<String>,
+    /// Makes the next install thread panic there, once, for the tests of the drop guard. Exists only in
+    /// `test-mode` builds.
+    #[cfg(feature = "test-mode")]
+    pub panic_at: Arc<Mutex<Option<PanicAt>>>,
+    /// Resolve every host with a resolver that does not answer within the resolve timeout, for the tests of a
+    /// cancel during name resolution. Exists only in `test-mode` builds.
+    #[cfg(feature = "test-mode")]
+    pub resolver_hangs: bool,
+}
+
+/// A resolver that does not answer: it waits out the resolve timeout and finds nothing ([`Fetch::resolver_hangs`]).
+#[cfg(feature = "test-mode")]
+#[derive(Debug)]
+struct HangingResolver;
+
+#[cfg(feature = "test-mode")]
+impl ureq::unversioned::resolver::Resolver for HangingResolver {
+    fn resolve(
+        &self,
+        _uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        std::thread::sleep(config.timeouts().resolve.unwrap_or(Duration::from_secs(30)));
+        Err(ureq::Error::HostNotFound)
+    }
+}
+
+/// Where [`Fetch::panic_at`] makes an install thread panic.
+#[cfg(feature = "test-mode")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanicAt {
+    /// In the commit, while it holds the models lock.
+    InCommit,
+    /// Right after the commit placed and selected the model.
+    AfterCommit,
+}
+
+impl Fetch {
+    /// Panics if the tests asked for a panic at `at` (once). Nothing in a release build.
+    #[cfg(feature = "test-mode")]
+    pub(crate) fn panic_if(&self, at: PanicAt) {
+        let mut slot = self.panic_at.lock().unwrap_or_else(|e| e.into_inner());
+        if *slot == Some(at) {
+            *slot = None;
+            drop(slot);
+            panic!("a panic the test asked for: {at:?}");
+        }
+    }
 }
 
 impl Default for Fetch {
@@ -102,6 +157,10 @@ impl Default for Fetch {
             allow_loopback_http: false,
             #[cfg(feature = "test-mode")]
             proxy: None,
+            #[cfg(feature = "test-mode")]
+            panic_at: Arc::default(),
+            #[cfg(feature = "test-mode")]
+            resolver_hangs: false,
         }
     }
 }
@@ -274,6 +333,14 @@ fn agent(fetch: &Fetch, proxy: Option<ureq::Proxy>) -> ureq::Agent {
         .timeout_recv_response(Some(fetch.timeout))
         .timeout_per_read(Some(fetch.timeout))
         .proxy(proxy);
+    #[cfg(feature = "test-mode")]
+    if fetch.resolver_hangs {
+        return ureq::Agent::with_parts(
+            config.build(),
+            ureq::unversioned::transport::DefaultConnector::default(),
+            HangingResolver,
+        );
+    }
     config.build().new_agent()
 }
 
@@ -368,16 +435,13 @@ pub fn download(
             proxy_name(proxy)
         );
     }
-    let agent = agent(fetch, proxy);
-    cancel.attach(&agent)?;
-    let result = attempts(&agent, entry, partial, fetch, cancel, progress);
-    cancel.detach();
-    result
+    attempts(proxy, entry, partial, fetch, cancel, progress)
 }
 
-/// [`download`]'s attempts, with backoff between them.
+/// [`download`]'s attempts, with backoff between them. Each attempt has an agent of its own, since shutting one
+/// down (a cancel, or the stall watchdog) ends it for good.
 fn attempts(
-    agent: &ureq::Agent,
+    proxy: Option<ureq::Proxy>,
     entry: &Entry,
     partial: &Path,
     fetch: &Fetch,
@@ -387,13 +451,17 @@ fn attempts(
     let mut delay = fetch.retry_delay;
     let mut last_error = String::from("no attempt was made");
     let mut validator: Option<String> = None;
-    for attempt in 0..fetch.attempts.max(1) {
+    let mut attempt = 0;
+    while attempt < fetch.attempts.max(1) {
         if attempt > 0 {
             sleep_unless_cancelled(delay, cancel)?;
             delay = delay.saturating_mul(2);
         }
+        let before = fs::metadata(partial).map_or(0, |m| m.len());
+        let agent = agent(fetch, proxy.clone());
+        cancel.attach(&agent)?;
         let outcome = one_attempt(
-            agent,
+            &agent,
             entry,
             partial,
             fetch,
@@ -401,13 +469,24 @@ fn attempts(
             progress,
             &mut validator,
         );
+        cancel.detach();
         // A read that failed because a cancel shut the agent down is a cancel, not a network error.
         if cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Cancelled);
         }
         match outcome {
             Ok(Attempt::Complete) => return finish(entry, partial, cancel),
-            Ok(Attempt::Retry(why)) => last_error = why,
+            Ok(Attempt::Retry(why)) => {
+                last_error = why;
+                let after = fs::metadata(partial).map_or(0, |m| m.len());
+                if after >= before.saturating_add(PROGRESS_BYTES) {
+                    // It moved the download on: the next attempt is the first retry again.
+                    attempt = 1;
+                    delay = fetch.retry_delay;
+                } else {
+                    attempt += 1;
+                }
+            }
             Err(err) => {
                 if matches!(err, DownloadError::TooLarge) {
                     let _ = fs::remove_file(partial);
@@ -417,6 +496,139 @@ fn attempts(
         }
     }
     Err(DownloadError::Network(last_error))
+}
+
+/// Sends `request` on a thread of its own and waits for it unless the install is cancelled, so a cancel ends an
+/// attempt that is still resolving the host or connecting, which `Agent::shutdown` does not interrupt. The thread
+/// left behind ends by itself within the resolve and connect timeouts.
+fn call(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    cancel: &AtomicBool,
+) -> Result<Result<ureq::http::Response<ureq::Body>, ureq::Error>, DownloadError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("earful-download-call".into())
+        .spawn(move || {
+            let _ = tx.send(request.call());
+        })?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(DownloadError::Cancelled);
+        }
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(result) => return Ok(result),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Ok(Err(ureq::Error::Io(io::Error::other(
+                    "the request thread ended without an answer",
+                ))));
+            }
+        }
+    }
+}
+
+/// Whether `err` is a TLS handshake that found no key exchange both sides accept: the server offers neither
+/// X25519MLKEM768 nor X25519 (harden-dependency-use design 7). Trying again would not help.
+fn no_common_key_exchange(err: &ureq::Error) -> bool {
+    use rustls::{AlertDescription, Error as Tls};
+    let incompatible = |e: &Tls| {
+        matches!(
+            e,
+            Tls::PeerIncompatible(_) | Tls::AlertReceived(AlertDescription::HandshakeFailure)
+        )
+    };
+    match err {
+        ureq::Error::Rustls(e) => incompatible(e),
+        ureq::Error::Io(e) => e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Tls>())
+            .is_some_and(incompatible),
+        _ => false,
+    }
+}
+
+/// The stall watchdog of one attempt: a thread that shuts the attempt's agent down when less than
+/// [`STALL_BYTES`] of the file arrived in a window. It stops when dropped.
+struct Watchdog {
+    received: Arc<AtomicU64>,
+    stalled: Arc<AtomicBool>,
+    done: Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl Watchdog {
+    fn start(agent: &ureq::Agent, window: Duration, have: u64) -> Watchdog {
+        let watchdog = Watchdog {
+            received: Arc::new(AtomicU64::new(have)),
+            stalled: Arc::default(),
+            done: Arc::default(),
+        };
+        let (received, stalled, done) = (
+            watchdog.received.clone(),
+            watchdog.stalled.clone(),
+            watchdog.done.clone(),
+        );
+        let agent = agent.clone();
+        let _ = std::thread::Builder::new()
+            .name("earful-download-watchdog".into())
+            .spawn(move || {
+                let (lock, wake) = &*done;
+                let mut last = received.load(Ordering::Relaxed);
+                let mut ended = lock.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    let deadline = Instant::now() + window;
+                    while !*ended {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            break;
+                        }
+                        ended = wake
+                            .wait_timeout(ended, left)
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0;
+                    }
+                    if *ended {
+                        return;
+                    }
+                    let now = received.load(Ordering::Relaxed);
+                    if now.saturating_sub(last) < STALL_BYTES {
+                        stalled.store(true, Ordering::Relaxed);
+                        agent.shutdown();
+                        return;
+                    }
+                    last = now;
+                }
+            });
+        watchdog
+    }
+
+    /// Bytes of the file held so far.
+    fn update(&self, have: u64) {
+        self.received.store(have, Ordering::Relaxed);
+    }
+
+    fn stalled(&self) -> bool {
+        self.stalled.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.done;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        wake.notify_all();
+    }
+}
+
+/// The stall cut's reason, naming the window as people read it.
+fn stalled_reason(window: Duration) -> String {
+    let window = if window >= Duration::from_secs(1) {
+        format!("{} s", window.as_secs())
+    } else {
+        format!("{} ms", window.as_millis())
+    };
+    format!(
+        "the transfer stalled (less than 64 KiB in {window}); check the connection and try again"
+    )
 }
 
 fn sleep_unless_cancelled(total: Duration, cancel: &AtomicBool) -> Result<(), DownloadError> {
@@ -486,6 +698,7 @@ fn get(
     agent: &ureq::Agent,
     entry: &Entry,
     fetch: &Fetch,
+    cancel: &AtomicBool,
     range: Option<(u64, &str)>,
 ) -> Result<Result<ureq::http::Response<ureq::Body>, String>, DownloadError> {
     let mut url = entry.url.clone();
@@ -497,8 +710,13 @@ fn get(
                 .header("Range", &format!("bytes={have}-"))
                 .header("If-Range", validator);
         }
-        let response = match request.call() {
+        let response = match call(request, cancel)? {
             Ok(response) => response,
+            Err(err) if no_common_key_exchange(&err) => {
+                return Err(DownloadError::Network(format!(
+                    "{url}: the server doesn't support modern key exchange (X25519MLKEM768 or X25519)"
+                )));
+            }
             Err(ureq::Error::RequireHttpsOnly(_)) => {
                 return Err(DownloadError::Refused(format!(
                     "refusing to download from {url}: only HTTPS is allowed"
@@ -551,7 +769,7 @@ fn one_attempt(
         return Ok(Attempt::Complete);
     }
     let range = validator.as_deref().filter(|_| have > 0).map(|v| (have, v));
-    let response = match get(agent, entry, fetch, range)? {
+    let response = match get(agent, entry, fetch, cancel, range)? {
         Ok(response) => response,
         Err(why) => return Ok(Attempt::Retry(why)),
     };
@@ -633,39 +851,39 @@ fn one_attempt(
         }
     };
     report(have, false);
-    let mut window = (Instant::now(), have);
-    loop {
+    let watchdog = Watchdog::start(agent, fetch.stall_window, have);
+    // Up to the file's size and no further: the SHA-256 check decides whether it is the file, so the end of the
+    // response (the last chunk, trailers, the close) is not waited for.
+    while have < entry.size_bytes {
         if cancel.load(Ordering::Relaxed) {
             file.flush()?;
             return Err(DownloadError::Cancelled);
         }
-        if window.0.elapsed() >= fetch.stall_window {
-            if have - window.1 < STALL_BYTES {
-                file.flush()?;
-                report(have, true);
-                return Ok(Attempt::Retry(format!(
-                    "the transfer stalled (less than 64 KiB in {} s)",
-                    fetch.stall_window.as_secs()
-                )));
-            }
-            window = (Instant::now(), have);
-        }
         let n = match body.read(&mut buf) {
+            Ok(0) if watchdog.stalled() => 0,
             Ok(0) => break,
             Ok(n) => n,
+            Err(_) if watchdog.stalled() => 0,
             Err(err) => {
                 file.flush()?;
                 report(have, true);
                 return Ok(Attempt::Retry(err.to_string()));
             }
         };
+        if watchdog.stalled() {
+            file.flush()?;
+            report(have, true);
+            return Ok(Attempt::Retry(stalled_reason(fetch.stall_window)));
+        }
         if have + n as u64 > entry.size_bytes {
             return Err(DownloadError::TooLarge);
         }
         file.write_all(&buf[..n])?;
         have += n as u64;
+        watchdog.update(have);
         report(have, have == entry.size_bytes);
     }
+    drop(watchdog);
     file.sync_all()?;
     if have == entry.size_bytes {
         Ok(Attempt::Complete)
@@ -906,6 +1124,36 @@ mod tests {
             cancel.attach(&agent),
             Err(DownloadError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn resolving_and_connecting_have_their_own_limits() {
+        // A cancel stops waiting for them at once (`call`); these bound the thread left behind.
+        let agent = agent(&Fetch::default(), None);
+        let timeouts = agent.config().timeouts();
+        assert_eq!(timeouts.resolve, Some(Duration::from_secs(30)));
+        assert_eq!(timeouts.connect, Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_server_without_modern_key_exchange_is_named_and_not_retried() {
+        use rustls::{AlertDescription, Error as Tls, PeerIncompatible};
+        let incompatible = Tls::PeerIncompatible(PeerIncompatible::NoKxGroupsInCommon);
+        assert!(no_common_key_exchange(&ureq::Error::Rustls(
+            incompatible.clone()
+        )));
+        assert!(no_common_key_exchange(&ureq::Error::Io(io::Error::other(
+            incompatible
+        ))));
+        assert!(no_common_key_exchange(&ureq::Error::Rustls(
+            Tls::AlertReceived(AlertDescription::HandshakeFailure)
+        )));
+        assert!(!no_common_key_exchange(&ureq::Error::Io(io::Error::other(
+            "reset"
+        ))));
+        assert!(!no_common_key_exchange(&ureq::Error::Rustls(
+            Tls::AlertReceived(AlertDescription::BadCertificate)
+        )));
     }
 
     #[test]
