@@ -14,6 +14,9 @@ const standardNames = new Set(["help", "check", "test", "fmt"]);
  */
 export const verbs = ["check", "test", "new", "list", "gen", "build", "run", "clean", "dry-run", "install", "pack", "publish", "report", "verify"];
 
+/** The recipes that run the steps of `just check` rather than being one: all of them, or those a change affects. */
+export const stepRunners = new Set(["check", "quick-check"]);
+
 /** The variable that lists, in order, the steps `just check` runs. */
 const stepsVariable = "check_steps";
 
@@ -79,7 +82,7 @@ export function checkJustfile(root: string): Problem[] {
   const names = new Set(recipes.map((x) => x.name));
   for (const rec of recipes) {
     const isCheck = groups(rec).includes("check") || rec.name.endsWith("-check");
-    if (rec.name !== "check" && isCheck && !steps.includes(rec.name)) {
+    if (!stepRunners.has(rec.name) && isCheck && !steps.includes(rec.name)) {
       add(rec.name, "just.check-step", `recipe ${rec.name} is not in ${stepsVariable}, so just check does not run it`);
     }
   }
