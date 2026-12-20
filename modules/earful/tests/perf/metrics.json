@@ -1,5 +1,5 @@
 {
-  "about": "Every metric the nightly performance job may record (nightly-performance design 5): its unit, the largest value a run may report, which way is better, its kind (for the tolerance of design 8) and the spec budget, if any. A run that reports a name not listed here, or a value out of bounds, is refused.",
+  "about": "Every metric the nightly performance job may record (nightly-performance design 5): its unit, the largest value a run may report, which way is better, its kind (for the tolerance of design 8) and the spec budget, if any, and what a run needs to measure it: test-mode (always), model (the real models), gpu (a Vulkan device) or release (the release build). A run that reports a name not listed here, or a value out of bounds, is refused.",
   "metrics": [
     {
       "name": "state_publish_ms",
@@ -9,7 +9,8 @@
       "kind": "time",
       "budget": {
         "max": 250
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "state_burst_late_ms",
@@ -19,7 +20,8 @@
       "kind": "time",
       "budget": {
         "max": 100
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "start_to_recording_ms",
@@ -29,7 +31,8 @@
       "kind": "time",
       "budget": {
         "max": 500
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "stop_to_transcribing_ms",
@@ -39,7 +42,8 @@
       "kind": "time",
       "budget": {
         "max": 250
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "level_stop_ms",
@@ -49,28 +53,32 @@
       "kind": "time",
       "budget": {
         "max": 250
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "stop_to_text_ms.tiny",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "time"
+      "kind": "time",
+      "needs": "model"
     },
     {
       "name": "stop_to_text_ms.base",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "time"
+      "kind": "time",
+      "needs": "model"
     },
     {
       "name": "stop_to_text_ms.base.vulkan",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "time"
+      "kind": "time",
+      "needs": "gpu"
     },
     {
       "name": "cancel_ms.recording",
@@ -80,7 +88,8 @@
       "kind": "time",
       "budget": {
         "max": 1000
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "cancel_ms.transcribing",
@@ -90,7 +99,8 @@
       "kind": "time",
       "budget": {
         "max": 1000
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "cancel_ms.download",
@@ -100,7 +110,8 @@
       "kind": "time",
       "budget": {
         "max": 1000
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "level_rate_hz",
@@ -111,7 +122,8 @@
       "budget": {
         "min": 8,
         "max": 12
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "device_level_rate_hz",
@@ -122,56 +134,64 @@
       "budget": {
         "min": 8,
         "max": 12
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "model_load_ms.tiny",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "time"
+      "kind": "time",
+      "needs": "model"
     },
     {
       "name": "model_load_ms.base",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "time"
+      "kind": "time",
+      "needs": "model"
     },
     {
       "name": "rtf.tiny",
       "unit": "ratio",
       "max": 100,
       "better": "lower",
-      "kind": "ratio"
+      "kind": "ratio",
+      "needs": "model"
     },
     {
       "name": "rtf.base",
       "unit": "ratio",
       "max": 100,
       "better": "lower",
-      "kind": "ratio"
+      "kind": "ratio",
+      "needs": "model"
     },
     {
       "name": "rtf.base.vulkan",
       "unit": "ratio",
       "max": 100,
       "better": "lower",
-      "kind": "ratio"
+      "kind": "ratio",
+      "needs": "gpu"
     },
     {
       "name": "rss_peak_mib",
       "unit": "mib",
       "max": 65536,
       "better": "lower",
-      "kind": "memory"
+      "kind": "memory",
+      "needs": "model"
     },
     {
       "name": "binary_bytes",
       "unit": "bytes",
       "max": 1073741824,
       "better": "lower",
-      "kind": "size"
+      "kind": "size",
+      "needs": "release"
     },
     {
       "name": "service_start_ms",
@@ -181,7 +201,8 @@
       "kind": "time",
       "budget": {
         "max": 2000
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "exit_ms",
@@ -191,14 +212,16 @@
       "kind": "time",
       "budget": {
         "max": 1000
-      }
+      },
+      "needs": "test-mode"
     },
     {
       "name": "cpu_calibration_ms",
       "unit": "ms",
       "max": 600000,
       "better": "lower",
-      "kind": "calibration"
+      "kind": "calibration",
+      "needs": "test-mode"
     }
   ]
 }
