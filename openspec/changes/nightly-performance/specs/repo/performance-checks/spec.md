@@ -27,13 +27,14 @@ helpers SHALL take no time limit.
 - **THEN** no test fails because it ran slowly; the run only takes longer
 
 ### Requirement: Timing findings can only go down until none are left
-Until the clean-up ends, the timing check SHALL compare its findings, per file and rule, with a committed
-allowlist. It SHALL fail when a count rises, and when a count falls without the allowlist being lowered. Once
+Until the clean-up ends, the timing check SHALL compare each finding's fingerprint, made of its file, its rule and
+a hash of its normalized line, with a committed allowlist. It SHALL fail on a fingerprint not in the allowlist,
+and on a listed one that is no longer found. Once
 the allowlist is empty it SHALL be removed, and only inline markers SHALL remain.
 
 #### Scenario: A new timing test during the clean-up
-- **GIVEN** a file with 4 allowed `timing.limit` findings
-- **WHEN** a change adds a fifth
+- **GIVEN** a file with allowed findings
+- **WHEN** a change fixes one of them and adds a new sleep in the same file
 - **THEN** the timing check fails, naming the new line
 
 ### Requirement: Performance is measured every night on two sources
@@ -66,16 +67,38 @@ performance workflow SHALL open one issue, or comment on the open one.
 
 ### Requirement: The owner's machine runs only reviewed code and reports only data
 The owner's machine SHALL measure only a commit that is on `main` and passed the required check. It SHALL send
-its results as data to a dispatch-only workflow. That workflow SHALL accept them only after checking their hash,
-their schema, a listed machine id, and the commit. The machine SHALL NOT be a GitHub runner.
+its results to a dispatch-only workflow as signed data. That workflow SHALL accept them only when the dispatch
+comes from the owner on `main`, the signature matches the machine's committed key, the payload fits a strict
+schema, and the commit is on `main` and passed. The machine SHALL NOT be a GitHub runner.
 
 #### Scenario: A commit not on main
 - **WHEN** the machine's job finds that the chosen commit is not an ancestor of `main`
 - **THEN** it measures nothing and reports the night as invalid
 
 #### Scenario: A forged payload
-- **WHEN** the ingest workflow receives a night whose hash, schema, machine id or commit does not check out
-- **THEN** it stores nothing, changes no issue, and fails
+- **WHEN** the ingest workflow receives a night with a bad signature, from another actor or branch, with an extra
+  key, an unknown metric, a number out of bounds, an oversize string, or a commit that is not on `main`
+- **THEN** it stores nothing, fails, and names only the failed check, never the payload's text
+
+#### Scenario: A stolen token without the key
+- **WHEN** someone dispatches a well-formed night with the owner's token but without the machine's signing key
+- **THEN** the night is refused at the signature check
+
+### Requirement: Performance workflows treat payloads and issues as untrusted
+Performance workflows SHALL grant no permissions at the top level, and each job SHALL name only the ones it
+needs. Payload inputs SHALL reach scripts only through the environment. Issue bodies SHALL be rendered from
+validated numbers, enums, dates and commits only. Only artifacts of `main` runs SHALL be read. A frozen reference
+SHALL be read only from the workflow's own block in the issue body, and only when its hash matches.
+
+#### Scenario: A tampered reference
+- **GIVEN** an open `perf-regression` issue whose reference block was edited by hand
+- **WHEN** the next night is compared
+- **THEN** the block's hash fails, the reference counts as missing, and the issue gets one comment saying so
+
+#### Scenario: A night planted on a branch
+- **GIVEN** a `night.json` artifact from a run on a branch other than `main`
+- **WHEN** a reference is built or the missed nights are counted
+- **THEN** that artifact is ignored
 
 ### Requirement: A busy or missed night neither passes nor fails the gate
 A night on the owner's machine SHALL be marked invalid, with its reason, when the machine was busy, throttled or

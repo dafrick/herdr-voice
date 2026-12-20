@@ -9,14 +9,16 @@ One pull request per task. Each starts with a failing test. For a race, it start
 - [x] 0.1 Decide the sources and the history. Decided: GitHub's `ubuntu-24.04` (information only), the owner's
   machine as the gate, and run artifacts kept for 90 days (design 6, 7)
 - [ ] 0.2 After 3.4: set up the machine from `scripts/perf/README.md`, create its fine-grained token (Actions:
-  write, this repo only, one year), and add its id to `scripts/perf/machines.json`
+  write, this repo only, one year) and its signing key, and add the machine to `machines.json` and
+  `allowed_signers`
 
 ## 1. The guard, first
 
 - [ ] 1.1 `scripts/check/timing.ts` in ratchet mode, and `timing-check` in `check_steps` (design 4), with the
-  current counts in `timing-allow.json`. Failing fixtures first:
+  current findings' fingerprints in `timing-allow.json` (design 4). Failing fixtures first:
   - each rule fires: `Duration`, `SECOND`, `recv_timeout`, a bare `sleep(`, a shell `sleep 0.5`, `timeout:`;
-  - a count above the list fails, and a count below the list fails;
+  - a new finding fails, also when the same change removes another; a listed finding no longer found fails; a
+    moved line passes; an edited line fails;
   - a ceiling passes, and a fake file passes;
   - a marker without a reason fails (`suppress-check` gains it).
 
@@ -58,11 +60,17 @@ One pull request per task. Each starts with a failing test. For a race, it start
   body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing regression, one on recovery; for the missing-run issue: no run,
   a busy night, a refused payload, a second missed night that comments, and a valid night that closes it
 - [ ] 3.4 The owner's machine:
-  - `perf-ingest.yml`, dispatch-only. Tests first that each of these is refused: a wrong hash, a broken schema,
-    an unknown machine id, a commit off `main`, a commit that did not pass `required`.
+  - `perf-ingest.yml`, dispatch-only, with `permissions: {}` and per-job permissions (design 10a). Tests first
+    that each of these is refused, naming only its enum reason:
+    - another actor, another ref, a bad or missing signature, a key not in `allowed_signers`;
+    - the schema: an extra key, an unknown metric, NaN, an out-of-bounds number, an oversize or unsafe string;
+    - a commit off `main`, or one that did not pass `required`.
+  - Tests that the report renders no free text, that a tampered reference block is refused, and that artifacts
+    of branch runs are ignored. zizmor finds no `${{ inputs.* }}` in `run:`.
   - `scripts/perf/nightly.sh` and its systemd units: choosing the commit, the busy checks of design 11 (tests
     with fake `/proc` files), the same-night re-run, and the dispatch.
-  - `scripts/perf/README.md`, the setup doc.
+  - `scripts/perf/README.md`, the setup doc, including the signing key; `scripts/perf/allowed_signers` and
+    `night.schema.json`.
 - [ ] 3.5 The release gate, once 3.3 and 3.4 have run on real nights: `release-publish earful` and its dry run
   refuse while a `perf-regression` issue is open, warn prominently after one or two missed nights, and refuse after three, with the count derived from the
   artifacts (design 9). Tests with a fake `gh`: refused

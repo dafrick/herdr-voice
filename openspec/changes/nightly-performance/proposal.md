@@ -18,7 +18,7 @@ performance regularly, maybe on a nightly basis."
   - a lower bound whose mark is taken before the timer under test starts.
 
   Shared test helpers take no time limit. A new `timing-check` enforces the rule. It lands first, as a ratchet
-  that fails on any new finding and whose allowlist only shrinks.
+  of per-line fingerprints that fails on any new finding and whose allowlist only shrinks.
 - **Clean-up of today's tests**, inventoried in design.md:
   - 18 speed assertions move to the nightly measurement, each only after the nightly job records its metric;
   - the races are fixed by pattern: short limits passed to helpers, product timers that tests must beat,
@@ -26,10 +26,10 @@ performance regularly, maybe on a nightly basis."
     journeys;
   - about 40 hang ceilings are raised to one ceiling per suite.
 - **Nightly performance from two sources, in one history.**
-  - **The owner's machine is the gate.** A systemd timer runs the measurement on a reviewed commit of `main`, and
-    the results reach GitHub through a dispatch-only ingest workflow. A regression confirmed there opens one
-    `perf-regression` issue per metric, and Earful's release check refuses to release while such an issue is
-    open.
+  - **The owner's machine is the gate.** A systemd timer runs the measurement on a reviewed commit of `main`.
+    The results reach GitHub signed with the machine's SSH key, through a dispatch-only ingest workflow that
+    accepts only the owner, `main` and a strict schema. A regression confirmed there opens one `perf-regression`
+    issue per metric, and Earful's release check refuses to release while such an issue is open.
   - **GitHub's `ubuntu-24.04` runner is information only.** Its numbers are shown alongside the owner's and never
     open or gate an issue.
   - **Storage.** Results are workflow run artifacts, kept for 90 days. No job writes to the repo.
