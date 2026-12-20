@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, instructionProblems, scanDisassembly, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -239,6 +239,43 @@ test("the instruction scan finds VEX and EVEX code, and AVX2 among it, from the 
   const all = scanDisassembly([sse2, avx, avx2, avx2Gather, evex, bmi2].join("\n"));
   assert.equal(all.vex, 5);
   assert.equal(all.avx2, 2);
+});
+
+test("AVX's vptest on ymm registers is not AVX2", () => {
+  assert.deepEqual(scanDisassembly("  40:\tc4 e2 7d 17 c1       \tvptest %ymm1,%ymm0"), { vex: 1, avx2: 0, sample: ["vptest %ymm1,%ymm0"] });
+});
+
+/** An object file assembled from `asm` in a new directory; `undefined` without an x86_64 assembler. */
+function assembled(asm: string): string | undefined {
+  if (process.arch !== "x64") return undefined;
+  const dir = mkdtempSync(join(tmpdir(), "scan-"));
+  writeFileSync(join(dir, "a.s"), `.text\n${asm}\n`);
+  const r = spawnSync("as", ["-o", join(dir, "a.o"), join(dir, "a.s")], { encoding: "utf8" });
+  return r.status === 0 ? join(dir, "a.o") : undefined;
+}
+
+test("the real scan (objdump) of an object file sees its VEX instructions, and fails without one it can read", (t) => {
+  const plain = assembled("addl %eax, %ebx\npaddd %xmm1, %xmm0\nret");
+  const withAvx2 = assembled("addl %eax, %ebx\nvpaddd %ymm1, %ymm0, %ymm0\nvaddps %ymm1, %ymm0, %ymm0\nret");
+  if (!plain || !withAvx2) {
+    if (process.env.CI && process.arch === "x64") assert.fail("no assembler on an x86_64 CI runner");
+    t.skip("needs an x86_64 assembler");
+    return;
+  }
+  const a = scanLibrary(plain);
+  assert.equal(a.vex, 0);
+  assert.ok(a.instructions >= 3, `${a.instructions} instructions`);
+  const b = scanLibrary(withAvx2);
+  assert.equal(b.vex, 2);
+  assert.equal(b.avx2, 1);
+  assert.deepEqual(instructionProblems("x86_64", "v3", [{ lib: withAvx2, ...b }]), []);
+  assert.match(instructionProblems("x86_64", "baseline", [{ lib: withAvx2, ...b }]).join(), /holds 2 VEX/);
+  // A file objdump cannot read, or one with no code, fails instead of passing as "no AVX".
+  const junk = join(mkdtempSync(join(tmpdir(), "scan-")), "junk.a");
+  writeFileSync(junk, "not an archive");
+  assert.throws(() => scanLibrary(junk), ReleaseFailure);
+  const empty = assembled("");
+  if (empty) assert.throws(() => scanLibrary(empty), /no instruction/);
 });
 
 test("the baseline library holds no VEX or EVEX instruction and the v3 library holds AVX2; aarch64 is not scanned", () => {
