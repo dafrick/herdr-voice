@@ -640,10 +640,12 @@ An invalid night is still stored and shown. It neither confirms nor clears a reg
 group as `perf-ingest.yml`, so no two comparisons overlap. As in every perf workflow, `permissions: {}` is set at the
 top level and each job names its own. Each job runs one recipe (ADR 0019):
 
-1. **`measure`** (`contents: read`): `just perf-run`. It skips the night when the last GitHub night is of the
-   same commit, and uploads `night.json`.
-2. **`report`** (`actions: read`, `issues: write`): `just perf-report github`. It writes the summary, adds the
-   GitHub numbers to open `perf-regression` issues.
+1. **`measure`** (`contents: read`, `actions: read`): `just perf-run`. When the last GitHub night is of the
+   same commit, it measures nothing and stores a `skipped-unchanged` night. It uploads `night.json`, kept 90 days.
+   It restores the models of `.dev/cache` that `model-test.yml` saves, and caches its own release build.
+2. **`report`** (`actions: read`, and `issues: write` from task 3.3): `just perf-report github`. It reads every
+   GitHub night of the 90 days, on the same CPU model, so the nights before a step up keep it out of the
+   reference (decision 8). It writes the summary, and adds the GitHub numbers to open `perf-regression` issues.
 3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
 
 `perf-watch.yml` runs every morning at 08:00 UTC. That is after the night window that `scripts/perf/machines.json`

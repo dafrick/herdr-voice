@@ -46,12 +46,13 @@ function fakeGh(runs: { id: number; branch: string; created: string; night?: Par
   return { gh, calls };
 }
 
-test("the window holds only main's nights of the last 60 days, from the same source and CPU model", () => {
+test("the window holds only main's nights of the 90 days artifacts are kept, from the same source and CPU model", () => {
   const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
   const { gh, calls } = fakeGh([
     { id: 1, branch: "main", created: "2026-12-20", night: { night: "2026-12-20" } },
     { id: 2, branch: "feature", created: "2026-12-19", night: { night: "2026-12-19", metrics: { exit_ms: 1 } } },
-    { id: 3, branch: "main", created: "2026-10-01", night: { night: "2026-10-01" } },
+    { id: 3, branch: "main", created: "2026-09-01", night: { night: "2026-09-01" } },
+    { id: 10, branch: "main", created: "2026-10-01", night: { night: "2026-10-01" } },
     { id: 4, branch: "main", created: "2026-12-18", night: { night: "2026-12-18", cpu_model: "Intel Xeon 8370C" } },
     { id: 5, branch: "main", created: "2026-12-17", night: { night: "2026-12-17", source: "owner-1" } },
     { id: 6, branch: "main", created: "2026-12-16", night: { night: "2026-12-16" }, expired: true },
@@ -60,8 +61,8 @@ test("the window holds only main's nights of the last 60 days, from the same sou
     { id: 9, branch: "main", created: "2026-12-13", night: { night: "2026-12-13" } },
   ]);
   const window = readWindow(gh, "dafrick/herdr-voice", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir);
-  assert.deepEqual(window.map((n) => n.night), ["2026-12-13", "2026-12-20"]);
-  // The branch run and the one older than 60 days are never downloaded.
+  assert.deepEqual(window.map((n) => n.night), ["2026-10-01", "2026-12-13", "2026-12-20"]);
+  // The branch run and the one older than 90 days are never downloaded.
   const downloaded = calls.filter((c) => c[1] === "download").map((c) => c[2]);
   assert.ok(!downloaded.includes("2") && !downloaded.includes("3"), String(downloaded));
   assert.equal(lastCommit(window), info.commit);
