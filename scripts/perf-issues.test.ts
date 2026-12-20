@@ -401,3 +401,14 @@ test("noisy nights are counted per source: one source's nights neither add to no
   reportNoisy(h.gh, metrics, [noisy(11, "github"), noisy(12, "owner-1"), noisy(13, "github")], "github", "dafrick");
   assert.deepEqual(h.writes(), []);
 });
+
+test("issue bodies hold no free text from a night: its CPU model and image never appear", () => {
+  const f = new FakeGitHub();
+  const odd = { cpu_model: "AMD @someone `x` ::stop-commands::", image: "evil<script>" } as Partial<Night>;
+  const nights = [...steady(10), night(11, 130), night(12, 130)].map((n) => ({ ...n, ...odd }));
+  reportOwnerNight(f.gh, repo, "dafrick", metrics, nights);
+  reportOwnerNight(f.gh, repo, "dafrick", metrics, [...nights, { ...night(13, 0, { valid: false, reason: "busy-cpu", metrics: {} }), ...odd }]);
+  const written = f.calls.filter(([a]) => a === "issue").flatMap((c) => c);
+  assert.ok(f.issues.length >= 2);
+  for (const text of written) assert.doesNotMatch(text, /someone|stop-commands|script/, text);
+});
