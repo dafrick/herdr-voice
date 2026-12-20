@@ -104,10 +104,10 @@ version = "0.11.0"
 notes = 'AI-agent audit (not a human attestation; human review pending). Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
 
 [[audits.data-encoding]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "2.11.1"
-notes = "AI-agent audit (not a human attestation; human review pending). Full-version audit of src/lib.rs (2,810 lines, the whole crate); package identical to upstream commit 834737d, tag v2.11.1; no build.rs, no proc macros, no I/O; tungstenite uses only the BASE64 constant, to decode the client's Sec-WebSocket-Key and to encode its own keys. 6 unsafe sites, sound for the built-in encodings. Known upstream limitation outside the public API: the doc-hidden constructors skip the table checks (ia0/data-encoding#75, #149), to be fixed in v3; nothing in our tree uses them. Re-check when v3 arrives or the use changes. Until approved, cargo vet counts this audit as audited; vet-check's vet.audit-approval only keeps the pending marker until a code owner approves. Review: reviews/local-server.md."
+notes = "AI-agent audit. Full-version audit of src/lib.rs (2,810 lines, the whole crate); package identical to upstream commit 834737d, tag v2.11.1; no build.rs, no proc macros, no I/O; tungstenite uses only the BASE64 constant, to decode the client's Sec-WebSocket-Key and to encode its own keys. 6 unsafe sites, sound for the built-in encodings. Known upstream limitation outside the public API: the doc-hidden constructors skip the table checks (ia0/data-encoding#75, #149), to be fixed in v3; nothing in our tree uses them. Re-check when v3 arrives or the use changes. Review: reviews/local-server.md."
 
 [[audits.digest]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
