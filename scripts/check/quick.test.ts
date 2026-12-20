@@ -77,7 +77,7 @@ test("the local fallback is every step of just check but the journeys, and says 
   const all = localSteps(order).map((s) => s.step);
   assert.deepEqual(all, order.filter((s) => s !== "journey-check"));
   assert.match(describePlan(plan(["flake.nix"], ctx), 1), /every check but the journeys runs \(flake\.nix changed\); CI runs the journeys/);
-  assert.match(describePlan(prPlan(["flake.nix"], ctx), 1, true), /pr-check: the full just check runs/);
+  assert.match(describePlan(prPlan(["flake.nix"], ctx), 1, true), /pr-check: every check but the journeys runs \(flake\.nix changed\); the journey jobs run those/);
 });
 
 test("a script quick-check itself runs on runs every check", () => {

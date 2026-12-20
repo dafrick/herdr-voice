@@ -12,7 +12,8 @@
 // The cheap repo-wide text checks (`alwaysRun`) run on every push. Journeys and model tests never run here, not even
 // for group 1: CI runs them. Every step is a recipe of `just check` (`check_steps`, or a part of `test`), run in that
 // order, and the first failure stops the run with its name. With `--pr` (`just pr-check`, CI on a pull request) any
-// code change runs the full `just check`: only docs, plans and records take the quick plan.
+// code change runs every check but the journeys: only docs, plans and records take the quick plan. With `--all`
+// (`just ci-check`, CI on main) every check but the journeys runs. CI runs the journeys in their own jobs, sharded.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -221,7 +222,7 @@ export function prPlan(paths: string[], ctx: Context): Plan {
 
 /** The plan as quick-check prints it before it runs anything. */
 export function describePlan(p: Plan, changed: number, pr = false): string {
-  if (p.full && pr) return `pr-check: the full just check runs (${p.full})`;
+  if (p.full && pr) return `pr-check: every check but the journeys runs (${p.full}); the journey jobs run those`;
   if (p.full) return `quick-check: every check but the journeys runs (${p.full}); CI runs the journeys`;
   const lines = p.steps.map((s) => `  ${s.step}${s.because ? ` (${s.because})` : ""}`);
   return `quick-check: ${changed} changed file${changed === 1 ? "" : "s"}; journeys and model tests run in CI\n${lines.join("\n")}`;
@@ -521,15 +522,18 @@ function readPushed(): PushedRef[] {
 if (import.meta.main) {
   const just = process.env.JUST_EXECUTABLE || "just";
   const onlyPlan = process.argv.includes("--plan");
-  const forPr = process.argv.includes("--pr");
+  const everything = process.argv.includes("--all");
+  const forPr = process.argv.includes("--pr") || everything;
   const pushed = forPr ? [] : readPushed();
-  const changed = pushed.length ? pushedPaths(repoRoot, pushed) : changedPaths(repoRoot);
+  const changed = everything ? { paths: [], bases: [] } : pushed.length ? pushedPaths(repoRoot, pushed) : changedPaths(repoRoot);
   if ("deletions" in changed) {
     console.log("quick-check: the push only deletes refs; nothing to check");
   } else {
     let p: Plan;
     let ctx: (Context & { dump: Dump }) | null = null;
-    if ("error" in changed) {
+    if (everything) {
+      p = { full: "every check was asked for (--all)", steps: [] };
+    } else if ("error" in changed) {
       p = { full: `${changed.error}, so it cannot tell what changed`, steps: [] };
     } else {
       ctx = contextOf(repoRoot, just);
@@ -540,9 +544,8 @@ if (import.meta.main) {
     }
     console.log(describePlan(p, "error" in changed ? 0 : changed.paths.length, forPr));
     if (!onlyPlan) {
-      if (p.full && forPr) {
-        process.exitCode = runStep(just, "check") ? 0 : 1;
-      } else {
+      {
+        // In CI too, the journeys run in their own jobs (journey-check --shard), never here.
         const order = ctx?.order ?? checkOrder(dumpJustfile(repoRoot, just));
         for (const { step } of p.full ? localSteps(order) : p.steps) {
           console.log(`==> ${step}`);

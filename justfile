@@ -156,10 +156,21 @@ check:
 quick-check *flags:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts "$@"
 
-# Run what a pull request needs (CI): every check, or only those of `just quick-check` when the changes since origin/main are only docs, plans and records
+# Run what a pull request needs (CI): every check but the journeys, or only those of `just quick-check` when the changes since origin/main are only docs, plans and records; the journey jobs run journey-check sharded
 [group('check')]
 pr-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts --pr
+
+# Run every check but the journeys (CI on main, whose journey jobs run journey-check sharded)
+[group('check')]
+ci-check:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts --all
+
+# Merge the journey shards CI's journey jobs ran (in .dev/journeys/shards/), then check the demo GIF and the smoke coverage and write the summary, as an unsharded journey-check does (CI)
+[group('dev')]
+journey-shards-report:
+    pnpm install --frozen-lockfile --ignore-scripts --silent
+    node scripts/dev.ts env -- node scripts/journeys/run.ts check --merge
 
 # Check that the Rust code of every module, or of the modules named, is formatted (rustfmt); `just fmt` fixes it
 [group('check')]

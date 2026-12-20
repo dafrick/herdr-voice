@@ -15,7 +15,7 @@ const standardNames = new Set(["help", "check", "test", "fmt"]);
 export const verbs = ["check", "test", "new", "list", "gen", "build", "run", "clean", "dry-run", "install", "pack", "publish", "report", "verify"];
 
 /** The recipes that run the steps of `just check` rather than being one: all of them, or those a change affects. */
-export const stepRunners = new Set(["check", "quick-check", "pr-check"]);
+export const stepRunners = new Set(["check", "quick-check", "pr-check", "ci-check"]);
 
 /** The variable that lists, in order, the steps `just check` runs. */
 const stepsVariable = "check_steps";

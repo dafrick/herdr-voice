@@ -84,11 +84,12 @@ with `origin/main`, with the working tree and untracked files. Without `origin/m
 
 ### 3. CI by changed paths
 
-On `main` the `check` job runs `just check`. On a pull request it runs `just pr-check`, the same mapping in another
+On `main` the `check` job runs `just ci-check`, every check but the journeys, which run in their own jobs (decision
+7). On a pull request it runs `just pr-check`, the same mapping in another
 mode: when every changed path asks only for light checks (docs, plans, records, the supply chain, the change logs) and
 the journey selection (`scripts/journeys/select.ts`) runs no journey for it, it runs the quick plan, which includes
 the text checks, the secrets scan and `vet-check`; any code change, a module's demo GIF, any fail-safe path, or no
-change at all runs `just check`, and so do the justfiles, `scripts/check/`, `scripts/lib/` and `.github/`
+change at all runs every check but the journeys, and so do the justfiles, `scripts/check/`, `scripts/lib/` and `.github/`
 (`ciFullSuite`), which the hook maps more finely: in CI they change what the checks are. One mapping serves the hook
 and CI, and it agrees with the journey selection.
 
@@ -112,8 +113,8 @@ the nightly run on `main`, skipped when `main` has not moved since the last gree
 
 CodeQL runs on `main` and weekly, not on pull requests: `actions-check` (zizmor) covers workflows before the merge.
 
-This does not make a code pull request fast: its `check` job still runs every journey it selects, about 26 of its
-30 to 35 minutes. Cutting that (shards, selection by module, the slow journeys) is a follow-up, measured first.
+This alone does not make a code pull request fast: the journeys it selects took about 26 of its 30 to 35 minutes.
+Decision 7 shards them.
 
 ### 4. Caches saved only from `main`
 
@@ -156,6 +157,25 @@ main-red-report`). The nightly and weekly workflows report their own failures to
 run, rather than a `workflow_run` workflow, needs no trigger that runs with write access on another run's behalf
 (zizmor's dangerous-triggers); it has `issues: write` only and runs on `main`'s code. In Scorecard's workflow it is a
 job beside `analysis`, which keeps to the actions Scorecard accepts.
+
+### 7. Journeys in four shards
+
+The journeys run in four `journey-shard` jobs of `ci.yml` at once, a matrix that sets `JOURNEY_SHARD=<i>/4` in the
+job's `env:` (a value never goes inline into `run:`), each running `just journey-check`: the same selection, then
+its shard of it (`run.ts` `shardOf`). A shard holds whole journeys, since a journey's storyboard and its check that
+shared steps look the same need all its paths in one run; the biggest journey goes first onto the shard with the
+fewest paths, so every runner computes the same split from the paths alone. Paths, not measured times, weigh them:
+the per-step timer showed a path costs about the same in every journey (about 20 s), and a count needs no record
+that goes stale. The biggest journey (setup, 21 paths, about 7.5 minutes) bounds the wall time.
+
+Each shard uploads its report (`shard.json`: the shard, Playwright's status, the paths it ran), its results,
+storyboards and failures. The `journeys` job (`if: always()`) downloads them and runs `just journey-shards-report`:
+it fails when a shard failed or reported nothing, or when a selected path ran in no shard, and otherwise runs the
+checks an unsharded `journey-check` runs after its run, the demo GIF and the smoke coverage, over all the paths;
+then it uploads the `storyboards` artifact, one index linking each shard's, and writes the summary. `required`
+needs the shards and the merge. Locally `just journey-check` is unchanged.
+
+A shard with nothing to run still builds Earful's test mode (restored from the cache), about a minute.
 
 ## Risks
 

@@ -16,6 +16,8 @@ Three pull requests, each test-first.
   that use them, `suppress-check --markers-only` in the text checks (design 1), and a rebased push diffed from the
   merge base with a fetched `origin/main`, the fetch cut off after a minute (design 2)
 
+- [x] 2.4 The journeys in four shards and a merge job (design 7)
+
 ## 3. Rebase only when it matters
 
 - [x] 3.1 The rebase script with its tests, `just rebase-verify` and the base CI records (design 6)
