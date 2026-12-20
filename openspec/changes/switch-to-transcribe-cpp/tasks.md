@@ -2,7 +2,7 @@
 
 ## 0. Release gate (first)
 
-- [ ] 0.1 Tests first in `scripts/release.test.ts`: a resolved dependency graph holding `whisper-rs` or `whisper-rs-sys` is refused, with an error naming `switch-to-transcribe-cpp`; one without them passes. Then the check in `scripts/release.ts`, run by the release build and the release dry run before anything is built (design 15). The first Phase 2 pull request, so no release goes out until the switch lands
+- [x] 0.1 Tests first in `scripts/release.test.ts`: a resolved dependency graph holding `whisper-rs` or `whisper-rs-sys` is refused, with an error naming `switch-to-transcribe-cpp`; one without them passes. Then the check in `scripts/release.ts`, run by the release build and the release dry run before anything is built (design 15). The first Phase 2 pull request, so no release goes out until the switch lands
 
 ## 1. Before the switch (works with whisper-rs)
 

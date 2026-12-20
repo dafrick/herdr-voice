@@ -59,6 +59,8 @@ package do not help, since a `-sys` crate's link directives apply to the whole p
 - A Cargo package MUST NOT link more than one copy of ggml. whisper-rs and whisper-rs-sys MUST NOT come back,
   and any other crate that bundles ggml MUST NOT be a dependency of a package that links transcribe.cpp; it lives
   in a package and a process of its own, or not at all.
+- A release MUST NOT ship whisper-rs, the first release included: the release build and its dry run MUST refuse a
+  dependency graph that holds whisper-rs or whisper-rs-sys, so releases wait for the switch.
 - `transcribe-cpp` MUST be pinned to one exact version with its default features off. Every version bump MUST be
   audited again (ADR 0020, tier 3, with the engine's C++ at tier 2) before it merges.
 - Models MUST come from Earful's fixed catalogue, with sizes and SHA-256 checksums, downloaded once and checked
