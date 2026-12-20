@@ -52,6 +52,25 @@ struct Shared {
     /// Skip the energy gate and the voice activity model: every request goes straight to Whisper.
     #[cfg(any(test, feature = "test-mode"))]
     straight_to_model: bool,
+    /// Whisper's thread count, when pinned ([`TestOptions::threads`]).
+    #[cfg(any(test, feature = "test-mode"))]
+    threads: Option<i32>,
+    /// The segments of the last request and Earful's decision on each ([`WhisperTranscriber::last_segments`]).
+    #[cfg(any(test, feature = "test-mode"))]
+    trace: Mutex<Vec<silence::Decision>>,
+}
+
+/// How a test or test-mode transcriber differs from Earful's ([`WhisperTranscriber::for_tests`]).
+#[cfg(any(test, feature = "test-mode"))]
+#[derive(Debug, Clone, Default)]
+pub struct TestOptions {
+    /// The VAD model for [`Vad::Own`] requests, instead of the one next to each request's Whisper model.
+    pub vad_model: Option<PathBuf>,
+    /// Skip the energy gate and the voice activity model: every request goes straight to Whisper, so the model
+    /// tests see what Whisper and Earful's no-speech rule make of noise alone (switch-to-transcribe-cpp design 7).
+    pub straight_to_model: bool,
+    /// Whisper's thread count instead of the machine's: its sums, and so its words, change with it.
+    pub threads: Option<i32>,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -86,15 +105,26 @@ impl WhisperTranscriber {
         })
     }
 
-    /// A transcriber that sends every request straight to Whisper, past the energy gate and the voice activity
-    /// model, so the model tests see what Whisper and Earful's own no-speech rule make of noise alone
-    /// (switch-to-transcribe-cpp design 7). Test and test-mode builds only.
+    /// A transcriber with `options`. Test and test-mode builds only.
     #[cfg(any(test, feature = "test-mode"))]
-    pub fn straight_to_model() -> Result<Self, TranscribeError> {
+    pub fn for_tests(options: TestOptions) -> Result<Self, TranscribeError> {
         Self::start(Shared {
-            straight_to_model: true,
+            vad_model: options.vad_model,
+            straight_to_model: options.straight_to_model,
+            threads: options.threads,
             ..Shared::default()
         })
+    }
+
+    /// The segments Whisper returned for the last request and whether Earful kept each; empty when the energy
+    /// gate or the voice activity model decided. Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
+    pub fn last_segments(&self) -> Vec<silence::Decision> {
+        self.shared
+            .trace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn start(shared: Shared) -> Result<Self, TranscribeError> {
@@ -187,7 +217,7 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
                 loaded: None,
                 vad: None,
                 failed: None,
-                params: ParamsCache::default(),
+                params: ParamsCache::new(pinned_threads(&shared)),
                 shared,
             };
             worker.run(&rx);
@@ -263,14 +293,35 @@ struct Worker {
 /// about 8 KiB of ASCII and up to 32 KiB of other scripts) per dictation that reached Whisper. Building them once
 /// and cloning per request (a clone copies the pointers, which stay valid as nothing frees them) leaks one copy per
 /// change of language or vocabulary instead (design 18).
-#[derive(Default)]
 struct ParamsCache {
     last: Option<(&'static str, Option<String>, FullParams<'static, 'static>)>,
     /// Settings built so far.
     builds: u64,
+    /// Whisper's thread count.
+    threads: i32,
+}
+
+/// The thread count a test pinned, if any.
+fn pinned_threads(shared: &Shared) -> Option<i32> {
+    #[cfg(any(test, feature = "test-mode"))]
+    return shared.threads;
+    #[cfg(not(any(test, feature = "test-mode")))]
+    {
+        let _ = shared;
+        None
+    }
 }
 
 impl ParamsCache {
+    /// No settings yet; Whisper gets `threads`, or the machine's ([`threads`]).
+    fn new(threads: Option<i32>) -> Self {
+        Self {
+            last: None,
+            builds: 0,
+            threads: threads.unwrap_or_else(self::threads),
+        }
+    }
+
     /// The settings for `language` (whisper's own code or `auto`) and `prompt`, without the abort callback.
     fn get(
         &mut self,
@@ -285,7 +336,7 @@ impl ParamsCache {
         }
         self.builds += 1;
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
-        params.set_n_threads(threads());
+        params.set_n_threads(self.threads);
         params.set_language(Some(language));
         params.set_detect_language(false);
         params.set_translate(false);
@@ -454,6 +505,12 @@ impl Worker {
             return Err(TranscribeError::Cancelled);
         }
         #[cfg(any(test, feature = "test-mode"))]
+        shared
+            .trace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        #[cfg(any(test, feature = "test-mode"))]
         let straight = shared.straight_to_model;
         #[cfg(not(any(test, feature = "test-mode")))]
         let straight = false;
@@ -553,6 +610,16 @@ impl Worker {
                 }
             })
             .collect();
+        #[cfg(any(test, feature = "test-mode"))]
+        {
+            *shared.trace.lock().unwrap_or_else(|e| e.into_inner()) = segments
+                .iter()
+                .map(|s| silence::Decision {
+                    segment: s.clone(),
+                    kept: silence::keeps(s),
+                })
+                .collect();
+        }
         Ok(silence::decide(&segments))
     }
 }
@@ -626,7 +693,7 @@ mod tests {
     fn decoding_settings_are_built_once_per_language_and_prompt() {
         // whisper-rs leaks the language and prompt it copies for C; building them once per change, not per
         // request, bounds the leak by the settings' changes (design 18).
-        let mut cache = ParamsCache::default();
+        let mut cache = ParamsCache::new(None);
         drop(cache.get("en", None));
         drop(cache.get("en", None));
         assert_eq!(cache.builds, 1);
@@ -665,12 +732,24 @@ mod tests {
             normal.transcribe(request(&model, vec![0.0; 16_000])),
             Ok(Transcript::NoSpeech)
         );
-        let w = WhisperTranscriber::straight_to_model().unwrap();
+        assert!(normal.last_segments().is_empty(), "the gate decided");
+        let w = WhisperTranscriber::for_tests(TestOptions {
+            straight_to_model: true,
+            threads: Some(4),
+            ..TestOptions::default()
+        })
+        .unwrap();
         match w.transcribe(request(&model, vec![0.0; 16_000])) {
             Err(TranscribeError::Load { model: m, .. }) => assert_eq!(m, model),
             other => panic!("{other:?}"),
         }
         assert_eq!(w.vad_loads(), 0);
+    }
+
+    #[test]
+    fn pinned_threads_reach_the_decoding_settings() {
+        assert_eq!(ParamsCache::new(Some(3)).threads, 3);
+        assert_eq!(ParamsCache::new(None).threads, threads());
     }
 
     #[test]

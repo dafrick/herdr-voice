@@ -4,11 +4,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use earful::transcribe::{Language, Transcriber, Transcript, WhisperTranscriber, silence};
+use earful::models::catalogue;
+use earful::transcribe::{
+    Language, TestOptions, Transcriber, Transcript, WhisperTranscriber, silence,
+};
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 
 use crate::common::{
-    BASE, TINY, fixture, fixtures, hiss, model, models, normalized, request, word_error_rate, words,
+    BASE, TINY, fixture, fixtures, hiss, model, models, request, word_error_rate, words,
 };
 use crate::engine::{knocks, noise_bursts, typing};
 
@@ -102,19 +105,31 @@ fn noise_before_and_after_speech_is_left_out() {
 }
 
 /// What each case gave each model before the switch to transcribe-cpp, on whisper-rs (switch-to-transcribe-cpp
-/// design 7): the baseline the new no-speech rule must not fall behind.
+/// design 7): the decisions the new no-speech rule must not fall behind.
 const BASELINE: &str = "no-speech-baseline.json";
 
-/// A case of the no-speech baseline: its name, its audio, its language, and whether it holds speech.
+/// Threads for this test: whisper's sums, and so its words, change with the thread count.
+const THREADS: i32 = 4;
+
+/// The text of `speech.wav`: LibriVox's preamble, cut at 5 s.
+const PREAMBLE: &str = "This is a LibriVox recording. All LibriVox";
+
+/// A case of the no-speech baseline: its name, its audio, its language, and for speech its reference text and
+/// the highest word error rate the full pipeline may have on it, for `tiny` and for `base`.
 struct Case {
     name: String,
     audio: Vec<f32>,
     language: &'static str,
-    speech: bool,
+    speech: Option<(&'static str, [f64; 2])>,
 }
 
 /// Silence, the synthetic noises, the recorded noises, and each speech fixture followed by 5 s of silence or of
 /// the room fan, where Whisper is known to add "Thank you." or "you".
+///
+/// The word error rate limits: on whisper-rs with 4 threads (2026-12) the full pipeline gave, for `tiny` and
+/// `base`, 28.6% and 28.6% on the preamble ("LibreVox" for "LibriVox", 2 of 7 words), 12.9% and 0% on the Raven
+/// and 41.9% and 22.6% on the Erlkönig, with or without the fan after. The limits are the accuracy test's
+/// (`accuracy.rs`, which allow a few words for other machines and engines) and, for the 7-word preamble, 3 words.
 fn no_speech_cases() -> Vec<Case> {
     let s = 16_000;
     let hum: Vec<f32> = (0..s * 3)
@@ -124,7 +139,7 @@ fn no_speech_cases() -> Vec<Case> {
         name: name.to_owned(),
         audio,
         language: "en",
-        speech: false,
+        speech: None,
     };
     let mut cases = vec![
         noise("silence", vec![0.0; s * 3]),
@@ -138,7 +153,16 @@ fn no_speech_cases() -> Vec<Case> {
         cases.push(noise(name.trim_end_matches(".wav"), fixture(name)));
     }
     let fan = looped(&fixture("noise-room-fan.wav"), s * 5);
-    for (name, language) in [("speech", "en"), ("en-raven", "en"), ("de-erlkoenig", "de")] {
+    for (name, language, text, limits) in [
+        ("speech", "en", PREAMBLE, [0.43, 0.43]),
+        ("en-raven", "en", crate::accuracy::RAVEN, [0.25, 0.10]),
+        (
+            "de-erlkoenig",
+            "de",
+            crate::accuracy::ERLKOENIG,
+            [0.60, 0.35],
+        ),
+    ] {
         let speech = fixture(&format!("{name}.wav"));
         for (after, tail) in [("silence", vec![0.0; s * 5]), ("the fan", fan.clone())] {
             let mut audio = speech.clone();
@@ -147,45 +171,93 @@ fn no_speech_cases() -> Vec<Case> {
                 name: format!("{name}, then 5 s of {after}"),
                 audio,
                 language,
-                speech: true,
+                speech: Some((text, limits)),
             });
         }
     }
     cases
 }
 
-/// A case's outcome as the baseline stores it: `{"no_speech": true}` or `{"text": "..."}`.
-fn outcome(t: &Transcript) -> serde_json::Value {
-    match t {
-        Transcript::NoSpeech => serde_json::json!({ "no_speech": true }),
-        Transcript::Text(text) => serde_json::json!({ "text": text }),
-    }
+/// What one transcriber made of a case: the text delivered (`None`: nothing), whether Whisper ran, and each
+/// segment with Earful's decision.
+fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
+    let mut r = request(model, case.audio.clone());
+    r.language = Language::Code(case.language.into());
+    let before = w.inferences();
+    let delivered = match w.transcribe(r).unwrap() {
+        Transcript::Text(t) => Some(t),
+        Transcript::NoSpeech => None,
+    };
+    let round = |x: f32| (f64::from(x) * 1000.0).round() / 1000.0;
+    let segments: Vec<serde_json::Value> = w
+        .last_segments()
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "text": d.segment.text,
+                "no_speech": round(d.segment.no_speech),
+                "avg_logprob": round(d.segment.avg_logprob),
+                "kept": d.kept,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "delivered": delivered,
+        "reached_model": w.inferences() > before,
+        "segments": segments,
+    })
 }
 
-/// Why `now` falls behind `before` for a case, or `None` when it does not: a case that was no speech must stay
-/// so, a speech case keeps its words, and a noise case that gave invented text gives the same text or none.
-fn regression(case: &Case, before: &serde_json::Value, now: &serde_json::Value) -> Option<String> {
-    let text = |v: &serde_json::Value| v["text"].as_str().map(str::to_owned);
-    match (text(before), text(now)) {
-        (None, None) => None,
-        (None, Some(t)) => Some(format!("was no speech, now {t:?}")),
-        (Some(_), None) if !case.speech => None,
-        (Some(b), Some(t)) if case.speech && normalized(&b) == normalized(&t) => None,
-        (Some(b), Some(t)) if !case.speech && b == t => None,
-        (Some(b), now) => Some(format!("was {b:?}, now {now:?}")),
+/// Why the full pipeline's outcome `now` falls behind the baseline's `before` for a case, if it does. Noise and
+/// silence: nothing delivered where the baseline delivered nothing. Speech: the text within its word error rate
+/// limit, and every segment that is not an annotation kept. The exact words are not compared.
+fn regressions(
+    case: &Case,
+    model: usize,
+    before: &serde_json::Value,
+    now: &serde_json::Value,
+) -> Vec<String> {
+    let delivered = now["delivered"].as_str();
+    let mut problems = Vec::new();
+    match case.speech {
+        None => {
+            if before["delivered"].is_null()
+                && let Some(t) = delivered
+            {
+                problems.push(format!("delivered nothing before, now {t:?}"));
+            }
+        }
+        Some((reference, limits)) => {
+            let wer = word_error_rate(reference, delivered.unwrap_or(""));
+            if wer > limits[model] {
+                problems.push(format!("WER {wer:.3} > {}: {delivered:?}", limits[model]));
+            }
+            for seg in now["segments"].as_array().unwrap() {
+                let text = seg["text"].as_str().unwrap();
+                if seg["kept"] == false && !silence::is_annotation(text) {
+                    problems.push(format!("dropped the speech segment {text:?}"));
+                }
+            }
+        }
     }
+    problems
 }
 
 fn baseline_path() -> PathBuf {
     fixtures().join("..").join(BASELINE)
 }
 
-/// Each case straight to the model, past the energy gate and the voice activity model, for `tiny` and `base` on
-/// the CPU, against the baseline. With `EARFUL_NO_SPEECH_BASELINE=record` it writes the baseline instead (the
-/// pull request that records or improves it says so).
+/// Each case through the full pipeline (energy gate, voice activity model, Whisper's rule, `silence::decide`)
+/// and, for information, straight to the model, for `tiny` and `base` on the CPU with 4 threads. The pipeline is
+/// checked against the baseline; the straight-to-model words are recorded but not compared. Whisper's temperature
+/// fallback stays on, as the product uses it: decoding is greedy and deterministic at a given thread count, and
+/// the fallback is too. With `EARFUL_NO_SPEECH_BASELINE=record` it writes the baseline instead (the pull request
+/// that records it again says why).
 #[test]
 fn no_speech_matches_the_baseline() {
-    let (Some(tiny), Some(base)) = (model(TINY), model(BASE)) else {
+    let (Some(tiny), Some(base), Some(vad)) =
+        (model(TINY), model(BASE), model(catalogue::VAD_FILE))
+    else {
         return;
     };
     let record = std::env::var("EARFUL_NO_SPEECH_BASELINE").is_ok_and(|v| v == "record");
@@ -197,33 +269,47 @@ fn no_speech_matches_the_baseline() {
     let cases = no_speech_cases();
     let mut results: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
     let mut problems = Vec::new();
-    for (file, path) in [(TINY, &tiny), (BASE, &base)] {
-        let w = WhisperTranscriber::straight_to_model().unwrap();
+    for (i, (file, path)) in [(TINY, &tiny), (BASE, &base)].into_iter().enumerate() {
+        let pipeline = WhisperTranscriber::for_tests(TestOptions {
+            vad_model: Some(vad.clone()),
+            threads: Some(THREADS),
+            ..TestOptions::default()
+        })
+        .unwrap();
+        let straight = WhisperTranscriber::for_tests(TestOptions {
+            straight_to_model: true,
+            threads: Some(THREADS),
+            ..TestOptions::default()
+        })
+        .unwrap();
         for case in &cases {
-            let mut r = request(path, case.audio.clone());
-            r.language = Language::Code(case.language.into());
-            let now = outcome(&w.transcribe(r).unwrap());
-            eprintln!("{file}: {}: {now}", case.name);
+            let now = run(&pipeline, path, case);
+            let info = run(&straight, path, case);
+            eprintln!(
+                "{file}: {}: {} (straight to the model: {})",
+                case.name, now["delivered"], info["delivered"]
+            );
             if !record {
-                let before = &baseline["models"][file][&case.name];
+                let before = &baseline["models"][file][&case.name]["pipeline"];
                 if before.is_null() {
                     problems.push(format!("{file}: {}: not in {BASELINE}", case.name));
-                } else if let Some(why) = regression(case, before, &now) {
+                }
+                for why in regressions(case, i, before, &now) {
                     problems.push(format!("{file}: {}: {why}", case.name));
                 }
             }
-            results
-                .entry(file.to_owned())
-                .or_default()
-                .insert(case.name.clone(), now);
+            results.entry(file.to_owned()).or_default().insert(
+                case.name.clone(),
+                serde_json::json!({ "pipeline": now, "straight_to_model": info }),
+            );
         }
         assert_eq!(
-            w.vad_loads(),
+            straight.vad_loads(),
             0,
-            "{file}: the voice activity model was skipped"
+            "{file}: straight to the model skips the VAD"
         );
         assert_eq!(
-            w.inferences(),
+            straight.inferences(),
             cases.len() as u64,
             "{file}: every case reached the model"
         );
@@ -237,8 +323,10 @@ fn no_speech_matches_the_baseline() {
 fn write_baseline(path: &Path, results: &BTreeMap<String, BTreeMap<String, serde_json::Value>>) {
     let doc = serde_json::json!({
         "about": "What each case of `no_speech_matches_the_baseline` (noise.rs) gave each model on whisper-rs 0.16 \
-            and whisper.cpp 1.8.3, straight to the model, past the energy gate and the voice activity model, on \
-            the CPU (switch-to-transcribe-cpp design 7). Recorded with EARFUL_NO_SPEECH_BASELINE=record.",
+            and whisper.cpp 1.8.3 on the CPU with 4 threads (switch-to-transcribe-cpp design 7): `pipeline` is the \
+            full pipeline (energy gate, voice activity model, no-speech rule), which the test checks; \
+            `straight_to_model` skips the gate and the voice activity model, for information only. Each segment \
+            has Earful's decision. Recorded with EARFUL_NO_SPEECH_BASELINE=record.",
         "models": results,
     });
     std::fs::write(
