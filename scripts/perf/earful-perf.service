@@ -1,0 +1,15 @@
+# A reference only (nightly-performance design 11): the owner's machine gets its units from the agentos module
+# (dafrick/agentos#39). The job runs as its own user, with its token as a systemd credential.
+[Unit]
+Description=Earful's nightly performance run
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=earful-perf
+LoadCredential=token:/etc/earful-perf/token
+Environment=EARFUL_PERF_SIGN_KEY=/var/lib/earful-perf/sign
+Environment=EARFUL_PERF_MACHINE=owner-1
+Environment=EARFUL_PERF_REPO=/var/lib/earful-perf/herdr-voice
+ExecStart=/var/lib/earful-perf/herdr-voice/scripts/perf/nightly.sh
