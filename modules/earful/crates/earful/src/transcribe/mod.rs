@@ -383,8 +383,8 @@ mod tests {
     fn a_file_rewritten_in_place_after_the_open_is_noticed() {
         let path = file("rewritten", b"lmggAAAA");
         let opened = checked(&path).open().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&path, b"lmggBBBB").unwrap();
+        // Another length, so the identity differs without waiting for the clock to move on.
+        std::fs::write(&path, b"lmggBBBBBB").unwrap();
         assert!(!opened.unchanged());
     }
 }
