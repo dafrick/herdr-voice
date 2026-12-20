@@ -54,10 +54,10 @@ failed, and pass when the other jobs passed or were skipped by their paths.
   tests, and `required` passes
 
 ### Requirement: A rebase only when it matters
-`just rebase-verify <pr>` SHALL read the `main` commit the pull request's CI run recorded as tested, and ask for a
-rebase when that run recorded none. It SHALL say a rebase is needed when `main` changed since then a file the pull
-request changes, a path CI runs every check for, a name both take that must be unique, or a file that runs a check
-the pull request's files run beyond the text checks, and SHALL say none is needed otherwise.
+`just rebase-verify <pr>` SHALL compare the pull request with the `main` its CI run recorded as tested, and SHALL
+ask for a rebase when the run recorded none, or when the two may meet: a shared file, a check both sides' files run
+beyond the text checks, a unique name both take, a path every check depends on on either side, or a file `main`
+deleted or renamed. Otherwise it SHALL say no rebase is needed.
 
 #### Scenario: Unrelated changes on main
 - **GIVEN** a docs pull request, and a merge to `main` since its CI that changed only Earful's code

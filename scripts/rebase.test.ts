@@ -55,6 +55,19 @@ test("a rebase when both sides take a name that must be unique: an ADR number, a
   assert.equal(decide(["docs/adrs/0024-a.md"], ["docs/adrs/0025-b.md"], ctx).needed, false);
 });
 
+test("a rebase for any change on main when the pull request changes what the checks are", () => {
+  for (const path of ["scripts/check/docs.ts", "justfile", "scripts/lib/repo.ts", ".github/workflows/ci.yml", "scripts/dev.ts"]) {
+    const v = decide([path], ["README.md"], ctx);
+    assert.equal(v.needed, true, path);
+    assert.match(v.why, new RegExp(`the pull request changes ${path.replace(/[./]/g, "\\$&")}, which every check depends on`));
+  }
+});
+
+test("a rebase when main deleted or renamed a file: the docs and link checks may now fail on the pull request", () => {
+  const v = decide(["docs/a.md"], ["docs/old.md", "docs/new.md"], ctx, ["docs/old.md"]);
+  assert.deepEqual(v, { needed: true, why: "main deleted or renamed docs/old.md since CI ran, which the docs and link checks read" });
+});
+
 test("a rebase when main changed something every check depends on, or a path the mapping does not know", () => {
   assert.match(decide(["README.md"], ["justfile"], ctx).why, /main changed justfile since CI ran, which every check depends on/);
   assert.equal(decide(["README.md"], ["modules/earful/Cargo.lock"], ctx).needed, true);
@@ -95,7 +108,7 @@ function fixture() {
 test("git: the files on each side of the main CI tested", () => {
   const { root, head, tested } = fixture();
   git(root, "fetch", "-q", "origin", "pull/7/head");
-  assert.deepEqual(changedSince(root, head, tested, "origin/main"), { prFiles: ["docs/x.md"], mainFiles: ["README.md"] });
+  assert.deepEqual(changedSince(root, head, tested, "origin/main"), { prFiles: ["docs/x.md"], mainFiles: ["README.md"], mainDeleted: [] });
 });
 
 test("the main CI tested is the sha the run recorded, and nothing else", () => {

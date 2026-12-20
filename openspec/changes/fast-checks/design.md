@@ -135,6 +135,9 @@ without one asks for a rebase. Commit dates would not do: a commit made before t
 count as tested. It then takes the files `main` changed since and the files the pull request changes, and a rebase
 is needed when:
 
+- the pull request changes a path CI runs every check for, a script a check uses, or a path quick-check cannot map,
+  and `main` changed anything: its new check never ran on `main`'s new files;
+- `main` deleted or renamed a file, which the docs and link checks of the pull request's files may name;
 - the two sets share a file;
 - both take a name that must be unique: an ADR number (`adr-check` fails on two ADRs 0024), an OpenSpec change, or a
   spec (the repo has no migrations);
