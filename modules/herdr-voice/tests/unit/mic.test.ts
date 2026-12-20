@@ -317,3 +317,41 @@ test("on “Herdr”, a drop while recording ends in one notification at a time,
     Object.assign(live, saved);
   }
 });
+
+test("a cancel while dictation.start is unanswered cancels the session once its reply comes (#76 review, after #69)", async () => {
+  const fake = recordingEarful();
+  const m = await mic(fake);
+  const start = fake.answers["dictation.start"];
+  let reply = () => {};
+  const replied = new Promise<void>((r) => (reply = r));
+  fake.answers["dictation.start"] = async (p) => {
+    await replied;
+    return start(p);
+  };
+  const pressed = m.toggle(asyncCx(newRun()), "key");
+  await until(() => fake.calls("dictation.start").length === 1, "start sent");
+  await m.cancel(asyncCx(newRun()));
+  assert.equal(m.control.view({ hovered: true }).text, "Cancelling");
+  reply();
+  await pressed;
+  await until(() => fake.calls("dictation.cancel").length === 1, "the session is cancelled");
+  assert.deepEqual(fake.calls("dictation.cancel")[0].params, { id: "d-1" });
+  assert.equal(fake.calls("dictation.finish").length, 0);
+});
+
+test("a cancel while the start's reply was lost to a drop cancels the session the mic adopts (#76 review, after #69)", async () => {
+  const fake = recordingEarful();
+  const m = await mic(fake);
+  let release = () => {};
+  fake.statusGate = new Promise<void>((r) => (release = r));
+  fake.dropOn.add("dictation.start");
+  const pressed = m.toggle(asyncCx(newRun()), "key");
+  await until(() => fake.commands.some((c) => c.endsWith("status --json")), "the mic asks whether Earful runs");
+  await m.cancel(asyncCx(newRun()));
+  release();
+  fake.statusGate = null;
+  await pressed;
+  await until(() => fake.calls("dictation.cancel").length === 1, "the adopted session is cancelled");
+  assert.deepEqual(fake.calls("dictation.cancel")[0].params, { id: "d-1" });
+  assert.equal(m.control.cancelling, "d-1", "its end shows Discarded");
+});

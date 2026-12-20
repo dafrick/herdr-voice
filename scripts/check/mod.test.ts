@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { checkEnv, checkMods, modFolders } from "./mod.ts";
+import { checkEnv, checkMods, missingThisCalls, modFolders } from "./mod.ts";
 import { makeTree } from "../lib/fixture.ts";
 import { run } from "../lib/tools.ts";
 
@@ -44,4 +44,22 @@ test("fails on a mod that throws when it renders, naming the folder", { skip: !h
 test("passes on the repo's own mods", { skip: !haveHerdr && "herdr-app not on PATH" }, () => {
   const root = new URL("../..", import.meta.url).pathname;
   assert.deepEqual(checkMods(root, join(makeTree({}), ".dev")).problems, []);
+});
+
+test("flags a call of a method its class does not have, as a rebase that dropped one leaves (review of #76)", () => {
+  const files: Record<string, string> = {
+    "mod/main.js": ["class Mic {", "  run() {", "    await this.call(\"dictation.cancel\", { id });", "    this.window = 1;", "    await this.client.dropHandled;", "    this.stop?.(id);", "  }", "}"].join("\n"),
+  };
+  const out = [
+    "mod/main.js(3,16): error TS2339: Property 'call' does not exist on type 'Mic'.",
+    // Not a call on `this`: a field set by Object.assign, a property of another object.
+    "mod/main.js(4,10): error TS2339: Property 'window' does not exist on type 'Mic'.",
+    "mod/main.js(5,23): error TS2339: Property 'dropHandled' does not exist on type 'RpcClient'.",
+    "mod/main.js(6,10): error TS2339: Property 'stop' does not exist on type 'Mic'.",
+    "mod/main.js(2,3): error TS7006: Parameter 't' implicitly has an 'any' type.",
+  ].join("\n");
+  assert.deepEqual(missingThisCalls(out, (f) => files[f]), [
+    { file: "mod/main.js", line: 3, name: "call", type: "Mic" },
+    { file: "mod/main.js", line: 6, name: "stop", type: "Mic" },
+  ]);
 });

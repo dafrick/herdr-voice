@@ -3,7 +3,10 @@
 // WAYLAND_DISPLAY are unset, and HOME and the XDG folders point under the dev folder (design 2i), since herdr-app
 // writes to $XDG_DATA_HOME/gpui-shell. It also writes gpui-kit.d.ts and jsconfig.json into the checked folder; the
 // root .gitignore ignores them. Without herdr-app (macOS, the manual setup) it is a note locally and a failure in CI.
-import { existsSync, mkdirSync } from "node:fs";
+// Then TypeScript reads the mod with that jsconfig.json, and a call `this.<name>(…)` of a method its class does not
+// have fails the check (review of #76: a rebase kept a call of a method another change had removed). The rest of
+// TypeScript's findings stay out of it: the mod is not typed.
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { listModules, repoRoot } from "../lib/repo.ts";
 import { devDir } from "../dev.ts";
@@ -53,7 +56,58 @@ export function checkMods(root: string, dev: string): { problems: ToolProblem[];
   return { problems, notes };
 }
 
+/** A call on `this` of a method its class lacks, from TypeScript's output. */
+export type MissingCall = { file: string; line: number; name: string; type: string };
+
+/**
+ * The calls `this.<name>(…)` (or `this.<name>?.(…)`) that TypeScript says `type` has no `name` for (TS2339), in
+ * `output` (`tsc --pretty false`); `source(file)` gives a file's text, to tell a call on `this` from a field.
+ */
+export function missingThisCalls(output: string, source: (file: string) => string | undefined): MissingCall[] {
+  const found: MissingCall[] = [];
+  const re = /^(.+?)\((\d+),(\d+)\): error TS2339: Property '([^']+)' does not exist on type '([^']+)'\.$/;
+  for (const l of output.split("\n")) {
+    const m = re.exec(l.trim());
+    if (!m) continue;
+    const [, file, line, col, name, type] = m;
+    const text = source(file)?.split("\n")[Number(line) - 1];
+    if (text === undefined) continue;
+    const at = Number(col) - 1;
+    if (text.slice(at - 5, at) !== "this.") continue;
+    if (!/^\s*(\?\.)?\(/.test(text.slice(at + name.length))) continue;
+    found.push({ file, line: Number(line), name, type });
+  }
+  return found;
+}
+
+/** Every mod folder's calls on `this` of methods their class lacks, by TypeScript with the folder's jsconfig.json. */
+export function checkThisCalls(root: string): { problems: ToolProblem[]; notes: string[] } {
+  const problems: ToolProblem[] = [];
+  const notes: string[] = [];
+  const tsc = join(root, "node_modules/.bin/tsc");
+  for (const dir of modFolders(root)) {
+    const config = join(dir, "jsconfig.json");
+    if (!existsSync(join(root, config))) continue;
+    if (!existsSync(tsc)) {
+      skipped(problems, notes, { file: dir, rule: "mod.this-call", message: "TypeScript not installed (pnpm install)" });
+      continue;
+    }
+    const r = run(tsc, ["-p", config, "--pretty", "false"], { cwd: root });
+    for (const c of missingThisCalls(r.stdout || r.output, (f) => {
+      try {
+        return readFileSync(join(root, f), "utf8");
+      } catch {
+        return undefined;
+      }
+    })) {
+      problems.push({ file: `${c.file}:${c.line}`, rule: "mod.this-call", message: `this.${c.name}() is called, but ${c.type} has no method ${c.name}` });
+    }
+  }
+  return { problems, notes };
+}
+
 if (import.meta.main) {
-  const { problems, notes } = checkMods(repoRoot, devDir(repoRoot));
-  reportTool("mod-check", problems, notes);
+  const mods = checkMods(repoRoot, devDir(repoRoot));
+  const calls = checkThisCalls(repoRoot);
+  reportTool("mod-check", [...mods.problems, ...calls.problems], [...mods.notes, ...calls.notes]);
 }
