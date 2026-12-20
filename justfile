@@ -24,7 +24,7 @@ script-test:
 [group('dev')]
 [positional-arguments]
 journey-run *journeys: earful-test-mode-build
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts run "$@"
 
 # Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/
@@ -113,7 +113,7 @@ hook-install:
 # Type-check the repo scripts in scripts/ with tsc (tools from pnpm-lock.yaml, installed without scripts)
 [group('check')]
 script-type-check:
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     pnpm exec tsc --noEmit -p scripts
 
 # Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
@@ -176,7 +176,7 @@ journey-timings-gen *results:
 [group('dev')]
 [positional-arguments]
 journey-shards-report *all:
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts check --merge "$@"
 
 # Check that the Rust code of every module, or of the modules named, is formatted (rustfmt); `just fmt` fixes it
@@ -253,14 +253,14 @@ mod-check:
 # Fail on a call this.<name>() of a method its class lacks, by TypeScript over each mod/ folder with the jsconfig.json mod-check writes (after it in check; not in the release path, which needs no node_modules)
 [group('check')]
 mod-call-check:
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/check/mod.ts calls
 
 # Run the journeys the changes since origin/main select (Linux; `all` for every one) and fail when one fails or the demo GIF is stale (ADR 0021)
 [group('check')]
 [positional-arguments]
 journey-check *all: earful-test-mode-build
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts check "$@"
 
 # Write the journeys journey-check ran, their results, why each ran and a link to the run's storyboards artifact to the CI job summary (CI, with GH_TOKEN)
