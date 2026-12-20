@@ -76,9 +76,8 @@ pub struct Segment {
 pub fn decide(segments: &[Segment]) -> Transcript {
     let text = segments
         .iter()
-        .filter(|s| !(s.no_speech > NO_SPEECH_THRESHOLD && s.avg_logprob < LOGPROB_THRESHOLD))
+        .filter(|s| keeps(s))
         .map(|s| s.text.trim())
-        .filter(|t| !is_annotation(t))
         .collect::<Vec<_>>()
         .join(" ");
     if text.is_empty() {
@@ -88,7 +87,24 @@ pub fn decide(segments: &[Segment]) -> Transcript {
     }
 }
 
-fn is_annotation(text: &str) -> bool {
+/// Whether [`decide`] keeps `segment`: it is not likely silence and its text is not an annotation.
+pub fn keeps(segment: &Segment) -> bool {
+    !(segment.no_speech > NO_SPEECH_THRESHOLD && segment.avg_logprob < LOGPROB_THRESHOLD)
+        && !is_annotation(&segment.text)
+}
+
+/// One segment and whether [`decide`] kept it, as the model tests record them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    /// The segment as Whisper returned it.
+    pub segment: Segment,
+    /// Whether it is in the transcript.
+    pub kept: bool,
+}
+
+/// Whether `text` is only a non-speech annotation such as `[BLANK_AUDIO]`, `(music)` or `*silence*`, or
+/// punctuation.
+pub fn is_annotation(text: &str) -> bool {
     let t = text.trim();
     let wrapped = |open: char, close: char| t.starts_with(open) && t.ends_with(close);
     t.chars().all(|c| !c.is_alphanumeric())
@@ -224,6 +240,20 @@ mod tests {
             .enumerate()
             .for_each(|(i, x)| *x = 0.8 * (-(i as f32) / 60.0).exp());
         assert!(!has_sound(&knock), "knock");
+    }
+
+    #[test]
+    fn keeps_says_which_segments_decide_joins() {
+        let mixed = [
+            seg("[BLANK_AUDIO]", 0.0, 0.0),
+            seg(" Ship it.", 0.2, -0.3),
+            seg(" you", 0.95, -2.0),
+            seg("Yes.", 0.7, -0.3),
+        ];
+        let kept: Vec<bool> = mixed.iter().map(keeps).collect();
+        assert_eq!(kept, [false, true, false, true]);
+        assert!(is_annotation("[BLANK_AUDIO]"));
+        assert!(!is_annotation(" Ship it."));
     }
 
     #[test]

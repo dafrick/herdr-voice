@@ -1,104 +1,862 @@
 {
-  "about": "What each case of `no_speech_matches_the_baseline` (noise.rs) gave each model on whisper-rs 0.16 and whisper.cpp 1.8.3, straight to the model, past the energy gate and the voice activity model, on the CPU (switch-to-transcribe-cpp design 7). Recorded with EARFUL_NO_SPEECH_BASELINE=record.",
+  "about": "What each case of `no_speech_matches_the_baseline` (noise.rs) gave each model on whisper-rs 0.16 and whisper.cpp 1.8.3 on the CPU with 4 threads (switch-to-transcribe-cpp design 7): `pipeline` is the full pipeline (energy gate, voice activity model, no-speech rule), which the test checks; `straight_to_model` skips the gate and the voice activity model, for information only. Each segment has Earful's decision. Recorded with EARFUL_NO_SPEECH_BASELINE=record.",
   "models": {
     "ggml-base.bin": {
       "de-erlkoenig, then 5 s of silence": {
-        "text": "Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm."
+        "pipeline": {
+          "delivered": "Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.336,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.336,
+              "kept": true
+            }
+          ]
+        }
       },
       "de-erlkoenig, then 5 s of the fan": {
-        "text": "Wer reitet zu spät doch nach und winn? Es ist der Vater mit seinem Kind. Er hat den Knappen wohl in dem Arm. Er fasst ihn sicher, er hält den Warm."
+        "pipeline": {
+          "delivered": "Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet zu spät doch Nacht und Wind, ist der Vater mit seinem Kind, er hat den Knappen",
+              "no_speech": 0.0,
+              "avg_logprob": -0.339,
+              "kept": true
+            },
+            {
+              "text": " wohlen dem Arm, er fasst ihn sicher, er hält den Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.316,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Wer reitet zu spät doch nach und winn? Es ist der Vater mit seinem Kind. Er hat den Knappen wohl in dem Arm. Er fasst ihn sicher, er hält den Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet zu spät doch nach und winn?",
+              "no_speech": 0.0,
+              "avg_logprob": -0.471,
+              "kept": true
+            },
+            {
+              "text": " Es ist der Vater mit seinem Kind.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.153,
+              "kept": true
+            },
+            {
+              "text": " Er hat den Knappen wohl in dem Arm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.259,
+              "kept": true
+            },
+            {
+              "text": " Er fasst ihn sicher, er hält den Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.292,
+              "kept": true
+            }
+          ]
+        }
       },
       "en-raven, then 5 s of silence": {
-        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping,"
+        "pipeline": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping,",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.181,
+              "kept": true
+            },
+            {
+              "text": " while I nodded, nearly napping, suddenly there came a tapping,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.159,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping,",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.181,
+              "kept": true
+            },
+            {
+              "text": " while I nodded, nearly napping, suddenly there came a tapping,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.159,
+              "kept": true
+            }
+          ]
+        }
       },
       "en-raven, then 5 s of the fan": {
-        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping."
+        "pipeline": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.192,
+              "kept": true
+            },
+            {
+              "text": " while I nodded, nearly napping, suddenly there came a tapping.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.18,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore, while I nodded, nearly napping, suddenly there came a tapping.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many a quaint and curious volume of forgotten lore,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.198,
+              "kept": true
+            },
+            {
+              "text": " while I nodded, nearly napping, suddenly there came a tapping.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.155,
+              "kept": true
+            }
+          ]
+        }
       },
       "hiss": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.992,
+              "kept": true
+            }
+          ]
+        }
       },
       "hum": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.027,
+              "kept": true
+            }
+          ]
+        }
       },
       "knocks": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.208,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise bursts": {
-        "text": "Thanks for watching!"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thanks for watching!",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thanks for watching!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.644,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-cough": {
-        "text": "AHH! AHH! AHH! AHH! AHH!"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "AHH! AHH! AHH! AHH! AHH!",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -1.817,
+              "kept": true
+            },
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.047,
+              "kept": true
+            },
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.005,
+              "kept": true
+            },
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.004,
+              "kept": true
+            },
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.008,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-keyboard": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.157,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-lip-smack": {
-        "text": "Thanks for watching!"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thanks for watching!",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thanks for watching!",
+              "no_speech": 0.0,
+              "avg_logprob": -0.402,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-room-fan": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.186,
+              "kept": true
+            }
+          ]
+        }
       },
       "silence": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.006,
+              "kept": true
+            }
+          ]
+        }
       },
       "speech, then 5 s of silence": {
-        "text": "This is a Librevox recording. All Librevox"
+        "pipeline": {
+          "delivered": "This is a Librevox recording. All Librevox",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a Librevox recording. All Librevox",
+              "no_speech": 0.0,
+              "avg_logprob": -0.284,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "This is a Librevox recording. All Librevox",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a Librevox recording. All Librevox",
+              "no_speech": 0.0,
+              "avg_logprob": -0.267,
+              "kept": true
+            }
+          ]
+        }
       },
       "speech, then 5 s of the fan": {
-        "text": "This is a Librevox recording. All Librevox."
+        "pipeline": {
+          "delivered": "This is a Librevox recording. All Librevox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a Librevox recording. All Librevox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.362,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "This is a Librevox recording. All Librevox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a Librevox recording. All Librevox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.4,
+              "kept": true
+            }
+          ]
+        }
       },
       "typing": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.175,
+              "kept": true
+            }
+          ]
+        }
       }
     },
     "ggml-tiny.bin": {
       "de-erlkoenig, then 5 s of silence": {
-        "text": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm."
+        "pipeline": {
+          "delivered": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet, spielt doch nach und wind.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.659,
+              "kept": true
+            },
+            {
+              "text": " Ist es der Vater mit seinem Kind?",
+              "no_speech": 0.0,
+              "avg_logprob": -0.227,
+              "kept": true
+            },
+            {
+              "text": " Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.575,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet, spielt doch nach und wind.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.659,
+              "kept": true
+            },
+            {
+              "text": " Ist es der Vater mit seinem Kind?",
+              "no_speech": 0.0,
+              "avg_logprob": -0.227,
+              "kept": true
+            },
+            {
+              "text": " Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.575,
+              "kept": true
+            }
+          ]
+        }
       },
       "de-erlkoenig, then 5 s of the fan": {
-        "text": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm."
+        "pipeline": {
+          "delivered": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet, spielt doch nach und wind.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.674,
+              "kept": true
+            },
+            {
+              "text": " Ist es der Vater mit seinem Kind?",
+              "no_speech": 0.0,
+              "avg_logprob": -0.237,
+              "kept": true
+            },
+            {
+              "text": " Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.568,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Wer reitet, spielt doch nach und wind. Ist es der Vater mit seinem Kind? Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Wer reitet, spielt doch nach und wind.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.679,
+              "kept": true
+            },
+            {
+              "text": " Ist es der Vater mit seinem Kind?",
+              "no_speech": 0.0,
+              "avg_logprob": -0.23,
+              "kept": true
+            },
+            {
+              "text": " Da hat den Knaben wohl in dem Arm, erfasst in sicher, erhält in Warm.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.566,
+              "kept": true
+            }
+          ]
+        }
       },
       "en-raven, then 5 s of silence": {
-        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,"
+        "pipeline": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious",
+              "no_speech": 0.0,
+              "avg_logprob": -0.299,
+              "kept": true
+            },
+            {
+              "text": " volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.285,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious",
+              "no_speech": 0.0,
+              "avg_logprob": -0.299,
+              "kept": true
+            },
+            {
+              "text": " volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping,",
+              "no_speech": 0.0,
+              "avg_logprob": -0.285,
+              "kept": true
+            }
+          ]
+        }
       },
       "en-raven, then 5 s of the fan": {
-        "text": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping."
+        "pipeline": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.344,
+              "kept": true
+            },
+            {
+              "text": " While I nodded nearly napping, suddenly they came a tapping.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.194,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore. While I nodded nearly napping, suddenly they came a tapping.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Once upon a midnight dreary, while I pondered weak and weary, over many acquaintance curious volume of forgotten lore.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.342,
+              "kept": true
+            },
+            {
+              "text": " While I nodded nearly napping, suddenly they came a tapping.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.199,
+              "kept": true
+            }
+          ]
+        }
       },
       "hiss": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.744,
+              "kept": true
+            }
+          ]
+        }
       },
       "hum": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.16,
+              "kept": true
+            }
+          ]
+        }
       },
       "knocks": {
-        "no_speech": true
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": null,
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " .",
+              "no_speech": 0.0,
+              "avg_logprob": -1.171,
+              "kept": false
+            }
+          ]
+        }
       },
       "noise bursts": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.504,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-cough": {
-        "text": "AHH!"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "AHH!",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " AHH!",
+              "no_speech": 0.0,
+              "avg_logprob": -1.43,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-keyboard": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.008,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-lip-smack": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.1,
+              "kept": true
+            }
+          ]
+        }
       },
       "noise-room-fan": {
-        "no_speech": true
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": null,
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " .",
+              "no_speech": 0.0,
+              "avg_logprob": -0.03,
+              "kept": false
+            }
+          ]
+        }
       },
       "silence": {
-        "text": "you"
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "you",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " you",
+              "no_speech": 0.0,
+              "avg_logprob": -0.006,
+              "kept": true
+            }
+          ]
+        }
       },
       "speech, then 5 s of silence": {
-        "text": "This is a LibreVox recording. All LibreVox."
+        "pipeline": {
+          "delivered": "This is a LibreVox recording. All LibreVox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a LibreVox recording.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.606,
+              "kept": true
+            },
+            {
+              "text": " All LibreVox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.245,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "This is a LibreVox recording. All LibreVox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a LibreVox recording.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.665,
+              "kept": true
+            },
+            {
+              "text": " All LibreVox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.251,
+              "kept": true
+            }
+          ]
+        }
       },
       "speech, then 5 s of the fan": {
-        "text": "This is a LibreVox recording. All LibreVox."
+        "pipeline": {
+          "delivered": "This is a LibreVox recording. All LibreVox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a LibreVox recording. All LibreVox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.501,
+              "kept": true
+            }
+          ]
+        },
+        "straight_to_model": {
+          "delivered": "This is a LibreVox recording. All LibreVox.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " This is a LibreVox recording.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.702,
+              "kept": true
+            },
+            {
+              "text": " All LibreVox.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.225,
+              "kept": true
+            }
+          ]
+        }
       },
       "typing": {
-        "text": "Thank you."
+        "pipeline": {
+          "delivered": null,
+          "reached_model": false,
+          "segments": []
+        },
+        "straight_to_model": {
+          "delivered": "Thank you.",
+          "reached_model": true,
+          "segments": [
+            {
+              "text": " Thank you.",
+              "no_speech": 0.0,
+              "avg_logprob": -0.112,
+              "kept": true
+            }
+          ]
+        }
       }
     }
   }
