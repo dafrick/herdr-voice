@@ -148,7 +148,6 @@ rustPlatform.buildRustPackage {
       bsd3
       ncsa
       unicode-30
-      unlicense
       zlib
     ];
     mainProgram = "earful";
