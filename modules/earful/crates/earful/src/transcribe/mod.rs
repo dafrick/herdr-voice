@@ -92,9 +92,9 @@ pub fn file_id_of(meta: &std::fs::Metadata) -> FileId {
 pub struct CheckedFile {
     /// Where it is.
     pub path: PathBuf,
-    /// The identity of the file that was checked; `None` for a file no check covers (test transcribers and the
-    /// model tests, which load a file they name).
-    pub checked: Option<FileId>,
+    /// The identity of the file that was checked; `None` only from [`CheckedFile::unchecked`], which release
+    /// builds do not have, so nothing there can load a file no check covers.
+    checked: Option<FileId>,
 }
 
 impl CheckedFile {
@@ -107,6 +107,8 @@ impl CheckedFile {
     }
 
     /// `path` with no check: for files a caller names itself (tests, model tests), never for the models folder.
+    /// Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
     pub fn unchecked(path: impl Into<PathBuf>) -> CheckedFile {
         CheckedFile {
             path: path.into(),
@@ -147,10 +149,11 @@ pub struct Request {
 }
 
 /// Which voice activity model a request uses (design 18).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Vad {
-    /// The transcriber's own: the one it was made with, or the catalogue's file next to the Whisper model.
-    #[default]
+    /// The transcriber's own: the one it was made with, or the catalogue's file next to the Whisper model. Not
+    /// checked, so test and test-mode builds only (the model tests name their files).
+    #[cfg(any(test, feature = "test-mode"))]
     Own,
     /// This file: `Models::vad_path()`, the catalogue's companion in the models folder, as checked.
     File(CheckedFile),

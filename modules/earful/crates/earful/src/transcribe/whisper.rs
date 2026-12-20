@@ -46,7 +46,8 @@ struct Shared {
     aborts: AtomicU64,
     /// Decoding settings built so far ([`ParamsCache`]).
     param_builds: AtomicU64,
-    /// The VAD model, when not the one next to each request's Whisper model.
+    /// The VAD model, when not the one next to each request's Whisper model ([`Vad::Own`]).
+    #[cfg(any(test, feature = "test-mode"))]
     vad_model: Option<PathBuf>,
 }
 
@@ -69,23 +70,24 @@ impl WhisperTranscriber {
     /// model is missing or damaged fails with [`TranscribeError::Load`] naming it, since a usable model is Whisper
     /// and VAD (design 6).
     pub fn new() -> Result<Self, TranscribeError> {
-        Self::start(None)
+        Self::start(Shared::default())
     }
 
-    /// Like [`new`](Self::new), but with the VAD model at `vad_model` (such as `Models::vad_path()`) instead of the
-    /// one next to each request's Whisper model.
+    /// Like [`new`](Self::new), but with the VAD model at `vad_model` for [`Vad::Own`] requests instead of the one
+    /// next to each request's Whisper model. Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
     pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
-        Self::start(Some(vad_model))
+        Self::start(Shared {
+            vad_model: Some(vad_model),
+            ..Shared::default()
+        })
     }
 
-    fn start(vad_model: Option<PathBuf>) -> Result<Self, TranscribeError> {
+    fn start(shared: Shared) -> Result<Self, TranscribeError> {
         // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
         // transcript, and nothing may log transcript text (speech-transcription spec).
         whisper_rs::install_logging_hooks();
-        let shared = Arc::new(Shared {
-            vad_model,
-            ..Shared::default()
-        });
+        let shared = Arc::new(shared);
         let (tx, worker) = spawn(&shared)?;
         Ok(Self {
             jobs: Mutex::new(Some(tx)),
@@ -94,7 +96,8 @@ impl WhisperTranscriber {
         })
     }
 
-    /// Where requests with Whisper model `model` look for the VAD model.
+    /// Where [`Vad::Own`] requests with Whisper model `model` look for the VAD model.
+    #[cfg(any(test, feature = "test-mode"))]
     pub fn vad_model_path(&self, model: &Path) -> PathBuf {
         self.shared
             .vad_model
@@ -105,6 +108,7 @@ impl WhisperTranscriber {
     /// The state of the VAD model for Whisper model `model`: unless it is [`vad::VadFile::Ready`], requests fail
     /// until a model install puts it back. (The service reports the installed state through `Models`, which also
     /// checks its SHA-256: `models.list` and `State.needs`.)
+    #[cfg(any(test, feature = "test-mode"))]
     pub fn vad_status(&self, model: &Path) -> vad::VadFile {
         vad::check_file(&self.vad_model_path(model))
     }
@@ -385,6 +389,7 @@ impl Worker {
         let file = match &request.vad {
             Vad::Off => return Ok(None),
             Vad::File(file) => file.clone(),
+            #[cfg(any(test, feature = "test-mode"))]
             Vad::Own => CheckedFile::unchecked(
                 self.shared
                     .vad_model

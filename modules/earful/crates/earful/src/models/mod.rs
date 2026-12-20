@@ -826,20 +826,23 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_not_remembered_as_damaged() {
-        use std::os::unix::fs::PermissionsExt;
+        // A regular file that opens but cannot be read, for root too: this process's own memory at offset 0,
+        // which is never mapped (reads fail with EIO). Its size is 0, so the catalogue entry is empty.
         let (tmp, models) = models();
-        let path = tmp.path().join("ggml-w.bin");
-        std::fs::write(&path, b"wwww").unwrap();
-        std::fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
-        if fs::File::open(&path).is_ok() {
-            return; // Running as root: every file can be read.
-        }
-        assert!(matches!(models.checked("w"), Err(Unusable::Unreadable(_))));
+        let empty = entry("z", b"");
+        std::os::unix::fs::symlink("/proc/self/mem", tmp.path().join(&empty.file)).unwrap();
+        assert!(
+            models.is_installed(&empty),
+            "the test file does not look installed"
+        );
+        assert!(
+            matches!(models.verified(&empty), Err(Unusable::Unreadable(_))),
+            "the read did not fail"
+        );
         assert!(
             models.inner.checks.lock().unwrap().is_empty(),
             "a read error was kept as a mismatch"
         );
-        assert!(models.list().iter().any(|m| m.id == "w" && m.installed));
     }
 
     #[test]
