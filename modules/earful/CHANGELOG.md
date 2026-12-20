@@ -8,8 +8,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 - The speech engine is now transcribe.cpp 0.6.0, through the transcribe-cpp crates, instead of whisper.cpp
   through whisper-rs (ADR 0022). It runs the same Whisper and Silero VAD models, from the same files, and is
-  faster on the CPU with less memory. A damaged model file ends the dictation with `error_model` instead of
-  crashing the service. The Vulkan build loads models onto the same GPU as before, the first one Vulkan lists
+  faster on the CPU with less memory. Earful still loads only catalogue files that match their SHA-256; the new
+  engine's loaders check more of a file, but ggml can still abort the service on a malformed model (see
+  `supply-chain/reviews/speech.md`). The Vulkan build loads models onto the same GPU as before, the first one Vulkan lists
   that is not a software renderer. The engine knows language codes only, as the config always required (a full
   name such as `english` is refused). Text the model writes over a stretch with no sound is dropped,
   however sure the model is, since the new engine gives no confidence per word; quiet speech is still kept. The engine's log stays off. cargo-vet now holds audits of `transcribe-cpp`,

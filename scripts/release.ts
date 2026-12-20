@@ -232,8 +232,9 @@ export function buildScriptsProblems(buildDir: string, expect: BuildScriptsExpec
 export function engineLibraries(buildDir: string): string[] {
   const units = existsSync(buildDir) ? buildScriptUnits(buildDir) : [];
   const engine = newestRun(units, "transcribe-cpp-sys");
-  const lib = engine ? join(engine.out, "lib") : "";
-  if (!lib || !existsSync(lib)) return [];
+  // CMake installs to lib or, on some systems (GNUInstallDirs), lib64.
+  const lib = engine ? ["lib", "lib64"].map((d) => join(engine.out, d)).find((d) => existsSync(d)) : undefined;
+  if (!lib) return [];
   return readdirSync(lib).filter((f) => /^lib.+\.a$/.test(f)).sort().map((f) => join(lib, f));
 }
 
