@@ -68,6 +68,13 @@ pub fn median(mut samples: Vec<f64>) -> f64 {
     }
 }
 
+/// Whether the median of `samples` lies at `interval` or up to 5% above it: then a measure that should be shorter
+/// is held back by the interval instead.
+pub fn clusters_at(samples: &[f64], interval: f64) -> bool {
+    let m = median(samples.to_vec());
+    (interval..=interval * 1.05).contains(&m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +126,14 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn samples_held_back_by_the_interval_cluster_at_it_and_shorter_ones_do_not() {
+        assert!(clusters_at(&[251.5, 251.4, 251.6], 250.0));
+        assert!(clusters_at(&[250.0, 262.0, 255.0], 250.0));
+        assert!(!clusters_at(&[3.1, 2.8, 251.0], 250.0));
+        assert!(!clusters_at(&[270.0, 280.0, 290.0], 250.0));
     }
 
     #[test]

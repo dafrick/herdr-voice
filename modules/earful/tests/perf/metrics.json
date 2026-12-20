@@ -12,6 +12,16 @@
       }
     },
     {
+      "name": "state_burst_late_ms",
+      "unit": "ms",
+      "max": 600000,
+      "better": "lower",
+      "kind": "time",
+      "budget": {
+        "max": 100
+      }
+    },
+    {
       "name": "start_to_recording_ms",
       "unit": "ms",
       "max": 600000,

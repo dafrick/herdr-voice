@@ -322,7 +322,8 @@ and spread of each metric are kept.
 | Metric | How | Budget from the spec |
 |---|---|---|
 | `state_publish_ms` | change to send, from the service's send times | 250 |
-| `start_to_recording_ms` | `dictation.start` to `recording`, test-mode mic | 500 |
+| `state_burst_late_ms` | in a burst of changes, how late an event goes out after it is due (svc:1196) | 100 |
+| `start_to_recording_ms` | `dictation.start` to `recording`, test-mode mic, read from `dictation.status` (the state event is held back by the interval) | 500 |
 | `stop_to_transcribing_ms`, `level_stop_ms` | Stop to the state event; to the last level event | 250 |
 | `stop_to_text_ms.{tiny,base}` | Stop to `event.result`, real model, `speech.wav` | none, trend |
 | `cancel_ms.{recording,transcribing,download}` | cancel to `cancelled` | 1000 |

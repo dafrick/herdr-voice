@@ -1,7 +1,11 @@
 // The nightly performance measurement (nightly-performance design 5), run by `just perf-run`.
 //
-//   node scripts/perf.ts run [--runs N]   build Earful's perf target in release mode, run it N times (default 5),
-//                                         check every run's lines and write .dev/perf/runs.json
+//   node scripts/perf.ts run [--runs N]   build Earful's perf target in release mode, run it N times (1 to 5,
+//                                         default 5), check every run's lines and write .dev/perf/runs.json
+//
+// runs.json holds only the measurements, each metric's samples in run order. The night that is compared and
+// reported (design 10a: schema, machine, commit, validity) is built from it by perf.yml (task 3.2) and by the
+// owner's machine's nightly.sh (task 3.4).
 //
 // Each run is one `cargo test` of modules/earful/tests/perf/, one test at a time, writing one JSON line per metric
 // to its own file. The runs must each record the same metrics, once, by the names, units and bounds of
@@ -67,6 +71,19 @@ export function checkRuns(runs: string[], metrics: Metric[]): { problems: string
 
 const outDir = join(repoRoot, ".dev/perf");
 
+/** The most runs a night holds (design 10a). */
+const maxRuns = 5;
+
+/** The number of runs `args` ask for (`run [--runs N]`), or undefined when they are not a valid command. */
+export function runCount(args: string[]): number | undefined {
+  const [command, ...rest] = args;
+  if (command !== "run") return undefined;
+  if (rest.length === 0) return maxRuns;
+  if (rest.length !== 2 || rest[0] !== "--runs" || !/^[1-9][0-9]*$/.test(rest[1])) return undefined;
+  const n = Number(rest[1]);
+  return n <= maxRuns ? n : undefined;
+}
+
 function run(count: number): void {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -89,16 +106,15 @@ function run(count: number): void {
   const { problems, samples } = checkRuns(texts, readMetrics());
   for (const p of problems) console.error(`perf-run: ${p}`);
   if (problems.length) process.exit(1);
-  writeFileSync(join(outDir, "runs.json"), `${JSON.stringify({ runs: count, samples }, null, 2)}\n`);
+  const sorted = Object.fromEntries(Object.entries(samples).sort(([a], [b]) => a.localeCompare(b)));
+  writeFileSync(join(outDir, "runs.json"), `${JSON.stringify({ runs: count, samples: sorted }, null, 2)}\n`);
   console.log(`perf-run: ${Object.keys(samples).length} metrics, ${count} runs, in .dev/perf/runs.json`);
 }
 
 if (import.meta.main) {
-  const [command, ...args] = process.argv.slice(2);
-  const at = args.indexOf("--runs");
-  const count = at >= 0 ? Number(args[at + 1]) : 5;
-  if (command !== "run" || !Number.isInteger(count) || count < 1) {
-    console.error("usage: node scripts/perf.ts run [--runs N]");
+  const count = runCount(process.argv.slice(2));
+  if (count === undefined) {
+    console.error(`usage: node scripts/perf.ts run [--runs N], N from 1 to ${maxRuns}`);
     process.exit(2);
   }
   run(count);
