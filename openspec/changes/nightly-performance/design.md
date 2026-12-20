@@ -282,14 +282,18 @@ It reports each match with `file:line: rule: message`:
 
 A line passes in any of these cases:
 
-- It names a ceiling (`HANG`, `MODEL_HANG`, `waitMs`).
-- It, or the line above it, carries `// timing: <reason>`. `suppress-check` gains this marker, so a marker
+- The timing call's own argument is a ceiling (`sleep(HANG)`, `recv_timeout(HANG)`), outside strings and
+  comments. A ceiling elsewhere on the line, or its declaration, exempts nothing.
+- It carries `// timing: <reason>`, or that marker stands alone on the line above. A trailing marker covers
+  only its own line. `suppress-check` gains this marker, so a marker
   without a reason fails.
 - It is in a file the check lists as fake behaviour. The list is short and fixed: `E/tests/fixture_http/`,
   `E/tests/fixture_proxy/`, `E/src/audio/test_source.rs`, `modules/herdr-voice/tests/unit/fake-earful.ts` and
   `herdr-stubs.ts`. In these files a duration is what the fake does, not a limit on the test.
 
-It is a line scan. Ordering-only waits, such as `setup.test.ts:231` and `earful.test.ts:121`, get a marker.
+Rust scope also covers files declared by a test-only `mod x;`, `#![cfg(test)]`, and `cfg(all(test, …))`.
+TypeScript scope is every TypeScript file under a `tests/` folder. It is a line scan, a lint rather than a proof:
+an expression split over lines (`Instant` on one line, `::now()` on the next) is not seen. Ordering-only waits, such as `setup.test.ts:231` and `earful.test.ts:121`, get a marker.
 Races that hide in a script's `delay_ms` are not syntax. Review catches those (ADR 0002).
 
 **It lands first, in ratchet mode.** Today the rules find about 715 lines in 43 files. A committed file,
