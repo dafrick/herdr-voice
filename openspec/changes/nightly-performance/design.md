@@ -362,17 +362,31 @@ same machine.
 
 ### 8. Reference and regressions
 
-**Reference.** A metric's reference is the median of its last 14 good, valid nights from the same source, taken
-from the last 60 days. That leaves 30 days of artifacts as margin before they expire.
+**Reference.** A metric's reference is the median of its last 14 good, valid nights from the same source and CPU
+model, taken from the 60 days before tonight (a night exactly 60 days back still counts). That leaves 30 days of
+artifacts as margin before they expire. Values must be finite and at least 0; anything else is a bug upstream, and
+the comparison fails loudly. A value of 0 is real (`state_burst_late_ms` when nothing was late): with a reference
+of 0, the floor alone decides, and the summary shows no change.
 
-- A good night is a valid one on which that metric was neither suspect nor cleared by a re-run. A step up
-  therefore never enters the reference, however many nights it lasts.
-- Before there are 5 such nights, only the spec budget is checked.
+- A good night is a valid one on which that metric was neither suspect nor cleared by a re-run. Each night is
+  judged against the reference of the nights before it, so every night of a step up is suspect, and none is good.
+- When fewer than 5 good nights are left in the 60 days, the last reference is kept. A step up therefore never
+  enters the reference while any night before it is still in the artifacts.
+- Before there has been a reference, only the spec budget is checked.
 - While an issue is open for a metric, its reference is frozen and written into the issue body, in a
-  machine-readable block. Artifacts expiring therefore never lose it, and the slowdown cannot become the new
-  normal.
-- When a person closes the issue themselves, they accept the new numbers. The reference then starts again from
-  the nights after the close.
+  machine-readable block (decision 10a). Artifacts expiring therefore never lose it, and the slowdown cannot
+  become the new normal. The frozen reference holds even when the CPU model changes: a person decides whether a
+  new machine explains the change, by closing the issue.
+- On a source that opens no issue (GitHub), the artifacts are the only memory. A step up that lasts longer than
+  the 90 days they are kept becomes the reference once the nights before it are gone. GitHub is information only,
+  so nothing gates on it.
+- When a person closes the issue themselves, they accept the new numbers against the reference. The reference
+  then starts again from the nights from the close's date on, that night included: it was measured before the
+  close, and the close accepts it.
+- A broken budget is never accepted by closing the issue: the budget is the spec, and the next two nights over it
+  confirm it again. Only a pull request that changes the budget accepts it. A regression confirmed on its budget
+  alone, before there is a reference, freezes no reference (`null` in the block). It recovers after two
+  consecutive valid nights within the budget.
 
 **Suspect.** A metric is suspect on a valid night when its median is worse than the reference by more than both
 the tolerance and the floor, or when it breaks its spec budget:
@@ -392,9 +406,11 @@ the tolerance and the floor, or when it breaks its spec budget:
 - It is suspect again the same night, in a re-run on the owner's machine. The re-run measures the last good
   night's commit and tonight's, five runs each, interleaved. The machine starts it as soon as something is
   suspect, if it can finish in its night window. A slow night on its own therefore never gates.
+- A re-run that is not slower clears the night, even when the night before was suspect too: the interleaved A/B
+  is the better evidence. A re-run that lacks the metric counts as no re-run.
 
 **Recovered.** A confirmed metric recovers after two consecutive valid nights within tolerance of its frozen
-reference.
+reference and within its budget.
 
 ### 9. What a person sees
 
@@ -414,7 +430,8 @@ reference.
 - **The release check.** `release-publish earful` refuses while any `perf-regression` issue is open. This also
   covers its dry run. It says: "Earful is not released while a performance regression is open: #N
   `state_publish_ms` +18% on owner-1. Fix it, or close the issue to accept the new numbers." Closing the issue
-  clears the block. The mod's release is not gated, since it measures nothing of the mod and pins an Earful that
+  clears the block. A broken budget comes back two nights later (decision 8); its message says "Fix it, or change
+  the budget in a pull request" instead. The mod's release is not gated, since it measures nothing of the mod and pins an Earful that
   has already been released.
 - **A missed night, the next morning.** If the gate has no valid result for last night, one issue titled
   "Nightly performance run missing" opens, labelled `perf-missing` and assigned to `dafrick` so he is notified.
@@ -516,10 +533,14 @@ Anything else is refused. The run log names the failed check by its enum value (
 - Issue bodies are rendered only from validated numbers, enums, dates and the commit, never from free text. The
   CPU model and image appear only in the job summary, inside a code span with backticks and newlines stripped.
 - A refused payload is reported, in the missing-run issue, only by its enum reason.
-- The frozen reference sits in a fenced block that starts with `perf-reference v1`. It holds the metric, the
-  reference numbers, the nights they came from, and a SHA-256 of the canonical JSON of those fields. The report
-  parses that block strictly and checks the hash. A block that fails is treated as missing, and the issue gets
-  one comment saying so. A copy pasted into a comment is never read: only the body written by the workflow is.
+- The frozen reference sits in a fenced block that starts with `perf-reference v1`. Its first line is the
+  canonical JSON (keys sorted, no spaces) of the metric, the reference (`null` for a budget-only regression), the
+  dates of the nights it came from, and `began`, the first night of the regression. Its second line is
+  `sha256:` and the SHA-256 of that line. The report parses the block strictly. A block that is malformed, of
+  another version, fails its hash, or is not exactly one for the issue's metric, is treated as missing, and the
+  issue gets one comment saying so. A copy pasted into a comment is never read: only the body is. The hash is
+  unkeyed, so it detects accidental edits only. The trust boundary is who can edit the body: people with triage or
+  write access, who could close the issue anyway, and the workflow's bot.
 
 **What it reads.** The report, `perf-watch.yml` and the release check read only artifacts from
 `perf-ingest.yml` and `perf.yml` runs with `head_branch == main` and an `event` of `workflow_dispatch` or
