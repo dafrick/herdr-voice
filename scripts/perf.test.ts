@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRuns, readMetrics, runCount } from "./perf.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { repoRoot } from "./lib/repo.ts";
+import { readModels } from "./model-cache.ts";
+import { checkRuns, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
 
 const metrics = readMetrics();
 const line = (metric: string, value: number, unit = "ms") => JSON.stringify({ metric, value, unit });
@@ -55,4 +60,20 @@ test("the test-mode build measures every metric that needs nothing more", () => 
     "state_publish_ms", "stop_to_transcribing_ms",
   ]);
   assert.ok(metrics.every((m) => ["test-mode", "model", "gpu", "release"].includes(m.needs)));
+});
+
+test("the models a perf run needs are listed for the model cache, and a missing one is named", () => {
+  const listed = readModels(join(repoRoot, "modules/earful/tests/models/models.json")).map((m) => m.name);
+  for (const name of perfModels) assert.ok(listed.includes(name), `${name} is not in tests/models/models.json`);
+  const dir = mkdtempSync(join(tmpdir(), "perf-models-"));
+  writeFileSync(join(dir, perfModels[0]), "");
+  assert.deepEqual(missingModels(dir), perfModels.slice(1));
+  assert.deepEqual(missingModels(join(dir, "none")), perfModels);
+  rmSync(dir, { recursive: true });
+});
+
+test("a run with the models must record the model metrics too", () => {
+  const { problems } = checkRuns([good], metrics, ["test-mode", "model"]);
+  const model = metrics.filter((m) => m.needs === "model").map((m) => m.name).sort();
+  assert.deepEqual(problems, [`run 1: ${model.join(", ")} not recorded`]);
 });
