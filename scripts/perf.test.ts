@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkRuns, readMetrics } from "./perf.ts";
+import { checkRuns, readMetrics, runCount } from "./perf.ts";
 
 const metrics = readMetrics();
 const line = (metric: string, value: number, unit = "ms") => JSON.stringify({ metric, value, unit });
@@ -31,4 +31,12 @@ test("a metric recorded twice in a run, a run that is empty, and runs that diffe
     "run 2: no metric recorded",
     "run 3: records cpu_calibration_ms, state_publish_ms, not the first run's cpu_calibration_ms, start_to_recording_ms, state_publish_ms",
   ]);
+});
+
+test("a run count is 1 to 5, as a night holds at most 5 runs; 5 by default", () => {
+  assert.equal(runCount(["run"]), 5);
+  assert.equal(runCount(["run", "--runs", "2"]), 2);
+  for (const bad of [["run", "--runs", "6"], ["run", "--runs", "0"], ["run", "--runs"], ["run", "--runs", "2.5"], ["run", "-n", "2"], ["go"]]) {
+    assert.equal(runCount(bad), undefined, bad.join(" "));
+  }
 });
