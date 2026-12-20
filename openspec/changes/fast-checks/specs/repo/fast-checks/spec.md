@@ -17,15 +17,30 @@ full suite.
 - **THEN** the hook runs rustfmt, clippy and the tests of clerical only, and the text checks
 
 ### Requirement: Quick check fails safe
-`just quick-check` SHALL run the full `just check` when a changed path matches no rule, when the changed files cannot
-be found or none are, when a pushed ref is a tag or not HEAD, or when the change touches a justfile, `flake.nix`,
-`flake.lock`, `nix/`, the toolchain, `scripts/check/`, `scripts/lib/`, a script a check runs or imports, `.github/`,
-the hook setup, a lock file or a security tool's settings.
+`just quick-check` SHALL run every check of `just check` but the journeys when a changed path matches no rule, when
+the changed files cannot be found or none are, when a pushed ref is a tag or not HEAD, or when the change touches
+`flake.nix`, `flake.lock`, `nix/`, the toolchain, a script quick-check itself imports, the hook setup, a lock file, a
+security tool's settings, or in a justfile the `check` or `quick-check` recipe, a setting, a variable or an import.
 
 #### Scenario: An unknown path
 - **GIVEN** a branch that adds a file under a folder no rule names
 - **WHEN** it is pushed
-- **THEN** the full `just check` runs, and the output names the file
+- **THEN** every check but the journeys runs, and the output names the file
+
+### Requirement: Quick check maps scripts and recipes to the checks that use them
+A changed script SHALL run every check that runs or imports it, directly or through other files. A changed recipe
+SHALL run the checks that are it, depend on it or that it depends on, with `just-check` and the checks that read the
+justfile.
+
+#### Scenario: A new recipe
+- **GIVEN** a branch that adds one recipe to the justfile that no check depends on
+- **WHEN** it is pushed
+- **THEN** `just-check`, the checks that read the justfile and the text checks run, and no Rust test or journey
+
+#### Scenario: A check script
+- **GIVEN** a branch that changes `scripts/check/docs.ts`
+- **WHEN** it is pushed
+- **THEN** `docs-check`, the script tests and the text checks run
 
 ### Requirement: CI gates on every check whose inputs changed
 CI SHALL run every check of `just check` whose inputs a pull request changes, and the security checks (secrets,

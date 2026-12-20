@@ -114,7 +114,7 @@ repo root: inside a module folder it finds only that module's `justfile`. Caveat
 
 - `just check` runs every check CI runs. A check whose tool is missing is a note locally but a failure in CI.
 - Run `just hook-install` once per clone. Before each push the hook runs `just quick-check`, which falls back to
-  `just check` when it cannot tell what a change affects; never skip it (`--no-verify`, `LEFTHOOK=0`). Before each
+  every check but the journeys when it cannot tell what a change affects; never skip it (`--no-verify`, `LEFTHOOK=0`). Before each
   commit it runs the fast checks on the working tree, not only on what is staged.
 - `just model-test` is not in `just check`: run it before pushing a change to the paths in
   `modules/earful/tests/models/PATHS`.
