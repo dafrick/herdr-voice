@@ -383,7 +383,15 @@ export function checkNotices(root: string, gen: (root: string) => Generated = ge
   const b = g.text.split("\n");
   let line = 0;
   while (line < a.length && a[line] === b[line]) line++;
-  return [...problems, { file: noticesPath, line: line + 1, rule: "notices.stale", message: "differs from what the crates and build tools give; run `just notices-gen` and commit it" }];
+  // The differing lines, so a check on another machine (CI's aarch64 pack) shows what it generated.
+  let end = 0;
+  while (end < a.length - line && end < b.length - line && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const cut = (lines: string[], sign: string) => {
+    const shown = lines.slice(0, 20).map((l) => `${sign} ${l}`);
+    return lines.length > 20 ? [...shown, `${sign} … ${lines.length - 20} more lines`] : shown;
+  };
+  const diff = [...cut(a.slice(line, a.length - end), "-"), ...cut(b.slice(line, b.length - end), "+")].join("\n");
+  return [...problems, { file: noticesPath, line: line + 1, rule: "notices.stale", message: `differs from what the crates and build tools give; run \`just notices-gen\` and commit it:\n${diff}` }];
 }
 
 if (import.meta.main) {
