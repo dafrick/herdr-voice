@@ -331,6 +331,24 @@ criteria = "safe-to-deploy"
 version = "0.7.0"
 notes = "AI-agent audit. Reviewed the library as built with default features off, as earful and clerical use it (cli/tui, layout and json_stream not compiled): lib.rs, constants, decode/{mod,line,parser}, encode/{mod,tabular}, types, utils (about 4k lines). No unsafe in src, no build.rs, no proc macros of its own (serde derive only), no file, network, process or environment access outside the cli/tui modules gated on the off cli feature. Dependencies: indexmap, serde, serde_json, thiserror. Encoder and decoder recursion are capped at MAX_DEPTH = 256; a declared array length is only compared against counts, never used to allocate; slicing is at ASCII or find() boundaries. The decode rules in parser.rs's decode_* methods (about 600 lines of safe code) were read but not traced line by line; a bug there can give a wrong value or a panic, not memory unsafety or I/O. Earful only encodes its own output; clerical also decode_strict()s output from its own tools."
 
+[[audits.transcribe-cpp]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "AI-agent audit (not a human attestation; human review pending). Tier 3: src/ (17 files, 3,848 lines) and build.rs read in full. 246 unsafe blocks, nearly all one-line FFI calls or zeroed C structs, 9 unsafe impl Send/Sync, no unsafe fn. None of the whisper-rs flaws recurs: the cancel token is an Arc<AtomicBool> the session keeps, strings are copied at the boundary and freed, every from_raw_parts checks for NULL and length first, lengths go through i32::try_from, the log trampoline catches panics. Session is Send but not Sync; a per-model lock serialises compute. Use with default features off (the default metal feature does nothing on Linux). Re-audit on every version, a change of crates.io owner, a new ggml/UPSTREAM commit, and any model family Earful starts to load. Review: reviews/speech.md."
+
+[[audits.transcribe-cpp-sys]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "AI-agent audit (not a human attestation; human review pending). Tier 3 for the Rust, build.rs and packaging. Packaging: the published files are byte-identical to tag v0.6.0 (fcdf11ce); the vendored ggml is ggml-org/ggml 2ca32666 plus the six patches in patches/ggml (applied and diffed: identical); 1,994 files, none binary. build.rs (read in full) runs CMake (Release, static, no tests or tools) with no network by default; it reads only TRANSCRIBE_DIR (which links a prebuilt library instead), TRANSCRIBE_CMAKE_ARGS and CMAKE_ARGS, and forwards no GGML_* variable, so ggml defaults to GGML_NATIVE=ON unless the build passes its settings. The bindings are shipped; bindgen never runs. The C++ engine (about 131k lines, plus about 523k of ggml) is not audited and is assessed at tier 2, not tier 1: one maintainer, no fuzzing, no security policy or private reporting. Its .bin Whisper and Silero loaders check every length and shape, and exceptions are caught at the C API; ggml asserts reachable from a malformed model still abort the process. W1: a GGUF hparam validation gap found in our audit; upstream report pending. Conditions: catalogue .bin models only, hashed before every load, with no_mmap; no GGUF model while W1 is open; TRANSCRIBE_* cleared before the service starts; build settings only through TRANSCRIBE_CMAKE_ARGS; process isolation proposed by 2027-03-31 (switch-to-transcribe-cpp design 13). Re-audit on every version, a change of crates.io owner, a new ggml/UPSTREAM commit, and any model family Earful starts to load. Review: reviews/speech.md."
+
+[[audits.transcribe-cpp-types]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.6.0"
+notes = "AI-agent audit (not a human attestation; human review pending). Tier 3, read by grep (1.5k lines): plain data types shared by transcribe-cpp and -sys, serde optional. No unsafe, no build script, no file, network, process or environment access. Moves in lockstep with transcribe-cpp. Re-audit on every version, a change of crates.io owner, a new ggml/UPSTREAM commit, and any model family Earful starts to load. Review: reviews/speech.md."
+
 [[audits.transpose]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
