@@ -38,7 +38,7 @@
 
 ## 4. Process isolation
 
-- [ ] 4.1 A tracking issue for process isolation with both dates (proposed by 2027-03-31; shipped by 2027-06-19 or before any GGUF or user-supplied model, whichever comes first), and the ship date in the speech review file's re-review entry, so it outlives this change (design 13)
+- [ ] 4.1 A tracking issue for process isolation with both dates (#99, filed 2026-12-20) (proposed by 2027-03-31; shipped by 2027-06-19 or before any GGUF or user-supplied model, whichever comes first), and the ship date in the speech review file's re-review entry, so it outlives this change (design 13)
 - [ ] 4.2 Process isolation: its OpenSpec change for a transcribe.cpp worker process proposed by 2027-03-31 (design 13)
 
 ## 5. Archive
