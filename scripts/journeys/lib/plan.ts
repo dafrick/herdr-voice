@@ -21,6 +21,8 @@ export interface PathResult {
   status: "passed" | "failed";
   tags: string[];
   traffic: { methods: string[]; events: string[] } | null;
+  /** How long the path took (Playwright's duration), for the shards' timing file. */
+  ms?: number;
 }
 
 /** The plan of this run, or a plan that names no commit when the run did not come from run.ts. */

@@ -86,6 +86,7 @@ export default class JourneyReporter implements Reporter {
         status: result.status === "passed" ? "passed" : "failed",
         tags: test.tags,
         traffic: body ? (JSON.parse(body.toString("utf8")) as PathResult["traffic"]) : null,
+        ms: result.duration,
       });
     }
     if (result.status !== "passed") {

@@ -18,7 +18,8 @@
 //
 // Journeys pass or fail as tests: their pictures are never compared with committed ones, except the demo GIF.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { formatProblem, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
@@ -229,44 +230,75 @@ export function parseShard(arg: string): Shard {
 
 /**
  * journey-check's arguments: `all` (for the selection), and at most one of `--shard=<i>/<n>` and `--merge`. Without
- * `--shard`, `JOURNEY_SHARD=<i>/<n>` names the shard (CI's matrix sets it in the job's `env:`).
+ * `--shard`, CI's matrix names the shard in the job's `env:`: `JOURNEY_SHARD=<i>` of `JOURNEY_SHARDS=<n>` (or
+ * `JOURNEY_SHARD=<i>/<n>`).
  */
 export function splitArgs(args: string[], env: NodeJS.ProcessEnv = {}): { args: string[]; shard: Shard | null; merge: boolean } {
   const shardArg = args.find((a) => a.startsWith("--shard"));
   const merge = args.includes("--merge");
   if (shardArg && merge) throw new Error("journey-check: give either --shard or --merge, not both");
-  const fromEnv = !shardArg && !merge && env.JOURNEY_SHARD ? `--shard=${env.JOURNEY_SHARD}` : null;
+  const named = env.JOURNEY_SHARD && !env.JOURNEY_SHARD.includes("/") && env.JOURNEY_SHARDS ? `${env.JOURNEY_SHARD}/${env.JOURNEY_SHARDS}` : env.JOURNEY_SHARD;
+  const fromEnv = !shardArg && !merge && named ? `--shard=${named}` : null;
   const shard = shardArg ?? fromEnv;
   return { args: args.filter((a) => a !== shardArg && a !== "--merge"), shard: shard ? parseShard(shard) : null, merge };
 }
 
+/** The checked-in time each path took on main, in ms (`just journey-timings-gen`), for balancing the shards. */
+export const timingsFile = join(repoRoot, "scripts/journeys/timings.json");
+
+/** The timing file, or no times when it is missing or unreadable: a stale or missing file balances worse, never fails. */
+export function readTimings(file = timingsFile): Record<string, number> {
+  try {
+    const t = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(t).filter((e): e is [string, number] => typeof e[1] === "number" && e[1] > 0));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The timing file after a run: each path that passed, with its duration; the paths it did not pass keep their time
+ * from `before`, so a partial run forgets none. Sorted by path, for a stable diff.
+ */
+export function timingsFrom(results: PathResult[], before: Record<string, number> = {}): Record<string, number> {
+  const t: Record<string, number> = { ...before };
+  for (const r of results) if (r.status === "passed" && typeof r.ms === "number") t[r.id] = Math.round(r.ms);
+  return Object.fromEntries(Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 /**
  * The paths of shard `index` of `count`: whole journeys, so each journey's storyboard and its check that shared steps
- * look the same see all its paths; the biggest journey first onto the shard with the fewest paths so far (ties: the
- * lower shard). The split depends only on the paths, never on their order, so every runner computes the same one.
+ * look the same see all its paths. A journey weighs the sum of its paths' measured times (`ms`, the timing file); a
+ * path with no time weighs the mean of those that have one. The heaviest journey goes first onto the lightest shard
+ * (ties: the lower shard). The split depends only on the paths and the times, never on their order, so every runner
+ * computes the same one.
  */
-export function shardOf(paths: JourneyPath[], index: number, count: number): JourneyPath[] {
-  const byJourney = new Map<string, JourneyPath[]>();
+export function shardOf(paths: JourneyPath[], index: number, count: number, ms: Record<string, number> = {}): JourneyPath[] {
+  const known = paths.map((p) => ms[pathId(p)]).filter((t): t is number => typeof t === "number");
+  const mean = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
+  const byJourney = new Map<string, { paths: JourneyPath[]; weight: number }>();
   for (const p of paths) {
     const key = `${p.project} › ${p.file}`;
-    byJourney.set(key, [...(byJourney.get(key) ?? []), p]);
+    const j = byJourney.get(key) ?? { paths: [], weight: 0 };
+    j.paths.push(p);
+    j.weight += ms[pathId(p)] ?? mean;
+    byJourney.set(key, j);
   }
-  const journeys = [...byJourney].sort(([a, pa], [b, pb]) => pb.length - pa.length || (a < b ? -1 : 1));
+  const journeys = [...byJourney].sort(([a, ja], [b, jb]) => jb.weight - ja.weight || (a < b ? -1 : 1));
   const load = Array.from({ length: count }, () => 0);
   const mine: JourneyPath[] = [];
-  for (const [, ps] of journeys) {
+  for (const [, j] of journeys) {
     const lightest = load.indexOf(Math.min(...load));
-    load[lightest] += ps.length;
-    if (lightest === index - 1) mine.push(...ps);
+    load[lightest] += j.weight;
+    if (lightest === index - 1) mine.push(...j.paths);
   }
   return [...mine].sort((a, b) => (pathId(a) < pathId(b) ? -1 : 1));
 }
 
-/** What a shard reports to the merge: which shard, its Playwright status, and the paths it ran. */
+/** What a shard reports to the merge: which shard and its Playwright status. What ran comes from its results. */
 export interface ShardReport {
   shard: string;
   status: number;
-  ran: string[];
 }
 
 /** Where a shard writes its report, and where the merge finds each shard's files (one folder per artifact). */
@@ -274,8 +306,11 @@ const journeysDir = () => join(process.env.HERDR_VOICE_DEV_DIR || join(repoRoot,
 export const shardReportFile = () => join(journeysDir(), "shard.json");
 export const shardsDir = () => join(journeysDir(), "shards");
 
-/** The merge's problems: a shard that reported nothing, one that failed, a selected path that ran in none. */
-export function mergeProblems(reports: ShardReport[], selected: JourneyPath[], count: number): Problem[] {
+/**
+ * The merge's problems: a shard that reported nothing or failed, and, from the results Playwright wrote, a selected
+ * path that did not run, ran more than once or did not pass.
+ */
+export function mergeProblems(reports: ShardReport[], results: PathResult[], selected: JourneyPath[], count: number): Problem[] {
   const file = "scripts/journeys";
   const reported = new Set(reports.map((r) => r.shard));
   const missing = Array.from({ length: count }, (_, i) => `${i + 1}/${count}`).filter((s) => !reported.has(s))
@@ -283,10 +318,16 @@ export function mergeProblems(reports: ShardReport[], selected: JourneyPath[], c
   const failed: Problem[] = reports.some((r) => r.status !== 0)
     ? [{ file, rule: "journey.failed", message: `a journey failed in shard ${reports.filter((r) => r.status !== 0).map((r) => r.shard).join(", ")}; its job's log names it, and the storyboards artifact has its screenshots` }]
     : [];
-  const ran = new Set(reports.flatMap((r) => r.ran));
-  const notRan = selected.filter((p) => !ran.has(pathId(p)))
-    .map((p): Problem => ({ file, rule: "journey.shards", message: `${pathId(p)} was selected but ran in no shard` }));
-  return [...missing, ...failed, ...notRan];
+  const runs = new Map<string, PathResult[]>();
+  for (const r of results) runs.set(r.id, [...(runs.get(r.id) ?? []), r]);
+  const paths = selected.flatMap((p): Problem[] => {
+    const id = pathId(p);
+    const rs = runs.get(id) ?? [];
+    if (rs.length === 0) return [{ file, rule: "journey.shards", message: `${id} was selected but did not run` }];
+    if (rs.length > 1) return [{ file, rule: "journey.shards", message: `${id} ran ${rs.length} times` }];
+    return rs[0].status === "passed" ? [] : [{ file, rule: "journey.failed", message: `${id} failed` }];
+  });
+  return [...missing, ...failed, ...paths];
 }
 
 /**
@@ -300,14 +341,17 @@ function gatherShards(): ShardReport[] {
   const top = storyboardsDir();
   for (const d of [top, failuresDir()]) rmSync(d, { recursive: true, force: true });
   mkdirSync(top, { recursive: true });
+  const links: string[] = [];
   const dirs = existsSync(shardsDir()) ? readdirSync(shardsDir()).sort() : [];
   for (const d of dirs) {
     const dir = join(shardsDir(), d);
     if (!existsSync(join(dir, "shard.json"))) continue;
     const report = JSON.parse(readFileSync(join(dir, "shard.json"), "utf8")) as ShardReport;
     reports.push(report);
-    if (existsSync(join(dir, "results.json"))) results.push(...(JSON.parse(readFileSync(join(dir, "results.json"), "utf8")) as PathResult[]));
+    const own = existsSync(join(dir, "results.json")) ? (JSON.parse(readFileSync(join(dir, "results.json"), "utf8")) as PathResult[]) : [];
+    results.push(...own);
     const name = `shard-${report.shard.split("/")[0]}`;
+    links.push(`<li><a href="${name}/index.html">shard ${report.shard}</a>: ${own.length} paths${report.status ? ", failed" : ""}</li>`);
     if (existsSync(join(dir, "failures"))) cpSync(join(dir, "failures"), join(failuresDir(), name), { recursive: true });
     const boards = join(dir, "storyboards");
     if (!existsSync(boards)) continue;
@@ -321,7 +365,6 @@ function gatherShards(): ShardReport[] {
     }
   }
   writeFileSync(resultsFile(), `${JSON.stringify(results, null, 2)}\n`);
-  const links = reports.map((r) => `<li><a href="shard-${r.shard.split("/")[0]}/index.html">shard ${r.shard}</a>: ${r.ran.length} paths${r.status ? ", failed" : ""}</li>`);
   writeFileSync(join(top, "index.html"), `<!doctype html>\n<meta charset="utf-8">\n<title>Journeys</title>\n<h1>Journeys, by shard</h1>\n<ul>\n${links.join("\n")}\n</ul>\n`);
   return reports;
 }
@@ -393,8 +436,9 @@ export function runSummary(s: Selection, ran: JourneyPath[], results: PathResult
 }
 
 function main(mode: string | undefined, args: string[]): number {
+  if (mode === "timings") return timingsGen(args);
   if (mode !== "run" && mode !== "check" && mode !== "plan") {
-    console.error("usage: node scripts/journeys/run.ts run [journey…|all] | check [all] | plan [all]");
+    console.error("usage: node scripts/journeys/run.ts run [journey…|all] | check [all] | plan [all] | timings [results.json]");
     return 2;
   }
   if (mode === "plan") {
@@ -491,19 +535,47 @@ function main(mode: string | undefined, args: string[]): number {
   return 0;
 }
 
+/**
+ * `just journey-timings-gen`: rewrites the timing file from a run's results: the file given, or the `journey-results`
+ * artifact of the newest successful CI run on main (through `gh`). Commit the file; it only balances the shards.
+ */
+function timingsGen(args: string[]): number {
+  let file = args[0];
+  if (!file) {
+    const list = spawnSync("gh", ["run", "list", "--workflow", "ci.yml", "--branch", "main", "--event", "push", "--status", "success", "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"], { cwd: repoRoot, encoding: "utf8" });
+    const run = list.stdout.trim();
+    if (list.status !== 0 || !run) {
+      console.error(`journey-timings-gen: gh found no successful CI run on main: ${list.stderr.trim()}`);
+      return 1;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "hv-timings-"));
+    const got = spawnSync("gh", ["run", "download", run, "-n", "journey-results", "-D", dir], { cwd: repoRoot, encoding: "utf8" });
+    if (got.status !== 0) {
+      console.error(`journey-timings-gen: gh could not download run ${run}'s journey-results: ${got.stderr.trim()}`);
+      return 1;
+    }
+    file = join(dir, "results.json");
+  }
+  const t = timingsFrom(JSON.parse(readFileSync(file, "utf8")) as PathResult[], readTimings());
+  writeFileSync(timingsFile, `${JSON.stringify(t, null, 2)}\n`);
+  console.log(`journey-timings-gen: ${Object.keys(t).length} paths in ${relative(repoRoot, timingsFile)}`);
+  return 0;
+}
+
 /** A shard's run: its part of the selection, then its report for the merge; the merge job does the checks after it. */
 function shardRun(selection: Selection, all: () => JourneyPath[], shard: Shard): number {
   const nothing = !selection.all && !selection.smoke && selection.journeys.size === 0;
-  const paths = nothing ? [] : shardOf(pathsFor(selection, all()), shard.index, shard.count);
+  const paths = nothing ? [] : shardOf(pathsFor(selection, all()), shard.index, shard.count, readTimings());
   const name = `${shard.index}/${shard.count}`;
   if (!nothing && (selection.all || selection.smoke)) {
     const untagged = smokeTagProblems(all(), journeyProjects(repoRoot));
     for (const p of untagged) console.error(formatProblem(p));
     if (untagged.length) return 1;
   }
+  rmSync(resultsFile(), { force: true });
   const status = paths.length ? runPaths(paths, all()) : 0;
   mkdirSync(dirname(shardReportFile()), { recursive: true });
-  const report: ShardReport = { shard: name, status, ran: paths.map(pathId) };
+  const report: ShardReport = { shard: name, status };
   writeFileSync(shardReportFile(), `${JSON.stringify(report, null, 2)}\n`);
   console.log(`journey-check: shard ${name}: ${paths.length ? `${paths.length} paths ${status ? "failed" : "passed"}` : "nothing to run"}`);
   return status ? 1 : 0;
@@ -512,13 +584,15 @@ function shardRun(selection: Selection, all: () => JourneyPath[], shard: Shard):
 /** The merge of the shards: the same checks after a run, and the same summary, as an unsharded journey-check. */
 function mergeRun(selection: Selection, all: () => JourneyPath[]): number {
   const reports = gatherShards();
-  const count = reports.length ? Number(reports[0].shard.split("/")[1]) : 1;
+  // The count CI's matrix runs (JOURNEY_SHARDS, which a test keeps equal to the matrix), so a shard that never
+  // reported is named.
+  const count = Number(process.env.JOURNEY_SHARDS) || (reports.length ? Number(reports[0].shard.split("/")[1]) : 1);
   const nothing = !selection.all && !selection.smoke && selection.journeys.size === 0;
   const selected = nothing ? [] : pathsFor(selection, all());
   const results = readResults();
   writeFileSync(summaryFile(), `${JSON.stringify(runSummary(selection, selected, results, commitName()), null, 2)}\n`);
   const projects = journeyProjects(repoRoot);
-  const problems = mergeProblems(reports, selected, count);
+  const problems = mergeProblems(reports, results, selected, count);
   if (problems.length === 0 && selected.length) {
     problems.push(...problemsAfterRun(0, projects, all(), selected));
     if (problems.length === 0) problems.push(...smokeCoverageProblems(all(), selected, results, projects));

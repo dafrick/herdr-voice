@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, committedProblems, demoProblem, mergeProblems, parseListing, parseShard, pathId, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, shardOf, smokeCoverageProblems, smokeTagProblems, splitArgs, testList } from "./run.ts";
+import { cannotRun, committedProblems, demoProblem, mergeProblems, parseListing, parseShard, pathId, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, shardOf, smokeCoverageProblems, smokeTagProblems, splitArgs, testList, timingsFrom } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -166,15 +166,32 @@ test("Playwright itself never runs a real-audio journey, even for `all`", async 
 /** n paths of one journey file. */
 const journey = (file: string, n: number) => Array.from({ length: n }, (_, i) => path(file, `P${i}`));
 
-test("shards: whole journeys, the biggest first onto the lightest shard, the same split on every runner", () => {
+test("shards: whole journeys, balanced by their measured time, the same split on every runner", () => {
   const paths = [...journey("setup.journey.ts", 21), ...journey("settings.journey.ts", 15), ...journey("slot.journey.ts", 8), ...journey("limits.journey.ts", 7), ...journey("demo.journey.ts", 1)];
-  const shards = [1, 2, 3, 4].map((i) => shardOf(paths, i, 4));
+  // Measured: setup's paths are quick, settings' slow; the demo journey has no time yet.
+  const ms: Record<string, number> = {};
+  for (const p of paths) if (!p.file.startsWith("modules/m/tests/journeys/demo")) ms[pathId(p)] = p.file.includes("settings") ? 40_000 : p.file.includes("setup") ? 10_000 : 20_000;
+  const shards = [1, 2, 3, 4].map((i) => shardOf(paths, i, 4, ms));
   // Every path in exactly one shard.
   assert.deepEqual(shards.flat().map(pathId).sort(), paths.map(pathId).sort());
   // A journey never splits: its storyboard and its shared-step check need all its paths in one run.
   for (const s of shards) for (const file of new Set(s.map((p) => p.file))) assert.equal(s.filter((p) => p.file === file).length, paths.filter((p) => p.file === file).length);
-  assert.deepEqual(shards.map((s) => s.length), [21, 15, 8, 8]);
-  assert.deepEqual(shardOf([...paths].reverse(), 3, 4).map(pathId), shards[2].map(pathId), "the order of the listing does not matter");
+  // By time: settings (600 s) alone, setup (210 s), slot (160 s) and limits with the demo at the mean per path.
+  const files = (s: JourneyPath[]) => [...new Set(s.map((p) => p.file.split("/").pop()))].sort();
+  assert.deepEqual(shards.map(files), [["settings.journey.ts"], ["setup.journey.ts"], ["slot.journey.ts"], ["demo.journey.ts", "limits.journey.ts"]]);
+  assert.deepEqual(shardOf([...paths].reverse(), 3, 4, ms).map(pathId), shards[2].map(pathId), "the order of the listing does not matter");
+  // With no times at all (or a stale file naming none of them), each path weighs the same.
+  assert.deepEqual([1, 2, 3, 4].map((i) => shardOf(paths, i, 4, {}).length), [21, 15, 8, 8]);
+});
+
+test("the timing file: each path's duration from a run's passing results", () => {
+  const results = [
+    { id: "a", status: "passed" as const, tags: [], traffic: null, ms: 1234.5 },
+    { id: "b", status: "failed" as const, tags: [], traffic: null, ms: 99 },
+    { id: "c", status: "passed" as const, tags: [], traffic: null },
+  ];
+  // Kept from before: paths this run did not pass, so a partial run never forgets a time.
+  assert.deepEqual(timingsFrom(results, { b: 5000, a: 1 }), { a: 1235, b: 5000 });
 });
 
 test("journey-check takes --shard=i/n and --merge besides `all`, and refuses anything else", () => {
@@ -188,14 +205,31 @@ test("journey-check takes --shard=i/n and --merge besides `all`, and refuses any
   assert.deepEqual(splitArgs(["--shard=1/4"], { JOURNEY_SHARD: "3/4" }).shard, { index: 1, count: 4 });
 });
 
-test("merging shards: every selected path ran in a shard that passed, and every shard reported", () => {
+test("merging shards: every selected path passed exactly once, in a shard that reported", () => {
   const ids = all.map(pathId);
-  const ok = [{ shard: "1/2", status: 0, ran: ids.slice(0, 2) }, { shard: "2/2", status: 0, ran: ids.slice(2) }];
-  assert.deepEqual(mergeProblems(ok, all, 2), []);
-  const failed = mergeProblems([ok[0], { ...ok[1], status: 1 }], all, 2).map((p) => p.rule);
-  assert.deepEqual(failed, ["journey.failed"]);
-  const missing = mergeProblems([ok[0]], all, 2).map((p) => `${p.rule}: ${p.message}`);
-  assert.equal(missing.length, 2);
+  const result = (id: string, status: "passed" | "failed" = "passed") => ({ id, status, tags: [], traffic: null });
+  const reports = [{ shard: "1/2", status: 0 }, { shard: "2/2", status: 0 }];
+  const ran = ids.map((id) => result(id));
+  const messages = (ps: { rule: string; message: string }[]) => ps.map((p) => `${p.rule}: ${p.message}`);
+  assert.deepEqual(mergeProblems(reports, ran, all, 2), []);
+  assert.deepEqual(mergeProblems([reports[0], { ...reports[1], status: 1 }], ran, all, 2).map((p) => p.rule), ["journey.failed"]);
+  const missing = messages(mergeProblems([reports[0]], ran, all, 2));
+  assert.equal(missing.length, 1);
   assert.match(missing[0], /journey.shards: shard 2\/2 reported nothing/);
-  assert.match(missing[1], /journey.shards: .*Three.* ran in no shard/);
+  // Results, not assignments: a path Playwright never ran, one it ran twice, and one that did not pass.
+  const notRun = messages(mergeProblems(reports, ran.slice(0, 2), all, 2));
+  assert.match(notRun.join("\n"), /journey.shards: .*Three.* was selected but did not run/);
+  const twice = messages(mergeProblems(reports, [...ran, result(ids[0])], all, 2));
+  assert.match(twice.join("\n"), /journey.shards: .*One.* ran 2 times/);
+  const failed = messages(mergeProblems(reports, [result(ids[0], "failed"), ...ran.slice(1)], all, 2));
+  assert.match(failed.join("\n"), /journey.failed: .*One.* failed/);
+});
+
+test("ci.yml: the shard matrix and the merge job agree on JOURNEY_SHARDS", () => {
+  const ci = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const count = [...ci.matchAll(/JOURNEY_SHARDS: (\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(count.length, 2, "the journey-shard and journeys jobs each set JOURNEY_SHARDS");
+  assert.equal(count[0], count[1]);
+  const matrix = ci.match(/shard: \[([\d, ]+)\]/);
+  assert.deepEqual(matrix?.[1].split(",").map((n) => Number(n.trim())), Array.from({ length: count[0] }, (_, i) => i + 1));
 });

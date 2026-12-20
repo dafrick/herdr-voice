@@ -179,11 +179,11 @@ jobs:
             !modules/*/target/*/incremental
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
-  # One shard of the journeys journey-check selects: whole journeys, the biggest first onto the lightest shard, so
-  # every shard computes the same split (scripts/journeys/run.ts). Each uploads its report, results, storyboards and
+  # One shard of the journeys journey-check selects: whole journeys, the heaviest by scripts/journeys/timings.json first
+  # onto the lightest shard, so every shard computes the same split (scripts/journeys/run.ts). Each uploads its report, results, storyboards and
   # failures for the `journeys` job.
   journey-shard:
-    name: journey-shard (${{ matrix.shard }})
+    name: journey-shard (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -191,9 +191,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1, 2, 3, 4]
     env:
       JOURNEY_SHARD: ${{ matrix.shard }}
+      # The matrix's length; run.test.ts keeps it, the matrix and the journeys job's equal.
+      JOURNEY_SHARDS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,7 +231,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: journey-shard-${{ strategy.job-index }}
+          name: journey-shard-${{ matrix.shard }}
           path: |
             .dev/journeys/shard.json
             .dev/journeys/results.json
@@ -249,6 +251,9 @@ jobs:
     permissions:
       contents: read
       actions: read # journey-summary-report finds this run's storyboards artifact through the API
+    env:
+      # The shards the merge expects, so one that never reported is named.
+      JOURNEY_SHARDS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,6 +283,14 @@ jobs:
             .dev/journeys/failures/
           if-no-files-found: ignore
           retention-days: 14
+      # Each path's result and duration, from which `just journey-timings-gen` rewrites the shards' timing file.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-results
+          path: .dev/journeys/results.json
+          if-no-files-found: ignore
+          retention-days: 30
       - if: always()
         name: Summarize the journeys
         run: nix develop -c just journey-summary-report
