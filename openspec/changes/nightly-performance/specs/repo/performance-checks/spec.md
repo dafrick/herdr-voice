@@ -90,10 +90,12 @@ needs. Payload inputs SHALL reach scripts only through the environment. Issue bo
 validated numbers, enums, dates and commits only. Only artifacts of `main` runs SHALL be read. A frozen reference
 SHALL be read only from the workflow's own block in the issue body, and only when its hash matches.
 
-#### Scenario: A tampered reference
-- **GIVEN** an open `perf-regression` issue whose reference block was edited by hand
+#### Scenario: An edited reference
+- **GIVEN** an open `perf-regression` issue whose reference block was edited by hand, without its hash
 - **WHEN** the next night is compared
 - **THEN** the block's hash fails, the reference counts as missing, and the issue gets one comment saying so
+- **AND** an edit that recomputes the hash passes: the hash catches accidental edits only, and who can edit the
+  issue body is the trust boundary
 
 #### Scenario: A night planted on a branch
 - **GIVEN** a `night.json` artifact from a run on a branch other than `main`
@@ -159,8 +161,13 @@ valid nights within tolerance.
 
 #### Scenario: A person accepts the new numbers
 - **WHEN** a person closes a `perf-regression` issue
-- **THEN** the release check no longer refuses, and that metric's reference starts again from the nights after
-  the close
+- **THEN** the release check no longer refuses, and that metric's reference starts again from the nights from
+  the close's date on
+
+#### Scenario: A broken budget is not accepted by closing
+- **GIVEN** a `perf-regression` issue for a metric over its spec budget
+- **WHEN** a person closes it and the next two nights are still over the budget
+- **THEN** the regression is confirmed again; only a pull request that changes the budget accepts it
 
 ### Requirement: GitHub runner results are information only
 Nights from GitHub's runner SHALL be stored and shown next to the owner's machine's nights. They SHALL NOT open,

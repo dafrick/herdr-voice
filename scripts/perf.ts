@@ -100,10 +100,12 @@ export interface Night {
   rerun?: { base: Record<string, number>; head: Record<string, number> };
 }
 
-/** What the open issue says about a metric: its frozen reference; or, after a person closed one, from when to start again. */
+/**
+ * What the issues say about a metric. `frozen` is the open issue's reference, `null` when it was confirmed on its
+ * budget alone; `since` is the date a person last closed one: nights from that date on make the reference.
+ */
 export interface MetricState {
-  frozen?: number;
-  /** The date the last issue was closed by a person: only later nights make the reference. */
+  frozen?: number | null;
   since?: string;
 }
 
@@ -117,8 +119,10 @@ export interface Assessment {
   status: "ok" | "suspect" | "confirmed" | "regressed" | "recovered" | "invalid" | "info" | "none";
   tonight?: number;
   reference?: number;
-  /** tonight / reference − 1. */
+  /** tonight / reference − 1; none when the reference is 0. */
   change?: number;
+  /** The dates of the good nights the reference is the median of. */
+  nights?: string[];
   /** Why it is worse: against the reference, against the spec budget, or both. */
   why: ("reference" | "budget")[];
 }
@@ -157,15 +161,29 @@ function breaksBudget(metric: Metric, value: number): boolean {
   return (metric.budget?.max !== undefined && value > metric.budget.max) || (metric.budget?.min !== undefined && value < metric.budget.min);
 }
 
+/** A night's value must be a finite number, at least 0; anything else is a bug upstream, and fails loudly. */
+function checked(metric: string, value: unknown, where: string): void {
+  if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
+    throw new Error(`perf: ${metric} is ${String(value)} ${where}; a night holds only finite values of at least 0`);
+  }
+}
+
 /**
  * The comparison of one metric (design 8) on the last of `nights`, against that source's earlier nights on the same
- * CPU model. The reference is the median of the last 14 good, valid nights of the 60 days before, after `since`;
- * with fewer than 5 only the spec budget counts. A good night is a valid one on which the metric was neither worse
- * nor cleared by a re-run, so a slowdown never becomes the reference. Suspect on two consecutive valid nights
- * (invalid and missing ones skipped), or again in the night's re-run, is confirmed. With an open issue (`frozen`),
- * the frozen reference decides, and two consecutive valid nights within tolerance of it recover.
+ * CPU model. Each night's reference is the median of the last 14 good, valid nights of the 60 days before it (both
+ * ends included), from `since` on; with fewer than 5, the last reference is kept, and before there was one only the
+ * spec budget counts. A good night is a valid one on which the metric was neither worse nor cleared by a re-run, so
+ * a step up never becomes the reference while a night before it is in `nights`. Suspect on two consecutive valid
+ * nights (invalid and missing ones skipped), or again in the night's re-run, is confirmed; a re-run that is not
+ * slower clears the night, one that lacks the metric counts as none. With an open issue (`frozen`), the frozen
+ * reference and the budget decide, and two consecutive valid nights within both recover.
  */
 export function assess(metric: Metric, nights: Night[], state: MetricState): Assessment {
+  for (const n of nights) {
+    checked(metric.name, n.metrics[metric.name], `on ${n.night}`);
+    checked(metric.name, n.rerun?.base[metric.name], `in the re-run on ${n.night}`);
+    checked(metric.name, n.rerun?.head[metric.name], `in the re-run on ${n.night}`);
+  }
   const sorted = [...nights].sort((a, b) => a.night.localeCompare(b.night));
   const tonight = sorted.at(-1);
   const out: Assessment = { metric: metric.name, status: "none", why: [] };
@@ -174,46 +192,49 @@ export function assess(metric: Metric, nights: Night[], state: MetricState): Ass
   if (metric.kind === "calibration") return { ...out, status: "info" };
   if (!tonight.valid) return { ...out, status: "invalid" };
   if (out.tonight === undefined) return out;
-  const mine = sorted.filter(
+  // Tonight always counts: a close on tonight's date accepts tonight's numbers too.
+  const earlier = sorted.slice(0, -1).filter(
     (n) =>
       n.source === tonight.source &&
       n.cpu_model === tonight.cpu_model &&
-      (state.since === undefined || n.night > state.since) &&
-      day(tonight.night) - day(n.night) <= windowDays &&
+      (state.since === undefined || n.night >= state.since) &&
       n.valid &&
       n.metrics[metric.name] !== undefined,
   );
+  const mine = [...earlier, tonight];
   const why = (value: number, reference: number | undefined) => {
     const w: Assessment["why"] = [];
     if (reference !== undefined && worse(metric, value, reference)) w.push("reference");
     if (breaksBudget(metric, value)) w.push("budget");
     return w;
   };
+  const change = (value: number, reference: number | undefined) => (reference === undefined || reference === 0 ? undefined : value / reference - 1);
 
   if (state.frozen !== undefined) {
-    const reference = state.frozen;
+    const reference = state.frozen ?? undefined;
     const within = (n: Night) => why(n.metrics[metric.name], reference).length === 0;
     const lastTwo = mine.slice(-2);
     const status = lastTwo.length === 2 && lastTwo.every(within) ? "recovered" : "regressed";
-    return { ...out, status, reference, change: out.tonight / reference - 1, why: why(out.tonight, reference) };
+    return { ...out, status, reference, change: change(out.tonight, reference), why: why(out.tonight, reference) };
   }
 
-  // Walk the nights in order: each one's reference comes from the good nights before it.
+  // Walk the nights in order: each one's reference comes from the good nights before it, or the last one there was.
   const good: Night[] = [];
+  let kept: { reference: number; nights: string[] } | undefined;
   let previousSuspect = false;
   let last: Assessment = out;
   for (const n of mine) {
     const value = n.metrics[metric.name];
     const pool = good.filter((g) => day(n.night) - day(g.night) <= windowDays).slice(-referenceNights);
-    const reference = pool.length >= minimumNights ? medianOf(pool.map((g) => g.metrics[metric.name])) : undefined;
+    if (pool.length >= minimumNights) kept = { reference: medianOf(pool.map((g) => g.metrics[metric.name])), nights: pool.map((g) => g.night) };
+    const reference = kept?.reference;
     const w = why(value, reference);
     let status: Assessment["status"] = w.length ? "suspect" : "ok";
     let cleared = false;
-    if (status === "suspect" && n.rerun) {
-      const base = n.rerun.base[metric.name];
-      const head = n.rerun.head[metric.name];
-      const again = base !== undefined && head !== undefined && (worse(metric, head, base) || breaksBudget(metric, head));
-      if (again) status = "confirmed";
+    const base = n.rerun?.base[metric.name];
+    const head = n.rerun?.head[metric.name];
+    if (status === "suspect" && base !== undefined && head !== undefined) {
+      if (worse(metric, head, base) || breaksBudget(metric, head)) status = "confirmed";
       else {
         status = "ok";
         cleared = true;
@@ -221,35 +242,79 @@ export function assess(metric: Metric, nights: Night[], state: MetricState): Ass
     } else if (status === "suspect" && previousSuspect) status = "confirmed";
     previousSuspect = status === "suspect" || status === "confirmed";
     if (status === "ok" && !cleared) good.push(n);
-    last = { ...out, tonight: value, status, reference, change: reference === undefined ? undefined : value / reference - 1, why: cleared ? [] : w };
+    last = { ...out, tonight: value, status, reference, nights: kept?.nights, change: change(value, reference), why: cleared ? [] : w };
   }
   return last;
 }
 
-/** The workflow's machine-readable block for a frozen reference in an issue body (design 8, 10a). */
-export function referenceBlock(metric: string, reference: number, since: string): string {
-  const json = JSON.stringify({ metric, reference, since });
-  return `<!-- perf-reference ${json} sha256:${createHash("sha256").update(json).digest("hex")} -->`;
+/** What an issue body freezes (design 10a): the reference (`null` for a budget-only regression), its nights, and when the regression began. */
+export interface FrozenReference {
+  metric: string;
+  reference: number | null;
+  nights: string[];
+  began: string;
+}
+
+/** JSON with its keys sorted at every level and no spaces, so the same fields always hash the same. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * The workflow's block for a frozen reference in an issue body (design 10a): a fenced block that starts
+ * `perf-reference v1`, the canonical JSON, and its SHA-256. The hash is unkeyed, so it detects accidental edits
+ * only; who can edit the body (maintainers and the workflow's bot) is the trust boundary.
+ */
+export function referenceBlock(frozen: FrozenReference): string {
+  const json = canonical({ metric: frozen.metric, reference: frozen.reference, nights: frozen.nights, began: frozen.began });
+  return `\`\`\`perf-reference v1\n${json}\nsha256:${sha256(json)}\n\`\`\``;
+}
+
+const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** A block's JSON line, when it is exactly the canonical form of the four fields with the right types. */
+function parseFrozen(json: string): FrozenReference | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  const f = v as Partial<FrozenReference> | null;
+  if (!f || typeof f !== "object" || Array.isArray(f) || Object.keys(f).length !== 4) return undefined;
+  if (typeof f.metric !== "string" || !isDay(f.began) || !Array.isArray(f.nights) || !f.nights.every(isDay)) return undefined;
+  if (f.reference !== null && (typeof f.reference !== "number" || !Number.isFinite(f.reference) || f.reference < 0)) return undefined;
+  if (canonical(f) !== json) return undefined;
+  return f as FrozenReference;
 }
 
 /**
- * The frozen reference of `metric` in an issue body: only from the workflow's own block, and only when its hash
- * matches; `tampered` when the block was edited, `missing` when there is none for the metric.
+ * The frozen reference of `metric` in an issue body, from the workflow's own block: `missing` when the body has no
+ * `perf-reference` block, `tampered` when any block is malformed, fails its hash, is of another version, or when
+ * the metric has none or more than one.
  */
-export function readReferenceBlock(body: string, metric: string): { reference: number; since: string } | "tampered" | "missing" {
-  for (const m of body.matchAll(/<!-- perf-reference (\{[^\n]*?\}) sha256:([0-9a-f]{64}) -->/g)) {
-    let parsed: { metric?: unknown; reference?: unknown; since?: unknown };
-    try {
-      parsed = JSON.parse(m[1]);
-    } catch {
-      continue;
-    }
-    if (parsed.metric !== metric) continue;
-    const intact = createHash("sha256").update(m[1]).digest("hex") === m[2];
-    if (!intact || typeof parsed.reference !== "number" || !Number.isFinite(parsed.reference) || typeof parsed.since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.since)) return "tampered";
-    return { reference: parsed.reference, since: parsed.since };
+export function readReferenceBlock(body: string, metric: string): FrozenReference | "tampered" | "missing" {
+  const blocks = [...body.matchAll(/^```perf-reference(.*)$([\s\S]*?)^```$/gm)];
+  if (blocks.length === 0) return /perf-reference/.test(body) ? "tampered" : "missing";
+  const found: FrozenReference[] = [];
+  for (const [, version, inside] of blocks) {
+    const lines = inside.split("\n").filter((l, i, all) => !(l === "" && (i === 0 || i === all.length - 1)));
+    if (version !== " v1" || lines.length !== 2) return "tampered";
+    const [json, hash] = lines;
+    const frozen = parseFrozen(json);
+    if (!frozen || hash !== `sha256:${sha256(json)}`) return "tampered";
+    if (frozen.metric === metric) found.push(frozen);
   }
-  return "missing";
+  return found.length === 1 ? found[0] : "tampered";
 }
 
 const outDir = join(repoRoot, ".dev/perf");
