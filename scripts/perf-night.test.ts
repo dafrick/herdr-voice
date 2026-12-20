@@ -77,4 +77,8 @@ test("the summary is one table, with the CPU model in a code span stripped of ba
   assert.match(text, /^## Nightly performance: github on `AMD EPYC evil`$/m);
   assert.match(text, /^\| metric \| tonight \| reference \| change \| budget \| status \|$/m);
   assert.match(text, /^\| `exit_ms` \| 26 ms \| 20 ms \| \+30\.0% \| ≤ 1000 \| suspect \|$/m);
+  assert.doesNotMatch(text, /Skipped/);
+  // Earlier nights with an unusable value are named, so a bad artifact is seen.
+  const skipped = summary("github", undefined, [{ ...a[0], skipped: ["2026-12-01: exit_ms is Infinity"] }], metrics);
+  assert.match(skipped, /^Skipped earlier nights: 2026-12-01 \(`exit_ms`\)\.$/m);
 });
