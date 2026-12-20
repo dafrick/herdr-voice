@@ -8,7 +8,8 @@
 //   2. its rules: the checks of the module or area it is in (`rules`).
 // The cheap repo-wide text checks (`alwaysRun`) run on every push. Journeys and model tests never run here: CI and
 // the nightly jobs run them. Every step is a recipe of `just check` (`check_steps`, or a part of `test`), run in
-// that order, and the first failure stops the run with its name.
+// that order, and the first failure stops the run with its name. With `--pr` (`just pr-check`, CI on a pull request)
+// any code change runs the full suite: only docs, plans and records take the quick plan.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -139,6 +140,24 @@ export function plan(paths: string[], order: string[], rustModules: string[]): P
   return { full: null, steps };
 }
 
+/**
+ * Checks that read only a few files and start no build: a change that asks for nothing else is not code, so a pull
+ * request with only such changes skips the tests and journeys in CI.
+ */
+export const lightSteps = new Set([...alwaysRun, "vet-check", "notices-check", "release-features-check", "actions-check"]);
+
+/**
+ * `just pr-check`, CI on a pull request (fast-checks design 3): the quick plan when no changed path is code, and the
+ * full suite otherwise, or when nothing changed against origin/main (a wrong base must not pass by running less).
+ */
+export function prPlan(paths: string[], order: string[], rustModules: string[]): Plan {
+  if (paths.length === 0) return { full: "no file changed against origin/main", steps: [] };
+  const quick = plan(paths, order, rustModules);
+  if (quick.full) return quick;
+  const code = [...paths].sort().find((p) => !(stepsFor(p, rustModules) ?? []).every((s) => lightSteps.has(s.split(" ")[0])));
+  return code ? { full: `${code} is code`, steps: [] } : quick;
+}
+
 /** The plan as quick-check prints it before it runs anything. */
 export function describePlan(p: Plan, changed: number): string {
   if (p.full) return `quick-check: the full just check runs (${p.full})`;
@@ -179,10 +198,11 @@ function runStep(just: string, step: string): boolean {
 if (import.meta.main) {
   const just = process.env.JUST_EXECUTABLE || "just";
   const onlyPlan = process.argv.includes("--plan");
+  const forPr = process.argv.includes("--pr");
   const changed = changedPaths(repoRoot);
   const p: Plan = "error" in changed
     ? { full: `${changed.error}, so it cannot tell what changed`, steps: [] }
-    : plan(changed.paths, checkOrder(repoRoot, just), rustModulesIn(repoRoot));
+    : (forPr ? prPlan : plan)(changed.paths, checkOrder(repoRoot, just), rustModulesIn(repoRoot));
   console.log(describePlan(p, "error" in changed ? 0 : changed.paths.length));
   if (!onlyPlan) {
     if (p.full) {

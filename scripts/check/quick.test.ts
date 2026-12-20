@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { alwaysRun, changedPaths, checkOrder, describePlan, plan, rules, rustModuleSteps, rustModulesIn } from "./quick.ts";
+import { alwaysRun, changedPaths, checkOrder, describePlan, plan, prPlan, rules, rustModuleSteps, rustModulesIn } from "./quick.ts";
 import { workspacesOf } from "./rust.ts";
 import { cleanGitEnv, makeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
@@ -115,4 +115,14 @@ test("fmt-check and lint-check take module names, and refuse one that is not a R
   assert.deepEqual(workspacesOf(repoRoot, []), ["modules/clerical/Cargo.toml", "modules/earful/Cargo.toml"]);
   assert.deepEqual(workspacesOf(repoRoot, ["earful"]), ["modules/earful/Cargo.toml"]);
   assert.throws(() => workspacesOf(repoRoot, ["herdr-voice"]), /herdr-voice is not a module with a Cargo\.toml/);
+});
+
+test("pr-check: docs and records take the quick plan, any code or no change at all the full suite", () => {
+  const pr = (paths: string[]) => prPlan(paths, order, rust);
+  assert.equal(pr(["README.md", "openspec/changes/x/design.md"]).full, null);
+  assert.deepEqual(pr(["modules/earful/supply-chain/audits.toml"]).steps.map((s) => s.step).filter((s) => !text.includes(s)), ["vet-check"]);
+  assert.equal(pr(["README.md", "modules/clerical/src/main.rs"]).full, "modules/clerical/src/main.rs is code");
+  assert.equal(pr(["scripts/journeys/run.ts"]).full, "scripts/journeys/run.ts is code");
+  assert.equal(pr(["justfile"]).full, "justfile changed");
+  assert.equal(pr([]).full, "no file changed against origin/main");
 });

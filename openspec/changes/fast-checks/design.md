@@ -50,8 +50,10 @@ with `origin/main`, with the working tree and untracked files. Without `origin/m
 
 ### 3. CI by changed paths
 
-`ci.yml`'s `changes` job gains a `code` filter: anything outside docs, plans and records. With code changes the
-`check` job runs `just check`; without, `just quick-check`, which runs the text checks and the secrets scan. The
+On `main` the `check` job runs `just check`. On a pull request it runs `just pr-check`, the same mapping in another
+mode: when every changed path asks only for light checks (docs, plans, records, the supply chain, the change logs) it
+runs the quick plan, which includes the text checks, the secrets scan and `vet-check`; any code change, any
+fail-safe path, or no change at all against `origin/main` runs `just check`. One mapping serves the hook and CI. The
 release dry runs drop `justfile` from their paths (a recipe is not a release change; the nightly run and a real
 release's own journeys still cover it), add every `Cargo.toml`, and run every night on `main`. The model tests run
 for the engine, transcription and the model catalogue (`PATHS`), and nightly as now. CodeQL runs on `main` and

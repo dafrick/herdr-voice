@@ -12,7 +12,8 @@ What a contributor does, start to finish. These are not automated; keep this sec
 every task, then `just check`. It runs every check CI runs and stops at the first failure, naming it; fix that and
 run it again. When it is green, open a pull request.
 
-**Pull request checks.** CI runs `just check` in the same environment. A pull request cannot merge while it fails,
+**Pull request checks.** CI runs `just pr-check` in the same environment: `just check`, or only the light checks
+when the change is only docs, plans and records. A pull request cannot merge while it fails,
 while it adds a Proposed ADR, or without a code owner's approval. Typical fixes: generated files out of date
 (`just schema-gen`), a spec that does not validate, a recipe without a description. The check job's summary lists
 the user journeys your change ran, why each ran, and a link to their storyboards.
@@ -46,8 +47,8 @@ is a recipe in the `release` group of `just help`; output goes to `dist/`.
 
 **Try it first.** `just release-dry-run` does everything a release does on this machine's architecture except
 publishing, and prints the files, checksums and `gh` commands it would run (a full build takes about half an hour on
-8 cores). The release workflows also dry-run by themselves on a pull request that changes the release files, and by
-hand (`gh workflow run earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run that way they
+8 cores). The release workflows also dry-run by themselves on a pull request that changes the release files, every night
+on `main`, and by hand (`gh workflow run earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run that way they
 never publish.
 
 **Earful.**

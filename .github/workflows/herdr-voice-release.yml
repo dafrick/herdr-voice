@@ -10,7 +10,8 @@ on:
   push:
     tags:
       - 'herdr-voice-v*'
-  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main).
+  # A dry run, on pull requests that change the release itself (workflow_dispatch needs the workflow on main): its
+  # build, packaging, lock and Cargo files, not the justfile, and nightly on main (fast-checks design 3).
   pull_request:
     paths:
       - '.github/workflows/herdr-voice-release.yml'
@@ -19,11 +20,16 @@ on:
       - 'scripts/check/earful-lock.ts'
       - 'scripts/check/mod.ts'
       - 'modules/herdr-voice/CHANGELOG.md'
+      - 'modules/herdr-voice/RECIPE.md'
+      - 'modules/herdr-voice/preview.png'
+      - 'modules/herdr-voice/mod/mod.json'
+      - 'modules/herdr-voice/mod/earful.lock.json'
       - 'flake.nix'
       - 'flake.lock'
       - 'nix/**'
       - 'rust-toolchain.toml'
-      - 'justfile'
+  schedule:
+    - cron: '53 1 * * *'
   workflow_dispatch:
 
 permissions:

@@ -9,9 +9,9 @@ Three pull requests, each test-first.
 
 ## 2. CI by changed paths
 
-- [ ] 2.1 The `code` filter and `quick-check` for other pull requests, the release dry runs' paths and nightly run,
+- [x] 2.1 `just pr-check` for pull requests, the release dry runs' paths and nightly run,
   the model-test paths, CodeQL off pull requests, and the `required` rule (design 3)
-- [ ] 2.2 Caches saved only from `main`, and the `cargo-target` key split (design 4)
+- [x] 2.2 Caches saved only from `main`, and the `cargo-target` key split (design 4)
 
 ## 3. Rebase only when it matters
 

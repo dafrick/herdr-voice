@@ -118,6 +118,11 @@ check:
 quick-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts
 
+# Run what a pull request needs (CI): every check, or only those of `just quick-check` when the changes since origin/main are only docs, plans and records
+[group('check')]
+pr-check:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts --pr
+
 # Check that the Rust code of every module, or of the modules named, is formatted (rustfmt); `just fmt` fixes it
 [group('check')]
 [positional-arguments]
