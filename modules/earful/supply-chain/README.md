@@ -106,7 +106,8 @@ Dated; each holds as of its date and is not updated in place.
   alsa-sys, whisper-rs, whisper-rs-sys, aws-lc-rs, aws-lc-sys, ureq). Auditing all exempt crates would mean reading
   about 5.5 million lines, most of them C and generated bindings (AWS-LC, whisper.cpp, the Windows and Android
   bindings).
-- 2026-12-19, snapshot after moving exemptions into tiers: 5 crates trusted at tier 1 and 13 at tier 2; 46 crates
-  still exempt: 7 built for Linux (next: a tier 3 audit) and 39 built by no release target, among them the
-  windows-rs and wasm-bindgen crates whose outside trust lapsed. 6 of the exemptions carry @dafrick's approval of
-  2026-12-16 (commit 1adfac6, #29); the other 41 await it.
+- 2026-12-20, snapshot after the owner's review of the exemptions: 18 crates trusted at tier 1 and 13 at tier 2.
+  Tier 1 now also holds 10 windows-rs crates, within Firefox's publication window for kennykerr, and js-sys,
+  wasm-bindgen and wasm-bindgen-macro-support, within the window Mozilla's cargo-vet project trusts their pipeline for. 15 exemptions became
+  audits the owner approved. 18 crates (19 entries) stay exempt: whisper-rs, whose approval is pending while Earful
+  moves to transcribe-cpp, and 17 crates no release target builds.
