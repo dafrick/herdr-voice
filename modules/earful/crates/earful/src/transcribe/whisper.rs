@@ -632,6 +632,25 @@ mod tests {
     }
 
     #[test]
+    fn straight_to_model_skips_the_energy_gate_and_the_voice_activity_model() {
+        // Silence would stop at the gate, and a missing VAD model would be a load error naming it: straight to the
+        // model, the request reaches the Whisper model's load instead, and no VAD is loaded.
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("ggml-tiny.bin");
+        let normal = WhisperTranscriber::new().unwrap();
+        assert_eq!(
+            normal.transcribe(request(&model, vec![0.0; 16_000])),
+            Ok(Transcript::NoSpeech)
+        );
+        let w = WhisperTranscriber::straight_to_model().unwrap();
+        match w.transcribe(request(&model, vec![0.0; 16_000])) {
+            Err(TranscribeError::Load { model: m, .. }) => assert_eq!(m, model),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(w.vad_loads(), 0);
+    }
+
+    #[test]
     fn a_failed_load_is_kept_only_for_the_same_file() {
         // A load fails (no file yet); then a file appears at the path. The next request tries that file instead
         // of reporting the old failure: here it is not a model either, so whisper.cpp's own error comes back.

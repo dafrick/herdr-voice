@@ -86,7 +86,7 @@ pub fn noise_bursts(n: usize) -> Vec<f32> {
 
 /// Key presses over a quiet room: each a sharp click and a rattle of the key's spring (a few ms of decaying
 /// 2–4 kHz ringing), 8 to 14 a second, as fast typing. Loud and dense enough to pass the energy gate.
-fn typing(n: usize) -> Vec<f32> {
+pub fn typing(n: usize) -> Vec<f32> {
     let mut audio = hiss(0.001, n);
     let mut seed = 11u32;
     let mut at = 800;
@@ -103,7 +103,7 @@ fn typing(n: usize) -> Vec<f32> {
 }
 
 /// Three knocks on a door: low thuds that ring for a few hundred ms.
-fn knocks(n: usize) -> Vec<f32> {
+pub fn knocks(n: usize) -> Vec<f32> {
     let mut audio = hiss(0.001, n);
     for k in 0..3 {
         let at = 8000 + k * 4800;
