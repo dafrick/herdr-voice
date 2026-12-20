@@ -17,8 +17,9 @@ export interface StepTiming {
   releaseMs: number;
 }
 
-/** Appends `timing` to `file` as one JSON line; with no file (the variable unset), does nothing. */
-export function recordStepTiming(file: string, timing: StepTiming): void {
+/** Appends `timing` as one JSON line to the file `JOURNEY_STEP_TIMING` names; unset or empty, does nothing. */
+export function recordStepTiming(env: NodeJS.ProcessEnv, timing: StepTiming): void {
+  const file = env.JOURNEY_STEP_TIMING;
   if (!file) return;
   appendFileSync(file, `${JSON.stringify(timing)}\n`);
 }
