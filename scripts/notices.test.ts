@@ -155,6 +155,12 @@ test("the check passes when the file matches, and names the recipe when it is st
   assert.match(problems[0].message, /just notices-gen/);
   assert.equal(problems[0].file, noticesPath);
   assert.ok(problems[0].line && problems[0].line > 1, "names the first line that differs");
+  // CI shows what differs: the committed lines (-) and the generated ones (+), from the first difference to the last.
+  const changed = text.split("\n").find((l) => l.includes("demo-dep"))!;
+  assert.match(problems[0].message, new RegExp(`\n- ${changed.replace("demo-dep", "old-dep").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`));
+  assert.match(problems[0].message, new RegExp(`\n\\+ ${changed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\n|$)`));
+  const long = makeTree({ [noticesPath]: text + "x\n".repeat(500) });
+  assert.ok(checkNotices(long, gen)[0].message.split("\n").length < 60, "a long difference is cut short");
 
   assert.deepEqual(checkNotices(makeTree({}), gen).map((p) => p.rule), ["notices.missing"]);
 });
