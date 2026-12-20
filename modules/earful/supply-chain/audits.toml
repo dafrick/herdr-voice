@@ -427,12 +427,6 @@ criteria = "safe-to-deploy"
 version = "0.31.11"
 notes = "AI-agent audit. Built without features: only static repr(C) tables compile; no FFI is linked. Review: reviews/text-out.md."
 
-[[audits.whisper-rs-sys]]
-who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
-criteria = "safe-to-deploy"
-version = "0.15.0"
-notes = "AI-agent audit. Audit of the Rust, build.rs and packaging. The vendored whisper.cpp v1.8.3 / ggml (778 files, about 280k lines of C, C++, GLSL and CMake) is not audited and is assessed at tier 2, not tier 1: there is no security policy or private reporting, and no fuzzing of the whisper model loader. Packaging: crate src, build.rs, wrapper.h and Cargo.toml identical to Codeberg commit 7558e1b, whose submodule is whisper.cpp 2eeeba5 = tag v1.8.3; all 778 vendored files byte-identical to v1.8.3; no binary files. Rust: src/lib.rs only includes bindings.rs; the bundled src/bindings.rs (bindgen 0.72.1, 803 unsafe lines of extern declarations) lacks the Vulkan functions. build.rs (read in full): copies the vendored tree into OUT_DIR with fs_extra; runs bindgen on wrapper.h against the vendored headers, or copies src/bindings.rs when WHISPER_DONT_GENERATE_BINDINGS is set, and falls back to that copy with only a warning when bindgen fails; runs CMake (Release, static, no tests or examples); forwards every WHISPER_*, GGML_* and CMAKE_* environment variable as a CMake define; deletes bindings/javascript/package.json relative to the crate directory. No network by default: KleidiAI and ZenDNN fetch only when GGML_CPU_KLEIDIAI or GGML_ZENDNN is on; with vulkan, CMake builds the local vulkan-shaders-gen and compiles the 174 vendored shaders. Known memory-safety bugs in whisper.cpp v1.8.3's model loaders (a stack-buffer overflow on n_dims, out-of-bounds reads on ttype and short audio, all fixed upstream in 1.9.x) are reachable only through a model file that changed after its SHA-256 check. Conditions: harden-dependency-use task 3.1 (SHA-256 on the load path, cached by file identity), which landed in #75; tasks 1.2 and 1.3 (shipped bindings for the baseline and v3 builds, an allowlist for the release build environment with GGML_CCACHE=OFF); catalogue models only; task 8.2 (whisper.cpp >= 1.9.6, re-verified against its tag, with a new audit) by 2027-03-31 or before 0.2.0. Review: reviews/speech.md."
-
 [[audits.windowfunctions]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -671,7 +665,7 @@ end = "2027-12-15"
 
 [[trusted.itertools]]
 criteria = "safe-to-deploy"
-user-id = 1442 # Jack Wrenn (jswrenn)
+user-id = 1442
 start = "2019-10-27"
 end = "2027-06-19"
 notes = "Tier 2: our own decision. Signals: rust-itertools organisation, published by jswrenn; Scorecard 5.4 on 2026-11-30 (Maintained 10); imported safe-to-deploy deltas cover 0.10.5 to 0.14.0 but have no full-audit root. Risk review of 0.13.0: build time only (bindgen); no build.rs, proc macro, file, network, process or environment code; all 5 unsafe (either_or_both.rs insert_left/insert_right) are sound. Not reviewed: the other ~13.7k lines of safe iterator code."
