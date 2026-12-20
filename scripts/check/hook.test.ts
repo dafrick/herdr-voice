@@ -45,7 +45,7 @@ test("pre-commit runs exactly the fast checks of design 2c through just, via the
 });
 
 test("pre-push runs just quick-check, which falls back to the full just check, via the hook-env wrapper", () => {
-  assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["quick-check"]);
+  assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["quick-check --stdin"]);
 });
 
 test("hook-env unsets every GIT_* variable, whatever its name, and keeps the rest", () => {
@@ -62,7 +62,7 @@ test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook 
   const dump = "    @env | grep '^GIT_' > {{justfile_directory()}}/seen-$HOOK.txt || true\n";
   const recipes = fastChecks.map((c) => `${c}:\n    @true\n`).join("\n").replace("fmt-check:\n    @true\n", `fmt-check:\n${dump.replace("$HOOK", "commit")}`);
   const pushed = "    @cat > {{justfile_directory()}}/pushed.txt\n";
-  const root = hookTree({ justfile: `${recipes}\nquick-check:\n${dump.replace("$HOOK", "push")}${pushed}`, "a.txt": "x\n" });
+  const root = hookTree({ justfile: `${recipes}\nquick-check *flags:\n${dump.replace("$HOOK", "push")}${pushed}`, "a.txt": "x\n" });
   const remote = makeTree({});
   const git = (cwd: string, ...args: string[]) =>
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env });
