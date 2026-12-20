@@ -68,7 +68,7 @@ dev-clean:
 fmt:
     node scripts/check/rust.ts fmt
 
-# Install the git hooks (lefthook.yml) in this clone: `just check` before each push, the fast checks before each commit
+# Install the git hooks (lefthook.yml) in this clone: `just quick-check` before each push, the fast checks before each commit
 [group('dev')]
 hook-install:
     lefthook install
@@ -113,15 +113,22 @@ check:
     done
     echo "check: all passed"
 
-# Check that the Rust code of every module is formatted (rustfmt); `just fmt` fixes it
+# Run the checks the changes since origin/main can affect, or all of `just check` when it cannot tell (the pre-push hook; no journeys or model tests: CI runs those)
 [group('check')]
-fmt-check:
-    node scripts/check/rust.ts fmt-check
+quick-check:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts
 
-# Lint every module's Rust code with clippy; every warning is an error
+# Check that the Rust code of every module, or of the modules named, is formatted (rustfmt); `just fmt` fixes it
 [group('check')]
-lint-check:
-    node scripts/check/rust.ts lint-check
+[positional-arguments]
+fmt-check *modules:
+    node scripts/check/rust.ts fmt-check "$@"
+
+# Lint the Rust code of every module, or of the modules named, with clippy; every warning is an error
+[group('check')]
+[positional-arguments]
+lint-check *modules:
+    node scripts/check/rust.ts lint-check "$@"
 
 # Check the mod's earful.lock.json online against the Earful release it names (ADR 0016; CI when it changes, and the mod's release)
 [group('release')]

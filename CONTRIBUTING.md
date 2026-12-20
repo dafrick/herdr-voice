@@ -112,8 +112,8 @@ Every task is a `just` recipe (ADR 0004). Run `just help` to list them with what
 repo root: inside a module folder it finds only that module's `justfile`. Caveats:
 
 - `just check` runs every check CI runs. A check whose tool is missing is a note locally but a failure in CI.
-- Run `just hook-install` once per clone. Before each push the hook runs `just check`; never skip it
-  (`--no-verify`, `LEFTHOOK=0`). Before each commit it runs the fast checks on the working tree, not only on what is
+- Run `just hook-install` once per clone. Before each push the hook runs `just quick-check`, which falls back to
+  `just check` when it cannot tell what a change affects; never skip it (`--no-verify`, `LEFTHOOK=0`). Before each commit it runs the fast checks on the working tree, not only on what is
   staged.
 - `just model-test` is not in `just check`: run it before pushing a change to the paths in
   `modules/earful/tests/models/PATHS`.
@@ -122,7 +122,8 @@ repo root: inside a module folder it finds only that module's `justfile`. Caveat
 - A check that wraps a tool has a test that runs the tool on a deliberately broken fixture (helpers in
   `scripts/lib/tools.ts`).
 
-**Test locally, not in CI.** See `just check` pass before every push, including to draft pull requests. A red CI run
+**Test locally, not in CI.** See the pre-push hook pass before every push, including to draft pull requests; it
+leaves journeys to CI, so run `just journey-run` yourself when you change what a journey shows. A red CI run
 means the change was pushed untested. When CI fails on something that passed locally, treat it as a bug (an
 environment difference or a flaky test), not something to rerun until green.
 

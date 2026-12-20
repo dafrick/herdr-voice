@@ -11,24 +11,38 @@ import type { ToolProblem } from "../lib/tools.ts";
  */
 export const suppressionLints = ["-D", "clippy::allow_attributes", "-D", "clippy::allow_attributes_without_reason"];
 
-/** Runs `cargo <args>` for each workspace and returns one problem per workspace that fails. */
-function eachWorkspace(root: string, rule: string, message: string, args: (manifest: string) => string[]): ToolProblem[] {
-  return cargoWorkspaces(root).flatMap((manifest) => {
+/**
+ * The workspaces of the named modules, or every one when none is named. A name that is not a Rust module throws, so a
+ * typo cannot pass by checking nothing.
+ */
+export function workspacesOf(root: string, modules: string[]): string[] {
+  const all = cargoWorkspaces(root);
+  if (modules.length === 0) return all;
+  return modules.map((m) => {
+    const manifest = `modules/${m}/Cargo.toml`;
+    if (!all.includes(manifest)) throw new Error(`${m} is not a module with a Cargo.toml (${all.join(", ")})`);
+    return manifest;
+  });
+}
+
+/** Runs `cargo <args>` for each workspace (of `modules`, or all) and returns one problem per workspace that fails. */
+function eachWorkspace(root: string, rule: string, message: string, args: (manifest: string) => string[], modules: string[] = []): ToolProblem[] {
+  return workspacesOf(root, modules).flatMap((manifest) => {
     // From the module's folder, so cargo reads that module's .cargo/config.toml.
     const r = run("cargo", args(join(root, manifest)), { cwd: join(root, dirname(manifest)) });
     return r.status === 0 ? [] : [{ file: manifest, rule, message, output: r.output }];
   });
 }
 
-/** fmt-check: `cargo fmt --check` in every workspace. */
-export function checkFmt(root: string): ToolProblem[] {
+/** fmt-check: `cargo fmt --check` in every workspace, or in the named modules' only. */
+export function checkFmt(root: string, modules: string[] = []): ToolProblem[] {
   return eachWorkspace(root, "fmt.rustfmt", "not formatted; run `just fmt`", (m) => [
     "fmt",
     "--all",
     "--check",
     "--manifest-path",
     m,
-  ]);
+  ], modules);
 }
 
 /** `just fmt`: rustfmt rewrites every workspace in place. */
@@ -42,9 +56,9 @@ function clippy(manifest: string, lints: string[]): string[] {
 }
 
 /** lint-check: clippy with every warning an error (`-D warnings`), including the suppression lints. */
-export function checkLint(root: string): ToolProblem[] {
+export function checkLint(root: string, modules: string[] = []): ToolProblem[] {
   return eachWorkspace(root, "lint.clippy", "clippy or the compiler found problems (above)", (m) =>
-    clippy(m, ["-D", "warnings", ...suppressionLints]),
+    clippy(m, ["-D", "warnings", ...suppressionLints]), modules,
   );
 }
 
@@ -56,12 +70,12 @@ export function checkRustSuppressions(root: string): ToolProblem[] {
 }
 
 if (import.meta.main) {
-  const which = process.argv[2];
+  const [which, ...modules] = process.argv.slice(2);
   if (which === "fmt") reportTool("fmt", formatAll(repoRoot));
-  else if (which === "fmt-check") reportTool("fmt-check", checkFmt(repoRoot));
-  else if (which === "lint-check") reportTool("lint-check", checkLint(repoRoot));
+  else if (which === "fmt-check") reportTool("fmt-check", checkFmt(repoRoot, modules));
+  else if (which === "lint-check") reportTool("lint-check", checkLint(repoRoot, modules));
   else {
-    console.error("usage: rust.ts fmt|fmt-check|lint-check");
+    console.error("usage: rust.ts fmt | fmt-check [module...] | lint-check [module...]");
     process.exitCode = 2;
   }
 }

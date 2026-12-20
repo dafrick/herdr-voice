@@ -1,4 +1,5 @@
-// The git hooks (design 2c): pre-commit runs the fast checks, pre-push runs the full `just check`, both through just,
+// The git hooks (design 2c, fast-checks design 1): pre-commit runs the fast checks, pre-push runs `just quick-check`,
+// both through just,
 // and a failure stops the commit or the push.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -43,8 +44,8 @@ test("pre-commit runs exactly the fast checks of design 2c through just, via the
   assert.deepEqual(hookRuns("pre-commit").map(recipeOf), fastChecks);
 });
 
-test("pre-push runs the full just check, as CI does, via the hook-env wrapper", () => {
-  assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["check"]);
+test("pre-push runs just quick-check, which falls back to the full just check, via the hook-env wrapper", () => {
+  assert.deepEqual(hookRuns("pre-push").map(recipeOf), ["quick-check"]);
 });
 
 test("hook-env unsets every GIT_* variable, whatever its name, and keeps the rest", () => {
@@ -60,7 +61,7 @@ test("hook-env unsets every GIT_* variable, whatever its name, and keeps the res
 test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook variables", () => {
   const dump = "    @env | grep '^GIT_' > {{justfile_directory()}}/seen-$HOOK.txt || true\n";
   const recipes = fastChecks.map((c) => `${c}:\n    @true\n`).join("\n").replace("fmt-check:\n    @true\n", `fmt-check:\n${dump.replace("$HOOK", "commit")}`);
-  const root = hookTree({ justfile: `${recipes}\ncheck:\n${dump.replace("$HOOK", "push")}`, "a.txt": "x\n" });
+  const root = hookTree({ justfile: `${recipes}\nquick-check:\n${dump.replace("$HOOK", "push")}`, "a.txt": "x\n" });
   const remote = makeTree({});
   const git = (cwd: string, ...args: string[]) =>
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", env });
