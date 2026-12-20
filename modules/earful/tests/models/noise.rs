@@ -128,8 +128,9 @@ struct Case {
 ///
 /// The word error rate limits: on whisper-rs with 4 threads (2026-12) the full pipeline gave, for `tiny` and
 /// `base`, 28.6% and 28.6% on the preamble ("LibreVox" for "LibriVox", 2 of 7 words), 12.9% and 0% on the Raven
-/// and 41.9% and 22.6% on the Erlkönig, with or without the fan after. The limits are the accuracy test's
-/// (`accuracy.rs`, which allow a few words for other machines and engines) and, for the 7-word preamble, 3 words.
+/// and 41.9% and 22.6% on the Erlkönig, with or without the fan after. The limits leave a few words of room: the
+/// accuracy test's for the Raven (`accuracy.rs`), 50% and 30% for the Erlkönig (31 words), and 3 words for the
+/// 7-word preamble.
 fn no_speech_cases() -> Vec<Case> {
     let s = 16_000;
     let hum: Vec<f32> = (0..s * 3)
@@ -160,7 +161,7 @@ fn no_speech_cases() -> Vec<Case> {
             "de-erlkoenig",
             "de",
             crate::accuracy::ERLKOENIG,
-            [0.60, 0.35],
+            [0.50, 0.30],
         ),
     ] {
         let speech = fixture(&format!("{name}.wav"));
@@ -208,6 +209,13 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
     })
 }
 
+/// What these checks test: the noise checks guard the pipeline as a whole (energy gate, voice activity model,
+/// both no-speech rules), and after the switch the voice activity model runs on transcribe-cpp too, so they test
+/// the switch; they do not single out the per-segment rule, since the gate and the voice activity model stop every
+/// noise case before Whisper. That rule is tested only by the speech check that every segment is kept. On
+/// whisper-rs 0.16 and whisper.cpp 1.8.3 the per-segment no-speech probability is 0.0 for every segment of these
+/// cases, so the rule built on it never fired, and the switch loses nothing there.
+///
 /// Why the full pipeline's outcome `now` falls behind the baseline's `before` for a case, if it does. Noise and
 /// silence: nothing delivered where the baseline delivered nothing. Speech: the text within its word error rate
 /// limit, and every segment that is not an annotation kept. The exact words are not compared.
