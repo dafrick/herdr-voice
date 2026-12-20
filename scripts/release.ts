@@ -15,6 +15,7 @@
 // dev shell's own compiler links against Nix's newer glibc, so release builds link with zig through
 // cargo-zigbuild, which targets glibc 2.35 (`<triple>.2.35`) and links its own C++ runtime statically. `elfCheck`
 // verifies the result.
+import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -70,8 +71,26 @@ export function hostArch(nodeArch = process.arch): Arch {
 const ggmlV3 = ["GGML_SSE42", "GGML_AVX", "GGML_AVX2", "GGML_FMA", "GGML_F16C", "GGML_BMI2"];
 
 /**
- * What `earful version --json` must report as `cpu_features` (ggml's compile-time CPU features) for each variant,
- * so the smoke test proves the GGML_* settings reached CMake and ggml's CPU backend is linked.
+ * The CMake switches of a variant's speech engine (switch-to-transcribe-cpp design 3). transcribe-cpp-sys passes
+ * no GGML_* variable to CMake, only TRANSCRIBE_CMAKE_ARGS (and CMAKE_ARGS), so the CPU level goes here; without it
+ * ggml builds for the build machine (GGML_NATIVE). Always: no -march=native, no OpenMP (zig has no libgomp, and
+ * ggml's own thread pool needs no extra library) and no compiler cache (ggml compiles through a ccache or sccache it
+ * finds on PATH unless told not to). x86_64 v3: x86-64-v3; the baseline and Vulkan builds: every SIMD switch above
+ * SSE2 off. aarch64: no CPU switch. The `vulkan` feature turns on the Vulkan backend itself.
+ */
+export function transcribeCmakeArgs(arch: Arch, variant: Variant): string[] {
+  const args = ["-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF"];
+  if (arch === "x86_64") {
+    if (variant === "v3") args.push(...ggmlV3.map((k) => `-D${k}=ON`));
+    else args.push("-DTRANSCRIBE_X86_CONSERVATIVE=ON", ...ggmlV3.map((k) => `-D${k}=OFF`));
+  }
+  return args;
+}
+
+/**
+ * What `earful version --json` must report as `cpu_features` (the CPU switches the build passed, recorded when
+ * Earful is compiled) for each variant, so the smoke test proves each build got its own settings. That they reached
+ * ggml is what the instruction scan proves (`instructionProblems`).
  */
 export function featureProblems(arch: Arch, variant: Variant, features: string[] | null | undefined): string[] {
   if (!Array.isArray(features)) return ["reports no cpu_features: ggml's CPU backend is not in the binary"];
@@ -88,16 +107,13 @@ export function featureProblems(arch: Arch, variant: Variant, features: string[]
 }
 
 /**
- * The environment of a variant's build. [env] in .cargo/config.toml sets the v3 flags only where they are unset, so
- * every flag is set here. OpenMP is off: zig has no libgomp, and ggml's own thread pool needs no extra library.
+ * The environment of a variant's build. [env] in .cargo/config.toml sets the engine's v3 switches only where they
+ * are unset, so the variant's own are set here (`transcribeCmakeArgs`).
  */
 export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = ""): Record<string, string> {
   const env: Record<string, string> = {
     CARGO_TARGET_DIR: targetDir,
-    GGML_NATIVE: "OFF",
-    GGML_OPENMP: "OFF",
-    // ggml compiles through a ccache or sccache it finds on PATH unless told not to.
-    GGML_CCACHE: "OFF",
+    TRANSCRIBE_CMAKE_ARGS: transcribeCmakeArgs(arch, variant).join(" "),
     // ggml's CMake asks git for the commit; without a ceiling git walks up from the build folder into this repo and
     // records its commit (and `-dirty`) in the binary. With it, ggml records "unknown".
     GIT_CEILING_DIRECTORIES: targetDir,
@@ -114,25 +130,20 @@ export function buildEnv(arch: Arch, variant: Variant, targetDir: string, vulkan
     // Outranks every source of rustflags, cargo config files included; the Vulkan build sets its own below.
     CARGO_ENCODED_RUSTFLAGS: "",
   };
-  // whisper-rs-sys's shipped bindings cover the CPU builds, so bindgen, libclang and clang need not run there. They
-  // lack the Vulkan functions, so the Vulkan build still generates its own. They were generated for x86_64 Linux;
-  // their layout asserts hold on aarch64 too (the aarch64 build compiles them), and the one type that differs there,
-  // `wchar_t` (signed in them, unsigned on aarch64), Earful does not use.
-  if (variant !== "vulkan") env.WHISPER_DONT_GENERATE_BINDINGS = "1";
-  // whisper-rs-sys asks for -lvulkan without a search path; in the dev shell Nix's compiler wrapper supplies it,
-  // zig does not. Linking only records libvulkan.so.1; at run time the system's loader is used.
+  // The Vulkan loader's folder, for -lvulkan: in the dev shell Nix's compiler wrapper supplies it, zig does not.
+  // Linking only records libvulkan.so.1; at run time the system's loader is used.
   if (variant === "vulkan") env.CARGO_ENCODED_RUSTFLAGS = ["-L", `native=${vulkanLibDir}`].join("\x1f");
   // cargo-zigbuild and zig keep their caches in XDG_CACHE_HOME; keep them beside the build.
   env.XDG_CACHE_HOME = join(targetDir, "..", "cache");
-  if (arch === "x86_64") for (const k of ggmlV3) env[k] = variant === "v3" ? "ON" : "OFF";
   return env;
 }
 
 /**
  * What a release build may take from this process's environment; everything else is dropped. A denylist would let
  * through whatever it forgot: `RUSTC_WRAPPER`, `RUSTFLAGS`, `CC`, `CFLAGS` and the cc crate's `TARGET_`/`HOST_`/
- * `_<target>` forms, `CMAKE_*`, `GGML_*` and `WHISPER_*` (whisper-rs-sys hands every one to CMake), `AWS_LC_SYS_*`,
- * `OPENSSL_*` (aws-lc-sys's system detection), `BINDGEN_EXTRA_CLANG_ARGS`. The build sets its own (`buildEnv`), zig
+ * `_<target>` forms, `CMAKE_*` (the cmake crate's), `TRANSCRIBE_DIR` (transcribe-cpp-sys then links whatever library
+ * is there instead of its bundled source), `TRANSCRIBE_CMAKE_ARGS` and `CMAKE_ARGS` (handed to CMake verbatim),
+ * `AWS_LC_SYS_*`, `OPENSSL_*` (aws-lc-sys's system detection). The build sets its own (`buildEnv`), zig
  * needs no flags, and cargo-zigbuild sets the target compiler itself.
  *
  * Kept: the user's basics; where cargo keeps crates and how TLS finds its roots, to fetch them; the Nix compiler,
@@ -151,8 +162,6 @@ const buildAllowed = [
   // Not PKG_CONFIG: it names a program whose output becomes link flags, as CC does; the crate finds `pkg-config` on PATH.
   /^(PKG_CONFIG_PATH|NIXPKGS_CMAKE_PREFIX_PATH)$/,
 ];
-/** What only the Vulkan build may take as well: it is the one that runs bindgen, which needs libclang. */
-const bindgenAllowed = /^(LIBCLANG_PATH|BINDGEN_EXTRA_CLANG_ARGS(_.+)?)$/;
 
 /**
  * The whole environment of a variant's build: the variables of `base` (this process's) that `buildAllowed` keeps,
@@ -161,7 +170,7 @@ const bindgenAllowed = /^(LIBCLANG_PATH|BINDGEN_EXTRA_CLANG_ARGS(_.+)?)$/;
  */
 export function buildProcessEnv(arch: Arch, variant: Variant, targetDir: string, vulkanLibDir = "", base: NodeJS.ProcessEnv = cleanGitEnv()): Record<string, string> {
   const env: Record<string, string> = {};
-  const allowed = (k: string) => buildAllowed.some((re) => re.test(k)) || (variant === "vulkan" && bindgenAllowed.test(k));
+  const allowed = (k: string) => buildAllowed.some((re) => re.test(k));
   for (const [k, v] of Object.entries(base)) if (v !== undefined && allowed(k)) env[k] = v;
   return { ...env, ...buildEnv(arch, variant, targetDir, vulkanLibDir) };
 }
@@ -171,26 +180,17 @@ export type BuildOutput = { crate: string; text: string };
 
 /**
  * What the build scripts' output says went wrong for a release: aws-lc-sys linked a system AWS-LC instead of its
- * bundled source, or whisper-rs-sys's bindgen failed and it fell back to its shipped bindings. Cargo shows a
- * registry crate's warnings only with `-vv`, so these are read from the files cargo keeps them in.
+ * bundled source, or transcribe-cpp-sys linked a prebuilt library (`TRANSCRIBE_DIR`, whose link manifest only that
+ * path watches) instead of building its bundled source. Cargo shows a registry crate's output only with `-vv`, so
+ * these are read from the files cargo keeps them in.
  */
 export function buildOutputProblems(outputs: BuildOutput[]): string[] {
   const out: string[] = [];
   for (const { crate, text } of outputs) {
     if (crate === "aws-lc-sys" && /Auto-detected system-installed AWS-LC/.test(text)) out.push("aws-lc-sys linked a system AWS-LC, not its bundled source");
-    if (crate === "whisper-rs-sys" && /Unable to generate bindings/.test(text)) out.push("whisper-rs-sys could not generate its bindings and used the shipped ones");
+    if (crate === "transcribe-cpp-sys" && /^cargo:rerun-if-changed=.*transcribe-link\.json$/m.test(text)) out.push("transcribe-cpp-sys linked a prebuilt library (TRANSCRIBE_DIR), not its bundled source");
   }
   return out;
-}
-
-/**
- * Whether whisper-rs-sys's bindings in `outDir` are its shipped ones: the CPU builds must use those
- * (`WHISPER_DONT_GENERATE_BINDINGS`), so a different file means bindgen ran.
- */
-export function shippedBindingsProblems(variant: Variant, generated: string[], shipped: string): string[] {
-  if (variant === "vulkan") return [];
-  if (!generated.length) return ["whisper-rs-sys wrote no bindings.rs"];
-  return generated.some((g) => g !== shipped) ? ["whisper-rs-sys generated its bindings instead of using the shipped ones"] : [];
 }
 
 /** The library the bundled AWS-LC of aws-lc-sys `version` links as: its `links` name, `aws_lc_<version>`, plus `_crypto`. */
@@ -198,10 +198,9 @@ export function bundledAwsLcLib(version: string): string {
   return `aws_lc_${version.replaceAll(".", "_")}_crypto`;
 }
 
-/** What the build scripts need to be checked against: the locked aws-lc-sys version and whisper-rs-sys's shipped bindings. */
+/** What the build scripts need to be checked against: the locked aws-lc-sys version. */
 export interface BuildScriptsExpect {
   awsLcSysVersion: string;
-  shippedBindings: string;
 }
 
 /**
@@ -209,11 +208,10 @@ export interface BuildScriptsExpect {
  * there, so a missing or moved output fails rather than passes:
  * - aws-lc-sys's newest run must link its bundled AWS-LC (`static=aws_lc_<version>_crypto`) and must not report a
  *   system one;
- * - whisper-rs-sys's newest run must be there for every variant and must not have fallen back to its shipped
- *   bindings; for the CPU builds, its `bindings.rs` must be the shipped one.
+ * - transcribe-cpp-sys's newest run must be there and must have built its bundled source.
  * Only the newest run of each counts, so a reused target folder with runs of an older crate version still checks.
  */
-export function buildScriptsProblems(buildDir: string, variant: Variant, expect: BuildScriptsExpect): string[] {
+export function buildScriptsProblems(buildDir: string, expect: BuildScriptsExpect): string[] {
   const units = existsSync(buildDir) ? buildScriptUnits(buildDir) : [];
   const problems: string[] = [];
   const aws = newestRun(units, "aws-lc-sys");
@@ -224,14 +222,102 @@ export function buildScriptsProblems(buildDir: string, variant: Variant, expect:
     const lib = bundledAwsLcLib(expect.awsLcSysVersion);
     if (!text.split("\n").includes(`cargo:rustc-link-lib=static=${lib}`)) problems.push(`aws-lc-sys did not link its bundled AWS-LC (no static ${lib})`);
   }
-  const whisper = newestRun(units, "whisper-rs-sys");
-  if (!whisper) problems.push(`found no whisper-rs-sys build script output in ${buildDir}`);
-  else {
-    problems.push(...buildOutputProblems([{ crate: "whisper-rs-sys", text: readFileSync(whisper.output, "utf8") }]));
-    const bindings = join(whisper.out, "bindings.rs");
-    problems.push(...shippedBindingsProblems(variant, existsSync(bindings) ? [readFileSync(bindings, "utf8")] : [], expect.shippedBindings));
-  }
+  const engine = newestRun(units, "transcribe-cpp-sys");
+  if (!engine) problems.push(`found no transcribe-cpp-sys build script output in ${buildDir}`);
+  else problems.push(...buildOutputProblems([{ crate: "transcribe-cpp-sys", text: readFileSync(engine.output, "utf8") }]));
   return problems;
+}
+
+/** The newest transcribe-cpp-sys build script run's static libraries (its `cmake --install` prefix's `lib/*.a`). */
+export function engineLibraries(buildDir: string): string[] {
+  const units = existsSync(buildDir) ? buildScriptUnits(buildDir) : [];
+  const engine = newestRun(units, "transcribe-cpp-sys");
+  const lib = engine ? join(engine.out, "lib") : "";
+  if (!lib || !existsSync(lib)) return [];
+  return readdirSync(lib).filter((f) => /^lib.+\.a$/.test(f)).sort().map((f) => join(lib, f));
+}
+
+/** What the instruction scan found in one library: VEX- or EVEX-encoded instructions, AVX2 ones among them, and a few of them. */
+export interface LibraryScan {
+  lib: string;
+  vex: number;
+  avx2: number;
+  sample: string[];
+}
+
+/** The x86 prefixes that may come before a VEX or EVEX prefix: segment overrides and the address-size override. */
+const vexLeading = new Set(["26", "2e", "36", "3e", "64", "65", "67"]);
+
+/**
+ * Counts the VEX- and EVEX-encoded instructions in `objdump -d -w` output (x86_64), by their encoding: after any
+ * segment or address-size prefix, the first byte is c4 or c5 (VEX: AVX, AVX2, FMA, F16C, BMI2) or 62 (EVEX:
+ * AVX-512), which in 64-bit mode is never a legacy instruction. Among them, AVX2 ones are integer and permute
+ * instructions on ymm registers (`vp…`, gathers, `vinserti128`/`vextracti128`), not AVX's `vpermil…` and
+ * `vperm2f128`.
+ */
+export function scanDisassembly(text: string): Omit<LibraryScan, "lib"> {
+  let vex = 0;
+  let avx2 = 0;
+  const sample: string[] = [];
+  for (const line of text.split("\n")) {
+    const m = /^\s*[0-9a-f]+:\t((?:[0-9a-f]{2} )*[0-9a-f]{2})\s*\t(.*)$/.exec(line);
+    if (!m) continue;
+    const bytes = m[1].split(" ");
+    let i = 0;
+    while (i < bytes.length && vexLeading.has(bytes[i])) i++;
+    if (!["c4", "c5", "62"].includes(bytes[i])) continue;
+    vex++;
+    const insn = m[2].trim().replace(/\s+/g, " ");
+    if (sample.length < 5) sample.push(insn);
+    const mnemonic = insn.split(" ")[0];
+    const isAvx2 = /%ymm/.test(insn) && (/^vp/.test(mnemonic) || /^v(p?gather|inserti128|extracti128)/.test(mnemonic)) && !/^vperm(il|2f128)/.test(mnemonic);
+    if (isAvx2) avx2++;
+  }
+  return { vex, avx2, sample };
+}
+
+/**
+ * Whether the engine's static libraries hold the CPU level the variant asked for (switch-to-transcribe-cpp design
+ * 3): on x86_64 the baseline's and the Vulkan build's (baseline CPU code) must hold no VEX or EVEX instruction, and
+ * the v3 build's must hold AVX2 ones. The Rust part of the binary holds AVX code that picks its path at run time
+ * (AWS-LC, the standard library), so only the engine's libraries are scanned. aarch64 builds have no such levels.
+ */
+export function instructionProblems(arch: Arch, variant: Variant, scans: LibraryScan[]): string[] {
+  if (arch !== "x86_64") return [];
+  if (!scans.length) return ["found no static library of the engine to scan"];
+  const out: string[] = [];
+  if (variant === "v3") {
+    if (!scans.some((s) => s.avx2 > 0)) out.push(`the v3 build's libraries (${scans.map((s) => basename(s.lib)).join(", ")}) hold no AVX2 instruction: its CPU switches did not reach ggml`);
+    return out;
+  }
+  for (const s of scans) {
+    if (s.vex > 0) out.push(`${basename(s.lib)} holds ${s.vex} VEX or EVEX instruction${s.vex === 1 ? "" : "s"}, beyond the x86-64 baseline (${s.sample.join("; ")})`);
+  }
+  return out;
+}
+
+/** Disassembles each library with objdump and checks the variant's CPU level, failing the release on any problem. */
+function instructionScan(buildDir: string, arch: Arch, variant: Variant): void {
+  if (arch !== "x86_64") return;
+  const scans: LibraryScan[] = [];
+  for (const lib of engineLibraries(buildDir)) {
+    // Only the lines that start with a VEX or EVEX prefix: the whole disassembly is too large to hold.
+    const r = spawnSync("sh", ["-c", 'objdump -d -w "$1" | grep -E "^\s+[0-9a-f]+:\s+((26|2e|36|3e|64|65|67) )*(c4|c5|62) " || true', "sh", lib], { encoding: "utf8", maxBuffer: 1 << 30 });
+    if (r.status !== 0 || r.error) fail(`objdump ${lib} failed: ${r.error?.message ?? r.stderr}`);
+    scans.push({ lib, ...scanDisassembly(r.stdout) });
+  }
+  const problems = instructionProblems(arch, variant, scans);
+  if (problems.length) fail(problems.join("\n"));
+  console.log(`release: instruction scan: ${scans.map((s) => `${basename(s.lib)} ${s.vex} VEX/EVEX, ${s.avx2} AVX2`).join("; ")}: as expected for ${variant}`);
+}
+
+/**
+ * No build script may run bindgen (switch-to-transcribe-cpp design 3): transcribe-cpp-sys ships its bindings for
+ * every variant. `tree` is `cargo tree -e normal,build --prefix none` output for the variant's build.
+ */
+export function bindgenProblems(tree: string): string[] {
+  const found = [...new Set(tree.split("\n").map((l) => /^bindgen v(\S+)/.exec(l.trim())?.[1]).filter((v) => v !== undefined))];
+  return found.map((v) => `the build runs bindgen ${v}; transcribe-cpp-sys ships its bindings, so no build script may generate any`);
 }
 
 /** The newest run of `crate`'s build script among `units`: the one whose output was written last. */
@@ -291,14 +377,10 @@ export function registryCratePath(cargoHome: string, name: string, version: stri
 }
 
 /** The build-script check for the release build in `buildDir`, failing the release on any problem. */
-function buildScriptsCheck(root: string, buildDir: string, variant: Variant, cargoHome: string): void {
+function buildScriptsCheck(root: string, buildDir: string): void {
   const lock = readFileSync(join(root, "modules", "earful", "Cargo.lock"), "utf8");
   const version = (name: string) => lockedVersion(lock, name) ?? fail(`${name} is not in Earful's Cargo.lock once`);
-  const whisperDir = registryCratePath(cargoHome, "whisper-rs-sys", version("whisper-rs-sys")) ?? fail(`whisper-rs-sys ${version("whisper-rs-sys")} is not in ${cargoHome}/registry/src`);
-  const problems = buildScriptsProblems(buildDir, variant, {
-    awsLcSysVersion: version("aws-lc-sys"),
-    shippedBindings: readFileSync(join(whisperDir, "src", "bindings.rs"), "utf8"),
-  });
+  const problems = buildScriptsProblems(buildDir, { awsLcSysVersion: version("aws-lc-sys") });
   if (problems.length) fail(`${problems.join("\n")}\n(after a crate bump, a reused target folder may need \`cargo clean\`)`);
 }
 
@@ -333,6 +415,14 @@ export function variantFeatures(variant: Variant): string[] {
 export function buildArgs(arch: Arch, variant: Variant): string[] {
   const args = ["zigbuild", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--bin", "earful"];
   args.push("--target", `${arch}-unknown-linux-gnu.${glibc}`);
+  const features = variantFeatures(variant);
+  if (features.length) args.push("--features", features.join(","));
+  return args;
+}
+
+/** The `cargo tree` arguments that list what a variant's build compiles and runs, build scripts' dependencies included. */
+export function treeArgs(arch: Arch, variant: Variant): string[] {
+  const args = ["tree", "--locked", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "-e", "normal,build", "--prefix", "none", "--target", `${arch}-unknown-linux-gnu`];
   const features = variantFeatures(variant);
   if (features.length) args.push("--features", features.join(","));
   return args;
@@ -490,12 +580,18 @@ export function earfulBuild(root: string, variant: Variant, runner: CommandRunne
   const configs = foreignCargoConfigs(root, cargoHome);
   if (configs.length) fail(`cargo would read ${configs.join(", ")}, which can set a rustc wrapper, rustflags or [env] for the release build; move it away to build a release`);
   const vulkanLibDir = variant === "vulkan" ? must(run("pkg-config", ["--variable=libdir", "vulkan"], { cwd: root }), "pkg-config vulkan").stdout.trim() : "";
-  const r = run("cargo", buildArgs(arch, variant), { cwd: root, env: buildProcessEnv(arch, variant, targetDir, vulkanLibDir), exactEnv: true });
+  const env = buildProcessEnv(arch, variant, targetDir, vulkanLibDir);
+  const tree = must(run("cargo", treeArgs(arch, variant), { cwd: root, env, exactEnv: true }), "cargo tree");
+  const bindgen = bindgenProblems(tree.stdout);
+  if (bindgen.length) fail(bindgen.join("\n"));
+  const r = run("cargo", buildArgs(arch, variant), { cwd: root, env, exactEnv: true });
   process.stdout.write(r.output);
   if (r.status !== 0) fail(`the ${variant} build failed`);
   const out = builtBinary(root, arch, variant);
   mkdirSync(join(out, ".."), { recursive: true });
-  buildScriptsCheck(root, join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build"), variant, cargoHome);
+  const buildDir = join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build");
+  buildScriptsCheck(root, buildDir);
+  instructionScan(buildDir, arch, variant);
   copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
   elfCheck(out, arch, variant);
 }

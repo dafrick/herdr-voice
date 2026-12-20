@@ -1,5 +1,5 @@
-//! The Whisper backend: whisper.cpp through whisper-rs (ADR 0014), on one dedicated worker thread that owns the
-//! loaded model and its decoding state and keeps them warm across sessions (design 3).
+//! The Whisper backend: Whisper models run by transcribe.cpp through transcribe-cpp (ADR 0022), on one dedicated
+//! worker thread that owns the loaded model and its session and keeps them warm across sessions (design 3).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -8,8 +8,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+use transcribe_cpp::{
+    Backend, Model, ModelOptions, RunExtension, RunOptions, Session, SessionOptions, TimestampKind,
+    WhisperRunOptions,
 };
 
 use super::silence::{self, Segment};
@@ -18,9 +19,45 @@ use super::{
     CheckedFile, FileId, Language, Request, TranscribeError, Transcriber, Transcript, Vad, prompt,
 };
 
-/// Whether whisper.cpp knows `code` as a language (for config validation).
+/// The language codes of Whisper's models, in the engine's order (transcribe.cpp's Whisper table, the same as
+/// whisper.cpp's). transcribe-cpp has no lookup without a loaded model, so Earful keeps its own list, and only codes
+/// are known: a full name such as `english` is not (switch-to-transcribe-cpp design 8).
+const WHISPER_LANGUAGES: &[&str] = &[
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
+    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
+    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
+    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
+    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
+    "ha", "ba", "jw", "su", "yue",
+];
+
+/// Whether Whisper knows `code` as a language (for config validation).
 pub fn known_language(code: &str) -> bool {
-    !code.contains('\0') && whisper_rs::get_lang_id(code).is_some()
+    WHISPER_LANGUAGES.contains(&code)
+}
+
+/// Turns transcribe.cpp's and ggml's log off, once per process, before the first model or device call. Earful has
+/// no log of its own (it writes a few `earful: ...` lines to stderr), and the library's lines can hold fragments of
+/// the transcript, which nothing may log (speech-transcription spec). `clippy.toml` bans turning it on.
+pub fn quiet_logging() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(transcribe_cpp::disable_logging);
+}
+
+/// How a Whisper model is loaded: on `device` (the Vulkan GPU [`crate::variant::gpu`] chose) or the CPU, and read
+/// into memory, never mapped, so nothing written to the file after its check reaches the engine (design 4).
+fn model_options(device: Option<transcribe_cpp::Device>) -> ModelOptions {
+    ModelOptions {
+        backend: if device.is_some() {
+            Backend::Vulkan
+        } else {
+            Backend::Cpu
+        },
+        device,
+        no_mmap: true,
+        ..ModelOptions::default()
+    }
 }
 
 enum Job {
@@ -42,8 +79,10 @@ struct Shared {
     vad_loads: AtomicU64,
     /// Whisper inferences started so far.
     inferences: AtomicU64,
-    /// Whisper inferences stopped by the abort callback.
+    /// Whisper inferences a cancel stopped.
     aborts: AtomicU64,
+    /// The engine's cancel token of the running inference, which dropping the transcriber cancels.
+    running: Mutex<Option<transcribe_cpp::CancelToken>>,
     /// Decoding settings built so far ([`ParamsCache`]).
     param_builds: AtomicU64,
     /// The VAD model, when not the one next to each request's Whisper model ([`Vad::Own`]).
@@ -128,9 +167,7 @@ impl WhisperTranscriber {
     }
 
     fn start(shared: Shared) -> Result<Self, TranscribeError> {
-        // Route whisper.cpp's and ggml's logging through whisper-rs, which drops it: it can print fragments of the
-        // transcript, and nothing may log transcript text (speech-transcription spec).
-        whisper_rs::install_logging_hooks();
+        quiet_logging();
         let shared = Arc::new(shared);
         let (tx, worker) = spawn(&shared)?;
         Ok(Self {
@@ -162,14 +199,12 @@ impl WhisperTranscriber {
         self.shared.inferences.load(Ordering::Relaxed)
     }
 
-    /// How many Whisper inferences a cancel stopped through whisper's abort callback (rather than letting them run
-    /// to the end).
+    /// How many Whisper inferences a cancel stopped (rather than letting them run to the end).
     pub fn aborts(&self) -> u64 {
         self.shared.aborts.load(Ordering::Relaxed)
     }
 
-    /// How many times the decoding settings were built: once per language and vocabulary in a row, since
-    /// whisper-rs leaks the copies of them it makes for C.
+    /// How many times the decoding settings were built: once per language and vocabulary in a row.
     pub fn param_builds(&self) -> u64 {
         self.shared.param_builds.load(Ordering::Relaxed)
     }
@@ -217,7 +252,8 @@ fn spawn(shared: &Arc<Shared>) -> Result<(Sender<Job>, JoinHandle<()>), Transcri
                 loaded: None,
                 vad: None,
                 failed: None,
-                params: ParamsCache::new(pinned_threads(&shared)),
+                params: ParamsCache::default(),
+                threads: pinned_threads(&shared).unwrap_or_else(threads),
                 shared,
             };
             worker.run(&rx);
@@ -230,6 +266,15 @@ impl Drop for WhisperTranscriber {
     fn drop(&mut self) {
         // Abort what is running, close the queue, and wait for the worker to drop the model.
         self.shared.shutdown.store(true, Ordering::Release);
+        if let Some(token) = self
+            .shared
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            token.cancel();
+        }
         if let Ok(mut g) = self.jobs.lock() {
             g.take();
         }
@@ -270,8 +315,7 @@ struct Loaded {
     /// renames a new one over it) is loaded again.
     file: Option<FileId>,
     multilingual: bool,
-    eot: whisper_rs::WhisperTokenId,
-    state: WhisperState,
+    session: Session,
 }
 
 struct Worker {
@@ -283,22 +327,18 @@ struct Worker {
     failed: Option<(PathBuf, Option<FileId>, String)>,
     /// The decoding settings of the last language and vocabulary.
     params: ParamsCache,
+    /// Whisper's thread count.
+    threads: i32,
     shared: Arc<Shared>,
 }
 
-/// The decoding settings for the last language and initial prompt, kept for the worker's lifetime. whisper-rs
-/// 0.16's `set_language` and `set_initial_prompt` copy their string into a `CString` that is never freed (it
-/// keeps only the raw pointer, and `FullParams` has no `Drop`). Built for every request, that leaked the language
-/// (a 3-5 byte string, one 32-byte allocation with glibc) and the whole prompt (up to 100 terms of 80 characters,
-/// about 8 KiB of ASCII and up to 32 KiB of other scripts) per dictation that reached Whisper. Building them once
-/// and cloning per request (a clone copies the pointers, which stay valid as nothing frees them) leaks one copy per
-/// change of language or vocabulary instead (design 18).
+/// The decoding settings for the last language and initial prompt, kept for the worker's lifetime and counted, so
+/// tests see that a request with the same language and vocabulary reuses them.
+#[derive(Default)]
 struct ParamsCache {
-    last: Option<(&'static str, Option<String>, FullParams<'static, 'static>)>,
+    last: Option<(&'static str, Option<String>, RunOptions)>,
     /// Settings built so far.
     builds: u64,
-    /// Whisper's thread count.
-    threads: i32,
 }
 
 /// The thread count a test pinned, if any.
@@ -313,21 +353,11 @@ fn pinned_threads(shared: &Shared) -> Option<i32> {
 }
 
 impl ParamsCache {
-    /// No settings yet; Whisper gets `threads`, or the machine's ([`threads`]).
-    fn new(threads: Option<i32>) -> Self {
-        Self {
-            last: None,
-            builds: 0,
-            threads: threads.unwrap_or_else(self::threads),
-        }
-    }
-
-    /// The settings for `language` (whisper's own code or `auto`) and `prompt`, without the abort callback.
-    fn get(
-        &mut self,
-        language: &'static str,
-        prompt: Option<&str>,
-    ) -> FullParams<'static, 'static> {
+    /// The settings for `language` (Whisper's own code, or `auto`) and `prompt` (design 9): greedy decoding with
+    /// the engine's temperature fallback, no tokens carried from one window to the next (`no_context` before),
+    /// the vocabulary as the initial prompt, segment timestamps for the per-segment rule, and the engine's own
+    /// no-speech rule per 30 s window. Blank and non-speech-token suppression are always on in transcribe.cpp.
+    fn get(&mut self, language: &'static str, prompt: Option<&str>) -> RunOptions {
         if let Some((l, p, params)) = &self.last
             && *l == language
             && p.as_deref() == prompt
@@ -335,37 +365,29 @@ impl ParamsCache {
             return params.clone();
         }
         self.builds += 1;
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 5 });
-        params.set_n_threads(self.threads);
-        params.set_language(Some(language));
-        params.set_detect_language(false);
-        params.set_translate(false);
-        params.set_no_context(true);
-        params.set_suppress_blank(true);
-        params.set_suppress_nst(true);
-        params.set_no_speech_thold(silence::NO_SPEECH_THRESHOLD);
-        params.set_logprob_thold(silence::LOGPROB_THRESHOLD);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        if let Some(p) = prompt {
-            params.set_initial_prompt(p);
-        }
+        let params = RunOptions {
+            language: (language != "auto").then(|| language.to_owned()),
+            timestamps: TimestampKind::Segment,
+            family: Some(RunExtension::Whisper(WhisperRunOptions {
+                initial_prompt: prompt.map(str::to_owned),
+                condition_on_prev_tokens: Some(false),
+                no_speech_thold: Some(silence::NO_SPEECH_THRESHOLD),
+                logprob_thold: Some(silence::LOGPROB_THRESHOLD),
+                ..WhisperRunOptions::default()
+            })),
+            ..RunOptions::default()
+        };
         self.last = Some((language, prompt.map(str::to_owned), params.clone()));
         params
     }
 }
 
-/// `code` as whisper.cpp's own `'static` language code (`None`: auto-detect, as `"auto"`), or `None` when whisper
-/// does not know it.
+/// `code` as Whisper's own `'static` language code (`None`: auto-detect, as `"auto"`), or `None` when Whisper does
+/// not know it.
 fn static_language(code: Option<&str>) -> Option<&'static str> {
     match code {
         None => Some("auto"),
-        Some(code) if !code.contains('\0') => {
-            whisper_rs::get_lang_id(code).and_then(whisper_rs::get_lang_str)
-        }
-        Some(_) => None,
+        Some(code) => WHISPER_LANGUAGES.iter().copied().find(|l| *l == code),
     }
 }
 
@@ -420,7 +442,7 @@ impl Worker {
             }
             // Drop the old model first, so two never share memory.
             self.loaded = None;
-            match load(path, &opened.engine_path(), file) {
+            match load(path, &opened.engine_path(), file, self.threads) {
                 Ok(l) => {
                     self.shared.loads.fetch_add(1, Ordering::Relaxed);
                     // Rewritten while it was read: what was parsed may not be what was checked.
@@ -528,6 +550,8 @@ impl Worker {
         } else {
             self.ensure_vad(request)?
         };
+        // The per-segment rule measures each segment against the sound threshold of the whole recording.
+        let threshold = silence::sound_threshold(&request.audio);
         let audio: &[f32] = match vad {
             Some(detector) => match detector.speech_span(&request.audio, &cancelled) {
                 Ok(None) => return Ok(Transcript::NoSpeech),
@@ -556,7 +580,7 @@ impl Worker {
         };
         let prompt = prompt::initial_prompt(&request.vocabulary);
         let builds = self.params.builds;
-        let mut params = self.params.get(language, prompt.as_deref());
+        let params = self.params.get(language, prompt.as_deref());
         if self.params.builds != builds {
             shared.param_builds.fetch_add(1, Ordering::Relaxed);
         }
@@ -564,77 +588,101 @@ impl Worker {
             .loaded
             .as_mut()
             .ok_or_else(|| TranscribeError::Inference("no model loaded".into()))?;
-        // Cancel through whisper's abort callback, which whisper.cpp polls after each encoder and decoder step
-        // (from one thread at a time). whisper-rs 0.16's `set_abort_callback_safe` is sound only for one closure
-        // type: it stores a `Box<Box<dyn FnMut() -> bool>>` as the user data and its trampoline reads it back as
-        // the closure type `F`, so `F` must itself be `Box<dyn FnMut() -> bool>` (any other `F` would be read as
-        // the wrong type). It also never frees it: each inference that reaches `full` leaks three allocations (the
-        // outer box, the `Box<dyn FnMut>` in it and the closure) and one strong count each of `Arc<Shared>` and of
-        // the cancel token's `Arc`, so neither is freed after the transcriber is dropped. An estimated (not
-        // measured) 60-80 bytes per dictation, bounded by one per inference; the gate's and the VAD's "no speech"
-        // leak nothing. Accepted until whisper-rs frees it.
-        let abort: Box<dyn FnMut() -> bool> = {
-            let shared = Arc::clone(&shared);
-            let token = request.cancel.clone();
-            let mut counted = false;
-            Box::new(move || {
-                let stop = request_cancelled(&shared, &token);
-                if stop && !counted {
-                    counted = true;
-                    shared.aborts.fetch_add(1, Ordering::Relaxed);
-                }
-                stop
-            })
-        };
-        params.set_abort_callback_safe::<_, Box<dyn FnMut() -> bool>>(Some(abort));
-        shared.inferences.fetch_add(1, Ordering::Relaxed);
-        let result = loaded.state.full(params, audio);
+        // Cancel through the engine's own token, which transcribe.cpp polls between encoder and decoder steps: the
+        // request's token is that token, and dropping the transcriber cancels it too (`running`).
+        let token = request.cancel.engine();
+        *shared.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(token.clone());
         if cancelled() {
+            shared
+                .running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             return Err(TranscribeError::Cancelled);
         }
-        result.map_err(|e| TranscribeError::Inference(e.to_string()))?;
-        let eot = loaded.state_eot();
-        let segments: Vec<Segment> = loaded
-            .state
-            .as_iter()
-            .map(|s| {
-                let text = s.to_str_lossy().map(|t| t.into_owned()).unwrap_or_default();
-                let logprobs: Vec<f32> = (0..s.n_tokens())
-                    .filter_map(|i| s.get_token(i))
-                    .filter(|t| t.token_id() < eot)
-                    .map(|t| t.token_probability().max(f32::MIN_POSITIVE).ln())
-                    .collect();
-                let avg_logprob = if logprobs.is_empty() {
-                    0.0
-                } else {
-                    logprobs.iter().sum::<f32>() / logprobs.len() as f32
-                };
-                Segment {
-                    text,
-                    no_speech: s.no_speech_probability(),
-                    avg_logprob,
+        loaded.session.set_cancel_token(token);
+        shared.inferences.fetch_add(1, Ordering::Relaxed);
+        let result = loaded.session.run(audio, &params);
+        let aborted = loaded.session.was_aborted();
+        loaded.session.clear_cancel_token();
+        shared
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if cancelled() {
+            // A cancelled run returns a partial transcript, which is dropped.
+            if aborted {
+                shared.aborts.fetch_add(1, Ordering::Relaxed);
+            }
+            return Err(TranscribeError::Cancelled);
+        }
+        let result = match result {
+            Ok(result) => result,
+            // A decode stopped at the generation budget, or once its output began repeating, keeps what it decoded
+            // before (one copy of a repeat), as whisper.cpp returned it.
+            Err(
+                transcribe_cpp::Error::OutputTruncated {
+                    partial: Some(partial),
+                    ..
                 }
-            })
-            .collect();
+                | transcribe_cpp::Error::OutputRepetition {
+                    partial: Some(partial),
+                    ..
+                },
+            ) => *partial,
+            Err(e) => return Err(TranscribeError::Inference(e.to_string())),
+        };
+        let segments = segments_of(&result);
         #[cfg(any(test, feature = "test-mode"))]
         {
             *shared.trace.lock().unwrap_or_else(|e| e.into_inner()) = segments
                 .iter()
                 .map(|s| silence::Decision {
                     segment: s.clone(),
-                    kept: silence::keeps(s),
+                    kept: silence::keeps(s, audio, threshold),
                 })
                 .collect();
         }
-        Ok(silence::decide(&segments))
+        Ok(silence::decide(&segments, audio, threshold))
     }
 }
 
-impl Loaded {
-    /// The end-of-text token: ids from here on are special tokens (timestamps, language, task).
-    fn state_eot(&self) -> whisper_rs::WhisperTokenId {
-        self.eot
-    }
+/// The segments of `result`, with their span in samples and the mean log probability of their tokens. The engine
+/// leaves special tokens (timestamps, language, end of text) out of both.
+fn segments_of(result: &transcribe_cpp::Transcript) -> Vec<Segment> {
+    let samples = |ms: i64| {
+        usize::try_from(ms.max(0))
+            .unwrap_or(usize::MAX)
+            .saturating_mul(16)
+    };
+    result
+        .segments
+        .iter()
+        .map(|s| {
+            let first = usize::try_from(s.first_token).unwrap_or(0);
+            let n = usize::try_from(s.n_tokens).unwrap_or(0);
+            let tokens = result
+                .tokens
+                .get(first..first.saturating_add(n))
+                .unwrap_or_default();
+            let avg_logprob = if tokens.is_empty() {
+                0.0
+            } else {
+                tokens
+                    .iter()
+                    .map(|t| t.p.max(f32::MIN_POSITIVE).ln())
+                    .sum::<f32>()
+                    / tokens.len() as f32
+            };
+            Segment {
+                text: s.text.clone(),
+                start: samples(s.t0_ms),
+                end: samples(s.t1_ms),
+                avg_logprob,
+            }
+        })
+        .collect()
 }
 
 fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
@@ -642,27 +690,41 @@ fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
 }
 
 /// Loads the model at `path` from `source` (the open file [`CheckedFile::open`] checked); `file` is its identity,
-/// taken before reading it, so a file replaced during the load is loaded again by the next request.
-fn load(path: &Path, source: &Path, file: Option<FileId>) -> Result<Loaded, String> {
+/// taken before reading it, so a file replaced during the load is loaded again by the next request. It loads onto
+/// the Vulkan GPU when the build has one ([`crate::variant::gpu`]), and onto the CPU when there is none or loading
+/// there fails (design 6).
+fn load(path: &Path, source: &Path, file: Option<FileId>, threads: i32) -> Result<Loaded, String> {
     if !source.is_file() {
         return Err("the file does not exist".into());
     }
-    let mut cparams = WhisperContextParameters::new();
-    cparams.use_gpu(cfg!(feature = "vulkan"));
-    let ctx = WhisperContext::new_with_params(source, cparams).map_err(|e| e.to_string())?;
-    let multilingual = ctx.is_multilingual();
-    let eot = ctx.token_eot();
-    let state = ctx.create_state().map_err(|e| e.to_string())?;
+    quiet_logging();
+    let model = match crate::variant::gpu() {
+        Some(device) => Model::load_with(source, &model_options(Some(device)))
+            .or_else(|_| Model::load_with(source, &model_options(None))),
+        None => Model::load_with(source, &model_options(None)),
+    }
+    .map_err(|e| e.to_string())?;
+    let multilingual = model
+        .capabilities()
+        .map_err(|e| e.to_string())?
+        .languages
+        .len()
+        > 1;
+    let session = model
+        .session_with(&SessionOptions {
+            n_threads: threads,
+            ..SessionOptions::default()
+        })
+        .map_err(|e| e.to_string())?;
     Ok(Loaded {
         path: path.to_owned(),
         file,
         multilingual,
-        state,
-        eot,
+        session,
     })
 }
 
-/// Threads for inference: the machine's cores, at most 8 (more rarely helps whisper.cpp).
+/// Threads for inference: the machine's cores, at most 8 (more rarely helps ggml).
 fn threads() -> i32 {
     std::thread::available_parallelism().map_or(4, |n| n.get().min(8) as i32)
 }
@@ -698,7 +760,7 @@ mod tests {
     #[test]
     fn decoding_settings_are_built_once_per_language_and_prompt() {
         // Built once per language and vocabulary in a row, and kept.
-        let mut cache = ParamsCache::new(None);
+        let mut cache = ParamsCache::default();
         drop(cache.get("en", None));
         drop(cache.get("en", None));
         assert_eq!(cache.builds, 1);
@@ -775,15 +837,19 @@ mod tests {
     }
 
     #[test]
-    fn pinned_threads_reach_the_decoding_settings() {
-        assert_eq!(ParamsCache::new(Some(3)).threads, 3);
-        assert_eq!(ParamsCache::new(None).threads, threads());
+    fn pinned_threads_reach_the_worker() {
+        let pinned = Shared {
+            threads: Some(3),
+            ..Shared::default()
+        };
+        assert_eq!(pinned_threads(&pinned), Some(3));
+        assert_eq!(pinned_threads(&Shared::default()), None);
     }
 
     #[test]
     fn a_failed_load_is_kept_only_for_the_same_file() {
         // A load fails (no file yet); then a file appears at the path. The next request tries that file instead
-        // of reporting the old failure: here it is not a model either, so whisper.cpp's own error comes back.
+        // of reporting the old failure: here it is not a model either, so that is the error that comes back.
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("ggml-tiny.bin");
         let w = WhisperTranscriber::new().unwrap();

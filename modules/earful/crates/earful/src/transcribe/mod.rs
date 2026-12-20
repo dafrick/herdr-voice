@@ -1,4 +1,4 @@
-//! The `transcribe` stage (ADR 0014, ADR 0015, design 5): 16 kHz mono audio in, text or "no speech" out, behind
+//! The `transcribe` stage (ADR 0022, ADR 0015, design 5): 16 kHz mono audio in, text or "no speech" out, behind
 //! the [`Transcriber`] trait. [`WhisperTranscriber`] is the real backend; in tests and test mode a
 //! [`ScriptedTranscriber`] returns scripted results instead.
 
@@ -10,15 +10,13 @@ pub mod vad;
 mod whisper;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use prompt::initial_prompt;
 #[cfg(any(test, feature = "test-mode"))]
 pub use script::{Script, ScriptClipboard, ScriptedTranscriber};
 #[cfg(any(test, feature = "test-mode"))]
 pub use whisper::TestOptions;
-pub use whisper::{WhisperTranscriber, known_language};
+pub use whisper::{WhisperTranscriber, known_language, quiet_logging};
 
 /// The language to transcribe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,10 +38,11 @@ impl Language {
     }
 }
 
-/// Cancels a transcription: the running inference stops at its next step (whisper's abort callback) and the
-/// request returns [`TranscribeError::Cancelled`]. Clones share the flag.
+/// Cancels a transcription: the running inference stops at its next encoder or decoder step and the request returns
+/// [`TranscribeError::Cancelled`]. Clones share the flag, which is the engine's own token (switch-to-transcribe-cpp
+/// design 9): set on the session for each run, so a cancel reaches the engine at once, with no thread watching it.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken(transcribe_cpp::CancelToken);
 
 impl CancelToken {
     /// A token not yet cancelled.
@@ -53,12 +52,17 @@ impl CancelToken {
 
     /// Cancels the request; it can no longer succeed.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.cancel();
     }
 
     /// Whether [`cancel`](CancelToken::cancel) was called.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.is_cancelled()
+    }
+
+    /// The engine's token, to set on the session that runs the request.
+    fn engine(&self) -> &transcribe_cpp::CancelToken {
+        &self.0
     }
 }
 

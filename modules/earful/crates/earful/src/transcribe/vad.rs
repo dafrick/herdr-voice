@@ -1,14 +1,14 @@
-//! Voice activity detection (design 18): Silero VAD, run by whisper.cpp's own VAD (ADR 0014), decides whether a
-//! recording that passed the energy gate holds speech, and where it starts and ends.
+//! Voice activity detection (design 18): Silero VAD, run by transcribe.cpp's Silero family (ADR 0022), decides
+//! whether a recording that passed the energy gate holds speech, and where it starts and ends.
 //!
-//! whisper.cpp gives one speech probability per 32 ms frame; [`speech_span`] turns them into the part of the
+//! The engine gives one speech probability per 32 ms frame; [`speech_span`] turns them into the part of the
 //! recording to transcribe, or `None` for no speech. The rule is pure, so it is tested here on synthetic
 //! probabilities; `tests/models/` tests it with the real model.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
+use transcribe_cpp::{Backend, Model, ModelOptions, VadOptions, VadSession, VadSessionOptions};
 
 // The model itself (file, URL, SHA-256, size) is the catalogue's companion entry (design 6): Silero VAD v6.2.0,
 // MIT, 885 kB, installed into the models folder with every Whisper model.
@@ -59,9 +59,9 @@ pub fn speech_span(probs: &[f32], n_samples: usize) -> Option<Range<usize>> {
 
 /// Frames the detector reads at a time (about 30 s). Cancelling is checked between chunks.
 const CHUNK_FRAMES: usize = 937;
-/// Frames each chunk after the first rereads from the one before (512 ms). whisper.cpp restarts the model's state
-/// with each chunk; their probabilities are dropped, so the state is warm again at the frames that are kept, and a
-/// word across the boundary is not split.
+/// Frames each chunk after the first rereads from the one before (512 ms). The engine starts the model from a fresh
+/// state for each chunk; these frames' probabilities are dropped, so the state is warm again at the frames that are
+/// kept, and a word across the boundary is not split.
 const OVERLAP_FRAMES: usize = 16;
 
 /// How to read `n_samples` samples in chunks of `chunk_frames` frames that overlap by `overlap_frames`: each
@@ -109,7 +109,7 @@ pub fn model_path(whisper_model: &Path) -> PathBuf {
     whisper_model.with_file_name(VAD_FILE)
 }
 
-/// `path` as whisper-rs needs it: UTF-8 without NUL.
+/// `path` as the engine needs it: UTF-8 without NUL.
 fn path_str(path: &Path) -> Result<&str, String> {
     let utf8 = path.to_str().ok_or("the path is not valid UTF-8")?;
     if utf8.contains('\0') {
@@ -132,10 +132,19 @@ pub fn check_file(path: &Path) -> VadFile {
     }
 }
 
+/// How the voice activity model is loaded: always on the CPU, and read into memory, never mapped (design 4).
+pub(super) fn model_options() -> ModelOptions {
+    ModelOptions {
+        backend: Backend::Cpu,
+        no_mmap: true,
+        ..ModelOptions::default()
+    }
+}
+
 /// A loaded Silero VAD model.
 pub struct Detector {
     path: PathBuf,
-    ctx: WhisperVadContext,
+    session: VadSession,
 }
 
 impl Detector {
@@ -155,16 +164,13 @@ impl Detector {
                 return Err(format!("the VAD model is damaged ({why}); {REINSTALL}"));
             }
         }
-        // whisper.cpp logs while loading; route it away, as the transcriber does.
-        whisper_rs::install_logging_hooks();
-        let mut params = WhisperVadContextParams::new();
-        params.set_n_threads(1);
-        params.set_use_gpu(false);
-        let ctx = WhisperVadContext::new(utf8, params)
+        super::quiet_logging();
+        let session = Model::load_with(utf8, &model_options())
+            .and_then(|m| m.vad_session_with(&VadSessionOptions { n_threads: 1 }))
             .map_err(|e| format!("not a VAD model ({e}); {REINSTALL}"))?;
         Ok(Self {
             path: path.to_owned(),
-            ctx,
+            session,
         })
     }
 
@@ -180,17 +186,30 @@ impl Detector {
         audio: &[f32],
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<Range<usize>>, VadError> {
+        let probs = self.probabilities(audio, cancelled)?;
+        Ok(speech_span(&probs, audio.len()))
+    }
+
+    /// The speech probability of each [`VAD_FRAME`] of `audio`, read in overlapping chunks as
+    /// [`speech_span`](Self::speech_span) reads them. Stops early with `Err(Cancelled)` when `cancelled` turns true.
+    pub fn probabilities(
+        &mut self,
+        audio: &[f32],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<f32>, VadError> {
         let mut probs = Vec::with_capacity(audio.len().div_ceil(VAD_FRAME));
         for (range, skip) in chunk_plan(audio.len(), CHUNK_FRAMES, OVERLAP_FRAMES) {
             if cancelled() {
                 return Err(VadError::Cancelled);
             }
-            self.ctx
-                .detect_speech(&audio[range])
+            // Only the probabilities are used; Earful's own rule (`speech_span`) makes the span.
+            let result = self
+                .session
+                .run(&audio[range], &VadOptions::default())
                 .map_err(|e| VadError::Failed(e.to_string()))?;
-            probs.extend_from_slice(self.ctx.probabilities().get(skip..).unwrap_or_default());
+            probs.extend_from_slice(result.probs.get(skip..).unwrap_or_default());
         }
-        Ok(speech_span(&probs, audio.len()))
+        Ok(probs)
     }
 }
 
@@ -199,7 +218,7 @@ impl Detector {
 pub enum VadError {
     /// The request was cancelled.
     Cancelled,
-    /// whisper.cpp could not run the model.
+    /// The engine could not run the model.
     Failed(String),
 }
 

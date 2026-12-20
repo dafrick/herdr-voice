@@ -1,5 +1,5 @@
-# whisper.cpp's system info is one unsynchronised static string: calls from two threads at once corrupt the heap.
-# `variant::cpu_features` reads it once per process; everything else goes through that.
+# transcribe.cpp's log can hold fragments of the transcript, which nothing may log (speech-transcription spec): it
+# stays off (`transcribe::quiet_logging`), never routed anywhere.
 disallowed-methods = [
-    { path = "whisper_rs::print_system_info", reason = "not thread-safe; use variant::cpu_features" },
+    { path = "transcribe_cpp::init_logging", reason = "library lines may hold transcript text; use transcribe::quiet_logging" },
 ]

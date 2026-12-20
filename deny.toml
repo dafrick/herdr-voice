@@ -32,7 +32,7 @@ allow = [
   # stay MPL-2.0 and be shared. We use such crates unchanged (option-ext, through dirs).
   "MPL-2.0",
   "Unicode-3.0",
-  # A public-domain dedication (whisper-rs, whisper-rs-sys).
+  # A public-domain dedication, which some crates offer next to MIT.
   "Unlicense",
   "Zlib",
 ]
@@ -54,7 +54,13 @@ multiple-versions = "allow"
 # A dependency must name a version; our own path dependencies inside a module need not.
 wildcards = "deny"
 allow-wildcard-paths = true
-deny = []
+# Two copies of ggml cannot share one binary: the linker keeps one of each symbol, and transcribe.cpp's ggml patches
+# change a struct both use (switch-to-transcribe-cpp design 1, ADR 0022). There is no fallback to whisper-rs.
+deny = [
+  { crate = "whisper-rs", reason = "Earful's engine is transcribe.cpp (ADR 0022); a second ggml would clash with its own" },
+  { crate = "whisper-rs-sys", reason = "Earful's engine is transcribe.cpp (ADR 0022); a second ggml would clash with its own" },
+  { crate = "llama-cpp-sys-2", reason = "a second ggml would clash with transcribe.cpp's own (ADR 0022)" },
+]
 
 [sources]
 # crates.io only (design 2b): no other registry and no git dependencies.

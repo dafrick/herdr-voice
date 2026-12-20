@@ -1,5 +1,6 @@
 //! Silence detection (design 5, dictation-session spec "Silence produces no result"): an energy gate before
-//! inference, so a silent recording never reaches the model, then Whisper's no-speech probability per segment.
+//! inference, so a silent recording never reaches the model, then a rule per segment that drops text over a part of
+//! the audio with no sound when the model is not confident of it (switch-to-transcribe-cpp design 7).
 
 use super::Transcript;
 use crate::audio::SAMPLE_RATE;
@@ -15,10 +16,14 @@ pub const GATE_MIN_FRAMES: usize = 4;
 /// ... at least this many of them in a row (90 ms, a syllable), so clicks, key presses and knocks, which are
 /// loud for one frame at a time, are not sound.
 pub const GATE_MIN_RUN: usize = 3;
-/// Above this no-speech probability a segment may be silence (whisper.cpp's and OpenAI's default).
+/// Above this no-speech probability the engine skips a 30 s window as silence (whisper.cpp's and OpenAI's default),
+/// ...
 pub const NO_SPEECH_THRESHOLD: f32 = 0.6;
-/// ... and is silence when its mean token log probability is also below this.
+/// ... when its mean token log probability is also below this; Earful's per-segment rule uses the same bound.
 pub const LOGPROB_THRESHOLD: f32 = -1.0;
+/// Whisper's segment timestamps are approximate: a segment's span is widened by this much (200 ms) on each side
+/// before it is checked for sound.
+pub const SEGMENT_MARGIN: usize = SAMPLE_RATE as usize / 5;
 
 /// The energy gate: whether `audio` (16 kHz mono) has enough sound to hold speech.
 ///
@@ -29,7 +34,17 @@ pub const LOGPROB_THRESHOLD: f32 = -1.0;
 /// [`GATE_MIN_FRAMES`] sound frames, [`GATE_MIN_RUN`] of them in a row. Whisper tends to
 /// invent words ("you", "Thank you.") for such noise, and its no-speech probability does not reliably catch it.
 pub fn has_sound(audio: &[f32]) -> bool {
-    let frames: Vec<f32> = audio
+    let frames = frame_levels(audio);
+    if frames.len() < GATE_MIN_FRAMES {
+        return false;
+    }
+    let (count, longest) = sound_frames(&frames, threshold_of(&frames));
+    count >= GATE_MIN_FRAMES && longest >= GATE_MIN_RUN
+}
+
+/// The RMS of each whole [`GATE_FRAME`] of `audio`, after removing its DC offset.
+fn frame_levels(audio: &[f32]) -> Vec<f32> {
+    audio
         .as_chunks::<GATE_FRAME>()
         .0
         .iter()
@@ -37,15 +52,20 @@ pub fn has_sound(audio: &[f32]) -> bool {
             let mean = f.iter().sum::<f32>() / f.len() as f32;
             (f.iter().map(|&s| (s - mean) * (s - mean)).sum::<f32>() / f.len() as f32).sqrt()
         })
-        .collect();
-    if frames.len() < GATE_MIN_FRAMES {
-        return false;
-    }
-    let mut sorted = frames.clone();
+        .collect()
+}
+
+/// The level above which a frame is sound: [`GATE_RMS`], or 10 dB above the 10th percentile of `frames`.
+fn threshold_of(frames: &[f32]) -> f32 {
+    let mut sorted = frames.to_vec();
     sorted.sort_by(f32::total_cmp);
-    let threshold = GATE_RMS.max(sorted[sorted.len() / 10] * GATE_ABOVE_FLOOR);
+    GATE_RMS.max(sorted.get(sorted.len() / 10).copied().unwrap_or(0.0) * GATE_ABOVE_FLOOR)
+}
+
+/// How many `frames` are above `threshold`, and the longest run of them.
+fn sound_frames(frames: &[f32], threshold: f32) -> (usize, usize) {
     let (mut count, mut run, mut longest) = (0, 0, 0);
-    for &rms in &frames {
+    for &rms in frames {
         if rms > threshold {
             count += 1;
             run += 1;
@@ -54,7 +74,13 @@ pub fn has_sound(audio: &[f32]) -> bool {
             run = 0;
         }
     }
-    count >= GATE_MIN_FRAMES && longest >= GATE_MIN_RUN
+    (count, longest)
+}
+
+/// The energy gate's sound threshold for the whole of `audio`, which [`keeps`] measures each segment against, so a
+/// span that is all speech is not measured against its own floor.
+pub fn sound_threshold(audio: &[f32]) -> f32 {
+    threshold_of(&frame_levels(audio))
 }
 
 /// One segment as Whisper returned it.
@@ -62,21 +88,20 @@ pub fn has_sound(audio: &[f32]) -> bool {
 pub struct Segment {
     /// The segment's text.
     pub text: String,
-    /// Whisper's probability that the segment holds no speech.
-    pub no_speech: f32,
+    /// Where it starts in the audio Whisper heard, in samples (from the engine's timestamps).
+    pub start: usize,
+    /// Where it ends, in samples; past the end of the audio is clamped.
+    pub end: usize,
     /// The mean log probability of its text tokens (0 when it has none).
     pub avg_logprob: f32,
 }
 
-/// Joins the segments that hold speech into the transcript, or [`Transcript::NoSpeech`] when none do.
-///
-/// A segment is dropped when it is likely silence (no-speech probability above [`NO_SPEECH_THRESHOLD`] and mean
-/// log probability below [`LOGPROB_THRESHOLD`], the rule whisper.cpp also applies per window) or when its text is
-/// only a non-speech annotation such as `[BLANK_AUDIO]`, `(music)` or `*silence*`, or punctuation.
-pub fn decide(segments: &[Segment]) -> Transcript {
+/// Joins the segments that hold speech into the transcript, or [`Transcript::NoSpeech`] when none do. `audio` is
+/// what Whisper heard, and `threshold` the [`sound_threshold`] of the whole recording.
+pub fn decide(segments: &[Segment], audio: &[f32], threshold: f32) -> Transcript {
     let text = segments
         .iter()
-        .filter(|s| keeps(s))
+        .filter(|s| keeps(s, audio, threshold))
         .map(|s| s.text.trim())
         .collect::<Vec<_>>()
         .join(" ");
@@ -87,10 +112,25 @@ pub fn decide(segments: &[Segment]) -> Transcript {
     }
 }
 
-/// Whether [`decide`] keeps `segment`: it is not likely silence and its text is not an annotation.
-pub fn keeps(segment: &Segment) -> bool {
-    !(segment.no_speech > NO_SPEECH_THRESHOLD && segment.avg_logprob < LOGPROB_THRESHOLD)
-        && !is_annotation(&segment.text)
+/// Whether [`decide`] keeps `segment`. It is dropped when its text is only a non-speech annotation such as
+/// `[BLANK_AUDIO]`, `(music)` or `*silence*`, or punctuation; and when its part of `audio`, widened by
+/// [`SEGMENT_MARGIN`] on each side, has no run of [`GATE_MIN_RUN`] frames above `threshold` while its mean log
+/// probability is below [`LOGPROB_THRESHOLD`]. Both are needed, as in OpenAI's rule: a quiet but clearly spoken
+/// word is kept, and so is confident text over a span the timestamps placed badly.
+pub fn keeps(segment: &Segment, audio: &[f32], threshold: f32) -> bool {
+    if is_annotation(&segment.text) {
+        return false;
+    }
+    let start = segment
+        .start
+        .saturating_sub(SEGMENT_MARGIN)
+        .min(audio.len());
+    let end = segment
+        .end
+        .saturating_add(SEGMENT_MARGIN)
+        .clamp(start, audio.len());
+    let (_, longest) = sound_frames(&frame_levels(&audio[start..end]), threshold);
+    longest >= GATE_MIN_RUN || segment.avg_logprob >= LOGPROB_THRESHOLD
 }
 
 /// One segment and whether [`decide`] kept it, as the model tests record them.

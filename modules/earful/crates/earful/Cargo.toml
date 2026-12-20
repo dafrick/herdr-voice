@@ -14,8 +14,8 @@ default = ["sink-herdr"]
 # The herdr-terminal sink (design 7): pastes into herdr terminals through `hc connect`. On by default, so release
 # builds have it; `--no-default-features` builds Earful without it, and `hello` then leaves the sink out.
 sink-herdr = []
-# whisper.cpp's Vulkan backend (design 5). Links libvulkan.so.1; the default build is CPU only.
-vulkan = ["whisper-rs/vulkan"]
+# transcribe.cpp's Vulkan backend (design 5). Links libvulkan.so.1; the default build is CPU only.
+vulkan = ["transcribe-cpp/vulkan"]
 # Earful's test mode (ADR 0021, design 16): audio from a WAV file or silence and scripted transcription. Never in
 # release builds.
 test-mode = ["dep:hound"]
@@ -45,8 +45,10 @@ tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "net", "time"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toon-format = { version = "=0.7.0", default-features = false }
+# The speech engine (ADR 0022): transcribe.cpp, audited at 0.6.0 (supply-chain/reviews/speech.md), so pinned exactly.
+# Default features off: the default `metal` is for macOS, and Earful turns on only what it uses.
+transcribe-cpp = { version = "=0.6.0", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
-whisper-rs = "=0.16.0"
 
 # Config and models with downloads from a local fixture server, which only test mode lets the downloader reach.
 # The test-mode and sink-herdr targets are empty without their feature (`#![cfg(feature = ...)]` in each file),
