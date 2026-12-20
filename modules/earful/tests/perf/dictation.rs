@@ -109,6 +109,19 @@ async fn cancel(ws: &mut Ws, id: &mut u64, session: &str) {
     .await;
 }
 
+/// A pure check, so it runs in `just check`: an earlier session's cancel does not count for this one.
+#[test]
+fn only_this_sessions_cancel_counts() {
+    let ended =
+        |id: &str, code: &str| json!({"sessions": [], "last_outcome": {"id": id, "code": code}});
+    assert!(ended_cancelled(&ended("d-2", "cancelled"), "d-2"));
+    assert!(!ended_cancelled(&ended("d-1", "cancelled"), "d-2"));
+    assert!(!ended_cancelled(&ended("d-2", "returned"), "d-2"));
+    let running =
+        json!({"sessions": [{"id": "d-2"}], "last_outcome": {"id": "d-2", "code": "cancelled"}});
+    assert!(!ended_cancelled(&running, "d-2"));
+}
+
 /// Events a second over [`RATE_EVENTS`] events called `method`, from the first to the last.
 async fn rate(ws: &mut Ws, method: &str) -> f64 {
     until_event(ws, method, |_| true).await;
