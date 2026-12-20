@@ -202,8 +202,24 @@ token rows for the Whisper family (its richest timestamps are per segment), so `
 there is no mean log probability to compute. The "not confident" half of item 3 cannot be built. Decided with the
 owner: a segment is dropped when its widened span has no sound, however sure its text; `silence::Segment` is
 `{ text, start, end }`. The risk is losing quiet speech, so a model test (`accuracy.rs`) plays the Raven and
-Erlkönig fixtures 20 dB and 30 dB quieter and holds them to the full-level word error rate limits, and the no-speech
-baseline still passes. Token probabilities (or a per-segment mean log probability) for Whisper are a feature
+Erlkönig fixtures 20, 25 and 30 dB quieter and holds them to the full-level word error rate limits, and the no-speech
+baseline still passes.
+
+The energy gate's fixed -50 dBFS floor then dropped quiet speech: at -30 dB, `tiny`'s and `base`'s Erlkönig gave
+`no_speech` (WER 100%; the loudest 30 ms frame was 0.0035 RMS against 0.00316, so no run of 3 frames). Decided with
+the owner: the per-segment threshold is the recording's noise floor plus 10 dB, with an absolute floor of
+-65 dBFS (`SEGMENT_RMS`), so digital silence has no sound; `GATE_MIN_RUN` stays 3, and the energy gate in front
+of the model keeps its -50 dBFS. Measured on x86_64 with `--test-threads=1`:
+
+| WER | -20 dB | -25 dB | -30 dB (gate floor) | -30 dB (-65 dBFS floor) | limit |
+|---|---|---|---|---|---|
+| `tiny` Raven | 12.9% | 12.9% | 16.1% | 16.1% | 25% |
+| `tiny` Erlkönig | 38.7% | 38.7% | 100% | 38.7% | 60% |
+| `base` Raven | 0% | 0% | 0% | 0% | 10% |
+| `base` Erlkönig | 32.3% | 29.0% | 100% | 25.8% | 35% |
+
+The no-speech baseline does not change: of 32 cases per model, the pipeline's 21 and the straight-to-model 34
+segment decisions, and every delivered text, are the same with either floor. `speech_in_noise` passes. Token probabilities (or a per-segment mean log probability) for Whisper are a feature
 request for upstream, for the owner to file; when a release has them, the confidence half comes back, and that
 release's re-audit checks it.
 

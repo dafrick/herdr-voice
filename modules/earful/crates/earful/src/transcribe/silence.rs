@@ -77,11 +77,19 @@ fn sound_frames(frames: &[f32], threshold: f32) -> (usize, usize) {
     (count, longest)
 }
 
-/// The energy gate's sound threshold for the whole of `audio`, which [`keeps`] measures each segment against, so a
-/// span that is all speech is not measured against its own floor.
+/// The sound threshold of the whole of `audio`, which [`keeps`] measures each segment against, so a span that is
+/// all speech is not measured against its own floor: 10 dB above the recording's noise floor, and at least
+/// [`SEGMENT_RMS`].
 pub fn sound_threshold(audio: &[f32]) -> f32 {
-    threshold_of(&frame_levels(audio))
+    let mut sorted = frame_levels(audio);
+    sorted.sort_by(f32::total_cmp);
+    SEGMENT_RMS.max(sorted.get(sorted.len() / 10).copied().unwrap_or(0.0) * GATE_ABOVE_FLOOR)
 }
+
+/// The per-segment rule's absolute floor (about -65 dBFS). It is below the energy gate's [`GATE_RMS`], since with no
+/// token probabilities a segment is dropped on no sound alone, and the gate's -50 dBFS dropped speech recorded 30 dB
+/// below the fixtures (switch-to-transcribe-cpp design 7). Digital silence still has no sound.
+pub const SEGMENT_RMS: f32 = 0.000_562;
 
 /// One segment as Whisper returned it.
 #[derive(Debug, Clone, PartialEq)]
@@ -328,11 +336,29 @@ mod tests {
     }
 
     #[test]
+    fn a_word_quieter_than_the_gate_is_still_sound_in_a_segment() {
+        // -60 dBFS: below the gate's -50 dBFS, above the per-segment floor of -65 dBFS.
+        let mut audio = vec![0.0; 16_000];
+        audio.extend(tone(0.001, 400));
+        audio.extend(vec![0.0; 16_000]);
+        let threshold = sound_threshold(&audio);
+        assert_eq!(threshold, SEGMENT_RMS);
+        assert!(keeps(&at(" yes", 1000, 1400), &audio, threshold));
+        assert!(!keeps(&at(" you", 2000, 2400), &audio, threshold));
+        let silence = vec![0.0; 48_000];
+        assert!(!keeps(
+            &seg(" Thank you."),
+            &silence,
+            sound_threshold(&silence)
+        ));
+    }
+
+    #[test]
     fn the_threshold_is_the_whole_recordings() {
         // A span that is all speech is not measured against its own floor: a steady tone alone has no frame above
         // its own floor, but it is sound against the silence around it.
         let audio = quiet_word();
-        assert!(sound_threshold(&audio) <= GATE_RMS * 1.0001);
+        assert!(sound_threshold(&audio) <= GATE_RMS);
         let tone_only = tone(0.014, 400);
         assert!(!has_sound(&tone_only));
         assert!(keeps(
