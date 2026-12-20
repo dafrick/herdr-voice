@@ -4,7 +4,7 @@
   Earful runs until the switch to transcribe-cpp (ADR 0022); and transcribe-cpp, transcribe-cpp-sys and
   transcribe-cpp-types 0.6.0, which replace them ([below](#transcribe-cpp-060)).
 - **Records:** `audits.toml`: `whisper-rs-sys` 0.15.0 (approved); `transcribe-cpp`, `transcribe-cpp-sys` and
-  `transcribe-cpp-types` 0.6.0 (AI-agent audits, human review pending). `config.toml`: exemption `whisper-rs`
+  `transcribe-cpp-types` 0.6.0 (approved). `config.toml`: exemption `whisper-rs`
   (approval pending; a bridge for development builds until the switch merges, never in a release).
 - **Report:** two AI agents' deep audits, both dated 2026-12-19: whisper-rs first, then transcribe-cpp. They are
   not a person's attestation; the decision after each says what the owner decided.
@@ -310,12 +310,13 @@ The owner decided these records on their own, as recommended in the exemption re
 
 - **Covers:** transcribe-cpp, transcribe-cpp-sys and transcribe-cpp-types 0.6.0: transcribe.cpp at tag `v0.6.0`
   (`fcdf11ce`), its vendored ggml `2ca32666` plus six patches, miniz and Silero VAD.
-- **Records:** `audits.toml`: the three audits, `safe-to-deploy`, AI-agent audits with human review pending.
+- **Records:** `audits.toml`: the three audits, `safe-to-deploy`, AI-agent audits the owner approved on 2026-12-20.
 - **Report:** an AI agent's deep audit, dated 2026-12-19, measured against the whisper-rs report above (its C, R
   and B labels). It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-audit:** on every version, a change of crates.io owner, a new `ggml/UPSTREAM` commit, and any model family
   Earful starts to load (switch-to-transcribe-cpp design 2).
-- **Withheld:** W1, a GGUF hparam validation gap found in our audit; upstream report pending.
+- **Withheld:** W1, a GGUF hparam validation gap found in our audit; upstream report pending; and the details of L6–L8, three low-severity `.bin` loader
+  findings not yet reported upstream.
 
 Snapshot date for every figure: 2026-12-19. **[fact]** marks something I checked; **[judgement]** marks my assessment.
 
@@ -414,18 +415,17 @@ new:
     (GGUF open);
   - the six ggml patches.
 - **Read, targeted [fact]:**
-  - parts of the Whisper GGUF code (locations withheld: W1, a GGUF hparam validation gap found in our audit; upstream report pending);
   - the tokenizer's id bounds, the result getters (`transcribe-asr.cpp:1700-2045`), stream text, and the mel
     short-audio guard;
   - vendored `gguf.cpp` overflow checks, `ggml_new_tensor_impl` and `ggml_row_size`;
   - debug/env handling (`transcribe-debug.cpp`), mmap (`transcribe-mmap.cpp`, `transcribe-load-common.cpp:560-610`);
-  - Parakeet hparams validation (a sample) and the CMake files (network fetches and options).
+  - hparams validation and parts of the decode code in two GGUF families (a sample), and the CMake files
+    (network fetches and options).
 - **Generated bindings (`transcribe_sys.rs`, 2,241 lines): sampled.** Enums are `#[repr(transparent)]` newtypes,
   not Rust enums, so unknown C values are defined behaviour, and bindgen layout asserts are present.
 - **`transcribe-cpp-types`: grep only.** It has no `unsafe`.
 - **Not read:**
-  - the other ~23 family loaders and graphs, most of `arch/whisper/model.cpp` (3.6k lines) and Parakeet (~10k
-    lines);
+  - the other ~23 family loaders and graphs, and most of the two families sampled;
   - ggml CPU kernels (~99k lines), Vulkan (~55k lines plus shaders) and the scheduler.
   - **This is not an audit of ~131k lines of transcribe.cpp C++ plus ~523k lines of vendored ggml.**
 - **Provenance [fact]:**
@@ -471,9 +471,9 @@ C POD structs: 56 of those), 9 `unsafe impl Send/Sync`, 0 `unsafe fn`, and 8 raw
 | **C1** `n_dims` unchecked → stack write | `n_dims` must be 1–4; the dims are positive `int32`. The Silero loader accepts only exact ranks/shapes from a fixed table | `transcribe-bin-loader.cpp:300-336`; `silero_vad/model.cpp:347-370` | **Closed** |
 | **C2** unchecked `ttype` → OOB `type_traits` | Allowlist of 14 ggml types (Whisper); `type ∈ {0,1}` (Silero) | `bin-loader.cpp:34-54, 308-311` | **Closed** |
 | **C3** VAD loader trusts the file (`str_len`, layer count) | The Silero `.bin` loader checks the magic and tag, version ∈ {5.1.2, 6.2.0}, a fixed 19-value geometry, name_len 1–128, the name in a fixed table, no duplicates, exact shapes, and all payloads within the remaining bytes. Sizes are computed from trusted dims only | `silero_vad/model.cpp:306-412` | **Closed.** The best-hardened loader in either stack |
-| **C4** tensor-name length, `n_mel*n_fft` overflow, hparams only `assert`ed, exceptions out of init | name_len 1–256; vocab token len ≤ 1024; vocab count ≤ n_vocab+64; `n_mel` ∈ {80,128}, `n_fft` = 201 exactly; n_vocab ∈ {51864,51865,51866}; layers 1–64; ctx 1–4096; head divides state; every tensor shape re-validated against the hparams (`find_tensor`); stray and duplicate tensors rejected; payload bounded by file size; every C entry point exception-guarded | `bin-loader.cpp:84-129, 197-272`; `bin_load.cpp:341-445` | **Mostly closed.** Residuals L6–L8 below |
+| **C4** tensor-name length, `n_mel*n_fft` overflow, hparams only `assert`ed, exceptions out of init | Lengths and hparams are checked against fixed ranges; every tensor shape is re-validated against the hparams (`find_tensor`); stray and duplicate tensors are rejected; the payload is bounded by the file size; every C entry point is exception-guarded | `.bin` loader | **Mostly closed.** Residuals L6–L8 below |
 | **C5** short-audio OOB in mel | Reflect pad refuses input shorter than `pad + 1` | `transcribe-mel.cpp:411-416` | **Closed** |
-| **C6** GGUF parser lacks the CVE-2026-27940 fix | Vendored `gguf.cpp` has the `mem_size` overflow checks (`:816-842`), the CVE-2026-33298 check (`:736`), the `ne[0] % blck` check (`:727`) and the n_tensors/n_kv bounds (`:508-521`). No published ggml/llama.cpp GGUF advisory postdates the vendored commit (latest: GHSA-96jg-mvhq-q7q7, 2026-03-18) | `ggml/src/gguf.cpp` | **Closed for known CVEs.** But GGUF is now **live** (Parakeet, and Whisper GGUFs), not dead code |
+| **C6** GGUF parser lacks the CVE-2026-27940 fix | Vendored `gguf.cpp` has the `mem_size` overflow checks (`:816-842`), the CVE-2026-33298 check (`:736`), the n_tensors/n_kv bounds (`:508-521`). No published ggml/llama.cpp GGUF advisory postdates the vendored commit (latest: GHSA-96jg-mvhq-q7q7, 2026-03-18) | `ggml/src/gguf.cpp` | **Closed for known CVEs.** But GGUF is now **live** (Parakeet, and Whisper GGUFs), not dead code |
 | **C7** VAD returns success after a failed compute | `vad_score` propagates `encode_block` status | `silero_vad/model.cpp:221-223` | Closed (as read) |
 | **C8** abort-callback threading | The callback runs on the run thread (`transcribe.h:1897`) | — | Same as today |
 
@@ -483,12 +483,12 @@ C POD structs: 56 of those), 9 `unsafe impl Send/Sync`, 0 `unsafe fn`, and 8 raw
 |---|---|---|---|---|
 | W1 | a GGUF hparam validation gap found in our audit; upstream report pending | withheld | withheld | No: Earful loads no GGUF model |
 | L6 | transcribe.cpp `.bin` loader: an integer overflow before validation; in practice a clean rejection or an `abort()`. Details withheld until reported upstream | `.bin` loader | Low (crash) | Only via a tampered `.bin` |
-| L7 | transcribe.cpp `.bin` loader: a quantized-tensor shape check weaker than the GGUF parser's; only clean errors or wrong text found, not proven for every backend. Details withheld until reported upstream | `.bin` loader | Low, not fully analysed | Only via a tampered quantized `.bin`. Earful's catalogue is F16 |
+| L7 | transcribe.cpp `.bin` loader: a shape check on quantized tensors that is too weak; only clean errors or wrong text found, not proven for every backend. Details withheld until reported upstream | `.bin` loader | Low, not fully analysed | Only via a tampered quantized `.bin`. Earful's catalogue is F16 |
 | L8 | transcribe.cpp `.bin` loader: an hparam without an upper bound; in practice a clean rejection. Details withheld until reported upstream | `.bin` loader | Low | Same |
 | L9 | **ggml `GGML_ASSERT`s remain reachable from malformed models**, for example the tensor element-count overflow and `get_rows` index bounds (`ggml-cpu/ops.cpp:5424`). They call `abort()`: the api_guard cannot catch them, and neither can Earful's `catch_unwind`. Result: the whole service dies, not just one dictation | ggml | Low (DoS) | Only via a tampered model. Same class as the baseline |
 | L10 | **Tensor data is `mmap`ed `MAP_SHARED` by default** for GGUF (`transcribe-mmap.cpp:4`; `.bin` is always copied). Rewriting the file in place after Earful's hash check changes the weights that inference sees (wrong text), and truncation gives `SIGBUS` | `transcribe-mmap.cpp`; `ModelOptions::no_mmap` | Low | GGUF only. Use `no_mmap: true` |
 | L11 | **Run-time environment changes behaviour in release builds**: `TRANSCRIBE_DUMP_DIR` (not behind the validation-hooks guard) makes the Whisper, Parakeet and Silero paths **write intermediate tensors** (mel features, logits, LSTM state) to that directory. `TRANSCRIBE_BACKENDS` narrows backends. `TRANSCRIBE_NO_MMAP` and about 40 tuning variables apply too. ggml's own `GGML_VK_*` variables are the same as in the baseline | `transcribe-debug.cpp:114-130`; `grep getenv src/` | Low (same-user, but it is an audio-derived data leak to disk) | Yes, if the variable is set in Earful's environment |
-| L12 | The arch is chosen by file content: a GGUF can name any of ~25 families, and each has its own hand-written hparams and tensor loader. I sampled Whisper and Parakeet. Both validate shapes through `find_tensor`; see also W1 | `transcribe.cpp:1166-1188` | Info (attack surface) | Only via an unpinned GGUF |
+| L12 | The arch is chosen by file content: a GGUF can name any of ~25 families, and each has its own hand-written hparams and tensor loader. I sampled two families. Both validate shapes through `find_tensor` | `transcribe.cpp:1166-1188` | Info (attack surface) | Only via an unpinned GGUF |
 
 **[judgement]** The legacy `.bin` and Silero loaders are written defensively, clearly in response to
 whisper.cpp's history (comments cite whisper.cpp line numbers). The GGUF family loaders are the newer, larger,
@@ -587,12 +587,12 @@ less-hardened part. W1 is a GGUF hparam validation gap found in our audit; upstr
 ### 5. Risk assessment (for Earful)
 
 - **Reachability [judgement].** With Earful's current models (`.bin` Whisper and Silero) and the baseline's
-  remediation 1 (hash before load), none of the known memory-safety bugs is reachable. Without remediation 1, a
+  remediation 1 (hash before load), none of the findings is reachable. Without remediation 1, a
   same-user rewrite of a `.bin` model reaches only L6–L9, which mean a crash or a clean error, not the baseline's
   C1/C3 attacker-controlled writes. If Earful adds Parakeet or Whisper **GGUF** models, the larger GGUF family
   code becomes reachable by any tampered file, and so does W1 (a GGUF hparam validation gap found in our audit; upstream report pending).
 - **Likelihood: low.** It needs local write access as the user, or a hash-pin failure.
-- **Impact: high when triggered** (memory corruption in the most privileged process: keys, audio and transcripts,
+- **Impact: high if a C++ bug is triggered** (in the most privileged process: keys, audio and transcripts,
   terminal sinks). Typical non-malicious outcome: a clean `error_model` (better than the baseline), or `abort()`
   of the service (L9).
 - **Overall: Medium.**
@@ -689,7 +689,7 @@ release and nix plumbing, the vet entries, tests, the docs and ADR 0014 update. 
 | 2 | **W1:** a GGUF hparam validation gap found in our audit; upstream report pending. The owner reports it | S | W1 for every user | **P1** |
 | 3 | **Build plumbing** (condition 4): `TRANSCRIBE_CMAKE_ARGS`, the env scrub, a no-AVX smoke test, `default-features = false` | S | Wrong-CPU releases (B2), prebuilt swap via `TRANSCRIBE_DIR` | **P1** |
 | 4 | **Clear `TRANSCRIBE_*` at service start** (unit file or launcher) | S | L11 data-to-disk and behaviour changes | P1 |
-| 5 | **Upstream hardening PRs (drafts):** (a) `.bin` parser fixes for L6–L8; (b) a load-time bounds rule for the hparams of every family (L12); (c) a safe `Session::whisper_chunk_traces()`; (d) a libFuzzer harness for `transcribe_model_load_file` over `.bin`, Silero and GGUF (header phase with `metadata_only`) and the per-family `load_header`, run in the ASan CI lane, and OSS-Fuzz later; (e) crates.io trusted publishing and SHA-pinned actions | M | Root causes; supply chain of the crate itself | P2 |
+| 5 | **Upstream hardening PRs (drafts):** (a) `.bin` parser fixes for L6–L8; (b) stricter load-time hparams validation in every family (L12); (c) a safe `Session::whisper_chunk_traces()`; (d) a libFuzzer harness for `transcribe_model_load_file` over `.bin`, Silero and GGUF (header phase with `metadata_only`) and the per-family `load_header`, run in the ASan CI lane, and OSS-Fuzz later; (e) crates.io trusted publishing and SHA-pinned actions | M | Root causes; supply chain of the crate itself | P2 |
 | 6 | **Process isolation**: run transcribe-cpp in an `earful-transcribe` worker executable (voxtype's pattern, needed anyway if any gradual migration is wanted). Landlock to the models directory and GPU nodes, no network, no keyring, `PR_SET_NO_NEW_PRIVS`. `abort()` (L9) then costs one dictation, not the service | L | Any residual C++ or ggml bug; L9 DoS | P2; **P1 before shipping any GGUF model or user-supplied models** |
 | 7 | **Monitoring**: watch `handy-computer/transcribe.cpp` releases and issues, llama.cpp GHSAs (they cover `ggml/**`), RustSec. Re-audit on every bump (expected every ~2 weeks), any new family Earful loads, a change of crates.io owner, or a `ggml/UPSTREAM` SHA change (re-run the apply-and-diff check of §4.5 B4) | S | Detection time | P2 |
 | 8 | **Model provenance**: pin HF revision plus LFS SHA-256 plus size for any handy-computer GGUF; optionally reproduce the conversion once (P4) | S–M | A tampered or re-converted upload | P2 |
@@ -726,8 +726,9 @@ release and nix plumbing, the vet entries, tests, the docs and ADR 0014 update. 
 
 ### Decision (transcribe-cpp)
 
-- **Status:** Pending: the owner's review.
-- **By:** —
-- **Date:** —
-- **Conditions:** —
-- **Comments:** —
+- **Status:** Approved: `audits.transcribe-cpp`, `audits.transcribe-cpp-sys` and `audits.transcribe-cpp-types`
+  0.6.0, as recommended, on the owner's audit review page.
+- **By:** @dafrick
+- **Date:** 2026-12-20
+- **Conditions:** those in the notes of `audits.transcribe-cpp-sys`.
+- **Comments:** none.
