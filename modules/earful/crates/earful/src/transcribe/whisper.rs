@@ -352,6 +352,9 @@ fn pinned_threads(shared: &Shared) -> Option<i32> {
     }
 }
 
+/// The temperature fallback's sampler seed (any value but 0, which is random).
+const SAMPLER_SEED: u32 = 1;
+
 impl ParamsCache {
     /// The settings for `language` (Whisper's own code, or `auto`) and `prompt` (design 9): greedy decoding with
     /// the engine's temperature fallback, no tokens carried from one window to the next (`no_context` before),
@@ -373,6 +376,9 @@ impl ParamsCache {
                 condition_on_prev_tokens: Some(false),
                 no_speech_thold: Some(silence::NO_SPEECH_THRESHOLD),
                 logprob_thold: Some(silence::LOGPROB_THRESHOLD),
+                // A fixed seed for the fallback's sampler, as whisper.cpp had: 0 draws a new one each run, so
+                // the same audio could give other text.
+                seed: Some(SAMPLER_SEED),
                 ..WhisperRunOptions::default()
             })),
             ..RunOptions::default()
@@ -771,6 +777,15 @@ mod tests {
         assert_eq!(cache.builds, 3);
         drop(cache.get("auto", None));
         assert_eq!(cache.builds, 4);
+    }
+
+    #[test]
+    fn the_same_audio_decodes_the_same_way() {
+        // The temperature fallback samples; seed 0 would draw a new seed on every run.
+        let Some(RunExtension::Whisper(w)) = ParamsCache::default().get("en", None).family else {
+            panic!("no Whisper settings");
+        };
+        assert!(w.seed.is_some_and(|s| s != 0), "{:?}", w.seed);
     }
 
     #[test]
