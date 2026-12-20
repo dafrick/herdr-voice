@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, watch } from "./perf-report.ts";
+import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, reportOwnerNight, watch } from "./perf-report.ts";
 import type { Machine } from "./perf-report.ts";
 import { readReferenceBlock } from "./perf.ts";
 import type { Metric, Night } from "./perf.ts";
@@ -333,6 +333,20 @@ test("the issue lists only the gate machine's nights on its CPU model, and an un
   reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
   assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number | null }).reference, null);
   assert.equal(f.issues[0].state, "open");
+test("an owner's night reports to the missing-run issue: invalid with its reason, valid or skipped closes it", () => {
+  const f = new FakeGitHub();
+  reportOwnerNight(f.gh, repo, "dafrick", metrics, [...steady(10), night(11, 900, { valid: false, reason: "busy-pressure" })]);
+  assert.match(f.issues[0].body, /owner-1 on 2026-12-11: the machine was busy \(busy-pressure\)/);
+  reportOwnerNight(f.gh, repo, "dafrick", metrics, [...steady(10), night(12, 100, { valid: false, reason: "skipped-unchanged", metrics: {} })]);
+  assert.equal(f.issues[0].state, "closed");
+  const g = new FakeGitHub();
+  reportOwnerNight(g.gh, repo, "dafrick", metrics, [night(11, 0, { valid: false, reason: "run-failed", metrics: {} })]);
+  assert.match(g.issues[0].body, /the run failed/);
+  reportOwnerNight(g.gh, repo, "dafrick", metrics, [...steady(10), night(12, 130)]);
+  assert.equal(g.issues[0].state, "closed");
+  // A valid night is also compared: two slow ones open the regression issue.
+  reportOwnerNight(g.gh, repo, "dafrick", metrics, [...steady(10), night(12, 130), night(13, 130)]);
+  assert.equal(g.issues.filter((i) => i.labels.includes("perf-regression")).length, 1);
 });
 
 test("a metric noisy on three consecutive valid nights opens a gate issue naming only the metric, closed once it is clean", () => {
