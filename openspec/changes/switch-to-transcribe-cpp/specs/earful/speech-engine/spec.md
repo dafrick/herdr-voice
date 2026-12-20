@@ -61,8 +61,8 @@ fails, it SHALL load the model on the CPU.
 - **THEN** it runs on the CPU
 
 ### Requirement: Text invented from silence is dropped
-Earful SHALL drop a segment whose part of the recording holds no sound by the energy gate's measure, however sure
-its text (the engine gives no token probabilities for Whisper), and segments that are only an annotation or punctuation, in addition to the engine's
+Earful SHALL drop a segment whose part of the recording holds no sound (no 90 ms above the recording's noise floor
+plus 10 dB and -65 dBFS), however sure its text, and segments that are only an annotation or punctuation, in addition to the engine's
 own no-speech rule, the energy gate and the voice activity model. Silence and noise SHALL end as `no_speech` at
 least as often as recorded in the no-speech baseline, and speech SHALL give the words recorded there.
 
@@ -79,7 +79,7 @@ least as often as recorded in the no-speech baseline, and speech SHALL give the 
 - **THEN** that segment is dropped
 
 #### Scenario: A quiet word
-- **GIVEN** a segment "Yes." over a word spoken at -40 dBFS in an otherwise silent recording
+- **GIVEN** a segment "Yes." over a word spoken at -60 dBFS in an otherwise silent recording
 - **WHEN** the segments are joined into the transcript
 - **THEN** the transcript is "Yes."
 
