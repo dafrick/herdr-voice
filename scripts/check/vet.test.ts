@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { approvers, auditApprovals, checkVet } from "./vet.ts";
+import { approvers, auditApprovals, checkVet, copiesThatDiffer } from "./vet.ts";
 import { writeTree } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
@@ -166,4 +166,33 @@ test("passes on an audit a code owner approved, through the whole check", () => 
   const tree = treeWithThirdParty(config, audit(owner, "AI-agent audit. Read it all."));
   writeTree(tree, { ".github/CODEOWNERS": "* @owner\n" });
   assert.deepEqual(rules(checkVet(tree, { offline: true })), []);
+});
+
+test("a fuzz workspace's copy of a module's record must match it; its own records are its own", () => {
+  const module = [
+    "[[audits.getrandom]]",
+    'who = "Someone <someone@example.org>"',
+    'criteria = "safe-to-deploy"',
+    'version = "0.2.2"',
+    'notes = "Approved by @owner on 2026-12-20."',
+    "",
+    "[[trusted.serde]]",
+    'criteria = "safe-to-deploy"',
+    "user-id = 3",
+    'start = "2019-03-01"',
+    'end = "2027-12-16"',
+    "",
+  ].join("\n");
+  const same = module.replace("[[audits.getrandom]]", "[audits]\n\n[[audits.getrandom]]");
+  assert.deepEqual(copiesThatDiffer("fuzz/audits.toml", same, "audits.toml", module), []);
+  const own = `${same}\n[[audits.libfuzzer-sys]]\nwho = "x"\ncriteria = "safe-to-run"\nversion = "0.4.7"\n`;
+  assert.deepEqual(copiesThatDiffer("fuzz/audits.toml", own, "audits.toml", module), [], "a crate only the fuzz workspace has");
+  // The module's audit was approved since; the copy still says it is pending.
+  const stale = same.replace("Approved by @owner on 2026-12-20.", "AI-agent audit (not a human attestation; human review pending).");
+  const problems = copiesThatDiffer("fuzz/audits.toml", stale, "audits.toml", module);
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].rule, "vet.copy-differs");
+  assert.match(problems[0].message, /\[\[audits\.getrandom\]\] differs from every \[\[audits\.getrandom\]\] in audits\.toml/);
+  const ended = same.replace('end = "2027-12-16"', 'end = "2027-06-16"');
+  assert.equal(copiesThatDiffer("fuzz/audits.toml", ended, "audits.toml", module).length, 1, "a trust entry too");
 });

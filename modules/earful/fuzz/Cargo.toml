@@ -1,5 +1,5 @@
 # Fuzz targets for the protocol parser (harden-dependency-use design 11). Its own workspace, so neither its
-# dependencies nor its targets reach Earful's release, lock file or notices. `just earful-fuzz` runs them.
+# dependencies nor its targets reach Earful's release, lock file or notices. `just earful-fuzz-run` runs them.
 [package]
 name = "earful-fuzz"
 version = "0.0.0"
@@ -12,7 +12,8 @@ cargo-fuzz = true
 
 [dependencies]
 earful-proto = { path = "../crates/earful-proto" }
-libfuzzer-sys = "0.4"
+# Pinned: the imported Google audits (safe-to-run) cover 0.4.7; a newer one needs its own record (ADR 0020).
+libfuzzer-sys = "=0.4.7"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

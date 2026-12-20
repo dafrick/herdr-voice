@@ -159,6 +159,45 @@ export function auditApprovals(file: string, text: string, approverHandles: stri
   return { problems, pending };
 }
 
+/** The `[[trusted.<crate>]]`, `[[audits.<crate>]]` and `[[wildcard-audits.<crate>]]` entries of an audits file. */
+export function vetRecords(text: string): { key: string; body: string; line: number }[] {
+  const lines = text.split("\n");
+  const out: { key: string; body: string; line: number }[] = [];
+  lines.forEach((line, i) => {
+    const m = /^\[\[(trusted|audits|wildcard-audits)\.("?)([^\]"]+)\2\]\]\s*$/.exec(line);
+    if (!m) return;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].startsWith("[")) j++;
+    // cargo-vet writes `user-id = 539 # Name` or drops the name comment as it likes; the comment is not the record.
+    const body = lines
+      .slice(i + 1, j)
+      .map((l) => l.replace(/^(user-id\s*=\s*\d+)\s*#.*$/, "$1").trimEnd())
+      .join("\n")
+      .trim();
+    out.push({ key: `${m[1]}.${m[3]}`, body, line: i + 1 });
+  });
+  return out;
+}
+
+/**
+ * A fuzz workspace (`modules/<m>/fuzz`) keeps its own store, as cargo-vet has one per workspace, but its records for
+ * crates the module's store also covers are copies of the module's: each such entry must equal one of the module's
+ * entries for that crate, so an approval or a change there (an audit approved, a trust ended) cannot drift. Entries
+ * for crates only the fuzz workspace has are its own.
+ */
+export function copiesThatDiffer(file: string, text: string, moduleFile: string, moduleText: string): Problem[] {
+  const ours = new Map<string, string[]>();
+  for (const r of vetRecords(moduleText)) ours.set(r.key, [...(ours.get(r.key) ?? []), r.body]);
+  return vetRecords(text)
+    .filter((r) => ours.has(r.key) && !ours.get(r.key)!.includes(r.body))
+    .map((r) => ({
+      file,
+      line: r.line,
+      rule: "vet.copy-differs",
+      message: `[[${r.key}]] differs from every [[${r.key}]] in ${moduleFile}; copy the module's entry as it is now`,
+    }));
+}
+
 /** Every vetting problem under `root`; `notes` gets how many audits await a person's review. */
 export function checkVet(root: string, opts: VetOptions = {}, notes: string[] = []): ToolProblem[] {
   return cargoWorkspaces(root).flatMap((manifest): ToolProblem[] => {
@@ -181,6 +220,11 @@ export function checkVet(root: string, opts: VetOptions = {}, notes: string[] = 
             `they count as not audited (rg -n 'human review pending' ${audits})`,
         );
       }
+    }
+    const fuzz = /^(modules\/[^/]+)\/fuzz\/Cargo\.toml$/.exec(manifest);
+    const moduleAudits = fuzz && join(fuzz[1], "supply-chain", "audits.toml");
+    if (moduleAudits && existsSync(join(root, moduleAudits)) && existsSync(join(root, audits))) {
+      problems.push(...copiesThatDiffer(audits, readFileSync(join(root, audits), "utf8"), moduleAudits, readFileSync(join(root, moduleAudits), "utf8")));
     }
     if (r.status !== 0) {
       problems.unshift({

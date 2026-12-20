@@ -315,8 +315,11 @@ shell.
 The fuzz workspace is checked like a module's (`cargoWorkspaces` lists `modules/<m>/fuzz/Cargo.toml`): fmt,
 clippy, lock, cargo-deny and cargo-vet. Its vet records are in `modules/earful/fuzz/supply-chain/`, with the same
 imports and policy `safe-to-run` (it is never distributed); the entries it shares with Earful are copied from
-Earful's, and `libfuzzer-sys` is trusted as the Bytecode Alliance trusts its publisher. `libfuzzer-sys` carries
-libFuzzer's NCSA licence, allowed in `deny.toml` for that crate only.
+Earful's, and `vet-check` fails when a copy differs from Earful's entry (cargo-vet imports only from URLs, so the
+store cannot read Earful's file directly). `libfuzzer-sys` is pinned to 0.4.7, which the imported Google audits
+cover at safe-to-run, so it needs no record of ours; a newer one needs a Tier 2 or 3 record (ADR 0020). It carries
+libFuzzer's NCSA licence, allowed in `deny.toml` for that crate and version only. Each input may take at most 10 s
+(`-timeout=10`), so a slow parse is reported too.
 
 ### 12. whisper.cpp 1.9.6 (removed)
 Removed on 2026-12-19. The plan was whisper.cpp 1.9.6 or later through a patched `whisper-rs-sys`, by 2027-03-31

@@ -62,7 +62,7 @@ earful-fuzz-run seconds="60":
     for target in request hello; do
         work="target/corpus/$target"
         mkdir -p "$work"
-        cargo fuzz run --sanitizer none "$target" "$work" "corpus/$target" -- -max_total_time={{seconds}} -max_len=8192
+        cargo fuzz run --sanitizer none "$target" "$work" "corpus/$target" -- -max_total_time={{seconds}} -max_len=8192 -timeout=10
     done
 
 # Open an issue labelled fuzz for a failed weekly fuzz run, or comment on the open one (CI, with GH_TOKEN)

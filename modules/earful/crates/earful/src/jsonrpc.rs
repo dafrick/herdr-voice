@@ -162,7 +162,7 @@ pub fn parse_request(text: &str) -> Result<Request, Box<Response>> {
 /// [`MAX_MESSAGE_BYTES`](crate::server::MAX_MESSAGE_BYTES).
 pub const MAX_HELLO_BYTES: usize = 4 * 1024;
 /// The longest token `hello` may carry; the service's is 64 hex digits.
-const MAX_TOKEN_CHARS: usize = 64;
+pub(crate) const MAX_TOKEN_CHARS: usize = 64;
 
 /// The only first message the service reads: a JSON-RPC `hello` request, parsed straight into its types rather
 /// than into a [`Value`], so a connection that has not proved the token cannot make the service build a large

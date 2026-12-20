@@ -5,6 +5,10 @@ The files here are cargo-vet's: `config.toml` (imports, policy, exemptions), `au
 `trusted` entries) and `imports.lock` (what we use from imported sets). Run the commands in `modules/earful`,
 inside `nix develop`.
 
+The fuzz targets (`../fuzz`) have their own store in `fuzz/supply-chain/`, since cargo-vet keeps one per workspace.
+Its records for crates this store covers are copies of the entries here: when you change, approve or end one here,
+copy it there too (`vet-check` fails while they differ).
+
 ## 1. See what is missing
 
 `cargo vet` fetches the imports and fails on any crate without cover. `cargo vet suggest` lists the cheapest way to
