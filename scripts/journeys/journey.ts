@@ -168,7 +168,7 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
           const releaseMs = Date.now() - t2;
           // titlePath starts with the journey file, so the line names one path across journeys and projects.
           const path = [testInfo.project.name, ...testInfo.titlePath].join(" › ");
-          recordStepTiming(stepTimingFile, { path, step: id, kind, bodyMs: t1 - t0, shotMs: t2 - t1, captures, captureMs, pauses, pauseMs, releaseMs });
+          recordStepTiming(process.env, { path, step: id, kind, bodyMs: t1 - t0, shotMs: t2 - t1, captures, captureMs, pauses, pauseMs, releaseMs });
         }
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
