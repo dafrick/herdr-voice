@@ -868,6 +868,46 @@ mod tests {
         assert_eq!(w.vad_loads(), 0, "the changed file was parsed");
     }
 
+    /// A file that starts like a GGUF model, under a `.bin` name.
+    fn gguf_file(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("{name}-{}.bin", std::process::id()));
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend_from_slice(&[3, 0, 0, 0]);
+        bytes.resize(1024, 0);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_gguf_model_is_never_loaded() {
+        // switch-to-transcribe-cpp design 5: a GGUF file never reaches the engine, whatever its name.
+        let path = gguf_file("gguf-model");
+        let w = WhisperTranscriber::new().unwrap();
+        w.preload(&CheckedFile::unchecked(&path));
+        let err = w.transcribe(gate_only(&path, speechlike())).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model, message } if *model == path && message.contains("GGUF")),
+            "{err:?}"
+        );
+        assert_eq!(w.loads(), 0, "the GGUF file was loaded");
+    }
+
+    #[test]
+    fn a_gguf_voice_activity_model_is_never_loaded() {
+        let path = gguf_file("gguf-vad");
+        let w = WhisperTranscriber::new().unwrap();
+        let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
+        r.vad = Vad::File(CheckedFile::unchecked(path.clone()));
+        let err = w.transcribe(r).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(&err, TranscribeError::Load { model, message } if *model == path && message.contains("GGUF")),
+            "{err:?}"
+        );
+        assert_eq!(w.vad_loads(), 0, "the GGUF file was parsed");
+    }
+
     #[test]
     fn corrupt_vad_model_fails() {
         let path =

@@ -84,10 +84,20 @@ impl TestEnv {
 
     /// Starts `earful serve` with more arguments (such as `--test-script`) and waits for its connection file.
     pub fn serve_with(&mut self, args: &[&str]) -> ConnectionInfo {
+        self.serve_with_env(args, &[])
+    }
+
+    /// Starts `earful serve` with more arguments and environment variables, and waits for its connection file.
+    pub fn serve_with_env(
+        &mut self,
+        args: &[&str],
+        vars: &[(&str, &std::ffi::OsStr)],
+    ) -> ConnectionInfo {
         let mut all = vec!["serve"];
         all.extend_from_slice(args);
         let child = self
             .command(&all)
+            .envs(vars.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
