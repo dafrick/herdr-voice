@@ -266,3 +266,54 @@ test("setup's download whose reply was lost is asked for again on the new connec
   await until(() => s.progress === null, "the download is no longer shown");
   assert.ok(s.failed, "setup says the download failed");
 });
+
+test("on “Herdr”, a drop while recording ends in one notification at a time, and the key still finishes the dictation (#76 review, 4)", async () => {
+  const fake = recordingEarful();
+  // The toast mic: the mod's window on herdr's "Herdr", which posts herdr notifications instead of drawing.
+  const toasts = new Map<string, string>();
+  let next = 0;
+  const saved = { notify: live.notify, closeOverlay: live.closeOverlay, shared: live.shared };
+  live.notify = (n: { title: string }) => {
+    const id = `o${++next}`;
+    toasts.set(id, n.title);
+    return id;
+  };
+  live.closeOverlay = (id: string) => void toasts.delete(id);
+  live.shared = (key: string) => (key === "layout" ? "main" : null);
+  try {
+    live.checking = () => false;
+    live.exec = fake.exec;
+    live.connect = fake.connect;
+    live.props = () => ({ view: "catcher" });
+    live.focused = () => ({ terminal: "t1" });
+    const view = new HerdrVoice();
+    view.init({}, asyncCx(newRun()));
+    opened.push(view);
+    const m = view.part;
+    await until(() => Boolean(m.earful), "Earful found");
+    const render = () => view.render(asyncCx(newRun()));
+    await m.toggle(asyncCx(newRun()), "key");
+    await until(() => m.control.session()?.state === "recording", "recording");
+    render();
+    assert.deepEqual([...toasts.values()], ["Recording"]);
+    // herdr drops the connection; the key is pressed while the mic connects again.
+    let release = () => {};
+    fake.statusGate = new Promise<void>((r) => (release = r));
+    fake.open!.drop();
+    await until(() => fake.commands.some((c) => c.endsWith("status --json")), "the mic asks whether Earful runs");
+    const pressed = m.toggle(asyncCx(newRun()), "key");
+    await pass();
+    render();
+    assert.deepEqual([...toasts.values()], ["Reconnecting to Earful…"], "its own words, in place of Recording");
+    release();
+    fake.statusGate = null;
+    await pressed;
+    await until(() => fake.calls("dictation.finish").length === 1, "finish sent");
+    fake.event("event.state", { sessions: [], last_outcome: { id: "d-1", code: "inserted" } });
+    await until(() => m.control.mine === null, "the dictation is over");
+    render();
+    assert.deepEqual([...toasts.values()], ["Inserted"], "one notification, the result; the reconnect's is closed");
+  } finally {
+    Object.assign(live, saved);
+  }
+});
