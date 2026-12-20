@@ -63,6 +63,7 @@ fn test_fetch() -> Fetch {
         retry_delay: Duration::from_millis(10),
         progress_interval: Duration::from_millis(250),
         timeout: Duration::from_secs(5),
+        stall_window: Duration::from_secs(60),
         allow_loopback_http: true,
         proxy: None,
     }
@@ -604,6 +605,85 @@ async fn cancel_stops_a_download_and_remove_refuses_it() {
     // Nothing runs any more, so there is nothing to cancel.
     let reply = call(&mut ws, 6, "models.cancel", json!({"id": "base"})).await;
     assert_eq!(reply["result"], json!({"cancelled": false}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_interrupts_a_read_the_server_keeps_waiting() {
+    // The server sends one chunk, then nothing for 20 s, inside the read timeout. A cancel ends the read at once
+    // (the install's agent is shut down, harden-dependency-use design 7) instead of when the next bytes come.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunk: 8 * 1024,
+        chunk_delay: Duration::from_secs(20),
+        ..Behaviour::default()
+    });
+    let fetch = Fetch {
+        timeout: Duration::from_secs(30),
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "cancel-blocked",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let cancelled_at = Instant::now();
+    let reply = call(&mut ws, 3, "models.cancel", json!({"id": "base"})).await;
+    assert_eq!(reply["result"], json!({"cancelled": true}), "{reply}");
+    let events = progress_until_done(&mut ws, "base").await;
+    assert_eq!(events.last().unwrap().1["state"], "cancelled");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(5),
+        "the cancel waited for the read: {:?}",
+        cancelled_at.elapsed()
+    );
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_that_drips_is_cut_by_the_stall_watchdog() {
+    // 16 bytes every 50 ms: every read is well inside the read timeout, but far under 64 KiB per window, so each
+    // attempt is cut and the install fails instead of running for ever.
+    let served = body(64 * 1024);
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunk: 16,
+        chunk_delay: Duration::from_millis(50),
+        ..Behaviour::default()
+    });
+    let fetch = Fetch {
+        stall_window: Duration::from_millis(500),
+        ..test_fetch()
+    };
+    let svc = start_fetching(
+        "stall",
+        Catalogue::new(vec![
+            entry("tiny", &fixture.base, &[1]),
+            entry("base", &fixture.base, &served),
+        ]),
+        "tiny",
+        fetch,
+    )
+    .await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let events = progress_until_done(&mut ws, "base").await;
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{last}");
+    assert!(
+        last["detail"].as_str().unwrap().contains("stalled"),
+        "{last}"
+    );
+    assert_eq!(fixture.seen().len(), 3, "each attempt was cut and retried");
+    assert_eq!(svc.model_files(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]

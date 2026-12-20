@@ -122,9 +122,11 @@ Compiled-in list (tiny, base, small, medium, plus `.en`) with Hugging Face URLs 
   API reports for that commit; `tiny`, `tiny.en`, `base` and `base.en` were also downloaded and hashed. A new
   commit or model is a code change.
 - **TLS.** rustls with the aws-lc-rs provider cut to its TLS 1.3 suites, so nothing older is negotiated, and
-  X25519MLKEM768 first (ADR 0005); Mozilla's roots from `webpki-roots`. ureq over reqwest for its small tree.
+  X25519MLKEM768 first (ADR 0005; `harden-dependency-use` leaves X25519 as the only other group); Mozilla's roots
+  from `webpki-roots`. ureq over reqwest for its small tree.
 - **Hosts.** Redirects are followed by hand (at most 5), and every URL, the first and each redirect, must be
-  `https://` on the default port to `huggingface.co`, `*.hf.co` or `cdn-lfs*.huggingface.co`, with no user name.
+  `https://` on the default port to `huggingface.co` or `*.hf.co`, with no user name (`harden-dependency-use`
+  dropped `cdn-lfs*.huggingface.co`, which no longer resolves).
   As of 2026-12 the pinned URLs answer 302 to `us.aws.cdn.hf.co` (signed, short-lived), so each attempt starts
   again at `huggingface.co`. Plain HTTP to `127.0.0.1` exists only in `test-mode` builds, for the fixture server.
 - **Proxies.** Downloads honour an HTTP CONNECT proxy from the environment, in ureq's order: the first of

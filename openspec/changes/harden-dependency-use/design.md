@@ -145,14 +145,16 @@ cleans every service string it prints in text mode (`owner`, `target_label`, `de
 or impostor service (decision 9).
 
 ### 7. Downloads can always be cancelled
-- Each install keeps its `ureq::Agent` in its `Running` entry. `models.cancel`, `cancel_all` (service stop) and
-  the stall watchdog call `Agent::shutdown()` on a clone, which makes a blocked read fail at once. Resolution and
+- Each install's `Running` entry holds a `download::Cancel`: the cancel flag and, while a download runs, a clone of
+  its `ureq::Agent`. `models.cancel` and `cancel_all` (service stop) set the flag and call `Agent::shutdown()`,
+  which makes a blocked read fail at once; a download that starts after the cancel is refused. Resolution and
   connect are not interrupted by it, so `timeout_resolve` is set to 30 s.
 - The install thread holds a guard whose `Drop` removes the `running` entry and decrements `active`, and publishes
   `failed` only when the thread ended without publishing `done` or `cancelled`, so a panic in ureq, rustls or
   Earful no longer leaves a model "downloading" and the service unable to idle.
-- **Stall watchdog:** an attempt that receives less than 64 KiB in 60 s is shut down and counts as a cut transfer
-  (retried, then failed). `timeout_global` is not used: a large model on a slow link legitimately takes long.
+- **Stall watchdog:** an attempt that receives less than 64 KiB in 60 s counts as a cut transfer (retried, then
+  failed). It is checked between reads, so a server that sends nothing at all is cut by the 30 s read timeout and
+  one that drips by the watchdog; the agent is not shut down for it. `timeout_global` is not used: a large model on a slow link legitimately takes long.
 - **Key exchange:** the crypto provider offers only `X25519MLKEM768` and `X25519`. A TLS 1.3 handshake offering
   only X25519 (`openssl s_client -tls1_3 -groups X25519`, 2026-12-19) succeeded with `huggingface.co`,
   `us.aws.cdn.hf.co` and `cas-bridge.xethub.hf.co`, the hosts the pinned URLs reach. The pull request repeats the

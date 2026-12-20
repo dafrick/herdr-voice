@@ -92,6 +92,7 @@ async fn start_with(name: &str, tiny: Entry, vad: Entry, prepare: impl FnOnce(&P
         retry_delay: Duration::from_millis(10),
         progress_interval: Duration::from_millis(250),
         timeout: Duration::from_secs(30),
+        stall_window: Duration::from_secs(60),
         allow_loopback_http: true,
         proxy: None,
     };
