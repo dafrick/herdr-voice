@@ -4,7 +4,9 @@ import { checkRuns, readMetrics, runCount } from "./perf.ts";
 
 const metrics = readMetrics();
 const line = (metric: string, value: number, unit = "ms") => JSON.stringify({ metric, value, unit });
-const good = [line("state_publish_ms", 0.3), line("start_to_recording_ms", 250), line("cpu_calibration_ms", 420)].join("\n");
+const testMode = metrics.filter((m) => m.needs === "test-mode");
+/** A run that records every test-mode metric, each at a value in bounds. */
+const good = testMode.map((m) => line(m.name, m.name === "start_to_recording_ms" ? 250 : 1, m.unit)).join("\n");
 
 test("runs that each record the same metrics once pass, and give the samples per metric", () => {
   const { problems, samples } = checkRuns([good, good.replace("250", "260")], metrics);
@@ -14,7 +16,7 @@ test("runs that each record the same metrics once pass, and give the samples per
 
 test("an unknown metric, a wrong unit, a value out of bounds and a line that is not JSON are refused", () => {
   const bad = [line("state_publish_msec", 1), line("rtf.tiny", 1, "ms"), line("rtf.base", 101, "ratio"), "{not json", JSON.stringify({ metric: "cpu_calibration_ms", value: null, unit: "ms" })].join("\n");
-  assert.deepEqual(checkRuns([bad], metrics).problems, [
+  assert.deepEqual(checkRuns([bad], metrics, []).problems, [
     "run 1, line 1: state_publish_msec is not in metrics.json",
     "run 1, line 2: rtf.tiny is in ratio, not ms",
     "run 1, line 3: rtf.base = 101 is outside 0..100",
@@ -25,11 +27,11 @@ test("an unknown metric, a wrong unit, a value out of bounds and a line that is 
 
 test("a metric recorded twice in a run, a run that is empty, and runs that differ are refused", () => {
   const twice = `${good}\n${line("state_publish_ms", 0.4)}`;
-  const fewer = [line("state_publish_ms", 0.3), line("cpu_calibration_ms", 420)].join("\n");
-  assert.deepEqual(checkRuns([twice, "", fewer, good], metrics).problems, [
-    "run 1, line 4: state_publish_ms is recorded twice",
+  const more = `${good}\n${line("rtf.tiny", 0.2, "ratio")}`;
+  assert.deepEqual(checkRuns([twice, "", more], metrics).problems, [
+    `run 1, line ${testMode.length + 1}: state_publish_ms is recorded twice`,
     "run 2: no metric recorded",
-    "run 3: records cpu_calibration_ms, state_publish_ms, not the first run's cpu_calibration_ms, start_to_recording_ms, state_publish_ms",
+    "run 3: records rtf.tiny, which the first run did not",
   ]);
 });
 
@@ -39,4 +41,18 @@ test("a run count is 1 to 5, as a night holds at most 5 runs; 5 by default", () 
   for (const bad of [["run", "--runs", "6"], ["run", "--runs", "0"], ["run", "--runs"], ["run", "--runs", "2.5"], ["run", "-n", "2"], ["go"]]) {
     assert.equal(runCount(bad), undefined, bad.join(" "));
   }
+});
+
+test("a run that lacks a metric its build can measure fails with the metric's name", () => {
+  const without = good.split("\n").filter((l) => !l.includes('"exit_ms"') && !l.includes('"cancel_ms.download"')).join("\n");
+  assert.deepEqual(checkRuns([good, without], metrics).problems, ["run 2: cancel_ms.download, exit_ms not recorded"]);
+});
+
+test("the test-mode build measures every metric that needs nothing more", () => {
+  assert.deepEqual(testMode.map((m) => m.name).sort(), [
+    "cancel_ms.download", "cancel_ms.recording", "cancel_ms.transcribing", "cpu_calibration_ms", "device_level_rate_hz",
+    "exit_ms", "level_rate_hz", "level_stop_ms", "service_start_ms", "start_to_recording_ms", "state_burst_late_ms",
+    "state_publish_ms", "stop_to_transcribing_ms",
+  ]);
+  assert.ok(metrics.every((m) => ["test-mode", "model", "gpu", "release"].includes(m.needs)));
 });
