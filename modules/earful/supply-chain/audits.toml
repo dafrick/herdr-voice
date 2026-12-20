@@ -445,13 +445,6 @@ criteria = "safe-to-deploy"
 delta = "1.9.1 -> 1.9.2"
 notes = "AI-agent audit. New bulk.rs: on asm targets (x86_64, aarch64 and others) a plain fill/write_bytes followed by an asm optimization barrier (readonly, nostack); elsewhere chunked write_volatile. New unsafe: zeroize_byte_ptr, an as_chunks_mut copied from core, and the [MaybeUninit<Z>] impl using size_of_val, all correct. Option and flat-type paths use the same backend; ZSTs return early; the fallback barrier uses black_box instead of a custom read_volatile. Adds a criterion dev-dep and benches. No build.rs, no I/O."
 
-[[trusted.aho-corasick]]
-criteria = "safe-to-deploy"
-user-id = 189 # Andrew Gallant (BurntSushi)
-start = "2019-03-28"
-end = "2027-12-16"
-notes = "Andrew Gallant (BurntSushi) is the author and maintainer; Mozilla, the Bytecode Alliance (and ISRG or Ariel OS for some) trust him for this exact crate in their imported audit sets. Build-time only in earful (bindgen)."
-
 [[trusted.anstream]]
 criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
@@ -572,13 +565,6 @@ user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-12-23"
 end = "2027-12-15"
 
-[[trusted.either]]
-criteria = "safe-to-deploy"
-user-id = 539 # Josh Stone (cuviper)
-start = "2019-04-02"
-end = "2027-12-16"
-notes = "Our own trust decision, not inherited from an imported set: Josh Stone (cuviper) maintains and publishes this crate; the imported sets (Mozilla, the Bytecode Alliance, ISRG) trust him only for other crates (indexmap, equivalent, find-msvc-tools, num-bigint/complex/rational), and this project trusts him for indexmap and equivalent."
-
 [[trusted.equivalent]]
 criteria = "safe-to-deploy"
 user-id = 539 # Josh Stone (cuviper)
@@ -618,13 +604,6 @@ start = "2020-10-05"
 end = "2027-12-19"
 notes = "Tier 1: Rust project (rust-lang/futures-rs), published by its maintainer Taiki Endo (taiki-e). Stream and Sink helpers for the WebSocket; imported safe-to-deploy deltas cover 0.3.21 -> 0.3.34."
 
-[[trusted.glob]]
-criteria = "safe-to-deploy"
-user-id = 55123 # rust-lang-owner
-start = "2023-01-06"
-end = "2027-12-16"
-notes = "Our own trust decision, not inherited from an imported set: rust-lang/glob, published by rust-lang-owner; the imported sets trust rust-lang-owner for other rust-lang crates (cc, cmake, hashbrown, libc and others), not for glob. Build-time only (clang-sys inside bindgen)."
-
 [[trusted.hashbrown]]
 criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
@@ -662,13 +641,6 @@ criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
 start = "2024-05-02"
 end = "2027-12-15"
-
-[[trusted.itertools]]
-criteria = "safe-to-deploy"
-user-id = 1442
-start = "2019-10-27"
-end = "2027-06-19"
-notes = "Tier 2: our own decision. Signals: rust-itertools organisation, published by jswrenn; Scorecard 5.4 on 2026-11-30 (Maintained 10); imported safe-to-deploy deltas cover 0.10.5 to 0.14.0 but have no full-audit root. Risk review of 0.13.0: build time only (bindgen); no build.rs, proc macro, file, network, process or environment code; all 5 unsafe (either_or_both.rs insert_left/insert_right) are sound. Not reviewed: the other ~13.7k lines of safe iterator code."
 
 [[trusted.itoa]]
 criteria = "safe-to-deploy"
@@ -782,13 +754,6 @@ start = "2026-02-27"
 end = "2027-06-19"
 notes = "Tier 2: our own decision. Signals: Taiki Endo (taiki-e), released with crates.io trusted publishing; Scorecard 7.3 on 2026-11-23 (Maintained 10, Security-Policy 10); imported audits cover 0.2.16; used by tokio and futures. Risk review of 0.2.19: a declarative macro crate with no build.rs, proc macro or I/O; its 52 unsafe are in the macro output (pin projections). Not reviewed: the 0.2.16 -> 0.2.19 diff line by line."
 
-[[trusted.prettyplease]]
-criteria = "safe-to-deploy"
-user-id = 3618 # David Tolnay (dtolnay)
-start = "2022-01-04"
-end = "2027-12-16"
-notes = "David Tolnay is the author and maintainer; the Bytecode Alliance and Ariel OS trust him for this exact crate, and this project trusts him for syn, serde and others. Build-time only (bindgen)."
-
 [[trusted.proc-macro2]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -813,27 +778,6 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-05-05"
 end = "2027-12-15"
-
-[[trusted.regex]]
-criteria = "safe-to-deploy"
-user-id = 189 # Andrew Gallant (BurntSushi)
-start = "2019-02-27"
-end = "2027-12-16"
-notes = "Andrew Gallant (BurntSushi) is the author and maintainer; Mozilla, the Bytecode Alliance (and ISRG or Ariel OS for some) trust him for this exact crate in their imported audit sets. Build-time only in earful (bindgen)."
-
-[[trusted.regex-automata]]
-criteria = "safe-to-deploy"
-user-id = 189 # Andrew Gallant (BurntSushi)
-start = "2019-02-25"
-end = "2027-12-16"
-notes = "Andrew Gallant (BurntSushi) is the author and maintainer; Mozilla, the Bytecode Alliance (and ISRG or Ariel OS for some) trust him for this exact crate in their imported audit sets. Build-time only in earful (bindgen)."
-
-[[trusted.regex-syntax]]
-criteria = "safe-to-deploy"
-user-id = 189 # Andrew Gallant (BurntSushi)
-start = "2019-03-30"
-end = "2027-12-16"
-notes = "Andrew Gallant (BurntSushi) is the author and maintainer; Mozilla, the Bytecode Alliance (and ISRG or Ariel OS for some) trust him for this exact crate in their imported audit sets. Build-time only in earful (bindgen)."
 
 [[trusted.ring]]
 criteria = "safe-to-deploy"
