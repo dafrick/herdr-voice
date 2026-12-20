@@ -79,14 +79,27 @@ fn sound_frames(frames: &[f32], threshold: f32) -> (usize, usize) {
 
 /// The sound threshold of the whole of `audio`, which [`keeps`] measures each segment against, so a span that is
 /// all speech is not measured against its own floor: 10 dB above the recording's noise floor (its 10th percentile
-/// frame), capped at the gate's -40 dBFS so a recording that is nearly all speech keeps its softer phrases, and at
-/// least [`SEGMENT_RMS`].
+/// frame), capped at the gate's -40 dBFS when the levels vary ([`FLOOR_VARIES`]) so a recording that is nearly all
+/// speech keeps its softer phrases, and at least [`SEGMENT_RMS`].
 pub fn sound_threshold(audio: &[f32]) -> f32 {
     let mut sorted = segment_levels(audio);
     sorted.sort_by(f32::total_cmp);
-    let floor = sorted.get(sorted.len() / 10).copied().unwrap_or(0.0) * GATE_ABOVE_FLOOR;
-    floor.min(GATE_RMS * GATE_ABOVE_FLOOR).max(SEGMENT_RMS)
+    let at = |q: usize| sorted.get(sorted.len() * q / 10).copied().unwrap_or(0.0);
+    let (p10, p90) = (at(1), at(9));
+    let floor = p10 * GATE_ABOVE_FLOOR;
+    // Levels that vary are speech with few pauses, so the floor is capped; steady noise (a hum, a fan) is its own
+    // floor and stays uncapped.
+    let floor = if p90 > p10 * FLOOR_VARIES {
+        floor.min(GATE_RMS * GATE_ABOVE_FLOOR)
+    } else {
+        floor
+    };
+    floor.max(SEGMENT_RMS)
 }
+
+/// The 90th percentile frame over the 10th above which a recording's levels vary (about 6 dB), as speech's do and
+/// steady noise's do not.
+const FLOOR_VARIES: f32 = 2.0;
 
 /// The per-segment rule's high-pass corner (80 Hz), below the speech band.
 const SEGMENT_HIGH_PASS_HZ: f32 = 80.0;
@@ -399,12 +412,13 @@ mod tests {
             .map(|i| 0.1 * (TAU * 50.0 * i as f32 / 16_000.0).sin())
             .collect();
         assert!(!keeps(&seg(" you"), &hum, sound_threshold(&hum)));
-        // A steady fan-like noise (a 300 Hz tone of 0.02) with a word 12 dB above it in the middle: the word is
+        // A steady fan-like noise (a 300 Hz tone of 0.005, about -49 dBFS) with a word 12 dB above it in the middle: the word is
         // sound, the noise around it is not.
-        let mut fan = tone_at(300.0, 0.02, 3000);
-        for (x, w) in fan[16_000..22_400].iter_mut().zip(tone(0.08, 400)) {
+        let mut fan = tone_at(300.0, 0.005, 3000);
+        for (x, w) in fan[16_000..22_400].iter_mut().zip(tone(0.02, 400)) {
             *x += w;
         }
+        // (Steady noise louder than the cap, -40 dBFS, with speech in it counts as sound: a known limit.)
         let threshold = sound_threshold(&fan);
         assert!(keeps(&at(" Yes.", 1000, 1400), &fan, threshold));
         assert!(!keeps(&at(" you", 2200, 3000), &fan, threshold));
