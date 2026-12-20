@@ -15,6 +15,7 @@ Three pull requests, each test-first.
 - [x] 2.3 A cheaper quick-check: no journeys in its fallback, the justfile by changed recipe, scripts by the checks
   that use them, `suppress-check --markers-only` in the text checks (design 1), and a rebased push diffed from the
   merge base with a fetched `origin/main`, the fetch cut off after a minute (design 2)
+- [x] 2.5 One capture for a screenshot after no input that matches the last settled frame (design 8)
 
 ## 3. Rebase only when it matters
 

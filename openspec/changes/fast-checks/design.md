@@ -139,6 +139,17 @@ A semantic conflict between unrelated files can still turn `main` red. `main-red
 `main` with a failure and opens one issue labelled `main-red`, assigned to the owner, or comments on the open one.
 It has `issues: write` only, checks out `main`, and runs no pull request code.
 
+### 8. One capture for a screenshot after no input
+
+The per-step timer (`JOURNEY_STEP_TIMING`) put 54% of the journeys' time in the screenshot settle, a median of three
+captures and their pauses per step, also in the check, outcome and note steps, which send no input (about 4 s of
+their bodies against 286 s of their screenshots in settings and setup). A screenshot taken when nothing was sent to
+the window since the last settled one is now one capture when that capture equals the last settled frame byte for
+byte; any difference, as a change the app made on its own, runs the full settle. Input, a `do` command and any `hc`
+call but `hc read` drop the last frame (`FrameMemory`), since their effect may not be drawn yet at the first capture.
+The sample journey `settle.journey.ts` checks this end to end: the sample mod counts down with no input, and the
+step after the one that saw it counting finds it done at once; with the comparison left out, that step fails.
+
 ## Risks
 
 - A wrong rule hides a broken check until CI. CI runs every affected check on the pull request, so nothing broken

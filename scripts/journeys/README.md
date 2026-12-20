@@ -43,6 +43,10 @@ example, a mod with one label and a journey with two paths, is in `sample/`.
 - A mod reports what it shows for `toShowInMod` only in a journey: its layout props say so and the window has
   `HERDR_JOURNEY_SANDBOX=1`, which only the fixture sets. It then holds its timed forms (a check mark, a note) until
   it gets `<mod>.journey-release`, which the asserting step sends after its screenshot.
+- A screenshot after nothing was sent to the window (no input, no `do`, no `hc` but `hc read`) is one capture when
+  it equals the last settled frame byte for byte; any difference settles in full (`lib/herdr.ts` `settle`,
+  `FrameMemory`). So a step that waits for a change the app makes on its own must assert it in its body, as
+  `sample/tests/journeys/settle.journey.ts` does: the screenshot then sees the change and waits for it to end.
 - Never install Playwright's browsers; only its test runner is used, from the pnpm lock file.
 - The sandbox script is vendored from the pinned herdr-app release with small fixes (`sandbox/UPSTREAM.md`).
   Each sandbox has its own name and herdr-core session, so a herdr you run yourself is never touched.
