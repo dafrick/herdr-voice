@@ -429,6 +429,12 @@ export function lastCommit(nights: Night[]): string | undefined {
 /** Text from a night for a code span: no backticks, no line breaks. */
 const span = (text: string) => `\`${text.replace(/[`\r\n]+/g, " ").replace(/\s+/g, " ").trim()}\``;
 
+/** The earlier nights `assess` left out for an unusable value: only dates and metric names, never the value's text. */
+function skippedLine(assessments: Assessment[]): string[] {
+  const named = assessments.flatMap((a) => (a.skipped ?? []).map((s) => `${s.slice(0, 10)} (\`${a.metric}\`)`));
+  return named.length ? [`Skipped earlier nights: ${named.join(", ")}.`, ""] : [];
+}
+
 /** The job summary of design 9: one table, metric by metric. */
 export function summary(source: string, cpu: string | undefined, assessments: Assessment[], metrics: Metric[]): string {
   const unit = (m: Metric | undefined) => (m ? ` ${m.unit}` : "");
@@ -447,6 +453,7 @@ export function summary(source: string, cpu: string | undefined, assessments: As
     "|---|---|---|---|---|---|",
     ...rows,
     "",
+    ...skippedLine(assessments),
   ].join("\n");
 }
 
