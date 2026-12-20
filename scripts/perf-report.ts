@@ -7,7 +7,7 @@
 // - `watch`: every morning, the missing-run issue for a machine whose night had no ingest run at all.
 // Issue bodies are rendered only from validated numbers, metric names, dates, enums and commits (design 10a).
 //
-//   node scripts/perf-report.ts report github
+//   node scripts/perf-report.ts report github|machine
 //   node scripts/perf-report.ts watch
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -409,28 +409,54 @@ function github(): { repo: string; owner: string } {
   return { repo, owner };
 }
 
-/** `report github`: tonight's night (`.dev/perf/night.json`) against its window, the summary, and the issues' GitHub numbers. */
-function report(source: string): void {
-  const file = join(outDir, "night.json");
+const refusedReasons = new Set<string>(["actor", "ref", "signature", "schema", "commit-not-on-main", "commit-not-passed"]);
+
+/**
+ * `report github|machine`: tonight's night (`.dev/perf/night.json`) against its window, the summary, and the issues.
+ * For GitHub, its numbers in open regression issues; for a machine (the one the stored night names, which must be
+ * listed), the gate and the missing-run issue, or, when ingest
+ * refused the night (`refused.json`), the missing-run issue naming the check.
+ */
+function report(which: "github" | "machine"): void {
   const out = process.env.GITHUB_STEP_SUMMARY;
   const write = (text: string) => (out ? appendFileSync(out, text) : process.stdout.write(text));
-  if (!existsSync(file)) throw new Error(`${file} is missing; \`just perf-run\` writes it`);
-  const tonight = asNight(JSON.parse(readFileSync(file, "utf8")));
-  if (!tonight || tonight.source !== source) throw new Error(`${file} is not a ${source} night`);
-  if (tonight.reason === "skipped-unchanged") {
-    write(`## Nightly performance: ${source}\n\nNot measured: the last ${source} night measured the same commit.\n`);
+  const refusedFile = join(outDir, "refused.json");
+  let source: string = which;
+  if (which === "machine" && existsSync(refusedFile)) {
+    const refused = JSON.parse(readFileSync(refusedFile, "utf8")) as { machine: string | null; reason: string };
+    if (!refusedReasons.has(refused.reason)) throw new Error(`${refusedFile} holds no known reason`);
+    const { owner } = github();
+    const machines = readMachines().filter((m) => m.since && (refused.machine === null || m.id === refused.machine));
+    for (const m of machines) reportMissing(ghCli, owner, m.id, lastNight(m, new Date()).night, { reason: "refused", check: refused.reason as RefusedCheck });
+    write(`## Nightly performance: ${source}\n\nThe night was refused: ${refused.reason}.\n`);
     return;
   }
+  const file = join(outDir, "night.json");
+  if (!existsSync(file)) throw new Error(`${file} is missing; \`just perf-run\` or \`just perf-ingest-verify\` writes it`);
+  const tonight = asNight(JSON.parse(readFileSync(file, "utf8")));
+  if (which === "machine" && tonight && readMachines().some((m) => m.id === tonight.source)) source = tonight.source;
+  if (!tonight || tonight.source !== source) throw new Error(`${file} is not a ${which === "machine" ? "listed machine's" : which} night`);
   const metrics = readMetrics();
-  const window = githubWindow(tonight);
-  const nights = [...(window ?? []), tonight];
-  const assessments = window ? reportGithub(ghCli, github().repo, metrics, nights, process.env.GITHUB_REF) : metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, nights, {}));
-  write(summary(source, tonight.cpu_model, assessments, metrics, tonight));
+  if (source === "github") {
+    if (tonight.reason === "skipped-unchanged") {
+      write(`## Nightly performance: ${source}\n\nNot measured: the last ${source} night measured the same commit.\n`);
+      return;
+    }
+    const window = githubWindow(tonight);
+    const nights = [...(window ?? []), tonight];
+    const assessments = window ? reportGithub(ghCli, github().repo, metrics, nights, process.env.GITHUB_REF) : metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, nights, {}));
+    write(summary(source, tonight.cpu_model, assessments, metrics, tonight));
+    return;
+  }
+  const { repo, owner } = github();
+  const window = githubWindow(tonight, "perf-ingest.yml") ?? [];
+  const assessments = reportOwnerNight(ghCli, repo, owner, metrics, [...window, tonight]);
+  write(tonight.valid ? summary(source, tonight.cpu_model, assessments, metrics, tonight) : `## Nightly performance: ${source}\n\nNo valid night: ${tonight.reason}.\n`);
 }
 
 if (import.meta.main) {
   const [command, arg, ...rest] = process.argv.slice(2);
-  if (command === "report" && arg === "github" && rest.length === 0) report(arg);
+  if (command === "report" && (arg === "github" || arg === "machine") && rest.length === 0) report(arg);
   else if (command === "watch" && arg === undefined) {
     const { repo, owner } = github();
     const dir = mkdtempSync(join(tmpdir(), "perf-watch-"));
@@ -440,7 +466,7 @@ if (import.meta.main) {
       rmSync(dir, { recursive: true, force: true });
     }
   } else {
-    console.error("usage: node scripts/perf-report.ts report github | watch");
+    console.error("usage: node scripts/perf-report.ts report github|machine | watch");
     process.exit(2);
   }
 }
