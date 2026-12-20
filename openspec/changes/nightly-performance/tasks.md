@@ -24,7 +24,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
 
 ## 2. The measurement
 
-- [ ] 2.1 `modules/earful/tests/perf/` behind `EARFUL_PERF=1`, and `just perf-run`, with `state_publish_ms`,
+- [x] 2.1 `modules/earful/tests/perf/` behind `EARFUL_PERF=1`, and `just perf-run`, with `state_publish_ms`,
   `start_to_recording_ms` and `cpu_calibration_ms`. Test first: each prints one line that matches the night
   schema
 - [ ] 2.2 The other test-mode metrics: Stop to transcribing, level stop and rates, the cancels, service start and

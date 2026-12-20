@@ -33,6 +33,11 @@ model-test:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features test-mode --test models
 
+# Measure Earful's nightly performance metrics (nightly-performance design 5): build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json
+[group('dev')]
+perf-run:
+    node scripts/dev.ts env -- node scripts/perf.ts run
+
 # Open an issue labelled model-test for a failed nightly model test, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 model-failure-report:

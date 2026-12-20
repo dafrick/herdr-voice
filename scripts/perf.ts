@@ -1,0 +1,105 @@
+// The nightly performance measurement (nightly-performance design 5), run by `just perf-run`.
+//
+//   node scripts/perf.ts run [--runs N]   build Earful's perf target in release mode, run it N times (default 5),
+//                                         check every run's lines and write .dev/perf/runs.json
+//
+// Each run is one `cargo test` of modules/earful/tests/perf/, one test at a time, writing one JSON line per metric
+// to its own file. The runs must each record the same metrics, once, by the names, units and bounds of
+// modules/earful/tests/perf/metrics.json.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { repoRoot } from "./lib/repo.ts";
+
+export interface Metric {
+  name: string;
+  unit: string;
+  max: number;
+  better: "lower" | "higher";
+  kind: string;
+  budget?: { min?: number; max?: number };
+}
+
+const metricsFile = join(repoRoot, "modules/earful/tests/perf/metrics.json");
+
+/** The fixed list of metrics. */
+export function readMetrics(file = metricsFile): Metric[] {
+  return (JSON.parse(readFileSync(file, "utf8")) as { metrics: Metric[] }).metrics;
+}
+
+/** The problems in a set of runs (each the text of its output file), and each metric's samples, in run order. */
+export function checkRuns(runs: string[], metrics: Metric[]): { problems: string[]; samples: Record<string, number[]> } {
+  const byName = new Map(metrics.map((m) => [m.name, m]));
+  const problems: string[] = [];
+  const samples: Record<string, number[]> = {};
+  let first: string | undefined;
+  runs.forEach((text, r) => {
+    const run = `run ${r + 1}`;
+    const seen = new Set<string>();
+    text.split("\n").forEach((raw, l) => {
+      if (!raw.trim()) return;
+      const at = `${run}, line ${l + 1}`;
+      let rec: { metric?: unknown; value?: unknown; unit?: unknown };
+      try {
+        rec = JSON.parse(raw);
+      } catch {
+        problems.push(`${at}: not a JSON line`);
+        return;
+      }
+      const name = String(rec.metric);
+      const m = byName.get(name);
+      if (!m) return void problems.push(`${at}: ${name} is not in metrics.json`);
+      if (rec.unit !== m.unit) return void problems.push(`${at}: ${name} is in ${m.unit}, not ${String(rec.unit)}`);
+      if (typeof rec.value !== "number" || !Number.isFinite(rec.value)) return void problems.push(`${at}: ${name} has no finite value`);
+      if (rec.value < 0 || rec.value > m.max) return void problems.push(`${at}: ${name} = ${rec.value} is outside 0..${m.max}`);
+      if (seen.has(name)) return void problems.push(`${at}: ${name} is recorded twice`);
+      seen.add(name);
+      (samples[name] ??= []).push(rec.value);
+    });
+    if (!text.trim()) return void problems.push(`${run}: no metric recorded`);
+    if (seen.size === 0) return;
+    const set = [...seen].sort().join(", ");
+    first ??= set;
+    if (set !== first) problems.push(`${run}: records ${set}, not the first run's ${first}`);
+  });
+  return { problems, samples };
+}
+
+const outDir = join(repoRoot, ".dev/perf");
+
+function run(count: number): void {
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  const texts: string[] = [];
+  for (let i = 1; i <= count; i++) {
+    const out = join(outDir, `run-${i}.jsonl`);
+    writeFileSync(out, "");
+    console.log(`perf-run: run ${i} of ${count}`);
+    const r = spawnSync(
+      "cargo",
+      ["test", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--features", "test-mode", "--test", "perf", "--", "--test-threads=1"],
+      { cwd: repoRoot, stdio: "inherit", env: { ...process.env, EARFUL_PERF: "1", EARFUL_PERF_OUT: out } },
+    );
+    if (r.status !== 0) {
+      console.error(`perf-run: run ${i} failed`);
+      process.exit(1);
+    }
+    texts.push(readFileSync(out, "utf8"));
+  }
+  const { problems, samples } = checkRuns(texts, readMetrics());
+  for (const p of problems) console.error(`perf-run: ${p}`);
+  if (problems.length) process.exit(1);
+  writeFileSync(join(outDir, "runs.json"), `${JSON.stringify({ runs: count, samples }, null, 2)}\n`);
+  console.log(`perf-run: ${Object.keys(samples).length} metrics, ${count} runs, in .dev/perf/runs.json`);
+}
+
+if (import.meta.main) {
+  const [command, ...args] = process.argv.slice(2);
+  const at = args.indexOf("--runs");
+  const count = at >= 0 ? Number(args[at + 1]) : 5;
+  if (command !== "run" || !Number.isInteger(count) || count < 1) {
+    console.error("usage: node scripts/perf.ts run [--runs N]");
+    process.exit(2);
+  }
+  run(count);
+}

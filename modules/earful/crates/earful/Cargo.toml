@@ -67,6 +67,11 @@ name = "device_tests"
 name = "models"
 path = "../../tests/models/main.rs"
 
+# Nightly performance measurements (nightly-performance design 5); skipped unless EARFUL_PERF=1. Need test-mode.
+[[test]]
+name = "perf"
+path = "../../tests/perf/main.rs"
+
 [dev-dependencies]
 hound = "=3.5.1"
 # The X11 clipboard test sends arboard's window a synthetic DestroyNotify; the version arboard already uses.
