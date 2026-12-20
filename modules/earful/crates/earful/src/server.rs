@@ -16,9 +16,9 @@ use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::rpc::{self, Event, Method};
 use earful_proto::types::{
     Backend, Config, ConfigSetParams, DeviceLevels, DevicesMonitorParams, DictationCancelParams,
-    DictationFinishParams, DictationResult, Empty, EventsSubscribeParams, HelloParams, HelloResult,
-    Level, ModelProgress, ModelsCancelParams, ModelsCancelResult, ModelsInstallParams,
-    ModelsRemoveParams, ResultCopyParams, ResultDeliverParams, ServiceStopParams, Session, Topic,
+    DictationFinishParams, DictationResult, Empty, EventsSubscribeParams, HelloResult, Level,
+    ModelProgress, ModelsCancelParams, ModelsCancelResult, ModelsInstallParams, ModelsRemoveParams,
+    ResultCopyParams, ResultDeliverParams, ServiceStopParams, Session, Topic,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -38,7 +38,9 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::config::{self, ConfigError};
 use crate::events::{ClientConnection, ConnectionId, Hub, STATE_INTERVAL};
-use crate::jsonrpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Response, RpcError};
+use crate::jsonrpc::{
+    self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Response, RpcError, parse_hello,
+};
 use crate::models::catalogue::Catalogue;
 use crate::models::download::Fetch;
 use crate::models::{ModelError, Models};
@@ -61,11 +63,7 @@ const _: () = assert!(MAX_WRITE_BUFFER_BYTES >= WRITE_BUFFER_BYTES + MAX_MESSAGE
 /// How long a new connection has to complete the WebSocket handshake and send `hello`. A real client does both
 /// in milliseconds; a short limit keeps idle sockets from holding the pre-hello slots.
 pub const HELLO_TIMEOUT: Duration = Duration::from_millis(500);
-/// The largest first message: a `hello` is a few hundred bytes. Anything bigger is refused before it is parsed,
-/// so a connection that has not proved the token cannot make the service parse up to [`MAX_MESSAGE_BYTES`].
-pub const MAX_HELLO_BYTES: usize = 4 * 1024;
-/// The longest token `hello` may carry; the service's is 64 hex digits.
-const MAX_TOKEN_CHARS: usize = 64;
+pub use crate::jsonrpc::MAX_HELLO_BYTES;
 /// The longest client name and version kept from `hello`; longer ones are cut.
 pub const MAX_CLIENT_LABEL_CHARS: usize = 64;
 /// How long a stopping service waits for cancelled installs to end.
@@ -797,41 +795,6 @@ enum HelloFailure {
     Close,
     /// A valid token but a protocol the service does not speak: reply, then close.
     Reply(Box<Response>),
-}
-
-/// The only first message the service reads: a JSON-RPC `hello` request, parsed straight into its types rather
-/// than into a [`Value`], so a connection that has not proved the token cannot make the service build a large
-/// JSON tree. An `id` is required (`null` is one, as JSON-RPC allows).
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HelloRequest {
-    jsonrpc: String,
-    #[serde(deserialize_with = "present")]
-    id: Value,
-    method: String,
-    params: HelloParams,
-}
-
-/// Reads a member that must be there, `null` included: serde would otherwise take a missing one for `null`.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
-    serde::Deserialize::deserialize(d)
-}
-
-/// Reads the first message as a `hello` request; `None` for anything else.
-fn parse_hello(text: &str) -> Option<(Value, HelloParams)> {
-    if text.len() > MAX_HELLO_BYTES {
-        return None;
-    }
-    let request: HelloRequest = serde_json::from_str(text).ok()?;
-    let id_ok = matches!(
-        request.id,
-        Value::Null | Value::String(_) | Value::Number(_)
-    );
-    let ok = request.jsonrpc == "2.0"
-        && id_ok
-        && request.method == rpc::Hello::NAME
-        && request.params.token.chars().count() <= MAX_TOKEN_CHARS;
-    ok.then_some((request.id, request.params))
 }
 
 fn hello(text: &str, shared: &Shared) -> Result<(Value, Value, String), HelloFailure> {

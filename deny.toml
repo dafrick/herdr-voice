@@ -37,6 +37,11 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.93
+# libFuzzer (LLVM's NCSA licence, permissive) comes only with the fuzz targets, which are never distributed
+# (modules/earful/fuzz, harden-dependency-use design 11).
+# Each module is checked against this file, and only the fuzz workspace has the crate.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
+unused-license-exception = "allow"
 # The list is an allow-list for crates we may add, so an entry no crate uses yet is fine.
 unused-allowed-license = "allow"
 # Our own crates (publish = false) are checked too.

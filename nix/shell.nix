@@ -19,6 +19,7 @@
   cargo-deny,
   cargo-about,
   cargo-vet,
+  cargo-fuzz,
   gitleaks,
   zizmor,
   lefthook,
@@ -71,6 +72,9 @@ mkShell {
     # Third-party notices of the Earful release (scripts/notices.ts).
     cargo-about
     cargo-vet
+    # The protocol parser's fuzz targets (`just earful-fuzz-run`, modules/earful/fuzz), on the pinned stable
+    # toolchain with `--sanitizer none`.
+    cargo-fuzz
     gitleaks
     zizmor
     lefthook

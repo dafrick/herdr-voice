@@ -37,8 +37,8 @@ replaces whisper-rs. Task 3.1 is written for any speech engine and lands before 
 
 ## 6. Fuzzing
 
-- [ ] 6.1 cargo-fuzz crate with targets for `jsonrpc::parse_request` and the `hello` parse; seed corpus; vet its dependencies
-- [ ] 6.2 `earful-fuzz` recipe for a short run, and a weekly CI job
+- [x] 6.1 cargo-fuzz crate with targets for `jsonrpc::parse_request` and the `hello` parse; seed corpus; vet its dependencies
+- [x] 6.2 `earful-fuzz-run` recipe (the recipe names end in a verb) for a short run, and a weekly CI job
 
 ## 7. Records
 

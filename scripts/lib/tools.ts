@@ -48,13 +48,14 @@ export function run(cmd: string, args: string[], opts: { cwd: string; env?: Reco
 }
 
 /**
- * The Cargo roots to check: each module's `Cargo.toml`, as a path relative to `root`. There is no Cargo.toml at the
- * repo root, so cargo treats each one as its own workspace, whether or not it says `[workspace]`. Modules are found
- * by listing, so a new module is checked with no other change (ADR 0003).
+ * The Cargo roots to check: each module's `Cargo.toml`, and its fuzz targets' `fuzz/Cargo.toml` (a workspace of
+ * their own, out of the module's release), as paths relative to `root`. There is no Cargo.toml at the repo root, so
+ * cargo treats each module as its own workspace, whether or not it says `[workspace]`. Modules are found by listing,
+ * so a new module is checked with no other change (ADR 0003).
  */
 export function cargoWorkspaces(root: string): string[] {
   return listModules(root)
-    .map((m) => `modules/${m}/Cargo.toml`)
+    .flatMap((m) => [`modules/${m}/Cargo.toml`, `modules/${m}/fuzz/Cargo.toml`])
     .filter((f) => existsSync(join(root, f)));
 }
 

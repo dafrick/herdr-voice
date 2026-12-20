@@ -2,6 +2,7 @@
 //! supported (one message per frame, ADR 0009).
 
 use earful_proto::errors::{ErrorCode, ErrorData};
+use earful_proto::types::HelloParams;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -154,6 +155,49 @@ pub fn parse_request(text: &str) -> Result<Request, Box<Response>> {
         return Err(invalid(if id_ok { id } else { Value::Null }));
     }
     Ok(request)
+}
+
+/// The largest first message: a `hello` is a few hundred bytes. Anything bigger is refused before it is parsed,
+/// so a connection that has not proved the token cannot make the service parse up to
+/// [`MAX_MESSAGE_BYTES`](crate::server::MAX_MESSAGE_BYTES).
+pub const MAX_HELLO_BYTES: usize = 4 * 1024;
+/// The longest token `hello` may carry; the service's is 64 hex digits.
+const MAX_TOKEN_CHARS: usize = 64;
+
+/// The only first message the service reads: a JSON-RPC `hello` request, parsed straight into its types rather
+/// than into a [`Value`], so a connection that has not proved the token cannot make the service build a large
+/// JSON tree. An `id` is required (`null` is one, as JSON-RPC allows).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HelloRequest {
+    jsonrpc: String,
+    #[serde(deserialize_with = "present")]
+    id: Value,
+    method: String,
+    params: HelloParams,
+}
+
+/// Reads a member that must be there, `null` included: serde would otherwise take a missing one for `null`.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+    serde::Deserialize::deserialize(d)
+}
+
+/// Reads the first message as a `hello` request; `None` for anything else. The fuzz target `hello` runs it on
+/// arbitrary text (harden-dependency-use design 11).
+pub fn parse_hello(text: &str) -> Option<(Value, HelloParams)> {
+    if text.len() > MAX_HELLO_BYTES {
+        return None;
+    }
+    let request: HelloRequest = serde_json::from_str(text).ok()?;
+    let id_ok = matches!(
+        request.id,
+        Value::Null | Value::String(_) | Value::Number(_)
+    );
+    let ok = request.jsonrpc == "2.0"
+        && id_ok
+        && request.method == <earful_proto::rpc::Hello as earful_proto::rpc::Method>::NAME
+        && request.params.token.chars().count() <= MAX_TOKEN_CHARS;
+    ok.then_some((request.id, request.params))
 }
 
 #[cfg(test)]
