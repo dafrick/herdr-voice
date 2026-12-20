@@ -1,18 +1,12 @@
 # Cargo settings for every module's workspace (each module is its own Cargo workspace, built from the repo root).
 
 [env]
-# whisper.cpp's CPU code for x86_64 in development and CI builds (Earful, add-voice-dictation design 18, "CPU
-# level"): x86-64-v3 (AVX2, FMA, F16C), fixed rather than the build machine's own (`GGML_NATIVE`), so builds are the
-# same everywhere. Without these, ggml is built for the x86-64 baseline and inference is about ten times slower.
-# Release tarballs carry a baseline and a v3 build and pick one at start (task 8.5). [env] does not override a
-# variable that is already set, so the release build passes GGML_AVX2=OFF and the others for the baseline.
-# whisper-rs-sys passes `GGML_*` variables to CMake; on other architectures CMake ignores them.
-GGML_NATIVE = "OFF"
-GGML_AVX = "ON"
-GGML_AVX2 = "ON"
-GGML_FMA = "ON"
-GGML_F16C = "ON"
-GGML_BMI2 = "ON"
+# The speech engine's CPU code in development and CI builds (Earful, switch-to-transcribe-cpp design 3): on x86_64,
+# x86-64-v3 (AVX2, FMA, F16C), fixed rather than the build machine's own (`GGML_NATIVE`), so builds are the same
+# everywhere; on aarch64 ggml ignores the x86 switches. transcribe-cpp-sys passes only this variable (and
+# CMAKE_ARGS) to CMake, never `GGML_*` ones, and reruns CMake when it changes. [env] does not override a variable
+# that is already set, so the release build passes its own per variant (scripts/release.ts `buildEnv`).
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
 # aws-lc-sys links a system AWS-LC it finds through OPENSSL_DIR or pkg-config unless this is 0. Earful builds the
 # bundled, audited source everywhere (harden-dependency-use design 1). `force`, because plain [env] loses to a
 # variable already set in the shell; release builds and the Nix package set it too.

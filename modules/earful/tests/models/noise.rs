@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 
 use earful::models::catalogue;
 use earful::transcribe::{
-    Language, TestOptions, Transcriber, Transcript, WhisperTranscriber, silence,
+    Language, TestOptions, Transcriber, Transcript, WhisperTranscriber, silence, vad,
 };
-use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 
 use crate::common::{
     BASE, TINY, fixture, fixtures, hiss, model, models, request, word_error_rate, words,
@@ -22,14 +21,11 @@ const NOISES: &[&str] = &[
     "noise-room-fan.wav",
 ];
 
-/// The highest speech probability Silero gives any 32 ms frame of `audio` (at most 30 s).
+/// The highest speech probability Silero gives any 32 ms frame of `audio`.
 fn peak_speech_probability(vad_model: &std::path::Path, audio: &[f32]) -> f32 {
-    let mut params = WhisperVadContextParams::new();
-    params.set_n_threads(1);
-    params.set_use_gpu(false);
-    let mut ctx = WhisperVadContext::new(vad_model.to_str().unwrap(), params).unwrap();
-    ctx.detect_speech(audio).unwrap();
-    ctx.probabilities().iter().copied().fold(0.0, f32::max)
+    let mut detector = vad::Detector::load(vad_model).unwrap();
+    let probs = detector.probabilities(audio, || false).unwrap();
+    probs.iter().copied().fold(0.0, f32::max)
 }
 
 #[test]
@@ -196,7 +192,8 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
         .map(|d| {
             serde_json::json!({
                 "text": d.segment.text,
-                "no_speech": round(d.segment.no_speech),
+                "start_ms": d.segment.start / 16,
+                "end_ms": d.segment.end / 16,
                 "avg_logprob": round(d.segment.avg_logprob),
                 "kept": d.kept,
             })
@@ -213,8 +210,9 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
 /// both no-speech rules), and after the switch the voice activity model runs on transcribe-cpp too, so they test
 /// the switch; they do not single out the per-segment rule, since the gate and the voice activity model stop every
 /// noise case before Whisper. That rule is tested only by the speech check that every segment is kept. On
-/// whisper-rs 0.16 and whisper.cpp 1.8.3 the per-segment no-speech probability is 0.0 for every segment of these
-/// cases, so the rule built on it never fired, and the switch loses nothing there.
+/// whisper-rs 0.16 and whisper.cpp 1.8.3 the per-segment no-speech probability was 0.0 for every segment of these
+/// cases, so the rule built on it never fired; the energy-based rule that replaced it (`silence::keeps`) must
+/// keep every speech segment.
 ///
 /// Why the full pipeline's outcome `now` falls behind the baseline's `before` for a case, if it does. Noise and
 /// silence: nothing delivered where the baseline delivered nothing. Speech: the text within its word error rate

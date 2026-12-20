@@ -37,7 +37,7 @@ fn speech_is_transcribed_and_the_model_stays_warm() {
     again.vocabulary = vec!["LibriVox".into(), "with\0nul".into()];
     let second = words(&w.transcribe(again.clone()).unwrap());
     assert!(second.contains(FIXTURE_WORD), "{second}");
-    // The same language and vocabulary again reuse the decoding settings (whisper-rs leaks a copy per build).
+    // The same language and vocabulary again reuse the decoding settings.
     let third = words(&w.transcribe(again).unwrap());
     assert_eq!(third, second);
     assert_eq!(w.param_builds(), 2);

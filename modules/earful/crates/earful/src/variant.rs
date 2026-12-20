@@ -1,7 +1,7 @@
 //! The build that runs (add-voice-dictation design 5 and 18, "CPU level"; add-repo-foundation design 5).
 //!
 //! A release tarball holds `earful`, the entry point, built for the x86-64 or aarch64 baseline CPU without Vulkan,
-//! and next to it `libexec/earful-v3` (x86_64 only: ggml for x86-64-v3) and `libexec/earful-vulkan` (whisper.cpp's
+//! and next to it `libexec/earful-v3` (x86_64 only: ggml for x86-64-v3) and `libexec/earful-vulkan` (the engine's
 //! Vulkan backend, which links `libvulkan.so.1`). When `earful serve` starts from such a folder it picks one
 //! before any model loads and execs it with the same arguments:
 //!
@@ -21,13 +21,12 @@
 //! ([`ENGINE_ENV_PREFIX`]), and every build it hands over to starts without them too.
 //!
 //! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
-//! Vulkan build and whisper.cpp lists a device, else `cpu`. `serve` also logs the build and its CPU level
+//! Vulkan build and the engine lists a GPU ([`gpu`]), else `cpu`. `serve` also logs the build and its CPU level
 //! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use earful_proto::types::Backend;
@@ -67,7 +66,7 @@ pub enum Variant {
     Baseline,
     /// ggml built for x86-64-v3.
     V3,
-    /// whisper.cpp's Vulkan backend.
+    /// The engine's Vulkan backend.
     Vulkan,
 }
 
@@ -154,48 +153,55 @@ pub fn cpu_has_v3() -> bool {
     }
 }
 
-/// The CPU features ggml was compiled with in this build (whisper.cpp's system info, the `CPU` backend's part),
-/// such as `AVX2` or `NEON`. `earful version --json` reports them as `cpu_features`, so a release's smoke test can
-/// tell its variants apart; it also keeps ggml's CPU backend linked into every build. `None` when the build has
-/// no CPU backend.
-///
-/// Read from whisper.cpp once per process and kept: `whisper_print_system_info` rebuilds one unsynchronised
-/// `static std::string` on every call and returns its buffer, so two calls at once corrupt the heap, and a second
-/// call frees the buffer the first one's `&'static str` points into. Call it only here.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the one call, made once under the OnceLock"
-)]
+/// The CPU features ggml was built for in this build, such as `AVX2` or `NEON`. `earful version --json` reports
+/// them as `cpu_features`, so a release's smoke test can tell its variants apart. transcribe.cpp has no system-info
+/// call, so they are the switches the build passed (`TRANSCRIBE_CMAKE_ARGS`, recorded when Earful is compiled):
+/// what was asked for, not what ggml did, which the release proves by scanning the built libraries
+/// (switch-to-transcribe-cpp design 3). Never `None`: ggml's CPU backend is in every build.
 pub fn cpu_features() -> Option<Vec<String>> {
-    static FEATURES: OnceLock<Option<Vec<String>>> = OnceLock::new();
-    FEATURES
-        .get_or_init(|| parse_cpu_features(whisper_rs::print_system_info()))
-        .clone()
+    Some(features_from_cmake_args(
+        option_env!("TRANSCRIBE_CMAKE_ARGS").unwrap_or_default(),
+        std::env::consts::ARCH,
+    ))
 }
 
-/// The features listed after `CPU : ` in whisper.cpp's system info (`NAME = value | ...`), those whose value is not
-/// `0`, up to the next backend (`NAME : `); `None` when there is no `CPU` backend.
-pub fn parse_cpu_features(info: &str) -> Option<Vec<String>> {
-    let mut out = Vec::new();
-    let mut in_cpu = false;
-    let mut found = false;
-    for part in info.split('|') {
-        let mut item = part.trim();
-        if let Some((backend, rest)) = item.split_once(" : ") {
-            in_cpu = backend.trim() == "CPU";
-            found |= in_cpu;
-            item = rest.trim();
-        }
-        if !in_cpu {
+/// The CPU features `-DGGML_<NAME>=ON` switches in `args` turn on for `arch` (the last switch of a name wins), named
+/// as ggml names them; AVX brings SSE3 and SSSE3 with it. On aarch64 the x86 switches do nothing and NEON is always
+/// on.
+pub fn features_from_cmake_args(args: &str, arch: &str) -> Vec<String> {
+    const X86: &[&str] = &[
+        "SSE42", "AVX", "AVX2", "FMA", "F16C", "BMI2", "AVX_VNNI", "AVX512",
+    ];
+    if arch == "aarch64" {
+        return vec!["NEON".into()];
+    }
+    if arch != "x86_64" {
+        return Vec::new();
+    }
+    let mut on: Vec<&str> = Vec::new();
+    for arg in args.split_whitespace() {
+        let Some((name, value)) = arg.strip_prefix("-DGGML_").and_then(|a| a.split_once('='))
+        else {
+            continue;
+        };
+        if !X86.contains(&name) {
             continue;
         }
-        if let Some((name, value)) = item.split_once(" = ")
-            && value.trim() != "0"
-        {
-            out.push(name.trim().to_owned());
+        on.retain(|n| *n != name);
+        if value == "ON" {
+            on.push(name);
         }
     }
-    found.then_some(out)
+    let mut out = Vec::new();
+    if on.contains(&"AVX") {
+        out.extend(["SSE3".to_owned(), "SSSE3".to_owned()]);
+    }
+    out.extend(
+        X86.iter()
+            .filter(|n| on.contains(n))
+            .map(|n| (*n).to_owned()),
+    );
+    out
 }
 
 /// The build this is: the Vulkan build, else the CPU level of its ggml (`AVX2` among its CPU features is the
@@ -204,7 +210,7 @@ pub fn this_build() -> Variant {
     build_of(cfg!(feature = "vulkan"), cpu_features().as_deref())
 }
 
-/// The build with whisper.cpp's Vulkan backend (`vulkan`) or ggml's compile-time CPU `features`.
+/// The build with the engine's Vulkan backend (`vulkan`) or ggml's compile-time CPU `features`.
 pub fn build_of(vulkan: bool, features: Option<&[String]>) -> Variant {
     if vulkan {
         Variant::Vulkan
@@ -229,14 +235,13 @@ pub fn cpu_level_of(features: Option<&[String]>) -> &'static str {
     }
 }
 
-/// The backend whisper.cpp runs the model on here, as `hello` reports it (add-voice-dictation design 5).
+/// The backend the engine runs the model on here, as `hello` reports it (add-voice-dictation design 5).
 pub fn backend() -> Backend {
-    backend_of(cfg!(feature = "vulkan"), vulkan_devices())
+    backend_of(cfg!(feature = "vulkan"), usize::from(gpu().is_some()))
 }
 
-/// Vulkan when the build has whisper.cpp's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
-/// models then load onto the first one (`use_gpu`). Without one whisper.cpp runs on the CPU, also in the Vulkan
-/// build.
+/// Vulkan when the build has the engine's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
+/// models then load onto the first one ([`gpu`]). Without one the engine runs on the CPU, also in the Vulkan build.
 pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
     if vulkan_build && devices > 0 {
         Backend::Vulkan
@@ -255,18 +260,37 @@ pub fn is_software_device(name: &str) -> bool {
         .any(|s| name.contains(s))
 }
 
-/// The Vulkan GPUs whisper.cpp sees, software rasterisers left out; 0 in a build without its Vulkan backend.
-fn vulkan_devices() -> usize {
+/// Which of `devices` (each its kind and description, in the engine's order) the models load onto: the first Vulkan
+/// device that is not a software rasteriser, as whisper.cpp chose (`gpu_device` 0), even when a discrete GPU comes
+/// after it (switch-to-transcribe-cpp design 6). The engine's own choice prefers a discrete GPU, which on the test
+/// machine was half as fast as its integrated one.
+pub fn gpu_index(devices: &[(&str, &str)]) -> Option<usize> {
+    devices
+        .iter()
+        .position(|(kind, description)| *kind == "vulkan" && !is_software_device(description))
+}
+
+/// The Vulkan GPU the models load onto ([`gpu_index`]), listed once per process; `None` in a build without the
+/// engine's Vulkan backend, or when it lists no GPU. `GGML_VK_VISIBLE_DEVICES` still narrows ggml's list.
+pub fn gpu() -> Option<transcribe_cpp::Device> {
     #[cfg(feature = "vulkan")]
     {
-        whisper_rs::vulkan::list_devices()
-            .iter()
-            .filter(|d| !is_software_device(&d.name))
-            .count()
+        static GPU: std::sync::OnceLock<Option<transcribe_cpp::Device>> =
+            std::sync::OnceLock::new();
+        GPU.get_or_init(|| {
+            crate::transcribe::quiet_logging();
+            let devices = transcribe_cpp::devices();
+            let listed: Vec<(&str, &str)> = devices
+                .iter()
+                .map(|d| (d.kind.as_str(), d.description.as_str()))
+                .collect();
+            gpu_index(&listed).map(|i| devices[i].clone())
+        })
+        .clone()
     }
     #[cfg(not(feature = "vulkan"))]
     {
-        0
+        None
     }
 }
 
@@ -328,18 +352,11 @@ pub fn is_serve(args: &[OsString]) -> bool {
         .is_some_and(|a| a == "serve")
 }
 
-/// Answers the Vulkan probe: exit 0 when whisper.cpp's Vulkan backend lists a GPU (not a software rasteriser).
+/// Answers the Vulkan probe: exit 0 when the engine's Vulkan backend lists a GPU (not a software rasteriser).
 fn probe_main() -> ExitCode {
-    #[cfg(feature = "vulkan")]
-    {
-        if vulkan_devices() == 0 {
-            ExitCode::FAILURE
-        } else {
-            ExitCode::SUCCESS
-        }
-    }
-    #[cfg(not(feature = "vulkan"))]
-    {
+    if gpu().is_some() {
+        ExitCode::SUCCESS
+    } else {
         ExitCode::FAILURE
     }
 }
@@ -474,26 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn this_build_links_the_ggml_cpu_backend() {
-        assert!(
-            cpu_features().is_some(),
-            "whisper.cpp's system info lists no CPU backend"
-        );
-    }
-
-    /// whisper.cpp builds the system info in one unsynchronised `static std::string`, so calls from two threads at
-    /// once corrupted the heap (glibc's "unaligned tcache chunk detected" at a thread's exit). Many threads asking
-    /// at once must all get the same answer and leave the heap whole.
-    #[test]
-    fn cpu_features_can_be_read_from_many_threads_at_once() {
-        let expected = cpu_features();
-        let threads: Vec<_> = (0..8)
-            .map(|_| std::thread::spawn(|| (0..2_000).map(|_| cpu_features()).collect::<Vec<_>>()))
-            .collect();
-        for t in threads {
-            for features in t.join().unwrap() {
-                assert_eq!(features, expected);
-            }
+    fn this_build_reports_its_cpu_features() {
+        let features = cpu_features().expect("every build has ggml's CPU backend");
+        if cfg!(target_arch = "aarch64") {
+            assert_eq!(features, ["NEON"]);
         }
     }
 
@@ -518,10 +519,10 @@ mod tests {
     }
 
     #[test]
-    fn reports_vulkan_only_when_whisper_runs_on_a_device() {
+    fn reports_vulkan_only_when_the_engine_runs_on_a_device() {
         assert_eq!(backend_of(false, 0), Backend::Cpu);
         assert_eq!(backend_of(false, 2), Backend::Cpu);
-        // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): whisper.cpp runs on the CPU.
+        // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): the engine runs on the CPU.
         assert_eq!(backend_of(true, 0), Backend::Cpu);
         assert_eq!(backend_of(true, 1), Backend::Vulkan);
     }
