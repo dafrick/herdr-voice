@@ -5,7 +5,7 @@ import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, committedProblems, demoProblem, parseListing, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, smokeCoverageProblems, smokeTagProblems, testList } from "./run.ts";
+import { cannotRun, committedProblems, demoProblem, mergeProblems, parseListing, parseShard, pathId, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, shardOf, smokeCoverageProblems, smokeTagProblems, splitArgs, testList } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -161,4 +161,41 @@ test("Playwright itself never runs a real-audio journey, even for `all`", async 
   const config = (await import("./playwright.config.ts")).default;
   assert.equal(config.testMatch, "**/*.journey.ts");
   assert.equal(config.testIgnore, "**/*.real.journey.ts");
+});
+
+/** n paths of one journey file. */
+const journey = (file: string, n: number) => Array.from({ length: n }, (_, i) => path(file, `P${i}`));
+
+test("shards: whole journeys, the biggest first onto the lightest shard, the same split on every runner", () => {
+  const paths = [...journey("setup.journey.ts", 21), ...journey("settings.journey.ts", 15), ...journey("slot.journey.ts", 8), ...journey("limits.journey.ts", 7), ...journey("demo.journey.ts", 1)];
+  const shards = [1, 2, 3, 4].map((i) => shardOf(paths, i, 4));
+  // Every path in exactly one shard.
+  assert.deepEqual(shards.flat().map(pathId).sort(), paths.map(pathId).sort());
+  // A journey never splits: its storyboard and its shared-step check need all its paths in one run.
+  for (const s of shards) for (const file of new Set(s.map((p) => p.file))) assert.equal(s.filter((p) => p.file === file).length, paths.filter((p) => p.file === file).length);
+  assert.deepEqual(shards.map((s) => s.length), [21, 15, 8, 8]);
+  assert.deepEqual(shardOf([...paths].reverse(), 3, 4).map(pathId), shards[2].map(pathId), "the order of the listing does not matter");
+});
+
+test("journey-check takes --shard=i/n and --merge besides `all`, and refuses anything else", () => {
+  assert.deepEqual(parseShard("--shard=2/4"), { index: 2, count: 4 });
+  for (const bad of ["--shard=0/4", "--shard=5/4", "--shard=x", "--shard=1/0"]) assert.throws(() => parseShard(bad), /--shard=<i>\/<n>/, bad);
+  assert.deepEqual(splitArgs(["all", "--shard=1/2"]), { args: ["all"], shard: { index: 1, count: 2 }, merge: false });
+  assert.deepEqual(splitArgs(["--merge"]), { args: [], shard: null, merge: true });
+  assert.throws(() => splitArgs(["--merge", "--shard=1/2"]), /either --shard or --merge/);
+  // CI's matrix passes the shard in the job's env, as a workflow's values never go inline into `run:`.
+  assert.deepEqual(splitArgs([], { JOURNEY_SHARD: "3/4" }).shard, { index: 3, count: 4 });
+  assert.deepEqual(splitArgs(["--shard=1/4"], { JOURNEY_SHARD: "3/4" }).shard, { index: 1, count: 4 });
+});
+
+test("merging shards: every selected path ran in a shard that passed, and every shard reported", () => {
+  const ids = all.map(pathId);
+  const ok = [{ shard: "1/2", status: 0, ran: ids.slice(0, 2) }, { shard: "2/2", status: 0, ran: ids.slice(2) }];
+  assert.deepEqual(mergeProblems(ok, all, 2), []);
+  const failed = mergeProblems([ok[0], { ...ok[1], status: 1 }], all, 2).map((p) => p.rule);
+  assert.deepEqual(failed, ["journey.failed"]);
+  const missing = mergeProblems([ok[0]], all, 2).map((p) => `${p.rule}: ${p.message}`);
+  assert.equal(missing.length, 2);
+  assert.match(missing[0], /journey.shards: shard 2\/2 reported nothing/);
+  assert.match(missing[1], /journey.shards: .*Three.* ran in no shard/);
 });

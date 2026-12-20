@@ -53,6 +53,16 @@ failed, and pass when the other jobs passed or were skipped by their paths.
 - **THEN** it runs the text checks and the secrets scan, skips the Rust tests, journeys, release dry runs and model
   tests, and `required` passes
 
+### Requirement: CI runs the journeys in shards
+CI SHALL run the journeys it selects in four jobs at once, each a set of whole journeys that every job computes the
+same way, and one more job SHALL merge their results and run the checks after a run over all of them: a shard that
+failed or did not report, a selected path that ran in no shard, the demo GIF and the smoke coverage.
+
+#### Scenario: A shard that did not report
+- **GIVEN** a pull request whose journeys run in four shards
+- **WHEN** one shard's job stops before it writes its report
+- **THEN** the merge fails, naming the shard, and `required` fails
+
 ### Requirement: A rebase only when it matters
 `just rebase-verify <pr>` SHALL compare the pull request with the `main` its CI run recorded as tested, and SHALL
 ask for a rebase when the run recorded none, or when the two may meet: a shared file, a check both sides' files run
