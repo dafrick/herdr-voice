@@ -1,7 +1,8 @@
 // Per-path shards (fast-checks design 7): paths of one journey run in different shards, each writing a blob report,
 // and the merge replays them all through the journey reporter. These run a stand-in journey (fixtures/shards/, no
 // sandbox) both ways and check that the merge is exactly as strict as one run: the same storyboard, the same
-// shared-step failure, and a path run twice caught.
+// shared-step failure, and a path run twice, a path that failed, a shard whose blob is missing and a merge where the
+// reporter never ran all caught.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -30,18 +31,31 @@ function inDev<T>(f: (dev: string, env: Record<string, string>) => T): T {
 }
 
 /** Runs `shards` (each a list of path titles) as blob shards, then merges them; returns what one run would show. */
-function sharded(dev: string, env: Record<string, string>, shards: { titles: string[]; env?: Record<string, string> }[]) {
+interface Shard {
+  titles: string[];
+  env?: Record<string, string>;
+  /** The shard's Playwright status, when not 0. */
+  status?: number;
+  /** The shard ran, but its blob never reached the merge. */
+  lostBlob?: boolean;
+}
+
+function sharded(dev: string, env: Record<string, string>, shards: Shard[], mergeEnv: Record<string, string> = {}) {
   const blobs = join(dev, "blobs");
   mkdirSync(blobs, { recursive: true });
   shards.forEach((s, i) => {
     // Each shard has its own dev folder, as each CI job its own runner: the merge must not write where a shard did.
     const own = join(dev, `shard-${i + 1}`);
     const list = join(dev, `list-${i}.txt`);
+    const blob = join(blobs, `shard-${i + 1}.zip`);
     writeFileSync(list, `${s.titles.map(line).join("\n")}\n`);
-    assert.equal(runBlob(config, list, join(blobs, `shard-${i + 1}.zip`), { ...env, HERDR_VOICE_DEV_DIR: own, ...s.env }).status, 0);
+    const r = runBlob(config, list, blob, { ...env, HERDR_VOICE_DEV_DIR: own, ...s.env });
+    if (s.status === undefined) assert.equal(r.status, 0, r.output);
+    else assert.notEqual(r.status, 0);
     assert.equal(existsSync(join(own, "journeys/storyboards")), false, "a shard writes no storyboard");
+    if (s.lostBlob) rmSync(blob);
   });
-  const r = mergeBlobs(config, blobs, env);
+  const r = mergeBlobs(config, blobs, { ...env, ...mergeEnv });
   return { ...r, ...outputs(dev) };
 }
 
@@ -86,4 +100,24 @@ test("a path that two shards ran is caught", { skip }, () => {
   const two = inDev((dev, env) => sharded(dev, env, [{ titles: ["A"] }, { titles: ["A", "B"] }]));
   const problems = mergeProblems([{ shard: "1/2", status: 0 }, { shard: "2/2", status: 0 }], two.results, [path("A"), path("B")], 2);
   assert.deepEqual(problems.map((p) => p.message), ["fixture › scripts/journeys/fixtures/shards/fixture.journey.ts › Fixture: two paths › A ran 2 times"]);
+});
+
+test("a path that failed in a shard fails the merge, by the results, whatever the shard reported", { skip }, () => {
+  const two = inDev((dev, env) => sharded(dev, env, [{ titles: ["A"] }, { titles: ["B"], env: { SHARD_FIXTURE_FAIL_B: "1" }, status: 1 }]));
+  assert.ok(two.results.some((r) => r.id.endsWith("› B") && r.status !== "passed"), JSON.stringify(two.results));
+  // Even with both shards reporting success, the merged results name the failed path.
+  const problems = mergeProblems([{ shard: "1/2", status: 0 }, { shard: "2/2", status: 0 }], two.results, [path("A"), path("B")], 2);
+  assert.deepEqual(problems.map((p) => p.message), ["fixture › scripts/journeys/fixtures/shards/fixture.journey.ts › Fixture: two paths › B failed"]);
+});
+
+test("a shard that reported but whose blob is missing leaves its paths not run", { skip }, () => {
+  const two = inDev((dev, env) => sharded(dev, env, [{ titles: ["A"] }, { titles: ["B"], lostBlob: true }]));
+  const problems = mergeProblems([{ shard: "1/2", status: 0 }, { shard: "2/2", status: 0 }], two.results, [path("A"), path("B")], 2);
+  assert.deepEqual(problems.map((p) => p.message), ["fixture › scripts/journeys/fixtures/shards/fixture.journey.ts › Fixture: two paths › B was selected but did not run"]);
+});
+
+test("a merge where the journey reporter did not run fails, though merge-reports exits 0", { skip }, () => {
+  const two = inDev((dev, env) => sharded(dev, env, [{ titles: ["A"] }, { titles: ["B"] }], { SHARD_FIXTURE_NO_REPORTER: "1" }));
+  assert.equal(two.status, 1);
+  assert.match(two.output, /the journey reporter did not run at the merge/);
 });

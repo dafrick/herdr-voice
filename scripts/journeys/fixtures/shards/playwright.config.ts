@@ -10,7 +10,8 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   outputDir: join(storyboardsDir(), "..", "fixture-results"),
-  reporter: [["list"], [join(import.meta.dirname, "../../reporter.ts")]],
+  // SHARD_FIXTURE_NO_REPORTER leaves the journey reporter out, so a test can merge without it.
+  reporter: process.env.SHARD_FIXTURE_NO_REPORTER ? [["list"]] : [["list"], [join(import.meta.dirname, "../../reporter.ts")]],
   projects: [{
     name: "fixture",
     testDir: import.meta.dirname,

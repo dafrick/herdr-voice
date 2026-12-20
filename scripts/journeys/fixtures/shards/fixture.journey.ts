@@ -1,6 +1,6 @@
 // Two paths of one journey, as journey.ts records them: a shared first step, then one step each, each with a
 // screenshot. SHARD_FIXTURE_SHARED_IN_B colours path B's shared step (default the same as A's), so a test can make
-// the shared step differ between the two paths.
+// the shared step differ between the two paths; SHARD_FIXTURE_FAIL_B makes path B fail after its steps.
 import { test } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { annotationType, shotPrefix } from "../../journey.ts";
@@ -22,5 +22,6 @@ test.describe("Fixture: two paths", () => {
   test("B", async () => {
     await step("start", "Both paths start here", process.env.SHARD_FIXTURE_SHARED_IN_B || "grey");
     await step("b", "Path B", "blue", "b");
+    if (process.env.SHARD_FIXTURE_FAIL_B) throw new Error("path B fails, as SHARD_FIXTURE_FAIL_B asks");
   });
 });

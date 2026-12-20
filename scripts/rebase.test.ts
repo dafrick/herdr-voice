@@ -254,11 +254,15 @@ test("CI records the main it tests: the first parent of the merge commit it chec
   assert.equal(readFileSync(join(root, ".dev/ci-base/base.txt"), "utf8"), `${tested}\n`);
 });
 
-test("every main-red job also reports a cancelled job, not only a failed one", () => {
+test("every main-red job reports a job it needs that failed or was cancelled, by the jobs' results", () => {
+  // `cancelled()` is true only when the whole run was cancelled; a needed job cancelled alone (a timeout, a lost
+  // runner) shows only in `needs.*.result`. `always()` keeps main-red from being skipped with that job.
+  const condition = "always() && github.event_name == 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))";
   for (const wf of ["ci.yml", "codeql.yml", "scorecard.yml"]) {
     const text = readFileSync(join(repoRoot, ".github/workflows", wf), "utf8");
     const job = text.slice(text.indexOf("\n  main-red:\n"));
     assert.ok(job.length < text.length, `${wf} has a main-red job`);
-    assert.match(job.split("\n    steps:")[0], /if: \(failure\(\) \|\| cancelled\(\)\) && github\.event_name == 'push'/, wf);
+    const ifs = [...job.split("\n    steps:")[0].matchAll(/^    if: (.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual(ifs, [condition], wf);
   }
 });
