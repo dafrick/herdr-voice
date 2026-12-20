@@ -19,8 +19,9 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
   Removing the mic or skipping it in setup says so once too, with "Settings".
 - The spot is an invisible float written into your own layout's file. Herdr's "Terminals" and "Herdr 98" take no
   changes, so switching to one shows a new copy instead, "Terminals + key" or "Herdr 98 + key", which appears in
-  your layout list. Herdr's "Herdr" gets no spot: there the key dictates with herdr notifications instead
-  (Starting, Recording, Transcribing, then the result, with a click to cancel), and they say how to add the mic. "Not here" (or "Voice: no mic spot in this layout") keeps the spot out of a layout.
+  your layout list. Herdr's "Herdr" gets no spot: there the key dictates and herdr notifications show it
+  (Starting, Recording, Transcribing, then the result; a click cancels), and say how to add the mic. "Not here"
+  (or "Voice: no mic spot in this layout") keeps the spot out of a layout.
 - "Voice: press the message's button" in the palette runs a message's button by key.
 - On a busy machine, the settings' microphone list no longer closes, and Copy no longer fails, when the popup's
   connection to Earful drops while the live levels run (#47). herdr-app closes the connection of a mod that falls
@@ -32,6 +33,8 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
   or × pressed meanwhile still finishes or cancels it. "Dictation lost · Earful stopped" shows only when Earful
   really stopped.
 - Setup connects again by itself after a drop too, and its microphone test goes on.
+- A dictation whose mic went away (you switched layouts, or herdr restarted) is finished by the next press of the
+  key, which used to say "Busy" until it timed out. Cancel while it starts is no longer lost.
 
 ### What you need
 

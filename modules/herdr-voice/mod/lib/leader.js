@@ -50,6 +50,8 @@ export class Leader {
     this.now = now;
     this.active = active;
     this.busy = busy;
+    /** The fresh owner lease own() replaced: another copy's dictation, for otherOwnerFresh. */
+    this.displaced = null;
   }
 
   /** Whether this copy acts on a toggle or cancel now; takes or renews what it needs when it does. */
@@ -108,13 +110,29 @@ export class Leader {
     return fresh(this.get(OWNER_KEY), this.now());
   }
 
+  /**
+   * Whether another copy owns a dictation now: a fresh owner lease not this copy's, or the one this copy's own()
+   * replaced while it was still fresh. A press owns its attempt before it connects (main.js toggle), so its own
+   * lease must not keep it from finishing a dictation whose copy is gone (review of #76).
+   */
+  otherOwnerFresh() {
+    const t = this.now();
+    const owner = this.get(OWNER_KEY);
+    if (fresh(owner, t) && owner.id !== this.id) return true;
+    return Boolean(this.displaced && fresh(this.displaced, t));
+  }
+
   /** This copy started a dictation: it owns the session until it ends. */
   own() {
-    this.set(OWNER_KEY, { id: this.id, until: this.now() + LEASE_MS });
+    const t = this.now();
+    const owner = this.get(OWNER_KEY);
+    if (fresh(owner, t) && owner.id !== this.id) this.displaced = owner;
+    this.set(OWNER_KEY, { id: this.id, until: t + LEASE_MS });
   }
 
   /** The dictation this copy started has ended. */
   disown() {
+    this.displaced = null;
     if (this.get(OWNER_KEY)?.id === this.id) this.set(OWNER_KEY, null);
   }
 
@@ -180,10 +198,11 @@ export function openPopupId(get, now = Date.now()) {
 
 /**
  * Whether some copy of the mod runs, so a command such as `toggle` reaches one: the mic, the key-only copy, or on
- * "Herdr" the mod's window (main.js ToastMic). Entries a crash left behind run out.
+ * "Herdr" the mod's window (main.js ToastMic). Entries a crash left behind run out. `active`: only a copy in the
+ * focused window.
  */
-export function copyRuns(get, now = Date.now()) {
-  return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now));
+export function copyRuns(get, now = Date.now(), { active = false } = {}) {
+  return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now) && (!active || c.active === true));
 }
 
 /** A copy's id: random enough to tell copies apart. */

@@ -144,8 +144,9 @@ to say (starting, recording, transcribing, the check mark, "Discarded", notes), 
   dictates", and a click on it adds the mic
 - **AND** dictating with the key there posts one notification at a time: "Starting", "Recording" (the key again
   finishes) and "Transcribing", each cancelled by a click, then "Inserted" with "This layout has no mic · click to
-  add it", "Discarded" or the note; no level meter or countdown shows
-- **AND** the notifications survive a restart of herdr on "Herdr"
+  add it", which opens the settings, "Discarded" or the note; no level meter or countdown shows
+- **AND** a click on a notification no longer shown, or on one that ended its dictation, starts nothing
+- **AND** after a restart of herdr on "Herdr", the key dictates again; a dictation herdr closed is finished there
 
 #### Scenario: Not here
 - **GIVEN** the spot says "This layout has no mic · the key still dictates"
@@ -327,7 +328,9 @@ never show herdr's "unknown command" error (design 23).
 #### Scenario: A layout without the mic
 - **GIVEN** setup has ended, but the shown layout has no copy of the mic
 - **WHEN** the person runs "Voice: start or finish"
-- **THEN** the settings open and say the layout has no mic, with "Add the mic"
+- **THEN** the settings open and say the layout has no mic, with "Add the mic"; on herdr's "Herdr", while the
+  mod's window runs in this herdr window, the entry starts or finishes there instead
+- **AND** a mic in another herdr window never takes it
 
 ### Requirement: Result and settings popup
 The system SHALL provide a popup with the last result (copy, copy without replacements, insert again, clear),

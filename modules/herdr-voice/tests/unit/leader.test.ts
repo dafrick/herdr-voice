@@ -163,3 +163,40 @@ test("whether a copy runs to take the toggle: one with a fresh entry, as on “H
   w.store.set(COPIES_KEY, { b: { active: false, until: w.clock.t } });
   assert.equal(copyRuns(get, w.clock.t + 1), false, "a crash leaves none that counts");
 });
+
+test("whether a copy runs in the focused window: one in another window does not count (review of #76, 2)", () => {
+  const w = world();
+  const get = (k: string) => w.store.get(k);
+  const elsewhere = w.copy("a", { active: false });
+  elsewhere.leader.beat();
+  assert.equal(copyRuns(get, w.clock.t), true);
+  assert.equal(copyRuns(get, w.clock.t, { active: true }), false);
+  const here = w.copy("b", { active: true });
+  here.leader.beat();
+  assert.equal(copyRuns(get, w.clock.t, { active: true }), true);
+});
+
+test("a press that owns its attempt still finds another copy's dictation an orphan (review of #76, 6)", () => {
+  const w = world();
+  const gone = w.copy("gone");
+  gone.leader.own();
+  gone.leader.release();
+  const press = w.copy("press");
+  // The press owns its attempt before it connects (main.js toggle): its own lease is not another copy's.
+  press.leader.own();
+  assert.equal(press.leader.ownerFresh(), true);
+  assert.equal(press.leader.otherOwnerFresh(), false);
+  // A copy that still runs and owns the dictation keeps it.
+  const w2 = world();
+  const owner = w2.copy("owner");
+  owner.leader.own();
+  const other = w2.copy("other");
+  assert.equal(other.leader.otherOwnerFresh(), true);
+  // Its press takes the lease for its attempt, but the dictation is still the running copy's.
+  other.leader.own();
+  assert.equal(other.leader.otherOwnerFresh(), true, "the lease it replaced was fresh");
+  other.leader.disown();
+  w2.clock.t += LEASE_MS + 1;
+  other.leader.own();
+  assert.equal(other.leader.otherOwnerFresh(), false, "once that one ran out");
+});

@@ -42,7 +42,7 @@ import {
   window as appWindow,
   writeTextFile,
 } from "herdr";
-import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastFor } from "./lib/control.js";
+import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
@@ -327,6 +327,8 @@ class Mic {
       });
       client.on(EVENT["event.level"], (level) => {
         if (!this.control.applyLevel(level)) return;
+        // A copy that draws no bars (on "Herdr", herdr notifications) has nothing to redraw (review of #76, 4).
+        if (!this.drawsMeter()) return;
         // Paused while the window is hidden (spec "Window hidden"), and at most 12 redraws a second: a level that
         // comes too soon is drawn by one trailing redraw, so the bars never lag behind the latest level.
         if (appWindow()?.visible === false) return;
@@ -492,10 +494,18 @@ class Mic {
       this.show({ kind: "busy", text: this.busyText(c.other()) }, cx);
       return;
     }
+    // Cancelled while Earful was found or started: nothing starts (review of #76, 3).
+    if (c.starting?.cancelled) {
+      c.startFailed(null);
+      this.leader.disown();
+      this.show({ kind: "discarded" }, cx);
+      return;
+    }
     try {
       const params = practice ? { sink: SINK.return } : { sink: SINK["herdr-terminal"], target: targetOf(terminal) };
       const { id } = await withTimeout(client.call("dictation.start", params), "dictation.start", (ms) => cx.sleep(ms));
-      c.started(id, terminal, { practice });
+      // Cancelled while `dictation.start` was under way: cancelled now, so it never shows recording.
+      if (c.started(id, terminal, { practice })) await this.call("dictation.cancel", { id });
       // Setup follows the practice on its own connection.
       if (practice) setShared(PRACTICE_SESSION_KEY, { id });
       // The reply can come after the state events of the session, even after the one that ended it.
@@ -568,7 +578,7 @@ class Mic {
    * and finishes it, so the text is delivered to its own target and never lost. Returns true when it did.
    */
   async finishOrphan(session, cx) {
-    if (!orphaned(session, { client: CLIENT_NAME, ownerFresh: this.leader.ownerFresh() }) || !this.client) return false;
+    if (!orphaned(session, { client: CLIENT_NAME, ownerFresh: this.leader.otherOwnerFresh() }) || !this.client) return false;
     this.control.adopt(session);
     this.leader.own();
     await this.stop("finish", session.id, cx);
@@ -596,6 +606,11 @@ class Mic {
   /** × and the palette's cancel: our dictation, or in the busy state the one recording elsewhere. */
   async cancel(cx) {
     const c = this.control;
+    // While the start is unanswered there is no session to cancel yet: the start cancels it (review of #76, 3).
+    if (c.cancelStart()) {
+      cx.notify();
+      return;
+    }
     // × on "Busy" while our dictation only transcribes closes the message: the text already spoken is kept.
     if (c.form?.kind === "busy" && c.form.dismissOnly && c.session()?.state !== STATE.recording) {
       c.expire(c.form.id);
@@ -778,11 +793,19 @@ class Mic {
     setShared(JOURNEY_KEY, value);
   }
 
-  /** What the control shows now, and whether this copy draws it (a copy without the mic draws only while it has something to say). */
-  current() {
+  /** Whether this copy draws the level meter, so a level is worth a redraw. */
+  drawsMeter() {
+    return true;
+  }
+
+  /**
+   * What the control shows now, and whether this copy draws it (a copy without the mic draws only while it has
+   * something to say). `hovered`: as if the pointer were on it.
+   */
+  current({ hovered = this.hovered } = {}) {
     // herdr renders when the focus moves: record it at once, so a key pressed right after reaches this window.
     if (!checking()) this.leader.sync();
-    const view = this.control.view({ terminal: focused()?.terminal != null, hovered: this.hovered, practice: practiceHold(shared)?.armed === true });
+    const view = this.control.view({ terminal: focused()?.terminal != null, hovered, practice: practiceHold(shared)?.armed === true });
     // In journeys the countdown holds still until released, as timed forms do: it changes every second, and a
     // screenshot needs a still window.
     if (this.journey) {
@@ -1084,7 +1107,10 @@ class ToastMic extends Mic {
   init(initProps, cx) {
     const p = props() ?? {};
     this.overlay = p.overlay;
+    // The notification shown now, `{key, id, token}`; `token` names it in its click's command (lib/control.js
+    // `toastAction`), so only a click on it acts.
     this.toast = null;
+    this.posted = 0;
     // herdr keeps a window with the layout shown when it opens it, which a quick switch can make another layout
     // than "Herdr" (review of #64): there it would answer the key beside the mic. Closed this way, it stays closed.
     this.off = !checking() && shared("layout") !== "main";
@@ -1097,6 +1123,17 @@ class ToastMic extends Mic {
 
   onScreen() {
     return false;
+  }
+
+  drawsMeter() {
+    return false;
+  }
+
+  async command(command, cx) {
+    const click = toastClick(command, this.toast?.token ?? null);
+    if (click === "cancel") return this.cancel(cx);
+    if (click === "act") return super.command("act", cx);
+    return super.command(command, cx);
   }
 
   async act(action, cx) {
@@ -1116,16 +1153,25 @@ class ToastMic extends Mic {
   post(toast) {
     if ((toast?.key ?? null) === (this.toast?.key ?? null)) return;
     if (this.toast) closeOverlay(this.toast.id);
-    this.toast = toast ? { key: toast.key, id: notify({ title: toast.title, body: toast.body, level: toast.level, timeout: toast.timeout, action: toast.action }) } : null;
+    if (!toast) {
+      this.toast = null;
+      return;
+    }
+    const token = `${this.leader.id}-${++this.posted}`;
+    const action = toast.click ? toastAction(toast.click, token) : undefined;
+    const id = notify({ title: toast.title, body: toast.body, level: toast.level, timeout: toast.timeout, action });
+    this.toast = { key: toast.key, id, token, action: action?.name ?? null };
   }
 
   render() {
     if (this.off || checking()) return div();
-    const { view, drawn } = this.current();
-    const toast = drawn ? toastFor(view) : null;
+    // No pointer can hover it: it offers what the hovered mic offers.
+    const { view, drawn } = this.current({ hovered: true });
+    const toast = drawn ? toastFor(view, { ms: this.control.form?.ms, limitMs: this.control.session()?.limit_ms }) : null;
     this.post(toast);
-    // On "Herdr" herdr's own toast draws the notification, which the journeys cannot read: the mod records it.
-    this.record(drawn ? view : { kind: "nothing" }, toast ? ["toast", toast.title, toast.body] : []);
+    // On "Herdr" herdr's own toast draws the notification, which the journeys cannot read: the mod records it, and
+    // the command its click runs, which a journey runs as the click would.
+    this.record(drawn ? view : { kind: "nothing" }, this.toast ? ["toast", toast.title, toast.body, this.toast.action && `click:${this.toast.action}`] : []);
     return div();
   }
 }

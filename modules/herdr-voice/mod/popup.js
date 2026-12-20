@@ -16,8 +16,8 @@ import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSet
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
-import { NOTICE, PlacementError, micIn, placeMic } from "./lib/placement.js";
-import { paletteStart } from "./lib/palette.js";
+import { NOTICE, OPT_OUT_KEY, PlacementError, micIn, placeMic } from "./lib/placement.js";
+import { herdrWindowStarts, paletteStart } from "./lib/palette.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
 import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
@@ -69,7 +69,7 @@ export class Popup {
     // settings, which can add it (lib/palette.js).
     const start =
       p.section === undefined && p.view === undefined
-        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) ?? (copyRuns(shared) ? "window" : null), practice: practiceHold(shared)?.armed === true })
+        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) ?? (herdrWindowStarts({ layout: shared("layout"), optOut: shared(OPT_OUT_KEY), activeCopy: copyRuns(shared, Date.now(), { active: true }) }) ? "window" : null), practice: practiceHold(shared)?.armed === true })
         : null;
     /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
     this.forward = start === "toggle";
