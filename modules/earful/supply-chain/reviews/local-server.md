@@ -1,7 +1,7 @@
 # Review: local server (tungstenite, tokio-tungstenite, serde_json, tokio, signal-hook-registry)
 
-- **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 (a full audit, pending).
-- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `audits.data-encoding` 2.11.1 (pending, replacing the tier 2 `trusted` entry). `signal-hook-registry` 1.4.1 -> 1.4.9 (approved).
+- **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 (a full audit, approved).
+- **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `audits.data-encoding` 2.11.1 (approved, replacing the tier 2 `trusted` entry). `signal-hook-registry` 1.4.1 -> 1.4.9 (approved).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 
@@ -301,8 +301,8 @@ The owner decided these records on their own; the report above stays pending:
 - **Approved** by @dafrick on 2026-12-19: `audits.tungstenite` 0.30.0, `audits.tokio-tungstenite` 0.30.0.
 - `audits.signal-hook-registry` 1.4.1 -> 1.4.9: **approved** by @dafrick on 2026-12-19; its notes in `audits.toml`
   hold the audit.
-- `audits.data-encoding` 2.11.1: **pending** the owner's review. It replaces the tier 2 `trusted.data-encoding`
-  entry, whose notes said tungstenite only encodes (finding T6); its notes are below.
+- `audits.data-encoding` 2.11.1: **approved** by @dafrick on 2026-12-20. It replaces the tier 2
+  `trusted.data-encoding` entry, whose notes said tungstenite only encodes (finding T6); its notes are below.
 
 ## Audit notes
 
@@ -325,9 +325,7 @@ The notes of the approved audits, as the agent wrote them; `audits.toml` keeps o
   std Read/Write through AtomicWaker proxies; the Stream/Sink impls delegate to tungstenite and pass its size limits
   through. Logging is trace/debug of states only.
 
-### Pending audit notes
-
-- **data-encoding 2.11.1** (`safe-to-deploy`, AI-agent audit, 2026-12-20, human review pending): full-version audit
+- **data-encoding 2.11.1** (`safe-to-deploy`, AI-agent audit of 2026-12-20, approved by @dafrick on 2026-12-20): full-version audit
   of the crate, which is one file, `src/lib.rs` (2,810 lines).
   - **Package:** identical to upstream commit 834737d, tag v2.11.1 (`lib/src/lib.rs` and `lib/Cargo.toml`).
     `build = false`, no proc macros, no dependencies, no file, network, process or environment access. Features
@@ -362,9 +360,5 @@ The notes of the approved audits, as the agent wrote them; `audits.toml` keeps o
     translate decoding paths, which `BASE64` does not use (read, not traced line by line).
   - **Governance:** maintainer ia0 (Julien Cretin), sole publisher; Scorecard 6.0 on 2026-11-16 (Fuzzing 10); no
     RustSec advisories.
-  - **Vetting until approval:** cargo vet already counts this audit as audited. `vet-check`'s
-    `vet.audit-approval` only keeps the pending marker in place until a code owner approves; it sets no deadline
-    for audits (`PENDING_UNTIL` covers exemptions). As ADR 0020 says, review does not accept a crate on a pending
-    audit alone.
   - **Re-audit:** on any version change; re-check the limitation above when v3 arrives, or when the use changes
     (another encoding, or a crate that builds encodings itself).
