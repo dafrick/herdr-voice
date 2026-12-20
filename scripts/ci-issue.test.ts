@@ -72,3 +72,13 @@ test("refuses to run without how to reproduce", () => {
   assert.equal(r.status, 2);
   assert.deepEqual(calls, []);
 });
+
+test("--assign-owner assigns a new issue to the repository's owner, and needs to know who that is", () => {
+  const args = ["main-red", "CI failed on main", "Run `just check` at the failed commit.", "--assign-owner"];
+  const { r, log } = report("", { GITHUB_REPOSITORY_OWNER: "someone" }, args);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(log, /^issue create --title CI failed on main --label main-red --body .* --assignee someone$/ms);
+  const missing = report("", { GITHUB_REPOSITORY_OWNER: "" }, args);
+  assert.equal(missing.r.status, 1);
+  assert.deepEqual(missing.calls, []);
+});

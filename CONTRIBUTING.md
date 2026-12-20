@@ -140,6 +140,9 @@ steps), and give a job only the permissions it needs, with a comment saying why.
 its release tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (for an annotated tag, the commit it points
 to). The `main` ruleset requires only the `required` job, so a new job goes into its `needs:` list.
 
+**Merging.** Rebase a pull request only when `just rebase-verify <pr>` says so; otherwise its CI result still holds.
+When CI fails on `main`, a `main-red` issue is opened for the owner; merge nothing else until `main` is green again.
+
 **Reproducing a failure.** The failed step names the recipe (`check failed: docs-check`). Run it at the same commit:
 `nix develop -c just docs-check`. If it passes, check that your tree is clean and rebase on `origin/main`, since CI
 tests the merge with `main`.

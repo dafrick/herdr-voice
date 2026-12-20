@@ -312,6 +312,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }} # reads public advisories; a token avoids the unauthenticated rate limit
 
+  # When CI fails on main after a merge: open one issue labelled `main-red`, assigned to the owner, or comment on the
+  # open one (fast-checks design 6). Not in `required`'s needs: it runs only on main, after the failure.
+  main-red:
+    name: main-red
+    needs: [changes, check, flake, earful-lock, model-test, advisory-watch]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `main-red` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          save: false
+      - name: Open or update the main-red issue
+        run: nix develop -c just main-red-report
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # The one check the `main` ruleset requires. It fails unless `changes` and `check` succeeded and every other job
   # succeeded, or was skipped because its path filter matched nothing. Its only step is `exit 1`, the one exception
   # `actions-check` allows, so it needs no checkout and no Nix. The mod's release dry run is the `mod-release` job;
