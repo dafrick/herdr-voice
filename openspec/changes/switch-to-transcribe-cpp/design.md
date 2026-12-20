@@ -197,6 +197,16 @@ pull request that improves one updates the baseline and says so. The existing fu
 If the new rule cannot match the baseline, the fallback is to ask upstream for a safe accessor to the per-window
 trace (the audit's remediation 5c), not `unsafe` code in Earful.
 
+**Divergence, found in the switch pull request: no sound alone drops a segment.** transcribe.cpp 0.6.0 returns no
+token rows for the Whisper family (its richest timestamps are per segment), so `Transcript.tokens` is empty and
+there is no mean log probability to compute. The "not confident" half of item 3 cannot be built. Decided with the
+owner: a segment is dropped when its widened span has no sound, however sure its text; `silence::Segment` is
+`{ text, start, end }`. The risk is losing quiet speech, so a model test (`accuracy.rs`) plays the Raven and
+Erlkönig fixtures 20 dB and 30 dB quieter and holds them to the full-level word error rate limits, and the no-speech
+baseline still passes. Token probabilities (or a per-segment mean log probability) for Whisper are a feature
+request for upstream, for the owner to file; when a release has them, the confidence half comes back, and that
+release's re-audit checks it.
+
 ### 8. Language codes only
 whisper-rs's `get_lang_id` accepted full names (`english`) as well as codes; transcribe-cpp has no model-free
 lookup. Earful's config already accepts only `auto` and the ISO 639-1 codes in `config::LANGUAGES`, and refuses

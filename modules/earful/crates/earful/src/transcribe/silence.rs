@@ -92,8 +92,6 @@ pub struct Segment {
     pub start: usize,
     /// Where it ends, in samples; past the end of the audio is clamped.
     pub end: usize,
-    /// The mean log probability of its text tokens (0 when it has none).
-    pub avg_logprob: f32,
 }
 
 /// Joins the segments that hold speech into the transcript, or [`Transcript::NoSpeech`] when none do. `audio` is
@@ -114,9 +112,10 @@ pub fn decide(segments: &[Segment], audio: &[f32], threshold: f32) -> Transcript
 
 /// Whether [`decide`] keeps `segment`. It is dropped when its text is only a non-speech annotation such as
 /// `[BLANK_AUDIO]`, `(music)` or `*silence*`, or punctuation; and when its part of `audio`, widened by
-/// [`SEGMENT_MARGIN`] on each side, has no run of [`GATE_MIN_RUN`] frames above `threshold` while its mean log
-/// probability is below [`LOGPROB_THRESHOLD`]. Both are needed, as in OpenAI's rule: a quiet but clearly spoken
-/// word is kept, and so is confident text over a span the timestamps placed badly.
+/// [`SEGMENT_MARGIN`] on each side, has no run of [`GATE_MIN_RUN`] frames above `threshold`. OpenAI's rule also
+/// asks that the text be unsure, but transcribe.cpp 0.6.0 gives no token probabilities for Whisper, so no sound
+/// alone drops it (switch-to-transcribe-cpp design 7). A quiet word is still sound against the recording's
+/// threshold, and the margin covers timestamps that are a little off.
 pub fn keeps(segment: &Segment, audio: &[f32], threshold: f32) -> bool {
     if is_annotation(&segment.text) {
         return false;
@@ -130,7 +129,7 @@ pub fn keeps(segment: &Segment, audio: &[f32], threshold: f32) -> bool {
         .saturating_add(SEGMENT_MARGIN)
         .clamp(start, audio.len());
     let (_, longest) = sound_frames(&frame_levels(&audio[start..end]), threshold);
-    longest >= GATE_MIN_RUN || segment.avg_logprob >= LOGPROB_THRESHOLD
+    longest >= GATE_MIN_RUN
 }
 
 /// One segment and whether [`decide`] kept it, as the model tests record them.
@@ -159,22 +158,20 @@ mod tests {
     use std::f32::consts::TAU;
 
     /// A segment over all of the audio (sample offsets `0..usize::MAX`, clamped by the rule).
-    fn seg(text: &str, avg_logprob: f32) -> Segment {
+    fn seg(text: &str) -> Segment {
         Segment {
             text: text.into(),
             start: 0,
             end: usize::MAX,
-            avg_logprob,
         }
     }
 
     /// A segment from `start_ms` to `end_ms` of the audio.
-    fn at(text: &str, start_ms: usize, end_ms: usize, avg_logprob: f32) -> Segment {
+    fn at(text: &str, start_ms: usize, end_ms: usize) -> Segment {
         Segment {
             text: text.into(),
             start: start_ms * 16,
             end: end_ms * 16,
-            avg_logprob,
         }
     }
 
@@ -309,34 +306,25 @@ mod tests {
         let audio = quiet_word();
         let threshold = sound_threshold(&audio);
         let keeps = |s: &Segment| keeps(s, &audio, threshold);
+        assert!(keeps(&at(" Yes.", 1000, 1400)), "a quiet confident word");
+        assert!(keeps(&at(" Yes.", 1000, 1400)), "a quiet unsure word");
         assert!(
-            keeps(&at(" Yes.", 1000, 1400, -0.3)),
-            "a quiet confident word"
-        );
-        assert!(keeps(&at(" Yes.", 1000, 1400, -1.5)), "a quiet unsure word");
-        assert!(
-            !keeps(&at(" Yes.", 2000, 2600, -0.3)),
+            !keeps(&at(" Yes.", 2000, 2600)),
             "confident text over silence"
         );
         assert!(
-            !keeps(&at(" Thank you.", 2000, 2600, -1.5)),
+            !keeps(&at(" Thank you.", 2000, 2600)),
             "invented text over silence"
         );
         assert!(
-            keeps(&at(" so", 1500, 1700, -1.5)),
+            keeps(&at(" so", 1500, 1700)),
             "the span is widened by 200 ms, so a word just before reaches it"
         );
-        assert!(
-            !keeps(&at(" so", 1700, 1900, -1.5)),
-            "300 ms after the word"
-        );
-        assert!(
-            !keeps(&at("[BLANK_AUDIO]", 1000, 1400, -0.1)),
-            "an annotation"
-        );
+        assert!(!keeps(&at(" so", 1700, 1900)), "300 ms after the word");
+        assert!(!keeps(&at("[BLANK_AUDIO]", 1000, 1400)), "an annotation");
         // Timestamps past the end of the audio are clamped to it.
-        assert!(!keeps(&at(" you", 2400, 9000, -2.0)));
-        assert!(keeps(&at(" yes", 0, 9000, -2.0)));
+        assert!(!keeps(&at(" you", 2400, 9000)));
+        assert!(keeps(&at(" yes", 0, 9000)));
     }
 
     #[test]
@@ -348,7 +336,7 @@ mod tests {
         let tone_only = tone(0.014, 400);
         assert!(!has_sound(&tone_only));
         assert!(keeps(
-            &at(" Yes.", 1000, 1400, -1.5),
+            &at(" Yes.", 1000, 1400),
             &audio,
             sound_threshold(&audio)
         ));
@@ -359,10 +347,10 @@ mod tests {
         let audio = quiet_word();
         let threshold = sound_threshold(&audio);
         let mixed = [
-            at("[BLANK_AUDIO]", 0, 900, 0.0),
-            at(" Ship it.", 1000, 1400, -0.3),
-            at(" you", 2200, 2800, -2.0),
-            at("Yes.", 2200, 2800, -0.3),
+            at("[BLANK_AUDIO]", 0, 900),
+            at(" Ship it.", 1000, 1400),
+            at(" you", 2200, 2800),
+            at("Yes.", 2200, 2800),
         ];
         let kept: Vec<bool> = mixed.iter().map(|s| keeps(s, &audio, threshold)).collect();
         assert_eq!(kept, [false, true, false, false]);
@@ -373,7 +361,7 @@ mod tests {
     #[test]
     fn decide_joins_speech() {
         let audio = quiet_word();
-        let s = [seg(" Hello there.", -0.2), seg(" How are you?", -0.4)];
+        let s = [seg(" Hello there."), seg(" How are you?")];
         assert_eq!(
             decide(&s, &audio, sound_threshold(&audio)),
             Transcript::Text("Hello there. How are you?".into())
@@ -386,17 +374,17 @@ mod tests {
         let threshold = sound_threshold(&silence);
         let decide = |s: &[Segment]| decide(s, &silence, threshold);
         assert_eq!(decide(&[]), Transcript::NoSpeech);
-        assert_eq!(decide(&[seg(" Thank you.", -1.5)]), Transcript::NoSpeech);
+        assert_eq!(decide(&[seg(" Thank you.")]), Transcript::NoSpeech);
         for a in ["[BLANK_AUDIO]", " (music)", "*silence*", " ...", ""] {
-            assert_eq!(decide(&[seg(a, -0.1)]), Transcript::NoSpeech, "{a:?}");
+            assert_eq!(decide(&[seg(a)]), Transcript::NoSpeech, "{a:?}");
         }
         // No sound drops confident text too.
-        assert_eq!(decide(&[seg("Yes.", -0.3)]), Transcript::NoSpeech);
+        assert_eq!(decide(&[seg("Yes.")]), Transcript::NoSpeech);
         let audio = quiet_word();
         let mixed = [
-            at("[BLANK_AUDIO]", 0, 900, 0.0),
-            at(" Ship it.", 1000, 1400, -0.3),
-            at(" you", 2200, 2800, -2.0),
+            at("[BLANK_AUDIO]", 0, 900),
+            at(" Ship it.", 1000, 1400),
+            at(" you", 2200, 2800),
         ];
         assert_eq!(
             super::decide(&mixed, &audio, sound_threshold(&audio)),

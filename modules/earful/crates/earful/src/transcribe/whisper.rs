@@ -654,8 +654,8 @@ impl Worker {
     }
 }
 
-/// The segments of `result`, with their span in samples and the mean log probability of their tokens. The engine
-/// leaves special tokens (timestamps, language, end of text) out of both.
+/// The segments of `result`, with their span in samples. transcribe.cpp 0.6.0 returns no token rows for Whisper,
+/// so there is no per-segment confidence to carry (switch-to-transcribe-cpp design 7).
 fn segments_of(result: &transcribe_cpp::Transcript) -> Vec<Segment> {
     let samples = |ms: i64| {
         usize::try_from(ms.max(0))
@@ -665,28 +665,10 @@ fn segments_of(result: &transcribe_cpp::Transcript) -> Vec<Segment> {
     result
         .segments
         .iter()
-        .map(|s| {
-            let first = usize::try_from(s.first_token).unwrap_or(0);
-            let n = usize::try_from(s.n_tokens).unwrap_or(0);
-            let tokens = result
-                .tokens
-                .get(first..first.saturating_add(n))
-                .unwrap_or_default();
-            let avg_logprob = if tokens.is_empty() {
-                0.0
-            } else {
-                tokens
-                    .iter()
-                    .map(|t| t.p.max(f32::MIN_POSITIVE).ln())
-                    .sum::<f32>()
-                    / tokens.len() as f32
-            };
-            Segment {
-                text: s.text.clone(),
-                start: samples(s.t0_ms),
-                end: samples(s.t1_ms),
-                avg_logprob,
-            }
+        .map(|s| Segment {
+            text: s.text.clone(),
+            start: samples(s.t0_ms),
+            end: samples(s.t1_ms),
         })
         .collect()
 }
