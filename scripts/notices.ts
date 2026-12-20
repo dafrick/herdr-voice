@@ -157,11 +157,17 @@ ${titles.map((t, n) => `  ${n + 1}. ${t}`).join("\n")}
   return [head, ...sections].join("\n").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n+$/, "\n");
 }
 
-/** cargo-about's licences without `skip`'s crates, each with its crates by name (sorted, once), in cargo-about's order. */
+/**
+ * cargo-about's licences without `skip`'s crates, each with its crates by name (sorted, once). Ordered by licence,
+ * then the most crates first, then by the crates' names: cargo-about's own order of texts of one licence differs
+ * between x86_64 and aarch64, and the notices must be the same on both.
+ */
 export function crateLicenses(about: AboutJson, skip: string[]): CrateLicense[] {
+  const by = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return about.licenses
     .map((l) => ({ name: l.name, id: l.id, text: l.text, crates: [...new Set(l.used_by.map((u) => u.crate.name).filter((n) => !skip.includes(n)))].sort() }))
-    .filter((l) => l.crates.length > 0);
+    .filter((l) => l.crates.length > 0)
+    .sort((a, b) => by(a.id, b.id) || b.crates.length - a.crates.length || by(a.crates.join("\0"), b.crates.join("\0")) || by(a.text, b.text));
 }
 
 /** Lines that are a licence template never filled in. The Apache licence's appendix (`[yyyy]`) is part of its text. */
