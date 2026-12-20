@@ -51,7 +51,9 @@ jobs:
           path: |
             modules/*/target
             !modules/*/target/*/incremental
-          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}
+          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-${{ hashFiles('modules/*/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-
       - id: run
         name: Run every journey unless main has not moved
         run: nix develop -c just journey-nightly-run

@@ -1,6 +1,9 @@
 # Pull request and main-branch checks (ADR 0019, design 2i). Every job checks out, installs Nix, restores the Nix
 # store and then runs one `nix develop -c just <recipe>`; `just actions-check` enforces that. The `main` ruleset
 # requires only the `required` job (design 3a), which needs every other job, so a new job needs no ruleset change.
+# On `main` the check job runs `just check`; on a pull request `just pr-check`, which runs it too unless the change
+# is only docs, plans and records (fast-checks design 3). Caches are saved only on `main` (fast-checks design 4): a
+# pull request restores them, so it cannot push `main`'s entries out of the repository's 10 GB.
 name: CI
 
 on:
@@ -65,6 +68,7 @@ jobs:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           gc-max-store-size-linux: 8G
+          save: ${{ github.event_name == 'push' }}
       # Cargo's registry and build output, so whisper.cpp (with its Vulkan shaders) is not rebuilt on every run
       # (design 2j). The build output is keyed on what changes it: the lock files, the toolchain, the flake and nix/
       # (compilers and libraries, as the Nix key) and .cargo/config.toml (ggml's CPU level); incremental files of
@@ -79,17 +83,24 @@ jobs:
           key: cargo-registry-${{ hashFiles('modules/*/Cargo.lock') }}
           restore-keys: |
             cargo-registry-
-      # Build output only on an exact match: Cargo does not track the C compiler or CMake's output, so a target
-      # folder from another toolchain could survive into this one.
+      # Build output: the key is the toolchain part, then the lock part. Cargo does not track the C compiler or
+      # CMake's output, so a target folder from another toolchain could survive into this one: the prefix restored
+      # on a miss pins the toolchain, compilers and flake, and lets only the lock files differ, which Cargo tracks.
       - id: cargo-target
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             modules/*/target
             !modules/*/target/*/incremental
-          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('modules/*/Cargo.lock', 'rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}
+          key: cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-${{ hashFiles('modules/*/Cargo.lock') }}
+          restore-keys: |
+            cargo-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'flake.lock', 'flake.nix', 'nix/**', '.cargo/config.toml') }}-
       - name: Run every check
+        if: github.event_name == 'push'
         run: nix develop -c just check
+      - name: Run every check the pull request needs
+        if: github.event_name != 'push'
+        run: nix develop -c just pr-check
       # The storyboards of the journeys journey-check ran, and the screenshots of any that failed (ADR 0021). A run
       # with no journey uploads nothing.
       - if: always()
@@ -106,15 +117,15 @@ jobs:
         run: nix develop -c just journey-summary-report
         env:
           GH_TOKEN: ${{ github.token }}
-      # Saved only when the exact key missed, so a run with unchanged inputs uploads nothing.
-      - if: steps.cargo-registry.outputs.cache-hit != 'true'
+      # Saved only on main, and only when the exact key missed, so a run with unchanged inputs uploads nothing.
+      - if: github.event_name == 'push' && steps.cargo-registry.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: ${{ steps.cargo-registry.outputs.cache-primary-key }}
-      - if: steps.cargo-target.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && steps.cargo-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
