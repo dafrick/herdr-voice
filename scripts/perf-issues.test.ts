@@ -1,0 +1,259 @@
+// The issues of nightly-performance design 9 (task 3.3), against a fake gh that keeps issues in memory: the
+// regression issue per metric, the GitHub numbers in it, the missing-run issue and the morning watch.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { lastNight, readMachines, reportGate, reportGithub, reportMissing, watch } from "./perf-report.ts";
+import type { Machine } from "./perf-report.ts";
+import { readReferenceBlock } from "./perf.ts";
+import type { Metric, Night } from "./perf.ts";
+
+const repo = "o/r";
+const bot = "github-actions[bot]";
+const time = { name: "exit_ms", unit: "ms", max: 600000, better: "lower", kind: "time", budget: { max: 1000 } } as Metric;
+const metrics = [time];
+
+interface Issue {
+  number: number;
+  title: string;
+  labels: string[];
+  body: string;
+  state: "open" | "closed";
+  closedAt?: string;
+  closedBy?: string;
+  assignees: string[];
+  comments: string[];
+}
+
+/** A GitHub with issues, and perf-ingest.yml runs with their `night` artifacts. */
+class FakeGitHub {
+  issues: Issue[] = [];
+  calls: string[][] = [];
+  runs: { id: number; created: string; night?: Partial<Night> }[] | "no-workflow" = [];
+
+  gh = (args: string[]): string => {
+    this.calls.push(args);
+    const [a, b] = args;
+    const opt = (name: string) => args[args.indexOf(name) + 1];
+    const issue = (n: string) => this.issues.find((i) => i.number === Number(n))!;
+    if (a === "label" && b === "create") return "";
+    if (a === "issue" && b === "list") {
+      const found = this.issues.filter((i) => i.labels.includes(opt("--label")) && i.state === opt("--state"));
+      return JSON.stringify(found.map((i) => ({ number: i.number, title: i.title, body: i.body, closedAt: i.closedAt ?? null })));
+    }
+    if (a === "issue" && b === "view") return JSON.stringify({ body: issue(args[2]).body, comments: issue(args[2]).comments.map((body) => ({ body })) });
+    if (a === "issue" && b === "create") {
+      const n = this.issues.length + 1;
+      const assignee = args.includes("--assignee") ? [opt("--assignee")] : [];
+      this.issues.push({ number: n, title: opt("--title"), labels: [opt("--label")], body: opt("--body"), state: "open", assignees: assignee, comments: [] });
+      return `https://github.com/${repo}/issues/${n}\n`;
+    }
+    if (a === "issue" && b === "edit") return void (issue(args[2]).body = opt("--body")) ?? "";
+    if (a === "issue" && b === "comment") return void issue(args[2]).comments.push(opt("--body")) ?? "";
+    if (a === "issue" && b === "close") {
+      const i = issue(args[2]);
+      i.comments.push(opt("--comment"));
+      Object.assign(i, { state: "closed", closedAt: "2026-12-30T05:00:00Z", closedBy: bot });
+      return "";
+    }
+    const single = a === "api" && b.match(/^repos\/o\/r\/issues\/(\d+)$/);
+    if (single) return JSON.stringify({ closed_by: { login: issue(single[1]).closedBy } });
+    if (a === "api" && b.includes("/workflows/perf-ingest.yml/runs")) {
+      if (this.runs === "no-workflow") throw new Error("gh: Not Found (HTTP 404)");
+      const since = b.match(/created=%3E%3D([^&]+)/)?.[1];
+      const runs = this.runs.filter((r) => !since || r.created >= decodeURIComponent(since));
+      return JSON.stringify({ workflow_runs: runs.map((r) => ({ id: r.id, head_branch: "main", event: "workflow_dispatch", created_at: r.created })) });
+    }
+    const artifacts = a === "api" && b.match(/\/runs\/(\d+)\/artifacts$/);
+    if (artifacts && this.runs !== "no-workflow") {
+      const r = this.runs.find((x) => x.id === Number(artifacts[1]));
+      return JSON.stringify({ artifacts: r?.night ? [{ name: "night", expired: false }] : [] });
+    }
+    if (a === "run" && b === "download" && this.runs !== "no-workflow") {
+      const r = this.runs.find((x) => x.id === Number(args[2]));
+      writeFileSync(join(opt("-D"), "night.json"), JSON.stringify({ schema: 1, commit: "c".repeat(40), valid: true, metrics: {}, ...r?.night }));
+      return "";
+    }
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+
+  writes = () => this.calls.filter(([a, b]) => a === "issue" && ["create", "edit", "comment", "close"].includes(b)).map(([, b, n]) => (b === "create" ? b : `${b} ${n}`));
+}
+
+/** Night `n` of December 2026 on owner-1, with `value` for `exit_ms`. */
+function night(n: number, value: number, extra: Partial<Night> = {}): Night {
+  return {
+    source: "owner-1",
+    cpu_model: "AMD Ryzen 7 7840U",
+    night: `2026-12-${String(n).padStart(2, "0")}`,
+    commit: String(n % 10).repeat(40),
+    valid: true,
+    metrics: { exit_ms: value },
+    ...extra,
+  };
+}
+const steady = (count: number, value = 100) => Array.from({ length: count }, (_, i) => night(i + 1, value));
+
+test("a confirmed regression opens one issue with the frozen reference, the nights, the commits and how to reproduce", () => {
+  const f = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 125)];
+  assert.equal(reportGate(f.gh, repo, metrics, nights)[0].status, "confirmed");
+  assert.deepEqual(f.writes(), ["create"]);
+  const [issue] = f.issues;
+  assert.equal(issue.title, "Performance: `exit_ms` regressed");
+  assert.deepEqual(issue.labels, ["perf-regression"]);
+  const frozen = readReferenceBlock(issue.body, "exit_ms");
+  assert.deepEqual(frozen, { metric: "exit_ms", reference: 100, nights: steady(10).map((n) => n.night), began: "2026-12-11" });
+  assert.match(issue.body, /^\| 2026-12-11 \| 130 ms \|$/m);
+  assert.match(issue.body, /^\| 2026-12-12 \| 125 ms \|$/m);
+  assert.match(issue.body, new RegExp(`https://github.com/o/r/compare/${"0".repeat(40)}\\.\\.\\.${"1".repeat(40)}`));
+  assert.match(issue.body, /`just perf-run`/);
+  // The next night is still slower: the body is edited, no comment, and no second issue.
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 128)]);
+  assert.deepEqual(f.writes(), ["create", "edit 1"]);
+  assert.equal(f.issues.length, 1);
+  assert.match(f.issues[0].body, /^\| 2026-12-13 \| 128 ms \|$/m);
+  assert.deepEqual(readReferenceBlock(f.issues[0].body, "exit_ms"), frozen);
+});
+
+test("a regression recovers with one comment and closes; a suspect night alone opens nothing", () => {
+  const f = new FakeGitHub();
+  reportGate(f.gh, repo, metrics, [...steady(10), night(11, 130)]);
+  assert.deepEqual(f.writes(), []);
+  const nights = [...steady(10), night(11, 130), night(12, 125)];
+  reportGate(f.gh, repo, metrics, nights);
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 101)]);
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 101), night(14, 102)]);
+  assert.deepEqual(f.writes(), ["create", "edit 1", "close 1"]);
+  assert.equal(f.issues[0].comments.length, 1);
+  assert.match(f.issues[0].comments[0], /recovered/i);
+  // Closed by the workflow, not a person: the reference does not start again.
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 101), night(14, 102), night(15, 100)]);
+  assert.deepEqual(f.writes(), ["create", "edit 1", "close 1"]);
+});
+
+test("after a person closes the issue the reference starts again from that date, so no new issue opens", () => {
+  const f = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 130)];
+  reportGate(f.gh, repo, metrics, nights);
+  Object.assign(f.issues[0], { state: "closed", closedAt: "2026-12-12T18:00:00Z", closedBy: "dafrick" });
+  const after = [...nights, night(13, 130), night(14, 130)];
+  assert.equal(reportGate(f.gh, repo, metrics, after)[0].status, "ok");
+  assert.equal(f.issues.length, 1);
+});
+
+test("a budget-only regression freezes no reference and says that only a budget change accepts it", () => {
+  const f = new FakeGitHub();
+  reportGate(f.gh, repo, metrics, [...steady(3), night(4, 1200), night(5, 1300)]);
+  assert.equal(f.issues.length, 1);
+  assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: null }).reference, null);
+  assert.match(f.issues[0].body, /pull request that changes the budget/);
+});
+
+test("an unreadable reference block gets one comment, and the block is written again", () => {
+  const f = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 130)];
+  reportGate(f.gh, repo, metrics, nights);
+  f.issues[0].body = f.issues[0].body.replace('"reference":100', '"reference":130');
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 130), night(14, 130)]);
+  assert.equal(f.issues[0].comments.length, 1);
+  assert.match(f.issues[0].comments[0], /reference block .* could not be read/);
+  assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number }).reference, 100);
+  assert.equal(f.issues.length, 1);
+});
+
+test("GitHub's numbers go into the open issue next to the owner's, and survive the owner's next edit", () => {
+  const f = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 130)];
+  reportGate(f.gh, repo, metrics, nights);
+  const gh = (n: number, value: number) => ({ ...night(n, value), source: "github", cpu_model: "AMD EPYC 7763" });
+  const github = [...Array.from({ length: 10 }, (_, i) => gh(i + 1, 20)), gh(12, 26)];
+  reportGithub(f.gh, repo, metrics, github);
+  assert.match(f.issues[0].body, /^GitHub runner, 2026-12-12: 26 ms, reference 20 ms \(\+30\.0%\)\.$/m);
+  assert.doesNotMatch(f.issues[0].body, /EPYC/);
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
+  assert.match(f.issues[0].body, /^GitHub runner, 2026-12-12: 26 ms, reference 20 ms \(\+30\.0%\)\.$/m);
+  // GitHub alone never opens, comments on or closes an issue.
+  const g = new FakeGitHub();
+  reportGithub(g.gh, repo, metrics, [...github, gh(13, 40), gh(14, 40)]);
+  assert.deepEqual(g.writes(), []);
+});
+
+test("the missing-run issue: opens assigned to the owner, one comment per further night, closed by a valid night", () => {
+  const f = new FakeGitHub();
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-20", { reason: "no-run" });
+  assert.equal(f.issues.length, 1);
+  const [issue] = f.issues;
+  assert.equal(issue.title, "Nightly performance run missing");
+  assert.deepEqual(issue.labels, ["perf-missing"]);
+  assert.deepEqual(issue.assignees, ["dafrick"]);
+  assert.match(issue.body, /owner-1 on 2026-12-20: no run arrived/);
+  // The same night again (a re-run of the watch) adds nothing.
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-20", { reason: "no-run" });
+  assert.deepEqual(f.writes(), ["create"]);
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-21", { reason: "busy-load" });
+  assert.match(issue.comments[0], /owner-1 on 2026-12-21: the machine was busy \(busy-load\)/);
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-22", { reason: "refused", check: "signature" });
+  assert.match(issue.comments[1], /owner-1 on 2026-12-22: the payload was refused \(signature\)/);
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-23", { reason: "run-failed" });
+  assert.match(issue.comments[2], /the run failed/);
+  assert.deepEqual(f.writes(), ["create", "comment 1", "comment 1", "comment 1"]);
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-24", { valid: true });
+  assert.equal(issue.state, "closed");
+  assert.equal(issue.comments.length, 4);
+  // A valid night with nothing open does nothing.
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-25", { valid: true });
+  assert.equal(f.issues.length, 1);
+});
+
+const machine: Machine = { id: "owner-1", timezone: "Europe/Berlin", window: { start: "03:30", end: "05:00" }, since: "2026-12-01" };
+
+test("the last night is the last window that has ended, in the machine's time zone", () => {
+  // 08:00 UTC is 09:00 in Berlin: tonight's window has ended.
+  assert.equal(lastNight(machine, new Date("2026-12-21T08:00:00Z")).night, "2026-12-21");
+  assert.equal(lastNight(machine, new Date("2026-12-21T08:00:00Z")).start.toISOString(), "2026-12-21T02:30:00.000Z");
+  // 03:30 UTC is 04:30 in Berlin, inside the window: the last ended one is yesterday's.
+  assert.equal(lastNight(machine, new Date("2026-12-21T03:30:00Z")).night, "2026-12-20");
+  // Summer time.
+  assert.equal(lastNight(machine, new Date("2026-07-01T08:00:00Z")).start.toISOString(), "2026-07-01T01:30:00.000Z");
+});
+
+test("the watch opens the missing-run issue only when no ingest run came for the machine's night", () => {
+  const now = new Date("2026-12-21T08:00:00Z");
+  const dir = mkdtempSync(join(tmpdir(), "perf-watch-"));
+  const run = (runs: FakeGitHub["runs"], machines = [machine]) => {
+    const f = new FakeGitHub();
+    f.runs = runs;
+    watch(f.gh, repo, "dafrick", machines, now, dir);
+    return f;
+  };
+  assert.equal(run([]).issues.length, 1);
+  assert.equal(run("no-workflow").issues.length, 1);
+  // A run from before the window does not count; one of this night for this machine does.
+  assert.equal(run([{ id: 1, created: "2026-12-20T03:00:00Z", night: { source: "owner-1", night: "2026-12-20" } }]).issues.length, 1);
+  assert.equal(run([{ id: 2, created: "2026-12-21T03:10:00Z", night: { source: "owner-1", night: "2026-12-21" } }]).issues.length, 0);
+  // A run without a night (refused or failed) reported itself in ingest.
+  assert.equal(run([{ id: 3, created: "2026-12-21T03:10:00Z" }]).issues.length, 0);
+  // A machine that has not started yet is not watched.
+  assert.equal(run([], [{ ...machine, since: undefined }]).issues.length, 0);
+  assert.equal(run([], [{ ...machine, since: "2026-12-22" }]).issues.length, 0);
+  rmSync(dir, { recursive: true });
+});
+
+test("machines.json is read strictly", () => {
+  const dir = mkdtempSync(join(tmpdir(), "perf-machines-"));
+  const file = join(dir, "machines.json");
+  const write = (machines: unknown) => writeFileSync(file, JSON.stringify({ about: "", machines }));
+  write([machine]);
+  assert.deepEqual(readMachines(file), [machine]);
+  write([{ ...machine, id: "Owner 1" }]);
+  assert.throws(() => readMachines(file), /id/);
+  write([{ ...machine, timezone: "Mars/Olympus" }]);
+  assert.throws(() => readMachines(file), /timezone/);
+  write([{ ...machine, window: { start: "05:00", end: "03:30" } }]);
+  assert.throws(() => readMachines(file), /window/);
+  rmSync(dir, { recursive: true });
+});
