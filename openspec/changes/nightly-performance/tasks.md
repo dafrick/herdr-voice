@@ -53,7 +53,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
   `actions: read`, the summary, `perf-job` on failure. `actions-check` and zizmor clean; not in `required`. Test
   with a fake `gh` that listing and downloading the window picks only nights from the same source and CPU model.
   Dispatch it once on `main` and link the summary in the pull request
-- [ ] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
+- [x] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
   numbers next to the owner's, and the missing-run issue (`perf-missing`, assigned to `dafrick`, one comment
   per further missed night, closed by the next valid night). `perf-watch.yml` and `just perf-watch-verify` find a
   night with no run at all. `scripts/ci-issue.ts` gains a

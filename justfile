@@ -38,10 +38,15 @@ model-test:
 perf-run:
     node scripts/dev.ts env -- node scripts/perf.ts run
 
-# Compare tonight's night (.dev/perf/night.json) with the earlier nights of its source and CPU model (on GitHub, the perf.yml artifacts) and write the summary (nightly-performance design 9, 12)
+# Compare tonight's GitHub night (.dev/perf/night.json) with the earlier ones on its CPU model, write the summary, and put the numbers into open perf-regression issues (nightly-performance design 9, 12; CI, with GH_TOKEN)
 [group('dev')]
 perf-report source:
-    node scripts/perf.ts report {{quote(source)}}
+    node scripts/perf-report.ts report {{quote(source)}}
+
+# Open or comment on the missing-run issue for each machine in scripts/perf/machines.json whose last night had no ingest run at all (nightly-performance design 9; CI, with GH_TOKEN)
+[group('dev')]
+perf-watch-verify:
+    node scripts/perf-report.ts watch
 
 # Open an issue labelled perf-job for a failed nightly performance run, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
