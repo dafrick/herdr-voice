@@ -364,8 +364,9 @@ same machine.
 
 **Reference.** A metric's reference is the median of its last 14 good, valid nights from the same source and CPU
 model, taken from the 60 days before tonight (a night exactly 60 days back still counts). That leaves 30 days of
-artifacts as margin before they expire. Values must be finite and at least 0; anything else is a bug upstream, and
-the comparison fails loudly. A value of 0 is real (`state_burst_late_ms` when nothing was late): with a reference
+artifacts as margin before they expire. Values must be finite and at least 0, and are checked when a night is written. One that
+slips through is a bug upstream: tonight's fails the comparison loudly, and an earlier night's is skipped and named
+in the summary, so one bad artifact cannot break a metric for the 90 days it is kept. A value of 0 is real (`state_burst_late_ms` when nothing was late): with a reference
 of 0, the floor alone decides, and the summary shows no change.
 
 - A good night is a valid one on which that metric was neither suspect nor cleared by a re-run. Each night is
