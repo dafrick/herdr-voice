@@ -97,7 +97,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
+check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check mod-call-check journey-check just-check deps-check vet-check secrets-check suppress-check actions-check release-features-check notices-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -181,6 +181,12 @@ module-check:
 [group('check')]
 mod-check:
     node scripts/check/mod.ts
+
+# Fail on a call this.<name>() of a method its class lacks, by TypeScript over each mod/ folder with the jsconfig.json mod-check writes (after it in check; not in the release path, which needs no node_modules)
+[group('check')]
+mod-call-check:
+    pnpm install --frozen-lockfile --ignore-scripts --silent
+    node scripts/check/mod.ts calls
 
 # Run the journeys the changes since origin/main select (Linux; `all` for every one) and fail when one fails or the demo GIF is stale (ADR 0021)
 [group('check')]

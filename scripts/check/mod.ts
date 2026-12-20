@@ -3,9 +3,10 @@
 // WAYLAND_DISPLAY are unset, and HOME and the XDG folders point under the dev folder (design 2i), since herdr-app
 // writes to $XDG_DATA_HOME/gpui-shell. It also writes gpui-kit.d.ts and jsconfig.json into the checked folder; the
 // root .gitignore ignores them. Without herdr-app (macOS, the manual setup) it is a note locally and a failure in CI.
-// Then TypeScript reads the mod with that jsconfig.json, and a call `this.<name>(…)` of a method its class does not
-// have fails the check (review of #76: a rebase kept a call of a method another change had removed). The rest of
-// TypeScript's findings stay out of it: the mod is not typed.
+// `just mod-call-check` (`mod.ts calls`): TypeScript reads each mod with that jsconfig.json, and a call
+// `this.<name>(…)` of a method its class does not have fails (review of #76: a rebase kept a call of a method another
+// change had removed). The rest of TypeScript's findings stay out of it: the mod is not typed. It is its own step,
+// in `just check` only: the release's pack runs mod-check, and needs no node_modules.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { listModules, repoRoot } from "../lib/repo.ts";
@@ -87,7 +88,10 @@ export function checkThisCalls(root: string): { problems: ToolProblem[]; notes: 
   const tsc = join(root, "node_modules/.bin/tsc");
   for (const dir of modFolders(root)) {
     const config = join(dir, "jsconfig.json");
-    if (!existsSync(join(root, config))) continue;
+    if (!existsSync(join(root, config))) {
+      skipped(problems, notes, { file: dir, rule: "mod.this-call", message: "no jsconfig.json: run mod-check first" });
+      continue;
+    }
     if (!existsSync(tsc)) {
       skipped(problems, notes, { file: dir, rule: "mod.this-call", message: "TypeScript not installed (pnpm install)" });
       continue;
@@ -107,7 +111,11 @@ export function checkThisCalls(root: string): { problems: ToolProblem[]; notes: 
 }
 
 if (import.meta.main) {
-  const mods = checkMods(repoRoot, devDir(repoRoot));
-  const calls = checkThisCalls(repoRoot);
-  reportTool("mod-check", [...mods.problems, ...calls.problems], [...mods.notes, ...calls.notes]);
+  if (process.argv[2] === "calls") {
+    const { problems, notes } = checkThisCalls(repoRoot);
+    reportTool("mod-call-check", problems, notes);
+  } else {
+    const { problems, notes } = checkMods(repoRoot, devDir(repoRoot));
+    reportTool("mod-check", problems, notes);
+  }
 }
