@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -431,4 +431,38 @@ test("a real release is refused without a change log section for its version; a 
     assert.equal(dry.status, 0, dry.stderr);
     assert.match(dry.stdout, /dry run: modules\/earful\/CHANGELOG.md has no "## 0.1.0" section/);
   }
+});
+
+/** A `cargo metadata` resolve: `earful` depends on each of `deps` (name, version, kind), and `deep` on nothing. */
+function metadata(deps: Array<[string, string, "normal" | "build" | "dev"]>, transitive: Array<[string, string, string]> = []) {
+  const id = (name: string, version: string) => `registry+https://github.com/rust-lang/crates.io-index#${name}@${version}`;
+  const earful = "path+file:///repo/modules/earful/crates/earful#0.1.0";
+  const packages = [{ id: earful, name: "earful", version: "0.1.0" }];
+  const nodes: Array<{ id: string; deps: Array<{ pkg: string; dep_kinds: Array<{ kind: string | null }> }> }> = [];
+  const edges = (list: Array<[string, string, string]>) =>
+    list.map(([n, v, k]) => ({ pkg: id(n, v), dep_kinds: [{ kind: k === "normal" ? null : k }] }));
+  nodes.push({ id: earful, deps: edges(deps) });
+  for (const [n, v] of [...deps, ...transitive]) {
+    packages.push({ id: id(n, v), name: n, version: v });
+    const below = transitive.filter(([, , parent]) => parent === n).map(([tn, tv]) => [tn, tv, "normal"] as [string, string, string]);
+    nodes.push({ id: id(n, v), deps: edges(below) });
+  }
+  return { packages, workspace_members: [earful], resolve: { nodes, root: null } };
+}
+
+test("no release ships whisper-rs: a graph that holds it is refused, naming the switch", () => {
+  const problems = whisperGateProblems(metadata([["whisper-rs", "0.16.0", "normal"]], [["whisper-rs-sys", "0.15.0", "whisper-rs"]]));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /whisper-rs 0\.16\.0, whisper-rs-sys 0\.15\.0/);
+  assert.match(problems[0], /no release ships whisper-rs/);
+  assert.match(problems[0], /switch-to-transcribe-cpp/);
+  // The message says what it means for pull requests: the release dry run stays red until the switch lands.
+  assert.match(problems[0], /release dry run/);
+  assert.match(problems[0], /until switch-to-transcribe-cpp lands/);
+});
+
+test("the gate counts build dependencies but not dev dependencies, and passes without whisper-rs", () => {
+  assert.equal(whisperGateProblems(metadata([["whisper-rs-sys", "0.15.0", "build"]])).length, 1);
+  assert.deepEqual(whisperGateProblems(metadata([["whisper-rs", "0.16.0", "dev"]])), []);
+  assert.deepEqual(whisperGateProblems(metadata([["transcribe-cpp", "0.6.0", "normal"]], [["transcribe-cpp-sys", "0.6.0", "transcribe-cpp"]])), []);
 });
