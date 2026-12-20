@@ -118,3 +118,38 @@ fn vocabulary_hints_spell_words() {
         assert!(heard.contains(&hint.to_lowercase()), "{name}: {heard}");
     }
 }
+
+/// Quiet speech is still heard (switch-to-transcribe-cpp design 7): the per-segment rule drops a segment on "no
+/// sound" alone, since transcribe.cpp gives no token probabilities for Whisper, so a softly spoken recording must
+/// not lose words to it. Each fixture is played 20 dB and 30 dB quieter, with the same limits as at full level.
+#[test]
+fn quiet_speech_stays_within_the_limits() {
+    let mut over = Vec::new();
+    for (i, name) in [TINY, BASE].into_iter().enumerate() {
+        let Some((w, model)) = transcriber(name) else {
+            return;
+        };
+        for case in CASES {
+            for db in [20.0f32, 30.0] {
+                let gain = 10f32.powf(-db / 20.0);
+                let audio = fixture(case.fixture).iter().map(|s| s * gain).collect();
+                let mut r = request(&model, audio);
+                r.language = Language::Code(case.language.into());
+                let heard = words(&w.transcribe(r).unwrap());
+                let wer = word_error_rate(case.text, &heard);
+                eprintln!(
+                    "{name} {} at -{db} dB: WER {:.1}%: {heard}",
+                    case.fixture,
+                    wer * 100.0
+                );
+                if wer > case.limits[i] {
+                    over.push(format!(
+                        "{name} {} at -{db} dB: {wer:.3} > {}",
+                        case.fixture, case.limits[i]
+                    ));
+                }
+            }
+        }
+    }
+    assert!(over.is_empty(), "{over:?}");
+}

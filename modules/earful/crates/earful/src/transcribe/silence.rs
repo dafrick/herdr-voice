@@ -303,9 +303,9 @@ mod tests {
     }
 
     #[test]
-    fn a_segment_is_dropped_only_with_no_sound_and_no_confidence() {
-        // switch-to-transcribe-cpp design 7: no sound in the segment's span (widened by 200 ms) and a mean log
-        // probability below -1.0 drop it; either alone does not.
+    fn a_segment_with_no_sound_is_dropped() {
+        // switch-to-transcribe-cpp design 7, as built: no sound in the segment's span (widened by 200 ms) drops
+        // it, however sure the text is (transcribe.cpp 0.6.0 gives no token probabilities for Whisper).
         let audio = quiet_word();
         let threshold = sound_threshold(&audio);
         let keeps = |s: &Segment| keeps(s, &audio, threshold);
@@ -315,8 +315,8 @@ mod tests {
         );
         assert!(keeps(&at(" Yes.", 1000, 1400, -1.5)), "a quiet unsure word");
         assert!(
-            keeps(&at(" Yes.", 2000, 2600, -0.3)),
-            "confident text over a span the timestamps placed badly"
+            !keeps(&at(" Yes.", 2000, 2600, -0.3)),
+            "confident text over silence"
         );
         assert!(
             !keeps(&at(" Thank you.", 2000, 2600, -1.5)),
@@ -365,7 +365,7 @@ mod tests {
             at("Yes.", 2200, 2800, -0.3),
         ];
         let kept: Vec<bool> = mixed.iter().map(|s| keeps(s, &audio, threshold)).collect();
-        assert_eq!(kept, [false, true, false, true]);
+        assert_eq!(kept, [false, true, false, false]);
         assert!(is_annotation("[BLANK_AUDIO]"));
         assert!(!is_annotation(" Ship it."));
     }
@@ -390,16 +390,17 @@ mod tests {
         for a in ["[BLANK_AUDIO]", " (music)", "*silence*", " ...", ""] {
             assert_eq!(decide(&[seg(a, -0.1)]), Transcript::NoSpeech, "{a:?}");
         }
-        // No sound but confident text stays (OpenAI's rule needs both).
-        assert_eq!(
-            decide(&[seg("Yes.", -0.3)]),
-            Transcript::Text("Yes.".into())
-        );
+        // No sound drops confident text too.
+        assert_eq!(decide(&[seg("Yes.", -0.3)]), Transcript::NoSpeech);
+        let audio = quiet_word();
         let mixed = [
-            seg("[BLANK_AUDIO]", 0.0),
-            seg(" Ship it.", -0.3),
-            seg(" you", -2.0),
+            at("[BLANK_AUDIO]", 0, 900, 0.0),
+            at(" Ship it.", 1000, 1400, -0.3),
+            at(" you", 2200, 2800, -2.0),
         ];
-        assert_eq!(decide(&mixed), Transcript::Text("Ship it.".into()));
+        assert_eq!(
+            super::decide(&mixed, &audio, sound_threshold(&audio)),
+            Transcript::Text("Ship it.".into())
+        );
     }
 }
