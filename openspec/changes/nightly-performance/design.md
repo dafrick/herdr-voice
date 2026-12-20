@@ -324,9 +324,9 @@ and spread of each metric are kept.
 | `state_publish_ms` | change to send, from the service's send times | 250 |
 | `state_burst_late_ms` | in a burst of changes, how late an event goes out after it is due (svc:1196) | 100 |
 | `start_to_recording_ms` | `dictation.start` to `recording`, test-mode mic, read from `dictation.status` (the state event is held back by the interval) | 500 |
-| `stop_to_transcribing_ms`, `level_stop_ms` | Stop to the state event; to the last level event | 250 |
+| `stop_to_transcribing_ms`, `level_stop_ms` | Stop to `transcribing`, read from `dictation.status` as for the start; to the last level event | 250 |
 | `stop_to_text_ms.{tiny,base}` | Stop to `event.result`, real model, `speech.wav` | none, trend |
-| `cancel_ms.{recording,transcribing,download}` | cancel to `cancelled` | 1000 |
+| `cancel_ms.{recording,transcribing,download}` | cancel to `cancelled` (the session's from `dictation.status`) | 1000 |
 | `level_rate_hz`, `device_level_rate_hz` | events a second | 8 to 12 |
 | `model_load_ms.{tiny,base}` | load into the engine, file in page cache | none, trend |
 | `rtf.{tiny,base}` | transcription time / audio length, each fixture | none, trend |
