@@ -88,6 +88,11 @@ downloads the pinned models in `tests/models/models.json` once, checked against 
 downloads anything. Fixtures are synthetic or public-domain/CC0 recordings, each listed in
 `tests/models/fixtures/SOURCES.md` with its source, licence and how it was cut.
 
+`no_speech_matches_the_baseline` compares what noise and speech followed by silence give the models, straight to
+the model, with `tests/models/no-speech-baseline.json`. A change that improves a case (invented text becomes no
+speech) records the baseline again with `EARFUL_NO_SPEECH_BASELINE=record just model-test` and says so in its pull
+request.
+
 ## Changing the protocol
 
 The protocol is defined in `crates/earful-proto` and nowhere else (ADR 0010).

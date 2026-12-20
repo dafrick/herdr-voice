@@ -49,6 +49,9 @@ struct Shared {
     /// The VAD model, when not the one next to each request's Whisper model ([`Vad::Own`]).
     #[cfg(any(test, feature = "test-mode"))]
     vad_model: Option<PathBuf>,
+    /// Skip the energy gate and the voice activity model: every request goes straight to Whisper.
+    #[cfg(any(test, feature = "test-mode"))]
+    straight_to_model: bool,
 }
 
 /// Whisper on its own worker thread. Jobs run one at a time, in order; the last model stays loaded until the
@@ -79,6 +82,17 @@ impl WhisperTranscriber {
     pub fn with_vad_model(vad_model: PathBuf) -> Result<Self, TranscribeError> {
         Self::start(Shared {
             vad_model: Some(vad_model),
+            ..Shared::default()
+        })
+    }
+
+    /// A transcriber that sends every request straight to Whisper, past the energy gate and the voice activity
+    /// model, so the model tests see what Whisper and Earful's own no-speech rule make of noise alone
+    /// (switch-to-transcribe-cpp design 7). Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
+    pub fn straight_to_model() -> Result<Self, TranscribeError> {
+        Self::start(Shared {
+            straight_to_model: true,
             ..Shared::default()
         })
     }
@@ -439,10 +453,19 @@ impl Worker {
         if cancelled() {
             return Err(TranscribeError::Cancelled);
         }
-        if !silence::has_sound(&request.audio) {
+        #[cfg(any(test, feature = "test-mode"))]
+        let straight = shared.straight_to_model;
+        #[cfg(not(any(test, feature = "test-mode")))]
+        let straight = false;
+        if !straight && !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
-        let audio: &[f32] = match self.ensure_vad(request)? {
+        let vad = if straight {
+            None
+        } else {
+            self.ensure_vad(request)?
+        };
+        let audio: &[f32] = match vad {
             Some(detector) => match detector.speech_span(&request.audio, &cancelled) {
                 Ok(None) => return Ok(Transcript::NoSpeech),
                 Ok(Some(span)) => &request.audio[span],
