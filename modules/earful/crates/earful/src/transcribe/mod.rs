@@ -86,6 +86,16 @@ pub fn file_id_of(meta: &std::fs::Metadata) -> FileId {
     )
 }
 
+/// Whether the file at `path` starts with GGUF's magic bytes. A file that cannot be read is not: its load fails
+/// on its own.
+fn is_gguf(path: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok_and(|()| &magic == b"GGUF")
+}
+
 /// A model file as it was checked against its SHA-256 (harden-dependency-use design 3): its path and the identity
 /// of the file that was hashed. A transcriber loads it only while the file at `path` still has that identity: it
 /// checks just before every load (a first load, a reload, the voice activity model) and again right after it, and
@@ -117,6 +127,23 @@ impl CheckedFile {
             path: path.into(),
             checked: None,
         }
+    }
+
+    /// What a transcriber calls just before it loads the file: [`CheckedFile::unchanged`], and a
+    /// [`TranscribeError::Load`] for a GGUF file, whatever its name, so one never reaches the engine
+    /// (switch-to-transcribe-cpp design 5: a GGUF hparam validation gap found in our audit; upstream report
+    /// pending).
+    pub fn before_load(&self) -> Result<Option<FileId>, TranscribeError> {
+        let id = self.unchanged()?;
+        if is_gguf(&self.path) {
+            return Err(TranscribeError::Load {
+                model: self.path.clone(),
+                message: "the file is a GGUF model, which Earful does not load; reinstall the model with \
+                          `earful models install`"
+                    .into(),
+            });
+        }
+        Ok(id)
     }
 
     /// The file's identity now, when it is still the one checked; a [`TranscribeError::Load`] when it changed

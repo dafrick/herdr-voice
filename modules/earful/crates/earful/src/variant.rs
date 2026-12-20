@@ -17,11 +17,14 @@
 //! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
 //! and the variants themselves) never hands over.
 //!
+//! Before any of this, `serve` started with a `TRANSCRIBE_*` variable starts itself again without them
+//! ([`ENGINE_ENV_PREFIX`]), and every build it hands over to starts without them too.
+//!
 //! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
 //! Vulkan build and whisper.cpp lists a device, else `cpu`. `serve` also logs the build and its CPU level
 //! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::OnceLock;
@@ -35,6 +38,27 @@ pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
 pub const OVERRIDE_ENV: &str = "EARFUL_VARIANT";
 /// How long the Vulkan probe may take before it counts as failed.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The prefix of the speech engine's run-time variables (switch-to-transcribe-cpp design 4). They change how the
+/// engine runs, and `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk, so the
+/// service never runs with one.
+pub const ENGINE_ENV_PREFIX: &str = "TRANSCRIBE_";
+
+/// Whether `name` is one of the speech engine's run-time variables ([`ENGINE_ENV_PREFIX`]).
+pub fn is_engine_variable(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .starts_with(ENGINE_ENV_PREFIX.as_bytes())
+}
+
+/// Takes the engine's variables that this process has out of the environment `command` passes on.
+pub fn without_engine_variables(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if is_engine_variable(&name) {
+            command.env_remove(name);
+        }
+    }
+    command
+}
 
 /// The builds a release carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,6 +357,12 @@ pub fn start() -> Option<ExitCode> {
     if !is_serve(&rest) {
         return None;
     }
+    // The engine must never see its run-time variables, and this process cannot take them out of its own
+    // environment (`std::env::remove_var` is unsafe, ADR 0005): it starts again without them, as the same process.
+    // The new start has none, so this happens once.
+    if std::env::vars_os().any(|(name, _)| is_engine_variable(&name)) {
+        return Some(restart_without_engine_variables(argv0, &rest));
+    }
     let exe = std::env::current_exe().ok()?;
     let machine = Machine {
         libexec: exe.parent()?.join("libexec"),
@@ -353,10 +383,30 @@ pub fn start() -> Option<ExitCode> {
     None
 }
 
+/// Runs this program again with the same arguments and without the engine's variables. Returns only when that
+/// fails, and then refuses to serve rather than serve with them.
+#[cfg(unix)]
+fn restart_without_engine_variables(argv0: OsString, args: &[OsString]) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let err = match std::env::current_exe() {
+        Ok(exe) => without_engine_variables(Command::new(exe).arg0(argv0).args(args)).exec(),
+        Err(err) => err,
+    };
+    eprintln!(
+        "earful: error: cannot start the service without the {ENGINE_ENV_PREFIX}* variables: {err}"
+    );
+    ExitCode::FAILURE
+}
+
+#[cfg(not(unix))]
+fn restart_without_engine_variables(_argv0: OsString, _args: &[OsString]) -> ExitCode {
+    ExitCode::FAILURE
+}
+
 #[cfg(unix)]
 fn exec(target: &Path, argv0: OsString, args: &[OsString]) {
     use std::os::unix::process::CommandExt;
-    let err = Command::new(target).arg0(argv0).args(args).exec();
+    let err = without_engine_variables(Command::new(target).arg0(argv0).args(args)).exec();
     eprintln!(
         "earful: cannot start {}: {err}; running on the CPU",
         target.display()
@@ -544,6 +594,18 @@ mod tests {
         let host = fake(false, false, true, true);
         assert_eq!(choose(&host, None).0, Variant::Baseline);
         assert!(!host.probed.get());
+    }
+
+    #[test]
+    fn engine_variables_are_every_transcribe_one() {
+        let engine = |name: &str| is_engine_variable(std::ffi::OsStr::new(name));
+        assert!(engine("TRANSCRIBE_DUMP_DIR"));
+        assert!(engine("TRANSCRIBE_BACKENDS"));
+        assert!(engine("TRANSCRIBE_"));
+        assert!(!engine("TRANSCRIBE"));
+        assert!(!engine("transcribe_dump_dir"));
+        assert!(!engine("GGML_VK_VISIBLE_DEVICES"));
+        assert!(!engine("EARFUL_VARIANT"));
     }
 
     #[test]
