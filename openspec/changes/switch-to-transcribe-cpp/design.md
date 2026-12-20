@@ -212,8 +212,10 @@ the owner: the per-segment threshold is the recording's noise floor plus 10 dB, 
 of the model keeps its -50 dBFS. From review: the segment levels are taken after a second-order 80 Hz high-pass, so a
 slow drift or a mic-handling thump is not sound; and when the recording's levels vary (90th percentile frame over
 the 10th above 2), as dense speech's do, the floor term is capped at -40 dBFS, so a softer last phrase is kept.
-Steady noise (a hum, a fan) does not vary and stays its own floor; steady noise louder than -40 dBFS with speech in
-it counts as sound, a known limit. Measured on x86_64 with `--test-threads=1`:
+A pure tone such as mains hum does not vary and stays its own floor. Real noise does vary: the room-fan fixture's
+p90/p10 is between 3 and 4, so on it, and on any recording with speech in it, the rule falls back to the cap. Then noise
+louder than -40 dBFS counts as sound, and text over it is kept (a unit test asserts this limit); only the voice
+activity model's trimming keeps text over loud steady noise out. Measured on x86_64 with `--test-threads=1`:
 
 | WER | -20 dB | -25 dB | -30 dB (gate floor) | -30 dB (-65 dBFS floor) | limit |
 |---|---|---|---|---|---|
