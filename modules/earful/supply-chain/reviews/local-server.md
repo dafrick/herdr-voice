@@ -1,6 +1,6 @@
 # Review: local server (tungstenite, tokio-tungstenite, serde_json, tokio, signal-hook-registry)
 
-- **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 in part.
+- **Covers:** tungstenite 0.30.0, tokio-tungstenite 0.30.0, serde_json 1.0.157, tokio 1.54.2, signal-hook-registry 1.4.9; data-encoding 2.11.1 (a full audit, pending).
 - **Records:** `audits.toml`: `tungstenite` and `tokio-tungstenite` (approved), `trusted.serde_json` and `trusted.tokio` (tier 1), `audits.data-encoding` 2.11.1 (pending, replacing the tier 2 `trusted` entry). `signal-hook-registry` 1.4.1 -> 1.4.9 (approved).
 - **Report:** an AI agent's deep audit, dated 2026-12-19. It is not a person's attestation; the decision at the end says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
@@ -332,9 +332,13 @@ The notes of the approved audits, as the agent wrote them; `audits.toml` keeps o
   - **Package:** identical to upstream commit 834737d, tag v2.11.1 (`lib/src/lib.rs` and `lib/Cargo.toml`).
     `build = false`, no proc macros, no dependencies, no file, network, process or environment access. Features
     `std` and `alloc` (the defaults) are on.
-  - **Use:** tungstenite calls `BASE64.encode` for the server's `Sec-WebSocket-Accept` (a SHA-1 digest) and
-    `BASE64.decode` for the client's `Sec-WebSocket-Key`. That header is the only input from outside, and tungstenite
-    checks it is 24 bytes first (finding T5). Nothing else in Earful's tree uses the crate.
+  - **Use:** only through tungstenite, and only with the `BASE64` constant.
+    - The service: `BASE64.decode` of the client's `Sec-WebSocket-Key`, and `BASE64.encode` of the
+      `Sec-WebSocket-Accept` (a SHA-1 digest).
+    - Earful's CLI (`client.rs`, `client_async_with_config`): `BASE64.encode` of its own random key
+      (`generate_key`) and of the accept key it expects (`derive_accept_key`), both fixed-size local data.
+    - The client's key is the only input from outside. tungstenite checks it is 24 bytes before decoding it
+      (finding T5). Earful does not call the crate directly.
   - **The 6 unsafe sites:**
     - `chunk_unchecked` and `chunk_mut_unchecked` build sub-slices without a bounds check; their only check is a
       `debug_assert`. They are called from `encode_mut`, `decode_mut` and `encode_wrap_mut` for block `i < n`,
@@ -347,13 +351,20 @@ The notes of the approved audits, as the agent wrote them; `audits.toml` keeps o
       that symbols, padding and wrap separators are ASCII. The built-in constants (`BASE64` and the others) are
       fixed tables that meet it. In `encode_append`, a panic between `as_mut_vec` and the end leaves only zeros or
       ASCII, so still valid UTF-8.
-    - These sites are sound for every encoding built through `Specification` and for the constants. One soundness
-      weakness was found in a hidden low-level API that tungstenite and Earful do not use. Its details are held
-      back until it is reported upstream.
+    - These sites are sound for the built-in encodings.
+    - **A known upstream limitation, outside the public API:** the doc-hidden constructors skip the table checks
+      (ia0/data-encoding#75, #149). The maintainer says it is not a soundness issue of the public API, and the fix
+      is a breaking change kept for v3; 2.11.1 is still the latest release (2026-12-20). tungstenite uses only the
+      `BASE64` constant, and nothing in Earful's tree uses the hidden constructors.
   - **Decoding:** a symbol outside the alphabet, a wrong length, bad padding or non-zero trailing bits return a
     `DecodeError`. With a valid encoding, no input makes `decode` panic or write outside its output.
   - **Not covered:** the `Specification` builder's own error paths beyond the ASCII checks, and the ignore and
     translate decoding paths, which `BASE64` does not use (read, not traced line by line).
   - **Governance:** maintainer ia0 (Julien Cretin), sole publisher; Scorecard 6.0 on 2026-11-16 (Fuzzing 10); no
     RustSec advisories.
-  - **Re-audit:** on any version change.
+  - **Vetting until approval:** cargo vet already counts this audit as audited. `vet-check`'s
+    `vet.audit-approval` only keeps the pending marker in place until a code owner approves; it sets no deadline
+    for audits (`PENDING_UNTIL` covers exemptions). As ADR 0020 says, review does not accept a crate on a pending
+    audit alone.
+  - **Re-audit:** on any version change; re-check the limitation above when v3 arrives, or when the use changes
+    (another encoding, or a crate that builds encodings itself).

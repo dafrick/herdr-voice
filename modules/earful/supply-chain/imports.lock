@@ -136,13 +136,6 @@ when = "2026-08-16"
 user-id = 65038
 user-login = "rustaudio-publish-bot"
 
-[[publisher.data-encoding]]
-version = "2.11.1"
-when = "2026-08-03"
-user-id = 3036
-user-login = "ia0"
-user-name = "Julien Cretin"
-
 [[publisher.dyn-clone]]
 version = "1.0.20"
 when = "2025-07-27"
