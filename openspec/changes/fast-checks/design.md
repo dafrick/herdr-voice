@@ -169,29 +169,37 @@ run, rather than a `workflow_run` workflow, needs no trigger that runs with writ
 (zizmor's dangerous-triggers); it has `issues: write` only and runs on `main`'s code. In Scorecard's workflow it is a
 job beside `analysis`, which keeps to the actions Scorecard accepts.
 
-### 7. Journeys in four shards
+### 7. Journeys in six shards
 
 On a push to `main` the shards and the merge run every journey (`journey-check all`): a pull request merged without a
-rebase (decision 6) is checked there, and `main-red` opens an issue when it breaks; that run's `journey-results`
-also feed `just journey-timings-gen`, which refuses results with no passing path that has a duration. On a pull
-request they run the journeys it selects. The journeys run in four `journey-shard` jobs of `ci.yml` at once, a matrix that sets `JOURNEY_SHARD=<i>` and
-`JOURNEY_SHARDS=4` in the job's `env:` (a value never goes inline into `run:`), each running `just journey-check`:
-the same selection, then its shard of it (`run.ts` `shardOf`). A shard holds whole journeys, since a journey's
-storyboard and its check that shared steps look the same need all its paths in one run. A journey weighs the sum of
-its paths' times on main, from the checked-in `scripts/journeys/timings.json`; a path with no time there weighs the
-mean of those that have one. The heaviest journey goes first onto the lightest shard, so every runner computes the
-same split from the paths and the file alone. Paths cost from 5 to 40 s, so a count balances badly: in the first
-run, shards of 19 to 22 paths took 4.9 to 8.1 minutes. `just journey-timings-gen` rewrites the file from the
-`journey-results` artifact of the newest green run on main (each path's Playwright duration); a stale or missing
-file only balances worse, it never fails. The biggest journey (setup, about 7.5 minutes) bounds the wall time.
+rebase (decision 6) is checked there, and `main-red` opens an issue when it breaks or a job is cancelled; that run's
+`journey-results` also feed `just journey-timings-gen`, which refuses results with no passing path that has a
+duration. On a pull request they run the journeys it selects.
 
-Each shard uploads its report (`shard.json`: the shard and Playwright's status), its results, storyboards and
-failures. The `journeys` job (`if: always()`, with the same `JOURNEY_SHARDS`; a test keeps the matrix and both
-values equal) downloads them and runs `just journey-shards-report`. It fails when a shard failed or reported
-nothing, or when, by the results Playwright wrote, a selected path did not run, ran more than once or did not pass.
+The journeys run in six `journey-shard` jobs of `ci.yml` at once, a matrix that sets `JOURNEY_SHARD=<i>` and
+`JOURNEY_SHARDS=6` in the job's `env:` (a value never goes inline into `run:`), each running `just journey-check`:
+the same selection, then its shard of it (`run.ts` `shardOf`). The unit is the path. A path weighs its time on main,
+from the checked-in `scripts/journeys/timings.json` (a path with no time there weighs the mean); the heaviest path
+goes first onto the lightest shard, so every runner computes the same split from the paths and the file alone.
+`just journey-timings-gen` rewrites the file from the `journey-results` artifact of the newest green run on main
+(each path's Playwright duration); a stale or missing file only balances worse, it never fails.
+
+A journey's paths may run in different shards because no shard runs the journey reporter: each writes a Playwright
+blob report (`runBlob`), and the merge replays all of them through it (`playwright merge-reports`, `mergeBlobs`), so
+the storyboards, the check that shared steps look the same, the demo GIF and the results see every path as one run
+does. `merge-reports` ignores a reporter's failed status, so the reporter also writes its problems to a file the
+merge reads, and a merge without that file fails. `shards.test.ts` runs a stand-in journey both ways: the same
+storyboard, the same failure for a shared step that differs between shards, and a path two shards ran caught. By
+whole journeys, setup (21 paths, about 7.5 minutes) was the floor; by path, six shards come to about 275 s each,
+plus about 2.2 minutes of setup per job.
+
+Each shard uploads its report (`shard.json`: the shard and Playwright's status), its blob and its failures. The
+`journeys` job (`if: always()`, with the same `JOURNEY_SHARDS`; a test keeps the matrix and both values equal)
+downloads them and runs `just journey-shards-report`. It fails when a shard failed or reported nothing, when the
+reporter found a problem, or when, by the results, a selected path did not run, ran more than once or did not pass.
 Otherwise it runs the checks an unsharded `journey-check` runs after its run, the demo GIF and the smoke coverage,
-over all the paths; then it uploads the `storyboards` artifact, one index linking each shard's, and `journey-results`,
-and writes the summary. `required` needs the shards and the merge. Locally `just journey-check` is unchanged.
+over all the paths; then it uploads the `storyboards` artifact and `journey-results`, and writes the summary.
+`required` needs the shards and the merge. Locally `just journey-check` is unchanged.
 
 A shard with nothing to run still builds Earful's test mode (restored from the cache), about a minute.
 

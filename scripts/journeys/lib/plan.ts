@@ -15,6 +15,13 @@ export interface Plan {
 /** Where the reporter writes each path's result, tags and protocol traffic, for run.ts's coverage check and summary. */
 export const resultsFile = (): string => join(storyboardsDir(), "..", "results.json");
 
+/**
+ * Where the reporter writes the problems it found after a run (one per line; empty when none): a journey whose paths
+ * cannot merge, a shared step that looks different. `playwright merge-reports` ignores a reporter's failed status, so
+ * the shards' merge reads this file instead.
+ */
+export const reporterProblemsFile = (): string => join(storyboardsDir(), "..", "reporter-problems.txt");
+
 /** One path in `resultsFile`: its id (run.ts `pathId`), result, tags and the mod's traffic, if it had Earful. */
 export interface PathResult {
   id: string;

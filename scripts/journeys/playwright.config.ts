@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
 import type { JourneyProject } from "./journey.ts";
 import { waitMs } from "./lib/herdr.ts";
-import { journeyProjects, storyboardsDir } from "./lib/projects.ts";
+import { journeyProjects } from "./lib/projects.ts";
 
 const dev = process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
 
@@ -28,8 +28,6 @@ export default defineConfig({
     name: p.name,
     testDir: join(repoRoot, p.testDir),
     metadata: {
-      out: join(storyboardsDir(), p.name),
-      demo: join(storyboardsDir(), p.name, "demo.gif"),
       mods: p.mods.map((m) => ({ name: m.name, dir: join(repoRoot, m.dir) })),
     } satisfies JourneyProject,
   })),
