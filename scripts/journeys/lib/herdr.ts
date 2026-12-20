@@ -131,6 +131,23 @@ export interface SettleDeps {
   explain(before: string, after: string, name: string): string;
 }
 
+/**
+ * What `settle` spent since the last `reset`: its captures and the pauses between them, for the opt-in step timing
+ * (`JOURNEY_STEP_TIMING`, journey.ts). A measurement only; nothing asserts on it.
+ */
+export const settleTally = {
+  captures: 0,
+  captureMs: 0,
+  pauses: 0,
+  pauseMs: 0,
+  reset() {
+    this.captures = 0;
+    this.captureMs = 0;
+    this.pauses = 0;
+    this.pauseMs = 0;
+  },
+};
+
 const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name) => explainDifference(a, b, failuresDir(), name) };
 
 /**
@@ -154,10 +171,13 @@ export async function settle(capture: (file: string, timeoutMs: number) => Promi
     const hung = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`the screenshot did not finish within the ${o.timeoutMs} ms ceiling`)), left);
     });
+    const t0 = deps.now(); // timing: the opt-in step timing's measurement, never asserted
     try {
       await Promise.race([capture(out, left), hung]);
     } finally {
       clearTimeout(timer);
+      settleTally.captures++;
+      settleTally.captureMs += deps.now() - t0; // timing: the opt-in step timing's measurement, never asserted
     }
   };
   try {
@@ -169,7 +189,10 @@ export async function settle(capture: (file: string, timeoutMs: number) => Promi
         const where = changes.length ? `; the last change: ${deps.explain(before, file, `unsettled-${basename(dirname(file))}-${basename(file, ".png")}`)}` : "";
         throw new Error(`the window did not settle within ${o.timeoutMs} ms: the frame changed ${changes.length} times, last ${changes.length ? `${changes.at(-1)} ms` : "never"} after the first capture${where}`);
       }
+      const p0 = deps.now(); // timing: the opt-in step timing's measurement, never asserted
       await deps.sleep(o.intervalMs);
+      settleTally.pauses++;
+      settleTally.pauseMs += deps.now() - p0; // timing: the opt-in step timing's measurement, never asserted
       await bounded(next);
       if (readFileSync(file).equals(readFileSync(next))) {
         same++;

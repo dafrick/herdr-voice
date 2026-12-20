@@ -15,12 +15,19 @@
 import { expect as baseExpect, test as base } from "@playwright/test";
 import type { TestInfo } from "@playwright/test";
 import type { FrameRecord, StepKind, StepRecord } from "./lib/graph.ts";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { clientName, modTraffic } from "./lib/coverage.ts";
 import { Earful, earfulBinDir, placeInstalledEarful, scriptPath } from "./lib/earful.ts";
 import { smokeTag } from "./select.ts";
-import { Herdr, waitMs } from "./lib/herdr.ts";
+import { Herdr, settleTally, waitMs } from "./lib/herdr.ts";
+
+/**
+ * Opt-in per-step timing, off by default: with JOURNEY_STEP_TIMING=<file>, each step appends one JSON line with the
+ * time its body (the action and its checks), its screenshot (captures and the pauses of `settle`) and the release of
+ * held notes took. A measurement for speeding the journeys up; nothing asserts on it.
+ */
+const stepTimingFile = process.env.JOURNEY_STEP_TIMING ?? "";
 import type { Mod, StartOptions } from "./lib/herdr.ts";
 
 export type { Herdr, Earful };
@@ -134,11 +141,14 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
         const notes = new Set<string>();
         const mods = new Set<string>();
         current = { record, notes, mods };
+        const t0 = Date.now(); // timing: the opt-in step timing's measurement, never asserted
         try {
           await body();
         } finally {
           current = null;
         }
+        const t1 = Date.now(); // timing: the opt-in step timing's measurement, never asserted
+        settleTally.reset();
         if ((kind === "outcome" || kind === "check") && record.checks.length === 0) {
           throw new Error(`${kind} step "${id}" asserts nothing; use expect(herdr) to check what the person sees`);
         }
@@ -152,8 +162,15 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
           throw e;
         });
         await testInfo.attach(`${shotPrefix}${id}`, { path: file, contentType: "image/png" });
+        const t2 = Date.now(); // timing: the opt-in step timing's measurement, never asserted
         await herdr.releaseNotes((n) => notes.has(noteKey(n)));
         for (const mod of mods) await herdr.do(`${mod}.journey-release`);
+        if (stepTimingFile) {
+          const { captures, captureMs, pauses, pauseMs } = settleTally;
+          // timing: the opt-in step timing's measurement, never asserted
+          const releaseMs = Date.now() - t2;
+          appendFileSync(stepTimingFile, `${JSON.stringify({ path: testInfo.title, step: id, kind, bodyMs: t1 - t0, shotMs: t2 - t1, captures, captureMs, pauses, pauseMs, releaseMs })}\n`);
+        }
       });
       testInfo.annotations.push({ type: annotationType, description: JSON.stringify(record) });
     }) as StepFn;
