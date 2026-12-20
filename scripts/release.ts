@@ -11,7 +11,7 @@
 // It works on the current folder, the repo root. Everything goes to dist/<module>/ (git-ignored); builds use
 // target/earful-release/.
 //
-// Earful's release binaries must run on glibc 2.35 and need no system library but libasound.so.2 (ADR 0017). The
+// Earful's release binaries must run on glibc 2.35 and need no system library but libasound.so.2 (ADR 0023). The
 // dev shell's own compiler links against Nix's newer glibc, so release builds link with zig through
 // cargo-zigbuild, which targets glibc 2.35 (`<triple>.2.35`) and links its own C++ runtime statically. `elfCheck`
 // verifies the result.
@@ -34,7 +34,7 @@ import type { Arch } from "./lib/release.ts";
 /** The release notes written next to SHA256SUMS: the change log section, passed to `gh` as a file. */
 const notesAsset = "NOTES.md";
 
-/** The glibc release binaries are built against (ADR 0017). */
+/** The glibc release binaries are built against (ADR 0023). */
 export const glibc = "2.35";
 
 /** The variants of Earful in a release tarball (add-voice-dictation design 5 and 18). */
@@ -446,7 +446,7 @@ function must(r: RunResult, what: string): RunResult {
 // ---- ELF checks -------------------------------------------------------------------------------------------------
 
 /**
- * What a release binary may need from the system (ADR 0017): glibc (libc, libm and the loader; since glibc 2.34 the
+ * What a release binary may need from the system (ADR 0023): glibc (libc, libm and the loader; since glibc 2.34 the
  * rest is in libc), libasound, and libvulkan for the Vulkan variant. Not libgcc_s or a C++ runtime: zig links
  * those statically.
  */
@@ -494,7 +494,7 @@ export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string
   if (info.machine !== machine) out.push(`is built for ${info.machine ?? "an unknown machine"}, not ${machine}`);
   if (info.stack === undefined || info.stack.includes("E")) out.push(`its stack is ${info.stack === undefined ? "not marked" : "executable"} (GNU_STACK ${info.stack ?? "missing"})`);
   const allowed = allowedLibraries(arch, variant);
-  for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0017: only glibc and libasound.so.2${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
+  for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0023: only glibc and libasound.so.2${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
   const loader = arch === "x86_64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
   if (info.interpreter !== loader) out.push(`its interpreter is ${info.interpreter ?? "missing"}, not ${loader}`);
   for (const p of info.runpath) out.push(`has a RUNPATH or RPATH (${p}); release binaries use the system's library paths`);
@@ -647,7 +647,7 @@ type Runner = (exe: string, args: string[], env?: Record<string, string>) => Run
  * How to start the release binaries here. On a regular distribution (CI's Ubuntu 22.04) they run as they are.
  * A host whose loader finds no `libasound.so.2` for them (NixOS) can only run them through the dev shell's
  * alsa-lib with the glibc it was built against, by starting that glibc's loader explicitly; that is fine for a
- * local dry run, but in CI a missing libasound is a failure, since every target system has one (ADR 0017). Run
+ * local dry run, but in CI a missing libasound is a failure, since every target system has one (ADR 0023). Run
  * that way, /proc/self/exe is the loader, so `serve` does not hand over to another build.
  */
 function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; direct: boolean } {

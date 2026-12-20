@@ -55,13 +55,24 @@ test("an advisory the script cannot read counts as affecting", () => {
   assert.deepEqual(advisoryProblems("aws/aws-lc", [advisory("GHSA-mixed", ["AWS-LC", "< 1.0.0"], ["other", "< 9"])], versions), []);
 });
 
+test("transcribe.cpp's advisories are read against the locked transcribe-cpp crates, whose release they bundle", () => {
+  const engine = `${lock("0.48.0")}\n[[package]]\nname = "transcribe-cpp"\nversion = "0.6.0"\n\n[[package]]\nname = "transcribe-cpp-sys"\nversion = "0.6.0"\n\n[[package]]\nname = "transcribe-cpp-types"\nversion = "0.6.0"\n`;
+  const { versions, problems } = lockedVersions(engine);
+  assert.deepEqual(problems, []);
+  assert.equal(versions.get("transcribe.cpp"), "0.6.0");
+  assert.equal(packageKey("transcribe.cpp"), "transcribe.cpp");
+  assert.equal(packageKey("transcribe-cpp-sys"), "transcribe-cpp-sys");
+  assert.match(advisoryProblems("handy-computer/transcribe.cpp", [advisory("GHSA-tc1", ["transcribe.cpp", "< 0.6.1"])], versions).join(), /GHSA-tc1 affects transcribe.cpp 0.6.0/);
+  assert.deepEqual(advisoryProblems("handy-computer/transcribe.cpp", [advisory("GHSA-tc0", ["transcribe-cpp", "< 0.5.0"])], versions), []);
+});
+
 test("a repository that cannot be listed fails the watch with the reason", () => {
   const seen: string[] = [];
   const { problems } = watch(lock("0.48.0"), (repo) => {
     seen.push(repo);
     return repo === "aws/aws-lc" ? { error: "gh api repos/aws/aws-lc/security-advisories failed: HTTP 503" } : { advisories: [] };
   });
-  assert.deepEqual(seen, ["aws/aws-lc-rs", "aws/aws-lc"]);
+  assert.deepEqual(seen, ["aws/aws-lc-rs", "aws/aws-lc", "handy-computer/transcribe.cpp"]);
   assert.deepEqual(problems, ["gh api repos/aws/aws-lc/security-advisories failed: HTTP 503"]);
   assert.deepEqual(watch(lock("0.48.0"), () => ({ advisories: [] })).problems, []);
 });

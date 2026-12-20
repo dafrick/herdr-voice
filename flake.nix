@@ -19,7 +19,7 @@
     let
       lib = nixpkgs.lib;
       # Linux is the full environment. aarch64-darwin gets the shell for building and checking only:
-      # no herdr-app, no journeys, no ALSA (ADR 0017, ADR 0019).
+      # no herdr-app, no journeys, no ALSA (ADR 0023, ADR 0019).
       systems = [
         "x86_64-linux"
         "aarch64-linux"

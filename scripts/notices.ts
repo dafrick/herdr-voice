@@ -9,8 +9,8 @@
 //   versions, so a version bump changes the file only when a licence text changes;
 // - AWS-LC (aws-lc-sys, aws-lc-rs), whose combined licence files cargo-about cannot split: written out verbatim, with
 //   the jitterentropy and fiat-crypto files it compiles in;
-// - whisper.cpp and ggml, which whisper-rs-sys vendors and builds (its crate licence, Unlicense, covers only the
-//   binding), with the one file under other terms that the build compiles (ggml-cpu's YaRN code);
+// - transcribe.cpp and what it vendors (ggml, miniz, the Silero VAD code), which transcribe-cpp-sys bundles and
+//   builds, with the one file under other terms that the build compiles (ggml-cpu's YaRN code);
 // - the Vulkan headers whose C++ wrapper the Vulkan build compiles in;
 // - LLVM's libc++, libc++abi and libunwind and zig's compiler-rt, which zig links statically (scripts/release.ts);
 // - the Rust standard library: its in-tree notices (the toolchain's COPYRIGHT-library.html) and the MIT licence files
@@ -56,8 +56,8 @@ export interface CrateLicense {
 /** What the notices are made of; `generate` reads it from the sources, tests pass their own. */
 export interface NoticeInputs {
   crates: CrateLicense[];
-  /** The licence of the whisper.cpp that whisper-rs-sys vendors. */
-  whisper: string;
+  /** The licence files of transcribe.cpp and what it vendors, as transcribe-cpp-sys bundles them. */
+  engine: { file: string; text: string }[];
   /** The notice in ggml-cpu's ops.cpp for the YaRN code. */
   yarn: string;
   /** The copyright and licence lines of the Vulkan headers. */
@@ -112,7 +112,7 @@ function renderCrates(list: CrateLicense[]): string {
 /** The notices file for `i`. */
 export function renderNotices(i: NoticeInputs): string {
   const titles = [
-    "whisper.cpp and ggml (vendored in whisper-rs-sys)",
+    "transcribe.cpp, ggml, miniz and Silero VAD (vendored in transcribe-cpp-sys)",
     "AWS-LC (vendored in aws-lc-sys; rustls's cryptography through aws-lc-rs)",
     "Vulkan headers (in the Vulkan build, libexec/earful-vulkan)",
     "LLVM libc++, libc++abi and libunwind (linked statically by zig)",
@@ -145,7 +145,7 @@ ${titles.map((t, n) => `  ${n + 1}. ${t}`).join("\n")}
     ...std.crates.map((c) => part(c.name, c.texts.join("\n\n"))),
   ].join("\n\n");
   const sections = [
-    section(1, titles[0], `${i.whisper.trim()}\n\nggml's CPU backend (ggml-cpu/ops.cpp) also holds code under this notice:\n\n${i.yarn.trim()}\n\n${mitPermission}`),
+    section(1, titles[0], `${i.engine.map((f) => part(f.file, f.text)).join("\n\n")}\n\nggml's CPU backend (ggml-cpu/ops.cpp) also holds code under this notice:\n\n${i.yarn.trim()}\n\n${mitPermission}`),
     section(2, titles[1], i.awsLc.map((f) => part(f.file, f.text)).join("\n\n")),
     section(3, titles[2], `${i.vulkan.trim()}\n\nUsed under the MIT licence:\n\n${mitPermission}`),
     section(4, titles[3], `The parts under the Apache License 2.0 with LLVM Exceptions need no notice in compiled form; older parts are\nalso under the University of Illinois/NCSA and MIT licences below.\n\n${i.llvm.map((l) => part(l.name, l.text)).join("\n\n")}`),
@@ -313,7 +313,7 @@ export function generate(root: string): Generated {
       if (!p) throw new Error(`${name} is not in modules/earful/Cargo.lock`);
       return join(p.manifest_path, "..");
     };
-    const whisperDir = join(dirOf("whisper-rs-sys"), "whisper.cpp");
+    const engineDir = dirOf("transcribe-cpp-sys");
     const awsSys = dirOf("aws-lc-sys");
     const zigLib = zigLibDir(zigEnv);
     if (!zigLib) throw new Error("`zig env` names no lib_dir");
@@ -330,8 +330,13 @@ export function generate(root: string): Generated {
     const otherIds = [...new Set(inTree.flatMap((e) => e.license.split(/\s+(?:OR|AND|WITH)\s+|[()]/)).map((s) => s.trim()).filter((s) => s && !["Apache-2.0", "MIT", "LLVM-exception"].includes(s)))].sort();
     const inputs: NoticeInputs = {
       crates: crateLicenses(crates, byHand),
-      whisper: readFileSync(join(whisperDir, "LICENSE"), "utf8"),
-      yarn: lineWith(readFileSync(join(whisperDir, "ggml/src/ggml-cpu/ops.cpp"), "utf8"), /MIT licensed\. Copyright/, "whisper.cpp/ggml/src/ggml-cpu/ops.cpp"),
+      engine: [
+        { file: "transcribe.cpp: LICENSE", text: readFileSync(join(engineDir, "LICENSE"), "utf8") },
+        { file: "ggml: ggml/LICENSE", text: readFileSync(join(engineDir, "ggml/LICENSE"), "utf8") },
+        { file: "miniz: src/third_party/miniz/LICENSE", text: readFileSync(join(engineDir, "src/third_party/miniz/LICENSE"), "utf8") },
+        { file: "Silero VAD (the segmentation code): src/third_party/silero_vad/LICENSE", text: readFileSync(join(engineDir, "src/third_party/silero_vad/LICENSE"), "utf8") },
+      ],
+      yarn: lineWith(readFileSync(join(engineDir, "ggml/src/ggml-cpu/ops.cpp"), "utf8"), /MIT licensed\. Copyright/, "transcribe-cpp-sys/ggml/src/ggml-cpu/ops.cpp"),
       vulkan,
       awsLc: [
         { file: "aws-lc-sys: LICENSE", text: awsLicense },

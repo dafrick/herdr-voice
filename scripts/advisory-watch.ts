@@ -1,5 +1,5 @@
-// Checks the GitHub repository advisories of aws/aws-lc-rs and aws/aws-lc against Earful's Cargo.lock
-// (harden-dependency-use design 2). Some of them never reach RustSec, so `deps-check` (cargo-deny) cannot see them:
+// Checks the GitHub repository advisories of aws/aws-lc-rs, aws/aws-lc and handy-computer/transcribe.cpp against
+// Earful's Cargo.lock (harden-dependency-use design 2, switch-to-transcribe-cpp design 2). Some of them never reach RustSec, so `deps-check` (cargo-deny) cannot see them:
 // GHSA-xv35-xp83-5wrf, for one. It needs the network and `gh`, so it is not in `just check`; `advisories.yml` runs
 // it weekly and on pull requests that change the lock file. `just advisory-watch-verify` runs it here.
 //
@@ -18,7 +18,10 @@ export const bundledAwsLc: Record<string, string> = {
 };
 
 /** The repositories watched, and which of their package names stand for which locked thing. */
-export const watched = ["aws/aws-lc-rs", "aws/aws-lc"] as const;
+export const watched = ["aws/aws-lc-rs", "aws/aws-lc", "handy-computer/transcribe.cpp"] as const;
+
+/** The crates of transcribe.cpp's repository, which publishes them at the library's own version. */
+const engineCrates = ["transcribe-cpp", "transcribe-cpp-sys", "transcribe-cpp-types"];
 
 export type Advisory = {
   ghsa_id: string;
@@ -27,13 +30,18 @@ export type Advisory = {
   vulnerabilities: { package: { name: string }; vulnerable_version_range: string | null }[] | null;
 };
 
-/** The versions of the watched things in a Cargo.lock: crates by name, and `aws-lc`, the bundled C library. */
+/**
+ * The versions of the watched things in a Cargo.lock: crates by name, `aws-lc`, the bundled C library, and
+ * `transcribe.cpp`, the library transcribe-cpp-sys bundles at its own version.
+ */
 export function lockedVersions(lock: string): { versions: Map<string, string>; problems: string[] } {
   const versions = new Map<string, string>();
   const problems: string[] = [];
   for (const m of lock.matchAll(/\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"/g)) {
-    if (m[1] === "aws-lc-rs" || m[1] === "aws-lc-sys") versions.set(m[1], m[2]);
+    if (m[1] === "aws-lc-rs" || m[1] === "aws-lc-sys" || engineCrates.includes(m[1])) versions.set(m[1], m[2]);
   }
+  const engine = versions.get("transcribe-cpp-sys");
+  if (engine) versions.set("transcribe.cpp", engine);
   const sys = versions.get("aws-lc-sys");
   if (sys) {
     const c = bundledAwsLc[sys];
@@ -47,7 +55,8 @@ export function lockedVersions(lock: string): { versions: Map<string, string>; p
 export function packageKey(name: string): string | null {
   const n = name.trim().toLowerCase();
   if (n.includes("fips")) return null;
-  if (n === "aws-lc-rs" || n === "aws-lc-sys") return n;
+  if (n === "aws-lc-rs" || n === "aws-lc-sys" || engineCrates.includes(n)) return n;
+  if (n === "transcribe.cpp") return "transcribe.cpp";
   // aws/aws-lc names its library "AWS-LC", sometimes with the release line ("AWS-LC 4.x").
   if (n === "aws-lc" || n.startsWith("aws-lc ")) return "aws-lc";
   return null;

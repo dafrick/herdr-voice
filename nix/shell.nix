@@ -50,7 +50,8 @@ let
 in
 mkShell {
   name = "herdr-voice";
-  # bindgenHook sets LIBCLANG_PATH and BINDGEN_EXTRA_CLANG_ARGS for whisper-rs-sys.
+  # bindgenHook sets LIBCLANG_PATH and BINDGEN_EXTRA_CLANG_ARGS for any build script that runs bindgen; Earful's
+  # release refuses one (switch-to-transcribe-cpp design 3), transcribe-cpp-sys ships its bindings.
   nativeBuildInputs = [
     rustToolchain
     rustPlatform.bindgenHook
@@ -59,7 +60,7 @@ mkShell {
   ];
 
   packages = [
-    # Vulkan backend of whisper.cpp (feature `vulkan`); glslc comes from shaderc.
+    # The engine's Vulkan backend (feature `vulkan`); glslc comes from shaderc.
     vulkan-headers
     vulkan-loader
     shaderc

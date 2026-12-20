@@ -18,7 +18,7 @@ accepted = [
   "Unlicense",
   "Zlib",
 ]
-# The architectures Earful is released for (ADR 0017); crates only other systems use are left out.
+# The architectures Earful is released for (ADR 0023); crates only other systems use are left out.
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 # What is in the binary: build scripts and test code are not shipped.
 ignore-build-dependencies = true

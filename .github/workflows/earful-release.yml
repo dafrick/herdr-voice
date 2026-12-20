@@ -1,4 +1,4 @@
-# Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0017). On an `earful-vX.Y.Z` tag: each
+# Earful's release (add-repo-foundation design 5, tasks 4.1 and 4.4; ADR 0023). On an `earful-vX.Y.Z` tag: each
 # variant is built on its architecture's runner (`build`), packed into one tarball per architecture and run there
 # (`pack`), `journeys` runs every user journey (ADR 0021), and `publish` creates the release, with SHA256SUMS, the
 # protocol schema and build attestations, only when every other job passed: as a draft first, published once every

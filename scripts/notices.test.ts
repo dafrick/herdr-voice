@@ -11,7 +11,12 @@ import { makeTree } from "./lib/fixture.ts";
 
 const inputs: NoticeInputs = {
   crates: [{ name: "MIT License", id: "MIT", text: "MIT License\n\nCopyright (c) 2020 Demo\n\nPermission is hereby granted\n", crates: ["demo-dep"] }],
-  whisper: "MIT License\n\nCopyright (c) 2023-2024 The ggml authors\n",
+  engine: [
+    { file: "transcribe.cpp: LICENSE", text: "MIT License\n\nCopyright (c) 2026 The transcribe.cpp authors\n" },
+    { file: "ggml: ggml/LICENSE", text: "MIT License\n\nCopyright (c) 2023-2026 The ggml authors\n" },
+    { file: "miniz: src/third_party/miniz/LICENSE", text: "Copyright 2013-2014 RAD Game Tools and Valve Software\n" },
+    { file: "Silero VAD (the segmentation code): src/third_party/silero_vad/LICENSE", text: "Copyright (c) 2020-present Silero Team\n" },
+  ],
   yarn: "// MIT licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.",
   vulkan: "Copyright 2015-2026 The Khronos Group Inc.\nSPDX-License-Identifier: Apache-2.0 OR MIT",
   awsLc: [
@@ -34,8 +39,11 @@ test("the notices hold every component, the crates last, and nothing from this m
   const text = renderNotices(inputs);
   for (const want of [
     "Earful is licensed under the Apache License 2.0",
-    "whisper.cpp and ggml (vendored in whisper-rs-sys)",
+    "transcribe.cpp, ggml, miniz and Silero VAD (vendored in transcribe-cpp-sys)",
+    "The transcribe.cpp authors",
     "The ggml authors",
+    "RAD Game Tools",
+    "Silero Team",
     "Jeffrey Quesnelle and Bowen Peng",
     "The Khronos Group Inc.",
     "AWS-LC",
@@ -55,7 +63,7 @@ test("the notices hold every component, the crates last, and nothing from this m
   assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"));
   assert.doesNotMatch(text, /\/nix\/store|\/home\//);
   assert.equal(renderNotices(inputs), text);
-  assert.doesNotMatch(renderNotices({ ...inputs, whisper: "a\r\nb  \r\n" }), /\r| $/m, "LF only, no trailing blanks");
+  assert.doesNotMatch(renderNotices({ ...inputs, engine: [{ file: "x", text: "a\r\nb  \r\n" }] }), /\r| $/m, "LF only, no trailing blanks");
 });
 
 const about: AboutJson = {
