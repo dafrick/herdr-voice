@@ -425,6 +425,21 @@ mod tests {
     }
 
     #[test]
+    fn a_fan_louder_than_the_cap_with_speech_in_it_counts_as_sound() {
+        // The known limit (switch-to-transcribe-cpp design 7): a 300 Hz fan of 0.02 (about -37 dBFS) with a word
+        // 12 dB above it varies, so the floor is capped at -40 dBFS, below the fan: text over the fan alone is kept.
+        // Only the voice activity model's trimming keeps such text out.
+        let mut fan = tone_at(300.0, 0.02, 3000);
+        for (x, w) in fan[16_000..22_400].iter_mut().zip(tone(0.08, 400)) {
+            *x += w;
+        }
+        let threshold = sound_threshold(&fan);
+        assert_eq!(threshold, GATE_RMS * GATE_ABOVE_FLOOR);
+        assert!(keeps(&at(" Yes.", 1000, 1400), &fan, threshold));
+        assert!(keeps(&at(" you", 2200, 3000), &fan, threshold), "the limit");
+    }
+
+    #[test]
     fn slow_drift_and_thumps_are_not_sound() {
         // Over silence: a slow DC drift (0 to 0.3 in 2 s) and a mic-handling thump (a 200 ms half-sine of 0.2)
         // hold no speech band energy, so invented text over them is dropped.
