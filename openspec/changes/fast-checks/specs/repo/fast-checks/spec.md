@@ -54,17 +54,31 @@ failed, and pass when the other jobs passed or were skipped by their paths.
   tests, and `required` passes
 
 ### Requirement: A rebase only when it matters
-`just rebase-verify <pr>` SHALL say a rebase is needed when the pull request touches a file `main` changed since the
-commit its CI tested, or when `main` changed since then a path that runs the full suite, and SHALL say none is needed
-otherwise. A failed CI run on `main` SHALL open, or comment on, one open issue labelled `main-red`, assigned to the
-owner.
+`just rebase-verify <pr>` SHALL read the `main` commit the pull request's CI run recorded as tested, and ask for a
+rebase when that run recorded none. It SHALL say a rebase is needed when `main` changed since then a file the pull
+request changes, a path CI runs every check for, a name both take that must be unique, or a file that runs a check
+the pull request's files run beyond the text checks, and SHALL say none is needed otherwise.
 
 #### Scenario: Unrelated changes on main
 - **GIVEN** a docs pull request, and a merge to `main` since its CI that changed only Earful's code
 - **WHEN** the coordinator runs `just rebase-verify` on it
 - **THEN** it says no rebase is needed
 
-#### Scenario: A script a check imports
-- **GIVEN** a branch that changes `scripts/dev.ts`, which `mod-check` imports
-- **WHEN** it is pushed
-- **THEN** the full `just check` runs
+#### Scenario: Two edits in one crate
+- **GIVEN** a pull request that changes one file of Earful's crate, and a merge to `main` that changed another
+- **WHEN** the coordinator runs `just rebase-verify` on it
+- **THEN** it says a rebase is needed
+
+#### Scenario: Two ADRs with one number
+- **GIVEN** a pull request that adds ADR 0024, and a merge to `main` that added another ADR 0024
+- **WHEN** the coordinator runs `just rebase-verify` on it
+- **THEN** it says a rebase is needed
+
+### Requirement: A red main opens one issue
+A failed run on `main` of a workflow that runs on a push to `main` SHALL open, or comment on, one open issue labelled
+`main-red`, assigned to the owner.
+
+#### Scenario: CodeQL fails on main
+- **GIVEN** an open `main-red` issue
+- **WHEN** CodeQL fails on a push to `main`
+- **THEN** the run comments on that issue and opens no other

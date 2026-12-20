@@ -18,7 +18,7 @@ Three pull requests, each test-first.
 
 ## 3. Rebase only when it matters
 
-- [x] 3.1 The rebase script with its tests and `just rebase-verify` (design 6)
-- [x] 3.2 The `main-red` job in `ci.yml` (design 6)
+- [x] 3.1 The rebase script with its tests, `just rebase-verify` and the base CI records (design 6)
+- [x] 3.2 The `main-red` job in each workflow that runs on a push to `main` (design 6)
 - [x] 3.3 AGENTS.md and CONTRIBUTING.md
 - [ ] 3.4 Archive this change

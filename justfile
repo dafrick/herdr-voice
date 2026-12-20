@@ -53,12 +53,17 @@ advisory-watch-verify:
 advisory-watch-failure-report:
     node scripts/ci-issue.ts advisories "Advisory watch failed" 'Run `just advisory-watch-verify` to see which advisory affects Earful.'
 
-# Open an issue labelled main-red, assigned to the owner, for a failed CI run on main, or comment on the open one (CI, with GH_TOKEN)
+# Open an issue labelled main-red, assigned to the owner, for a failed run on main of a workflow that runs on push (CI, CodeQL, Scorecard), or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 main-red-report:
-    node scripts/ci-issue.ts main-red "CI failed on main" 'Run `just check` at the failed commit to reproduce it; merges wait until main is green (fast-checks design 6).' --assign-owner
+    node scripts/ci-issue.ts main-red "A workflow failed on main" 'The failed job names its recipe; run it at the failed commit to reproduce it (`just check` for CI). Merges wait until main is green (fast-checks design 6).' --assign-owner
 
-# Say whether pull request `pr` must be rebased before it merges: when main changed, since its CI ran, a file it changes or a path every check depends on (exit 1), or not (exit 0); with gh
+# Write the main this CI run tests, the first parent of the merge commit it checked out, to .dev/ci-base/base.txt (CI, on a pull request)
+[group('dev')]
+ci-base-report:
+    node scripts/rebase.ts record .dev/ci-base/base.txt
+
+# Say whether pull request `pr` must be rebased before it merges: when main changed, since the main its CI recorded, a file it changes, a path every check depends on, a unique name it takes or a check its files run (exit 1), or not (exit 0); with gh
 [group('dev')]
 rebase-verify pr:
     node scripts/rebase.ts {{quote(pr)}}

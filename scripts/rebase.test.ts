@@ -3,31 +3,66 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changedSince, decide, mainAt } from "./rebase.ts";
+import { changedSince, decide, recordBase, testedBase } from "./rebase.ts";
+import type { Context } from "./check/quick.ts";
 import { cleanGitEnv, makeTree, writeTree } from "./lib/fixture.ts";
 
-const rust = ["clerical", "earful"];
+/** quick-check's context, as for this repo but small: the steps each path runs come from its real rules. */
+const ctx: Context = {
+  order: [
+    "fmt-check", "lint-check", "earful-test", "clerical-test", "herdr-voice-test", "script-test", "aws-lc-check",
+    "script-type-check", "schema-check", "client-check", "compat-check", "protocol-needs-check", "cli-check",
+    "lock-check", "spec-check", "adr-check", "docs-check", "module-check", "mod-protocol-check", "mod-check",
+    "mod-call-check", "just-check", "deps-check", "vet-check", "secrets-check", "suppress-check", "timing-check",
+    "actions-check", "release-features-check", "notices-check",
+  ],
+  rustModules: ["clerical", "earful"],
+  usedBy: new Map([["scripts/dev.ts", ["mod-check"]]]),
+  selfScripts: new Set(["scripts/check/quick.ts"]),
+  justfileReaders: ["just-check"],
+  githubReaders: ["actions-check"],
+};
 
-test("no rebase when main has not moved, or changed only files the pull request leaves alone", () => {
-  assert.equal(decide(["README.md"], [], rust).needed, false);
-  const v = decide(["docs/a.md"], ["modules/earful/crates/earful/src/lib.rs", "modules/clerical/src/main.rs"], rust);
+test("no rebase when main has not moved, or its changes and the pull request's share no check but the text ones", () => {
+  assert.equal(decide(["README.md"], [], ctx).needed, false);
+  const v = decide(["docs/a.md"], ["modules/earful/crates/earful/src/lib.rs", "modules/clerical/src/main.rs"], ctx);
   assert.equal(v.needed, false);
   assert.match(v.why, /2 files since CI ran, none that/);
+  assert.equal(decide(["modules/earful/supply-chain/audits.toml"], ["modules/herdr-voice/mod/lib/x.js"], ctx).needed, false);
 });
 
 test("a rebase when main changed a file the pull request changes too", () => {
-  const v = decide(["CONTRIBUTING.md", "docs/a.md"], ["CONTRIBUTING.md", "README.md"], rust);
+  const v = decide(["CONTRIBUTING.md", "docs/a.md"], ["CONTRIBUTING.md", "README.md"], ctx);
   assert.deepEqual(v, { needed: true, why: "main changed CONTRIBUTING.md since CI ran, and so does the pull request" });
 });
 
+test("a rebase when both sides run the same check: two edits in one crate, the mod against the protocol", () => {
+  const crate = decide(["modules/earful/crates/earful/src/a.rs"], ["modules/earful/crates/earful/src/b.rs"], ctx);
+  assert.equal(crate.needed, true);
+  assert.match(crate.why, /: both run fmt-check$/);
+  const protocol = decide(["modules/herdr-voice/mod/lib/rpc.js"], ["modules/earful/crates/earful-proto/src/lib.rs"], ctx);
+  assert.equal(protocol.needed, true);
+  assert.match(protocol.why, /: both run protocol-needs-check$/);
+});
+
+test("a rebase when both sides take a name that must be unique: an ADR number, a change, a spec", () => {
+  const adr = decide(["docs/adrs/0024-a.md"], ["docs/adrs/0024-b.md"], ctx);
+  assert.deepEqual(adr, { needed: true, why: "main and the pull request both add ADR 0024" });
+  assert.match(decide(["openspec/changes/x/proposal.md"], ["openspec/changes/x/tasks.md"], ctx).why, /both change the OpenSpec change x/);
+  assert.match(decide(["openspec/changes/a/specs/repo/y/spec.md"], ["openspec/changes/b/specs/repo/y/spec.md"], ctx).why, /both change the spec repo\/y/);
+  assert.equal(decide(["docs/adrs/0024-a.md"], ["docs/adrs/0025-b.md"], ctx).needed, false);
+});
+
 test("a rebase when main changed something every check depends on, or a path the mapping does not know", () => {
-  assert.match(decide(["README.md"], ["justfile"], rust).why, /main changed justfile since CI ran, which every check depends on/);
-  assert.equal(decide(["README.md"], ["modules/earful/Cargo.lock"], rust).needed, true);
-  assert.equal(decide(["README.md"], [".github/workflows/ci.yml"], rust).needed, true);
-  assert.equal(decide(["README.md"], ["somewhere/new.txt"], rust).needed, true);
-  assert.equal(decide(["README.md"], ["scripts/dev.ts"], rust, new Set(["scripts/dev.ts"])).needed, true);
+  assert.match(decide(["README.md"], ["justfile"], ctx).why, /main changed justfile since CI ran, which every check depends on/);
+  assert.equal(decide(["README.md"], ["modules/earful/Cargo.lock"], ctx).needed, true);
+  assert.equal(decide(["README.md"], [".github/workflows/ci.yml"], ctx).needed, true);
+  assert.equal(decide(["README.md"], ["somewhere/new.txt"], ctx).needed, true);
+  assert.equal(decide(["README.md"], ["scripts/dev.ts"], ctx).needed, true);
+  // The pull request's own unmappable path against main's code.
+  assert.equal(decide(["somewhere/new.txt"], ["modules/clerical/src/main.rs"], ctx).needed, true);
 });
 
 function git(cwd: string, ...args: string[]): string {
@@ -57,39 +92,65 @@ function fixture() {
   return { origin, root, head, tested };
 }
 
-test("git: the main a run tested is the newest first-parent commit before it started; the files on each side", () => {
+test("git: the files on each side of the main CI tested", () => {
   const { root, head, tested } = fixture();
   git(root, "fetch", "-q", "origin", "pull/7/head");
-  assert.equal(mainAt(root, "origin/main", "2026-01-04T00:00:00Z"), tested);
   assert.deepEqual(changedSince(root, head, tested, "origin/main"), { prFiles: ["docs/x.md"], mainFiles: ["README.md"] });
 });
 
-/** Runs the script in `root` with a fake gh: the pull request's head and one CI run (or none). */
-function cli(root: string, head: string, run: object | null) {
+test("the main CI tested is the sha the run recorded, and nothing else", () => {
+  assert.equal(testedBase(`${"a".repeat(40)}\n`), "a".repeat(40));
+  assert.equal(testedBase(""), null);
+  assert.equal(testedBase("not a sha\n"), null);
+});
+
+/** Runs the script in `root` with a fake gh: the pull request's head, one CI run (or none), and the base it recorded. */
+function cli(root: string, head: string, run: object | null, base: string | null = null) {
+  const download = base
+    ? `mkdir -p "$7" && echo ${base} > "$7/base.txt"`
+    : "echo 'no artifact matches' >&2; exit 1";
   const bin = makeTree({
-    "gh": `#!/bin/sh\ncase "$1 $2" in\n  "pr view") echo ${head};;\n  "run list") echo '${JSON.stringify(run ? [run] : [])}';;\nesac\n`,
+    "gh": `#!/bin/sh\ncase "$1 $2" in\n  "pr view") echo ${head};;\n  "run list") echo '${JSON.stringify(run ? [{ databaseId: 42, ...run }] : [])}';;\n  "run download") ${download};;\nesac\n`,
   });
   chmodSync(join(bin, "gh"), 0o755);
   return spawnSync("node", [join(import.meta.dirname, "rebase.ts"), "7"], { cwd: root, encoding: "utf8", env: { ...cleanGitEnv(), PATH: `${bin}:${process.env.PATH}` } });
 }
 
 test("the command: no rebase for a docs pull request after an unrelated merge, exit 0", () => {
-  const { root, head } = fixture();
-  const r = cli(root, head, { createdAt: "2026-01-04T00:00:00Z", status: "completed", conclusion: "success" });
+  const { root, head, tested } = fixture();
+  const r = cli(root, head, { status: "completed", conclusion: "success" }, tested);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /#7: no rebase needed: main changed 1 file since CI ran/);
+});
+
+test("the command: a run that recorded no base asks for a rebase, exit 1", () => {
+  const { root, head } = fixture();
+  const r = cli(root, head, { status: "completed", conclusion: "success" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /rebase needed: CI did not record the main it tested/);
 });
 
 test("the command: CI that has not passed or not run asks for attention, exit 1", () => {
   const { root, head } = fixture();
   assert.match(cli(root, head, null).stdout, /rebase needed: CI has not run on the head/);
-  const failed = cli(root, head, { createdAt: "2026-01-04T00:00:00Z", status: "completed", conclusion: "failure" });
+  const failed = cli(root, head, { status: "completed", conclusion: "failure" });
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /CI on the head ended failure/);
-  assert.equal(cli(root, head, { createdAt: "x", status: "in_progress", conclusion: "" }).status, 1);
+  assert.equal(cli(root, head, { status: "in_progress", conclusion: "" }).status, 1);
 });
 
 test("the command refuses anything but a pull request number", () => {
   const r = spawnSync("node", [join(import.meta.dirname, "rebase.ts"), "main"], { encoding: "utf8" });
   assert.equal(r.status, 2);
+});
+
+test("CI records the main it tests: the first parent of the merge commit it checked out", () => {
+  const { origin, head, tested } = fixture();
+  const root = makeTree({});
+  git(root, "clone", "-q", `file://${origin}`, ".");
+  git(root, "checkout", "-q", tested);
+  git(root, "fetch", "-q", "origin", "pull/7/head");
+  git(root, "merge", "-q", "--no-ff", "-m", "merge", head);
+  recordBase(root, join(root, ".dev/ci-base/base.txt"));
+  assert.equal(readFileSync(join(root, ".dev/ci-base/base.txt"), "utf8"), `${tested}\n`);
 });
