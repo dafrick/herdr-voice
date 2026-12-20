@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptedProblems, blockComment, checkNotices, crateLicenses, headerComment, inTreeNotices, licenceList, lineWith, noticesPath, placeholderProblems,
-  renderNotices, stdCrateNotices, zigLibDir,
+  engineNotices, renderNotices, stdCrateNotices, zigLibDir,
 } from "./notices.ts";
 import type { AboutJson, NoticeInputs } from "./notices.ts";
 import { makeTree } from "./lib/fixture.ts";
@@ -175,4 +175,33 @@ test("a source that cannot be read is a problem, not a stale file", () => {
   const root = makeTree({ [noticesPath]: "x\n" });
   const problems = checkNotices(root, () => ({ problems: [{ file: "modules/earful/Cargo.toml", rule: "notices.tool", message: "cargo-about not found" }] }));
   assert.deepEqual(problems.map((p) => p.rule), ["notices.tool"]);
+});
+
+/** A transcribe-cpp-sys source tree with the licence files 0.6.0 ships. */
+const engineCrate = (extra: Record<string, string> = {}) => {
+  const top = "MIT License\n\nCopyright (c) 2026 The transcribe.cpp authors\n";
+  const ggml = "MIT License\n\nCopyright (c) 2023-2026 The ggml authors\n";
+  const miniz = "Copyright 2013-2014 RAD Game Tools and Valve Software\n";
+  const silero = "MIT License\n\nCopyright (c) 2020-present Silero Team\n";
+  return makeTree({
+    "LICENSE": top,
+    "bindings/rust/sys/LICENSE": top,
+    "ggml/LICENSE": ggml,
+    "src/third_party/miniz/LICENSE": miniz,
+    "src/third_party/silero_vad/LICENSE": silero,
+    "THIRD-PARTY-LICENSES.md": `# Third-party licenses\n\n## ggml\n\n\`\`\`\n${ggml}\`\`\`\n\n## miniz\n\n\`\`\`\n${miniz}\`\`\`\n\n## Silero VAD\n\n\`\`\`\n${silero}\`\`\`\n`,
+    ...extra,
+  });
+};
+
+test("every licence that ships inside transcribe-cpp-sys is in the notices, and a new one stops the generation", () => {
+  const engine = engineNotices(engineCrate());
+  const text = renderNotices({ ...inputs, engine });
+  for (const holder of ["The transcribe.cpp authors", "The ggml authors", "RAD Game Tools and Valve Software", "Silero Team"]) {
+    assert.match(text, new RegExp(holder), holder);
+  }
+  // THIRD-PARTY-LICENSES.md and the bindings' LICENSE are copies of these, so they add nothing; anything else is new.
+  assert.throws(() => engineNotices(engineCrate({ "src/third_party/new/LICENSE": "New licence\n" })), /src\/third_party\/new\/LICENSE/);
+  assert.throws(() => engineNotices(engineCrate({ "THIRD-PARTY-LICENSES.md": "## other\n\nOther text\n" })), /THIRD-PARTY-LICENSES\.md/);
+  assert.throws(() => engineNotices(engineCrate({ "bindings/rust/sys/LICENSE": "different\n" })), /bindings\/rust\/sys\/LICENSE/);
 });
