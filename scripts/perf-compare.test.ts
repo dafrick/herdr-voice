@@ -113,6 +113,12 @@ test("an open issue's frozen reference is read from the workflow's block in its 
   assert.equal(a.reference, 100);
 });
 
+test("a body saved by the web editor, with CRLF line endings, still reads", () => {
+  const frozen = { metric: "exit_ms", reference: 100, nights: ["2026-12-01"], began: "2026-12-11" };
+  const body = `A note from a maintainer.\n\n${referenceBlock(frozen)}\n`.replace(/\n/g, "\r\n");
+  assert.deepEqual(readReferenceBlock(body, "exit_ms"), frozen);
+});
+
 test("an edited block is reported as tampered, whatever was edited (it detects accidental edits, not forgery)", () => {
   const block = referenceBlock({ metric: "exit_ms", reference: 100, nights: ["2026-12-01"], began: "2026-12-11" });
   const tampered = (body: string) => assert.equal(readReferenceBlock(body, "exit_ms"), "tampered", body);
@@ -172,11 +178,20 @@ test("a close on tonight's date counts tonight among the nights after it, so ton
   assert.equal(assess(time, [...steady(10), night(11, 1300)], { since: "2026-12-11" }).status, "suspect");
 });
 
-test("non-finite and negative values fail loudly; zero is a value, and a zero reference gives no change", () => {
+test("tonight's non-finite or negative value fails loudly; an earlier one skips that night and names it", () => {
   assert.throws(() => assess(time, [...steady(10), night(11, Number.NaN)], {}), /exit_ms is NaN on 2026-12-11/);
-  assert.throws(() => assess(time, [night(1, Number.POSITIVE_INFINITY), ...steady(10).slice(1)], {}), /exit_ms is Infinity on 2026-12-01/);
   assert.throws(() => assess(time, [...steady(10), night(11, -1)], {}), /exit_ms is -1 on 2026-12-11/);
   assert.throws(() => assess(time, [...steady(10), night(11, 100, { rerun: { base: { exit_ms: Number.NaN }, head: { exit_ms: 100 } } })], {}), /re-run/);
+  // One bad artifact in the history must not break the metric for the 90 days it is kept.
+  const history = [night(1, Number.POSITIVE_INFINITY), ...steady(10).slice(1), night(11, 100, { rerun: { base: { exit_ms: -3 }, head: { exit_ms: 100 } } })];
+  const a = assess(time, [...history, night(12, 100)], {});
+  assert.equal(a.status, "ok");
+  assert.equal(a.reference, 100);
+  assert.deepEqual(a.skipped, ["2026-12-01: exit_ms is Infinity", "2026-12-11: exit_ms is -3 in the re-run"]);
+  assert.equal(assess(time, [...steady(10), night(11, 100)], {}).skipped, undefined);
+});
+
+test("zero is a value, and a zero reference gives no change", () => {
   // state_burst_late_ms is 0 when nothing was late: the floor alone decides.
   const zero = assess(time, [...steady(10, 0), night(11, 4)], {});
   assert.equal(zero.reference, 0);
