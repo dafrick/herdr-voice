@@ -40,6 +40,7 @@
   gh,
   zip,
   unzip,
+  openssh,
 }:
 let
   isLinux = stdenv.hostPlatform.isLinux;
@@ -91,6 +92,9 @@ mkShell {
     gh
     zip
     unzip
+    # The nightly performance nights' signatures: `ssh-keygen -Y verify` in perf-ingest.yml and its tests, and
+    # `-Y sign` on the machine (nightly-performance design 10a).
+    openssh
   ]
   ++ lib.optionals isLinux [
     alsa-lib
