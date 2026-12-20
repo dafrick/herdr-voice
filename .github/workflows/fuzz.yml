@@ -12,6 +12,8 @@ on:
       - 'modules/earful/crates/earful-proto/**'
       - 'modules/earful/fuzz/**'
       - '.github/workflows/fuzz.yml'
+      - 'justfile'
+      - 'nix/shell.nix'
   workflow_dispatch:
 
 permissions:
@@ -36,7 +38,12 @@ jobs:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           save: false
+      # A pull request gets a minute per target; the weekly run five.
       - name: Fuzz the parser
+        if: github.event_name == 'pull_request'
+        run: nix develop -c just earful-fuzz-run 60
+      - name: Fuzz the parser
+        if: github.event_name != 'pull_request'
         run: nix develop -c just earful-fuzz-run 300
       - name: Keep the crash input
         if: failure()

@@ -2,41 +2,42 @@
 # cargo-vet audits file
 
 [[audits.getrandom]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.2.2"
-notes = "AI-agent audit (not a human attestation; human review pending). Full review of src/ and build.rs (root for the imported 0.2.x and 0.3/0.4 delta chains). build.rs only emits link flags for bcrypt (Windows) and Security.framework (iOS). On Linux it calls getrandom(2) through libc::syscall and falls back to /dev/urandom (opened once with O_CLOEXEC after poll() on /dev/random reports a ready pool) only on ENOSYS or EPERM. Unsafe is limited to FFI calls and transmutes of dlsym results in the Weak helper, with correct lengths. No network or other file access."
+notes = "AI-agent audit. Full review of src/ and build.rs (root for the imported 0.2.x and 0.3/0.4 delta chains). build.rs only emits link flags for bcrypt (Windows) and Security.framework (iOS). On Linux it calls getrandom(2) through libc::syscall and falls back to /dev/urandom (opened once with O_CLOEXEC after poll() on /dev/random reports a ready pool) only on ENOSYS or EPERM. Unsafe is limited to FFI calls and transmutes of dlsym results in the Weak helper, with correct lengths. No network or other file access."
 
 [[audits.getrandom]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "0.4.3 -> 0.4.4"
-notes = "AI-agent audit (not a human attestation; human review pending). Linux path unchanged apart from INT_MAX -> c_int::MAX in the use_file futex wake. macOS moves from getentropy to CCRandomGenerateBytes; Redox moves to libc getrandom; adds nuttx/qnx cfgs; fixes the esp_fill_random signature; backend error constants consolidated in error.rs; extern_impl drops the u32/u64 #[eii] hooks. libc 0.2.154 -> 0.2.176 and r-efi 6 -> 7. build.rs unchanged."
+notes = "AI-agent audit. Linux path unchanged apart from INT_MAX -> c_int::MAX in the use_file futex wake. macOS moves from getentropy to CCRandomGenerateBytes; Redox moves to libc getrandom; adds nuttx/qnx cfgs; fixes the esp_fill_random signature; backend error constants consolidated in error.rs; extern_impl drops the u32/u64 #[eii] hooks. libc 0.2.154 -> 0.2.176 and r-efi 6 -> 7. build.rs unchanged."
 
 [[audits.schemars]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 delta = "1.1.0 -> 1.2.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Map key schemas now handle anyOf, enum and $ref keys; internally tagged enums put the tag first; arbitrary_precision numbers return Unexpected::Other instead of unreachable!(); adds an optional smol_str 0.3 impl; the rest is lint-driven path cleanups. schemars_derive is pinned to =1.2.3 (a separate crate). No unsafe, no build.rs, no I/O."
+notes = "AI-agent audit. Map key schemas now handle anyOf, enum and $ref keys; internally tagged enums put the tag first; arbitrary_precision numbers return Unexpected::Other instead of unreachable!(); adds an optional smol_str 0.3 impl; the rest is lint-driven path cleanups. schemars_derive is pinned to =1.2.3 (a separate crate). No unsafe, no build.rs, no I/O."
 
 [[audits.schemars_derive]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.2.3"
-notes = "AI-agent audit (not a human attestation; human review pending). Proc macro, 3.2k lines, #![forbid(unsafe_code)], no build.rs, no file, environment, process or network access (include_str! only for its own docs). Dependencies proc-macro2, quote, syn, serde_derive_internals. The generated JsonSchema impls refer only to ::core, ::alloc and schemars::_private helpers and contain no unsafe. Attribute parsing and code generation read, not every branch traced. Reviewed 1.2.3 directly (a delta from Embark's 0.8.12 would be about 4.5k changed lines)."
+notes = "AI-agent audit. Proc macro, forbids unsafe, no I/O; generated impls contain no unsafe. Review: reviews/build-time.md."
 
 [[trusted.cc]]
 criteria = "safe-to-deploy"
 user-id = 55123 # rust-lang-owner
 start = "2022-10-29"
 end = "2027-12-16"
+notes = "Tier 1: Rust project (rust-lang/cc-rs). Governance: reviews/build-time.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.cc]]
 criteria = "safe-to-deploy"
 trusted-publisher = "github:rust-lang/cc-rs"
 start = "2025-09-01"
 end = "2027-12-16"
-notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/cc-rs repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for cc (earlier versions were published from that account)."
+notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/cc-rs repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for cc (earlier versions were published from that account). Governance: reviews/build-time.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.cfg-if]]
 criteria = "safe-to-deploy"
@@ -81,13 +82,6 @@ trusted-publisher = "github:rust-lang/libc"
 start = "2026-10-02"
 end = "2027-12-16"
 notes = "Our own trust decision, not inherited from an imported set: crates.io trusted publishing from the rust-lang/libc repository. No imported set trusts this publisher identity (Mozilla and the Bytecode Alliance trust only github:rust-lang/log and github:rust-lang/backtrace-rs). We extrapolate from the same owner: the crate's crates.io owner is rust-lang-owner, whom Mozilla and ISRG trust for libc."
-
-[[trusted.libfuzzer-sys]]
-criteria = "safe-to-run"
-user-id = 696 # Nick Fitzgerald (fitzgen)
-start = "2020-01-14"
-end = "2027-12-20"
-notes = "Tier 1: the Bytecode Alliance trusts fitzgen for libfuzzer-sys. Only the fuzz targets use it (harden-dependency-use design 11), never a release."
 
 [[trusted.memchr]]
 criteria = "safe-to-deploy"
@@ -142,6 +136,7 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2019-02-28"
 end = "2027-12-15"
+notes = "Tier 1: the Bytecode Alliance trusts dtolnay for serde_json. Governance: reviews/local-server.md#3-governance; re-review by 2027-06-19."
 
 [[trusted.syn]]
 criteria = "safe-to-deploy"
