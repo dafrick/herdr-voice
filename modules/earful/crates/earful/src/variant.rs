@@ -446,21 +446,31 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_cpu_features_from_the_system_info() {
-        let info = "WHISPER : COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | OPENMP = 0 | REPACK = 1 | ";
+    fn reads_the_cpu_features_from_the_build_settings() {
+        // switch-to-transcribe-cpp design 3: what the build asked ggml for, from `TRANSCRIBE_CMAKE_ARGS`.
+        let common = "-DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF";
+        let v3 = format!(
+            "{common} -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
+        );
         assert_eq!(
-            parse_cpu_features(info).unwrap(),
+            features_from_cmake_args(&v3, "x86_64"),
             [
-                "SSE3", "SSSE3", "AVX", "AVX2", "F16C", "FMA", "BMI2", "REPACK"
+                "SSE3", "SSSE3", "SSE42", "AVX", "AVX2", "FMA", "F16C", "BMI2"
             ]
         );
-        let two = "WHISPER : COREML = 0 | Vulkan : X = 1 | CPU : NEON = 1 | ARM_FMA = 1 | ";
-        assert_eq!(parse_cpu_features(two).unwrap(), ["NEON", "ARM_FMA"]);
-        assert_eq!(
-            parse_cpu_features("WHISPER : COREML = 0 | CPU : OPENMP = 0 | "),
-            Some(vec![])
+        let baseline = format!(
+            "{common} -DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF \
+             -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF"
         );
-        assert_eq!(parse_cpu_features("WHISPER : COREML = 0 | "), None);
+        assert!(features_from_cmake_args(&baseline, "x86_64").is_empty());
+        assert!(features_from_cmake_args("", "x86_64").is_empty());
+        // The Vulkan switch is a backend, not a CPU feature; aarch64 always has NEON.
+        assert!(
+            features_from_cmake_args(&format!("{common} -DGGML_VULKAN=ON"), "x86_64").is_empty()
+        );
+        assert_eq!(features_from_cmake_args(common, "aarch64"), ["NEON"]);
+        // A switch turned on, then off again, is off.
+        assert!(features_from_cmake_args("-DGGML_AVX2=ON -DGGML_AVX2=OFF", "x86_64").is_empty());
     }
 
     #[test]
@@ -514,6 +524,21 @@ mod tests {
         // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): whisper.cpp runs on the CPU.
         assert_eq!(backend_of(true, 0), Backend::Cpu);
         assert_eq!(backend_of(true, 1), Backend::Vulkan);
+    }
+
+    #[test]
+    fn models_load_onto_the_first_vulkan_gpu() {
+        // switch-to-transcribe-cpp design 6: the first Vulkan device that is not a software rasteriser, as
+        // whisper.cpp chose, even when a discrete GPU comes after it.
+        let cpu = ("cpu", "Intel(R) Xeon(R) CPU E3-1505M v6");
+        let igpu = ("vulkan", "Intel(R) HD Graphics P630 (KBL GT2)");
+        let dgpu = ("vulkan", "Quadro M2200 (NVK GM206)");
+        let soft = ("vulkan", "llvmpipe (LLVM 21.1.8, 256 bits)");
+        assert_eq!(gpu_index(&[cpu, igpu, dgpu]), Some(1));
+        assert_eq!(gpu_index(&[igpu, dgpu]), Some(0));
+        assert_eq!(gpu_index(&[soft, dgpu, igpu]), Some(1));
+        assert_eq!(gpu_index(&[cpu, soft]), None);
+        assert_eq!(gpu_index(&[]), None);
     }
 
     #[test]

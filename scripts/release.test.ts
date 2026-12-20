@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, shippedBindingsProblems, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, instructionProblems, scanDisassembly, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -27,29 +27,39 @@ test("every tarball holds the licence, the third-party notices and the README ne
   assert.deepEqual(tarballFiles("aarch64"), ["LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful", "libexec/earful-vulkan"]);
 });
 
-test("the baseline and Vulkan builds turn x86-64-v3 off, the v3 build on, and OpenMP is always off", () => {
+test("every build passes its CPU level to transcribe.cpp's CMake, never -march=native, with OpenMP and the compiler cache off", () => {
+  // transcribe-cpp-sys reads no GGML_* variable: without TRANSCRIBE_CMAKE_ARGS ggml would build for the build machine.
+  const cpuSwitches = /^-DGGML_(SSE42|AVX|AVX2|FMA|F16C|BMI2)=/;
+  const builds = [["x86_64", "baseline"], ["x86_64", "v3"], ["x86_64", "vulkan"], ["aarch64", "baseline"], ["aarch64", "vulkan"]] as const;
+  for (const [arch, variant] of builds) {
+    const env = buildEnv(arch, variant, "/t/x");
+    const args = env.TRANSCRIBE_CMAKE_ARGS.split(" ");
+    assert.deepEqual(args, transcribeCmakeArgs(arch, variant), `${arch} ${variant}`);
+    for (const off of ["-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF"]) assert.ok(args.includes(off), `${arch} ${variant}: ${off}`);
+    assert.ok(!args.some((a) => /native/.test(a) && !/NATIVE=OFF/.test(a)), `${arch} ${variant}`);
+    assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("GGML_") || k.startsWith("WHISPER_")), [], `${arch} ${variant}`);
+  }
+  assert.deepEqual(transcribeCmakeArgs("x86_64", "v3").filter((a) => cpuSwitches.test(a)), ["-DGGML_SSE42=ON", "-DGGML_AVX=ON", "-DGGML_AVX2=ON", "-DGGML_FMA=ON", "-DGGML_F16C=ON", "-DGGML_BMI2=ON"]);
+  for (const variant of ["baseline", "vulkan"] as const) {
+    const args = transcribeCmakeArgs("x86_64", variant);
+    assert.ok(args.includes("-DTRANSCRIBE_X86_CONSERVATIVE=ON"), variant);
+    assert.deepEqual(args.filter((a) => cpuSwitches.test(a)), ["-DGGML_SSE42=OFF", "-DGGML_AVX=OFF", "-DGGML_AVX2=OFF", "-DGGML_FMA=OFF", "-DGGML_F16C=OFF", "-DGGML_BMI2=OFF"], variant);
+  }
+  assert.deepEqual(transcribeCmakeArgs("aarch64", "baseline"), ["-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_CCACHE=OFF"]);
   const base = buildEnv("x86_64", "baseline", "/t/x");
-  assert.equal(base.GGML_AVX2, "OFF");
-  assert.equal(base.GGML_FMA, "OFF");
-  assert.equal(base.GGML_OPENMP, "OFF");
-  assert.equal(base.GGML_NATIVE, "OFF");
-  assert.equal(buildEnv("x86_64", "vulkan", "/t/x").GGML_AVX2, "OFF");
-  assert.equal(buildEnv("x86_64", "v3", "/t/x").GGML_AVX2, "ON");
-  assert.equal(base.GGML_SSE42, "OFF");
-  assert.equal(buildEnv("x86_64", "v3", "/t/x").GGML_SSE42, "ON");
-  assert.equal(buildEnv("aarch64", "baseline", "/t/x").GGML_AVX2, undefined);
   assert.equal(base.CARGO_TARGET_DIR, "/t/x");
   assert.equal(base.CARGO_ENCODED_RUSTFLAGS, "");
   assert.equal(buildEnv("x86_64", "vulkan", "/t/x", "/nix/vk/lib").CARGO_ENCODED_RUSTFLAGS, "-L\x1fnative=/nix/vk/lib");
 });
 
 test("a release build sees only allowlisted variables and the ones the build sets", () => {
-  // whisper-rs-sys hands every GGML_*, WHISPER_* and CMAKE_* variable to CMake, the cc and cmake crates read the
-  // compiler and flags in many forms, aws-lc-sys looks for a system AWS-LC through OPENSSL_* and its own
+  // transcribe-cpp-sys links a prebuilt library from TRANSCRIBE_DIR and hands TRANSCRIBE_CMAKE_ARGS and CMAKE_ARGS
+  // to CMake, the cmake crate reads CMAKE_* too, the cc and cmake crates read the compiler and flags in many forms, aws-lc-sys looks for a system AWS-LC through OPENSSL_* and its own
   // AWS_LC_SYS_*, and cargo runs RUSTC_WRAPPER: any of them would change the release binary.
   const stray = {
     PATH: "/bin", HOME: "/home/x", LANG: "C.UTF-8", TMPDIR: "/tmp", GIT_DIR: "/elsewhere/.git",
     GGML_CUDA: "ON", GGML_AVX512: "ON", GGML_NATIVE: "ON", WHISPER_DEBUG: "1",
+    TRANSCRIBE_DIR: "/opt/libtranscribe", TRANSCRIBE_CMAKE_ARGS: "-DGGML_NATIVE=ON", CMAKE_ARGS: "-DGGML_AVX512=ON",
     CMAKE: "/tmp/cmake", CMAKE_TOOLCHAIN_FILE: "/tmp/t.cmake", CMAKE_C_FLAGS: "-O0", TARGET_CMAKE_GENERATOR: "Ninja",
     HOST_CMAKE_TOOLCHAIN_FILE: "/tmp/h.cmake", CMAKEFILES: "not a CMake variable, and still not needed",
     CFLAGS: "-march=native", CXXFLAGS: "-march=native", CPPFLAGS: "-DX", LDFLAGS: "-lfoo",
@@ -73,19 +83,17 @@ test("a release build sees only allowlisted variables and the ones the build set
     NIXPKGS_CMAKE_PREFIX_PATH: "/nix/vk", SSL_CERT_FILE: "/etc/ssl/cert.pem",
   };
   assert.deepEqual(buildProcessEnv("x86_64", "baseline", "/t/x", "", stray), { ...kept, ...buildEnv("x86_64", "baseline", "/t/x") });
-  // Only the Vulkan build runs bindgen, so only it gets libclang's settings.
-  assert.deepEqual(buildProcessEnv("aarch64", "vulkan", "/t/y", "/vk", stray), {
-    ...kept, LIBCLANG_PATH: "/nix/clang/lib", BINDGEN_EXTRA_CLANG_ARGS: "-I/nix/x", ...buildEnv("aarch64", "vulkan", "/t/y", "/vk"),
-  });
+  // No build runs bindgen, so none gets libclang's settings.
+  assert.deepEqual(buildProcessEnv("aarch64", "vulkan", "/t/y", "/vk", stray), { ...kept, ...buildEnv("aarch64", "vulkan", "/t/y", "/vk") });
+  assert.equal(buildProcessEnv("x86_64", "v3", "/t/x", "", stray).TRANSCRIBE_CMAKE_ARGS, transcribeCmakeArgs("x86_64", "v3").join(" "));
 });
 
-test("every build uses the bundled AWS-LC, no compiler cache and no git above its folder; the CPU builds the shipped bindings", () => {
+test("every build uses the bundled AWS-LC, no compiler cache and no git above its folder", () => {
   for (const variant of ["baseline", "v3", "vulkan"] as const) {
     const env = buildEnv("x86_64", variant, "/t/x");
     assert.equal(env.AWS_LC_SYS_USE_SYSTEM, "0", variant);
-    assert.equal(env.GGML_CCACHE, "OFF", variant);
+    assert.ok(env.TRANSCRIBE_CMAKE_ARGS.split(" ").includes("-DGGML_CCACHE=OFF"), variant);
     assert.equal(env.GIT_CEILING_DIRECTORIES, "/t/x", variant);
-    assert.equal(env.WHISPER_DONT_GENERATE_BINDINGS, variant === "vulkan" ? undefined : "1", variant);
     // aws-lc-sys reads the target-specific form before the plain one.
     assert.equal(env.AWS_LC_SYS_USE_SYSTEM_x86_64_unknown_linux_gnu, "0", variant);
     // A cargo config file cannot add a rustc wrapper or rustflags: the empty wrappers turn a configured one off,
@@ -97,24 +105,22 @@ test("every build uses the bundled AWS-LC, no compiler cache and no git above it
   assert.equal(buildEnv("x86_64", "baseline", "/t/x").CARGO_ENCODED_RUSTFLAGS, "");
   assert.equal(buildEnv("aarch64", "vulkan", "/t/x", "/vk/lib").CARGO_ENCODED_RUSTFLAGS, "-L\x1fnative=/vk/lib");
   assert.equal(buildEnv("aarch64", "baseline", "/t/x").AWS_LC_SYS_USE_SYSTEM_aarch64_unknown_linux_gnu, "0");
-  assert.equal(buildEnv("aarch64", "baseline", "/t/x").WHISPER_DONT_GENERATE_BINDINGS, "1");
-  // A stray WHISPER_DONT_GENERATE_BINDINGS cannot make the Vulkan build skip bindgen, nor a stray 1 turn detection on.
-  const env = buildProcessEnv("x86_64", "vulkan", "/t/x", "", { WHISPER_DONT_GENERATE_BINDINGS: "1", AWS_LC_SYS_USE_SYSTEM: "1" });
-  assert.equal(env.WHISPER_DONT_GENERATE_BINDINGS, undefined);
+  // A stray 1 cannot turn detection on.
+  const env = buildProcessEnv("x86_64", "vulkan", "/t/x", "", { AWS_LC_SYS_USE_SYSTEM: "1" });
   assert.equal(env.AWS_LC_SYS_USE_SYSTEM, "0");
 });
 
-test("a build fails when aws-lc-sys found a system AWS-LC or whisper-rs-sys fell back to its shipped bindings", () => {
+test("a build fails when aws-lc-sys found a system AWS-LC or transcribe-cpp-sys linked a prebuilt library", () => {
   assert.deepEqual(buildOutputProblems([
     { crate: "aws-lc-sys", text: "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n" },
-    { crate: "whisper-rs-sys", text: "cargo:rustc-link-lib=static=whisper\n" },
+    { crate: "transcribe-cpp-sys", text: "cargo:rustc-link-lib=static=transcribe\n" },
   ]), []);
   assert.match(buildOutputProblems([{ crate: "aws-lc-sys", text: "cargo:warning=Auto-detected system-installed AWS-LC at: /usr/include\n" }]).join(), /aws-lc-sys linked a system AWS-LC/);
-  assert.match(buildOutputProblems([{ crate: "whisper-rs-sys", text: "cargo:warning=Unable to generate bindings: clang not found\ncargo:warning=Using bundled bindings.rs\n" }]).join(), /could not generate its bindings/);
+  assert.match(buildOutputProblems([{ crate: "transcribe-cpp-sys", text: "cargo:rerun-if-changed=/opt/libtranscribe/lib/transcribe-link.json\n" }]).join(), /prebuilt/);
 });
 
-/** A target `build` folder holding aws-lc-sys's and whisper-rs-sys's build script runs, in one of cargo's layouts. */
-function buildFolder(layout: "flat" | "nested", aws: string | null, whisper: string | null, bindings: string | null): string {
+/** A target `build` folder holding aws-lc-sys's and transcribe-cpp-sys's build script runs, in one of cargo's layouts. */
+function buildFolder(layout: "flat" | "nested", aws: string | null, engine: string | null): string {
   const build = mkdtempSync(join(tmpdir(), "release-build-"));
   const unit = (crate: string, hash: string, output: string, extra?: (out: string) => void) => {
     const dir = layout === "flat" ? join(build, `${crate}-${hash}`) : join(build, crate, hash);
@@ -127,67 +133,62 @@ function buildFolder(layout: "flat" | "nested", aws: string | null, whisper: str
   // The build script's own compile unit: no output, as cargo leaves it.
   mkdirSync(layout === "flat" ? join(build, "aws-lc-sys-ffffffffffffffff") : join(build, "aws-lc-sys", "ffffffffffffffff"), { recursive: true });
   if (aws !== null) unit("aws-lc-sys", "0123456789abcdef", aws);
-  if (whisper !== null) unit("whisper-rs-sys", "fedcba9876543210", whisper, (out) => bindings !== null && writeFileSync(join(out, "bindings.rs"), bindings));
+  if (engine !== null) unit("transcribe-cpp-sys", "fedcba9876543210", engine);
   writeFileSync(join(build, "build-lock"), "");
   return build;
 }
 
 test("the build scripts are checked in both of cargo's build folder layouts, and missing output fails", () => {
   const bundled = "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n";
-  const expect = { awsLcSysVersion: "0.48.0", shippedBindings: "shipped" };
-  const check = (layout: "flat" | "nested", variant: "baseline" | "vulkan", aws: string | null, whisper: string | null, bindings: string | null) => {
-    const build = buildFolder(layout, aws, whisper, bindings);
+  const expect = { awsLcSysVersion: "0.48.0" };
+  const check = (layout: "flat" | "nested", aws: string | null, engine: string | null) => {
+    const build = buildFolder(layout, aws, engine);
     try {
-      return buildScriptsProblems(build, variant, expect).join("\n");
+      return buildScriptsProblems(build, expect).join("\n");
     } finally {
       rmSync(build, { recursive: true });
     }
   };
   for (const layout of ["flat", "nested"] as const) {
-    assert.equal(check(layout, "baseline", bundled, "cargo:root=x\n", "shipped"), "", layout);
-    assert.equal(check(layout, "vulkan", bundled, "cargo:root=x\n", "generated"), "", layout);
-    assert.match(check(layout, "baseline", "cargo:warning=Auto-detected system-installed AWS-LC at: /usr\ncargo:rustc-link-lib=crypto\n", "", "shipped"), /system AWS-LC[\s\S]*did not link its bundled AWS-LC/, layout);
-    assert.match(check(layout, "baseline", "cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto\n", "", "shipped"), /no static aws_lc_0_48_0_crypto/, layout);
-    assert.match(check(layout, "vulkan", null, "", null), /found no aws-lc-sys build script output/, layout);
-    assert.match(check(layout, "vulkan", bundled, null, null), /found no whisper-rs-sys build script output/, layout);
-    assert.match(check(layout, "baseline", bundled, "", null), /wrote no bindings.rs/, layout);
-    assert.match(check(layout, "baseline", bundled, "", "generated"), /generated its bindings/, layout);
-    assert.match(check(layout, "vulkan", bundled, "cargo:warning=Unable to generate bindings: no clang\n", null), /could not generate its bindings/, layout);
+    assert.equal(check(layout, bundled, "cargo:rustc-link-lib=static=transcribe\n"), "", layout);
+    assert.match(check(layout, "cargo:warning=Auto-detected system-installed AWS-LC at: /usr\ncargo:rustc-link-lib=crypto\n", ""), /system AWS-LC[\s\S]*did not link its bundled AWS-LC/, layout);
+    assert.match(check(layout, "cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto\n", ""), /no static aws_lc_0_48_0_crypto/, layout);
+    assert.match(check(layout, null, ""), /found no aws-lc-sys build script output/, layout);
+    assert.match(check(layout, bundled, null), /found no transcribe-cpp-sys build script output/, layout);
   }
-  assert.match(buildScriptsProblems("/nonexistent/build", "baseline", expect).join(), /found no aws-lc-sys/);
+  assert.match(buildScriptsProblems("/nonexistent/build", expect).join(), /found no aws-lc-sys/);
 });
 
 test("only the newest run of a build script counts, so a reused target folder still checks", () => {
-  const build = buildFolder("nested", "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n", "", "shipped");
+  const build = buildFolder("nested", "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n", "");
   try {
-    // An older whisper-rs-sys run left behind, with other bindings and an older output.
-    const old = join(build, "whisper-rs-sys", "0000000000000000");
+    // An older aws-lc-sys run left behind, of another version.
+    const old = join(build, "aws-lc-sys", "0000000000000000");
     mkdirSync(join(old, "run"), { recursive: true });
     mkdirSync(join(old, "out"));
-    writeFileSync(join(old, "run", "stdout"), "");
-    writeFileSync(join(old, "out", "bindings.rs"), "older");
+    writeFileSync(join(old, "run", "stdout"), "cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto\n");
     utimesSync(join(old, "run", "stdout"), new Date(2020, 0, 1), new Date(2020, 0, 1));
-    assert.deepEqual(buildScriptsProblems(build, "baseline", { awsLcSysVersion: "0.48.0", shippedBindings: "shipped" }), []);
+    assert.deepEqual(buildScriptsProblems(build, { awsLcSysVersion: "0.48.0" }), []);
   } finally {
     rmSync(build, { recursive: true });
   }
 });
 
-test("the shipped bindings are found from Cargo.lock and the registry, without resolving the workspace", () => {
-  const lock = '[[package]]\nname = "whisper-rs"\nversion = "0.16.0"\n\n[[package]]\nname = "whisper-rs-sys"\nversion = "0.15.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
-  assert.equal(lockedVersion(lock, "whisper-rs-sys"), "0.15.0");
-  assert.equal(lockedVersion(lock, "aws-lc-sys"), undefined);
-  assert.equal(lockedVersion(`${lock}\n[[package]]\nname = "whisper-rs-sys"\nversion = "0.14.0"\n`, "whisper-rs-sys"), undefined);
+test("the locked versions are read from Cargo.lock, and crates found in the registry, without resolving the workspace", () => {
+  const lock = '[[package]]\nname = "transcribe-cpp"\nversion = "0.6.0"\n\n[[package]]\nname = "aws-lc-sys"\nversion = "0.48.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
+  assert.equal(lockedVersion(lock, "aws-lc-sys"), "0.48.0");
+  assert.equal(lockedVersion(lock, "ring"), undefined);
+  assert.equal(lockedVersion(`${lock}\n[[package]]\nname = "aws-lc-sys"\nversion = "0.47.0"\n`, "aws-lc-sys"), undefined);
   assert.equal(bundledAwsLcLib("0.48.0"), "aws_lc_0_48_0_crypto");
   // A fresh CARGO_HOME holding only what the build fetched.
   const home = mkdtempSync(join(tmpdir(), "release-cargo-home-"));
   try {
-    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.15.0"), undefined);
-    const crate = join(home, "registry", "src", "index.crates.io-1949cf8c6b5b557f", "whisper-rs-sys-0.15.0");
+    assert.equal(registryCratePath(home, "aws-lc-sys", "0.48.0"), undefined);
+    const crate = join(home, "registry", "src", "index.crates.io-1949cf8c6b5b557f", "aws-lc-sys-0.48.0");
     mkdirSync(join(crate, "src"), { recursive: true });
     writeFileSync(join(crate, "Cargo.toml"), "");
-    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.15.0"), crate);
-    assert.equal(registryCratePath(home, "whisper-rs-sys", "0.14.0"), undefined);
+    assert.equal(registryCratePath(home, "aws-lc-sys", "0.48.0"), crate);
+    assert.equal(registryCratePath(home, "aws-lc-sys", "0.47.0"), undefined);
   } finally {
     rmSync(home, { recursive: true });
   }
@@ -211,11 +212,45 @@ test("a release refuses cargo config files outside the repo, which could add a w
   }
 });
 
-test("the CPU builds must end up with whisper-rs-sys's shipped bindings, byte for byte", () => {
-  assert.deepEqual(shippedBindingsProblems("baseline", ["shipped"], "shipped"), []);
-  assert.match(shippedBindingsProblems("v3", ["generated"], "shipped").join(), /generated its bindings/);
-  assert.match(shippedBindingsProblems("baseline", [], "shipped").join(), /no bindings.rs/);
-  assert.deepEqual(shippedBindingsProblems("vulkan", ["generated"], "shipped"), []);
+test("no build script runs bindgen: transcribe-cpp-sys ships its bindings", () => {
+  // `cargo tree -e normal,build --prefix none` lines.
+  assert.deepEqual(bindgenProblems("earful v0.1.0 (/r)\ntranscribe-cpp v0.6.0\ntranscribe-cpp-sys v0.6.0\ncmake v0.1.57\n"), []);
+  assert.match(bindgenProblems("earful v0.1.0 (/r)\nbindgen v0.72.1\nclang-sys v1.8.1\n").join(), /bindgen 0\.72\.1/);
+});
+
+/** objdump -d -w lines: SSE2 code, then VEX-encoded AVX and AVX2, EVEX, and BMI2 (VEX, no ymm). */
+const sse2 = [
+  "0000000000000000 <ggml_vec_dot_f32>:",
+  "   0:\t0f 28 c1             \tmovaps %xmm1,%xmm0",
+  "   3:\t66 0f fe c1          \tpaddd  %xmm1,%xmm0",
+  "   7:\t64 48 8b 04 25 28 00 00 00 \tmov    %fs:0x28,%rax",
+  "  10:\tc3                   \tret",
+].join("\n");
+const avx = "  20:\tc5 fc 58 c1          \tvaddps %ymm1,%ymm0,%ymm0";
+const avx2 = "  24:\tc5 fd fe c1          \tvpaddd %ymm1,%ymm0,%ymm0";
+const avx2Gather = "  28:\tc4 e2 75 90 04 88    \tvpgatherdd %ymm1,(%rax,%ymm1,4),%ymm0";
+const avxPermil = "  2e:\tc4 e3 7d 04 c0 1b    \tvpermilps $0x1b,%ymm0,%ymm0";
+const evex = "  34:\t62 f1 7c 48 58 c1    \tvaddps %zmm1,%zmm0,%zmm0";
+const bmi2 = "  3a:\tc4 e2 f3 f7 c0       \tshlx  %rcx,%rax,%rax";
+
+test("the instruction scan finds VEX and EVEX code, and AVX2 among it, from the encoding", () => {
+  assert.deepEqual(scanDisassembly(sse2), { vex: 0, avx2: 0, sample: [] });
+  assert.deepEqual(scanDisassembly([sse2, avx, avxPermil].join("\n")), { vex: 2, avx2: 0, sample: ["vaddps %ymm1,%ymm0,%ymm0", "vpermilps $0x1b,%ymm0,%ymm0"] });
+  const all = scanDisassembly([sse2, avx, avx2, avx2Gather, evex, bmi2].join("\n"));
+  assert.equal(all.vex, 5);
+  assert.equal(all.avx2, 2);
+});
+
+test("the baseline library holds no VEX or EVEX instruction and the v3 library holds AVX2; aarch64 is not scanned", () => {
+  const scan = (text: string) => [{ lib: "libggml-cpu.a", ...scanDisassembly(text) }];
+  // A baseline library with and without AVX.
+  assert.deepEqual(instructionProblems("x86_64", "baseline", scan(sse2)), []);
+  assert.match(instructionProblems("x86_64", "baseline", scan([sse2, avx].join("\n"))).join(), /libggml-cpu\.a holds 1 VEX or EVEX instruction[\s\S]*vaddps/);
+  assert.match(instructionProblems("x86_64", "vulkan", scan([sse2, bmi2].join("\n"))).join(), /libggml-cpu\.a holds 1 VEX/);
+  assert.deepEqual(instructionProblems("x86_64", "v3", scan([sse2, avx, avx2].join("\n"))), []);
+  assert.match(instructionProblems("x86_64", "v3", scan([sse2, avx].join("\n"))).join(), /no AVX2 instruction/);
+  assert.match(instructionProblems("x86_64", "baseline", []).join(), /found no static library/);
+  assert.deepEqual(instructionProblems("aarch64", "baseline", []), []);
 });
 
 test("links against glibc 2.35 through zig, with the vulkan feature only for the Vulkan build", () => {

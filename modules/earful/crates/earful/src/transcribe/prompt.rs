@@ -56,6 +56,22 @@ mod tests {
     }
 
     #[test]
+    fn drops_special_token_terms() {
+        // switch-to-transcribe-cpp design 9: the engine reads `<|...|>` in a prompt as a control token (a language,
+        // the end of the text); such a term is dropped, the rest stay.
+        assert_eq!(
+            initial_prompt(&v(&["<|endoftext|>", "herdr", "a<|de|>b", "x|>", "<|y"])).unwrap(),
+            "herdr."
+        );
+        assert_eq!(initial_prompt(&v(&["<|en|>"])), None);
+        // Angle brackets and bars on their own are ordinary text.
+        assert_eq!(
+            initial_prompt(&v(&["a<b", "c|d", "e>f"])).unwrap(),
+            "a<b, c|d, e>f."
+        );
+    }
+
+    #[test]
     fn limits_and_repeats() {
         let many: Vec<String> = (0..150).map(|i| format!("t{i}")).collect();
         let p = initial_prompt(&many).unwrap();

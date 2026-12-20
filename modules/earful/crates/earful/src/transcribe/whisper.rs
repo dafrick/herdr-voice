@@ -697,8 +697,7 @@ mod tests {
 
     #[test]
     fn decoding_settings_are_built_once_per_language_and_prompt() {
-        // whisper-rs leaks the language and prompt it copies for C; building them once per change, not per
-        // request, bounds the leak by the settings' changes (design 18).
+        // Built once per language and vocabulary in a row, and kept.
         let mut cache = ParamsCache::new(None);
         drop(cache.get("en", None));
         drop(cache.get("en", None));
@@ -723,8 +722,31 @@ mod tests {
     fn languages() {
         assert!(known_language("en"));
         assert!(known_language("de"));
+        assert!(known_language("yue"));
         assert!(!known_language("xx"));
         assert!(!known_language("e\0n"));
+    }
+
+    #[test]
+    fn only_language_codes_are_known() {
+        // switch-to-transcribe-cpp design 8: codes only, as the config accepts them; a full name is refused.
+        for name in ["english", "English", "german", "auto", ""] {
+            assert!(!known_language(name), "{name}");
+            assert_eq!(static_language(Some(name)), None, "{name}");
+        }
+        for code in crate::config::LANGUAGES.iter().filter(|c| **c != "auto") {
+            assert!(known_language(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn every_model_is_read_into_memory() {
+        // switch-to-transcribe-cpp design 4: no model file is mapped, so nothing written to it after its check
+        // reaches the engine.
+        assert!(model_options(None).no_mmap);
+        assert_eq!(model_options(None).backend, transcribe_cpp::Backend::Cpu);
+        assert!(vad::model_options().no_mmap);
+        assert_eq!(vad::model_options().backend, transcribe_cpp::Backend::Cpu);
     }
 
     #[test]
