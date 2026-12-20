@@ -1006,8 +1006,13 @@ after switching to a layout without it.
     `toastFor`): "Starting", "Recording" ("Press the key again to finish") and "Transcribing", whose click cancels;
     then "Inserted", "Discarded" or the note, whose click is the note's button ("Voice: press the message's
     button"). It says once "This layout has no mic · the key still dictates" with "Add the mic", and "Inserted"
-    adds "This layout has no mic · click to add it" (the settings, which offer "Add the mic"). "Voice: start or
-    finish" passes the toggle on to it as to the mic (lib/leader.js `copyRuns`). Its limits, all herdr's toast:
+    adds "This layout has no mic · click to add it" ("Voice: settings", which offers "Add the mic"; never the
+    palette's start, which would dictate). A cancel or a note's click names its notification
+    (`herdr-voice.toast:<token>:<click>`), and acts only while that one shows; each notification lasts its form's
+    time or the recording's limit and a little more, so one a crashed copy left can't cancel a later dictation. A
+    cancel before Earful answered the start is kept and sent with the session's id, and the control says
+    "Cancelling" meanwhile, never "Recording". "Voice: start or finish" passes the toggle on to it only on
+    "Herdr", in the focused herdr window (lib/palette.js `herdrWindowStarts`). Its limits, all herdr's toast:
     no level meter and no countdown (a notification has no bars, and one posted each second would flicker); one
     action, so the switched notice has no "Not here" (the palette has it) and Recording's click cancels, while the
     key finishes; and the notifications show where herdr puts its toasts, not at the mic's spot. "Herdr" needs

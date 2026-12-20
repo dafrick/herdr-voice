@@ -2,7 +2,7 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, DURATION, NO_MESSAGE, SIZE, TOAST_HOLD_MS, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth, toastFor } from "../../mod/lib/control.js";
+import { Control, DURATION, NO_MESSAGE, SIZE, TOAST_SLACK_MS, TOAST_START_MS, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth, toastAction, toastClick, toastFor } from "../../mod/lib/control.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { NOTICE } from "../../mod/lib/placement.js";
 
@@ -389,46 +389,87 @@ test("the switched notice's width fits its words and both buttons", () => {
 
 test("on herdr's own “Herdr”, which takes no slot, the control is herdr's notifications, one state at a time", () => {
   const c = started();
-  const toast = (ctx = {}) => toastFor(c.view(ctx));
-  const cancel = { name: "herdr-voice.cancel" };
-  // Starting, then Recording: each with Cancel, as the mic's ×, whether or not the pointer is on it.
-  assert.deepEqual(toast(), { key: "starting", title: "Starting", body: "Click to cancel", level: "info", timeout: TOAST_HOLD_MS, action: cancel });
+  // The toast mic has no pointer to hover: its view offers what the hovered mic offers (main.js ToastMic).
+  const toast = () => toastFor(c.view({ hovered: true }), { limitMs: 300_000 });
+  // Starting can be cancelled before Earful has answered: the cancel waits for the session (Control.cancelStart).
+  assert.deepEqual(toast(), { key: "starting:Starting", title: "Starting", body: "Click to cancel", level: "info", timeout: TOAST_START_MS, click: "cancel" });
   c.applyState({ sessions: [session("recording")], last_outcome: null });
   const recording = toast();
   assert.equal(recording.title, "Recording");
   assert.match(recording.body, /key again to finish/);
-  assert.deepEqual(recording.action, cancel);
+  assert.equal(recording.click, "cancel");
+  assert.equal(recording.timeout, 300_000 + TOAST_SLACK_MS, "as long as the recording may last, and a little more");
   // The meter and the countdown are not in it: a notification has no bars, and a new one each second would flicker.
   c.applyLevel({ id: "d-1", levels: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5] });
   c.applyState({ sessions: [session("recording", { recorded_ms: 290_000 })], last_outcome: null });
-  assert.deepEqual(toast(), recording, "the same notification: nothing to post again");
+  assert.equal(toast().key, recording.key, "the same notification: nothing to post again");
   c.applyState({ sessions: [session("transcribing")], last_outcome: null });
-  assert.deepEqual(toast({ hovered: false }), { key: "transcribing", title: "Transcribing", body: "Click to cancel", level: "info", timeout: TOAST_HOLD_MS, action: cancel });
+  assert.deepEqual(toast(), { key: "transcribing:Transcribing", title: "Transcribing", body: "Click to cancel", level: "info", timeout: 300_000 + TOAST_SLACK_MS, click: "cancel" });
 });
 
-test("on “Herdr”, the end of a dictation is a notification of its own; the inserted one points to Add the mic", () => {
+test("on “Herdr”, a state that can't be cancelled offers no click, and says its own words (review of #76, 4)", () => {
+  // As #69's wait for a reconnect: its own words, and no cancel.
+  const view = { size: "small", kind: "transcribing", text: "Reconnecting to Earful…", cancel: false, width: 160 };
+  const t = toastFor(view);
+  assert.equal(t.title, "Reconnecting to Earful…");
+  assert.equal(t.key, "transcribing:Reconnecting to Earful…");
+  assert.equal(t.click, undefined);
+  assert.equal(t.body, undefined);
+});
+
+test("on “Herdr”, the end of a dictation is a notification of its own, as long as its form shows; the inserted one points to Add the mic", () => {
   const view = (form: Record<string, unknown>) => {
     const c = new Control();
-    c.show(form);
-    return toastFor(c.view());
+    const shown = c.show(form);
+    return toastFor(c.view({ hovered: true }), { ms: shown.ms });
   };
   const inserted = view({ kind: "inserted" });
   assert.equal(inserted.title, "Inserted");
   assert.equal(inserted.level, "success");
   assert.match(inserted.body, /no mic · click to add it/);
-  assert.deepEqual(inserted.action, { name: "mod.open", args: { name: "herdr-voice" } }, "opens the settings, which offer Add the mic");
+  assert.equal(inserted.click, "settings");
+  assert.equal(inserted.timeout, DURATION.inserted + TOAST_SLACK_MS);
   assert.equal(view({ kind: "discarded" }).title, "Discarded");
   // A note's button is the notification's click, run by the mod's "act" as the palette's “press the message's button”.
   const note = view({ kind: "note", level: "error", text: "Couldn't insert", action: { label: "Show", command: "show" }, second: { label: "Other", command: "x" } });
-  assert.deepEqual(note, { key: "note:Couldn't insert:Show", title: "Couldn't insert", body: "Click: Show", level: "error", timeout: TOAST_HOLD_MS, action: { name: "herdr-voice.act" } });
+  assert.deepEqual(note, { key: "note:Couldn't insert:Show", title: "Couldn't insert", body: "Click: Show", level: "error", timeout: DURATION.note + TOAST_SLACK_MS, click: "act" });
   const plain = view({ kind: "note", level: "info", text: "Focus a terminal to dictate" });
   assert.equal(plain.title, "Focus a terminal to dictate");
-  assert.equal(plain.action, undefined);
+  assert.equal(plain.click, undefined);
   assert.equal(plain.body, undefined);
   // The switched notice, said once when “Herdr” shows: the key works, and its button adds the mic.
   const notice = view(noticeForm(NOTICE.switched));
   assert.equal(notice.title, "This layout has no mic · the key still dictates");
   assert.equal(notice.body, "Click: Add the mic");
+  assert.equal(notice.timeout, DURATION.notice + TOAST_SLACK_MS);
+});
+
+test("a click on a finished dictation's notification never starts one (review of #76, 1)", () => {
+  const ends = [{ kind: "inserted" }, { kind: "discarded" }, { kind: "busy", text: "Busy · in t2" }, { kind: "note", level: "error", text: "Couldn't insert", action: { label: "Show", command: "show" } }, noticeForm(NOTICE.switched)];
+  for (const form of ends) {
+    const c = new Control();
+    c.show(form);
+    const t = toastFor(c.view({ hovered: true }));
+    if (!t.click) continue;
+    const action = toastAction(t.click, "c-1-1");
+    // "Voice: start or finish" is `mod.open`; the mic's toggle starts one.
+    assert.notEqual(action.name, "mod.open", `${form.kind}: not the palette's start`);
+    assert.notEqual(action.name, "herdr-voice.toggle", `${form.kind}: not the key`);
+  }
+  assert.deepEqual(toastAction("settings", "c-1-1"), { name: "herdr-voice.popup" }, "“Voice: settings”, which offers Add the mic");
+});
+
+test("a notification's click counts only while it is the toast mic's notification shown now (review of #76, 5)", () => {
+  assert.deepEqual(toastAction("cancel", "c-ab-3"), { name: "herdr-voice.toast:c-ab-3:cancel" });
+  assert.deepEqual(toastAction("act", "c-ab-3"), { name: "herdr-voice.toast:c-ab-3:act" });
+  assert.equal(toastClick("toast:c-ab-3:cancel", "c-ab-3"), "cancel");
+  assert.equal(toastClick("toast:c-ab-3:act", "c-ab-3"), "act");
+  // An older notification of this copy, or one a copy that crashed left behind: nothing.
+  assert.equal(toastClick("toast:c-ab-2:cancel", "c-ab-3"), null);
+  assert.equal(toastClick("toast:c-zz-1:cancel", "c-ab-3"), null);
+  assert.equal(toastClick("toast:c-ab-3:cancel", null), null, "none shown");
+  assert.equal(toastClick("toast:c-ab-3:toggle", "c-ab-3"), null, "only cancel and act");
+  assert.equal(toastClick("cancel", "c-ab-3"), null);
 });
 
 test("on “Herdr”, the mic at rest posts nothing", () => {
@@ -436,6 +477,28 @@ test("on “Herdr”, the mic at rest posts nothing", () => {
   assert.equal(toastFor(c.view()), null);
   c.noMic = true;
   assert.equal(toastFor(c.view()), null);
+});
+
+test("a cancel while the start is unanswered is kept, and the session is cancelled as soon as it has an id (review of #76, 3)", () => {
+  const c = new Control();
+  assert.equal(c.cancelStart(), false, "nothing starting");
+  c.attempt("t1");
+  assert.equal(c.cancelStart(), true);
+  assert.equal(c.view({ hovered: true }).text, "Cancelling", "it says so, and offers no second cancel");
+  assert.equal(c.view({ hovered: true }).cancel, false);
+  // Earful answers: the session is ours, to cancel at once.
+  assert.equal(c.started("d-1", "t1"), true, "cancel it now");
+  assert.equal(c.cancelling, "d-1", "its end shows Discarded");
+  // Its state may say recording before the cancel lands: the control never shows it recording.
+  c.applyState({ sessions: [session("recording")], last_outcome: null });
+  assert.equal(c.view({ hovered: true }).kind, "starting");
+  assert.equal(c.view({ hovered: true }).text, "Cancelling");
+  // A start nobody cancelled is not.
+  const d = new Control();
+  d.attempt("t1");
+  assert.equal(d.started("d-2", "t1"), false);
+  d.applyState({ sessions: [session("recording", { id: "d-2" })], last_outcome: null });
+  assert.equal(d.view().kind, "recording");
 });
 
 test("“Voice: press the message's button” with no button shown says so", () => {

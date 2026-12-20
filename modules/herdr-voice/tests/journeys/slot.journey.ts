@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
-import type { Earful, Herdr } from "../../../../scripts/journeys/journey.ts";
+import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
 import { agentReady, dictateInSlot, expectEmptySlot, expectSlot, mod, openSettings, options, palette, popup, pressMessageButton, sharedValue } from "./helpers.ts";
 
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
@@ -21,6 +21,40 @@ async function start(earful: Earful) {
     audio: { source: "wav", path: earful.writeTone(120) },
     open_until: "mic-open",
     transcripts: [{ result: "text", text, delay_ms: 200, until: "transcribed" }],
+  });
+}
+
+/**
+ * Runs the click of the mod's notification on "Herdr": the command herdr's toast runs when it is clicked
+ * (`run(action.name)`), which the mod records. herdr's status gives no overlay's bounds, so no pointer can find it.
+ */
+async function clickToast(herdr: Herdr): Promise<void> {
+  const shown = ((herdr.shared(`journey.shown.${mod}`) as { shown?: string[] } | undefined)?.shown ?? []).find((w) => w.startsWith("click:"));
+  if (!shown) throw new Error("the mod's notification has no click");
+  await herdr.do(shown.slice("click:".length));
+}
+
+/** Restarts herdr and waits until it shows "Herdr" again: it answers nothing meanwhile. */
+async function restart(herdr: Herdr): Promise<void> {
+  await herdr.do("app.restart", {}).catch(() => {});
+  await herdr.waitFor(async () => (await herdr.status().catch(() => null))?.layout === "main", waitMs, "herdr to be back on “Herdr”");
+  await expect(herdr).toShowLayout("main");
+}
+
+/** On "Herdr": a dictation by key, recording. */
+async function recordOnMain(herdr: Herdr, journey: Journey, earful: Earful, terminal: string, id: string): Promise<void> {
+  await journey.note(`main-${id}`, "herdr shows its own layout “Herdr”", async () => {
+    await herdr.do("layout.switch", { name: "main" });
+    await expect(herdr).toShowLayout("main");
+    await expect(herdr).toShowInMod(mod, "This layout has no mic · the key still dictates");
+  });
+  await journey.you(`press-key-${id}`, "You press Ctrl+Space in the agent's pane", async () => {
+    await herdr.do("pane.focus", { terminal });
+    await herdr.key("space", "Control_L");
+  });
+  await journey.service(`recording-${id}`, "The microphone opens: the notification says “Recording”", async () => {
+    earful.release("mic-open");
+    await expect(herdr).toShowInMod(mod, "Recording");
   });
 }
 
@@ -166,17 +200,25 @@ test.describe("J1.8 Without the mic", () => {
     await journey.check("transcribing-main", "The notification says “Transcribing”", () => expect(herdr).toShowInMod(mod, "Transcribing"));
     await journey.outcome("inserted-main", "The text is in the agent's input; the notification says so, and that a click adds the mic", async () => {
       earful.release("transcribed");
-      await expect(herdr).toShowInMod(mod, "Inserted");
-      await expect(herdr).toShowInMod(mod, "This layout has no mic · click to add it");
+      // Kept for the next step, which runs its click.
+      await expect(herdr).toShowInMod(mod, "Inserted", { keep: true });
+      await expect(herdr).toShowInMod(mod, "This layout has no mic · click to add it", { keep: true });
       await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
     });
-    await journey.check("main-at-rest", "Then nothing shows: no notification of the mod's is left", () => expect(herdr).toShowInMod(mod, "nothing"));
-    await journey.you("restart-main", "You restart herdr, which opens on “Herdr”", async () => {
-      await herdr.do("app.restart", {}).catch(() => {});
-      // herdr answers nothing while it restarts.
-      await herdr.waitFor(async () => (await herdr.status().catch(() => null))?.layout === "main", waitMs, "herdr to be back on “Herdr”");
-      await expect(herdr).toShowLayout("main");
+    await journey.you("click-inserted", "You click the notification", () => clickToast(herdr));
+    await journey.outcome("settings-from-inserted", "The settings open and offer “Add the mic”; no dictation starts", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+      await expect(herdr).not.toShowInMod(mod, "Starting");
+      await expect(herdr).not.toShowInMod(mod, "Recording");
     });
+    // The mod's window on "Herdr" is an overlay of the mod too, so the check after this one tells that the settings closed.
+    await journey.you("close-settings-main", "You close the settings", () => herdr.key("Escape"));
+    await journey.check("main-at-rest", "Then nothing shows: the mod's notification is closed, not only out of date", async () => {
+      await expect(herdr).toShowInMod(mod, "nothing");
+      await expect(herdr).not.toShowOverlay("toast");
+    });
+    await journey.you("restart-main", "You restart herdr, which opens on “Herdr”", () => restart(herdr));
     await journey.check("catcher-back", "herdr opened the mod's window with “Herdr” again; it has said nothing yet", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(mod, "nothing");
@@ -185,13 +227,55 @@ test.describe("J1.8 Without the mic", () => {
       await herdr.do("pane.focus", { terminal });
       await herdr.key("space", "Control_L");
     });
-    await journey.check("recording-after-restart", "The key dictates as before the restart", () => expect(herdr).toShowInMod(mod, "Recording"));
-    await journey.you("cancel-main", "You open the palette and choose “Voice: cancel”", () => palette(herdr, "Voice: cancel"));
-    await journey.outcome("discarded-main", "The notification says “Discarded”", () => expect(herdr).toShowInMod(mod, "Discarded"));
+    await journey.check("recording-after-restart", "The key dictates as before the restart", () => expect(herdr).toShowInMod(mod, "Recording", { keep: true }));
+    await journey.you("click-recording", "You click the “Recording” notification", () => clickToast(herdr));
+    await journey.outcome("discarded-main", "The dictation is cancelled: the notification says “Discarded”, and nothing is typed", async () => {
+      await expect(herdr).toShowInMod(mod, "Discarded");
+      await expect(herdr).not.toShowInTerminal(terminal, `${text}${text}`);
+    });
     await journey.you("palette-main", "You open the palette and choose “Voice: settings”", () => palette(herdr, "Voice: settings"));
     await journey.outcome("add-offered-main", "The settings say there is no mic here and offer “Add the mic”", async () => {
       await expect(herdr).toShowOverlay(mod);
       await expect(herdr).toShowInMod(popup, "Add the mic");
+    });
+  });
+
+  test("Herdr's own Herdr layout: herdr restarts while you dictate", async ({ herdr, journey, earful }) => {
+    await start(earful);
+    const terminal = await agentReady(herdr, journey);
+    await recordOnMain(herdr, journey, earful, terminal, "restart");
+    await journey.you("restart-recording", "herdr restarts while you dictate", { branch: "restart while recording" }, () => restart(herdr));
+    await journey.check("restart-toast-gone", "The notification of the copy herdr closed is gone", () => expect(herdr).not.toShowOverlay("toast"));
+    await journey.you("finish-after-restart", "You press Ctrl+Space in the agent's pane to finish", async () => {
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("transcribing-after-restart", "The mod takes the dictation over: “Transcribing”", () => expect(herdr).toShowInMod(mod, "Transcribing"));
+    await journey.outcome("inserted-after-restart", "The text lands in the agent's input, where you started", async () => {
+      earful.release("transcribed");
+      await expect(herdr).toShowInMod(mod, "Inserted");
+      await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
+    });
+  });
+
+  test("Herdr's own Herdr layout: you switch layouts while you dictate", async ({ herdr, journey, earful }) => {
+    await start(earful);
+    const terminal = await agentReady(herdr, journey);
+    await recordOnMain(herdr, journey, earful, terminal, "switch");
+    await journey.you("switch-recording", "You switch to herdr's “Terminals” while you dictate", { branch: "switch while recording" }, () => herdr.do("layout.switch", { name: "terminals" }));
+    await journey.check("switch-toast-gone", "herdr shows “Terminals + key”; the notification is gone", async () => {
+      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).not.toShowOverlay("toast");
+    });
+    await journey.you("finish-after-switch", "You press Ctrl+Space in the agent's pane to finish", async () => {
+      await herdr.do("pane.focus", { terminal });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("transcribing-after-switch", "The spot takes the dictation over: “Transcribing”", () => expectSlot(herdr, "Transcribing"));
+    await journey.outcome("inserted-after-switch", "The text lands in the agent's input, where you started", async () => {
+      earful.release("transcribed");
+      await expectSlot(herdr, "inserted");
+      await expect(herdr).toShowInTerminal(terminal, `> ${text}`);
     });
   });
 

@@ -172,42 +172,61 @@ export function noticeForm(notice) {
 }
 
 /**
- * How long a notification on "Herdr" may stay: the mod closes each one when the control shows something else, so
- * this only bounds one herdr-app keeps after the mod has gone.
+ * How long a notification on "Herdr" may stay (review of #76, 5). The mod closes each one when the control shows
+ * something else, so this only bounds one a copy left behind (it crashed, or the mod reloaded): a result or a note
+ * as long as its form, a dictation as long as it may record, and `TOAST_SLACK_MS` more; Starting `TOAST_START_MS`.
  */
-export const TOAST_HOLD_MS = 15 * 60_000;
-
-const CANCEL = { name: "herdr-voice.cancel" };
-const ACT = { name: "herdr-voice.act" };
-const OPEN_SETTINGS = { name: "mod.open", args: { name: "herdr-voice" } };
+export const TOAST_SLACK_MS = 2_000;
+export const TOAST_START_MS = 60_000;
 
 /**
  * herdr's "Herdr" (`main`) takes no slot (lib/placement.js keepSlot), so there the control is herdr notifications
- * (design 24): `view` (Control.view, drawn as a copy without the mic draws it) as one notification, or null for
- * none. `key` changes only when the words do, so the meter and the countdown, which a notification cannot show,
- * post nothing new. A click runs the mic's ×, or the note's button ("act"); after an insert it opens the settings,
- * which offer "Add the mic".
+ * (design 24): `view` (Control.view as the hovered mic, drawn as a copy without the mic draws it) as one
+ * notification, or null for none. `key` changes only when the words do, so the meter and the countdown, which a
+ * notification cannot show, post nothing new. `click`: "cancel" (the mic's ×), "act" (the note's button) or
+ * "settings" (after an insert: the settings, which offer "Add the mic"); none when the state can't be cancelled.
+ * `ms`: the form's time; `limitMs`: the recording's limit.
  */
-export function toastFor(view) {
-  const toast = (key, title, extra = {}) => ({ key, title, ...extra, level: extra.level ?? "info", timeout: TOAST_HOLD_MS });
+export function toastFor(view, { ms, limitMs = 300_000 } = {}) {
+  const toast = (key, title, timeout, extra = {}) => ({ key, title, ...extra, level: extra.level ?? "info", timeout });
+  const ongoing = limitMs + TOAST_SLACK_MS;
+  const ended = (kind) => (ms ?? DURATION[kind] ?? DURATION.note) + TOAST_SLACK_MS;
+  const cancel = (can) => (can ? { body: "Click to cancel", click: "cancel" } : {});
   switch (view?.kind) {
     case "starting":
-      return toast("starting", "Starting", { body: "Click to cancel", action: CANCEL });
+      // Before Earful has answered too: the cancel waits for the session (Control.cancelStart).
+      return toast(`starting:${view.text}`, view.text, TOAST_START_MS, cancel(!view.cancelled));
     case "recording":
-      return toast("recording", "Recording", { body: "Press the key again to finish · click to cancel", action: CANCEL });
+      return toast("recording", "Recording", ongoing, { body: "Press the key again to finish · click to cancel", click: "cancel" });
     case "transcribing":
-      return toast("transcribing", "Transcribing", { body: "Click to cancel", action: CANCEL });
+      return toast(`transcribing:${view.text}`, view.text, ongoing, cancel(view.cancel === true));
     case "busy":
-      return toast(`busy:${view.text}`, view.text, { body: "Click to cancel", action: CANCEL });
+      return toast(`busy:${view.text}`, view.text, ended("busy"), cancel(true));
     case "discarded":
-      return toast("discarded", "Discarded");
+      return toast("discarded", "Discarded", ended("discarded"));
     case "inserted":
-      return toast("inserted", "Inserted", { body: "This layout has no mic · click to add it", level: "success", action: OPEN_SETTINGS });
+      return toast("inserted", "Inserted", ended("inserted"), { body: "This layout has no mic · click to add it", level: "success", click: "settings" });
     case "note":
-      return toast(`note:${view.text}:${view.action?.label ?? ""}`, view.text, { level: view.level, ...(view.action ? { body: `Click: ${view.action.label}`, action: ACT } : {}) });
+      return toast(`note:${view.text}:${view.action?.label ?? ""}`, view.text, ended("note"), { level: view.level, ...(view.action ? { body: `Click: ${view.action.label}`, click: "act" } : {}) });
     default:
       return null;
   }
+}
+
+/**
+ * The command a notification's `click` runs. Cancel and a note's button name the notification (`token`), so the
+ * toast mic acts only on the one it shows now (`toastClick`): an older one, or one a crashed copy left, does
+ * nothing (review of #76, 5). "settings" is "Voice: settings", never the palette's start (review of #76, 1).
+ */
+export function toastAction(click, token) {
+  if (click === "settings") return { name: "herdr-voice.popup" };
+  return { name: `herdr-voice.toast:${token}:${click}` };
+}
+
+/** The click of `command` (`toast:<token>:<click>`, herdr-voice's part of it) if it is the notification `token`'s. */
+export function toastClick(command, token) {
+  const m = /^toast:([^:]+):(cancel|act)$/.exec(String(command));
+  return m && token && m[1] === token ? m[2] : null;
 }
 
 /** "Voice: press the message's button" when no message with a button shows. */
@@ -265,6 +284,8 @@ export class Control {
     this.last = null;
     /** The dictation this copy asked Earful to cancel (× or a press while starting). */
     this.cancelling = null;
+    /** Our dictation, cancelled before `dictation.start` answered (`cancelStart`). */
+    this.startCancelled = null;
     /**
      * A cancel of our dictation this copy did not ask for: Earful stopping (`pkill earful`) cancels it and then
      * closes the connection, so it is a lost dictation if the connection closes next, else "Discarded".
@@ -333,10 +354,30 @@ export class Control {
     this.levels.fill(0);
   }
 
-  /** `dictation.start` answered with `id`; `practice`: setup's practice dictation (sink `return`, no terminal). */
+  /**
+   * `dictation.start` answered with `id`; `practice`: setup's practice dictation (sink `return`, no terminal).
+   * Returns true when a cancel came while it was unanswered (`cancelStart`): the caller cancels it now.
+   */
   started(id, terminal, { practice = false } = {}) {
+    const cancelled = this.starting?.cancelled === true;
     this.starting = null;
     this.mine = { id, terminal, ...(practice ? { practice } : {}) };
+    if (cancelled) {
+      this.cancelling = id;
+      this.startCancelled = id;
+    }
+    return cancelled;
+  }
+
+  /**
+   * A cancel while the start is unanswered (finding Earful, starting it, `dictation.start`): kept, so the session
+   * is cancelled as soon as it has an id (`started`), and never shows recording (review of #76, 3). Returns
+   * whether there was such a start.
+   */
+  cancelStart() {
+    if (!this.starting || this.mine) return false;
+    this.starting.cancelled = true;
+    return true;
   }
 
   /**
@@ -445,6 +486,10 @@ export class Control {
     if (this.waiting && (session || this.starting || this.mine)) return { size: "small", kind: "transcribing", text: RECONNECTING, cancel: false, width: this.smallWidth(RECONNECTING, false) };
     if (session || this.starting || this.mine) {
       const state = session?.state ?? STATE.starting;
+      // Cancelled before Earful answered: it says so until the session ends, even if it began to record.
+      if (this.starting?.cancelled || (this.startCancelled && this.startCancelled === this.mine?.id && (state === STATE.starting || state === STATE.recording))) {
+        return { size: "small", kind: "starting", text: "Cancelling", cancel: false, cancelled: true, width: this.smallWidth("Cancelling", false) };
+      }
       if (state === STATE.starting) return { size: "small", kind: "starting", text: "Starting", cancel: Boolean(ctx.hovered && session), width: this.smallWidth("Starting", Boolean(ctx.hovered && session)) };
       if (state === STATE.recording) {
         const remaining = session.limit_ms - session.recorded_ms;

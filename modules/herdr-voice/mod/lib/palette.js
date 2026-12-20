@@ -7,12 +7,23 @@
 /**
  * What "Voice: start or finish" does: `setup` until setup has ended (`setupDone`), `toggle` (forwarded to the mic,
  * which starts or finishes) when a copy of the mic is in the shown layout (`mic`: `shown` or `hidden`, from
- * placement.js `micIn`) or runs as the mod's window on "Herdr" (`window`), else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold
- * is armed) the mic takes it too, as it takes the key, and starts the practice dictation.
+ * placement.js `micIn`) or runs as the mod's window on "Herdr" in this window (`window`, `herdrWindowStarts`),
+ * else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold is armed) the mic takes
+ * it too, as it takes the key, and starts the practice dictation.
  */
 export function paletteStart({ setupDone, mic, practice = false }) {
   // Setup's practice waits for the key or a click on the mic: the entry does the same (review of #51).
   if (practice && mic) return "toggle";
   if (!setupDone) return "setup";
   return mic ? "toggle" : "settings";
+}
+
+/**
+ * Whether "Voice: start or finish" goes to the mod's window on herdr's "Herdr" (main.js ToastMic): the shown layout
+ * is "Herdr", not left out with "Not here" (`optOut`), and a copy runs in this window (`activeCopy`, lib/leader.js
+ * `copyRuns` with `active`). A mic in another window never takes it: it would dictate into a pane the person is not
+ * looking at (review of #76, 2).
+ */
+export function herdrWindowStarts({ layout, optOut, activeCopy }) {
+  return layout === "main" && !(Array.isArray(optOut) && optOut.includes("main")) && activeCopy === true;
 }
