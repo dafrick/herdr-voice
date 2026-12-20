@@ -21,31 +21,42 @@ Measured on 2026-12-20 from the last 100 CI runs and one local run:
 
 ### 1. One mapping, in `scripts/check/quick.ts`
 
-`plan(paths, order, rustModules)` is a pure function. Each changed path takes the first group that matches:
+`plan(paths, context)` is a pure function. Each changed path takes the first group that matches:
 
 1. **Full suite** (`fullSuite`): justfiles, the flake and `nix/`, the toolchain, `.cargo/`, the dev container,
    `scripts/check/` and `scripts/lib/`, `.github/`, the hooks, every lock file and `package.json`, and the settings
-   of cargo-deny, gitleaks and git. A path no rule names lands here too, and the output names it.
-2. **Rules** (`rules`), first match wins: docs, plans and records run nothing beyond the text checks; Earful's
-   supply chain runs `vet-check`; its protocol runs the schema and client checks; a manifest runs the dependency
-   checks; the mod runs its tests and herdr-app's checks; the scripts run `script-test` and `script-type-check`. Any
-   other file in a module with a `Cargo.toml` runs that module's rustfmt, clippy and tests, `cli-check` and
-   `protocol-needs-check`.
+   of cargo-deny, gitleaks and git. So does every script a check runs or imports (`checkScriptsIn`: the check
+   scripts and `checkEntries`, followed through their imports), such as `scripts/dev.ts`, `scripts/release.ts` and
+   `scripts/journeys/select.ts`, which quick-check itself relies on. A path no rule names lands here too, and the
+   output names it.
+2. **Rules** (`rules`). They add up: a path runs the steps of every rule that matches it, so the protocol's
+   `Cargo.toml` runs both the protocol checks and the dependency checks. Docs, plans and records run nothing beyond
+   the text checks; Earful's supply chain runs `vet-check`; its protocol runs the schema and client checks; a
+   manifest runs the dependency checks; the mod runs its tests and herdr-app's checks.
+3. **Fallbacks**, only for a path no rule matched: the mod's other files run its tests, the other scripts run
+   `script-test` and `script-type-check`, and any other file of a module with a `Cargo.toml` runs that module's
+   rustfmt, clippy and tests, `cli-check` and `protocol-needs-check` (and for Earful `aws-lc-check`).
 
 The text checks (`alwaysRun`: lock, spec, adr, docs, module, just, secrets, suppress and timing) run on every push.
 Each reads the whole tree in seconds, so they run in full rather than on the changed files; that is stricter and
-needs no file arguments.
+needs no file arguments. No changed path at all runs the full suite: quick-check never runs less because it found
+nothing.
 
 Granularity is the module, not the crate: Earful's crates depend on one another and `earful-test` is one recipe.
 `fmt-check` and `lint-check` take module names; with none they check every module, as `just check` calls them.
 
-Steps run in the order of `check_steps`, with `test` expanded into its parts, and a step not in that list is left
-out. A test runs the mapping over every tracked file and fails on one it does not know, so a new folder gets a rule
-in the change that adds it.
+Steps run in the order of `check_steps`, with `test` expanded into its parts. Tests on the real repo keep the
+mapping whole in both directions: every tracked file is known, every step a rule names is in `check_steps`, every
+step of `check_steps` has a rule or is CI's alone (`ciOnly`: `journey-check`), and `checkEntries` names every script
+a check recipe runs.
 
 ### 2. What changed
 
-The same rule as the journey selection (`changedFiles` in `scripts/journeys/select.ts`): the diff from the merge base
+In the hook, what is pushed: lefthook passes git's refs on stdin (`use_stdin`), and each pushed commit is diffed
+against the remote's old commit, or for a new branch against its merge base with `origin/main`, plus the working
+tree's changes, since the checks run on the working tree. A pushed ref that is not HEAD, a tag, or a diff git cannot
+make runs the full suite; a push that only deletes refs checks nothing. Run by hand, `just quick-check` uses the same
+rule as the journey selection (`changedFiles` in `scripts/journeys/select.ts`): the diff from the merge base of HEAD
 with `origin/main`, with the working tree and untracked files. Without `origin/main` the full suite runs.
 
 ### 3. CI by changed paths
