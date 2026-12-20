@@ -623,21 +623,8 @@ impl Worker {
             }
             return Err(TranscribeError::Cancelled);
         }
-        let result = match result {
-            Ok(result) => result,
-            // A decode stopped at the generation budget, or once its output began repeating, keeps what it decoded
-            // before (one copy of a repeat), as whisper.cpp returned it.
-            Err(
-                transcribe_cpp::Error::OutputTruncated {
-                    partial: Some(partial),
-                    ..
-                }
-                | transcribe_cpp::Error::OutputRepetition {
-                    partial: Some(partial),
-                    ..
-                },
-            ) => *partial,
-            Err(e) => return Err(TranscribeError::Inference(e.to_string())),
+        let Some(result) = run_outcome(result)? else {
+            return Ok(Transcript::NoSpeech);
         };
         let segments = segments_of(&result);
         #[cfg(any(test, feature = "test-mode"))]
@@ -651,6 +638,29 @@ impl Worker {
                 .collect();
         }
         Ok(silence::decide(&segments, audio, threshold))
+    }
+}
+
+/// What a run's result means: the transcript to decide on, `None` for no speech, or an inference error. A decode
+/// stopped at the generation budget, or once its output began repeating, keeps what it decoded before (one copy of
+/// a repeat), as whisper.cpp returned it; audio too short for the engine is no speech.
+fn run_outcome(
+    result: Result<transcribe_cpp::Transcript, transcribe_cpp::Error>,
+) -> Result<Option<transcribe_cpp::Transcript>, TranscribeError> {
+    match result {
+        Ok(result) => Ok(Some(result)),
+        Err(
+            transcribe_cpp::Error::OutputTruncated {
+                partial: Some(partial),
+                ..
+            }
+            | transcribe_cpp::Error::OutputRepetition {
+                partial: Some(partial),
+                ..
+            },
+        ) => Ok(Some(*partial)),
+        Err(transcribe_cpp::Error::InputTooShort(_)) => Ok(None),
+        Err(e) => Err(TranscribeError::Inference(e.to_string())),
     }
 }
 
