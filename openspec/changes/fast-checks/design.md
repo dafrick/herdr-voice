@@ -135,9 +135,10 @@ when the two sets share a file, or when `main`'s changes include a full-suite pa
 result still holds and the pull request can merge as it is. This only helps once the owner turns off "Require
 branches to be up to date" in the `main` ruleset.
 
-A semantic conflict between unrelated files can still turn `main` red. `main-red.yml` runs when CI completes on
-`main` with a failure and opens one issue labelled `main-red`, assigned to the owner, or comments on the open one.
-It has `issues: write` only, checks out `main`, and runs no pull request code.
+A semantic conflict between unrelated files can still turn `main` red. A `main-red` job in `ci.yml` runs when a job
+of a push to `main` failed, and opens one issue labelled `main-red`, assigned to the repository's owner, or comments
+on the open one (`just main-red-report`). A job in the same run, rather than a `workflow_run` workflow, needs no
+trigger that runs with write access on another run's behalf; it has `issues: write` only and runs on `main`'s code.
 
 ## Risks
 

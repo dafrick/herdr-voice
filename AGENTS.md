@@ -7,6 +7,8 @@
 - Commands: run `just help` first. Before every push the hook runs `just quick-check`, the checks your change can
   affect; see it pass and never skip it. `just check` runs everything, as CI does. Never push to find out whether
   CI passes.
+- Merging: rebase a pull request only when `just rebase-verify <pr>` says so, and merge nothing while a `main-red`
+  issue is open ("Merging" in CONTRIBUTING).
 - Decisions: before changing a file, run `just adr-list <path>` and read the summaries of the records that apply
   ([`docs/adrs/`](docs/adrs/)). Read the rest of a record only when you need it.
 - Finishing a change: tick its tasks in the pull requests that do them, except the last: a pull request of its own

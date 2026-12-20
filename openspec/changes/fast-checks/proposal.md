@@ -26,7 +26,7 @@ one CI round for a code one, and `main` kept green.
 - **Rebase only when it matters.** GitHub's merge queue is not available to a repository owned by a personal
   account. Instead, `just rebase-verify <pr>` says whether a pull request must be rebased before it merges: when it
   touches files `main` changed since CI tested it, or when `main` changed something every check depends on. A
-  workflow opens or updates one `main-red` issue, assigned to the owner, when CI fails on `main`.
+  CI job opens or updates one `main-red` issue, assigned to the owner, when CI fails on `main`.
 
 ## Capabilities
 
@@ -41,7 +41,7 @@ None.
 ## Impact
 
 - **New:** `scripts/check/quick.ts` and its tests, `just quick-check`; the rebase script and `just rebase-verify`;
-  `.github/workflows/main-red.yml`.
+  the `main-red` job in `ci.yml`.
 - **Changed:** `lefthook.yml`, `justfile` (`fmt-check` and `lint-check` take module names), `scripts/check/rust.ts`,
   `scripts/check/just.ts`, `.github/workflows/*`, `modules/earful/tests/models/PATHS`, AGENTS.md, CONTRIBUTING.md.
 - **The owner:** turns off "Require branches to be up to date before merging" in the `main` ruleset once the rebase
