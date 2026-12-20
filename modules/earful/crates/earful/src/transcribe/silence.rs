@@ -354,6 +354,36 @@ mod tests {
     }
 
     #[test]
+    fn a_softer_last_segment_of_continuous_speech_is_kept() {
+        // Nearly all speech: the 10th percentile is a speech frame, so the floor term is capped (at the gate's
+        // -40 dBFS) and a last phrase 12 dB below the rest is still sound.
+        let mut audio = tone(0.1, 3000);
+        audio.extend(tone(0.025, 600));
+        let threshold = sound_threshold(&audio);
+        assert!(threshold <= GATE_RMS * GATE_ABOVE_FLOOR, "{threshold}");
+        assert!(keeps(&at(", thanks.", 3000, 3600), &audio, threshold));
+    }
+
+    #[test]
+    fn slow_drift_and_thumps_are_not_sound() {
+        // Over silence: a slow DC drift (0 to 0.3 in 2 s) and a mic-handling thump (a 200 ms half-sine of 0.2)
+        // hold no speech band energy, so invented text over them is dropped.
+        let drift: Vec<f32> = (0..32_000).map(|i| 0.3 * i as f32 / 32_000.0).collect();
+        assert!(!keeps(&seg(" Thank you."), &drift, sound_threshold(&drift)));
+        let mut thump = vec![0.0; 16_000];
+        thump.extend((0..3_200).map(|i| 0.2 * (std::f32::consts::PI * i as f32 / 3_200.0).sin()));
+        thump.extend(vec![0.0; 16_000]);
+        assert!(!keeps(&seg(" Thank you."), &thump, sound_threshold(&thump)));
+        // Speech riding on the drift is still sound.
+        let on_drift: Vec<f32> = drift
+            .iter()
+            .zip(tone(0.01, 2000))
+            .map(|(d, t)| d + t)
+            .collect();
+        assert!(keeps(&seg(" Yes."), &on_drift, sound_threshold(&on_drift)));
+    }
+
+    #[test]
     fn the_threshold_is_the_whole_recordings() {
         // A span that is all speech is not measured against its own floor: a steady tone alone has no frame above
         // its own floor, but it is sound against the silence around it.

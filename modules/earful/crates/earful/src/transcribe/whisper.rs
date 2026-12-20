@@ -771,6 +771,18 @@ mod tests {
     }
 
     #[test]
+    fn audio_too_short_for_the_engine_is_no_speech() {
+        // A very short voice span, or a straight-to-model case, is not an error (`error_inference`).
+        let too_short = transcribe_cpp::Error::InputTooShort("audio is 0.1 s".into());
+        assert!(matches!(run_outcome(Err(too_short)), Ok(None)));
+        let other = transcribe_cpp::Error::Busy("busy".into());
+        assert!(matches!(
+            run_outcome(Err(other)),
+            Err(TranscribeError::Inference(_))
+        ));
+    }
+
+    #[test]
     fn languages_resolve_to_whispers_own_codes() {
         assert_eq!(static_language(Some("de")), Some("de"));
         assert_eq!(static_language(None), Some("auto"));
