@@ -381,8 +381,10 @@ test("without origin/main it cannot tell what changed, which runs every check", 
 });
 
 test("fmt-check and lint-check take module names, and refuse one that is not a Rust module", () => {
-  assert.deepEqual(workspacesOf(repoRoot, []), ["modules/clerical/Cargo.toml", "modules/earful/Cargo.toml"]);
-  assert.deepEqual(workspacesOf(repoRoot, ["earful"]), ["modules/earful/Cargo.toml"]);
+  assert.deepEqual(workspacesOf(repoRoot, []), ["modules/clerical/Cargo.toml", "modules/earful/Cargo.toml", "modules/earful/fuzz/Cargo.toml"]);
+  // A module's nested workspaces (its fuzz crate) are checked with it.
+  assert.deepEqual(workspacesOf(repoRoot, ["earful"]), ["modules/earful/Cargo.toml", "modules/earful/fuzz/Cargo.toml"]);
+  assert.deepEqual(workspacesOf(repoRoot, ["clerical"]), ["modules/clerical/Cargo.toml"]);
   assert.throws(() => workspacesOf(repoRoot, ["herdr-voice"]), /herdr-voice is not a module with a Cargo\.toml/);
 });
 

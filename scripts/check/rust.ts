@@ -12,16 +12,17 @@ import type { ToolProblem } from "../lib/tools.ts";
 export const suppressionLints = ["-D", "clippy::allow_attributes", "-D", "clippy::allow_attributes_without_reason"];
 
 /**
- * The workspaces of the named modules, or every one when none is named. A name that is not a Rust module throws, so a
- * typo cannot pass by checking nothing.
+ * The workspaces of the named modules, or every one when none is named. A module's workspaces are its own and any
+ * nested one, such as `modules/earful/fuzz`. A name that is not a Rust module throws, so a typo cannot pass by checking
+ * nothing.
  */
 export function workspacesOf(root: string, modules: string[]): string[] {
   const all = cargoWorkspaces(root);
   if (modules.length === 0) return all;
-  return modules.map((m) => {
+  return modules.flatMap((m) => {
     const manifest = `modules/${m}/Cargo.toml`;
     if (!all.includes(manifest)) throw new Error(`${m} is not a module with a Cargo.toml (${all.join(", ")})`);
-    return manifest;
+    return all.filter((w) => w === manifest || w.startsWith(`modules/${m}/`));
   });
 }
 
