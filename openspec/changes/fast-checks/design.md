@@ -119,7 +119,8 @@ Decision 7 shards them.
 ### 4. Caches saved only from `main`
 
 The Nix store, the Rust build and the models are restored on pull requests and saved only by runs on `main`, so the
-repository stays under 10 GB and `main`'s entries are not evicted. The `cargo-target` key splits into the toolchain
+repository stays under 10 GB and `main`'s entries are not evicted. The check job saves the x86_64 store; the ARM model test saves the
+aarch64 one, the only job on ARM, so it does not start cold. The `cargo-target` key splits into the toolchain
 part and the lock part: a run whose lock files changed restores the newest build of the same toolchain, compilers and
 flake, which is safe, since only the C toolchain makes an old build unsafe, and Cargo rebuilds what the lock changed.
 
