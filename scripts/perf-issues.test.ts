@@ -215,16 +215,16 @@ test("the missing-run issue: opens assigned to the owner, one comment per furthe
   assert.equal(f.issues.length, 1);
 });
 
-const machine: Machine = { id: "owner-1", timezone: "Europe/Berlin", window: { start: "03:30", end: "05:00" }, since: "2026-12-01" };
+const machine: Machine = { id: "owner-1", window_utc: "02:30-04:00", since: "2026-12-01" };
 
-test("the last night is the last window that has ended, in the machine's time zone", () => {
-  // 08:00 UTC is 09:00 in Berlin: tonight's window has ended.
-  assert.equal(lastNight(machine, new Date("2026-12-21T08:00:00Z")).night, "2026-12-21");
-  assert.equal(lastNight(machine, new Date("2026-12-21T08:00:00Z")).start.toISOString(), "2026-12-21T02:30:00.000Z");
-  // 03:30 UTC is 04:30 in Berlin, inside the window: the last ended one is yesterday's.
+test("the last night is the last window that has ended, in UTC, dated by the day it starts", () => {
+  assert.deepEqual(lastNight(machine, new Date("2026-12-21T08:00:00Z")), { night: "2026-12-21", start: new Date("2026-12-21T02:30:00Z") });
+  // Inside the window: the last ended one is yesterday's.
   assert.equal(lastNight(machine, new Date("2026-12-21T03:30:00Z")).night, "2026-12-20");
-  // Summer time.
-  assert.equal(lastNight(machine, new Date("2026-07-01T08:00:00Z")).start.toISOString(), "2026-07-01T01:30:00.000Z");
+  // A window across midnight is the night it starts on.
+  const late = { ...machine, window_utc: "23:30-01:00" };
+  assert.deepEqual(lastNight(late, new Date("2026-12-21T08:00:00Z")), { night: "2026-12-20", start: new Date("2026-12-20T23:30:00Z") });
+  assert.equal(lastNight(late, new Date("2026-12-21T00:30:00Z")).night, "2026-12-19");
 });
 
 test("the watch opens the missing-run issue only when no ingest run came for the machine's night", () => {
@@ -257,9 +257,11 @@ test("machines.json is read strictly", () => {
   assert.deepEqual(readMachines(file), [machine]);
   write([{ ...machine, id: "Owner 1" }]);
   assert.throws(() => readMachines(file), /id/);
-  write([{ ...machine, timezone: "Mars/Olympus" }]);
+  for (const window_utc of ["3:30-05:00", "02:30-24:00", "02:30", "02:30-02:30"]) {
+    write([{ ...machine, window_utc }]);
+    assert.throws(() => readMachines(file), /window_utc/, window_utc);
+  }
+  write([{ ...machine, timezone: "Europe/Berlin" }]);
   assert.throws(() => readMachines(file), /timezone/);
-  write([{ ...machine, window: { start: "05:00", end: "03:30" } }]);
-  assert.throws(() => readMachines(file), /window/);
   rmSync(dir, { recursive: true });
 });
