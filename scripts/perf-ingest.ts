@@ -9,11 +9,13 @@
 //   no successful `required` check run.
 // An accepted night is stored with each metric's median, taken here from the runs sent.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoRoot } from "./lib/repo.ts";
+import { ghCli, outDir, readMetrics } from "./perf.ts";
 import type { Metric, NightFile } from "./perf.ts";
+import { readMachines } from "./perf-report.ts";
 
 export type Refusal = "actor" | "ref" | "signature" | "schema" | "commit-not-on-main" | "commit-not-passed";
 
@@ -187,4 +189,56 @@ export function ingest(input: { night: string; signature: string; machine: strin
     ...(sent.rerun ? { rerun: { base: medians(sent.rerun.base), head: medians(sent.rerun.head) } } : {}),
   };
   return { night };
+}
+
+/** Whether `commit` is main or an ancestor of it (the compare API, `contents: read`). */
+function onMain(repo: string, commit: string): boolean {
+  const status = (JSON.parse(ghCli(["api", `repos/${repo}/compare/${commit}...main`])) as { status?: string }).status;
+  return status === "ahead" || status === "identical";
+}
+
+/** Whether `commit` has a successful `required` check run (`checks: read`). */
+function passed(repo: string, commit: string): boolean {
+  const runs = JSON.parse(ghCli(["api", `repos/${repo}/commits/${commit}/check-runs?check_name=required&per_page=100`])) as { check_runs: { conclusion: string | null }[] };
+  return runs.check_runs.some((r) => r.conclusion === "success");
+}
+
+/**
+ * `verify`, in perf-ingest.yml's ingest job: the inputs from the environment (never from the command line), the
+ * result in .dev/perf: `night.json` when accepted, `refused.json` with the machine (when listed) and the reason
+ * otherwise. Only the reason is printed.
+ */
+function verify(): void {
+  const env = process.env;
+  const repo = env.GITHUB_REPOSITORY;
+  if (!repo || !env.GITHUB_REPOSITORY_OWNER || !env.GITHUB_REF || !env.GITHUB_TRIGGERING_ACTOR) throw new Error("perf-ingest: the GitHub Actions variables are not set; this runs in GitHub Actions");
+  const machines = readMachines().map((m) => m.id);
+  const input = { night: env.EARFUL_PERF_NIGHT ?? "", signature: env.EARFUL_PERF_SIGNATURE ?? "", machine: env.EARFUL_PERF_MACHINE ?? "" };
+  const result = ingest(input, {
+    actor: env.GITHUB_TRIGGERING_ACTOR,
+    owner: env.GITHUB_REPOSITORY_OWNER,
+    ref: env.GITHUB_REF,
+    allowedSigners: join(repoRoot, "scripts/perf/allowed_signers"),
+    machines,
+    metrics: readMetrics(),
+    onMain: (c) => onMain(repo, c),
+    passed: (c) => passed(repo, c),
+  });
+  mkdirSync(outDir, { recursive: true });
+  if ("night" in result) {
+    writeFileSync(join(outDir, "night.json"), `${JSON.stringify(result.night, null, 2)}\n`);
+    console.log("perf-ingest: accepted");
+  } else {
+    const machine = machines.includes(input.machine) ? input.machine : null;
+    writeFileSync(join(outDir, "refused.json"), `${JSON.stringify({ machine, reason: result.refused })}\n`);
+    console.log(`perf-ingest: refused: ${result.refused}`);
+  }
+}
+
+if (import.meta.main) {
+  if (process.argv.slice(2).join(" ") !== "verify") {
+    console.error("usage: node scripts/perf-ingest.ts verify");
+    process.exit(2);
+  }
+  verify();
 }
