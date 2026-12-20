@@ -21,8 +21,8 @@ network to a remote X display, and a stuck download cannot be cancelled. The own
 - **Model integrity.** A Whisper model's SHA-256 is checked on the path a dictation takes to the file, on a blocking
   thread, cached by file identity, as the voice activity model already is. A model that fails it is shown as not
   installed. (The lint bans on unsound whisper-rs functions and the move to whisper.cpp 1.9.6 were removed on
-  2026-12-19: `switch-to-transcribe-cpp` replaces both crates. If no release ships that switch by 2027-03-31,
-  a new change, `whisper-cpp-fallback-upgrade`, takes up the upgrade.)
+  2026-12-19: `switch-to-transcribe-cpp` replaces both crates. No release ships whisper-rs; releases wait for
+  that switch.)
 - **Local server.** A first message over 4 KiB is refused before it is parsed, and `hello` is parsed into a typed
   struct. When the pending slots are full, the oldest pending connection is closed rather than the newest refused,
   and the hello timeout is shorter. The CLI checks the service's lock before trusting `connection.json`.

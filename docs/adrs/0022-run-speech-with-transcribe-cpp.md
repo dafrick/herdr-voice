@@ -7,7 +7,7 @@
 - Change: switch-to-transcribe-cpp
 - Supersedes: [0014](0014-whisper-cpp-and-llama-cpp.md)
 - Overrides: none
-- Enforced by: `deps-check`, `vet-check`, review
+- Enforced by: `deps-check`, `vet-check`, `test`, review
 
 ## Summary
 
@@ -73,6 +73,9 @@ package do not help, since a `-sys` crate's link directives apply to the whole p
 
 ## Consequences
 
+- No release ships whisper-rs, the first release included: the release build and its dry run refuse a dependency
+  graph that holds it (the release gate in `scripts/release.ts`, whose tests `test` runs), so releases wait for the
+  switch.
 - Transcription is faster on CPU and uses less memory; a damaged model fails cleanly instead of crashing the service.
 - Earful depends on a one-person upstream. Releases come every week or two, and each bump costs an audit. Earful
   watches its releases and issues, and reports security problems to the maintainer directly.

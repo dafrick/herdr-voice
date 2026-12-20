@@ -57,9 +57,9 @@ per-segment no-speech data, and the language lookup.
   an AI agent and marked pending until the owner approves each one on his audit review page. The whisper-rs and
   whisper-rs-sys exemptions go, and so do the entries of crates that only they used (fs_extra, bindgen, clang-sys
   and others the pull request lists).
-- **A fallback date.** If no Earful release ships transcribe.cpp by 2027-03-31, a new change,
-  `whisper-cpp-fallback-upgrade`, brings back the whisper.cpp 1.9.6 upgrade under the existing whisper-rs
-  exemptions, and covers those exemptions' end.
+- **No release ships whisper-rs**, the first release included (the owner, 2026-12-20). The release build and its
+  dry run refuse a dependency graph that holds whisper-rs or whisper-rs-sys, naming this change. Until the switch,
+  their exemptions are a bridge for development builds only. If the switch slips, releases wait for it.
 - **Process isolation, with dates.** transcribe.cpp moves into a worker process of its own. Its OpenSpec change is
   proposed by 2027-03-31, and it ships by 2027-06-19 or before any GGUF or user-supplied model, whichever comes
   first.

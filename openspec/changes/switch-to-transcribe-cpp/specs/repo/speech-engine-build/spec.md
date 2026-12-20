@@ -32,6 +32,22 @@ variant's holds none. `earful version --json` SHALL report the CPU features each
 - **WHEN** the release checks the variant
 - **THEN** it fails, naming the variant and the instructions found
 
+### Requirement: No release ships whisper-rs
+The release build and the release dry run SHALL refuse to build when the resolved dependency graph of a release
+target holds `whisper-rs` or `whisper-rs-sys`, with an error that names the switch to transcribe-cpp
+(`switch-to-transcribe-cpp`). The refusal SHALL come before anything is built.
+
+#### Scenario: A release before the switch
+- **GIVEN** `Cargo.lock` resolves `whisper-rs` for Earful
+- **WHEN** the release build or the release dry run starts
+- **THEN** it fails before building, saying that no release ships whisper-rs until `switch-to-transcribe-cpp`
+  lands
+
+#### Scenario: A release after the switch
+- **GIVEN** `Cargo.lock` holds neither `whisper-rs` nor `whisper-rs-sys`
+- **WHEN** the release dry run starts
+- **THEN** the gate passes and the build goes on
+
 ### Requirement: aarch64 before release
 No Earful release SHALL ship a new speech engine, or a new version of it, before its aarch64 build has passed the
 release's ELF check and smoke test and the model tests in CI.
