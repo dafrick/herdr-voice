@@ -36,11 +36,35 @@ export function uniqueNames(path: string): string[] {
 
 const textChecks = new Set(alwaysRun.map((s) => s.split(" ")[0]));
 
+/**
+ * The workflows `required` does not depend on, each with the recipes it runs: such a workflow counts only for those
+ * and for actions-check. A workflow not in the map (ci.yml, one it calls, one that could not be read), a shared action
+ * under `.github/actions/` and any other `.github/` file count as everything, as `ciFullSuite` has it.
+ */
+export type Workflows = Map<string, string[] | null>;
+
+/** The recipes a workflow's `run:` steps call (`nix develop -c just <recipe>`), in order, each once. */
+export function workflowSteps(text: string): string[] {
+  return [...new Set([...text.matchAll(/\bjust ([a-z][a-z0-9-]*)/g)].map((m) => m[1]))];
+}
+
+/** The local workflows a workflow calls (`uses: ./.github/workflows/<file>`): part of what it runs. */
+export function calledWorkflows(text: string): string[] {
+  return [...new Set([...text.matchAll(/uses:\s*\.\/(\.github\/workflows\/[^\s@#]+)/g)].map((m) => m[1]))];
+}
+
+/** The steps a narrowed workflow runs, or undefined when `f` is not one (see `Workflows`). */
+function workflowChecks(f: string, workflows: Workflows): string[] | undefined {
+  if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(f)) return undefined;
+  const steps = workflows.get(f);
+  return steps ? [...steps, "actions-check"] : undefined;
+}
+
 /** The checks beyond the text ones that `files` run, or null when one of them needs every check. */
-function checksOf(files: string[], ctx: Context): { checks: Map<string, string>; every: string | null } {
+function checksOf(files: string[], ctx: Context, workflows: Workflows): { checks: Map<string, string>; every: string | null } {
   const checks = new Map<string, string>();
   for (const f of [...files].sort()) {
-    const steps = stepsFor(f, ctx);
+    const steps = workflowChecks(f, workflows) ?? stepsFor(f, ctx);
     if (steps === null) return { checks, every: f };
     for (const s of steps) {
       const recipe = s.split(" ")[0];
@@ -50,16 +74,20 @@ function checksOf(files: string[], ctx: Context): { checks: Map<string, string>;
   return { checks, every: null };
 }
 
-/** A path CI runs every check for, a script a check uses, or a path quick-check cannot map. */
-function everyCheckPath(f: string, ctx: Context): boolean {
+/**
+ * A path CI runs every check for, a script a check uses, or a path quick-check cannot map; not a workflow `required`
+ * does not depend on, which counts only for what it runs (`Workflows`).
+ */
+function everyCheckPath(f: string, ctx: Context, workflows: Workflows): boolean {
+  if (workflowChecks(f, workflows)) return false;
   return [...fullSuite, ...ciFullSuite].some((g) => globMatches(g, f)) || ctx.selfScripts.has(f) || ctx.usedBy.has(f) || stepsFor(f, ctx) === null;
 }
 
 /** The decision from the files the pull request changes and the files `main` changed since the main CI tested. */
-export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mainDeleted: string[] = []): Verdict {
+export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mainDeleted: string[] = [], workflows: Workflows = new Map()): Verdict {
   if (mainFiles.length === 0) return { needed: false, why: "main has not changed since CI tested the pull request" };
   // A pull request that changes what the checks are never ran its checks on main's new files.
-  const changesChecks = [...prFiles].sort().find((f) => everyCheckPath(f, ctx));
+  const changesChecks = [...prFiles].sort().find((f) => everyCheckPath(f, ctx, workflows));
   if (changesChecks) return { needed: true, why: `the pull request changes ${changesChecks}, which every check depends on, and main changed since CI ran` };
   const deleted = [...mainDeleted].sort()[0];
   if (deleted) return { needed: true, why: `main deleted or renamed ${deleted} since CI ran, which the docs and link checks read` };
@@ -72,10 +100,10 @@ export function decide(prFiles: string[], mainFiles: string[], ctx: Context, mai
     return { needed: true, why: name.startsWith("ADR") ? `main and the pull request both add ${name}` : `main and the pull request both change ${name}` };
   }
   // What CI runs every check for, a script a check uses, or a path quick-check cannot map.
-  const everyCheck = [...mainFiles].sort().find((f) => everyCheckPath(f, ctx));
+  const everyCheck = [...mainFiles].sort().find((f) => everyCheckPath(f, ctx, workflows));
   if (everyCheck) return { needed: true, why: `main changed ${everyCheck} since CI ran, which every check depends on` };
-  const mine = checksOf(prFiles, ctx);
-  const theirs = checksOf(mainFiles, ctx);
+  const mine = checksOf(prFiles, ctx, workflows);
+  const theirs = checksOf(mainFiles, ctx, workflows);
   const both = [...theirs.checks.keys()].find((c) => mine.checks.has(c));
   if (both) {
     return { needed: true, why: `main changed ${theirs.checks.get(both)} and the pull request ${mine.checks.get(both)}: both run ${both}` };
@@ -148,7 +176,31 @@ export function verify(root: string, pr: string): Verdict {
   if (!tested) return { needed: true, why: "CI did not record the main it tested (the ci-base artifact); rebase to run it again" };
   git(root, ["fetch", "--quiet", "origin", "main", `pull/${pr}/head`]);
   const { prFiles, mainFiles, mainDeleted } = changedSince(root, head, tested, "origin/main");
-  return decide(prFiles, mainFiles, contextIn(root), mainDeleted);
+  return decide(prFiles, mainFiles, contextIn(root), mainDeleted, workflowsAt(root, prFiles, mainFiles, head, "origin/main"));
+}
+
+/**
+ * The changed workflows `required` does not depend on, with what each runs, read on its own side (the pull request's
+ * head, or main). ci.yml and every workflow it calls, on either side, stay out of the map, and so does a workflow
+ * that cannot be read there: they count as everything.
+ */
+export function workflowsAt(root: string, prFiles: string[], mainFiles: string[], head: string, main: string): Workflows {
+  const show = (ref: string, f: string) => {
+    const r = spawnSync("git", ["show", `${ref}:${f}`], { cwd: root, encoding: "utf8", env: cleanGitEnv() });
+    return r.status === 0 ? r.stdout : null;
+  };
+  const ci = ".github/workflows/ci.yml";
+  const required = new Set([ci, ...[head, main].flatMap((ref) => calledWorkflows(show(ref, ci) ?? ""))]);
+  const workflows: Workflows = new Map();
+  for (const [ref, files] of [[head, prFiles], [main, mainFiles]] as const) {
+    for (const f of files.filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f) && !required.has(f))) {
+      const text = show(ref, f);
+      // Read on both sides, a workflow keeps the recipes of both; unreadable on either, it counts as everything.
+      if (text === null || workflows.get(f) === null) workflows.set(f, null);
+      else workflows.set(f, [...new Set([...(workflows.get(f) ?? []), ...workflowSteps(text)])]);
+    }
+  }
+  return workflows;
 }
 
 /** CI: write the main this run tests, the first parent of the merge commit actions/checkout made, to `file`. */

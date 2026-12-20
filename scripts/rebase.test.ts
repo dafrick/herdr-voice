@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changedSince, decide, recordBase, testedBase } from "./rebase.ts";
+import { calledWorkflows, changedSince, decide, recordBase, testedBase, workflowsAt, workflowSteps } from "./rebase.ts";
 import type { Context } from "./check/quick.ts";
 import { cleanGitEnv, makeTree, writeTree } from "./lib/fixture.ts";
 
@@ -63,6 +63,32 @@ test("a rebase for any change on main when the pull request changes what the che
   }
 });
 
+test("a workflow `required` does not depend on counts only for the checks it runs and actions-check (#78's fuzz.yml)", () => {
+  const fuzz = ".github/workflows/fuzz.yml";
+  const workflows = new Map([[fuzz, ["earful-fuzz-run"]], [".github/workflows/journeys.yml", ["journey-check"]]]);
+  // Main moved on in code fuzz.yml does not run: CI's result holds.
+  const code = decide([fuzz], ["modules/herdr-voice/mod/lib/x.js", "modules/clerical/src/main.rs"], ctx, [], workflows);
+  assert.equal(code.needed, false, code.why);
+  // Main changed what `required` runs, or another workflow (both run actions-check): rebase.
+  assert.match(decide([fuzz], [".github/workflows/ci.yml"], ctx, [], workflows).why, /main changed \.github\/workflows\/ci\.yml since CI ran, which every check depends on/);
+  assert.match(decide([fuzz], [".github/workflows/journeys.yml"], ctx, [], workflows).why, /: both run actions-check$/);
+  // Fail-safe: a workflow whose checks are unknown (not read), a shared action, and any other .github file still
+  // count as everything.
+  for (const unknown of [".github/workflows/other.yml", ".github/actions/setup/action.yml", ".github/dependabot.yml"]) {
+    const v = decide([unknown], ["modules/clerical/src/main.rs"], ctx, [], workflows);
+    assert.match(v.why, /which every check depends on/, unknown);
+  }
+  // A workflow ci.yml calls is part of `required`: everything, whatever it runs.
+  assert.equal(decide([".github/workflows/reused.yml"], ["README.md"], ctx, [], new Map([[".github/workflows/reused.yml", null]])).needed, true);
+});
+
+test("what a workflow runs, and which workflows ci.yml calls", () => {
+  const text = "jobs:\n  a:\n    steps:\n      - run: nix develop -c just earful-fuzz-run\n      - run: nix develop -c just journey-check all\n";
+  assert.deepEqual(workflowSteps(text), ["earful-fuzz-run", "journey-check"]);
+  const ci = "jobs:\n  r:\n    uses: ./.github/workflows/reused.yml\n  s:\n    steps:\n      - uses: actions/checkout@abc # v1\n";
+  assert.deepEqual(calledWorkflows(ci), [".github/workflows/reused.yml"]);
+});
+
 test("a rebase when main deleted or renamed a file: the docs and link checks may now fail on the pull request", () => {
   const v = decide(["docs/a.md"], ["docs/old.md", "docs/new.md"], ctx, ["docs/old.md"]);
   assert.deepEqual(v, { needed: true, why: "main deleted or renamed docs/old.md since CI ran, which the docs and link checks read" });
@@ -109,6 +135,25 @@ test("git: the files on each side of the main CI tested", () => {
   const { root, head, tested } = fixture();
   git(root, "fetch", "-q", "origin", "pull/7/head");
   assert.deepEqual(changedSince(root, head, tested, "origin/main"), { prFiles: ["docs/x.md"], mainFiles: ["README.md"], mainDeleted: [] });
+});
+
+test("git: each changed workflow read on its side; ci.yml, what it calls and a deleted one count as everything", () => {
+  const ci = "jobs:\n  r:\n    uses: ./.github/workflows/reused.yml\n";
+  const root = makeTree({ ".github/workflows/ci.yml": ci, ".github/workflows/reused.yml": "x\n", ".github/workflows/old.yml": "run: just old-run\n" });
+  const commit = (msg: string) => {
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", msg);
+    return git(root, "rev-parse", "HEAD").trim();
+  };
+  git(root, "init", "-q");
+  const base = commit("base");
+  writeTree(root, { ".github/workflows/fuzz.yml": "steps:\n  - run: nix develop -c just earful-fuzz-run\n", ".github/workflows/reused.yml": "y\n" });
+  const head = commit("pull request");
+  git(root, "checkout", "-q", base);
+  writeTree(root, { ".github/workflows/old.yml": null });
+  const main = commit("main");
+  const w = workflowsAt(root, [".github/workflows/fuzz.yml", ".github/workflows/reused.yml"], [".github/workflows/old.yml"], head, main);
+  assert.deepEqual([...w].sort(), [[".github/workflows/fuzz.yml", ["earful-fuzz-run"]], [".github/workflows/old.yml", null]]);
 });
 
 test("the main CI tested is the sha the run recorded, and nothing else", () => {
