@@ -11,8 +11,9 @@ top `index.html`), never committed.
   (`select.ts`; `just journey-check all` runs every one, and needs no git history) and fails, naming the path, when
   one fails. `node scripts/journeys/run.ts plan` prints the selection and why. Locally it skips the paths that
   passed with the same files and environment (`stamp.ts`, `.dev/journeys/passed.json`); CI never does.
-- CI runs `journey-check` in four shards at once (`--shard=<i>/<n>` or `JOURNEY_SHARD`: whole journeys, balanced by
-  their paths) and merges them (`--merge`, `just journey-shards-report`), which runs the demo and coverage checks.
+- CI runs `journey-check` in four shards at once (`--shard=<i>/<n>`, or `JOURNEY_SHARD` and `JOURNEY_SHARDS`: whole
+  journeys, balanced by their times in `timings.json`, which `just journey-timings-gen` rewrites from main's CI) and
+  merges them (`--merge`, `just journey-shards-report`), which runs the demo and coverage checks.
 - `just journey-run` runs the same selection, or the journeys you name, `smoke` or `all`, and always runs them.
 - Screenshots that explain a failure go to `.dev/journeys/failures/`; the log names each.
 - A path tagged `@smoke` (`{ tag: "@smoke" }`) is in the smoke set, which a change to Earful that is neither its

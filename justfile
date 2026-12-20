@@ -166,6 +166,12 @@ pr-check:
 ci-check:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/check/quick.ts --all
 
+# Rewrite scripts/journeys/timings.json, which balances CI's journey shards, from the journey-results of the newest green CI run on main (with gh), or from a results.json given; commit it
+[group('dev')]
+[positional-arguments]
+journey-timings-gen *results:
+    node scripts/journeys/run.ts timings "$@"
+
 # Merge the journey shards CI's journey jobs ran (in .dev/journeys/shards/), then check the demo GIF and the smoke coverage and write the summary, as an unsharded journey-check does (CI)
 [group('dev')]
 journey-shards-report:
