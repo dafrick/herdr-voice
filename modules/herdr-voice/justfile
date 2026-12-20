@@ -18,5 +18,5 @@ mod-protocol-check:
 # Reproduce #47 (not in check; Linux): run the popup's microphone-list stress path `runs` times with herdr-app starved of CPU by stress-ng, pressing Copy for `seconds`, and count dropped connections and problems shown
 [group('dev')]
 journey-stress-run runs="5" seconds="40": earful-test-mode-build
-    pnpm install --frozen-lockfile --ignore-scripts --silent
+    pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node {{quote(source_directory())}}/scripts/stress.ts {{runs}} {{seconds}}

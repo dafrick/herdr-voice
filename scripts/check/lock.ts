@@ -43,7 +43,8 @@ function checkPnpm(root: string): ToolProblem[] {
   for (const lock of locks) {
     // `--trust-lockfile` leaves out pnpm's supply-chain policy check: offline it needs registry metadata for every
     // entry, other platforms' included, which a cache need not hold (#101). The online `pnpm install
-    // --frozen-lockfile` of script-type-check enforces the policy, and a change to a lock or manifest runs it.
+    // --frozen-lockfile --no-trust-lockfile` of script-type-check enforces the policy, and a change to a lock or
+    // manifest runs it.
     const r = run("pnpm", ["install", "--frozen-lockfile", "--lockfile-only", "--offline", "--trust-lockfile", "--ignore-scripts"], {
       cwd: join(root, dirname(lock)),
     });

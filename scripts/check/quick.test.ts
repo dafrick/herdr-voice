@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   alwaysRun, changedPaths, checkOrder, ciOnly, contextOf, describePlan, dumpJustfile, fallbacks, justfileChangeSince,
@@ -408,10 +408,18 @@ test("in this repo: a change to a pnpm lock or manifest always runs a step that 
   // lock-check checks pnpm-lock.yaml offline with --trust-lockfile (#101), so the policy rests on these steps.
   const real = contextOf(repoRoot);
   const lines = (recipe: string) => JSON.stringify(real.dump.recipes[recipe]?.body ?? []);
-  const enforces = (recipe: string) =>
-    /pnpm install --frozen-lockfile/.test(lines(recipe)) && !/pnpm install[^"]*--(offline|trust-lockfile|lockfile-only)/.test(lines(recipe));
-  const policySteps = real.order.filter(enforces);
-  assert.ok(policySteps.includes("script-type-check"), `no check installs online: ${policySteps.join(", ")}`);
+  // `--no-trust-lockfile` keeps the policy on whatever an environment variable (pnpm_config_trust_lockfile), a
+  // nested .npmrc or a global config says.
+  const installs = (recipe: string) => [...lines(recipe).matchAll(/pnpm install[^"]*/g)].map((m) => m[0]);
+  const enforcing = (cmd: string) => /--frozen-lockfile\b/.test(cmd) && /--no-trust-lockfile\b/.test(cmd) && !/--(offline|lockfile-only|trust-lockfile)\b/.test(cmd);
+  const policySteps = real.order.filter((r) => installs(r).some(enforcing));
+  assert.ok(policySteps.includes("script-type-check"), `no check installs online with --no-trust-lockfile: ${policySteps.join(", ")}`);
+  // Every install a recipe runs, in any justfile, keeps the policy on.
+  const justfiles = ["justfile", ...readdirSync(join(repoRoot, "modules")).map((m) => `modules/${m}/justfile`)].filter((f) => existsSync(join(repoRoot, f)));
+  const loose = justfiles.flatMap((f) =>
+    readFileSync(join(repoRoot, f), "utf8").split("\n").flatMap((l, i) => (/^\s+pnpm install\b/.test(l) && !enforcing(l) ? [`${f}:${i + 1}: ${l.trim()}`] : [])),
+  );
+  assert.deepEqual(loose, [], "add --frozen-lockfile --no-trust-lockfile to these installs");
   // No setting may trust the lock file, which would skip the policy for every install.
   for (const f of ["pnpm-workspace.yaml", ".npmrc", "package.json"]) {
     if (existsSync(join(repoRoot, f))) assert.doesNotMatch(readFileSync(join(repoRoot, f), "utf8"), /trust-?lockfile/i, f);
