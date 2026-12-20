@@ -58,8 +58,11 @@ accepts a pending AI-agent audit as well as an approved one, so until `vet-check
 (`record-audit-reviews`, #68), review enforces the rest of ADR 0020: a bump merges only once the owner has approved
 its audit. The audit of a bump also re-runs the apply-and-diff check of the vendored ggml against
 the upstream commit named in `ggml/UPSTREAM` and its patches, and reads the change log for new model families and
-new environment variables. The re-audit triggers are written into the cargo-vet notes: every version, a change of
-crates.io owner, a new `ggml/UPSTREAM` commit, and any model family Earful starts to load. `advisory-watch`
+new environment variables. It also checks that Earful never calls ggml's backend loader
+(`transcribe_init_backends`, `ggml_backend_load_all*`), which `GGML_BACKEND_PATH` would point at a file to load,
+and that no `GGML_*` variable makes a release build write data. The re-audit triggers are written into the
+cargo-vet notes: every version, a change of crates.io owner, a new `ggml/UPSTREAM` commit, and any model family
+Earful starts to load. `advisory-watch`
 (`harden-dependency-use` task 1.4) also lists `handy-computer/transcribe.cpp`'s repository advisories.
 
 ### 3. Build settings go through `TRANSCRIBE_CMAKE_ARGS`

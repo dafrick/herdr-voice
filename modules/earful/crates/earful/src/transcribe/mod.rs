@@ -86,20 +86,46 @@ pub fn file_id_of(meta: &std::fs::Metadata) -> FileId {
     )
 }
 
-/// Whether the file at `path` starts with GGUF's magic bytes. A file that cannot be read is not: its load fails
-/// on its own.
-fn is_gguf(path: &Path) -> bool {
-    use std::io::Read;
-    let mut magic = [0u8; 4];
-    std::fs::File::open(path)
-        .and_then(|mut f| f.read_exact(&mut magic))
-        .is_ok_and(|()| &magic == b"GGUF")
+/// The first four bytes of every model format Earful loads (switch-to-transcribe-cpp design 5). Every file the
+/// catalogue ships, the Whisper models and the Silero voice activity model, is in ggml's legacy format, which
+/// starts with `lmgg` (0x67676d6c, little-endian). Anything else is refused before the engine sees it: GGUF (a GGUF
+/// hparam validation gap found in our audit; upstream report pending), and every format nobody has listed here.
+pub const MODEL_MAGICS: &[[u8; 4]] = &[*b"lmgg"];
+
+/// A model file opened for the engine by [`CheckedFile::open`]: the identity and format checks read this open
+/// file, and the engine reads it too, through [`OpenModel::engine_path`], so a file renamed over the path after
+/// the check is not what the engine parses.
+#[derive(Debug)]
+pub struct OpenModel {
+    file: std::fs::File,
+    id: FileId,
+}
+
+impl OpenModel {
+    /// The path the engine opens: this open file (`/proc/self/fd/<n>`), whatever is at the model's path now.
+    pub fn engine_path(&self) -> PathBuf {
+        use std::os::fd::AsRawFd;
+        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+    }
+
+    /// The identity of the open file when it was opened.
+    pub fn id(&self) -> FileId {
+        self.id
+    }
+
+    /// Whether the open file is still as it was opened: false when it was written to since (a rewrite in place
+    /// during the load), so what the engine parsed may not be what was checked.
+    pub fn unchanged(&self) -> bool {
+        self.file
+            .metadata()
+            .is_ok_and(|m| file_id_of(&m) == self.id)
+    }
 }
 
 /// A model file as it was checked against its SHA-256 (harden-dependency-use design 3): its path and the identity
 /// of the file that was hashed. A transcriber loads it only while the file at `path` still has that identity: it
 /// checks just before every load (a first load, a reload, the voice activity model) and again right after it, and
-/// refuses a file that changed since, without parsing it. Every backend goes through [`CheckedFile::unchanged`].
+/// refuses a file that changed since, without parsing it. Every backend goes through [`CheckedFile::open`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedFile {
     /// Where it is.
@@ -129,35 +155,48 @@ impl CheckedFile {
         }
     }
 
-    /// What a transcriber calls just before it loads the file: [`CheckedFile::unchanged`], and a
-    /// [`TranscribeError::Load`] for a GGUF file, whatever its name, so one never reaches the engine
-    /// (switch-to-transcribe-cpp design 5: a GGUF hparam validation gap found in our audit; upstream report
-    /// pending).
-    pub fn before_load(&self) -> Result<Option<FileId>, TranscribeError> {
-        let id = self.unchanged()?;
-        if is_gguf(&self.path) {
-            return Err(TranscribeError::Load {
-                model: self.path.clone(),
-                message: "the file is a GGUF model, which Earful does not load; reinstall the model with \
-                          `earful models install`"
-                    .into(),
-            });
+    /// Opens the file for the engine, which every backend does just before every load (a first load, a reload,
+    /// the voice activity model): the open file must be the one checked, and in a format in [`MODEL_MAGICS`]. A
+    /// file that changed since its check, cannot be read, is too short or is in another format is a
+    /// [`TranscribeError::Load`], and the engine never sees it.
+    pub fn open(&self) -> Result<OpenModel, TranscribeError> {
+        use std::io::{ErrorKind, Read};
+        let refuse = |message: String| TranscribeError::Load {
+            model: self.path.clone(),
+            message,
+        };
+        let mut file = std::fs::File::open(&self.path).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => refuse("the file does not exist".into()),
+            _ => refuse(format!("cannot read the file: {e}")),
+        })?;
+        let id = file
+            .metadata()
+            .map(|m| file_id_of(&m))
+            .map_err(|e| refuse(format!("cannot read the file: {e}")))?;
+        if self.checked.is_some_and(|checked| checked != id) {
+            return Err(refuse(
+                "the file changed since it was checked; reinstall the model with `earful models install`".into(),
+            ));
         }
-        Ok(id)
-    }
-
-    /// The file's identity now, when it is still the one checked; a [`TranscribeError::Load`] when it changed
-    /// (or is gone) since.
-    pub fn unchanged(&self) -> Result<Option<FileId>, TranscribeError> {
-        let now = file_id(&self.path);
-        match self.checked {
-            Some(checked) if now != Some(checked) => Err(TranscribeError::Load {
-                model: self.path.clone(),
-                message: "the file changed since it was checked; reinstall the model with `earful models install`"
-                    .into(),
-            }),
-            _ => Ok(now),
+        let mut magic = [0u8; 4];
+        file.read_exact(&mut magic).map_err(|e| match e.kind() {
+            ErrorKind::UnexpectedEof => refuse(
+                "the file is too short to be a model; reinstall the model with `earful models install`".into(),
+            ),
+            _ => refuse(format!("cannot read the file: {e}")),
+        })?;
+        if !MODEL_MAGICS.contains(&magic) {
+            return Err(refuse(if &magic == b"GGUF" {
+                "the file is a GGUF model, which Earful does not load; reinstall the model with \
+                 `earful models install`"
+                    .into()
+            } else {
+                "the file is not in a model format Earful loads; reinstall the model with \
+                 `earful models install`"
+                    .into()
+            }));
         }
+        Ok(OpenModel { file, id })
     }
 }
 
@@ -236,7 +275,7 @@ pub trait Transcriber: Send + Sync {
     /// Starts loading `model` in the background if it is not loaded yet, and returns at once. Call it when a
     /// recording starts, so a cold load overlaps with speech (design 3). Load errors surface in the next
     /// [`transcribe`](Transcriber::transcribe).
-    /// It loads only a file that is still the one checked ([`CheckedFile::unchanged`]), here and in
+    /// It loads only a file that is still the one checked ([`CheckedFile::open`]), here and in
     /// [`transcribe`](Transcriber::transcribe).
     fn preload(&self, model: &CheckedFile);
 
@@ -338,10 +377,6 @@ mod tests {
             .read_to_end(&mut read)
             .unwrap();
         assert_eq!(read, b"lmggAAAA");
-        assert!(
-            opened.unchanged(),
-            "a rename over the path does not change the open file"
-        );
     }
 
     #[test]
