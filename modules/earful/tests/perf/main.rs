@@ -4,6 +4,15 @@
 // The service's test mode gives the scripted microphone and transcriber the measurements drive.
 #![cfg(feature = "test-mode")]
 
+mod dictation;
+/// The local HTTP server of the model download tests.
+#[path = "../../crates/earful/tests/fixture_http/mod.rs"]
+#[expect(
+    dead_code,
+    reason = "the download measurement uses one behaviour of the fixture"
+)]
+mod fixture_http;
+mod lifecycle;
 mod measure;
 mod metric;
 /// The service tests' WebSocket helpers and private folders.

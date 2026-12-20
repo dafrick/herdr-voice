@@ -9,7 +9,7 @@
 //
 // Each run is one `cargo test` of modules/earful/tests/perf/, one test at a time, writing one JSON line per metric
 // to its own file. The runs must each record the same metrics, once, by the names, units and bounds of
-// modules/earful/tests/perf/metrics.json.
+// modules/earful/tests/perf/metrics.json, and every metric there that needs only the test-mode build.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +21,8 @@ export interface Metric {
   max: number;
   better: "lower" | "higher";
   kind: string;
+  /** What a run needs to measure it: always ("test-mode"), the real models, a Vulkan device, or the release build. */
+  needs: "test-mode" | "model" | "gpu" | "release";
   budget?: { min?: number; max?: number };
 }
 
@@ -31,12 +33,19 @@ export function readMetrics(file = metricsFile): Metric[] {
   return (JSON.parse(readFileSync(file, "utf8")) as { metrics: Metric[] }).metrics;
 }
 
-/** The problems in a set of runs (each the text of its output file), and each metric's samples, in run order. */
-export function checkRuns(runs: string[], metrics: Metric[]): { problems: string[]; samples: Record<string, number[]> } {
+/**
+ * The problems in a set of runs (each the text of its output file), and each metric's samples, in run order. A
+ * run must record every metric whose needs are in `have`, and the metrics of the first run.
+ */
+export function checkRuns(
+  runs: string[],
+  metrics: Metric[],
+  have: Metric["needs"][] = ["test-mode"],
+): { problems: string[]; samples: Record<string, number[]> } {
   const byName = new Map(metrics.map((m) => [m.name, m]));
   const problems: string[] = [];
   const samples: Record<string, number[]> = {};
-  let first: string | undefined;
+  let first: Set<string> | undefined;
   runs.forEach((text, r) => {
     const run = `run ${r + 1}`;
     const seen = new Set<string>();
@@ -62,9 +71,13 @@ export function checkRuns(runs: string[], metrics: Metric[]): { problems: string
     });
     if (!text.trim()) return void problems.push(`${run}: no metric recorded`);
     if (seen.size === 0) return;
-    const set = [...seen].sort().join(", ");
-    first ??= set;
-    if (set !== first) problems.push(`${run}: records ${set}, not the first run's ${first}`);
+    const missing = metrics.filter((m) => have.includes(m.needs) && !seen.has(m.name)).map((m) => m.name);
+    if (missing.length) problems.push(`${run}: ${missing.sort().join(", ")} not recorded`);
+    first ??= seen;
+    const extra = [...seen].filter((n) => !first?.has(n)).sort();
+    const lacks = [...first].filter((n) => !seen.has(n) && !missing.includes(n)).sort();
+    if (extra.length) problems.push(`${run}: records ${extra.join(", ")}, which the first run did not`);
+    if (lacks.length) problems.push(`${run}: lacks ${lacks.join(", ")}, which the first run recorded`);
   });
   return { problems, samples };
 }

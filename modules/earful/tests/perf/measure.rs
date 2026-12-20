@@ -13,23 +13,23 @@ use crate::metric::{self, median};
 use crate::svc_common::{TestEnv, Ws, call, connect_hello, recv};
 
 /// How long any wait may last before the measurement counts as hung.
-const HANG: Duration = Duration::from_secs(60); // timing: the measurements' hang ceiling
+pub const HANG: Duration = Duration::from_secs(60); // timing: the measurements' hang ceiling
 
 /// Samples per metric in one run; the run records their median.
-const SAMPLES: usize = 10;
+pub const SAMPLES: usize = 10;
 
 /// Milliseconds since `start`.
-fn ms_since(start: Instant) -> f64 {
+pub fn ms_since(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0 // timing: what a measurement measures
 }
 
 /// Now, for a measurement's start.
-fn now() -> Instant {
+pub fn now() -> Instant {
     Instant::now() // timing: what a measurement measures
 }
 
 /// The next event called `method` for which `want` holds; panics after the hang ceiling.
-async fn until_event(ws: &mut Ws, method: &str, want: impl Fn(&Value) -> bool) -> Value {
+pub async fn until_event(ws: &mut Ws, method: &str, want: impl Fn(&Value) -> bool) -> Value {
     loop {
         let msg = recv(ws, HANG)
             .await
@@ -167,7 +167,7 @@ async fn state_burst_late_ms() {
 
 /// The state of the first session, polled with `dictation.status` until `want` holds; panics after the hang
 /// ceiling. Status replies are not held back by the state interval, as state events are.
-async fn until_status(ws: &mut Ws, id: &mut u64, want: impl Fn(&Value) -> bool) {
+pub async fn until_status(ws: &mut Ws, id: &mut u64, want: impl Fn(&Value) -> bool) {
     let polled = async {
         loop {
             *id += 1;
