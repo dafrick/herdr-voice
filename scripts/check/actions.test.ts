@@ -240,24 +240,8 @@ jobs:
       - run: nix develop -c just earful-release-build baseline
 `;
 
-test("a release workflow's pull-request paths cover every workflow, the justfile and what release.ts imports", () => {
-  const files = {
-    "scripts/release.ts": 'import { a } from "./lib/a.ts";\nimport { n } from "./notices.ts";\n',
-    "scripts/lib/a.ts": "export const a = 1;\n",
-    "scripts/notices.ts": "export const n = 1;\n",
-  };
-  const ok = makeTree({ ...files, ".github/workflows/earful-release.yml": releaseWorkflow([".github/workflows/**", "justfile", "scripts/release.ts", "scripts/lib/**", "scripts/notices.ts"]) });
-  assert.deepEqual(checkActions(ok), []);
-  const short = makeTree({ ...files, ".github/workflows/earful-release.yml": releaseWorkflow([".github/workflows/earful-release.yml", "scripts/release.ts", "scripts/lib/**"]) });
-  const messages = checkActions(short).map((p) => `${p.rule}: ${p.message}`);
-  assert.equal(messages.length, 3, messages.join("\n"));
-  assert.match(messages.join("\n"), /every workflow/);
-  assert.match(messages.join("\n"), /justfile/);
-  assert.match(messages.join("\n"), /actions\.release-paths: .*scripts\/notices\.ts/);
-});
-
-/** A ci.yml with the mod's release dry run behind the `mod-release` filter. */
-const modReleaseCi = (paths: string[]) => `name: CI
+/** A ci.yml with a release dry run job behind the filter of the same name (`mod-release` unless given). */
+const modReleaseCi = (paths: string[], job = "mod-release") => `name: CI
 on:
   pull_request:
 permissions:
@@ -270,13 +254,30 @@ jobs:
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
-            mod-release:
+            ${job}:
 ${paths.map((p) => `              - '${p}'`).join("\n")}
-  mod-release:
+  ${job}:
     runs-on: ubuntu-24.04
     steps:
       - run: nix develop -c just herdr-voice-release-pack
 `;
+
+test("ci.yml's earful-release filter covers every workflow, the justfile and what release.ts imports", () => {
+  const files = {
+    "scripts/release.ts": 'import { a } from "./lib/a.ts";\nimport { n } from "./notices.ts";\n',
+    "scripts/lib/a.ts": "export const a = 1;\n",
+    "scripts/notices.ts": "export const n = 1;\n",
+  };
+  const all = [".github/workflows/**", "justfile", "scripts/release.ts", "scripts/lib/**", "scripts/notices.ts"];
+  assert.deepEqual(checkActions(makeTree({ ...files, ".github/workflows/ci.yml": modReleaseCi(all, "earful-release") })), []);
+  const short = checkActions(makeTree({ ...files, ".github/workflows/ci.yml": modReleaseCi(all.filter((p) => p !== "scripts/notices.ts" && p !== "justfile"), "earful-release") }));
+  assert.deepEqual(short.map((p) => `${p.rule}: ${p.message}`), [
+    "actions.release-paths: the `earful-release` filter of the changes job does not cover justfile, which the release depends on",
+    "actions.release-paths: the `earful-release` filter of the changes job does not cover scripts/notices.ts, which the release depends on",
+  ]);
+  // The release workflows no longer run on pull requests, so they need no paths of their own.
+  assert.deepEqual(checkActions(makeTree({ ...files, ".github/workflows/earful-release.yml": releaseWorkflow([]).replace(/on:[\s\S]*?permissions:/, "on:\n  workflow_dispatch:\npermissions:") })), []);
+});
 
 test("ci.yml's mod-release filter covers every workflow, the justfile and what release.ts and mod.ts import", () => {
   const files = {
