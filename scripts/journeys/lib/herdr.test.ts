@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Herdr, runBounded, settle } from "./herdr.ts";
+import { FrameMemory, Herdr, runBounded, settle } from "./herdr.ts";
 
 const canRun = process.platform === "linux" && Boolean(process.env.EARFUL_JOURNEY_VK_ICD) && spawnSync("sh", ["-c", "command -v herdr-app"]).status === 0;
 const startEnv = { ...process.env, XDG_RUNTIME_DIR: "/tmp", HERDR_VOICE_DEV_DIR: "/nonexistent/.dev" };
@@ -75,6 +75,16 @@ test("a screenshot waits until the frame stopped changing, also when each captur
   assert.equal((await settleOver(["a", "a"], 10, { intervalMs: 100, quietMs: 750 })).captures, 8);
 });
 
+test("a screenshot after no input takes one capture when it matches the last settled frame byte for byte", async () => {
+  // The same frame as the last settled one: nothing moved since, so one capture is the screenshot.
+  assert.deepEqual(await settleOver(["c", "c"], 300, { previous: Buffer.from("c") }), { error: null, captures: 1, last: "c", left: ["01-step.png"] });
+  // Any difference from it (the app changed on its own: a timer, an Earful event, a popup that closes) is the full
+  // settle, which waits until the change has finished.
+  assert.deepEqual(await settleOver(["b", "c", "c", "c"], 300, { previous: Buffer.from("a") }), { error: null, captures: 4, last: "c", left: ["01-step.png"] });
+  // One byte off is a difference too: there is no tolerance.
+  assert.equal((await settleOver(["c", "c", "c"], 300, { previous: Buffer.from("c ") })).captures, 3);
+});
+
 test("a window that never stops changing fails at the ceiling, naming how often it changed, with its last frame", async () => {
   const frames = Array.from({ length: 200 }, (_, i) => `frame ${i % 2}`);
   const r = await settleOver(frames, 500, { timeoutMs: 20_000 });
@@ -103,4 +113,23 @@ test("a capture that hangs fails at the ceiling, naming it, with the last frame 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the last settled frame counts only while nothing was sent to the window since", () => {
+  const m = new FrameMemory();
+  assert.equal(m.previous(), undefined, "no screenshot yet");
+  m.settled(Buffer.from("a"));
+  assert.deepEqual(m.previous(), Buffer.from("a"));
+  // Reading the window changes nothing in it.
+  for (const read of [["status"], ["shot", "/tmp/x.png"], ["hc", "read", "t1"]]) m.sent(read);
+  assert.deepEqual(m.previous(), Buffer.from("a"));
+  // Input, a command, or any other hc call may: the next screenshot settles in full.
+  for (const input of [["key", "Return"], ["click", "1", "2", "1"], ["type", "hi"], ["do", "journey-sample.greet"], ["hc", "send", "t1"]]) {
+    m.settled(Buffer.from("a"));
+    m.sent(input);
+    assert.equal(m.previous(), undefined, input.join(" "));
+  }
+  m.settled(Buffer.from("b"));
+  m.forget();
+  assert.equal(m.previous(), undefined, "a failed screenshot leaves no frame to compare with");
 });

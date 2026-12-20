@@ -131,6 +131,32 @@ export interface SettleDeps {
   explain(before: string, after: string, name: string): string;
 }
 
+/**
+ * The last settled screenshot, for `settle`'s `previous`: kept only while nothing was sent to the window since. A
+ * command that only reads the window (a screenshot, the status, `hc read`) keeps it; input, a `do` command or any
+ * other `hc` call drops it, so the screenshot after them settles in full.
+ */
+export class FrameMemory {
+  private frame: Buffer | undefined;
+
+  previous(): Buffer | undefined {
+    return this.frame;
+  }
+
+  settled(frame: Buffer): void {
+    this.frame = frame;
+  }
+
+  forget(): void {
+    this.frame = undefined;
+  }
+
+  sent(args: string[]): void {
+    const reads = args[0] === "shot" || args[0] === "status" || (args[0] === "hc" && args[1] === "read");
+    if (!reads) this.frame = undefined;
+  }
+}
+
 const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name) => explainDifference(a, b, failuresDir(), name) };
 
 /**
@@ -140,8 +166,15 @@ const realSettleDeps: SettleDeps = { now: Date.now, sleep, explain: (a, b, name)
  * captures span, or repeats at their spacing, can look still. Throws after `timeoutMs`, saying how often and when
  * the frame changed and where it differed (`explainDifference`), or that a capture itself hung; `file` then holds
  * the last frame. `capture` gets the time left before the ceiling, to bound the process it runs.
+ *
+ * `previous` is the last settled frame, given only when nothing was sent to the window since (Herdr.shot): a first
+ * capture equal to it byte for byte (so pixel for pixel) is the screenshot, as the window was still then and is the
+ * same now. Any difference, such as a change the app made on its own (a timer, an Earful event, a popup that closes
+ * itself), runs the full settle, which waits for it to finish.
  */
-export async function settle(capture: (file: string, timeoutMs: number) => Promise<void>, file: string, options: Partial<SettleOptions> = {}, deps: SettleDeps = realSettleDeps): Promise<void> {
+export async function settle(
+  capture: (file: string, timeoutMs: number) => Promise<void>, file: string, options: Partial<SettleOptions> & { previous?: Buffer } = {}, deps: SettleDeps = realSettleDeps,
+): Promise<void> {
   const o = { ...settleDefaults, ...options };
   const start = deps.now();
   const next = `${file}.next.png`;
@@ -162,6 +195,7 @@ export async function settle(capture: (file: string, timeoutMs: number) => Promi
   };
   try {
     await bounded(file);
+    if (o.previous && readFileSync(file).equals(o.previous)) return;
     let stillSince = deps.now();
     for (let same = 0; ; ) {
       if (same >= o.repeats && deps.now() - stillSince >= o.quietMs) break;
@@ -215,6 +249,8 @@ export class Herdr {
   private started = false;
   /** The sandbox's own runtime folder, when it has one (`isolate`). */
   runtime: string | null = null;
+  /** The last settled screenshot while nothing was sent since (`shot`). */
+  private readonly frames = new FrameMemory();
 
   private constructor(name: string, env: NodeJS.ProcessEnv) {
     this.name = name;
@@ -398,6 +434,7 @@ export class Herdr {
    * `up` waits for Weston and then the window, up to 60 s each in the script).
    */
   private async run(args: string[], timeoutMs = args[0] === "up" ? 3 * waitMs : waitMs): Promise<{ code: number; stdout: string; stderr: string }> {
+    this.frames.sent(args);
     return runBounded(sandboxScript, args, this.env, timeoutMs);
   }
 
@@ -496,7 +533,10 @@ export class Herdr {
    */
   async shot(file: string, options: Partial<SettleOptions> = {}): Promise<void> {
     mkdirSync(dirname(file), { recursive: true });
-    await settle((out, timeoutMs) => this.sandbox(["shot", out], timeoutMs).then(() => {}), file, options);
+    const previous = this.frames.previous();
+    this.frames.forget();
+    await settle((out, timeoutMs) => this.sandbox(["shot", out], timeoutMs).then(() => {}), file, { ...options, previous });
+    this.frames.settled(readFileSync(file));
   }
 
   /**
