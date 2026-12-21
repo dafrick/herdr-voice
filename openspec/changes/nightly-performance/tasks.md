@@ -49,10 +49,11 @@ One pull request per task. Each starts with a failing test. For a race, it start
   - a frozen reference read from an issue body;
   - recovery;
   - a reference reset after a person closes the issue.
-- [ ] 3.2 `perf.yml` (design 12), GitHub as information only: artifacts kept 90 days, the window read with
+- [x] 3.2 `perf.yml` (design 12), GitHub as information only: artifacts kept 90 days, the window read with
   `actions: read`, the summary, `perf-job` on failure. `actions-check` and zizmor clean; not in `required`. Test
   with a fake `gh` that listing and downloading the window picks only nights from the same source and CPU model.
-  Dispatch it once on `main` and link the summary in the pull request
+  Dispatch it once on `main` and link the summary in the pull request. Dispatched on `main` (46a7e6e): a valid
+  GitHub night and its summary, https://github.com/dafrick/herdr-voice/actions/runs/50725794020
 - [x] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
   numbers next to the owner's, and the missing-run issue (`perf-missing`, assigned to `dafrick`, one comment
   per further missed night, closed by the next valid night), and `perf-noisy` per metric noisy on three valid nights in a row. `perf-watch.yml` and `just perf-watch-verify` find a
