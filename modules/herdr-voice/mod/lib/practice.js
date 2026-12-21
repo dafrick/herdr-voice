@@ -104,16 +104,26 @@ export function pickUp(p, id, { sessions = [], last = null, level = null } = {})
 export const COACH = { width: 340, height: 270 };
 
 /**
- * Where setup's window goes during the practice (`openOverlay`'s `at`, its top left): at the bottom right of
- * herdr's window, just above where "Add the mic" puts the mic (12 px in from the corner, about 42 px tall with its
- * frame). herdr tells a mod neither where a floating block is nor how to anchor an overlay to one, so this is
- * worked out from the window's size alone. Null (centred) without a mic or a size.
+ * Room left below setup's window during the practice, in px before zoom: the mic's 12 px from the tab node's corner,
+ * its 44 px with its frame, the 8 px herdr's own layouts leave between the tab node and the window's edge, and a gap
+ * of 8 px.
  */
-export function coachAt(viewport, { mic }) {
+const BELOW = 12 + 44 + 8 + 8;
+
+/**
+ * Where setup's window goes during the practice (`openOverlay`'s `at`, its top left): at the bottom right of
+ * herdr's window, just above where "Add the mic" puts the mic. herdr tells a mod neither where a floating block is
+ * nor how to anchor an overlay to one, so this is worked out from the window's size alone. That size and `at` are
+ * window px, but herdr's zoom (`settings().zoom`) scales the overlay's size, the mic and the layout's margins, so
+ * the room they take is multiplied by it: without that, at a zoom above 1 the window ran off the right edge and over
+ * the mic. Null (centred) without a mic or a size.
+ */
+export function coachAt(viewport, { mic, zoom = 1 }) {
   if (!mic || !viewport?.width || !viewport?.height) return null;
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   return {
-    x: Math.max(0, Math.round(viewport.width - COACH.width - 12)),
-    y: Math.max(0, Math.round(viewport.height - COACH.height - 12 - 42 - 10)),
+    x: Math.max(0, Math.round(viewport.width - (COACH.width + 12 + 8) * z)),
+    y: Math.max(0, Math.round(viewport.height - (COACH.height + BELOW) * z)),
   };
 }
 

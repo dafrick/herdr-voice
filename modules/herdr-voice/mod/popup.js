@@ -11,7 +11,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, settings, shared, theme, writeTextFile } from "herdr";
 import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, serviceHas, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
@@ -199,7 +199,7 @@ export class Popup {
    */
   tryIt(_cx) {
     const mic = micIn(layout()) === "shown";
-    const at = coachAt(this.viewport, { mic });
+    const at = coachAt(this.viewport, { mic, zoom: Number(settings()?.zoom) || 1 });
     this.handOff({ section: "practice", window: true }, { kind: "window", width: COACH.width, height: COACH.height, ...(at ? { at } : {}) });
   }
 

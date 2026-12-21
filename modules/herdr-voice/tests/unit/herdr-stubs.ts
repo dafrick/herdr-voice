@@ -73,6 +73,8 @@ export const live: Record<string, Fn> = {
   window: () => ({ visible: true }),
   notify: () => "o-toast",
   closeOverlay: () => {},
+  openOverlay: () => "o-overlay",
+  settings: () => ({ zoom: 1 }),
 };
 const via = (name: string) => (...args: unknown[]) => live[name](...args);
 const herdr = {
@@ -86,12 +88,13 @@ const herdr = {
   layouts: () => [],
   notify: via("notify"),
   nextCommand: () => new Promise(() => {}),
-  openOverlay: () => {},
+  openOverlay: via("openOverlay"),
   panes: via("panes"),
   props: via("props"),
   readTextFile: async () => null,
   run: via("run"),
   setShared: via("setShared"),
+  settings: via("settings"),
   shared: via("shared"),
   theme: () => new Proxy({}, { get: () => "#000000" }),
   window: via("window"),

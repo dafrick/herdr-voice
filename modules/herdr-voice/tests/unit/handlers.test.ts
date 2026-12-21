@@ -164,6 +164,27 @@ test("the footer's actions leave their cx alone once they have returned (review 
   }
 });
 
+test("“Try it” puts setup's window above the mic at herdr's zoom, not only at 1 (owner feedback)", async () => {
+  const p = popup([]);
+  // herdr's window as the journeys have it, at zoom 1.5: `at` is window px, but herdr scales the overlay's size.
+  p.viewport = { width: 1280, height: 820 };
+  const opened: { at?: { x: number; y: number }; width?: number; height?: number }[] = [];
+  const was = { openOverlay: live.openOverlay, settings: live.settings };
+  live.openOverlay = (spec) => (opened.push(spec), "o-1");
+  live.settings = () => ({ zoom: 1.5 });
+  try {
+    await handle((cx) => p.tryIt(cx));
+  } finally {
+    Object.assign(live, was);
+  }
+  assert.equal(opened.length, 1);
+  const { at, width, height } = opened[0];
+  assert.ok(at && width && height, `a window with a place: ${JSON.stringify(opened[0])}`);
+  // In window px: inside the window, and ending above the mic (20 px in from the corner, 44 px tall, at 1.5).
+  assert.ok(at.x + width * 1.5 <= 1280, `inside the window: ${JSON.stringify(opened[0])}`);
+  assert.ok(at.y + height * 1.5 <= 820 - (20 + 44) * 1.5, `above the mic: ${JSON.stringify(opened[0])}`);
+});
+
 test("Remove the mic and Add the mic say so in the footer, then the words go (review of #60)", async () => {
   const p = popup([]);
   const run = await handle((cx) => clicks.get("hv-remove-mic")!({}, cx));
