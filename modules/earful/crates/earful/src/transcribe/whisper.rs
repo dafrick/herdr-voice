@@ -750,6 +750,14 @@ mod tests {
         assert_eq!(rule, [1, 1, 1, 2, 3, 4, 6, 8, 8, 8]);
     }
 
+    #[test]
+    fn an_unknown_cpu_count_counts_as_four_cpus_so_two_threads() {
+        // The same rule as a known count: a machine that cannot say how many CPUs it has keeps half of 4 free.
+        assert_eq!(threads_from(None), threads_for(4));
+        assert_eq!(threads_from(None), 2);
+        assert_eq!(threads_from(Some(16)), 8);
+    }
+
     fn speechlike() -> Vec<f32> {
         // Bursts of tone with pauses, enough to pass the energy gate.
         (0..16_000)
