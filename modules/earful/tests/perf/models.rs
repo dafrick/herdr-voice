@@ -67,27 +67,42 @@ fn transcriber() -> Arc<dyn Transcriber> {
     Deps::system(None).transcriber
 }
 
-fn request(whisper: &Path, audio: Vec<f32>) -> Request {
+/// The VAD of the model folder.
+fn vad() -> Vad {
+    Vad::File(CheckedFile::unchecked(model("vad")))
+}
+
+fn request(whisper: &Path, vad: &Vad, audio: Vec<f32>) -> Request {
     Request {
         model: CheckedFile::unchecked(whisper),
         audio,
         language: Language::Code("en".into()),
         vocabulary: vec![],
-        vad: Vad::File(CheckedFile::unchecked(model("vad"))),
+        vad: vad.clone(),
         cancel: CancelToken::new(),
     }
 }
 
+/// One transcription of `audio`, within the hang ceiling: its outcome, or its error.
+fn try_transcribe(
+    t: &Arc<dyn Transcriber>,
+    whisper: &Path,
+    vad: &Vad,
+    audio: &[f32],
+) -> Result<Transcript, earful::transcribe::TranscribeError> {
+    let (t, request) = (Arc::clone(t), request(whisper, vad, audio.to_vec()));
+    within(HANG, "a transcription", move || t.transcribe(request))
+}
+
 /// One transcription of `audio`, within the hang ceiling.
-fn transcribe(t: &Arc<dyn Transcriber>, whisper: &Path, audio: &[f32]) -> Transcript {
-    let (t, request) = (Arc::clone(t), request(whisper, audio.to_vec()));
-    within(HANG, "a transcription", move || t.transcribe(request)).expect("the transcription runs")
+fn transcribe(t: &Arc<dyn Transcriber>, whisper: &Path, vad: &Vad, audio: &[f32]) -> Transcript {
+    try_transcribe(t, whisper, vad, audio).expect("the transcription runs")
 }
 
 /// Milliseconds one transcription of `audio` takes.
-fn transcribe_ms(t: &Arc<dyn Transcriber>, whisper: &Path, audio: &[f32]) -> f64 {
+fn transcribe_ms(t: &Arc<dyn Transcriber>, whisper: &Path, vad: &Vad, audio: &[f32]) -> f64 {
     let started = now();
-    transcribe(t, whisper, audio);
+    transcribe(t, whisper, vad, audio);
     ms_since(started)
 }
 
@@ -105,29 +120,49 @@ fn load_sample(role: &str, first: f64, warm: f64) -> f64 {
 /// Loading `role`'s model into a fresh transcriber, with the file in the page cache. Requests run in order after
 /// the preload, so a request of digital silence (the energy gate answers it without the VAD or Whisper) returns once
 /// the load is done: the load is that request after the preload less the same request warm. A real transcription
-/// would hide the load in its own variance, which is larger than tiny's load. The VAD is loaded first, by recorded
-/// typing, which it decides is no speech before Whisper is needed, so none of its load is counted either way.
+/// would hide the load in its own variance, which is larger than tiny's load.
 fn model_load_ms(role: &str) -> f64 {
     let whisper = model(role);
     std::fs::read(&whisper).unwrap();
-    let typing = fixture("noise-keyboard.wav");
-    let silence = vec![0.0; 16_000];
-    let mut samples = Vec::new();
-    for _ in 0..MODEL_SAMPLES {
-        let t = transcriber();
-        assert_eq!(
-            transcribe(&t, &whisper, &typing),
-            Transcript::NoSpeech,
-            "the VAD loads on typing alone"
-        );
-        let started = now();
-        t.preload(&CheckedFile::unchecked(&whisper));
-        assert_eq!(transcribe(&t, &whisper, &silence), Transcript::NoSpeech);
-        let first = ms_since(started);
-        let warm = transcribe_ms(&t, &whisper, &silence);
-        samples.push(load_sample(role, first, warm));
-    }
+    let (typing, speech) = (fixture("noise-keyboard.wav"), fixture("speech.wav"));
+    let samples = (0..MODEL_SAMPLES)
+        .map(|_| load_once(&transcriber(), &whisper, &vad(), role, &typing, &speech))
+        .collect();
     median(samples)
+}
+
+/// One load sample on the fresh transcriber `t`. The VAD is loaded first, by `typing`, which it decides is no
+/// speech before Whisper is needed, so none of its load is counted. The silent request answers even when the load
+/// failed, so `speech` must then give text: a load that failed fails the measurement instead of counting as fast.
+fn load_once(
+    t: &Arc<dyn Transcriber>,
+    whisper: &Path,
+    vad: &Vad,
+    role: &str,
+    typing: &[f32],
+    speech: &[f32],
+) -> f64 {
+    let silence = vec![0.0; 16_000];
+    assert_eq!(
+        transcribe(t, whisper, vad, typing),
+        Transcript::NoSpeech,
+        "the VAD loads on typing alone"
+    );
+    let started = now();
+    t.preload(&CheckedFile::unchecked(whisper));
+    let outcome = try_transcribe(t, whisper, vad, &silence);
+    let first = ms_since(started);
+    assert_eq!(
+        outcome,
+        Ok(Transcript::NoSpeech),
+        "the silent request after the preload of {role}"
+    );
+    let warm = transcribe_ms(t, whisper, vad, &silence);
+    match try_transcribe(t, whisper, vad, speech) {
+        Ok(Transcript::Text(text)) if !text.is_empty() => {}
+        other => panic!("the model of {role} did not load: speech gave {other:?}"),
+    }
+    load_sample(role, first, warm)
 }
 
 /// Transcription time over audio length, warm, on each fixture.
@@ -138,9 +173,9 @@ fn rtf(role: &str) -> f64 {
     for name in RTF_FIXTURES {
         let audio = fixture(name);
         let seconds = audio.len() as f64 / 16_000.0;
-        transcribe_ms(&t, &whisper, &audio);
+        transcribe_ms(&t, &whisper, &vad(), &audio);
         for _ in 0..MODEL_SAMPLES {
-            samples.push(transcribe_ms(&t, &whisper, &audio) / 1000.0 / seconds);
+            samples.push(transcribe_ms(&t, &whisper, &vad(), &audio) / 1000.0 / seconds);
         }
     }
     median(samples)
@@ -174,6 +209,10 @@ fn rss_peak_mib() -> f64 {
         .expect("VmHWM in /proc/self/status");
     kib / 1024.0
 }
+
+/// The ceiling of the base dictations' process: it loads base and does several dictations, so more than one hang
+/// ceiling of real work; the ceiling catches a hang, it does not time the work.
+const PEAK_HANG: Duration = Duration::from_secs(HANG.as_secs() * 3); // timing: the base process's hang ceiling
 
 /// The test [`base_dictations_and_their_peak`] runs, in a process of its own.
 const PEAK_TEST: &str = "models::base_dictations_and_their_peak";
@@ -259,6 +298,7 @@ async fn stop_to_text_ms_and_rss_peak_mib() {
         wait_within(
             peak_process(&exe).spawn().unwrap(),
             "the base dictations' process",
+            PEAK_HANG,
         )
     });
     assert!(
