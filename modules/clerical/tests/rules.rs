@@ -67,6 +67,7 @@ fn check(fault: Option<&str>, extra_config: &str) -> Checked {
     let dir = scratch(fault.unwrap_or("none"));
     let config = dir.join("clerical.toml");
     let timeout = if fault.is_some_and(|f| WAIT_FOR_INPUT.contains(&f)) {
+        // timing: only the timeout ends a run that waits for input, so it is short; the fault is what is checked
         1
     } else {
         60
@@ -247,7 +248,7 @@ fn input_no_prompt_fails_on_a_prompt_on_the_controlling_terminal() {
 fn hangs_on(arg: &str) {
     let dir = scratch("hang");
     let config = dir.join("clerical.toml");
-    // The timeout is what these runs are about: a short one, which the hang always reaches.
+    // timing: the timeout is what these runs are about: a short one, which the hang always reaches
     std::fs::write(&config, fixture_config_with(1, "")).unwrap();
     let out = Command::new(CLERICAL)
         .args(["check", "--json", "--config"])
