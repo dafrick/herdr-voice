@@ -837,12 +837,9 @@ mod tests {
     }
 
     /// Finishes on another thread; `None` when it takes longer than `limit` (it hangs).
-    fn finish_within(capture: Capture, limit: Duration) -> Option<Result<Recording, AudioError>> {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(capture.finish());
-        });
-        rx.recv_timeout(limit).ok()
+    /// Finishes `capture`, up to `HANG`.
+    fn finish_hang(capture: Capture) -> Result<Recording, AudioError> {
+        crate::hang::within("the finish", move || capture.finish())
     }
 
     /// Runs `stop` (a finish or a cancel of a capture from `source`) on another thread and returns what it
@@ -922,10 +919,10 @@ mod tests {
             let _ = tx.send(e);
         })
         .unwrap();
-        let failed = rx.recv_timeout(Duration::from_secs(5)).expect("an event");
+        let failed = rx.recv_timeout(crate::hang::HANG).expect("an event");
         assert_eq!(failed, CaptureEvent::Failed(Failure::NoAudio));
         assert!(Failure::NoAudio.detail("USB mic").contains("sent no audio"));
-        let finished = finish_within(capture, Duration::from_secs(2)).expect("finish returns");
+        let finished = finish_hang(capture);
         assert!(matches!(finished, Err(AudioError::Open { .. })));
     }
 
@@ -934,22 +931,17 @@ mod tests {
         // ALSA's null device: zeros as fast as they are taken.
         let source = FileSource::new("null", vec![], 48_000).pace(Pace::Flood);
         let (tx, rx) = mpsc::channel();
-        let started = Instant::now();
         let capture = start(&source, &DeviceChoice::System, &options(), move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
-        let failed = rx
-            .iter()
-            .find(|e| matches!(e, CaptureEvent::Failed(_) | CaptureEvent::Full));
+        let failed = crate::hang::within("the capture", move || {
+            rx.iter()
+                .find(|e| matches!(e, CaptureEvent::Failed(_) | CaptureEvent::Full))
+        });
         assert_eq!(failed, Some(CaptureEvent::Failed(Failure::TooFast)));
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            started.elapsed()
-        );
         assert!(Failure::TooFast.detail("null").starts_with("null"));
-        let finished = finish_within(capture, Duration::from_secs(2)).expect("finish returns");
+        let finished = finish_hang(capture);
         assert!(matches!(finished, Err(AudioError::Open { .. })));
     }
 

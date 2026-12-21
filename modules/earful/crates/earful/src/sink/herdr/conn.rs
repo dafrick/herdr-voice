@@ -529,14 +529,17 @@ mod tests {
             r#"read -r _; printf '{{"jsonrpc":"2.0","id":0,"result":{{"framed":true}}}}\n'; exec {}"#,
             fakes.hang()
         ));
-        let mut transport = HcTransport::start(hc, Duration::from_millis(300)).unwrap();
-        let started = Instant::now();
+        // timing: the write timeout, which this test is about
+        let transport = HcTransport::start(hc, Duration::from_millis(300)).unwrap();
         let big = Outgoing::Data {
             channel: 1,
             payload: vec![b'a'; 4 * 1024 * 1024],
         };
-        assert!(transport.send(&big).is_err());
-        assert!(started.elapsed() < Duration::from_secs(3));
+        let (failed, mut transport) = crate::hang::within("the write", move || {
+            let mut transport = transport;
+            (transport.send(&big).is_err(), transport)
+        });
+        assert!(failed);
         assert!(
             transport.send(&Outgoing::Close { channel: 1 }).is_err(),
             "broken from then on"
