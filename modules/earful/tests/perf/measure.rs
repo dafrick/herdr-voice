@@ -294,3 +294,23 @@ fn cpu_calibration_ms() {
     }
     metric::record("cpu_calibration_ms", median(samples));
 }
+
+/// A pure check: the real clock is for measurements only (`EARFUL_PERF=1`), so a check that reaches it, however
+/// deep, fails every time instead of now and then.
+#[test]
+fn only_a_measurement_reads_the_clock() {
+    assert!(!clock_allowed(None));
+    assert!(!clock_allowed(Some("0".as_ref())));
+    assert!(clock_allowed(Some("1".as_ref())));
+    if !clock_allowed(std::env::var_os("EARFUL_PERF").as_deref()) {
+        let read = std::panic::catch_unwind(now).expect_err("a pure check reads the clock");
+        let message = read
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .unwrap_or_default();
+        assert!(
+            message.contains("only a measurement reads the clock"),
+            "{message}"
+        );
+    }
+}
