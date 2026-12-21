@@ -2,10 +2,10 @@
 // read with a fake gh, and the summary.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cpuModel, lastCommit, nightFrom, readWindow, summary } from "./perf.ts";
+import { cpuModel, lastCommit, nightFrom, readWindow, skipsTonight, summary } from "./perf.ts";
 import type { Assessment, Metric, Night } from "./perf.ts";
 
 const info = { source: "github", cpu_model: "AMD EPYC 7763 64-Core Processor", image: "ubuntu24/20261214.1", commit: "c".repeat(40), night: "2026-12-21" };
@@ -109,4 +109,16 @@ test("the summary is one table, with the CPU model in a code span stripped of ba
   // Earlier nights with an unusable value are named, so a bad artifact is seen.
   const skipped = summary("github", undefined, [{ ...a[0], skipped: ["2026-12-01: exit_ms is Infinity"] }], metrics);
   assert.match(skipped, /^Skipped earlier nights: 2026-12-01 \(`exit_ms`\)\.$/m);
+});
+
+test("an unchanged GitHub night is skipped before the models are fetched", () => {
+  const window = [{ source: "github", night: "2026-12-20", commit: "a".repeat(40), valid: true, metrics: { exit_ms: 1 } }] as Night[];
+  assert.equal(skipsTonight("github", "a".repeat(40), window), true);
+  assert.equal(skipsTonight("github", "b".repeat(40), window), false);
+  assert.equal(skipsTonight("github", "a".repeat(40), []), false);
+  // Only GitHub skips: an owner's machine always measures.
+  assert.equal(skipsTonight("owner-1", "a".repeat(40), window), false);
+  // The recipe leaves the fetch to perf.ts, which fetches only for a night it measures.
+  const recipe = readFileSync(new URL("../justfile", import.meta.url), "utf8").split("\nperf-run:\n")[1].split("\n\n")[0];
+  assert.doesNotMatch(recipe, /model-cache/);
 });
