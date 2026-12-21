@@ -81,6 +81,22 @@ export function engineNotices(dir: string): { file: string; text: string }[] {
   return engine;
 }
 
+/**
+ * cargo-about's warnings, each a problem. A clarification it cannot apply (a checksum that no longer matches) is only
+ * a warning to it, even with --fail, after which it picks a licence file itself; so any warning fails closed.
+ */
+export function aboutWarnings(stderr: string): ToolProblem[] {
+  return stderr
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .split("\n")
+    .filter((l) => /\[(WARN|ERROR)\]/.test(l))
+    .map((l) => ({
+      file: aboutConfig,
+      rule: "notices.clarify",
+      message: `cargo-about: ${l.replace(/^.*?\[(WARN|ERROR)\]\s*/, "").trim()}; a pinned licence file changed, so read it and update the clarification`,
+    }));
+}
+
 /** cargo-about's JSON output, the parts used here. */
 export interface AboutJson {
   licenses: { name: string; id: string; text: string; source_path?: string | null; used_by: { crate: { name: string; version: string } }[] }[];
@@ -321,8 +337,19 @@ export function generate(root: string): Generated {
     return undefined;
   };
   const about = (args: string[], what: string): AboutJson | undefined => {
-    const out = tool("cargo", ["about", "generate", "--fail", "--format", "json", "-c", aboutConfig, ...args], what);
-    return out === undefined ? undefined : (JSON.parse(out) as AboutJson);
+    const r = run("cargo", ["about", "generate", "--fail", "--format", "json", "-c", aboutConfig, ...args], { cwd: root });
+    if (r.status !== 0) {
+      const problem = { file: manifest, rule: "notices.tool", message: `${what} failed; run it in the dev shell (nix develop)`, output: r.output };
+      if (r.status === 127) skipped(problems, notes, problem);
+      else problems.push(problem);
+      return undefined;
+    }
+    const warnings = aboutWarnings(r.output.slice(r.stdout.length));
+    if (warnings.length) {
+      problems.push(...warnings);
+      return undefined;
+    }
+    return JSON.parse(r.stdout) as AboutJson;
   };
   // cargo-about reads the crates' sources offline; fetch them first (a no-op once they are there).
   if (tool("cargo", ["fetch", "--locked", "--manifest-path", manifest], "cargo fetch") === undefined) return { problems, notes };
