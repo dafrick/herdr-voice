@@ -10,7 +10,6 @@ import { contextOf } from "./check/quick.ts";
 import { repoRoot } from "./lib/repo.ts";
 import type { Context } from "./check/quick.ts";
 import { cleanGitEnv, makeTree, writeTree } from "./lib/fixture.ts";
-import { repoRoot } from "./lib/repo.ts";
 
 /** quick-check's context, as for this repo but small: the steps each path runs come from its real rules. */
 const ctx: Context = {
