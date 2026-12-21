@@ -92,7 +92,7 @@ Each task starts only once its metrics have been recorded on two nights of each 
 
 ## 5. Helpers and ceilings (inventory B1, (c))
 
-- [ ] 5.1 `HANG` and `MODEL_HANG` (design, "(c)"), and fakes that block forever, in their own process group and
+- [x] 5.1 `HANG` and `MODEL_HANG` (design, "(c)"), and fakes that block forever, in their own process group and
   killed on drop. Test first: an aborted test leaves no child process behind
 - [ ] 5.2 `tests/common`: `serve`, `connect_hello`, `call` and the receive helpers lose their limit; the call
   sites in `svc` change

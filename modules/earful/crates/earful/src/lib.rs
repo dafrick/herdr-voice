@@ -8,6 +8,10 @@ pub mod cli;
 pub mod client;
 pub mod config;
 pub mod events;
+/// The hang ceiling and the fakes that block forever, shared with the service tests.
+#[cfg(test)]
+#[path = "../tests/common/hang.rs"]
+pub(crate) mod hang;
 pub mod jsonrpc;
 pub mod models;
 pub mod output;

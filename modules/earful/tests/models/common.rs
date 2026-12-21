@@ -3,12 +3,33 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use earful::models::catalogue;
 use earful::transcribe::{CancelToken, Language, Request, Transcript, Vad};
 
 /// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.
 pub const MODELS_JSON: &str = include_str!("models.json");
+
+/// How long a model test waits for a state before it fails as hung: `HANG`, but long enough for a cold model load
+/// on CI. Not a speed limit, so never lowered.
+// timing: the model tests' hang ceiling itself
+pub const MODEL_HANG: Duration = Duration::from_secs(300);
+
+/// Waits until `done` holds, up to `MODEL_HANG`; false if it never did.
+pub fn wait(mut done: impl FnMut() -> bool) -> bool {
+    // timing: the deadline is the model tests' hang ceiling
+    let deadline = Instant::now() + MODEL_HANG;
+    while !done() {
+        // timing: the deadline is the model tests' hang ceiling
+        if Instant::now() > deadline {
+            return false;
+        }
+        // timing: a poll interval, not a limit
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
 
 /// The multilingual Whisper models the tests run, smallest first.
 pub const TINY: &str = "ggml-tiny.bin";
