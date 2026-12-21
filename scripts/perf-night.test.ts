@@ -10,12 +10,25 @@ import type { Assessment, Metric, Night } from "./perf.ts";
 
 const info = { source: "github", cpu_model: "AMD EPYC 7763 64-Core Processor", image: "ubuntu24/20261214.1", commit: "c".repeat(40), night: "2026-12-21" };
 
-test("a night holds each metric's median over the runs, and is invalid when a metric's spread is over 20%", () => {
-  const n = nightFrom({ runs: 3, samples: { exit_ms: [20, 22, 21], level_rate_hz: [10, 10, 10] } }, info);
+const kinds = [
+  { name: "exit_ms", unit: "ms", max: 600000, better: "lower", kind: "time" },
+  { name: "state_burst_late_ms", unit: "ms", max: 600000, better: "lower", kind: "time" },
+  { name: "level_rate_hz", unit: "hz", max: 1000, better: "higher", kind: "rate" },
+] as Metric[];
+
+test("a night holds each metric's median over the runs; a noisy metric is left out, and the night stays valid", () => {
+  const n = nightFrom({ runs: 3, samples: { exit_ms: [20, 22, 21], level_rate_hz: [10, 10, 10] } }, info, kinds);
   assert.deepEqual(n, { schema: 1, ...info, valid: true, metrics: { exit_ms: 21, level_rate_hz: 10 }, runs: { exit_ms: [20, 22, 21], level_rate_hz: [10, 10, 10] } });
-  const noisy = nightFrom({ runs: 3, samples: { exit_ms: [20, 30, 21] } }, info);
-  assert.equal(noisy.valid, false);
-  assert.equal(noisy.reason, "spread");
+  // Over 20% and over the kind's floor (5 ms for times): that metric does not count tonight, the others do.
+  const noisy = nightFrom({ runs: 3, samples: { exit_ms: [20, 30, 21], level_rate_hz: [10, 10, 10] } }, info, kinds);
+  assert.equal(noisy.valid, true);
+  assert.deepEqual(noisy.metrics, { level_rate_hz: 10 });
+  assert.deepEqual(noisy.noisy, ["exit_ms"]);
+  assert.deepEqual(noisy.runs.exit_ms, [20, 30, 21]);
+  // A few milliseconds of jitter is +50% of 3 ms, but under the floor: not noisy.
+  const small = nightFrom({ runs: 3, samples: { state_burst_late_ms: [2, 3, 4] } }, info, kinds);
+  assert.deepEqual(small.metrics, { state_burst_late_ms: 3 });
+  assert.equal(small.noisy, undefined);
 });
 
 test("the CPU model comes from /proc/cpuinfo", () => {
@@ -67,6 +80,17 @@ test("the window holds only main's nights of the 90 days artifacts are kept, fro
   assert.ok(!downloaded.includes("2") && !downloaded.includes("3"), String(downloaded));
   assert.equal(lastCommit(window), info.commit);
   assert.equal(lastCommit([]), undefined);
+  rmSync(dir, { recursive: true });
+});
+
+test("the window reads every page of runs, so the oldest nights of the 90 days stay in", () => {
+  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  // 150 runs, several a day, within the 90 days; only the oldest has a night.
+  const at = (i: number) => new Date(Date.UTC(2026, 11, 20) - Math.floor(i / 2) * 86_400_000).toISOString().slice(0, 10);
+  const runs = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, branch: "main", created: at(i), ...(i === 149 ? { night: { night: at(i) } } : {}) }));
+  const { gh, calls } = fakeGh(runs);
+  assert.deepEqual(readWindow(gh, "o/r", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir).map((n) => n.night), [at(149)]);
+  assert.ok(calls.some((c) => /[?&]page=2/.test(c[1] ?? "")), "page 2 was listed");
   rmSync(dir, { recursive: true });
 });
 
