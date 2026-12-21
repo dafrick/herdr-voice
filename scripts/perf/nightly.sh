@@ -9,7 +9,8 @@
 #   the machine id   EARFUL_PERF_MACHINE, as in scripts/perf/machines.json
 #   the clone        EARFUL_PERF_REPO
 #
-# The token is passed on as a path, never as its text.
+# The token is passed on as a path, never as its text. Install this file where the job cannot write it (see
+# earful-perf.service): it must not run from the clone, which the job and the code it measures can change.
 set -eu
 
 fail() {
@@ -35,7 +36,10 @@ printf '%s' "$EARFUL_PERF_MACHINE" | grep -Eq '^owner-[a-z0-9-]{1,32}$' || fail 
 EARFUL_PERF_TOKEN_PATH="$token"
 export EARFUL_PERF_TOKEN_PATH EARFUL_PERF_SIGN_KEY EARFUL_PERF_MACHINE EARFUL_PERF_REPO
 cd "$EARFUL_PERF_REPO"
-# The job's own code is main's newest: only reviewed code runs here.
-git fetch --quiet origin main
-git checkout --quiet --detach FETCH_HEAD
+# The job's own code is main's newest: only reviewed code runs here. Hooks and fsmonitor are off, whatever the
+# clone's .git/config says, and every tracked file and untracked one is put back, so nothing last night left runs.
+git_() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+git_ fetch --quiet origin main
+git_ checkout --quiet --force --detach FETCH_HEAD
+git_ clean --quiet -ffd
 exec nix develop "$EARFUL_PERF_REPO" -c node scripts/perf-nightly.ts

@@ -22,7 +22,9 @@ test("nightly.sh fails naming each missing input, and reads the token from the s
   const all = { CREDENTIALS_DIRECTORY: join(files, "creds"), EARFUL_PERF_SIGN_KEY: join(files, "key"), EARFUL_PERF_MACHINE: "owner-1", EARFUL_PERF_REPO: join(files, "repo") };
   const ok = nightly(all);
   assert.equal(ok.status, 0, ok.stderr);
-  assert.match(ok.stdout, /^git checkout --quiet --detach FETCH_HEAD$/m);
+  // No hook of the clone runs, and nothing last night left stays.
+  const g = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false";
+  assert.match(ok.stdout, new RegExp(`^${g} checkout --quiet --force --detach FETCH_HEAD\n${g} clean --quiet -ffd$`, "m"));
   assert.match(ok.stdout, /^nix develop .* -c node scripts\/perf-nightly\.ts$/m);
   assert.doesNotMatch(ok.stdout + ok.stderr, /t0ken/);
   const { CREDENTIALS_DIRECTORY: _, ...noCreds } = all;
@@ -134,7 +136,7 @@ test("the re-run interleaves the last good commit and tonight's, five runs each"
   assert.deepEqual(r.head.exit_ms, [31, 32, 33, 34, 35]);
 });
 
-test("the payload holds every run, the machine, and a busy or spread reason", () => {
+test("the payload holds every run, the machine, and a busy reason", () => {
   const about = { machine: "owner-1", commit: "a".repeat(40), night: "2026-12-21", cpu_model: "AMD Ryzen 7 7840U", token_expires: "2027-06-01 12:00:00 UTC" };
   const p = nightPayload(about, { exit_ms: [20, 21, 22, 20, 21] }, undefined);
   assert.deepEqual(p, { schema: 1, ...about, valid: true, metrics: { exit_ms: { runs: [20, 21, 22, 20, 21] } } });

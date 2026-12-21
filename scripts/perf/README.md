@@ -9,6 +9,10 @@ way is in `openspec/changes/nightly-performance/design.md` (decisions 8 to 11).
 It is set up by the owner's agentos NixOS module (dafrick/agentos#39): the `earful-perf` user, the clone, the
 timer, the token credential, the signing key, and a quiet night window. Nothing about it is set up by hand.
 
+The job measures code it has just built, which runs as the job's user. So the unit starts a copy of `nightly.sh`
+that the user cannot write, and the token reaches only `gh`: no build or measured process has it in its
+environment. The signing key is still readable by that user; a separate user for measuring is dafrick/agentos#39's.
+
 ## Adding a machine, or rotating its key
 
 Open a pull request that adds:
@@ -29,8 +33,9 @@ A fallback for a machine without the agentos module:
 4. Make the signing key: `ssh-keygen -t ed25519 -N '' -f <key path>`.
 5. Set `EARFUL_PERF_TOKEN_FILE` (or the systemd credential `token`), `EARFUL_PERF_SIGN_KEY`,
    `EARFUL_PERF_MACHINE` and `EARFUL_PERF_REPO`, as `nightly.sh` describes.
-6. Install `earful-perf.service` and `earful-perf.timer` from this folder (references only), with your paths and
-   the timer at the start of the window.
+6. Copy `nightly.sh` to `/usr/local/libexec/earful-perf/`, owned by root, and install `earful-perf.service` and
+   `earful-perf.timer` from this folder (references only), with your paths and the timer at the start of the
+   window, in UTC.
 7. Add the machine as above.
 
 `night.schema.json` is what `perf-ingest.yml` accepts from a machine.
