@@ -229,3 +229,51 @@ async fn stop_to_text_ms_and_rss_peak_mib() {
 fn a_missing_model_is_named() {
     model_in(Path::new("/nonexistent"), "base");
 }
+
+/// A pure check: a load sample whose first transcription was faster than the warm one is refused, not made 0.
+#[test]
+#[should_panic(expected = "model load of tiny is negative")]
+fn a_negative_load_sample_fails() {
+    load_sample("tiny", 900.0, 1000.0);
+}
+
+#[test]
+fn a_load_sample_is_the_first_transcription_less_the_warm_one() {
+    assert_eq!(load_sample("tiny", 1500.0, 1000.0), 500.0);
+}
+
+/// A pure check: a call that never returns fails at its ceiling, naming it, instead of hanging the run.
+#[test]
+#[should_panic(expected = "a transcription did not end")]
+fn a_call_that_hangs_fails_at_its_ceiling() {
+    let (_keep, never) = std::sync::mpsc::channel::<()>();
+    within(Duration::from_millis(10), "a transcription", move || {
+        never.recv()
+    }); // timing: the ceiling under test
+}
+
+#[test]
+fn a_call_within_its_ceiling_returns_its_value() {
+    assert_eq!(within(HANG, "a sum", || 1 + 1), 2);
+}
+
+/// A pure check: the base dictations' peak is taken in a process of their own, which runs only that test.
+#[test]
+fn the_peak_runs_in_a_process_of_its_own() {
+    let c = peak_process(Path::new("/perf"));
+    let args: Vec<_> = c.get_args().map(|a| a.to_str().unwrap()).collect();
+    assert_eq!(c.get_program(), "/perf");
+    assert_eq!(
+        args,
+        [
+            "--exact",
+            "models::base_dictations_and_their_peak",
+            "--ignored",
+            "--test-threads=1"
+        ]
+    );
+    assert!(
+        c.get_envs()
+            .any(|(k, v)| k == "EARFUL_PERF_PEAK_PROCESS" && v == Some("1".as_ref()))
+    );
+}
