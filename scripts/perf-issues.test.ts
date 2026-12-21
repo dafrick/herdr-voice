@@ -165,7 +165,7 @@ test("a budget-only regression freezes no reference and says that only a budget 
   assert.match(f.issues[0].body, /pull request that changes the budget/);
 });
 
-test("an unreadable reference block gets one comment, and the block is written again", () => {
+test("an unreadable reference block gets one comment, and the issue stays open for a person to close", () => {
   const f = new FakeGitHub();
   const nights = [...steady(10), night(11, 130), night(12, 130)];
   reportGate(f.gh, repo, metrics, nights);
@@ -175,6 +175,7 @@ test("an unreadable reference block gets one comment, and the block is written a
   assert.equal(f.issues[0].comments.length, 1);
   assert.match(f.issues[0].comments[0], /reference block .* could not be read/);
   assert.equal(f.issues.length, 1);
+  assert.equal(f.issues[0].state, "open");
 });
 
 test("GitHub's numbers go into the open issue next to the owner's, and survive the owner's next edit", () => {
@@ -183,14 +184,14 @@ test("GitHub's numbers go into the open issue next to the owner's, and survive t
   reportGate(f.gh, repo, metrics, nights);
   const gh = (n: number, value: number) => ({ ...night(n, value), source: "github", cpu_model: "AMD EPYC 7763" });
   const github = [...Array.from({ length: 10 }, (_, i) => gh(i + 1, 20)), gh(12, 26)];
-  reportGithub(f.gh, repo, metrics, github);
+  reportGithub(f.gh, repo, metrics, github, "refs/heads/main");
   assert.match(f.issues[0].body, /^GitHub runner, 2026-12-12: 26 ms, reference 20 ms \(\+30\.0%\)\.$/m);
   assert.doesNotMatch(f.issues[0].body, /EPYC/);
   reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
   assert.match(f.issues[0].body, /^GitHub runner, 2026-12-12: 26 ms, reference 20 ms \(\+30\.0%\)\.$/m);
   // GitHub alone never opens, comments on or closes an issue.
   const g = new FakeGitHub();
-  reportGithub(g.gh, repo, metrics, [...github, gh(13, 40), gh(14, 40)]);
+  reportGithub(g.gh, repo, metrics, [...github, gh(13, 40), gh(14, 40)], "refs/heads/main");
   assert.deepEqual(g.writes(), []);
 });
 
