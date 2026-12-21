@@ -35,7 +35,7 @@ const regressionLabel = "perf-regression";
 const missingLabel = "perf-missing";
 const missingTitle = "Nightly performance run missing";
 const noisyLabel = "perf-noisy";
-const noisyTitle = (metric: string) => `Performance: \`${metric}\` too noisy to compare`;
+const noisyTitle = (metric: string, source: string) => `Performance: \`${metric}\` too noisy to compare on ${source}`;
 /** Valid nights in a row a metric may be noisy before it counts as a gate problem: it is not compared meanwhile. */
 const noisyNights = 3;
 /** The login GitHub Actions' token acts as: an issue it closed was a recovery, not a person accepting numbers. */
@@ -191,22 +191,24 @@ export function reportGate(gh: Gh, repo: string, metrics: Metric[], nights: Nigh
       if (body !== issue.body) editIssue(gh, issue.number, body);
     }
   }
-  reportNoisy(gh, metrics, nights, owner);
+  reportNoisy(gh, metrics, nights, tonight.source, owner);
   return out;
 }
 
 /**
- * A metric left out as noisy (design 11) on the gate's last three valid nights is never compared, so it is a gate
- * problem: one `perf-noisy` issue per metric, with the fixed reason and the metric's name only, closed by the next
- * valid night that measured it. A name not in metrics.json never reaches an issue.
+ * A metric left out as noisy (design 11) on `source`'s last three valid nights is never compared there, so it is a
+ * gate problem: one `perf-noisy` issue per metric and source, with the fixed reason and the metric's name only,
+ * closed by that source's next valid night that measured it. Nights are counted per source: another source's
+ * nights neither add to the streak nor reset it. A name not in metrics.json never reaches an issue.
  */
-function reportNoisy(gh: Gh, metrics: Metric[], nights: Night[], owner: string | undefined): void {
-  const valid = nights.filter((n) => n.valid).sort((a, b) => a.night.localeCompare(b.night));
+export function reportNoisy(gh: Gh, metrics: Metric[], nights: Night[], source: string, owner: string | undefined): void {
+  if (!/^(github|owner-[a-z0-9-]{1,32})$/.test(source)) throw new Error("perf: a noisy metric needs a source");
+  const valid = nights.filter((n) => n.valid && n.source === source).sort((a, b) => a.night.localeCompare(b.night));
   const tonight = valid.at(-1);
   if (!tonight) return;
   const open = new Map<string, number>();
   for (const i of listIssues(gh, noisyLabel, "open")) {
-    const m = metrics.find((x) => noisyTitle(x.name) === i.title);
+    const m = metrics.find((x) => noisyTitle(x.name, source) === i.title);
     if (m && !open.has(m.name)) open.set(m.name, i.number);
   }
   for (const metric of metrics) {
@@ -215,10 +217,10 @@ function reportNoisy(gh: Gh, metrics: Metric[], nights: Night[], owner: string |
     const issue = open.get(metric.name);
     if (noisy && issue === undefined) {
       ensureLabel(gh, noisyLabel, "A metric too noisy to compare for three nights (nightly-performance)", "FBCA04");
-      const body = `\`${metric.name}\` was left out of ${tonight.source}'s last three valid nights, up to ${tonight.night}: noisy.\n\nIt is not compared while it is noisy, so releases are refused while this issue is open. The next valid night that measures it closes this issue.\n`;
-      createIssue(gh, { title: noisyTitle(metric.name), label: noisyLabel, body, ...(owner ? { assignee: owner } : {}) });
+      const body = `\`${metric.name}\` was left out of ${source}'s last three valid nights, up to ${tonight.night}: noisy.\n\nIt is not compared while it is noisy, so releases are refused while this issue is open. The next valid night from ${source} that measures it closes this issue.\n`;
+      createIssue(gh, { title: noisyTitle(metric.name, source), label: noisyLabel, body, ...(owner ? { assignee: owner } : {}) });
     } else if (issue !== undefined && tonight.metrics[metric.name] !== undefined) {
-      closeIssue(gh, issue, `\`${metric.name}\` is clean again on ${tonight.source} on ${tonight.night}; closing.`);
+      closeIssue(gh, issue, `\`${metric.name}\` is clean again on ${source} on ${tonight.night}; closing.`);
     }
   }
 }
