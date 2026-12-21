@@ -333,6 +333,8 @@ test("the issue lists only the gate machine's nights on its CPU model, and an un
   reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
   assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number | null }).reference, null);
   assert.equal(f.issues[0].state, "open");
+});
+
 test("an owner's night reports to the missing-run issue: invalid with its reason, valid or skipped closes it", () => {
   const f = new FakeGitHub();
   reportOwnerNight(f.gh, repo, "dafrick", metrics, [...steady(10), night(11, 900, { valid: false, reason: "busy-pressure" })]);

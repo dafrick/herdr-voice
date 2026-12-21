@@ -427,7 +427,7 @@ function report(which: "github" | "machine"): void {
     if (!refusedReasons.has(refused.reason)) throw new Error(`${refusedFile} holds no known reason`);
     const { owner } = github();
     const machines = readMachines().filter((m) => m.since && (refused.machine === null || m.id === refused.machine));
-    for (const m of machines) reportMissing(ghCli, owner, m.id, lastNight(m, new Date()).night, { reason: "refused", check: refused.reason as RefusedCheck });
+    for (const m of machines) reportMissing(ghCli, owner, m.id, nightOf(m, new Date()), { reason: "refused", check: refused.reason as RefusedCheck });
     write(`## Nightly performance: ${source}\n\nThe night was refused: ${refused.reason}.\n`);
     return;
   }
