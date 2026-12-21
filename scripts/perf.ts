@@ -352,25 +352,39 @@ export function readReferenceBlock(body: string, metric: string): FrozenReferenc
 export interface NightFile extends Night {
   schema: 1;
   image?: string;
+  /** The metrics left out of `metrics` tonight because their runs were too far apart. */
+  noisy?: string[];
   runs: Record<string, number[]>;
 }
 
-/** The largest spread of a metric over a night's runs, (max − min) / median, before the night is invalid. */
+/** The largest spread of a metric over a night's runs, (max − min) / median, before it is noisy. */
 const maxSpread = 0.2;
 
-/** A night from `runs.json` (`{runs, samples}`): each metric's median, invalid with reason `spread` when a metric's runs differ too much. */
+/**
+ * The metrics too noisy to count tonight (design 11): a spread over 20% of the median and over the kind's floor
+ * (design 8), so a millisecond of jitter on a few milliseconds is not noise. A noisy metric is left out of the
+ * night; the night's other metrics still count.
+ */
+export function noisyMetrics(samples: Record<string, number[]>, metrics: Metric[]): string[] {
+  return Object.entries(samples)
+    .filter(([name, values]) => {
+      const range = Math.max(...values) - Math.min(...values);
+      const floor = tolerances[metrics.find((m) => m.name === name)?.kind ?? ""]?.floor ?? 0;
+      return range > floor && range > medianOf(values) * maxSpread;
+    })
+    .map(([name]) => name)
+    .sort();
+}
+
+/** A night from `runs.json` (`{runs, samples}`): each metric's median, but for the noisy ones, which are listed. */
 export function nightFrom(
   runs: { runs: number; samples: Record<string, number[]> },
   about: { source: string; cpu_model?: string; image?: string; commit: string; night: string },
+  metrics: Metric[],
 ): NightFile {
-  const metrics: Record<string, number> = {};
-  let spread = false;
-  for (const [name, values] of Object.entries(runs.samples)) {
-    const m = medianOf(values);
-    metrics[name] = m;
-    if (m > 0 && (Math.max(...values) - Math.min(...values)) / m > maxSpread) spread = true;
-  }
-  return { schema: 1, ...about, valid: !spread, ...(spread ? { reason: "spread" } : {}), metrics, runs: runs.samples };
+  const noisy = noisyMetrics(runs.samples, metrics);
+  const medians = Object.fromEntries(Object.entries(runs.samples).filter(([name]) => !noisy.includes(name)).map(([name, values]) => [name, medianOf(values)]));
+  return { schema: 1, ...about, valid: true, metrics: medians, ...(noisy.length ? { noisy } : {}), runs: runs.samples };
 }
 
 /** The CPU model `/proc/cpuinfo` names. */
@@ -398,9 +412,16 @@ function asNight(v: unknown): Night | undefined {
  * downloaded, whatever the listing's filter said.
  */
 export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string): Night[] {
-  const listed = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/perf.yml/runs?branch=main&status=success&per_page=100`])) as {
-    workflow_runs: { id: number; head_branch: string; created_at: string }[];
-  };
+  // Every page of the 90 days, newest first: two runs a day pass one page long before the oldest night expires.
+  const since = new Date(Date.parse(`${want.today}T00:00:00Z`) - keptDays * 86_400_000).toISOString().slice(0, 10);
+  const listed = { workflow_runs: [] as { id: number; head_branch: string; created_at: string }[] };
+  for (let page = 1; ; page++) {
+    const r = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/perf.yml/runs?branch=main&status=success&created=%3E%3D${since}&per_page=100&page=${page}`])) as {
+      workflow_runs: { id: number; head_branch: string; created_at: string }[];
+    };
+    listed.workflow_runs.push(...r.workflow_runs);
+    if (r.workflow_runs.length < 100 || page >= 50) break;
+  }
   const nights: Night[] = [];
   for (const run of listed.workflow_runs) {
     if (run.head_branch !== "main" || day(want.today) - day(run.created_at.slice(0, 10)) > keptDays) continue;
@@ -540,11 +561,13 @@ function run(count: number): void {
   }
   const about = machine();
   const commit = head();
+  // A night is dated by the UTC day it starts (design 12), however long it runs.
+  const night = today();
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const writeNight = (night: NightFile) => writeFileSync(join(outDir, "night.json"), `${JSON.stringify(night, null, 2)}\n`);
   if (about.source === "github" && lastCommit(githubWindow(about) ?? []) === commit) {
-    writeNight({ schema: 1, ...about, commit, night: today(), valid: false, reason: "skipped-unchanged", metrics: {}, runs: {} });
+    writeNight({ schema: 1, ...about, commit, night, valid: false, reason: "skipped-unchanged", metrics: {}, runs: {} });
     console.log(`perf-run: the last github night measured ${commit} too; no measurement tonight`);
     return;
   }
@@ -569,7 +592,7 @@ function run(count: number): void {
   if (problems.length) process.exit(1);
   const sorted = Object.fromEntries(Object.entries(samples).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(join(outDir, "runs.json"), `${JSON.stringify({ runs: count, samples: sorted }, null, 2)}\n`);
-  writeNight(nightFrom({ runs: count, samples: sorted }, { ...about, commit, night: today() }));
+  writeNight(nightFrom({ runs: count, samples: sorted }, { ...about, commit, night }, readMetrics()));
   console.log(`perf-run: ${Object.keys(samples).length} metrics, ${count} runs, in .dev/perf/runs.json`);
 }
 

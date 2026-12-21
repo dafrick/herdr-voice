@@ -42,7 +42,11 @@ function fakeGh(runs: { id: number; branch: string; created: string; night?: Par
   const gh = (args: string[]) => {
     calls.push(args);
     if (args[0] === "api" && args[1].includes("/workflows/perf.yml/runs")) {
-      return JSON.stringify({ workflow_runs: runs.map((r) => ({ id: r.id, head_branch: r.branch, created_at: `${r.created}T04:00:00Z` })) });
+      // GitHub's pages: per_page runs each, newest first, from `page` (1 by default).
+      const perPage = Number(args[1].match(/per_page=(\d+)/)?.[1] ?? 30);
+      const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1);
+      const listed = [...runs].sort((a, b) => b.created.localeCompare(a.created)).slice((page - 1) * perPage, page * perPage);
+      return JSON.stringify({ workflow_runs: listed.map((r) => ({ id: r.id, head_branch: r.branch, created_at: `${r.created}T04:00:00Z` })) });
     }
     const artifacts = args[1]?.match(/\/runs\/(\d+)\/artifacts$/);
     if (args[0] === "api" && artifacts) {

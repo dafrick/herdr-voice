@@ -516,7 +516,7 @@ workflow token.
 - `commit` is 40 lowercase hex;
 - `night` is a date;
 - `valid` is a boolean;
-- `reason` is an enum (`busy-load`, `busy-pressure`, `busy-cpu`, `throttled`, `calibration`, `spread`,
+- `reason` is an enum (`busy-load`, `busy-pressure`, `busy-cpu`, `throttled`, `calibration`,
   `skipped-unchanged`, `run-failed`);
 - `metrics` is a map whose keys come only from the fixed set of names in decision 5, each value an object of
   finite numbers within bounds (for example `0 ≤ ms ≤ 600000`, `0 ≤ rtf ≤ 100`, at most 5 runs);
@@ -630,9 +630,13 @@ the next morning the missing-run issue says so. From the third missed night, rel
 - CPU time outside the job's own scope is above 5% of one core over the run;
 - the CPU is throttled (`thermal_throttle` counters rose);
 - `cpu_calibration_ms` is more than 10% off the machine's reference;
-- a metric's spread over the five runs, (max − min) / median, is above 20%.
 
 An invalid night is still stored and shown. It neither confirms nor clears a regression.
+
+**A noisy metric.** A metric whose spread over the five runs, (max − min) / median, is above 20% and above its
+kind's floor (decision 8) is left out of that night, which is listed in the night's `noisy`. The floor keeps a
+millisecond of jitter on a few milliseconds from counting as noise. The night's other metrics still count, so one
+noisy metric does not cost a whole night.
 
 ### 12. The GitHub workflow
 
@@ -645,7 +649,8 @@ top level and each job names its own. Each job runs one recipe (ADR 0019):
    It restores the models of `.dev/cache` that `model-test.yml` saves, and caches its own release build.
 2. **`report`** (`actions: read`, and `issues: write` from task 3.3): `just perf-report github`. It reads every
    GitHub night of the 90 days, on the same CPU model, so the nights before a step up keep it out of the
-   reference (decision 8). It writes the summary, and adds the GitHub numbers to open `perf-regression` issues.
+   reference (decision 8); it reads every page of runs. A night is dated by the UTC day it starts. It writes the
+   summary, and adds the GitHub numbers to open `perf-regression` issues.
 3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
 
 `perf-watch.yml` runs every morning at 08:00 UTC. That is after the night window that `scripts/perf/machines.json`
