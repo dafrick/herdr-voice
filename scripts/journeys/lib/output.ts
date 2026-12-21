@@ -2,6 +2,7 @@
 // demo GIF with the committed one frame by frame (storyboards-as-artifacts design 7). Output is deterministic: no
 // timestamps, sorted keys and lists, and a screenshot within the tolerance of the one already there is kept as it is.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -51,12 +52,35 @@ function tool(cmd: string, args: string[]): { status: number; output: string } {
   return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
 }
 
-/** The pixels of a picture as 8-bit RGB, decoded by ImageMagick, with its size. */
-function rgb(file: string): { width: number; height: number; data: Buffer } {
-  const [width, height] = tool("magick", ["identify", "-format", "%w %h", file]).output.trim().split(" ").map(Number);
-  const r = spawnSync("magick", [file, "-alpha", "off", "-depth", "8", "rgb:-"], { maxBuffer: 256 * 1024 * 1024 });
+type Pixels = { width: number; height: number; data: Buffer };
+
+/**
+ * Decoded pictures by the SHA-256 of the file's bytes: a run compares many twice, and hashing a screenshot costs about
+ * a millisecond where decoding one costs fifty. Keyed on the content, a file rewritten in place is never served stale.
+ * The least recently used go first past `decodedLimit` (a screenshot decodes to about 2.5 MB).
+ */
+const decoded = new Map<string, Pixels>();
+const decodedLimit = 48;
+
+/** The pixels of a picture as 8-bit RGB, decoded by ImageMagick in one call (a binary PPM: its header has the size). */
+function rgb(file: string): Pixels {
+  const key = createHash("sha256").update(readFileSync(file)).digest("hex");
+  const hit = decoded.get(key);
+  if (hit) {
+    decoded.delete(key);
+    decoded.set(key, hit);
+    return hit;
+  }
+  const r = spawnSync("magick", [file, "-alpha", "off", "-depth", "8", "ppm:-"], { maxBuffer: 256 * 1024 * 1024 });
   if (r.error || r.status !== 0) throw new Error(`magick could not read ${file}: ${r.error?.message ?? r.stderr}`);
-  return { width, height, data: r.stdout };
+  // P6, whitespace, width, whitespace, height, whitespace, 255, one whitespace, then the pixels.
+  const header = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(r.stdout.subarray(0, 64).toString("latin1"));
+  if (!header) throw new Error(`magick gave no 8-bit PPM for ${file}`);
+  const pixels = { width: Number(header[1]), height: Number(header[2]), data: r.stdout.subarray(header[0].length) };
+  if (pixels.data.length !== pixels.width * pixels.height * 3) throw new Error(`magick gave a short PPM for ${file}`);
+  decoded.set(key, pixels);
+  if (decoded.size > decodedLimit) decoded.delete(decoded.keys().next().value!);
+  return pixels;
 }
 
 /** How two pictures differ: pixels beyond the tolerance, of how many, and the box around them (inclusive). */
@@ -101,7 +125,8 @@ export const realTools: Tools = {
       const font = process.env.EARFUL_JOURNEY_FONT;
       if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
       const files = frames.map((f, i) => {
-        const file = join(dir, `frame-${i}.png`);
+        // BMP, not PNG: ffmpeg reads the same pixels, and nothing spends time compressing a file read once.
+        const file = join(dir, `frame-${i}.bmp`);
         const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
         const r = tool("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
           "-splice", "0x40", "-annotate", "+0+11", f.caption, file]);
