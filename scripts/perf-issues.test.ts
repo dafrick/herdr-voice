@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, reportOwnerNight, watch } from "./perf-report.ts";
+import { lastNight, machineOf, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, reportOwnerNight, reportRefused, tokenWarning, watch } from "./perf-report.ts";
 import type { Machine } from "./perf-report.ts";
 import { readReferenceBlock } from "./perf.ts";
 import type { Metric, Night } from "./perf.ts";
@@ -413,4 +413,32 @@ test("issue bodies hold no free text from a night: its CPU model and image never
   const written = f.calls.filter(([a]) => a === "issue").flatMap((c) => c);
   assert.ok(f.issues.length >= 2);
   for (const text of written) assert.doesNotMatch(text, /someone|stop-commands|script/, text);
+});
+
+test("a refused night reports its check on the listed machine's missing-run issue, or on every started one", () => {
+  const now = new Date("2026-12-21T04:10:00Z");
+  const other: Machine = { ...machine, id: "owner-2" };
+  const f = new FakeGitHub();
+  reportRefused(f.gh, "dafrick", [machine, other], { machine: "owner-1", reason: "signature" }, now);
+  assert.match(f.issues[0].body, /owner-1 on 2026-12-21: the payload was refused \(signature\)/);
+  assert.equal(f.issues.length, 1);
+  const g = new FakeGitHub();
+  reportRefused(g.gh, "dafrick", [machine, { ...other, since: undefined }], { machine: null, reason: "stale" }, now);
+  assert.match(g.issues[0].body, /owner-1 on 2026-12-21: the payload was refused \(stale\)/);
+  assert.equal(g.issues[0].comments.length, 0);
+  assert.throws(() => reportRefused(g.gh, "dafrick", [machine], { machine: null, reason: "because" }, now), /no known reason/);
+});
+
+test("a machine's report takes its source from the stored night, which must name a listed machine", () => {
+  assert.equal(machineOf({ ...night(1, 1), source: "owner-1" }, [machine]), "owner-1");
+  assert.throws(() => machineOf({ ...night(1, 1), source: "owner-9" }, [machine]), /not a listed machine/);
+  assert.throws(() => machineOf({ ...night(1, 1), source: "github" }, [machine]), /not a listed machine/);
+});
+
+test("the token's expiry warns from 14 days ahead", () => {
+  const now = new Date("2026-12-21T04:00:00Z");
+  assert.equal(tokenWarning("2027-01-10 12:00:00 UTC", now), undefined);
+  assert.match(tokenWarning("2027-01-03 12:00:00 UTC", now) ?? "", /expires on 2027-01-03, in 13 days/);
+  assert.match(tokenWarning("2026-12-20 12:00:00 UTC", now) ?? "", /expired on 2026-12-20/);
+  assert.equal(tokenWarning(undefined, now), undefined);
 });
