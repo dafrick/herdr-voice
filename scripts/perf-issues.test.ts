@@ -348,7 +348,7 @@ test("a metric noisy on three consecutive valid nights opens a gate issue naming
   reportGate(f.gh, repo, metrics, three, "dafrick");
   assert.equal(f.issues.length, 1);
   const [issue] = f.issues;
-  assert.equal(issue.title, "Performance: `exit_ms` too noisy to compare");
+  assert.equal(issue.title, "Performance: `exit_ms` too noisy to compare on owner-1");
   assert.deepEqual(issue.labels, ["perf-noisy"]);
   assert.deepEqual(issue.assignees, ["dafrick"]);
   assert.match(issue.body, /^`exit_ms` was left out of owner-1's last three valid nights, up to 2026-12-13: noisy\./);
@@ -364,4 +364,26 @@ test("a metric noisy on three consecutive valid nights opens a gate issue naming
   const odd = (n: number) => night(n, 100, { noisy: ["free text"] });
   reportGate(g.gh, repo, metrics, [...steady(10), odd(11), odd(12), odd(13)], "dafrick");
   assert.deepEqual(g.writes(), []);
+});
+
+test("noisy nights are counted per source: one source's nights neither add to nor reset another's streak", () => {
+  const noisy = (n: number, source: string) => night(n, 0, { source, metrics: {}, noisy: ["exit_ms"] });
+  const clean = (n: number, source: string) => night(n, 100, { source });
+  // The owner's streak, with clean GitHub nights between: it still reaches three, and the issue names the owner.
+  const f = new FakeGitHub();
+  reportNoisy(f.gh, metrics, [noisy(11, "owner-1"), clean(12, "github"), noisy(13, "owner-1"), clean(14, "github"), noisy(15, "owner-1")], "owner-1", "dafrick");
+  assert.deepEqual(f.issues.map((i) => i.title), ["Performance: `exit_ms` too noisy to compare on owner-1"]);
+  // A clean GitHub night after it closes nothing of the owner's.
+  reportNoisy(f.gh, metrics, [noisy(11, "owner-1"), noisy(13, "owner-1"), noisy(15, "owner-1"), clean(16, "github")], "github", "dafrick");
+  assert.equal(f.issues[0].state, "open");
+  // GitHub's streak, with clean owner nights between: an issue about GitHub only.
+  const g = new FakeGitHub();
+  reportNoisy(g.gh, metrics, [noisy(11, "github"), clean(12, "owner-1"), noisy(13, "github"), clean(14, "owner-1"), noisy(15, "github")], "github", "dafrick");
+  assert.deepEqual(g.issues.map((i) => i.title), ["Performance: `exit_ms` too noisy to compare on github"]);
+  assert.match(g.issues[0].body, /github's last three valid nights/);
+  // Three noisy nights from two sources together are no streak at all.
+  const h = new FakeGitHub();
+  reportNoisy(h.gh, metrics, [noisy(11, "github"), noisy(12, "owner-1"), noisy(13, "github")], "owner-1", "dafrick");
+  reportNoisy(h.gh, metrics, [noisy(11, "github"), noisy(12, "owner-1"), noisy(13, "github")], "github", "dafrick");
+  assert.deepEqual(h.writes(), []);
 });
