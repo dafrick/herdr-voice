@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/earful-proto", "crates/earful", "crates/earful-client"]
 
 [workspace.package]
-version = "0.1.0-rc.3"
+version = "0.1.0-rc.4"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
