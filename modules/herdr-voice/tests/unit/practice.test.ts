@@ -40,28 +40,47 @@ test("the key and the mic practise only while setup waits for them in its window
   assert.equal(practiceArmed(p({ phase: "done" }), { window: true }), false);
 });
 
-test("setup's window sits at the bottom right, just above the mic; centred without one", () => {
-  // As herdr's Herdr layout draws it (journey J1.2): the tab node ends 8 px from the window's right and bottom, and
-  // the mic floats 12 px in from its corner, 42 × 44 px with its frame. Every one of these grows with herdr's zoom, as
-  // does the overlay's size; the window's size and `at` are window px (seen in journey J1.2 at zoom 1.2).
-  const window = { width: 1280, height: 820 };
-  for (const zoom of [1, 1.2, 1.5, 2]) {
-    const at = coachAt(window, { mic: true, zoom });
-    const coach = { x: at.x, y: at.y, right: at.x + COACH.width * zoom, bottom: at.y + COACH.height * zoom };
-    const mic = { right: window.width - 20 * zoom, top: window.height - 20 * zoom - 44 * zoom };
-    const seen = `zoom ${zoom}: ${JSON.stringify(coach)}, mic ${JSON.stringify(mic)}`;
-    assert.ok(coach.x >= 0 && coach.right <= window.width, `inside the window: ${seen}`);
-    assert.ok(coach.bottom <= mic.top - 4 * zoom, `above the mic, with a gap: ${seen}`);
-    assert.ok(coach.bottom >= mic.top - 40 * zoom, `close to the mic: ${seen}`);
+/**
+ * Setup's window and the mic, in window px, as herdr's Herdr layout draws them (journey J1.2): the tab node ends 8 px
+ * from the window's right and bottom, and the mic floats 12 px in from its corner, 42 × 44 px with its frame. Every
+ * one of these grows with herdr's zoom, as does the overlay's size; the window's size and `at` are window px (seen in
+ * journey J1.2 at zoom 1.2).
+ */
+function placed(window: { width: number; height: number }, zoom: number) {
+  const at = coachAt(window, { mic: true, zoom });
+  const coach = { x: at.x, y: at.y, right: at.x + at.width * zoom, bottom: at.y + at.height * zoom, width: at.width, height: at.height };
+  const mic = { x: window.width - (20 + 42) * zoom, y: window.height - (20 + 44) * zoom, right: window.width - 20 * zoom, bottom: window.height - 20 * zoom };
+  return { coach, mic, seen: `${window.width}×${window.height} at zoom ${zoom}: ${JSON.stringify(coach)}, mic ${JSON.stringify(mic)}` };
+}
+
+test("setup's window sits at the bottom right, just above the mic, at full size when there is room", () => {
+  for (const zoom of [0.8, 1, 1.2, 1.5, 2]) {
+    const { coach, mic, seen } = placed({ width: 1280, height: 820 }, zoom);
+    assert.deepEqual([coach.width, coach.height], [COACH.width, COACH.height], `full size: ${seen}`);
+    assert.ok(coach.bottom <= mic.y - 4 * zoom, `above the mic, with a gap: ${seen}`);
+    assert.ok(coach.bottom >= mic.y - 40 * zoom, `close to the mic: ${seen}`);
     assert.ok(coach.right >= mic.right - 40 * zoom, `right edge near the mic's: ${seen}`);
   }
+  const window = { width: 1280, height: 820 };
   // No zoom given: 1.
   assert.deepEqual(coachAt(window, { mic: true }), coachAt(window, { mic: true, zoom: 1 }));
   assert.equal(coachAt(window, { mic: false }), null);
   assert.equal(coachAt(null, { mic: true }), null);
-  // A window too small for it: never off screen.
-  const small = coachAt({ width: 200, height: 100 }, { mic: true, zoom: 1.5 });
-  assert.deepEqual([small.x >= 0, small.y >= 0], [true, true]);
+});
+
+test("setup's window never covers the mic nor leaves herdr's window, however small the window or large the zoom", () => {
+  for (const window of [{ width: 1280, height: 820 }, { width: 800, height: 500 }, { width: 600, height: 400 }, { width: 420, height: 300 }, { width: 200, height: 100 }]) {
+    for (const zoom of [0.8, 1, 1.2, 1.5, 2]) {
+      const { coach, mic, seen } = placed(window, zoom);
+      assert.ok(coach.x >= 0 && coach.y >= 0 && coach.right <= window.width && coach.bottom <= window.height, `inside the window: ${seen}`);
+      const apart = coach.right <= mic.x || coach.bottom <= mic.y || coach.x >= mic.right || coach.y >= mic.bottom;
+      assert.ok(apart, `not over the mic: ${seen}`);
+    }
+  }
+  // 800 × 500 at 1.5 has no room above the mic for the whole window, but room beside it: full size, left of the mic.
+  const { coach, mic, seen } = placed({ width: 800, height: 500 }, 1.5);
+  assert.deepEqual([coach.width, coach.height], [COACH.width, COACH.height], `full size: ${seen}`);
+  assert.ok(coach.right <= mic.x - 4 * 1.5 && coach.right >= mic.x - 40 * 1.5, `just left of the mic: ${seen}`);
 });
 
 test("a practice dictation is finished by the key from any pane, and its end says it was the practice", () => {

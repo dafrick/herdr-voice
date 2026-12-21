@@ -103,28 +103,42 @@ export function pickUp(p, id, { sessions = [], last = null, level = null } = {})
 /** The size of setup's window during the practice, in px. */
 export const COACH = { width: 340, height: 270 };
 
-/**
- * Room left below setup's window during the practice, in px before zoom: the mic's 12 px from the tab node's corner,
- * its 44 px with its frame, the 8 px herdr's own layouts leave between the tab node and the window's edge, and a gap
- * of 8 px.
- */
-const BELOW = 12 + 44 + 8 + 8;
+/** The mic as "Add the mic" places it, in px before zoom: its size with its frame, and how far it floats in from the tab node's corner. */
+const MIC = { width: 42, height: 44, inset: 12 };
+/** What herdr's own layouts leave between the tab node and the window's edge, in px before zoom. */
+const LAYOUT_EDGE = 8;
+/** The gap between setup's window and the mic, in px before zoom. */
+const GAP = 8;
+/** From the window's right or bottom edge to the mic's far side. */
+const TO_MIC = MIC.inset + LAYOUT_EDGE;
 
 /**
- * Where setup's window goes during the practice (`openOverlay`'s `at`, its top left): at the bottom right of
- * herdr's window, just above where "Add the mic" puts the mic. herdr tells a mod neither where a floating block is
- * nor how to anchor an overlay to one, so this is worked out from the window's size alone. That size and `at` are
- * window px, but herdr's zoom (`settings().zoom`) scales the overlay's size, the mic and the layout's margins, so
- * the room they take is multiplied by it: without that, at a zoom above 1 the window ran off the right edge and over
- * the mic. Null (centred) without a mic or a size.
+ * Where setup's window goes during the practice and how big it is: `openOverlay`'s `at` (its top left) as `x` and
+ * `y`, and its `width` and `height`. It goes at the bottom right of herdr's window, just above where "Add the mic"
+ * puts the mic; when there is no room above, left of the mic; when neither has room for the whole window, it shrinks
+ * to the larger of the two, so it never covers the mic. herdr tells a mod neither where a floating block is nor how to
+ * anchor an overlay to one, so this is worked out from the window's size alone. That size and `at` are window px, but
+ * herdr's zoom (`settings().zoom`) scales the overlay's size, the mic and the layout's margins, so this works in px
+ * before zoom and multiplies the position back: without that, at a zoom above 1 the window ran off the right edge and
+ * over the mic. Null (centred, full size) without a mic or a size.
  */
 export function coachAt(viewport, { mic, zoom = 1 }) {
   if (!mic || !viewport?.width || !viewport?.height) return null;
   const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-  return {
-    x: Math.max(0, Math.round(viewport.width - (COACH.width + 12 + 8) * z)),
-    y: Math.max(0, Math.round(viewport.height - (COACH.height + BELOW) * z)),
-  };
+  const view = { width: viewport.width / z, height: viewport.height / z };
+  // The room above the mic, right-aligned with it, and the room left of it, bottom-aligned with it.
+  const above = { width: Math.min(COACH.width, view.width - TO_MIC), height: view.height - TO_MIC - MIC.height - GAP };
+  const beside = { width: view.width - TO_MIC - MIC.width - GAP, height: Math.min(COACH.height, view.height - TO_MIC) };
+  const fits = (room) => room.width >= COACH.width && room.height >= COACH.height;
+  const area = (room) => Math.max(0, room.width) * Math.max(0, room.height);
+  const side = fits(above) || (!fits(beside) && area(above) >= area(beside)) ? "above" : "beside";
+  const room = side === "above" ? above : beside;
+  const width = Math.max(0, Math.floor(Math.min(COACH.width, room.width)));
+  const height = Math.max(0, Math.floor(Math.min(COACH.height, room.height)));
+  // Floor: rounding moves the window up and left, away from the mic, never onto it.
+  const right = side === "above" ? view.width - TO_MIC : view.width - TO_MIC - MIC.width - GAP;
+  const bottom = side === "above" ? view.height - TO_MIC - MIC.height - GAP : view.height - TO_MIC;
+  return { x: Math.max(0, Math.floor((right - width) * z)), y: Math.max(0, Math.floor((bottom - height) * z)), width, height };
 }
 
 /**
