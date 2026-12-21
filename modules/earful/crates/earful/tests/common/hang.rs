@@ -24,6 +24,20 @@ pub fn wait(mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
+/// Runs `f` on a thread of its own and gives what it returns, up to `HANG`: for a call that must end, whatever
+/// it waits on.
+pub fn within<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(HANG) {
+        Ok(value) => value,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("{what} did not end"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{what} panicked"),
+    }
+}
+
 /// The processes still running that carry `name=value` in their environment: what a test whose processes inherit
 /// it left behind. Zombies show no environment, so they do not count.
 pub fn left_behind(name: &str, value: &str) -> Vec<u32> {

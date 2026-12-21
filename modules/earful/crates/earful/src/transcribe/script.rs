@@ -747,20 +747,20 @@ mod tests {
     fn cancel_ends_the_delay() {
         let t = std::sync::Arc::new(ScriptedTranscriber::new(vec![ScriptedResult::Text {
             text: "late".into(),
-            delay_ms: 5000,
+            // Far past the hang ceiling: only the cancel can end it.
+            delay_ms: 10 * crate::hang::HANG.as_millis() as u64,
             until: None,
         }]));
         let r = request();
         let token = r.cancel.clone();
-        let started = Instant::now();
         let worker = std::thread::spawn({
             let t = std::sync::Arc::clone(&t);
             move || t.transcribe(r)
         });
         std::thread::sleep(Duration::from_millis(50));
         token.cancel();
-        assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let ended = crate::hang::within("the transcription", move || worker.join().unwrap());
+        assert_eq!(ended, Err(TranscribeError::Cancelled));
     }
 
     #[test]

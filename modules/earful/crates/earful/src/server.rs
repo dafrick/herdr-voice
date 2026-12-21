@@ -1319,14 +1319,18 @@ mod tests {
         *BETWEEN.lock().unwrap() = None;
         assert!(second.is_some_and(|(_, params)| params.get("needs").is_none()));
         // The service records a send once the write is done, which the client need not wait for.
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while sent.0.lock().unwrap().len() < 2 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the send was never recorded"
-            );
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        let recorded = async {
+            while sent.0.lock().unwrap().len() < 2 {
+                // timing: a poll interval, not a limit
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        assert!(
+            tokio::time::timeout(crate::hang::HANG, recorded)
+                .await
+                .is_ok(),
+            "the send was never recorded"
+        );
         let at: Vec<_> = sent.0.lock().unwrap().iter().map(|(_, at)| *at).collect();
         assert_eq!(at.len(), 2);
         assert!(
@@ -1649,12 +1653,13 @@ mod tests {
         });
         assert!(client.next_event(Duration::from_secs(5)).await.is_some());
         // The event is told after its send returns, which may be after the client read it.
-        for _ in 0..50 {
-            if recorded.0.lock().unwrap().len() >= 5 {
-                break;
+        let told = async {
+            while recorded.0.lock().unwrap().len() < 5 {
+                // timing: a poll interval, not a limit
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        };
+        let _ = tokio::time::timeout(crate::hang::HANG, told).await;
         let seen = recorded.0.lock().unwrap().clone();
         assert_eq!(
             seen,

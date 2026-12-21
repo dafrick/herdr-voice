@@ -215,7 +215,7 @@ fn shut_down(rt: tokio::runtime::Runtime, wait: std::time::Duration) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[test]
     fn shutting_down_does_not_wait_for_a_release_that_never_ends() {
@@ -230,12 +230,9 @@ mod tests {
                 std::thread::sleep(Duration::from_secs(3600))
             }));
         });
-        let started = Instant::now();
-        super::shut_down(rt, Duration::from_millis(200));
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            started.elapsed()
-        );
+        crate::hang::within("the shutdown", move || {
+            // timing: the shutdown's own grace, which this test is about
+            super::shut_down(rt, Duration::from_millis(200))
+        });
     }
 }

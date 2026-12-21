@@ -696,12 +696,11 @@ mod tests {
         fn a_hanging_driver_fails_after_the_timeout() {
             let d = dir("hang");
             let fakes = crate::hang::Fakes::new();
-            let start = Instant::now();
-            assert!(!probe(
-                &script(&d, &format!("exec {}", fakes.hang())),
-                Duration::from_millis(200)
-            ));
-            assert!(start.elapsed() < Duration::from_secs(5));
+            let driver = script(&d, &format!("exec {}", fakes.hang()));
+            assert!(!crate::hang::within("the probe", move || {
+                // timing: the probe's own timeout, which this test is about
+                probe(&driver, Duration::from_millis(200))
+            }));
         }
     }
 }

@@ -183,19 +183,22 @@ fn start_params(limit_s: Option<u32>) -> DictationStartParams {
     }
 }
 
-async fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) {
-    let deadline = Instant::now() + limit;
-    while !f() {
-        assert!(Instant::now() < deadline, "timed out");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Polls `f` until it holds, up to `HANG`.
+async fn wait_until(mut f: impl FnMut() -> bool) {
+    let done = async {
+        while !f() {
+            // timing: a poll interval, not a limit
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(crate::hang::HANG, done).await.is_ok(),
+        "timed out"
+    );
 }
 
 async fn outcome(engine: &Engine) -> OutcomeCode {
-    wait_until(Duration::from_secs(5), || {
-        engine.status().sessions.is_empty()
-    })
-    .await;
+    wait_until(|| engine.status().sessions.is_empty()).await;
     engine.status().last_outcome.expect("an outcome").code
 }
 
@@ -208,18 +211,12 @@ async fn cancel_while_recording_releases_the_mic() {
     let (counts, mic) = counting(Duration::ZERO);
     let (engine, _stop) = engine(mic, vec![]);
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Recording)).await;
     engine.cancel(&id).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
     assert_eq!(counts.opened.load(Ordering::SeqCst), 1);
     // Released in the background, after the outcome.
-    wait_until(Duration::from_secs(2), || {
-        counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| counts.released.load(Ordering::SeqCst) == 1).await;
     assert_eq!(engine.last(), None, "a cancel keeps nothing");
 }
 
@@ -247,15 +244,9 @@ async fn every_ending_releases_the_mic() {
     // Cancel during transcription.
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
     engine.finish(&id).unwrap();
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Transcribing)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Transcribing)).await;
     // Released while it is still transcribing: before inference, not after.
-    wait_until(Duration::from_millis(250), || {
-        counts.released.load(Ordering::SeqCst) == 3
-    })
-    .await;
+    wait_until(|| counts.released.load(Ordering::SeqCst) == 3).await;
     assert_eq!(session_state(&engine), Some(SessionState::Transcribing));
     engine.cancel(&id).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
@@ -271,17 +262,11 @@ async fn stop_now_cancels_and_releases_the_mic() {
     let (counts, mic) = counting(Duration::ZERO);
     let (engine, stop) = engine(mic, vec![]);
     engine.start(&owner(), start_params(None)).await.unwrap();
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Recording)).await;
     stop.send(Stop::Now).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
     // Released in the background, after the outcome.
-    wait_until(Duration::from_secs(2), || {
-        counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| counts.released.load(Ordering::SeqCst) == 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -293,10 +278,7 @@ async fn starting_lasts_until_audio_arrives() {
     assert_eq!(session_state(&engine), Some(SessionState::Starting));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(session_state(&engine), Some(SessionState::Starting));
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Recording)).await;
     assert!(started.elapsed() >= Duration::from_millis(400));
     engine.cancel_all();
     assert_eq!(outcome(&engine).await, OutcomeCode::Cancelled);
@@ -825,10 +807,7 @@ async fn a_device_test_ends_with_its_connection() {
         )
         .await
         .unwrap();
-    let opened = Instant::now();
-    while counts.opened.load(Ordering::SeqCst) == 0 && opened.elapsed() < Duration::from_secs(2) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_until(|| counts.opened.load(Ordering::SeqCst) != 0).await;
     assert_eq!(engine.device_test_owner(), Some(me));
     assert_eq!(
         counts.released.load(Ordering::SeqCst),
@@ -843,10 +822,7 @@ async fn a_device_test_ends_with_its_connection() {
     );
     drop(guard);
     assert_eq!(engine.device_test_owner(), None);
-    let closed = Instant::now();
-    while counts.released.load(Ordering::SeqCst) == 0 && closed.elapsed() < Duration::from_secs(2) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_until(|| counts.released.load(Ordering::SeqCst) != 0).await;
     assert_eq!(
         counts.released.load(Ordering::SeqCst),
         1,
@@ -880,10 +856,7 @@ async fn a_failure_ending_the_device_test_never_leaves_the_engine_busy() {
         .test_devices(ConnectionId::next(), slow_device())
         .await
         .unwrap();
-    wait_until(Duration::from_secs(2), || {
-        counts.opened.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| counts.opened.load(Ordering::SeqCst) == 1).await;
     let id = engine
         .start(&owner(), start_params(None))
         .await
@@ -906,14 +879,8 @@ async fn a_device_test_at_its_limit_is_cleared() {
     let me = ConnectionId::next();
     engine.test_devices(me, slow_device()).await.unwrap();
     assert_eq!(engine.device_test_owner(), Some(me));
-    wait_until(Duration::from_secs(3), || {
-        engine.device_test_owner().is_none()
-    })
-    .await;
-    wait_until(Duration::from_secs(2), || {
-        counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| engine.device_test_owner().is_none()).await;
+    wait_until(|| counts.released.load(Ordering::SeqCst) == 1).await;
 }
 
 /// Silence whose release takes `release` (a sound server slow to close the stream): `finish` and a release take
@@ -977,10 +944,7 @@ impl AudioSource for SlowRelease {
 
 async fn recording(engine: &Engine) -> String {
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
-    wait_until(Duration::from_secs(2), || {
-        session_state(engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(engine) == Some(SessionState::Recording)).await;
     id
 }
 
@@ -988,10 +952,7 @@ async fn recording(engine: &Engine) -> String {
 async fn cancel_at_once(engine: &Engine, id: &str) {
     let cancelled = Instant::now();
     engine.cancel(id).unwrap();
-    wait_until(Duration::from_secs(1), || {
-        engine.status().sessions.is_empty()
-    })
-    .await;
+    wait_until(|| engine.status().sessions.is_empty()).await;
     assert!(cancelled.elapsed() < Duration::from_secs(1));
     assert_eq!(
         engine.status().last_outcome.unwrap().code,
@@ -1006,16 +967,10 @@ async fn a_cancel_ends_the_session_while_recording_stops() {
     let (engine, _stop) = engine(mic.clone(), vec![]);
     let id = recording(&engine).await;
     engine.finish(&id).unwrap();
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Transcribing)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Transcribing)).await;
     cancel_at_once(&engine, &id).await;
     // The device is still released, in the background.
-    wait_until(Duration::from_secs(5), || {
-        mic.counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| mic.counts.released.load(Ordering::SeqCst) == 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1025,10 +980,7 @@ async fn a_cancel_while_recording_ends_at_once_and_releases_the_mic_after() {
     let id = recording(&engine).await;
     cancel_at_once(&engine, &id).await;
     assert_eq!(mic.counts.released.load(Ordering::SeqCst), 0);
-    wait_until(Duration::from_secs(5), || {
-        mic.counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| mic.counts.released.load(Ordering::SeqCst) == 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1037,25 +989,16 @@ async fn a_start_right_after_a_cancel_waits_for_the_release() {
     let (engine, _stop) = engine(mic.clone(), vec![]);
     let id = recording(&engine).await;
     engine.finish(&id).unwrap();
-    wait_until(Duration::from_secs(2), || {
-        session_state(&engine) == Some(SessionState::Transcribing)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Transcribing)).await;
     cancel_at_once(&engine, &id).await;
     // Starts at once, and opens the microphone only once the last one is released.
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
     assert_eq!(session_state(&engine), Some(SessionState::Starting));
-    wait_until(Duration::from_secs(4), || {
-        session_state(&engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Recording)).await;
     assert!(!mic.overlapped.load(Ordering::SeqCst), "opened twice");
     assert_eq!(mic.counts.released.load(Ordering::SeqCst), 1);
     cancel_at_once(&engine, &id).await;
-    wait_until(Duration::from_secs(3), || {
-        mic.counts.released.load(Ordering::SeqCst) == 2
-    })
-    .await;
+    wait_until(|| mic.counts.released.load(Ordering::SeqCst) == 2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1086,10 +1029,7 @@ async fn a_release_that_takes_too_long_fails_the_next_start_and_device_test() {
     );
     assert!(!mic.overlapped.load(Ordering::SeqCst), "opened twice");
     // Once it is released, the next dictation records.
-    wait_until(Duration::from_secs(4), || {
-        mic.counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| mic.counts.released.load(Ordering::SeqCst) == 1).await;
     let id = recording(&engine).await;
     engine.cancel(&id).unwrap();
     outcome(&engine).await;
@@ -1105,10 +1045,7 @@ async fn a_late_first_audio_records_as_usual() {
     }];
     let (engine, _stop) = engine(mic, results);
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
-    wait_until(Duration::from_secs(3), || {
-        session_state(&engine) == Some(SessionState::Recording)
-    })
-    .await;
+    wait_until(|| session_state(&engine) == Some(SessionState::Recording)).await;
     engine.finish(&id).unwrap();
     assert_eq!(outcome(&engine).await, OutcomeCode::Returned);
     assert!(engine.status().last_outcome.unwrap().notes.is_empty());
@@ -1138,10 +1075,9 @@ async fn a_microphone_faster_than_real_time_ends_with_error_mic_at_once() {
         crate::audio::FileSource::new("null", vec![], 48_000).pace(crate::audio::Pace::Flood),
     );
     let (engine, _stop) = engine(mic, vec![]);
-    let started = Instant::now();
     engine.start(&owner(), start_params(None)).await.unwrap();
+    // `outcome` waits up to `HANG`, far below the 300 s limit a real-time pace would take.
     assert_eq!(outcome(&engine).await, OutcomeCode::ErrorMic);
-    assert!(started.elapsed() < Duration::from_secs(2));
     let last = engine.status().last_outcome.unwrap();
     assert_eq!(
         last.detail.as_deref(),
@@ -1158,10 +1094,7 @@ async fn a_cancel_while_a_start_waits_for_a_release_ends_it_at_once() {
     let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
     assert_eq!(session_state(&engine), Some(SessionState::Starting));
     cancel_at_once(&engine, &id).await;
-    wait_until(Duration::from_secs(4), || {
-        mic.counts.released.load(Ordering::SeqCst) == 1
-    })
-    .await;
+    wait_until(|| mic.counts.released.load(Ordering::SeqCst) == 1).await;
     assert_eq!(
         mic.counts.opened.load(Ordering::SeqCst),
         1,

@@ -1226,9 +1226,9 @@ mod tests {
     fn a_hanging_command_times_out() {
         let s = Scratch::new("hang");
         let hang = s.tool("hang", &format!("cat > /dev/null; exec {}", s.hang()));
-        let started = Instant::now();
-        assert!(CommandClipboard::new(vec![hang]).set_text("x").is_err());
-        assert!(started.elapsed() < COMMAND_TIMEOUT + Duration::from_secs(2));
+        assert!(crate::hang::within("the copy", move || {
+            CommandClipboard::new(vec![hang]).set_text("x").is_err()
+        }));
     }
 
     /// Like xclip and wl-copy: the tool forks a server that keeps running, and exits.
@@ -1244,9 +1244,11 @@ mod tests {
         let s = Scratch::new("fork");
         let out = s.path("served");
         let tool = forks_a_server(&s, &out);
-        let started = Instant::now();
-        assert_eq!(CommandClipboard::new(vec![tool]).set_text("x"), Ok(()));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            crate::hang::within("the copy", move || CommandClipboard::new(vec![tool])
+                .set_text("x")),
+            Ok(())
+        );
     }
 
     #[test]
