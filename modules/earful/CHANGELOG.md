@@ -2,7 +2,9 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
+## 0.1.0-rc.3
+
+Third pre-release of Earful, the first with the transcribe.cpp speech engine.
 
 ### Changes since 0.1.0-rc.2
 
@@ -80,6 +82,39 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Downloads offer only the X25519MLKEM768 and X25519 key exchanges (a server with neither fails at once with "the
   server doesn't support modern key exchange"), and no longer accept `cdn-lfs*.huggingface.co`, which Hugging Face
   no longer uses.
+
+### Install
+
+[Earful's README](https://github.com/dafrick/herdr-voice/blob/main/modules/earful/README.md#install) has the steps.
+On NixOS the tarball does not run, as it cannot find `libasound.so.2`; install Earful with Nix there (it builds from
+source in a few minutes).
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` (gh 2.49 or newer) prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
+```
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU, as it does with `EARFUL_VARIANT=cpu` or
+  `v3` for a GPU slower than the CPU.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Every dependency is covered by cargo-vet. Since 0.1.0-rc.2 the owner reviewed the exemptions: 15 became audits the
+owner approved, 18 crates are trusted at tier 1 and 13 at tier 2 (ADR 0020), and the whisper-rs exemption is gone
+with the engine. 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt; no release target builds them.
+The audits of `transcribe-cpp`, `transcribe-cpp-sys` and `transcribe-cpp-types` 0.6.0 were written by an AI agent
+and approved by the owner, as were the other AI-agent audits on 2026-12-19; only `dasp_sample` 0.11.0 still awaits
+human review. The deep-audit reports in `supply-chain/reviews/` await the owner's review. The full list is in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0-rc.3/modules/earful/supply-chain/config.toml).
 
 ## 0.1.0-rc.2
 
