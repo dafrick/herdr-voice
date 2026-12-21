@@ -116,7 +116,7 @@ and dark.
 ## Watch out
 
 - The mod needs Earful and a Whisper model, or pressing the key opens setup. The Earful install needs a release
-  pinned in `earful.lock.json` (Earful 0.1.0-rc.3). Without one the install step says to put `earful` on PATH.
+  pinned in `earful.lock.json` (Earful 0.1.0-rc.4). Without one the install step says to put `earful` on PATH.
   A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA. On NixOS the release
   tarball cannot find `libasound.so.2`; there Earful comes from the repo's Nix package, on PATH.
 - `mod.json` has `"place": "none"`: the mic is in no layout until setup places it with `layout.set`. Never edit a
