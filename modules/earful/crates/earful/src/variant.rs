@@ -11,8 +11,11 @@
 //! 2. `earful-v3`, when the CPU has the features ggml was built for (AVX, AVX2, FMA, F16C, BMI2).
 //! 3. Otherwise the entry point itself.
 //!
-//! `EARFUL_VARIANT=cpu|v3|vulkan` skips the choice and runs that build, for troubleshooting (a GPU that lists fine
-//! but fails in inference, say). The choice and its reason are logged on stderr when `serve` starts.
+//! `backend` in `config.toml` (add-backend-setting design 2) changes the choice: `cpu` skips step 1, `gpu` warns
+//! when step 1 fails, `auto` is the list as it stands. It is read here, before the service runs, so a change applies
+//! when the service next starts. `EARFUL_VARIANT=cpu|v3|vulkan` skips the choice and the setting and runs that build,
+//! for troubleshooting (a GPU that lists fine but fails in inference, say). The choice and its reason are logged on
+//! stderr when `serve` starts.
 //!
 //! Every other command runs in the entry point, and a build with no `libexec/` next to it (development builds,
 //! and the variants themselves) never hands over.
@@ -29,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-use earful_proto::types::Backend;
+use earful_proto::types::{Backend, BackendChoice};
 
 /// The variable that makes a build only check for a Vulkan device and exit: 0 when it found one.
 pub const PROBE_ENV: &str = "EARFUL_PROBE_VULKAN";
@@ -107,33 +110,90 @@ pub trait Host {
     fn vulkan_works(&self) -> bool;
 }
 
-/// The build to run on `host`, and why. `forced` is the build `EARFUL_VARIANT` names.
-pub fn choose(host: &impl Host, forced: Option<Variant>) -> (Variant, &'static str) {
+/// The build to run, why, and whether that is worth a warning (a GPU was asked for and none answered).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    /// The build.
+    pub variant: Variant,
+    /// Why, for the log.
+    pub why: &'static str,
+    /// Logged as a warning rather than information.
+    pub warn: bool,
+}
+
+fn chose(variant: Variant, why: &'static str) -> Choice {
+    Choice {
+        variant,
+        why,
+        warn: false,
+    }
+}
+
+/// The fastest CPU build on `host`. `gpu_tried`: whether the Vulkan build was asked first, for the reason.
+fn fastest_cpu(host: &impl Host, gpu_tried: bool) -> Choice {
+    if host.has(Variant::V3) && host.cpu_v3() {
+        let why = if gpu_tried {
+            "no Vulkan device; the CPU has AVX2, FMA and F16C"
+        } else {
+            "the CPU has AVX2, FMA and F16C"
+        };
+        chose(Variant::V3, why)
+    } else if host.has(Variant::Vulkan) || host.has(Variant::V3) {
+        let why = if gpu_tried {
+            "no Vulkan device, and no x86-64-v3 CPU build for this CPU"
+        } else {
+            "no x86-64-v3 CPU build for this CPU"
+        };
+        chose(Variant::Baseline, why)
+    } else {
+        chose(Variant::Baseline, "no other build")
+    }
+}
+
+/// The build to run on `host` (add-backend-setting design 2). `forced` is the build `EARFUL_VARIANT` names, which
+/// wins; `setting` is `backend` from `config.toml`.
+pub fn choose(host: &impl Host, forced: Option<Variant>, setting: BackendChoice) -> Choice {
     if let Some(v) = forced {
         return if host.has(v) {
-            (v, "EARFUL_VARIANT asks for it")
+            chose(v, "EARFUL_VARIANT asks for it")
         } else {
-            (
+            chose(
                 Variant::Baseline,
                 "EARFUL_VARIANT names a build this release does not have",
             )
         };
     }
-    if host.has(Variant::Vulkan) && host.vulkan_works() {
-        (Variant::Vulkan, "a Vulkan device answered the probe")
-    } else if host.has(Variant::V3) && host.cpu_v3() {
-        (
-            Variant::V3,
-            "no Vulkan device; the CPU has AVX2, FMA and F16C",
-        )
-    } else if host.has(Variant::Vulkan) || host.has(Variant::V3) {
-        (
-            Variant::Baseline,
-            "no Vulkan device, and no x86-64-v3 CPU build for this CPU",
-        )
-    } else {
-        (Variant::Baseline, "no other build")
+    if setting == BackendChoice::Cpu {
+        let mut choice = fastest_cpu(host, false);
+        choice.why = match choice.variant {
+            Variant::V3 => "backend = cpu in config.toml; the CPU has AVX2, FMA and F16C",
+            _ => "backend = cpu in config.toml",
+        };
+        return choice;
     }
+    if host.has(Variant::Vulkan) && host.vulkan_works() {
+        let why = if setting == BackendChoice::Gpu {
+            "backend = gpu in config.toml, and a Vulkan device answered the probe"
+        } else {
+            "a Vulkan device answered the probe"
+        };
+        return chose(Variant::Vulkan, why);
+    }
+    let mut choice = fastest_cpu(host, true);
+    if setting == BackendChoice::Gpu {
+        choice.why = "backend = gpu in config.toml, but no Vulkan device answered the probe; running on the CPU";
+        choice.warn = true;
+    }
+    choice
+}
+
+/// `backend` as `config.toml` sets it: `auto` when the file is missing, cannot be read or is not valid, since the
+/// service then reports the problem itself (add-backend-setting design 3).
+pub fn configured_backend() -> BackendChoice {
+    crate::paths::Paths::from_env()
+        .ok()
+        .and_then(|paths| crate::config::load(&paths.config_file).ok())
+        .map_or(BackendChoice::Auto, |config| config.backend)
 }
 
 /// Whether this CPU has the features the v3 build's ggml uses (`GGML_AVX`, `GGML_AVX2`, `GGML_FMA`,
@@ -392,9 +452,14 @@ pub fn start() -> Option<ExitCode> {
     if let (Some(name), None) = (&forced, parsed) {
         eprintln!("earful: warning: {OVERRIDE_ENV}={name} is not cpu, v3 or vulkan; ignoring it");
     }
-    let (variant, why) = choose(&machine, parsed);
-    eprintln!("earful: info: running the {} build: {why}", variant.name());
-    let target = machine.path(variant)?;
+    let choice = choose(&machine, parsed, configured_backend());
+    let level = if choice.warn { "warning" } else { "info" };
+    eprintln!(
+        "earful: {level}: running the {} build: {}",
+        choice.variant.name(),
+        choice.why
+    );
+    let target = machine.path(choice.variant)?;
     exec(&target, argv0, &rest);
     // exec returned, so it failed: run here, on the baseline build.
     None
@@ -563,17 +628,28 @@ mod tests {
     }
 
     fn choose0(host: &Fake) -> Variant {
-        choose(host, None).0
+        choose(host, None, BackendChoice::Auto).variant
     }
 
     #[test]
     fn the_override_wins_without_a_probe_and_falls_back_when_missing() {
         let host = fake(true, true, false, true);
-        assert_eq!(choose(&host, Some(Variant::Baseline)).0, Variant::Baseline);
-        assert!(!host.probed.get());
-        assert_eq!(choose(&host, Some(Variant::V3)).0, Variant::V3);
         assert_eq!(
-            choose(&fake(false, true, true, true), Some(Variant::V3)).0,
+            choose(&host, Some(Variant::Baseline), BackendChoice::Gpu).variant,
+            Variant::Baseline
+        );
+        assert!(!host.probed.get());
+        assert_eq!(
+            choose(&host, Some(Variant::V3), BackendChoice::Auto).variant,
+            Variant::V3
+        );
+        assert_eq!(
+            choose(
+                &fake(false, true, true, true),
+                Some(Variant::V3),
+                BackendChoice::Auto
+            )
+            .variant,
             Variant::Baseline
         );
         assert_eq!(Variant::parse("cpu"), Some(Variant::Baseline));
@@ -589,6 +665,58 @@ mod tests {
             vulkan_works,
             probed: Cell::new(false),
         }
+    }
+
+    #[test]
+    fn backend_cpu_never_probes_and_picks_the_fastest_cpu_build() {
+        let host = fake(true, true, true, true);
+        let choice = choose(&host, None, BackendChoice::Cpu);
+        assert_eq!(choice.variant, Variant::V3);
+        assert!(choice.why.contains("backend = cpu"), "{}", choice.why);
+        assert!(!host.probed.get());
+        assert!(!choice.warn);
+        let host = fake(true, true, false, true);
+        assert_eq!(
+            choose(&host, None, BackendChoice::Cpu).variant,
+            Variant::Baseline
+        );
+        assert!(!host.probed.get());
+        // aarch64: no v3 build.
+        assert_eq!(
+            choose(&fake(false, true, true, true), None, BackendChoice::Cpu).variant,
+            Variant::Baseline
+        );
+    }
+
+    #[test]
+    fn backend_gpu_runs_vulkan_or_warns_and_runs_on_the_cpu() {
+        let choice = choose(&fake(true, true, true, true), None, BackendChoice::Gpu);
+        assert_eq!(choice.variant, Variant::Vulkan);
+        assert!(!choice.warn);
+        let choice = choose(&fake(true, true, true, false), None, BackendChoice::Gpu);
+        assert_eq!(choice.variant, Variant::V3);
+        assert!(choice.warn);
+        assert!(
+            choice.why.contains("no Vulkan device answered"),
+            "{}",
+            choice.why
+        );
+        // Auto falls back the same way, without the warning.
+        let choice = choose(&fake(true, true, true, false), None, BackendChoice::Auto);
+        assert_eq!(choice.variant, Variant::V3);
+        assert!(!choice.warn);
+    }
+
+    #[test]
+    fn earful_variant_wins_over_the_setting() {
+        let host = fake(true, true, true, true);
+        let choice = choose(&host, Some(Variant::Vulkan), BackendChoice::Cpu);
+        assert_eq!(choice.variant, Variant::Vulkan);
+        assert!(choice.why.contains("EARFUL_VARIANT"), "{}", choice.why);
+        assert_eq!(
+            choose(&host, Some(Variant::Baseline), BackendChoice::Gpu).variant,
+            Variant::Baseline
+        );
     }
 
     #[test]
@@ -617,7 +745,10 @@ mod tests {
     #[test]
     fn development_builds_never_probe() {
         let host = fake(false, false, true, true);
-        assert_eq!(choose(&host, None).0, Variant::Baseline);
+        assert_eq!(
+            choose(&host, None, BackendChoice::Auto).variant,
+            Variant::Baseline
+        );
         assert!(!host.probed.get());
     }
 

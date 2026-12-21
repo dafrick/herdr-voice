@@ -10,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use earful_proto::types::{ClientsConfig, Config, ConfigPatch};
+use earful_proto::types::{BackendChoice, ClientsConfig, Config, ConfigPatch};
 use tokio::sync::watch;
 
 use crate::models::catalogue::Catalogue;
@@ -64,6 +64,7 @@ pub fn defaults() -> Config {
         device: "system".into(),
         idle_exit_s: 600,
         clipboard_clear_s: earful_proto::types::CLIPBOARD_CLEAR_S_DEFAULT,
+        backend: BackendChoice::Auto,
         clients: ClientsConfig::default(),
     }
 }
@@ -79,6 +80,7 @@ pub fn apply(config: &mut Config, patch: ConfigPatch) {
         device,
         idle_exit_s,
         clipboard_clear_s,
+        backend,
         clients,
     } = patch;
     if let Some(v) = model {
@@ -104,6 +106,9 @@ pub fn apply(config: &mut Config, patch: ConfigPatch) {
     }
     if let Some(v) = clipboard_clear_s {
         config.clipboard_clear_s = v;
+    }
+    if let Some(v) = backend {
+        config.backend = v;
     }
     if let Some(v) = clients.and_then(|c| c.allowed_origins) {
         config.clients.allowed_origins = v;
@@ -218,6 +223,7 @@ const FILE_KEYS: &[&str] = &[
     "device",
     "idle_exit_s",
     "clipboard_clear_s",
+    "backend",
     "clients",
 ];
 const CLIENTS_KEYS: &[&str] = &["allowed_origins"];
@@ -344,6 +350,12 @@ pub fn validate(config: &Config, catalogue: &Catalogue) -> Result<(), Invalid> {
             ),
         ));
     }
+    if config.backend == BackendChoice::Unknown {
+        return Err(invalid(
+            "backend",
+            "is not a backend; use `auto`, `cpu` or `gpu`",
+        ));
+    }
     let origins = &config.clients.allowed_origins;
     if origins.len() > MAX_ORIGINS {
         return Err(invalid(
@@ -447,6 +459,10 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     // know, so a config this version saved stays readable after a downgrade unless the person changed it.
     if config.clipboard_clear_s == earful_proto::types::CLIPBOARD_CLEAR_S_DEFAULT {
         table.remove("clipboard_clear_s");
+    }
+    // The same for 0.1.0-rc.3, which does not know `backend`.
+    if config.backend == BackendChoice::Auto {
+        table.remove("backend");
     }
     let text = toml::to_string(&table).map_err(io::Error::other)?;
     let mut file = tempfile::Builder::new()
@@ -674,6 +690,48 @@ mod tests {
         }
         c.clients.allowed_origins = vec!["http://127.0.0.1:3000".into(), "https://[::1]:1".into()];
         validate(&c, &Catalogue::builtin()).unwrap();
+    }
+
+    #[test]
+    fn the_backend_is_auto_cpu_or_gpu() {
+        let dir = temp_dir("backend");
+        let path = dir.join("config.toml");
+        fs::write(&path, "backend = \"cpu\"\n").unwrap();
+        assert_eq!(load(&path).unwrap().backend, BackendChoice::Cpu);
+        fs::write(&path, "backend = \"fast\"\n").unwrap();
+        match load(&path) {
+            Err(ConfigError::Invalid(err)) => {
+                assert_eq!(err.field, "backend");
+                assert!(
+                    err.message.contains("`auto`, `cpu` or `gpu`"),
+                    "{}",
+                    err.message
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        let mut c = defaults();
+        c.backend = BackendChoice::Unknown;
+        assert_eq!(field_of(&c), "backend");
+    }
+
+    #[test]
+    fn the_backend_is_saved_only_when_not_auto_so_0_1_0_rc_3_can_still_read_the_file() {
+        let dir = temp_dir("rc3");
+        let path = dir.join("earful").join("config.toml");
+        let mut config = defaults();
+        save(&path, &config).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("backend"));
+        config.backend = BackendChoice::Gpu;
+        save(&path, &config).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("backend = \"gpu\"")
+        );
+        assert_eq!(load(&path).unwrap(), config);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

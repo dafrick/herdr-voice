@@ -2,7 +2,7 @@
 // Do not edit; run `just mod-protocol-gen`.
 
 /** The protocol version of the schema these tables come from. `hello` asks for `NEEDED_PROTOCOL` (earful.js). */
-export const PROTOCOL_VERSION = "1.2.0";
+export const PROTOCOL_VERSION = "1.3.0";
 
 /** Every method, with the names of its params and which of them are required. */
 export const METHODS = {
@@ -55,6 +55,7 @@ export const ERROR_NUMBERS = {
 /** The values of each enum this protocol version knows. Later minor versions may send others (ADR 0010). */
 export const ENUMS = {
   Backend: ["cpu","vulkan"],
+  BackendChoice: ["auto","cpu","gpu"],
   CopyVariant: ["final","raw"],
   ErrorCode: ["protocol_too_old","protocol_too_new","busy","session_not_found","target_not_found","sink_unavailable","error_model","no_result","clipboard_unavailable","model_not_found","invalid_config"],
   ModelProgressState: ["downloading","verifying","installed","failed","cancelled"],

@@ -63,7 +63,8 @@ shaders, and `lint-check` builds it too, since it runs clippy with every feature
 ## Release builds
 
 A release tarball holds the `earful` entry point and faster builds in `libexec/`; `src/variant.rs` says how `earful
-serve` picks one, and `EARFUL_VARIANT` forces one. To try the choice by hand, unpack what `just release-dry-run`
+serve` picks one from the `backend` setting. `EARFUL_VARIANT=cpu|v3|vulkan`, for troubleshooting, forces one and wins
+over the setting. To try the choice by hand, unpack what `just release-dry-run`
 writes to `dist/earful/`, or put scripts in a `libexec/` next to a copy of the binary, as `tests/variant.rs` does.
 How a release is made: [Releases](../../CONTRIBUTING.md#releases).
 
