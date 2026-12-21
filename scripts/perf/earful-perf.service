@@ -1,5 +1,7 @@
 # A reference only (nightly-performance design 11): the owner's machine gets its units from the agentos module
-# (dafrick/agentos#39). The job runs as its own user, with its token as a systemd credential.
+# (dafrick/agentos#39). The job runs as its own user, with its token as a systemd credential. ExecStart is a copy of
+# nightly.sh that the job cannot write (here root's, in agentos a Nix store path): the clone is the job's, and last
+# night's measured code could have changed the clone's copy.
 [Unit]
 Description=Earful's nightly performance run
 After=network-online.target
@@ -9,7 +11,26 @@ Wants=network-online.target
 Type=oneshot
 User=earful-perf
 LoadCredential=token:/etc/earful-perf/token
+Environment=HOME=/var/lib/earful-perf
 Environment=EARFUL_PERF_SIGN_KEY=/var/lib/earful-perf/sign
 Environment=EARFUL_PERF_MACHINE=owner-1
 Environment=EARFUL_PERF_REPO=/var/lib/earful-perf/herdr-voice
-ExecStart=/var/lib/earful-perf/herdr-voice/scripts/perf/nightly.sh
+ExecStart=/usr/local/libexec/earful-perf/nightly.sh
+# No longer than the night window (02:30-04:00 UTC in the timer).
+TimeoutStartSec=90min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/earful-perf
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+# Not PrivateDevices= (Vulkan needs /dev/dri) and not MemoryDenyWriteExecute= (node compiles code as it runs).

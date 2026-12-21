@@ -11,21 +11,42 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BusyReason } from "./perf-report.ts";
-import { lastNight, readMachines } from "./perf-report.ts";
-import { assess, cpuModel, ghCli, lastCommit, nightFrom, readMetrics, readWindow, today } from "./perf.ts";
+import type { BusyReason, Machine } from "./perf-report.ts";
+import { nightOf, readMachines, windowOffsets } from "./perf-report.ts";
+import { assess, cpuModel, lastCommit, readMetrics, readWindow, today } from "./perf.ts";
 import type { Night } from "./perf.ts";
 import { namespace } from "./perf-ingest.ts";
 
 // ---- The commit ------------------------------------------------------------------------------------------------
 
-/** The newest of `commits` (main's, newest first) whose `required` check run succeeded. */
+/** The newest of `commits` (main's, newest first) on which CI's own workflow succeeded for a push to main. */
 export async function pickCommit(get: (path: string) => unknown, repo: string, commits: string[]): Promise<string | undefined> {
   for (const sha of commits) {
-    const r = (await get(`repos/${repo}/commits/${sha}/check-runs?check_name=required&per_page=100`)) as { check_runs: { conclusion: string | null }[] };
-    if (r.check_runs.some((c) => c.conclusion === "success")) return sha;
+    const r = (await get(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=100`)) as {
+      workflow_runs: { event: string; head_branch: string; conclusion: string | null; path: string }[];
+    };
+    if (r.workflow_runs.some((w) => w.event === "push" && w.head_branch === "main" && w.conclusion === "success" && w.path === ".github/workflows/ci.yml")) return sha;
   }
   return undefined;
+}
+
+// ---- Secrets ---------------------------------------------------------------------------------------------------
+
+/** What no child may see: the token, where it is, the credentials and the signing key. */
+const secrets = ["GH_TOKEN", "GITHUB_TOKEN", "EARFUL_PERF_TOKEN_PATH", "EARFUL_PERF_TOKEN_FILE", "CREDENTIALS_DIRECTORY", "EARFUL_PERF_SIGN_KEY"];
+
+/** `env` without the secrets, for every child: builds, the measured code, git and ssh-keygen. */
+export function childEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && !secrets.includes(e[0])));
+}
+
+/** gh with the token, which only gh sees. */
+function ghWith(token: string) {
+  return (args: string[]): string => {
+    const r = spawnSync("gh", args, { encoding: "utf8", env: { ...childEnv(), GH_TOKEN: token } });
+    if (r.status !== 0) throw new Error(`nightly: gh ${args.slice(0, 2).join(" ")} failed: ${(r.stderr ?? "").trim()}`);
+    return r.stdout;
+  };
 }
 
 // ---- The busy checks (design 11) -------------------------------------------------------------------------------
@@ -87,6 +108,25 @@ export function busyReason(s: {
   return undefined;
 }
 
+/** The busy check of one measured stretch: its samples, and the machine's earlier calibrations for the reference. */
+export function busyOfNight(
+  during: { startLoad: number; pressures: number[]; throttle: [number, number]; outside: number },
+  samples: Record<string, number[]>,
+  earlierCalibrations: number[],
+): BusyReason | undefined {
+  const last = earlierCalibrations.slice(-14);
+  return busyReason({
+    ...during,
+    ...(samples.cpu_calibration_ms ? { calibration: median(samples.cpu_calibration_ms) } : {}),
+    ...(last.length >= 5 ? { calibrationReference: median(last) } : {}),
+  });
+}
+
+/** The end of `night`'s window: the deadline for a same-night re-run. */
+export function windowEnd(machine: Machine, night: string): Date {
+  return new Date(Date.parse(`${night}T00:00:00Z`) + windowOffsets(machine).end);
+}
+
 // ---- The re-run and the payload --------------------------------------------------------------------------------
 
 /** Five runs of each commit, interleaved base, head, base, head…, so a slow stretch of the night hits both. */
@@ -110,8 +150,8 @@ export function nightPayload(
   busy: BusyReason | "skipped-unchanged" | undefined,
   rerun?: { base_commit: string; base: Record<string, number[]>; head: Record<string, number[]> },
 ) {
-  const spread = !nightFrom({ runs: 0, samples }, { source: about.machine, commit: about.commit, night: about.night }).valid;
-  const reason = busy ?? (spread ? "spread" : undefined);
+  // A noisy metric is not the machine's reason: ingest leaves it out on arrival, and the night still counts.
+  const reason = busy;
   return {
     schema: 1 as const,
     ...about,
@@ -149,8 +189,9 @@ export function dispatchArgs(repo: string, inputs: { night: string; signature: s
 
 // ---- The job ---------------------------------------------------------------------------------------------------
 
+/** git with no hooks and no fsmonitor, whatever the shared .git/config says, and no secret in its environment. */
 function git(cwd: string, args: string[]): string {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd, encoding: "utf8", env: childEnv() });
   if (r.status !== 0) throw new Error(`nightly: git ${args[0]} failed: ${(r.stderr ?? "").trim()}`);
   return r.stdout.trim();
 }
@@ -178,12 +219,22 @@ function worktree(clone: string, name: string, commit: string): string {
   return dir;
 }
 
+/** How a measurement is started: the dev shell of `dir`, with no secret in its environment. */
+export function measureSpawn(dir: string, runs: number, env: NodeJS.ProcessEnv = process.env) {
+  return {
+    command: "nix",
+    args: ["develop", dir, "-c", "node", "scripts/dev.ts", "env", "--", "node", "scripts/perf.ts", "run", "--runs", String(runs)],
+    options: { cwd: dir, stdio: "inherit" as const, env: childEnv(env) },
+  };
+}
+
 /** `perf.ts run --runs <n>` in `dir`'s dev shell, while `sample` is called every 10 s; the samples of runs.json. */
 async function measure(dir: string, runs: number, sample: () => void): Promise<Record<string, number[]>> {
   const timer = setInterval(sample, 10_000);
   try {
+    const m = measureSpawn(dir, runs);
     const code = await new Promise<number | null>((resolve) => {
-      const child = spawn("nix", ["develop", dir, "-c", "node", "scripts/dev.ts", "env", "--", "node", "scripts/perf.ts", "run", "--runs", String(runs)], { cwd: dir, stdio: "inherit" });
+      const child = spawn(m.command, m.args, m.options);
       child.on("exit", resolve);
     });
     if (code !== 0) throw new Error(`nightly: perf.ts run failed in ${dir}`);
@@ -204,28 +255,28 @@ async function main(): Promise<void> {
   const clone = env.EARFUL_PERF_REPO!;
   const machineId = env.EARFUL_PERF_MACHINE!;
   const key = env.EARFUL_PERF_SIGN_KEY!;
-  // Only gh's own calls see the token.
-  process.env.GH_TOKEN = readFileSync(env.EARFUL_PERF_TOKEN_PATH!, "utf8").trim();
+  // Only gh sees the token: no child (git, the builds, the measured code, ssh-keygen) has it or its path.
+  const gh = ghWith(readFileSync(env.EARFUL_PERF_TOKEN_PATH!, "utf8").trim());
   const repo = repoName(clone);
   const machine = readMachines().find((m) => m.id === machineId);
   if (!machine) throw new Error(`nightly: ${machineId} is not in scripts/perf/machines.json`);
 
   const mainCommits = git(clone, ["rev-list", "--first-parent", "-n", "30", "origin/main"]).split("\n");
   const commit = await pickCommit(publicGet, repo, mainCommits);
-  if (!commit) throw new Error("nightly: no commit of main's last 30 passed `required`");
-  if (spawnSync("git", ["merge-base", "--is-ancestor", commit, "origin/main"], { cwd: clone }).status !== 0) throw new Error(`nightly: ${commit} is not an ancestor of origin/main`);
+  if (!commit) throw new Error("nightly: CI passed on none of main's last 30 commits");
+  if (spawnSync("git", ["merge-base", "--is-ancestor", commit, "origin/main"], { cwd: clone, env: childEnv() }).status !== 0) throw new Error(`nightly: ${commit} is not an ancestor of origin/main`);
 
   const cpu = cpuModel(readFileSync("/proc/cpuinfo", "utf8"))?.replace(/[^A-Za-z0-9 ._()@:-]/g, "").slice(0, 64);
   const window = (() => {
     const dir = mkdtempSync(join(tmpdir(), "perf-nightly-"));
     try {
-      return readWindow(ghCli, repo, { source: machineId, cpu_model: cpu, today: today() }, dir, "perf-ingest.yml");
+      return readWindow(gh, repo, { source: machineId, cpu_model: cpu, today: today() }, dir, "perf-ingest.yml");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   })();
-  const expires = tokenExpiry(ghCli(["api", "--include", `repos/${repo}`]))?.replace(/[^A-Za-z0-9 ._()@:-]/g, "").slice(0, 64);
-  const about = { machine: machineId, commit, night: lastNight(machine, new Date()).night, ...(cpu ? { cpu_model: cpu } : {}), ...(expires ? { token_expires: expires } : {}) };
+  const expires = tokenExpiry(gh(["api", "--include", `repos/${repo}`]))?.replace(/[^A-Za-z0-9 ._()@:-]/g, "").slice(0, 64);
+  const about = { machine: machineId, commit, night: nightOf(machine, new Date()), ...(cpu ? { cpu_model: cpu } : {}), ...(expires ? { token_expires: expires } : {}) };
 
   let payload: ReturnType<typeof nightPayload>;
   if (lastCommit(window) === commit) {
@@ -242,23 +293,15 @@ async function main(): Promise<void> {
     const cpuAfter = sampler.cpu();
     const seconds = (Date.now() - t0) / 1000;
     const outside = (cpuAfter.busy - cpuBefore.busy - (cpuAfter.own - cpuBefore.own)) / seconds;
-    const calibrations = window.filter((n) => n.valid && n.metrics.cpu_calibration_ms !== undefined).slice(-14);
-    const busy = busyReason({
-      startLoad,
-      pressures,
-      throttle: [throttleBefore, sampler.throttle()],
-      outside,
-      ...(samples.cpu_calibration_ms ? { calibration: median(samples.cpu_calibration_ms) } : {}),
-      ...(calibrations.length >= 5 ? { calibrationReference: median(calibrations.map((n) => n.metrics.cpu_calibration_ms)) } : {}),
-    });
+    const calibrations = window.filter((n) => n.valid && n.metrics.cpu_calibration_ms !== undefined).map((n) => n.metrics.cpu_calibration_ms);
+    const busy = busyOfNight({ startLoad, pressures, throttle: [throttleBefore, sampler.throttle()], outside }, samples, calibrations);
     payload = nightPayload(about, samples, busy);
 
     // The same-night re-run (design 8): when a metric is suspect, if both commits' five runs fit the window.
     if (payload.valid) {
       const tonight: Night = { source: machineId, cpu_model: cpu, night: about.night, commit, valid: true, metrics: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, median(v)])) };
       const suspect = readMetrics().map((m) => assess(m, [...window, tonight], {})).find((a) => a.status === "suspect" && a.goodCommit);
-      const [eh, em] = machine.window_utc.split("-")[1].split(":").map(Number);
-      const end = new Date(`${about.night}T00:00:00Z`).getTime() + (eh * 60 + em) * 60_000 + (machine.window_utc.split("-")[1] <= machine.window_utc.split("-")[0] ? 86_400_000 : 0);
+      const end = windowEnd(machine, about.night).getTime();
       if (suspect?.goodCommit && Date.now() + 2.2 * seconds * 1000 < end) {
         const base = worktree(clone, "base", suspect.goodCommit);
         const runs: Record<"base" | "head", Record<string, number[]>[]> = { base: [], head: [] };
@@ -266,7 +309,7 @@ async function main(): Promise<void> {
           for (const which of ["base", "head"] as const) runs[which].push(await measure(which === "base" ? base : head, 1, () => pressures.push(sampler.pressure())));
         }
         const r = interleave((which, i) => Object.fromEntries(Object.entries(runs[which][i - 1]).map(([k, v]) => [k, v[0]])));
-        payload = nightPayload(about, samples, busyReason({ startLoad, pressures, throttle: [throttleBefore, sampler.throttle()], outside }), { base_commit: suspect.goodCommit, ...r });
+        payload = nightPayload(about, samples, busyOfNight({ startLoad, pressures, throttle: [throttleBefore, sampler.throttle()], outside }, samples, calibrations), { base_commit: suspect.goodCommit, ...r });
       }
     }
   }
@@ -278,9 +321,9 @@ async function main(): Promise<void> {
   const file = join(out, "night.json");
   writeFileSync(file, text);
   rmSync(`${file}.sig`, { force: true });
-  const signed = spawnSync("ssh-keygen", ["-Y", "sign", "-q", "-f", key, "-n", namespace, file], { encoding: "utf8" });
+  const signed = spawnSync("ssh-keygen", ["-Y", "sign", "-q", "-f", key, "-n", namespace, file], { encoding: "utf8", env: childEnv() });
   if (signed.status !== 0) throw new Error("nightly: ssh-keygen -Y sign failed");
-  ghCli(dispatchArgs(repo, { night: text, signature: readFileSync(`${file}.sig`, "utf8"), machine: machineId }));
+  gh(dispatchArgs(repo, { night: text, signature: readFileSync(`${file}.sig`, "utf8"), machine: machineId }));
   console.log(`nightly: dispatched ${payload.valid ? "a valid" : `a ${payload.reason ?? "invalid"}`} night of ${commit.slice(0, 12)}`);
 }
 

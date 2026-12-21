@@ -336,7 +336,7 @@ export function readMachines(file = machinesFile): Machine[] {
 const dayMs = 86_400_000;
 
 /** The window's start and end, as offsets from the UTC midnight of the day it starts. */
-function windowOffsets(machine: Machine): { start: number; end: number } {
+export function windowOffsets(machine: Machine): { start: number; end: number } {
   const [, sh, sm, eh, em] = machine.window_utc.match(windowPattern)!.map(Number);
   const start = (sh * 60 + sm) * 60_000;
   let end = (eh * 60 + em) * 60_000;

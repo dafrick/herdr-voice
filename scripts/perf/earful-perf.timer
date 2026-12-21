@@ -1,10 +1,11 @@
 # A reference only (nightly-performance design 11); the owner's machine gets it from agentos (dafrick/agentos#39).
-# Persistent=false: a night missed while the machine was off is not made up just after boot, when it is busy.
+# At the start of the machine's window_utc in machines.json. Persistent=false: a night missed while the machine was
+# off is not made up just after boot, when it is busy.
 [Unit]
 Description=Earful's nightly performance run, at the start of the machine's night window
 
 [Timer]
-OnCalendar=*-*-* 03:30:00
+OnCalendar=*-*-* 02:30:00 UTC
 Persistent=false
 
 [Install]

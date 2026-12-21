@@ -471,11 +471,16 @@ reference and within its budget.
 
 ### 10. How the owner's machine runs and reports
 
-**Recommended: a pull-based job.** A systemd timer runs `scripts/perf/nightly.sh` from a clone, as the dedicated
-user `earful-perf` (decision 11). The script works in four steps:
+**Recommended: a pull-based job.** A systemd timer runs `scripts/perf/nightly.sh`, as the dedicated user
+`earful-perf` (decision 11), from a copy the user cannot write (a Nix store path in agentos): the clone is the
+user's, and the code measured last night could have changed it. The unit is hardened (`NoNewPrivileges=`,
+`ProtectSystem=strict` with only the job's state writable, `ProtectHome=`, `PrivateTmp=`), and no child of the job
+(git, the builds, the measured code, `ssh-keygen`) has the token, its path or the credentials in its environment:
+only `gh` gets the token. The night is dated by decision 12's rule, the window it starts in. The script works in
+four steps:
 
-1. **Picks a commit.** It fetches `origin/main` and takes the newest commit whose `required` check succeeded on
-   the push to `main`. It asks the public API, which needs no token.
+1. **Picks a commit.** It fetches `origin/main` and takes the newest commit on which CI's own workflow (`ci.yml`)
+   succeeded for the push to `main`. It asks the public API, which needs no token.
 2. **Checks the commit.** The commit must be an ancestor of `origin/main`; otherwise the script stops. It checks
    out that commit in a clean worktree. If the gate's last night has the same commit, it reports a `skipped:
    unchanged` night, which counts as valid.
@@ -586,7 +591,8 @@ signed data, which is checked on arrival.
   recoverable: delete run history, or disable workflows.
 - **B.** A stolen token can rewrite any issue in the repo, including clearing the release block.
 - **The signing key and the token together.** They let someone forge the machine's nights, and so open or clear
-  a regression. Both live on the machine, under the dedicated user. The key never leaves it.
+  a regression. Both live on the machine, under the dedicated user. The key never leaves it. The measured code
+  runs as that user too, so it could read the key; measuring as another user is dafrick/agentos#39's.
 
 The token reaches the script as a systemd credential (`LoadCredential=`, set by the agentos module) and expires
 after a year. The machine reads the expiry date from the `github-authentication-token-expiration` response header and
@@ -620,7 +626,7 @@ It fails with a clear message when any of them is missing. The repo's `earful-pe
 
 **`scripts/perf/README.md`** says three things:
 
-- The owner's machine is set up by agentos (it points to agentos#39).
+- The owner's machine is set up by agentos (it points to dafrick/agentos#39).
 - What a new machine needs in this repo: a pull request that adds `<machine> namespaces="herdr-voice-perf"
   <public key>` to `scripts/perf/allowed_signers`, and the machine to `machines.json`. To rotate a key, repeat
   that pull request.
