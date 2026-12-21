@@ -332,3 +332,74 @@ fn the_peak_runs_in_a_process_of_its_own() {
             .any(|(k, v)| k == "EARFUL_PERF_PEAK_PROCESS" && v == Some("1".as_ref()))
     );
 }
+
+/// A transcriber whose model load fails or succeeds as told: digital silence is no speech whatever was loaded (as
+/// the energy gate answers it), anything else before a preload is no speech (as the VAD answers typing), and after
+/// one, the load's error or a text.
+struct FakeLoad {
+    fails: bool,
+    preloaded: std::sync::atomic::AtomicBool,
+}
+
+impl Transcriber for FakeLoad {
+    fn preload(&self, _: &CheckedFile) {
+        self.preloaded
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn transcribe(&self, r: Request) -> Result<Transcript, earful::transcribe::TranscribeError> {
+        if r.audio.iter().all(|s| *s == 0.0)
+            || !self.preloaded.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Ok(Transcript::NoSpeech);
+        }
+        if self.fails {
+            return Err(earful::transcribe::TranscribeError::Load {
+                model: r.model.path.clone(),
+                message: "corrupt".into(),
+            });
+        }
+        Ok(Transcript::Text("words".into()))
+    }
+}
+
+/// A pure check: a load that fails fails the measurement, though the silent request answered at once.
+#[test]
+#[should_panic(expected = "the model of tiny did not load")]
+fn a_failed_load_fails_the_measurement() {
+    let t: Arc<dyn Transcriber> = Arc::new(FakeLoad {
+        fails: true,
+        preloaded: false.into(),
+    });
+    load_once(
+        &t,
+        Path::new("/m"),
+        &Vad::Off,
+        "tiny",
+        &[0.5; 160],
+        &[0.5; 160],
+    );
+}
+
+#[test]
+fn a_load_that_worked_gives_its_sample() {
+    let t: Arc<dyn Transcriber> = Arc::new(FakeLoad {
+        fails: false,
+        preloaded: false.into(),
+    });
+    assert!(
+        load_once(
+            &t,
+            Path::new("/m"),
+            &Vad::Off,
+            "tiny",
+            &[0.5; 160],
+            &[0.5; 160]
+        ) >= 0.0
+    );
+}
+
+/// A pure check: the base dictations' process does real work, so its ceiling is three hang ceilings.
+#[test]
+fn the_base_process_has_three_hang_ceilings() {
+    assert_eq!(PEAK_HANG, HANG * 3);
+}
