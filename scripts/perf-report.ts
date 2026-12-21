@@ -295,7 +295,7 @@ export function reportMissing(gh: Gh, owner: string, machine: string, night: str
 export function reportOwnerNight(gh: Gh, repo: string, owner: string, metrics: Metric[], nights: Night[]): Assessment[] {
   const tonight = [...nights].sort((a, b) => a.night.localeCompare(b.night)).at(-1);
   if (!tonight) return [];
-  const assessments = tonight.valid ? reportGate(gh, repo, metrics, nights) : [];
+  const assessments = tonight.valid ? reportGate(gh, repo, metrics, nights, owner) : [];
   if (tonight.valid || tonight.reason === "skipped-unchanged") reportMissing(gh, owner, tonight.source, tonight.night, { valid: true });
   else {
     const reason = tonight.reason;
