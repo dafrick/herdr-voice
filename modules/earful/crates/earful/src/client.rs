@@ -103,6 +103,7 @@ impl Client {
                 features: Vec::new(),
                 sinks: Vec::new(),
                 backend: earful_proto::types::Backend::Unknown,
+                backends: Vec::new(),
             },
             info: info.clone(),
         };

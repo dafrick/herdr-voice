@@ -23,6 +23,9 @@
 //! Before any of this, `serve` started with a `TRANSCRIBE_*` variable starts itself again without them
 //! ([`ENGINE_ENV_PREFIX`]), and every build it hands over to starts without them too.
 //!
+//! In every build, not only a release folder, `serve` also applies the setting itself ([`use_setting`]): a Vulkan
+//! build with `cpu` loads models on the CPU, and a build without GPU support warns about `gpu`.
+//!
 //! The service reports what it runs on in `hello`'s `backend` ([`backend`]): `vulkan` only when this is the
 //! Vulkan build and the engine lists a GPU ([`gpu`]), else `cpu`. `serve` also logs the build and its CPU level
 //! ([`this_build`], [`cpu_level`]: `baseline` or `v3`), which the protocol does not carry.
@@ -300,6 +303,64 @@ pub fn backend() -> Backend {
     backend_of(cfg!(feature = "vulkan"), usize::from(gpu().is_some()))
 }
 
+/// Whether models may load on the GPU, with `backend` from `config.toml` as `setting` and `forced` when
+/// `EARFUL_VARIANT` names a build (it wins). Only `cpu` keeps them off it (add-backend-setting design 2).
+pub fn gpu_allowed(setting: BackendChoice, forced: bool) -> bool {
+    forced || setting != BackendChoice::Cpu
+}
+
+/// Whether the GPU is kept out for this service ([`use_setting`]); a probe or another command never sets it.
+static GPU_OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Called once by `serve` before anything loads: `backend` from `config.toml` decides whether models may load on
+/// the GPU ([`gpu_allowed`]); `EARFUL_VARIANT` wins. Returns the warning to log, if any ([`setting_note`]).
+pub fn use_setting(setting: BackendChoice) -> Option<&'static str> {
+    let forced = std::env::var(OVERRIDE_ENV)
+        .ok()
+        .and_then(|v| Variant::parse(&v))
+        .is_some();
+    let _ = GPU_OFF.set(!gpu_allowed(setting, forced));
+    setting_note(gpu_support(), setting)
+}
+
+/// What `serve` warns about `setting` in a build with or without GPU support: `gpu` where there is none.
+pub fn setting_note(gpu_support: bool, setting: BackendChoice) -> Option<&'static str> {
+    (setting == BackendChoice::Gpu && !gpu_support).then_some(
+        "backend = gpu in config.toml, but this Earful has no GPU support; running on the CPU",
+    )
+}
+
+/// Whether this Earful can run on a GPU: this is a Vulkan build, or its release folder has one.
+pub fn gpu_support() -> bool {
+    cfg!(feature = "vulkan")
+        || std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(release_has_vulkan))
+            .unwrap_or(false)
+}
+
+/// Whether `dir`, the folder of the running binary, belongs to a release with a Vulkan build: the entry point's
+/// folder (`libexec/earful-vulkan` next to it), or `libexec/` itself when a CPU build was handed over to.
+pub fn release_has_vulkan(dir: &Path) -> bool {
+    let name = Variant::Vulkan.file_name().unwrap_or_default();
+    dir.join("libexec").join(name).is_file()
+        || (dir.file_name().is_some_and(|n| n == "libexec") && dir.join(name).is_file())
+}
+
+/// The backends `hello` lists ([`gpu_support`]).
+pub fn backends() -> Vec<Backend> {
+    backends_of(gpu_support())
+}
+
+/// `cpu`, and `vulkan` with GPU support.
+pub fn backends_of(gpu_support: bool) -> Vec<Backend> {
+    if gpu_support {
+        vec![Backend::Cpu, Backend::Vulkan]
+    } else {
+        vec![Backend::Cpu]
+    }
+}
+
 /// Vulkan when the build has the engine's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
 /// models then load onto the first one ([`gpu`]). Without one the engine runs on the CPU, also in the Vulkan build.
 pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
@@ -331,8 +392,11 @@ pub fn gpu_index(devices: &[(&str, &str)]) -> Option<usize> {
 }
 
 /// The Vulkan GPU the models load onto ([`gpu_index`]), listed once per process; `None` in a build without the
-/// engine's Vulkan backend, or when it lists no GPU. `GGML_VK_VISIBLE_DEVICES` still narrows ggml's list.
+/// engine's Vulkan backend, when it lists no GPU, or when `backend = "cpu"` keeps the GPU out ([`use_setting`]). `GGML_VK_VISIBLE_DEVICES` still narrows ggml's list.
 pub fn gpu() -> Option<transcribe_cpp::Device> {
+    if GPU_OFF.get() == Some(&true) {
+        return None;
+    }
     #[cfg(feature = "vulkan")]
     {
         static GPU: std::sync::OnceLock<Option<transcribe_cpp::Device>> =
@@ -717,6 +781,46 @@ mod tests {
             choose(&host, Some(Variant::Baseline), BackendChoice::Gpu).variant,
             Variant::Baseline
         );
+    }
+
+    #[test]
+    fn backend_cpu_keeps_a_vulkan_build_off_the_gpu() {
+        // Every build, not only a release folder (review of #132): a Vulkan build honours `cpu`.
+        assert!(!gpu_allowed(BackendChoice::Cpu, false));
+        // EARFUL_VARIANT wins over the setting.
+        assert!(gpu_allowed(BackendChoice::Cpu, true));
+        assert!(gpu_allowed(BackendChoice::Auto, false));
+        assert!(gpu_allowed(BackendChoice::Gpu, false));
+    }
+
+    #[test]
+    fn backend_gpu_in_a_build_without_gpu_support_says_so() {
+        let note = setting_note(false, BackendChoice::Gpu).expect("a note");
+        assert!(note.contains("no GPU support"), "{note}");
+        assert_eq!(setting_note(true, BackendChoice::Gpu), None);
+        assert_eq!(setting_note(false, BackendChoice::Cpu), None);
+        assert_eq!(setting_note(false, BackendChoice::Auto), None);
+    }
+
+    #[test]
+    fn hello_lists_vulkan_only_with_gpu_support() {
+        assert_eq!(backends_of(false), vec![Backend::Cpu]);
+        assert_eq!(backends_of(true), vec![Backend::Cpu, Backend::Vulkan]);
+    }
+
+    #[test]
+    fn a_release_folder_with_a_vulkan_build_has_gpu_support() {
+        let root = std::env::temp_dir().join(format!("earful-gpu-support-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("libexec")).unwrap();
+        // A folder without a Vulkan build: development builds, Nix.
+        assert!(!release_has_vulkan(&root));
+        assert!(!release_has_vulkan(&root.join("libexec")));
+        std::fs::write(root.join("libexec/earful-vulkan"), "").unwrap();
+        // The entry point, and a CPU build it handed over to in `libexec/`.
+        assert!(release_has_vulkan(&root));
+        assert!(release_has_vulkan(&root.join("libexec")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

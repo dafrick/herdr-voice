@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { BACKEND_CHOICES, COMMON_LANGUAGES, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
+import { BACKEND_CHOICES, COMMON_LANGUAGES, NO_GPU_SUPPORT, gpuSupport, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -36,6 +36,14 @@ test("Run on: Automatic, CPU or GPU, saved with Save", () => {
   assert.equal(unsavedChanges(withBackend, { ...fields, backend: "cpu" }), true);
   // An Earful without the setting: the popup holds none, and nothing waits.
   assert.equal(unsavedChanges(config, { ...fields, backend: undefined }), false);
+});
+
+test("Run on offers a choice only to an Earful with GPU support", () => {
+  // Review of #132: Nix and development builds run on the CPU whatever the setting says.
+  assert.equal(gpuSupport(["cpu", "vulkan"]), true);
+  assert.equal(gpuSupport(["cpu"]), false);
+  assert.equal(gpuSupport(undefined), false);
+  assert.equal(NO_GPU_SUPPORT, "CPU (this Earful has no GPU support)");
 });
 
 test("the line under Run on says what Earful runs on now, or that a change waits for a restart", () => {

@@ -189,6 +189,14 @@ export const BACKEND_CHOICES = [
   { value: "gpu", label: "GPU" },
 ];
 
+/** What "Run on" shows for an Earful without GPU support (Nix and development builds): no choice to make. */
+export const NO_GPU_SUPPORT = "CPU (this Earful has no GPU support)";
+
+/** Whether an Earful whose `hello` listed `backends` can run on a GPU, so "Run on" offers a choice. */
+export function gpuSupport(backends) {
+  return Array.isArray(backends) && backends.includes("vulkan");
+}
+
 /** A `backend` as the list names it; one from a later Earful shows as it is. */
 export function backendName(value) {
   return BACKEND_CHOICES.find((c) => c.value === value)?.label ?? String(value ?? "");

@@ -43,3 +43,20 @@ probing for a GPU; for `gpu` and `auto` the Vulkan build when a GPU answers, els
 - **GIVEN** `backend = "cpu"` and `EARFUL_VARIANT=vulkan`
 - **WHEN** `earful serve` starts
 - **THEN** it runs the Vulkan build, and the log names `EARFUL_VARIANT`
+
+### Requirement: The setting holds in every build
+The system SHALL apply `backend` in every build, not only in a release folder: a build with GPU support SHALL load
+models on the CPU with `cpu` unless `EARFUL_VARIANT` forced the build, and a build without GPU support SHALL run on
+the CPU with `gpu` and log a warning saying it has no GPU support. `hello` SHALL list in `backends` what the build can
+run on: `cpu`, and `vulkan` when it has GPU support.
+
+#### Scenario: GPU asked of a build without GPU support
+- **GIVEN** an Earful built without GPU support, such as the Nix package, and `backend = "gpu"`
+- **WHEN** `earful serve` starts
+- **THEN** it logs a warning that this Earful has no GPU support, and `hello` reports `backend` `cpu` and
+  `backends` `["cpu"]`
+
+#### Scenario: CPU asked of a Vulkan build
+- **GIVEN** a Vulkan build and `backend = "cpu"`, without `EARFUL_VARIANT`
+- **WHEN** a model loads
+- **THEN** it loads on the CPU, and `hello` reports `backend` `cpu`

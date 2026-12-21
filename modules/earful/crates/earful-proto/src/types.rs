@@ -61,6 +61,11 @@ pub struct HelloResult {
     pub sinks: Vec<Sink>,
     /// The Whisper backend in use.
     pub backend: Backend,
+    /// The backends this Earful can run on: `cpu`, and `vulkan` when it has GPU support (a release with its Vulkan
+    /// build, or a Vulkan build). Whether a GPU answers is known only once it runs on one (`backend`). Since protocol
+    /// 1.3.0; empty from an older service.
+    #[serde(default)]
+    pub backends: Vec<Backend>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

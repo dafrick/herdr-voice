@@ -22,9 +22,15 @@ fn hello() {
     }));
     let result = round_trip::<HelloResult>(json!({
         "service_version": "0.1.0", "protocol": "1.0.0", "features": [],
-        "sinks": ["return", "clipboard", "herdr-terminal"], "backend": "cpu"
+        "sinks": ["return", "clipboard", "herdr-terminal"], "backend": "cpu", "backends": ["cpu", "vulkan"]
     }));
     assert_eq!(result.sinks[2], Sink::HerdrTerminal);
+    // A service before 1.3 lists no backends.
+    let old: HelloResult = serde_json::from_value(json!({
+        "service_version": "0.1.0", "protocol": "1.2.0", "features": [], "sinks": [], "backend": "cpu"
+    }))
+    .expect("a 1.2 hello parses");
+    assert!(old.backends.is_empty());
 }
 
 #[test]

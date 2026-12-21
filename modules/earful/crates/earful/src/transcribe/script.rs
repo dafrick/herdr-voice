@@ -67,6 +67,10 @@ pub struct Script {
     /// [`DEFAULT_EARFUL_VERSION`]. Not the script's format `version`.
     #[serde(default)]
     pub earful_version: Option<String>,
+    /// Whether `hello` lists `vulkan` among its `backends`, as an Earful with GPU support does (default false).
+    /// The service still runs on the CPU, and `hello`'s `backend` says so.
+    #[serde(default)]
+    pub gpu_support: bool,
     /// Where the "microphone" audio comes from.
     #[serde(default)]
     pub audio: ScriptAudio,
@@ -482,6 +486,13 @@ mod tests {
             vad: crate::transcribe::Vad::Own,
             cancel: CancelToken::new(),
         }
+    }
+
+    #[test]
+    fn gpu_support_is_what_hello_lists() {
+        let parse = |json: &str| Script::parse(json, Path::new("/")).unwrap();
+        assert!(!parse(r#"{"version": 1}"#).gpu_support);
+        assert!(parse(r#"{"version": 1, "gpu_support": true}"#).gpu_support);
     }
 
     #[test]

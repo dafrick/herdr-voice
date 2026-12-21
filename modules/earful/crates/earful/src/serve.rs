@@ -103,6 +103,8 @@ struct Parts {
     catalogue: Option<crate::models::catalogue::Catalogue>,
     /// The version to report, when a test script sets it (test mode only).
     version: Option<String>,
+    /// The backends `hello` lists, when a test script sets `gpu_support` (test mode only).
+    backends: Option<Vec<earful_proto::types::Backend>>,
     /// Test mode's log of the protocol traffic, next to the script.
     traffic: Option<std::sync::Arc<dyn crate::server::Traffic>>,
 }
@@ -115,6 +117,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             deps: Deps::system(runtime_dir),
             catalogue: None,
             version: None,
+            backends: None,
             traffic: None,
         }),
         #[cfg(feature = "test-mode")]
@@ -129,6 +132,9 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             Ok(Parts {
                 traffic: Some(std::sync::Arc::new(traffic)),
                 version: Some(script.reported_version()),
+                backends: script
+                    .gpu_support
+                    .then(|| crate::variant::backends_of(true)),
                 catalogue: script.catalogue().map_err(invalid)?,
                 deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
             })
@@ -146,6 +152,10 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
             format!("config.toml: {invalid}"),
         ),
     })?;
+    // Before anything reads the GPU (add-backend-setting design 2): `backend` holds in every build.
+    if let Some(warning) = crate::variant::use_setting(config.backend) {
+        eprintln!("earful: warning: {warning}");
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -158,6 +168,9 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
         };
         if let Some(version) = parts.version {
             options.service_version = version;
+        }
+        if let Some(backends) = parts.backends {
+            options.backends = backends;
         }
         if let Some(catalogue) = parts.catalogue {
             options.catalogue = catalogue;

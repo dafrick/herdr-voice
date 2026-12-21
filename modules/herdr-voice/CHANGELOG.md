@@ -6,8 +6,9 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 ## Unreleased
 
 - The settings have "Run on": Automatic, CPU or GPU, with a line saying what Earful runs on now. Pick CPU when the
-  GPU is slower than the CPU, as on some older laptops. Save restarts Earful to apply it. Shown with an Earful that
-  has the setting (protocol 1.3).
+  GPU is slower than the CPU, as on some older laptops. Save restarts Earful to apply it, and says "Couldn't reach
+  Earful" with Retry if it does not come back. Shown with an Earful that has the setting (protocol 1.3); one without
+  GPU support (Nix) shows "CPU (this Earful has no GPU support)" instead.
 
 ## 0.1.0-rc.3
 

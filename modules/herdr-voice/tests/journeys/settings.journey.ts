@@ -13,10 +13,12 @@ test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": tru
 
 /**
  * Earful with a tone from a microphone named "Built-in Microphone", and `text` as what is said. `models` replaces
- * the fixture's catalogue (base and the voice activity model installed); `transcript` the scripted transcription.
+ * the fixture's catalogue (base and the voice activity model installed); `transcript` the scripted transcription;
+ * `gpu`: `hello` lists the GPU among its backends, as a release does (it still runs on the CPU).
  */
-async function start(earful: Earful, text: string, { models, transcript }: { models?: ScriptModel[]; transcript?: Transcript } = {}) {
+async function start(earful: Earful, text: string, { models, transcript, gpu }: { models?: ScriptModel[]; transcript?: Transcript; gpu?: boolean } = {}) {
   await earful.start({
+    ...(gpu ? { gpu_support: true } : {}),
     audio: { source: "wav", path: earful.writeTone(120), device: "Built-in Microphone" },
     transcripts: [transcript ?? { result: "text", text, delay_ms: 300 }],
     clipboard: { to: "file", path: "clipboard.txt" },
@@ -309,7 +311,7 @@ test.describe("J1.6 Settings and the mic", () => {
   test("Run on the CPU", async ({ herdr, journey, earful }) => {
     // add-backend-setting: a GPU slower than the CPU. Earful in test mode runs on the CPU, so the line under "Run on"
     // says so before and after; what changes is the setting, and the service that restarts to apply it.
-    await start(earful, "Unused");
+    await start(earful, "Unused", { gpu: true });
     await agentReady(herdr, journey);
     await journey.you("open-settings-run-on", "You open the settings from the palette and scroll down to “Run on”", { branch: "run on" }, async () => {
       await openSettings(herdr);
@@ -340,6 +342,57 @@ test.describe("J1.6 Settings and the mic", () => {
       await expect(herdr).not.toShowInMod(popup, "Restarting Earful…");
       await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
       await expect(herdr).not.toShowInMod(popup, "Couldn't reach Earful");
+    });
+  });
+
+  test("Run on, and Earful does not come back", async ({ herdr, journey, earful }) => {
+    // Review of #132: a restart whose new service does not start ends in the usual error state, never in
+    // "Restarting Earful…" for good.
+    await start(earful, "Unused", { gpu: true });
+    await agentReady(herdr, journey);
+    await journey.you("pick-cpu-again", "You open the settings, scroll down and pick CPU (O, ↓, Enter)", { branch: "run on, no restart" }, async () => {
+      await openSettings(herdr);
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+      await herdr.key("o");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+    });
+    let mend = () => {};
+    await journey.you("save-cannot-restart", "You press Enter: “Save”; this time Earful can't start again", async () => {
+      mend = breakScript(herdr);
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Retry", { keep: true });
+    });
+    await journey.outcome("restart-failed", "CPU is saved; the popup says “Couldn't reach Earful”, with Retry, and no longer “Restarting Earful…”", async () => {
+      await savedAs(herdr, earful, "backend", "cpu");
+      await expect(herdr).toShowInMod(popup, "Couldn't reach Earful: it didn't start");
+      await expect(herdr).not.toShowInMod(popup, "Restarting Earful…");
+    });
+    await journey.you("retry-after-restart", "Whatever stopped it is fixed; you press Enter: “Retry”", async () => {
+      mend();
+      await herdr.key("Return");
+    });
+    await journey.outcome("on-cpu-after-retry", "Earful runs again, on the CPU, and the settings show CPU", async () => {
+      await expect(herdr).not.toShowInMod(popup, "Retry");
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+      await expect(herdr).toShowInMod(popup, "Now on the CPU");
+      expect(servicePid(earful)).not.toBeNull();
+    });
+  });
+
+  test("Run on without GPU support", async ({ herdr, journey, earful }) => {
+    // Review of #132: an Earful built without GPU support (Nix, development) offers no choice that can't work.
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-settings-no-gpu", "You open the settings and scroll down to “Run on”", { branch: "run on, no GPU support" }, async () => {
+      await openSettings(herdr);
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+    });
+    await journey.check("cpu-only", "“Run on” says CPU, as this Earful has no GPU support, and O opens no list", async () => {
+      await expect(herdr).toShowInMod(popup, "run-on:CPU (this Earful has no GPU support)");
+      await herdr.key("o");
+      await expect(herdr).not.toShowInMod(popup, "run-on-row:GPU");
     });
   });
 
