@@ -212,7 +212,7 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
         console.error(why);
         await testInfo.attach("herdr-diagnostics", { body: why, contentType: "text/plain" });
         const last = testInfo.outputPath("last-frame.png");
-        const shot = await herdr.sandbox(["shot", last], 10_000).then(() => true, () => false);
+        const shot = await herdr.sandbox(["shot", last], waitMs).then(() => true, () => false);
         if (shot) await testInfo.attach("last-frame", { path: last, contentType: "image/png" });
       }
       await herdr.stop();

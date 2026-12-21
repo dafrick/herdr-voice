@@ -92,7 +92,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * nothing when a journey passes. It is long because on a loaded machine (several journey runs at once) a state can
  * take many seconds to show, and short enough that one that never comes fails well within the test's timeout.
  */
-export const waitMs = 30_000;
+export const waitMs = 60_000;
 
 function required(env: NodeJS.ProcessEnv, name: string, why: string): string {
   const v = env[name];

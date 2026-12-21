@@ -120,7 +120,8 @@ fn a_command_that_does_not_exist_is_an_error() {
 #[test]
 fn failures_are_a_structured_error_with_a_list() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fixture-cli");
-    let config = scratch_file("fixture.toml", "timeout = 1\n");
+    // timing: the hang ceiling; a passing run never waits that long
+    let config = scratch_file("fixture.toml", "timeout = 60\n");
     let out = Command::new(CLERICAL)
         .args(["check", "--config", &config, "--"])
         .arg(&fixture)

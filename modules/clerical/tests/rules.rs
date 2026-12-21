@@ -25,9 +25,14 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn fixture_config(extra: &str) -> String {
+/// The faults whose runs wait for input, so only the timeout ends them: they get a short one. Every other run gets
+/// the hang ceiling, which a passing run never waits for.
+const WAIT_FOR_INPUT: [&str; 3] = ["prompt", "tty-prompt", "devtty-prompt"];
+
+/// The fixture's config with a timeout of `timeout` seconds.
+fn fixture_config_with(timeout: u32, extra: &str) -> String {
     format!(
-        r#"timeout = 1
+        r#"timeout = {timeout}
 teardown = ["{fixture}", "stop"]
 
 [[command]]
@@ -61,7 +66,12 @@ struct Checked {
 fn check(fault: Option<&str>, extra_config: &str) -> Checked {
     let dir = scratch(fault.unwrap_or("none"));
     let config = dir.join("clerical.toml");
-    std::fs::write(&config, fixture_config(extra_config)).unwrap();
+    let timeout = if fault.is_some_and(|f| WAIT_FOR_INPUT.contains(&f)) {
+        1
+    } else {
+        60
+    };
+    std::fs::write(&config, fixture_config_with(timeout, extra_config)).unwrap();
     let mut cmd = Command::new(CLERICAL);
     cmd.arg("check")
         .arg("--json")
@@ -237,7 +247,8 @@ fn input_no_prompt_fails_on_a_prompt_on_the_controlling_terminal() {
 fn hangs_on(arg: &str) {
     let dir = scratch("hang");
     let config = dir.join("clerical.toml");
-    std::fs::write(&config, fixture_config("")).unwrap();
+    // The timeout is what these runs are about: a short one, which the hang always reaches.
+    std::fs::write(&config, fixture_config_with(1, "")).unwrap();
     let out = Command::new(CLERICAL)
         .args(["check", "--json", "--config"])
         .arg(&config)

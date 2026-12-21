@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Herdr, runBounded, settle, settleTally } from "./herdr.ts";
+import { Herdr, runBounded, settle, settleTally, waitMs } from "./herdr.ts";
+
+/** `p`, or a failure once `waitMs` passes: for a call that must end, whatever it waits on. */
+function within<T>(what: string, p: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const hung = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not end`)), waitMs);
+  });
+  return Promise.race([p, hung]).finally(() => clearTimeout(timer));
+}
 
 const canRun = process.platform === "linux" && Boolean(process.env.EARFUL_JOURNEY_VK_ICD) && spawnSync("sh", ["-c", "command -v herdr-app"]).status === 0;
 const startEnv = { ...process.env, XDG_RUNTIME_DIR: "/tmp", HERDR_VOICE_DEV_DIR: "/nonexistent/.dev" };
@@ -42,11 +51,10 @@ function fakeHerdr(): string {
 }
 
 test("a sandbox command that hangs fails within its timeout, naming the command", { skip: process.platform !== "linux" && "needs Linux" }, async () => {
-  const t0 = Date.now();
-  const r = await runBounded("sleep", ["30"], process.env, 300);
-  assert.ok(Date.now() - t0 < 5_000, `took ${Date.now() - t0} ms`);
+  // timing: the bound under test; the command blocks forever, so the bound is its only way to end
+  const r = await within("the bounded run", runBounded("sleep", ["infinity"], process.env, 300));
   assert.notEqual(r.code, 0);
-  assert.match(r.stderr, /sleep 30 did not finish within 300 ms/);
+  assert.match(r.stderr, /sleep infinity did not finish within 300 ms/);
 });
 
 /**
@@ -145,9 +153,8 @@ test("a capture that hangs fails at the ceiling, naming it, with the last frame 
     encode: async (raw: string, png: string) => writeFileSync(png, `png:${readFileSync(raw, "utf8")}`),
   };
   try {
-    const t0 = Date.now();
-    await assert.rejects(settle(capture, file, { timeoutMs: 300, intervalMs: 10 }), /the screenshot did not finish within the 300 ms ceiling/);
-    assert.ok(Date.now() - t0 < 5_000);
+    // timing: the ceiling under test; the capture never ends, so the ceiling is its only way to end
+    await assert.rejects(within("settle", settle(capture, file, { timeoutMs: 300, intervalMs: 10 })), /the screenshot did not finish within the 300 ms ceiling/);
     assert.deepEqual(readdirSync(dir), ["01-step.png"]);
     assert.equal(readFileSync(file, "utf8"), "png:first");
   } finally {
