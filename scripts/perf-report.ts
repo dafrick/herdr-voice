@@ -415,6 +415,9 @@ function github(): { repo: string; owner: string } {
  */
 export function reportRefused(gh: Gh, owner: string, machines: Machine[], refused: { machine: string | null; reason: string }, now: Date): void {
   if (!refusedChecks.has(refused.reason)) throw new Error("perf: a refusal holds no known reason");
+  // A replay (an old or already stored night sent again) is not a missed night: tonight's own night, or the watch,
+  // reports the night.
+  if (refused.reason === "stale" || refused.reason === "duplicate") return;
   for (const m of machines.filter((x) => x.since && (refused.machine === null || x.id === refused.machine))) {
     reportMissing(gh, owner, m.id, nightOf(m, now), { reason: "refused", check: refused.reason as RefusedCheck });
   }
