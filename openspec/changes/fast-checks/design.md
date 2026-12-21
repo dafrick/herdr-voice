@@ -105,11 +105,10 @@ The release dry runs run on pull requests that change any workflow, the justfile
 (`actions-check` keeps the paths covering the import graph of `scripts/release.ts` and, for the mod,
 `scripts/check/mod.ts`), and the build, packaging, lock and Cargo files. The mod's passes today, so it is the
 `mod-release` job of `ci.yml`, behind the `mod-release` filter, and `required` gates on it; `herdr-voice-release.yml`
-keeps the tagged release and runs on pull requests no more. Earful's stays in `earful-release.yml`, not required and
-not scheduled, until switch-to-transcribe-cpp lands: its build refuses whisper-rs before that (ADR 0022), so it fails
-on every pull request that triggers it, as expected. That change moves it into `ci.yml` behind `required` and adds
-the nightly run on `main`, skipped when `main` has not moved since the last green run and reported through
-`scripts/ci-issue.ts`.
+keeps the tagged release and runs on pull requests no more. Earful's is the same since switch-to-transcribe-cpp
+(its task 3.11): the `earful-release` jobs of `ci.yml` build, pack and dry-run it behind the `earful-release` filter,
+and `required` gates on its dry run; `earful-release.yml` keeps the tagged release and a nightly dry run on `main`, skipped
+when `main` has not moved since the last green run and reported through the main-red issue.
 
 CodeQL runs on `main` and weekly, not on pull requests: `actions-check` (zizmor) covers workflows before the merge.
 
