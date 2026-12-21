@@ -41,15 +41,26 @@ test("the key and the mic practise only while setup waits for them in its window
 });
 
 test("setup's window sits at the bottom right, just above the mic; centred without one", () => {
-  const at = coachAt({ width: 1280, height: 800 }, { mic: true });
-  assert.ok(at.x + COACH.width <= 1280 && at.x + COACH.width >= 1280 - 40, `right edge near the window's: ${JSON.stringify(at)}`);
-  // The mic is 12 px in from the bottom and about 42 px tall: the window ends above it.
-  assert.ok(at.y + COACH.height <= 800 - 12 - 42, `above the mic: ${JSON.stringify(at)}`);
-  assert.ok(at.y + COACH.height >= 800 - 160, `close to the mic: ${JSON.stringify(at)}`);
-  assert.equal(coachAt({ width: 1280, height: 800 }, { mic: false }), null);
+  // As herdr's Herdr layout draws it (journey J1.2): the tab node ends 8 px from the window's right and bottom, and
+  // the mic floats 12 px in from its corner, 42 × 44 px with its frame. Every one of these grows with herdr's zoom, as
+  // does the overlay's size; the window's size and `at` are window px (seen in journey J1.2 at zoom 1.2).
+  const window = { width: 1280, height: 820 };
+  for (const zoom of [1, 1.2, 1.5, 2]) {
+    const at = coachAt(window, { mic: true, zoom });
+    const coach = { x: at.x, y: at.y, right: at.x + COACH.width * zoom, bottom: at.y + COACH.height * zoom };
+    const mic = { right: window.width - 20 * zoom, top: window.height - 20 * zoom - 44 * zoom };
+    const seen = `zoom ${zoom}: ${JSON.stringify(coach)}, mic ${JSON.stringify(mic)}`;
+    assert.ok(coach.x >= 0 && coach.right <= window.width, `inside the window: ${seen}`);
+    assert.ok(coach.bottom <= mic.top - 4 * zoom, `above the mic, with a gap: ${seen}`);
+    assert.ok(coach.bottom >= mic.top - 40 * zoom, `close to the mic: ${seen}`);
+    assert.ok(coach.right >= mic.right - 40 * zoom, `right edge near the mic's: ${seen}`);
+  }
+  // No zoom given: 1.
+  assert.deepEqual(coachAt(window, { mic: true }), coachAt(window, { mic: true, zoom: 1 }));
+  assert.equal(coachAt(window, { mic: false }), null);
   assert.equal(coachAt(null, { mic: true }), null);
   // A window too small for it: never off screen.
-  const small = coachAt({ width: 200, height: 100 }, { mic: true });
+  const small = coachAt({ width: 200, height: 100 }, { mic: true, zoom: 1.5 });
   assert.deepEqual([small.x >= 0, small.y >= 0], [true, true]);
 });
 

@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSy
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, breakScript, clickMic, expectEmptySlot, expectSlot, mod, newService, openAgent, openSetup, options, popup, pressMessageButton, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
+import { OLD_EARFUL, breakScript, clickMic, expectEmptySlot, expectSlot, floatBounds, mod, newService, openAgent, openSetup, options, popup, pressMessageButton, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -582,6 +582,38 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
     });
 
+    test("Practice at a larger zoom", async ({ herdr, journey, earful }) => {
+      // Owner feedback: with herdr zoomed in, setup's window ran off the window's right edge and over the mic.
+      await prepare(earful);
+      await journey.note("start-zoomed", "Earful, a model, the key and the mic are there; herdr is zoomed in to 120 %", async () => {
+        await herdr.do("app.zoom_in");
+        await herdr.do("app.zoom_in");
+        await herdr.waitFor(async () => (await herdr.status()).zoom === 1.2, waitMs, "herdr's zoom to be 1.2");
+        await expect(herdr).toShowInMod(mod, "mic");
+      });
+      await openSetup(herdr, journey, "choose-setup-zoomed", "zoomed", "open-palette-zoomed");
+      await journey.you("try-it-zoomed", "You press Enter: “Try it”", async () => {
+        await expect(herdr).toShowInMod(popup, "Try it");
+        await herdr.key("Return");
+        await expect(herdr).toShowInMod(popup, "view:window");
+      });
+      await journey.check("coach-zoomed", "Setup's window sits above the mic and leaves all of it free", async () => {
+        await expect(herdr).toShowInMod(popup, pressOrClick);
+        await expect(herdr).toShowInMod(popup, "arrow:mic");
+        await expectMicUncovered(herdr);
+      });
+      await journey.you("practice-click-zoomed", "You click the mic and read the sentence aloud", async () => {
+        await clickMic(herdr);
+        await expect(herdr).toShowInMod(mod, "recording");
+      });
+      await journey.you("practice-finish-zoomed", "You click ■ on the mic", () => clickMic(herdr, "right"));
+      await journey.outcome("practice-heard-zoomed", "Setup shows what you said and “That's it”", async () => {
+        await expect(herdr).toShowInMod(popup, "That's it");
+        await expect(herdr).toShowInMod(popup, `I heard: “${sentence}”`);
+        await expect(herdr).toShowInMod(mod, "inserted");
+      });
+    });
+
     test("Text looks wrong", async ({ herdr, journey, earful }) => {
       await prepare(earful);
       await practiceOffered(herdr, journey, "not practised");
@@ -821,6 +853,23 @@ async function practiceInDialog(herdr: Herdr, journey: Journey, branch: string) 
     await expect(herdr).toShowInMod(popup, "step:practice");
     await expect(herdr).toShowInMod(popup, "Try it");
   });
+}
+
+/**
+ * Fails unless the pointer reaches the mic at each of its four corners and its middle: herdr says the mic is hovered
+ * only when nothing lies over it, so setup's window covers none of it. Moves the pointer away afterwards.
+ */
+async function expectMicUncovered(herdr: Herdr): Promise<void> {
+  const [x, y, w, h] = await floatBounds(herdr);
+  const points = [[x + 3, y + 3], [x + w - 3, y + 3], [x + 3, y + h - 3], [x + w - 3, y + h - 3], [x + w / 2, y + h / 2]].map(([px, py]) => [Math.round(px), Math.round(py)]);
+  let from = [700, 450];
+  for (const [px, py] of points) {
+    await herdr.sandbox(["move", String(from[0]), String(from[1]), String(px), String(py)]);
+    from = [px, py];
+    const hovered = async () => ((await herdr.status()).floats as Record<string, { hovered?: boolean }> | undefined)?.["herdr-voice-mic"]?.hovered === true;
+    await herdr.waitFor(hovered, waitMs, `the mic to be hovered at (${px}, ${py}), not covered`);
+  }
+  await herdr.sandbox(["move", String(from[0]), String(from[1]), "700", "450"]);
 }
 
 /** The first steps of a path that practises: setup opened from the palette, then “Try it”. */
