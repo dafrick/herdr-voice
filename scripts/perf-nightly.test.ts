@@ -172,3 +172,14 @@ test("the token's expiry is read from GitHub's response header, and the dispatch
     "inputs[machine]=owner-1",
   ]);
 });
+
+test("the job reaches the measurements only through perf.ts run, which turns them and their clock on", () => {
+  const m = measureSpawn("/w", 5, { PATH: "/bin" });
+  assert.deepEqual(m.args.slice(-6), ["--", "node", "scripts/perf.ts", "run", "--runs", "5"]);
+  // The job never sets EARFUL_PERF itself, nor runs the perf binary or cargo directly.
+  assert.equal(m.options.env.EARFUL_PERF, undefined);
+  for (const file of ["./perf-nightly.ts", "./perf/nightly.sh"]) {
+    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /\bcargo\b|--test perf|EARFUL_PERF=/, file);
+  }
+});
