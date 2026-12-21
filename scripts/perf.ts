@@ -485,12 +485,29 @@ export function formatBudget(metric: Metric | undefined): string {
 }
 
 /** The job summary of design 9: one table, metric by metric. */
-export function summary(source: string, cpu: string | undefined, assessments: Assessment[], metrics: Metric[]): string {
+/**
+ * The summary of tonight's night. A noisy metric (`night.noisy`, with its runs) gets a row of its own with its run
+ * range and the status `noisy: left out`, and a line naming it, so it is told apart from one never measured, which
+ * has no row. Only names in metrics.json are shown.
+ */
+export function summary(
+  source: string,
+  cpu: string | undefined,
+  assessments: Assessment[],
+  metrics: Metric[],
+  night: { noisy?: string[]; runs?: Record<string, number[]> } = {},
+): string {
   const fmt = (v: number | undefined, m: Metric | undefined) => (v === undefined ? "–" : formatValue(v, m));
   const rows = assessments.map((a) => {
     const m = metrics.find((x) => x.name === a.metric);
     const change = a.change === undefined ? "–" : formatChange(a.change);
     return `| \`${a.metric}\` | ${fmt(a.tonight, m)} | ${fmt(a.reference, m)} | ${change} | ${formatBudget(m)} | ${a.status} |`;
+  });
+  const noisy = metrics.flatMap((m) => {
+    const runs = night.runs?.[m.name];
+    if (!night.noisy?.includes(m.name) || !runs?.length || !runs.every(Number.isFinite)) return [];
+    const range = `${Number(Math.min(...runs).toPrecision(6))}–${formatValue(Math.max(...runs), m)}`;
+    return [{ name: m.name, range, row: `| \`${m.name}\` | ${range} | – | – | ${formatBudget(m)} | noisy: left out |` }];
   });
   return [
     `## Nightly performance: ${source}${cpu ? ` on ${span(cpu)}` : ""}`,
@@ -498,7 +515,11 @@ export function summary(source: string, cpu: string | undefined, assessments: As
     "| metric | tonight | reference | change | budget | status |",
     "|---|---|---|---|---|---|",
     ...rows,
+    ...noisy.map((n) => n.row),
     "",
+    ...(noisy.length
+      ? [`Left out tonight as noisy (their runs spread over 20% and over the kind's floor): ${noisy.map((n) => `\`${n.name}\` (${n.range})`).join(", ")}.`, ""]
+      : []),
     ...skippedLine(assessments),
   ].join("\n");
 }

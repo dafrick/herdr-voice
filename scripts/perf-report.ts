@@ -406,7 +406,7 @@ function report(source: string): void {
   const window = githubWindow(tonight);
   const nights = [...(window ?? []), tonight];
   const assessments = window ? reportGithub(ghCli, github().repo, metrics, nights, process.env.GITHUB_REF) : metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, nights, {}));
-  write(summary(source, tonight.cpu_model, assessments, metrics));
+  write(summary(source, tonight.cpu_model, assessments, metrics, tonight));
 }
 
 if (import.meta.main) {
