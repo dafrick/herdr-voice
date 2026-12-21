@@ -10,6 +10,9 @@ Third pre-release of Earful, the first with the transcribe.cpp speech engine.
 
 - Known limit: the `tiny` model on an Intel integrated GPU (Vulkan) can miss speech in heavy noise, giving other
   words where the CPU and other GPUs hear the speech; `base` is not affected. Measured on an Intel HD P630.
+- Fix: transcription uses half the CPUs Earful may use (at least 1, at most 8), not all of them on a machine with 8
+  or fewer. One other busy program no longer slows every step: in 0.1.0-rc.2 it made a transcription take 15 to 20
+  times as long (#108).
 - When the GPU is slower than the CPU, `EARFUL_VARIANT=cpu` (or `v3` on an x86-64-v3 CPU) runs Earful on the CPU.
 - The speech engine is now transcribe.cpp 0.6.0, through the transcribe-cpp crates, instead of whisper.cpp
   through whisper-rs (ADR 0022). It runs the same Whisper and Silero VAD models, from the same files, and is
