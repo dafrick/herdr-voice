@@ -98,7 +98,7 @@ Each task starts only once its metrics have been recorded on two nights of each 
 - [x] 5.2 `tests/common`: `serve`, `connect_hello`, `call`, `wait_for`, `wait_exit`, `recv` and `closes` lose their
   limit, and so do their direct call sites, in `svc` and wherever the change breaks the build (`ses`, `cfg`,
   `device_tests.rs`, `mt/` and the perf tests). The B3 windows keep a marked explicit timeout until 6.2
-- [ ] 5.3 The own helpers of `ses`, `cfg` and `device_tests.rs` (`until_state`, `until_event`, `idle`, `ended`,
+- [x] 5.3 The own helpers of `ses`, `cfg` and `device_tests.rs` (`until_state`, `until_event`, `idle`, `ended`,
   `device_levels`, `finish_within` and the like) lose their limit, and their call sites change
 - [ ] 5.4 `E/src/session/tests.rs` (`wait_until` without a limit) and the unit ceilings of (c) in `src/`
 - [ ] 5.5 `herdr_sink.rs` and `x11_clipboard.rs`, including `text()` waiting up to the ceiling
