@@ -3,9 +3,9 @@
 // timestamps, sorted keys and lists, and a screenshot within the tolerance of the one already there is kept as it is.
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 import type { RunInfo } from "./storyboard.ts";
@@ -78,10 +78,15 @@ function tool(cmd: string, args: string[]): { status: number; output: string } {
   return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
 }
 
-/** `tool`, without blocking: so several GIFs' ImageMagick and ffmpeg run at once. */
+/**
+ * `tool`, without blocking: so several GIFs' ImageMagick and ffmpeg run at once. Each on one thread
+ * (MAGICK_THREAD_LIMIT here, `-threads 1 -filter_threads 1` in ffmpeg's arguments), so the pool's bound is how many
+ * run at once, not that many times the cores.
+ */
 function toolAsync(cmd: string, args: string[]): Promise<{ status: number; output: string }> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const env = { ...process.env, MAGICK_THREAD_LIMIT: "1" };
+    execFile(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env }, (error, stdout, stderr) => {
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code === "ENOENT") reject(new Error(`${cmd} could not run (${error!.message}); run journeys in the dev shell (nix develop)`));
       else resolve({ status: error ? (typeof code === "number" ? code : 1) : 0, output: `${stdout}${stderr}` });
@@ -201,9 +206,17 @@ export async function writeGif(frames: Frame[], out: string, look?: GifLook, fra
     // Storyboard GIFs: one frame a second. The demo GIF keeps each frame's own time (passthrough).
     const timing = look ? "" : "fps=1,";
     const filter = `${timing}scale=${look?.width ?? 880}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none`;
-    const r = await toolAsync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
-      ...(look ? ["-fps_mode", "passthrough"] : []), "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
-    if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
+    // Into a name of its own beside `out`, renamed only once whole: a failed ffmpeg leaves a truncated file, which a
+    // later run would keep. The name ends in .gif, so ffmpeg still picks the GIF muxer.
+    const partial = join(dirname(out), `.${basename(out)}.${process.pid}-${basename(dir)}.gif`);
+    try {
+      const r = await toolAsync("ffmpeg", ["-v", "error", "-y", "-filter_threads", "1", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
+        ...(look ? ["-fps_mode", "passthrough"] : []), "-threads", "1", "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", partial]);
+      if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
+      renameSync(partial, out);
+    } finally {
+      rmSync(partial, { force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
