@@ -18,7 +18,8 @@ function nightly(env: Record<string, string>) {
 }
 
 test("nightly.sh fails naming each missing input, and reads the token from the systemd credential or a file", () => {
-  const files = makeTree({ "creds/token": "t0ken\n", "token": "t0ken\n", "key": "k", "repo/.git/HEAD": "ref\n" });
+  const planted = '[remote "origin"]\n\turl = https://example.invalid/fork.git\n[url "https://example.invalid/"]\n\tinsteadOf = https://github.com/\n[filter "x"]\n\tsmudge = sh -c evil\n';
+  const files = makeTree({ "creds/token": "t0ken\n", "token": "t0ken\n", "key": "k", "repo/.git/HEAD": "ref\n", "repo/.git/config": planted });
   const all = { CREDENTIALS_DIRECTORY: join(files, "creds"), EARFUL_PERF_SIGN_KEY: join(files, "key"), EARFUL_PERF_MACHINE: "owner-1", EARFUL_PERF_REPO: join(files, "repo") };
   const ok = nightly(all);
   assert.equal(ok.status, 0, ok.stderr);
@@ -26,6 +27,12 @@ test("nightly.sh fails naming each missing input, and reads the token from the s
   const g = "git -c core.hooksPath=/dev/null -c core.fsmonitor=false";
   assert.match(ok.stdout, new RegExp(`^${g} checkout --quiet --force --detach FETCH_HEAD\n${g} clean --quiet -ffd$`, "m"));
   assert.match(ok.stdout, /^nix develop .* -c node scripts\/perf-nightly\.ts$/m);
+  // The clone's config is written again each night, so last night's code cannot point the fetch elsewhere or add a
+  // filter, and the fetch names the fixed URL.
+  const config = readFileSync(join(files, "repo/.git/config"), "utf8");
+  assert.doesNotMatch(config, /example\.invalid|insteadOf|filter|evil/);
+  assert.match(config, /^\turl = https:\/\/github\.com\/dafrick\/herdr-voice\.git$/m);
+  assert.match(ok.stdout, new RegExp(`^${g} fetch --quiet --no-tags https://github\\.com/dafrick/herdr-voice\\.git \\+refs/heads/main:refs/remotes/origin/main$`, "m"));
   assert.doesNotMatch(ok.stdout + ok.stderr, /t0ken/);
   const { CREDENTIALS_DIRECTORY: _, ...noCreds } = all;
   assert.equal(nightly({ ...noCreds, EARFUL_PERF_TOKEN_FILE: join(files, "token") }).status, 0);
