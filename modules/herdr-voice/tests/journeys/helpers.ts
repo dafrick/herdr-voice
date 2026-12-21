@@ -124,7 +124,7 @@ export async function openSetup(herdr: Herdr, journey: Journey, choose: string, 
 
 /** Stops the Earful service, whoever started it, as its idle exit or `pkill earful` would. */
 export function stopService(earful: Earful): void {
-  spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: earful.env(), timeout: 10_000 });
+  spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: earful.env(), timeout: waitMs });
 }
 
 /** Whether an Earful service runs (its connection file is there). */
@@ -165,7 +165,7 @@ export const OLD_EARFUL = "0.1.0-rc.1";
 export function startInstalled(earful: Earful, version: string): number {
   earful.scriptInstalled(version);
   const bin = join(earful.env().XDG_DATA_HOME!, "earful", "bin", version, "earful");
-  const r = spawnSync(bin, ["service", "connect", "--json"], { env: earful.env(), encoding: "utf8", timeout: 20_000 });
+  const r = spawnSync(bin, ["service", "connect", "--json"], { env: earful.env(), encoding: "utf8", timeout: waitMs });
   if (r.status !== 0) throw new Error(`the installed Earful did not start: ${r.stderr || r.stdout}`);
   const pid = servicePid(earful);
   if (!pid) throw new Error("the installed Earful's connection file has no pid");

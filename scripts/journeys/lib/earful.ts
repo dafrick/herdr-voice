@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
@@ -341,11 +342,11 @@ export class Earful {
     this.server?.close();
     this.server = null;
     // A service the mod started (not this fixture) stops too.
-    if (this.herdr.runtime) spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: this.env(), timeout: 10_000 });
+    if (this.herdr.runtime) spawnSync(join(earfulBinDir(), "earful"), ["service", "stop", "--now"], { env: this.env(), timeout: waitMs });
     const child = this.child;
     if (!child) return;
     this.child = null;
-    for (let i = 0; i < 30 && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+    if (child.exitCode === null) await Promise.race([once(child, "exit"), new Promise((r) => setTimeout(r, waitMs).unref())]);
     if (child.exitCode === null) child.kill("SIGTERM");
   }
 }
