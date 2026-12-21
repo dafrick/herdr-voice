@@ -3,7 +3,9 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.0-rc.3
+
+Third pre-release of herdr-voice, for Earful 0.1.0-rc.3 and its new speech engine, transcribe.cpp.
 
 ### Changes since 0.1.0-rc.2
 
@@ -43,9 +45,10 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ### What you need
 
-- herdr-app <tested version> (the version this release was tested with), from https://herdr.dev/download.
-- Earful <version>, the local dictation service. Setup installs it for you and checks the download against a
-  pinned checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- herdr-app 0.1.21 (the version this release was tested with), from https://herdr.dev/download.
+- Earful 0.1.0-rc.3, the local dictation service. Setup installs it for you and checks the download against a
+  pinned checksum first. If you already have a fitting `earful` on your PATH, it uses that. If you set up an
+  earlier release candidate, the settings offer to update it.
 - Linux only (x86_64 and aarch64), glibc 2.35 or newer, with ALSA (`libasound.so.2`).
 
 ### Install
