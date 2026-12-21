@@ -30,10 +30,10 @@ export function listIssues(gh: Gh, label: string, state: "open" | "closed"): Lis
   return JSON.parse(gh(["issue", "list", "--label", label, "--state", state, "--json", "number,title,body,closedAt", "--limit", "100"])) as ListedIssue[];
 }
 
-/** An issue's body and its comments' bodies. */
-export function viewIssue(gh: Gh, issue: number): { body: string; comments: string[] } {
-  const v = JSON.parse(gh(["issue", "view", String(issue), "--json", "body,comments"])) as { body: string; comments: { body: string }[] };
-  return { body: v.body, comments: v.comments.map((c) => c.body) };
+/** An issue's body and its comments, each with its author's login. */
+export function viewIssue(gh: Gh, issue: number): { body: string; comments: { author: string; body: string }[] } {
+  const v = JSON.parse(gh(["issue", "view", String(issue), "--json", "body,comments"])) as { body: string; comments: { author?: { login?: string } | null; body: string }[] };
+  return { body: v.body, comments: v.comments.map((c) => ({ author: c.author?.login ?? "", body: c.body })) };
 }
 
 /** Who closed an issue, by login. */

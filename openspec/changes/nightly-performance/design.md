@@ -417,7 +417,8 @@ reference and within its budget.
 
 - **The summary.** Every run's job summary has one table: metric, tonight, reference, change and budget, one
   column per source, with suspect and confirmed metrics marked.
-- **A confirmed regression on the gate.** One issue per metric, titled "Performance: `<metric>` regressed" and
+- **A confirmed regression on the gate.** There is one gate machine; a second would need its own issues. One issue
+  per metric, titled "Performance: `<metric>` regressed" and
   labelled `perf-regression`. Its body holds:
   - the frozen reference;
   - the nights since the regression began;
@@ -539,7 +540,11 @@ Anything else is refused. The run log names the failed check by its enum value (
   dates of the nights it came from, and `began`, the first night of the regression. Its second line is
   `sha256:` and the SHA-256 of that line. The report parses the block strictly. A block that is malformed, of
   another version, fails its hash, or is not exactly one for the issue's metric, is treated as missing, and the
-  issue gets one comment saying so. A copy pasted into a comment is never read: only the body is. The hash is
+  issue gets one comment saying so. The block is then written with no reference (`null`), never with one
+  recomputed from the nights, which could by then be the slow numbers; such an issue does not recover by itself,
+  and only a person closes it. A copy pasted into a comment is never read: only the body is. The markers the
+  workflow leaves in its comments (to say a thing once) count only in comments by the workflow's bot or the
+  owner, since anyone can comment on a public issue. The hash is
   unkeyed, so it detects accidental edits only. The trust boundary is who can edit the body: people with triage or
   write access, who could close the issue anyway, and the workflow's bot.
 
@@ -586,7 +591,8 @@ warning say so.
 provides:
 
 - the `earful-perf` system user and the clone;
-- `earful-perf.service` and `earful-perf.timer`, at 03:30 with `Persistent=false`, so a run missed while the
+- `earful-perf.service` and `earful-perf.timer`, at the start of the machine's window in UTC (`machines.json`),
+  with `Persistent=false`, so a run missed while the
   machine was off is not made up just after boot, when the machine is busy;
 - the token, through `LoadCredential=` from a secret;
 - the signing key, generated on the machine at `/var/lib/earful-perf/sign`;
@@ -654,10 +660,10 @@ top level and each job names its own. Each job runs one recipe (ADR 0019):
 3. **`failure`** (`issues: write`, `if: failure()`): `just perf-failure-report`.
 
 `perf-watch.yml` runs every morning at 08:00 UTC. That is after the night window that `scripts/perf/machines.json`
-records for each machine in UTC (`window_utc`, for example `01:00-05:00`; no time zone is kept, so none is public,
-and the owner sets his when he adds his machine with agentos#39). A night is dated by the UTC day its window
-starts. It has one job (`actions: read`,
-`issues: write`), `just perf-watch-verify`. The job lists the ingest runs since the window began, and when no
+records for each machine in UTC (`window_utc`, for example `01:00-05:00`). No time zone is kept, though a window
+still hints at the machine's UTC offset; the owner sets his when he adds his machine. There is one date rule: a
+night is the UTC day its window starts, for the night job and the watch alike, also when the window crosses
+midnight. It has one job (`actions: read`, `issues: write`), `just perf-watch-verify`. The job lists the ingest runs since the window began, and when no
 valid night is among them it opens or comments on the missing-run issue. It does not depend on the machine at
 all.
 

@@ -83,7 +83,7 @@ function readGithub(body: string): GithubNumbers | undefined {
 /** The body of a regression issue: the owner's part, the frozen block, and the GitHub numbers if any. */
 function regressionBody(repo: string, metric: Metric, source: string, a: Assessment, frozen: FrozenReference, nights: Night[], github: GithubNumbers | undefined): string {
   const tonight = nights.at(-1)!;
-  const since = nights.filter((n) => n.valid && n.night >= frozen.began && n.metrics[metric.name] !== undefined);
+  const since = nights.filter((n) => n.source === tonight.source && n.cpu_model === tonight.cpu_model && n.valid && n.night >= frozen.began && n.metrics[metric.name] !== undefined);
   const lines = [
     `**\`${metric.name}\` regressed on ${source}** since ${frozen.began}.`,
     "",
@@ -137,12 +137,17 @@ function regressionIssues(gh: Gh, repo: string, metrics: Metric[]) {
 
 const unreadableMarker = "<!-- perf-reference-unreadable -->";
 
+/** Whether a comment holding `marker` was written by the workflow's bot or the owner: anyone can comment on a public issue. */
+function marked(comments: { author: string; body: string }[], marker: string, owner: string | undefined): boolean {
+  return comments.some((c) => (c.author === bot || (owner !== undefined && c.author === owner)) && c.body.includes(marker));
+}
+
 /**
  * The owner's machine's report (design 8, 9): each metric of tonight, the last of `nights`, assessed against the
  * open issue's frozen reference or the history; a confirmed one opens its issue, an open one has its body edited,
  * a recovered one is closed with one comment. Returns the assessments, for the summary.
  */
-export function reportGate(gh: Gh, repo: string, metrics: Metric[], nights: Night[]): Assessment[] {
+export function reportGate(gh: Gh, repo: string, metrics: Metric[], nights: Night[], owner?: string): Assessment[] {
   const tonight = [...nights].sort((a, b) => a.night.localeCompare(b.night)).at(-1);
   if (!tonight) return [];
   if (!isGateSource(tonight.source)) throw new Error(`perf: ${tonight.source} is not a gate's source`);
@@ -167,12 +172,15 @@ export function reportGate(gh: Gh, repo: string, metrics: Metric[], nights: Nigh
     if (typeof block === "object") frozen = block;
     else {
       // The block was edited or lost: say so once, and write it again from the nights.
-      if (!viewIssue(gh, issue.number).comments.some((c) => c.includes(unreadableMarker))) {
-        commentIssue(gh, issue.number, `The reference block in this issue could not be read (${block}), so it is written again from the nights.\n\n${unreadableMarker}`);
+      if (!marked(viewIssue(gh, issue.number).comments, unreadableMarker, owner)) {
+        commentIssue(gh, issue.number, `The reference block in this issue could not be read (${block}), so it is written again with no reference: only the budget, and a person closing this issue, decide from here.\n\n${unreadableMarker}`);
       }
-      frozen = { metric: metric.name, reference: a.reference ?? null, nights: a.reference === undefined ? [] : (a.nights ?? []), began: a.began ?? tonight.night };
+      // Never a fresh reference: once the nights before the step up are gone, it would be the slow numbers.
+      frozen = { metric: metric.name, reference: null, nights: [], began: a.began ?? tonight.night };
     }
-    if (a.status === "recovered") {
+    // An issue whose block was lost has no reference to recover to: only a person closes it.
+    const lost = frozen.reference === null && (typeof block !== "object" || marked(viewIssue(gh, issue.number).comments, unreadableMarker, undefined));
+    if (a.status === "recovered" && !lost) {
       closeIssue(gh, issue.number, `Recovered: ${tonight.source}'s last two valid nights, up to ${tonight.night}, are within tolerance of the reference and within the budget.`);
     } else if (tonight.valid) {
       const body = regressionBody(repo, metric, tonight.source, a, frozen, nights, readGithub(issue.body));
@@ -183,7 +191,7 @@ export function reportGate(gh: Gh, repo: string, metrics: Metric[], nights: Nigh
 }
 
 /** GitHub's report: tonight's GitHub numbers into each open regression issue; nothing opens or closes. */
-export function reportGithub(gh: Gh, repo: string, metrics: Metric[], nights: Night[]): Assessment[] {
+export function reportGithub(gh: Gh, repo: string, metrics: Metric[], nights: Night[], ref: string | undefined): Assessment[] {
   const tonight = [...nights].sort((a, b) => a.night.localeCompare(b.night)).at(-1);
   if (!tonight) return [];
   const { open } = regressionIssues(gh, repo, metrics);
@@ -193,7 +201,8 @@ export function reportGithub(gh: Gh, repo: string, metrics: Metric[], nights: Ni
     const a = assess(metric, nights, {});
     out.push(a);
     const issue = open.get(metric.name);
-    if (!issue || a.tonight === undefined || !tonight.valid) continue;
+    // Only main's night: a run started by hand on a branch writes nothing.
+    if (!issue || a.tonight === undefined || !tonight.valid || ref !== "refs/heads/main") continue;
     const line = githubLine({ night: tonight.night, tonight: a.tonight, reference: a.reference ?? null }, metric);
     const body = issue.body.replace(/\r\n/g, "\n");
     const lineAt = body.search(githubMarker);
@@ -236,7 +245,7 @@ export function reportMissing(gh: Gh, owner: string, machine: string, night: str
   const line = `No valid performance night from ${machine} on ${night}: ${why(outcome)}.`;
   if (open) {
     const seen = viewIssue(gh, open.number);
-    if (![seen.body, ...seen.comments].some((t) => t.includes(marker))) commentIssue(gh, open.number, `${line}\n\n${marker}`);
+    if (!seen.body.includes(marker) && !marked(seen.comments, marker, owner)) commentIssue(gh, open.number, `${line}\n\n${marker}`);
     return;
   }
   ensureLabel(gh, missingLabel, "No valid nightly performance night (nightly-performance)", "FBCA04");
@@ -274,15 +283,33 @@ export function readMachines(file = machinesFile): Machine[] {
 
 const dayMs = 86_400_000;
 
-/** The machine's last night whose window has ended by `now`: the UTC date it started on, and when it started. */
-export function lastNight(machine: Machine, now: Date): { night: string; start: Date } {
+/** The window's start and end, as offsets from the UTC midnight of the day it starts. */
+function windowOffsets(machine: Machine): { start: number; end: number } {
   const [, sh, sm, eh, em] = machine.window_utc.match(windowPattern)!.map(Number);
-  const startOffset = (sh * 60 + sm) * 60_000;
-  let endOffset = (eh * 60 + em) * 60_000;
-  if (endOffset <= startOffset) endOffset += dayMs;
-  const today = Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  const start = (sh * 60 + sm) * 60_000;
+  let end = (eh * 60 + em) * 60_000;
+  if (end <= start) end += dayMs;
+  return { start, end };
+}
+
+const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+/**
+ * The one date rule (design 12): the night of `t` is the UTC day of the latest window start at or before `t`. A
+ * night job dates its night by when it started; the watch, by the window it looks at.
+ */
+export function nightOf(machine: Machine, t: Date): string {
+  const { start } = windowOffsets(machine);
+  const midnight = Date.parse(`${utcDay(t.getTime())}T00:00:00Z`);
+  return utcDay(midnight + start <= t.getTime() ? midnight : midnight - dayMs);
+}
+
+/** The machine's last night whose window has ended by `now`: its date (by the rule of `nightOf`) and when it started. */
+export function lastNight(machine: Machine, now: Date): { night: string; start: Date } {
+  const { start, end } = windowOffsets(machine);
+  const today = Date.parse(`${utcDay(now.getTime())}T00:00:00Z`);
   for (let day = today; ; day -= dayMs) {
-    if (day + endOffset <= now.getTime()) return { night: new Date(day).toISOString().slice(0, 10), start: new Date(day + startOffset) };
+    if (day + end <= now.getTime()) return { night: utcDay(day), start: new Date(day + start) };
   }
 }
 
@@ -345,7 +372,7 @@ function report(source: string): void {
   const metrics = readMetrics();
   const window = githubWindow(tonight);
   const nights = [...(window ?? []), tonight];
-  const assessments = window ? reportGithub(ghCli, github().repo, metrics, nights) : metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, nights, {}));
+  const assessments = window ? reportGithub(ghCli, github().repo, metrics, nights, process.env.GITHUB_REF) : metrics.filter((m) => tonight.metrics[m.name] !== undefined).map((m) => assess(m, nights, {}));
   write(summary(source, tonight.cpu_model, assessments, metrics));
 }
 
