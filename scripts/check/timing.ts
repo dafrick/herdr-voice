@@ -51,6 +51,19 @@ const rules: Rule[] = [
   },
 ];
 
+/**
+ * In the perf tests only measure.rs reads the clock: its `now()` panics unless the measurements are on, so a pure
+ * check that reaches it fails every time. A clock read anywhere else there would get past that guard, so it is a
+ * finding even with a `timing:` marker.
+ */
+const perfDir = "modules/earful/tests/perf/";
+const perfClock = "modules/earful/tests/perf/measure.rs";
+const perfClockRule: Rule = {
+  rule: "timing.perf-clock",
+  pattern: /\bInstant::now\b|\bSystemTime::now\b|\.elapsed\(\)/g,
+  message: "in tests/perf only measure.rs reads the clock; use measure.rs's now() and ms_since(), which only a measurement may call",
+};
+
 /** Names of the hang ceilings, which pass as the argument of a timing call. */
 const ceiling = /\b(?:HANG|MODEL_HANG|waitMs)\b/;
 
@@ -280,9 +293,15 @@ export function findTimings(root: string): Finding[] {
     const noComments = lines.map((l) => blank(l, isRust, false, s1));
     const noStrings = lines.map((l) => blank(l, isRust, true, s2));
     const fileRules = [...rules, ...aliasRules(noStrings)];
+    const perfRules = file.startsWith(perfDir) && file !== perfClock ? [perfClockRule, ...aliasRules(noStrings).filter((r) => r.rule === "timing.wall-clock")] : [];
     lines.forEach((line, i) => {
       if (scope !== "all" && !scope.has(i)) return;
       if (!noComments[i].trim()) return;
+      // No marker passes these.
+      if (perfRules.some((r) => [...noComments[i].matchAll(r.pattern)].length > 0)) {
+        out.push({ file, line: i + 1, rule: perfClockRule.rule, text: line });
+        return;
+      }
       const above = lines[i - 1] ?? "";
       const markedAbove = marker.test(above) && !noComments[i - 1]?.trim();
       if (marker.test(line) || markedAbove) return;
@@ -321,7 +340,7 @@ export function allowEntries(findings: Finding[]): string[] {
   return fingerprinted(findings).map((f) => f.key).sort();
 }
 
-const ruleMessage = (rule: string) => rules.find((r) => r.rule === rule)?.message ?? "";
+const ruleMessage = (rule: string) => [...rules, perfClockRule].find((r) => r.rule === rule)?.message ?? "";
 
 /** Problems: findings not in `allowed` (`timing.new`) and allowed entries no longer found (`timing.stale`). */
 export function ratchet(findings: Finding[], allowed: string[]): Problem[] {
@@ -331,7 +350,8 @@ export function ratchet(findings: Finding[], allowed: string[]): Problem[] {
   for (const { key, finding } of fingerprinted(findings)) {
     keys.add(key);
     if (!allow.has(key)) {
-      problems.push({ file: finding.file, line: finding.line, rule: "timing.new", message: `${finding.rule}: ${ruleMessage(finding.rule)}; or mark an allowed one with \`// timing: <reason>\`` });
+      const orMark = finding.rule === perfClockRule.rule ? "" : "; or mark an allowed one with `// timing: <reason>`";
+      problems.push({ file: finding.file, line: finding.line, rule: "timing.new", message: `${finding.rule}: ${ruleMessage(finding.rule)}${orMark}` });
     }
   }
   for (const key of allowed) {
