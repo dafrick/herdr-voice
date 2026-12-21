@@ -495,7 +495,7 @@ user `earful-perf` (decision 11). The script works in four steps:
 
 | Job | Permissions | What it does |
 |---|---|---|
-| `ingest` | `contents: read`, `checks: read` | verifies the night, then uploads `night.json` as its artifact |
+| `ingest` | `contents: read`, `actions: read` | verifies the night, then uploads `night.json` as its artifact |
 | `report` | `actions: read`, `issues: write` | compares and updates the issues, from verified data only |
 
 **Who sent it.** Every job runs only if both of these hold:
@@ -523,9 +523,16 @@ workflow token.
   finite numbers within bounds (for example `0 ≤ ms ≤ 600000`, `0 ≤ rtf ≤ 100`, at most 5 runs);
 - `cpu_model`, `image` and `token_expires` are strings of at most 64 characters, matching `[A-Za-z0-9 ._()@:-]`.
 
-The commit must be on `main` (compare API) and must have a successful `required` check run (`checks: read`).
+The commit must be on `main` (compare API), and CI's own workflow (`ci.yml`, whose `required` job the ruleset waits
+for) must have succeeded on it for a push to `main` (`actions: read`): a check run merely named `required`, from any
+app or a pull request, does not count. The night must be the machine's current or previous night (decision 12's
+date rule), from a run's first attempt, and no night of the same machine and date may be stored already, so an old
+run re-run, or a captured night sent again, is refused (`stale`, `duplicate`). Every line of `allowed_signers` is
+one literal machine id from `machines.json` (a principal is a pattern to `ssh-keygen`, so `owner-*` would let one
+key sign as every machine), `namespaces="herdr-voice-perf"`, and one key; ingest stops otherwise. The validator
+checks only own property names, so `constructor` or `__proto__` is an extra key like any other.
 Anything else is refused. The run log names the failed check by its enum value (`signature`, `actor`, `ref`,
-`schema`, `commit-not-on-main`, `commit-not-passed`) and never prints the payload's text.
+`schema`, `stale`, `duplicate`, `commit-not-on-main`, `commit-not-passed`) and never prints the payload's text.
 
 **No injection.**
 

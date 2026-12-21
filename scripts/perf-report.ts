@@ -29,7 +29,7 @@ import {
   referenceBlock,
   summary,
 } from "./perf.ts";
-import type { Assessment, FrozenReference, Metric, MetricState, Night } from "./perf.ts";
+import type { Assessment, FrozenReference, Metric, MetricState, Night, NightFile } from "./perf.ts";
 
 const regressionLabel = "perf-regression";
 const missingLabel = "perf-missing";
@@ -249,12 +249,12 @@ export function reportGithub(gh: Gh, repo: string, metrics: Metric[], nights: Ni
 
 // ---- The missing-run issue ------------------------------------------------------------------------------------
 
-export type BusyReason = "busy-load" | "busy-pressure" | "busy-cpu" | "throttled" | "calibration" | "spread";
-export type RefusedCheck = "signature" | "actor" | "ref" | "schema" | "commit-not-on-main" | "commit-not-passed";
+export type BusyReason = "busy-load" | "busy-pressure" | "busy-cpu" | "throttled" | "calibration";
+export type RefusedCheck = "signature" | "actor" | "ref" | "schema" | "stale" | "duplicate" | "commit-not-on-main" | "commit-not-passed";
 export type Outcome = { valid: true } | { reason: "no-run" | "run-failed" | BusyReason } | { reason: "refused"; check: RefusedCheck };
 
-const busy = new Set<string>(["busy-load", "busy-pressure", "busy-cpu", "throttled", "calibration", "spread"]);
-const refusedChecks = new Set<string>(["signature", "actor", "ref", "schema", "commit-not-on-main", "commit-not-passed"]);
+const busy = new Set<string>(["busy-load", "busy-pressure", "busy-cpu", "throttled", "calibration"]);
+const refusedChecks = new Set<string>(["signature", "actor", "ref", "schema", "stale", "duplicate", "commit-not-on-main", "commit-not-passed"]);
 
 function why(o: Exclude<Outcome, { valid: true }>): string {
   if (o.reason === "no-run") return "no run arrived";
@@ -409,13 +409,37 @@ function github(): { repo: string; owner: string } {
   return { repo, owner };
 }
 
-const refusedReasons = new Set<string>(["actor", "ref", "signature", "schema", "commit-not-on-main", "commit-not-passed"]);
+/**
+ * A refused night (`refused.json`), on the missing-run issue: for the machine id the dispatch gave, when it is
+ * listed, else for every started machine. The id is not signed, so this is only ever a report, never a night.
+ */
+export function reportRefused(gh: Gh, owner: string, machines: Machine[], refused: { machine: string | null; reason: string }, now: Date): void {
+  if (!refusedChecks.has(refused.reason)) throw new Error("perf: a refusal holds no known reason");
+  for (const m of machines.filter((x) => x.since && (refused.machine === null || x.id === refused.machine))) {
+    reportMissing(gh, owner, m.id, nightOf(m, now), { reason: "refused", check: refused.reason as RefusedCheck });
+  }
+}
+
+/** The machine a stored night is from: it must be a listed one. */
+export function machineOf(night: Night, machines: Machine[]): string {
+  if (!machines.some((m) => m.id === night.source)) throw new Error("perf: the night is not a listed machine's");
+  return night.source;
+}
+
+/** A warning when the machine's token expires within 14 days (design 10a), or has expired. */
+export function tokenWarning(expires: string | undefined, now: Date): string | undefined {
+  const date = expires?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+  if (!date) return undefined;
+  const days = Math.floor((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`)) / 86_400_000);
+  if (days > 14) return undefined;
+  return days < 0 ? `The machine's token expired on ${date}: renew it.` : `The machine's token expires on ${date}, in ${days} days: renew it.`;
+}
 
 /**
  * `report github|machine`: tonight's night (`.dev/perf/night.json`) against its window, the summary, and the issues.
  * For GitHub, its numbers in open regression issues; for a machine (the one the stored night names, which must be
- * listed), the gate and the missing-run issue, or, when ingest
- * refused the night (`refused.json`), the missing-run issue naming the check.
+ * listed), the gate and the missing-run issue, or, when ingest refused the night (`refused.json`), the missing-run
+ * issue naming the check.
  */
 function report(which: "github" | "machine"): void {
   const out = process.env.GITHUB_STEP_SUMMARY;
@@ -424,17 +448,14 @@ function report(which: "github" | "machine"): void {
   let source: string = which;
   if (which === "machine" && existsSync(refusedFile)) {
     const refused = JSON.parse(readFileSync(refusedFile, "utf8")) as { machine: string | null; reason: string };
-    if (!refusedReasons.has(refused.reason)) throw new Error(`${refusedFile} holds no known reason`);
-    const { owner } = github();
-    const machines = readMachines().filter((m) => m.since && (refused.machine === null || m.id === refused.machine));
-    for (const m of machines) reportMissing(ghCli, owner, m.id, nightOf(m, new Date()), { reason: "refused", check: refused.reason as RefusedCheck });
-    write(`## Nightly performance: ${source}\n\nThe night was refused: ${refused.reason}.\n`);
+    reportRefused(ghCli, github().owner, readMachines(), refused, new Date());
+    write(`## Nightly performance: a machine\n\nThe night was refused: ${refused.reason}.\n`);
     return;
   }
   const file = join(outDir, "night.json");
   if (!existsSync(file)) throw new Error(`${file} is missing; \`just perf-run\` or \`just perf-ingest-verify\` writes it`);
   const tonight = asNight(JSON.parse(readFileSync(file, "utf8")));
-  if (which === "machine" && tonight && readMachines().some((m) => m.id === tonight.source)) source = tonight.source;
+  if (which === "machine" && tonight) source = machineOf(tonight, readMachines());
   if (!tonight || tonight.source !== source) throw new Error(`${file} is not a ${which === "machine" ? "listed machine's" : which} night`);
   const metrics = readMetrics();
   if (source === "github") {
@@ -451,7 +472,9 @@ function report(which: "github" | "machine"): void {
   const { repo, owner } = github();
   const window = githubWindow(tonight, "perf-ingest.yml") ?? [];
   const assessments = reportOwnerNight(ghCli, repo, owner, metrics, [...window, tonight]);
+  const warning = tokenWarning((tonight as NightFile).token_expires, new Date());
   write(tonight.valid ? summary(source, tonight.cpu_model, assessments, metrics, tonight) : `## Nightly performance: ${source}\n\nNo valid night: ${tonight.reason}.\n`);
+  if (warning) write(`\n**${warning}**\n`);
 }
 
 if (import.meta.main) {
