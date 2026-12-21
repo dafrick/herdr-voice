@@ -9,6 +9,7 @@
 - **Report:** two AI agents' deep audits, both dated 2026-12-19: whisper-rs first, then transcribe-cpp. They are
   not a person's attestation; the decision after each says what the owner decided.
 - **Re-review by:** 2027-06-19 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
+  Process isolation ships by then, or before Earful loads any GGUF or user-supplied model, whichever comes first (#99).
 - **Withheld:** findings not yet fixed or reported upstream are summarised without their details, until they are reported.
 
 Snapshot date for every figure: 2026-12-19. **[fact]** marks something I checked; **[judgement]** marks my assessment.
