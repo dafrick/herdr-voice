@@ -23,9 +23,19 @@ pub fn ms_since(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0 // timing: what a measurement measures
 }
 
-/// Now, for a measurement's start.
+/// Now, for a measurement's start. Only a measurement reads the clock: a pure check, which runs on every push,
+/// panics here, so one that reaches the clock through a helper fails every time instead of now and then.
 pub fn now() -> Instant {
+    assert!(
+        clock_allowed(std::env::var_os("EARFUL_PERF").as_deref()),
+        "only a measurement reads the clock (EARFUL_PERF=1); give a pure check fixed times"
+    );
     Instant::now() // timing: what a measurement measures
+}
+
+/// Whether `EARFUL_PERF`'s value turns the measurements, and so the clock, on.
+fn clock_allowed(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
 }
 
 /// Waits for `child` to exit; kills it and panics after `limit`, a hang ceiling.
@@ -307,6 +317,7 @@ fn only_a_measurement_reads_the_clock() {
         let message = read
             .downcast_ref::<String>()
             .map(String::as_str)
+            .or_else(|| read.downcast_ref::<&str>().copied())
             .unwrap_or_default();
         assert!(
             message.contains("only a measurement reads the clock"),
