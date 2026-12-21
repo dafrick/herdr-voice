@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   acceptedProblems, blockComment, checkNotices, crateLicenses, headerComment, inTreeNotices, licenceList, lineWith, noticesPath, placeholderProblems,
-  engineNotices, renderNotices, stdCrateNotices, zigLibDir,
+  aboutWarnings, engineNotices, renderNotices, stdCrateNotices, zigLibDir,
 } from "./notices.ts";
 import type { AboutJson, NoticeInputs } from "./notices.ts";
 import { makeTree } from "./lib/fixture.ts";
@@ -204,4 +204,15 @@ test("every licence that ships inside transcribe-cpp-sys is in the notices, and 
   assert.throws(() => engineNotices(engineCrate({ "src/third_party/new/LICENSE": "New licence\n" })), /src\/third_party\/new\/LICENSE/);
   assert.throws(() => engineNotices(engineCrate({ "THIRD-PARTY-LICENSES.md": "## other\n\nOther text\n" })), /THIRD-PARTY-LICENSES\.md/);
   assert.throws(() => engineNotices(engineCrate({ "bindings/rust/sys/LICENSE": "different\n" })), /bindings\/rust\/sys\/LICENSE/);
+});
+
+test("a clarification cargo-about could not apply is a problem, not a warning that passes", () => {
+  // cargo-about only warns, even with --fail, and then picks a licence file itself.
+  const stderr = "2026-12-20T22:59:28Z [\x1b[33mWARN\x1b[0m] failed to validate all files specified in clarification for crate transcribe-cpp-sys 0.6.0: checksum mismatch, expected '00a5'\x1b[0m\n";
+  const problems = aboutWarnings(stderr);
+  assert.deepEqual(problems.map((p) => p.rule), ["notices.clarify"]);
+  assert.match(problems[0].message, /transcribe-cpp-sys 0\.6\.0: checksum mismatch/);
+  assert.doesNotMatch(problems[0].message, /\x1b/);
+  assert.equal(aboutWarnings("2026-12-20T22:59:28Z [WARN] crate x has no license file\n").length, 1, "any warning fails closed");
+  assert.deepEqual(aboutWarnings("Compiling things\n2026-12-20T22:59:28Z [INFO] gathered 400 crates\n"), []);
 });
