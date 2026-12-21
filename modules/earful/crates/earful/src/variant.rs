@@ -695,7 +695,7 @@ mod tests {
         #[test]
         fn a_hanging_driver_fails_after_the_timeout() {
             let d = dir("hang");
-            let fakes = crate::hang::Fakes::new(&d);
+            let fakes = crate::hang::Fakes::new();
             let start = Instant::now();
             assert!(!probe(
                 &script(&d, &format!("exec {}", fakes.hang())),

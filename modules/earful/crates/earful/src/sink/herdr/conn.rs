@@ -524,9 +524,7 @@ mod tests {
     #[test]
     fn a_hc_that_stops_reading_fails_the_write_instead_of_hanging() {
         // Answers hello, then never reads again: a large frame fills the pipe.
-        let dir = std::env::temp_dir().join(format!("hc-stops-reading-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fakes = crate::hang::Fakes::new(&dir);
+        let fakes = crate::hang::Fakes::new();
         let hc = fake_hc(&format!(
             r#"read -r _; printf '{{"jsonrpc":"2.0","id":0,"result":{{"framed":true}}}}\n'; exec {}"#,
             fakes.hang()
@@ -543,8 +541,6 @@ mod tests {
             transport.send(&Outgoing::Close { channel: 1 }).is_err(),
             "broken from then on"
         );
-        drop(fakes);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
