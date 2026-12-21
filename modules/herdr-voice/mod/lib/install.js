@@ -182,8 +182,11 @@ export async function updateEarful({ exec, lock, dataHome, found, step = () => {
   return { ...installed, stop: old ? await stopService(exec, old) : null };
 }
 
-/** `earful service stop --json` with `bin`: `stopped`, `stopping` (once its dictations end) or `failed`. */
-async function stopService(exec, bin) {
+/**
+ * `earful service stop --json` with `bin`: `stopped`, `stopping` (once its dictations end) or `failed`. An update
+ * stops the old service with it, and the settings the service whose `backend` changed (add-backend-setting design 4).
+ */
+export async function stopService(exec, bin) {
   try {
     const r = await exec(bin, ["service", "stop", "--json"], { timeout: 10_000 });
     const out = r.code === 0 ? JSON.parse(r.stdout) : null;

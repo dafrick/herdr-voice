@@ -88,9 +88,10 @@ export function textToVocabulary(text) {
 }
 
 /**
- * Whether the popup holds settings that wait for Save: the model, language, vocabulary, rules or limit differ from
- * `config`, the settings Earful last returned. The microphone and the toggle key never count, since they are saved
- * at once. `fields`: `{model, language, vocabulary, rules, limit}` as the popup holds them (text for the last three).
+ * Whether the popup holds settings that wait for Save: the model, language, vocabulary, rules, limit, clear delay or
+ * "Run on" (`backend`) differ from `config`, the settings Earful last returned. The microphone and the toggle key
+ * never count, since they are saved at once. `fields`: `{model, language, vocabulary, rules, limit, clear, backend}`
+ * as the popup holds them (text for vocabulary, rules and limit).
  */
 export function unsavedChanges(config, fields) {
   if (!config) return false;
@@ -100,6 +101,7 @@ export function unsavedChanges(config, fields) {
   const rules = textToRules(fields.rules);
   if (rules.error || JSON.stringify(rules.rules) !== JSON.stringify((config.rules ?? []).map((r) => ({ from: r.from, to: r.to })))) return true;
   if (typeof fields.clear === "number" && typeof config.clipboard_clear_s === "number" && fields.clear !== config.clipboard_clear_s) return true;
+  if (typeof fields.backend === "string" && typeof config.backend === "string" && fields.backend !== config.backend) return true;
   const limit = fields.limit.trim();
   if (limit === "") return false;
   const n = Number(limit);
@@ -180,8 +182,33 @@ export function clearChoices(current) {
   return values.map((value) => ({ value, label: value ? `After ${clearName(value)}` : "Keep" }));
 }
 
+/** "Run on" (Earful's `backend`, add-backend-setting design 6): what Earful runs on, as the person picks it. */
+export const BACKEND_CHOICES = [
+  { value: "auto", label: "Automatic" },
+  { value: "cpu", label: "CPU" },
+  { value: "gpu", label: "GPU" },
+];
+
+/** A `backend` as the list names it; one from a later Earful shows as it is. */
+export function backendName(value) {
+  return BACKEND_CHOICES.find((c) => c.value === value)?.label ?? String(value ?? "");
+}
+
+/**
+ * The line under "Run on": what Earful runs on now (`running`, `hello`'s `backend`), or, after a Save that changed
+ * it, that Earful restarts (`restarting`) or that the change waits for a restart another dictation holds up
+ * (`pending`). Null before Earful said what it runs on.
+ */
+export function backendApplied({ running, restarting = false, pending = false }) {
+  if (restarting) return "Restarting Earful…";
+  if (pending) return "Applies when Earful restarts";
+  if (running === "vulkan") return "Now on the GPU; on some laptops the CPU is faster";
+  if (running === "cpu") return "Now on the CPU";
+  return null;
+}
+
 /** The settings Earful names in `invalid_config`'s detail, as the popup names them. */
-const SETTING_NAMES = { vocabulary: "The vocabulary", rules: "The replacement rules", limit_s: "The recording limit", device: "The microphone" };
+const SETTING_NAMES = { vocabulary: "The vocabulary", rules: "The replacement rules", limit_s: "The recording limit", device: "The microphone", backend: "Run on" };
 
 /** The line (from 1) of the `index`-th entry of `text`, as the popup drops blank lines before saving. */
 function lineOf(text, index) {

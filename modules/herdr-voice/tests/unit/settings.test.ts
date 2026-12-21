@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COMMON_LANGUAGES, LANGUAGES, afterAnswer, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
+import { BACKEND_CHOICES, COMMON_LANGUAGES, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -23,6 +23,29 @@ test("each setting that waits for Save counts as unsaved", () => {
 
 test("the microphone and the toggle key never count: they are saved at once", () => {
   assert.equal(unsavedChanges({ ...config, device: "USB Headset" }, fields), false);
+});
+
+test("Run on: Automatic, CPU or GPU, saved with Save", () => {
+  assert.deepEqual(BACKEND_CHOICES.map((c) => c.label), ["Automatic", "CPU", "GPU"]);
+  assert.equal(backendName("auto"), "Automatic");
+  assert.equal(backendName("cpu"), "CPU");
+  // A value from a later Earful shows as it is.
+  assert.equal(backendName("npu"), "npu");
+  const withBackend = { ...config, backend: "auto" };
+  assert.equal(unsavedChanges(withBackend, { ...fields, backend: "auto" }), false);
+  assert.equal(unsavedChanges(withBackend, { ...fields, backend: "cpu" }), true);
+  // An Earful without the setting: the popup holds none, and nothing waits.
+  assert.equal(unsavedChanges(config, { ...fields, backend: undefined }), false);
+});
+
+test("the line under Run on says what Earful runs on now, or that a change waits for a restart", () => {
+  assert.equal(backendApplied({ choice: "auto", running: "cpu" }), "Now on the CPU");
+  assert.equal(backendApplied({ choice: "gpu", running: "vulkan" }), "Now on the GPU; on some laptops the CPU is faster");
+  // GPU asked for and none answered: the line shows the fallback.
+  assert.equal(backendApplied({ choice: "gpu", running: "cpu" }), "Now on the CPU");
+  assert.equal(backendApplied({ choice: "cpu", running: "vulkan", restarting: true }), "Restarting Earful…");
+  assert.equal(backendApplied({ choice: "cpu", running: "vulkan", pending: true }), "Applies when Earful restarts");
+  assert.equal(backendApplied({ choice: "auto", running: null }), null);
 });
 
 test("without settings loaded, nothing is unsaved", () => {

@@ -3,6 +3,12 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- The settings have "Run on": Automatic, CPU or GPU, with a line saying what Earful runs on now. Pick CPU when the
+  GPU is slower than the CPU, as on some older laptops. Save restarts Earful to apply it. Shown with an Earful that
+  has the setting (protocol 1.3).
+
 ## 0.1.0-rc.3
 
 Third pre-release of herdr-voice, for Earful 0.1.0-rc.3 and its new speech engine, transcribe.cpp.

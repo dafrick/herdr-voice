@@ -9,10 +9,10 @@
 
 ## 2. Mod
 
-- [ ] 2.1 "Run on" in the settings, its "Now on …" line, and the restart after a Save that changed it (design 4 and 6); unit tests first
-- [ ] 2.2 A journey path: pick CPU, Save, Earful restarts and the settings show CPU; compare its storyboard
+- [x] 2.1 "Run on" in the settings, its "Now on …" line, and the restart after a Save that changed it (design 4 and 6); unit tests first
+- [x] 2.2 A journey path: pick CPU, Save, Earful restarts and the settings show CPU; compare its storyboard
 
 ## 3. Docs
 
-- [ ] 3.1 Earful README: the setting instead of `EARFUL_VARIANT`; the variable and its order in CONTRIBUTING; change logs
+- [x] 3.1 Earful README: the setting instead of `EARFUL_VARIANT`; the variable and its order in CONTRIBUTING; change logs
 - [ ] 3.2 Archive this change

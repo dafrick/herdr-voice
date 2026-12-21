@@ -184,7 +184,7 @@ export function protocolFit(reported, needed = NEEDED_PROTOCOL) {
  * `hello` protocol has it (`serviceHas`). `protocol-needs-check` accepts a field above `NEEDED_PROTOCOL` only
  * when it is listed here.
  */
-export const FIELDS_SINCE = { clipboard_clear_s: "1.2" };
+export const FIELDS_SINCE = { clipboard_clear_s: "1.2", backend: "1.3" };
 
 /** Whether an Earful that reported `protocol` in `hello` has the setting `field` (FIELDS_SINCE). */
 export function serviceHas(protocol, field) {
