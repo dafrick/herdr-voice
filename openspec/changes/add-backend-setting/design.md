@@ -33,9 +33,16 @@ information, and a later `auto` may choose by measurement without changing what 
 `EARFUL_VARIANT` wins over the setting, as it skips the choice: the order is `EARFUL_VARIANT`, then `backend`, then
 the defaults. The log line names which one decided ("backend = cpu in config.toml", "EARFUL_VARIANT asks for it").
 
-A build without `libexec/` (development builds, Nix, the variants themselves) does not choose, so there the setting
-does nothing and `hello.backend` still says what runs. The setting does not reach into the engine: a Vulkan build
-started by hand runs on its GPU whatever the setting says.
+`backend` also holds in every build, not only a release folder (review of #132). `serve` applies it itself before
+anything touches the GPU: a Vulkan build (the release's, or a development build with the `vulkan` feature) with `cpu`
+loads models on the CPU, unless `EARFUL_VARIANT` forced the build; a build without GPU support (Nix, development
+builds, a release without its Vulkan build) with `gpu` runs on the CPU and logs a warning that it has no GPU support.
+`hello.backend` says what runs in every case.
+
+`hello` also lists `backends`, what this Earful can run on: `cpu`, and `vulkan` when it is a Vulkan build or its
+release folder has one. Whether a GPU answers is known only once it runs on one, so `backends` says what the build
+can do, not what the machine has; `backend` and the log say the rest. Test scripts set `gpu_support` to list
+`vulkan`, so journeys can show the choice.
 
 ### 3. Reading it at start, once
 
@@ -59,7 +66,8 @@ active, so none is cut off; one another client starts in between keeps running a
 
 ### 5. The protocol
 
-`Config.backend` and `ConfigPatch.backend` are new, optional fields: protocol 1.3.0, a minor bump. `Config` is sent
+`Config.backend`, `ConfigPatch.backend` and `HelloResult.backends` are new, optional fields: protocol 1.3.0, a minor
+bump. `Config` is sent
 by the service, so `BackendChoice` has the usual `Unknown` variant; a value it decodes as `Unknown` (a typo in
 `config.toml`, or a client that sends something else) is refused by validation as `invalid_config` naming `backend`.
 A 1.2 service's `config.get` lacks the field, which reads as `auto`.
@@ -73,8 +81,10 @@ which refuses unknown keys, still reads a config this version saved unless the p
 "Run on" sits with the other settings that wait for Save, as a list like "Clear copied text": Automatic, CPU, GPU.
 Under it, one line: "Now on the GPU; on some laptops the CPU is faster" or "Now on the CPU", from `hello.backend`.
 After a Save that changed it, the line says "Restarting Earful…" while the popup stops Earful and connects again, or
-"Applies when Earful restarts" while another client's dictation holds the old service. The list shows only with a
-1.3 Earful.
+"Applies when Earful restarts" while another client's dictation holds the old service. Once the old service has
+stopped, the popup connects again as after any drop; when Earful does not come back it says "Couldn't reach Earful"
+with Retry, as it does then. The list shows only with a 1.3 Earful, and only when `backends` lists `vulkan`; without
+GPU support "Run on" shows "CPU (this Earful has no GPU support)" and the popup sends no `backend`.
 
 ## Risks
 

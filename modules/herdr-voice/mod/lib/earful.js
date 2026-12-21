@@ -192,6 +192,34 @@ export function serviceHas(protocol, field) {
   return !!since && protocolFit(protocol, since) === "ok";
 }
 
+/**
+ * Restarts Earful so a setting it reads only at start applies (`backend`, add-backend-setting design 4). `step`
+ * shows "restarting" while `stop` (`earful service stop`) runs. A stop a dictation holds up, or one that failed,
+ * leaves the change "pending" for the next start. Once stopped, the step ends before `reconnect` runs, which
+ * connects again as after any drop and shows its own error state when Earful does not come back (review of #132).
+ * Resolves what the stop said: `stopped`, `stopping` or `failed`.
+ */
+export async function restartService({ stop, reconnect, step }) {
+  step("restarting");
+  let stopped;
+  try {
+    stopped = await stop();
+  } catch {
+    stopped = "failed";
+  }
+  if (stopped !== "stopped") {
+    step("pending");
+    return stopped;
+  }
+  step(null);
+  try {
+    await reconnect();
+  } catch (e) {
+    console.error(`herdr-voice: couldn't connect after the restart: ${e?.message ?? e}`);
+  }
+  return stopped;
+}
+
 /** Runs `earful version --json` with `bin`; resolves `{version, protocol}` or null when it cannot run. */
 async function version(exec, bin) {
   try {

@@ -47,12 +47,14 @@ The release notes also show how to check the build provenance with `gh attestati
 prints nothing and exits 0 when the file is verified.
 
 **With Nix** (the way on NixOS): `nix profile add github:dafrick/herdr-voice/earful-v<version>#earful` installs a
-release (`nix profile install` on older Nix), built for the CPU baseline, with no GPU support. There is no binary
+release (`nix profile install` on older Nix), built for the CPU baseline, with no GPU support: it always runs on the
+CPU, and with `backend = "gpu"` it says so when it starts. There is no binary
 cache, so it builds from source, which takes a few minutes. Leave out `/earful-v<version>` to build `main` instead. For one run without
 installing: `nix run github:dafrick/herdr-voice/earful-v<version>#earful -- version`.
 
 **From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful`. The binary is
-`target/release/earful`. Development builds have no `libexec/`, so they run the one build they are.
+`target/release/earful`. Development builds have no `libexec/`, so they run the one build they are; one built with
+the `vulkan` feature still runs on the CPU with `backend = "cpu"`.
 
 ## Models
 

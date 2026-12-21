@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { MOD_VERSION, protocolFit, resolveEarful, serviceHas, unreachableDetail } from "../../mod/lib/earful.js";
+import { MOD_VERSION, protocolFit, resolveEarful, restartService, serviceHas, unreachableDetail } from "../../mod/lib/earful.js";
 
 test("protocol fit: same major and at least our minor", () => {
   assert.equal(protocolFit("1.0.0", "1.0.0"), "ok");
@@ -510,4 +510,29 @@ test("a setting a later protocol added is used only with an Earful that has it",
   assert.equal(serviceHas("1.2.0", "language"), false, "only settings listed in FIELDS_SINCE");
   assert.equal(serviceHas("1.3.0", "backend"), true);
   assert.equal(serviceHas("1.2.0", "backend"), false, "an rc.3 Earful has no backend setting");
+});
+
+test("a restart for a new backend reconnects as after any drop, and ends its step even when that fails", async () => {
+  // Review of #132: a failed reconnect must not leave "Restarting Earful…" on screen.
+  const steps: unknown[] = [];
+  const stopped = await restartService({
+    stop: async () => "stopped",
+    reconnect: async () => {
+      steps.push("reconnect");
+      throw new Error("Earful did not come back");
+    },
+    step: (s: unknown) => steps.push(s),
+  });
+  assert.equal(stopped, "stopped");
+  // The step ends before reconnecting, so the drop handling is not held up and its error state shows.
+  assert.deepEqual(steps, ["restarting", null, "reconnect"]);
+});
+
+test("a restart a dictation holds up stays pending, and one that could not stop too", async () => {
+  for (const [stop, want] of [[async () => "stopping", "stopping"], [async () => "failed", "failed"], [async () => { throw new Error("x"); }, "failed"]] as const) {
+    const steps: unknown[] = [];
+    const got = await restartService({ stop, reconnect: async () => steps.push("reconnect"), step: (s: unknown) => steps.push(s) });
+    assert.equal(got, want);
+    assert.deepEqual(steps, ["restarting", "pending"]);
+  }
 });

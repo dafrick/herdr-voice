@@ -566,6 +566,40 @@ fn release_build_refuses_a_test_script() {
     assert!(env.connection().is_none());
 }
 
+#[cfg(not(feature = "vulkan"))]
+#[test]
+fn backend_gpu_in_a_build_without_gpu_support_runs_on_the_cpu_and_says_why() {
+    // Review of #132: a CPU-only build (Nix, development) with `backend = "gpu"`.
+    let env = TestEnv::new("gpu-no-support");
+    env.write_config("backend = \"gpu\"\n");
+    let child = env
+        .command(&["serve"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    runtime_rt().block_on(async {
+        let mut ws = ws_connect(&info.url, None, None).await.unwrap();
+        send(&mut ws, hello_request(&info.token, "1.3")).await;
+        let reply = recv(&mut ws).await.unwrap();
+        assert_eq!(reply["result"]["backend"], "cpu", "{reply}");
+        assert_eq!(reply["result"]["backends"], json!(["cpu"]), "{reply}");
+    });
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "earful: warning: backend = gpu in config.toml, but this Earful has no GPU support"
+        ),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_connection_that_followed_events_logs_who_closed_it() {
     // #47: herdr-app drops a mod that reads too slowly with a close frame that has no code. Earful's log says so,

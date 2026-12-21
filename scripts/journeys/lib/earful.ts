@@ -82,6 +82,8 @@ export type Transcript =
 /** A test script without its `version`; paths are relative to the script's folder. */
 export interface Script {
   models?: ScriptModel[];
+  /** Whether `hello` lists `vulkan` among its backends, as an Earful with GPU support does; it still runs on the CPU. */
+  gpu_support?: boolean;
   audio?:
     | { source: "silence" }
     // `until`: the end (`at_end`) waits for that gate, with silence meanwhile (`release`).

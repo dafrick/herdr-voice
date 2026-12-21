@@ -100,6 +100,8 @@ pub struct Options {
     pub service_version: String,
     /// The Whisper backend: what this build runs the model on here ([`crate::variant::backend`]).
     pub backend: Backend,
+    /// The backends this Earful can run on, as `hello` lists them ([`crate::variant::backends`]).
+    pub backends: Vec<Backend>,
     /// What dictations record from, transcribe with and deliver to; `hello` reports its sinks.
     pub engine: Deps,
     /// How long the whole send of one message to a client may take ([`WRITE_TIMEOUT`]); a client that has not
@@ -138,6 +140,7 @@ impl Options {
             fetch: Fetch::default(),
             service_version: crate::version::reported(),
             backend: crate::variant::backend(),
+            backends: crate::variant::backends(),
             engine: Deps::system(None),
             write_timeout: WRITE_TIMEOUT,
             hello_timeout: HELLO_TIMEOUT,
@@ -369,6 +372,7 @@ impl Server {
                 features: Vec::new(),
                 sinks: engine.sinks(),
                 backend: options.backend,
+                backends: options.backends,
             },
             engine,
             config: store,

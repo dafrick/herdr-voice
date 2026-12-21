@@ -430,6 +430,12 @@ export interface HelloResult {
    */
   backend: Backend;
   /**
+   * The backends this Earful can run on: `cpu`, and `vulkan` when it has GPU support (a release with its Vulkan
+   * build, or a Vulkan build). Whether a GPU answers is known only once it runs on one (`backend`). Since protocol
+   * 1.3.0; empty from an older service.
+   */
+  backends?: Backend[];
+  /**
    * Optional features this service has (later minor versions add `pause`, `cleanup`, `history`, `stats`,
    * `queue`). Empty in protocol 1.0.0.
    */

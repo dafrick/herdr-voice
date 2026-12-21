@@ -723,6 +723,14 @@
             "$ref": "#/components/schemas/Backend",
             "description": "The Whisper backend in use."
           },
+          "backends": {
+            "default": [],
+            "description": "The backends this Earful can run on: `cpu`, and `vulkan` when it has GPU support (a release with its Vulkan\nbuild, or a Vulkan build). Whether a GPU answers is known only once it runs on one (`backend`). Since protocol\n1.3.0; empty from an older service.",
+            "items": {
+              "$ref": "#/components/schemas/Backend"
+            },
+            "type": "array"
+          },
           "features": {
             "description": "Optional features this service has (later minor versions add `pause`, `cleanup`, `history`, `stats`,\n`queue`). Empty in protocol 1.0.0.",
             "items": {
