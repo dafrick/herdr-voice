@@ -643,9 +643,11 @@ An invalid night is still stored and shown. It neither confirms nor clears a reg
 kind's floor (decision 8) is left out of that night, which is listed in the night's `noisy`. The floor keeps a
 millisecond of jitter on a few milliseconds from counting as noise. The night's other metrics still count, so one
 noisy metric does not cost a whole night. But a noisy metric is not compared, so one noisy on the gate's last three
-valid nights is a gate problem: it opens one `perf-noisy` issue for that metric, assigned to the owner, holding the
-fixed reason `noisy` and the metric's name only, and releases are refused while it is open. The next valid night that
-measures the metric closes it.
+valid nights is a gate problem: it opens one `perf-noisy` issue for that metric and machine, assigned to the owner,
+holding the fixed reason `noisy` and the metric's name only, and releases are refused while it is open. The next
+valid night from that machine that measures the metric closes it. Nights are counted per source, never mixed: one
+source's nights neither add to another's streak nor reset it. Only the gate reports here; GitHub's runner, where
+`stop_to_text_ms` is noisy most nights, opens no issue (decision 12).
 
 ### 12. The GitHub workflow
 

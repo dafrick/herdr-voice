@@ -134,8 +134,9 @@ machine. The next valid night SHALL close the issue with one comment.
 
 ### Requirement: A metric that stays noisy is a gate problem
 A metric left out as noisy on the owner's machine's last three valid nights SHALL open one `perf-noisy` issue for
-that metric, assigned to the owner, naming only the metric and the reason `noisy`. The next valid night that
-measures the metric SHALL close it with one comment.
+that metric and machine, assigned to the owner, naming only the metric and the reason `noisy`. The nights SHALL be
+counted for that machine alone, whatever other sources sent between them. The next valid night from that machine
+that measures the metric SHALL close it with one comment.
 
 #### Scenario: Noisy three nights in a row
 - **GIVEN** `exit_ms` was left out as noisy on each of the last three valid nights
@@ -145,6 +146,12 @@ measures the metric SHALL close it with one comment.
 #### Scenario: Clean again
 - **WHEN** a valid night measures `exit_ms` while its `perf-noisy` issue is open
 - **THEN** the issue closes with one comment
+
+#### Scenario: Another source's nights in between
+- **GIVEN** `exit_ms` was noisy on the owner's machine's last three valid nights, with clean GitHub nights between
+- **WHEN** the night is compared
+- **THEN** one `perf-noisy` issue opens for `exit_ms` on the owner's machine, and a clean GitHub night does not
+  close it
 
 ### Requirement: The owner's machine gates performance regressions
 A metric SHALL be compared with a reference: the median of its last 14 good, valid nights from the owner's

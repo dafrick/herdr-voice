@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, watch } from "./perf-report.ts";
+import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, watch } from "./perf-report.ts";
 import type { Machine } from "./perf-report.ts";
 import { readReferenceBlock } from "./perf.ts";
 import type { Metric, Night } from "./perf.ts";
