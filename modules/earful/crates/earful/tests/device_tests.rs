@@ -13,7 +13,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::*;
 use earful::audio::{AudioError, AudioSource, DeviceChoice, FrameSink, OpenInput};
@@ -22,8 +22,6 @@ use earful::server::{Options, Server};
 use earful::transcribe::Script;
 use earful_proto::types::Device;
 use serde_json::{Value, json};
-
-const SECOND: Duration = Duration::from_secs(1);
 
 /// How many devices are open now, the most ever open at once, and how many opens there were.
 #[derive(Default)]
@@ -114,34 +112,32 @@ async fn monitor(ws: &mut Ws, params: Value) -> String {
         .to_string()
 }
 
-/// The next `event.devices` that satisfies `pred`, or `None` after `limit`.
-async fn devices_event(
-    ws: &mut Ws,
-    limit: Duration,
-    pred: impl Fn(&Value) -> bool,
-) -> Option<Value> {
-    let deadline = Instant::now() + limit;
-    loop {
-        // timing: the helper's own limit, which task 5.3 removes
-        let left = deadline.saturating_duration_since(Instant::now());
-        // timing: the helper's own limit, which task 5.3 removes
-        let msg = tokio::time::timeout(left, recv(ws)).await.ok().flatten()?;
-        if msg["method"] == "event.devices" && pred(&msg["params"]) {
-            return Some(msg["params"].clone());
+/// The next `event.devices` that satisfies `pred`, or `None` when the connection closes or after `HANG`.
+async fn devices_event(ws: &mut Ws, pred: impl Fn(&Value) -> bool) -> Option<Value> {
+    let found = async {
+        loop {
+            let msg = recv(ws).await?;
+            if msg["method"] == "event.devices" && pred(&msg["params"]) {
+                return Some(msg["params"].clone());
+            }
         }
-    }
+    };
+    tokio::time::timeout(hang::HANG, found).await.ok().flatten()
 }
 
-async fn until_closed(counts: &Counts, limit: Duration) {
-    let deadline = Instant::now() + limit;
-    while counts.open.load(Ordering::SeqCst) != 0 {
-        assert!(
-            Instant::now() < deadline,
-            "{} devices still open",
-            counts.open.load(Ordering::SeqCst)
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Waits until every device is closed, up to `HANG`.
+async fn until_closed(counts: &Counts) {
+    let closed = async {
+        while counts.open.load(Ordering::SeqCst) != 0 {
+            // timing: a poll interval, not a limit
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(hang::HANG, closed).await.is_ok(),
+        "{} devices still open",
+        counts.open.load(Ordering::SeqCst)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -149,12 +145,12 @@ async fn closing_the_socket_ends_the_test_and_closes_its_devices() {
     let (info, counts, _root) = service("close", two_mics(0)).await;
     let mut ws = subscribed(&info).await;
     let id = monitor(&mut ws, json!({})).await;
-    devices_event(&mut ws, SECOND, |l| l["test_id"] == id.as_str())
+    devices_event(&mut ws, |l| l["test_id"] == id.as_str())
         .await
         .expect("levels");
     assert_eq!(counts.open.load(Ordering::SeqCst), 2);
     drop(ws);
-    until_closed(&counts, 2 * SECOND).await;
+    until_closed(&counts).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -163,20 +159,22 @@ async fn another_connections_call_replaces_the_test() {
     let mut a = subscribed(&info).await;
     let mut b = subscribed(&info).await;
     let first = monitor(&mut a, json!({})).await;
-    devices_event(&mut a, SECOND, |l| l["test_id"] == first.as_str())
+    devices_event(&mut a, |l| l["test_id"] == first.as_str())
         .await
         .expect("A's levels");
     let second = monitor(&mut b, json!({"devices": ["USB Headset"]})).await;
-    let ended = devices_event(&mut a, SECOND, |l| l["ended"] == true)
+    let ended = devices_event(&mut a, |l| l["ended"] == true)
         .await
         .expect("A's test ended");
     assert_eq!(ended["test_id"], first.as_str());
-    let levels = devices_event(&mut b, SECOND, |_| true)
-        .await
-        .expect("B's levels");
+    let levels = devices_event(&mut b, |_| true).await.expect("B's levels");
     assert_eq!(levels["test_id"], second.as_str());
     assert_eq!(
-        devices_event(&mut a, Duration::from_millis(300), |_| true).await,
+        // timing: a "nothing arrives" window, until its barrier (task 6.2)
+        tokio::time::timeout(Duration::from_millis(300), devices_event(&mut a, |_| true))
+            .await
+            .ok()
+            .flatten(),
         None,
         "A gets nothing of B's test"
     );
@@ -209,7 +207,7 @@ async fn an_unknown_device_is_reported_and_nothing_is_opened() {
     let (info, counts, _root) = service("unknown", two_mics(0)).await;
     let mut ws = subscribed(&info).await;
     let id = monitor(&mut ws, json!({"devices": ["Gone"]})).await;
-    let levels = devices_event(&mut ws, SECOND, |l| l["test_id"] == id.as_str())
+    let levels = devices_event(&mut ws, |l| l["test_id"] == id.as_str())
         .await
         .expect("levels");
     assert_eq!(levels["devices"][0]["detail"], "not found");
@@ -232,7 +230,7 @@ async fn a_dictation_that_starts_while_the_devices_open_ends_the_test() {
         .as_str()
         .unwrap_or_else(|| panic!("{reply}"))
         .to_string();
-    let ended = devices_event(&mut ws, 3 * SECOND, |l| l["ended"] == true)
+    let ended = devices_event(&mut ws, |l| l["ended"] == true)
         .await
         .expect("the test ended");
     assert_eq!(ended["test_id"], id.as_str());
@@ -252,7 +250,7 @@ async fn a_dictation_that_starts_while_the_devices_open_ends_the_test() {
         call(&mut ws, 4, "dictation.cancel", json!({"id": session})).await["result"],
         json!({})
     );
-    until_closed(&counts, 2 * SECOND).await;
+    until_closed(&counts).await;
     loop {
         let msg = recv(&mut ws).await.expect("the dictation ends");
         if msg["method"] == "event.state" && msg["params"]["sessions"] == json!([]) {

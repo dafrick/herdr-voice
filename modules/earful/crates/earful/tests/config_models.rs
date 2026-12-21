@@ -730,13 +730,11 @@ async fn cancel_while_waiting_for_a_dictation_leaves_nothing_installed() {
     let mut ws = subscribed(&svc, json!(["models"])).await;
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
     // It downloads and verifies, then waits for the dictation to end before it installs and selects.
-    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let msg = recv(&mut ws).await.expect("progress");
         if msg["params"]["state"] == "verifying" {
             break;
         }
-        assert!(Instant::now() < deadline);
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
@@ -1106,17 +1104,19 @@ async fn the_voice_activity_model_comes_with_the_first_model() {
         json!({"patch": {"model": "base"}}),
     )
     .await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let status = call(&mut ws, 5, "dictation.status", json!({})).await;
-        if status["result"]["needs"] == json!(["model"]) {
-            break;
+    let mut status = Value::Null;
+    let found = async {
+        loop {
+            status = call(&mut ws, 5, "dictation.status", json!({})).await;
+            if status["result"]["needs"] == json!(["model"]) {
+                break;
+            }
+            // timing: a poll interval, not a limit
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(
-            Instant::now() < deadline,
-            "the damaged companion was never found: {status}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    if tokio::time::timeout(hang::HANG, found).await.is_err() {
+        panic!("the damaged companion was never found: {status}");
     }
     let list = call(&mut ws, 6, "models.list", json!({})).await;
     assert_eq!(list["result"][1]["installed"], false);
@@ -1166,14 +1166,16 @@ async fn a_model_damaged_before_the_service_starts_is_found_by_its_warm_up() {
         &[("ggml-base.bin", &damaged)],
     )
     .await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while svc.hub.state().needs.is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "the warm-up never found the damaged model"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let found = async {
+        while svc.hub.state().needs.is_empty() {
+            // timing: a poll interval, not a limit
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(hang::HANG, found).await.is_ok(),
+        "the warm-up never found the damaged model"
+    );
     let mut ws = subscribed(&svc, json!(["models"])).await;
     let list = call(&mut ws, 2, "models.list", json!({})).await;
     assert_eq!(list["result"][0]["installed"], false, "{list}");
@@ -1684,12 +1686,9 @@ async fn a_body_whose_end_never_comes_is_cut_by_the_watchdog() {
     .await;
     let mut ws = subscribed(&svc, json!(["models"])).await;
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
-    let events = tokio::time::timeout(
-        Duration::from_secs(20),
-        progress_until_done(&mut ws, "base"),
-    )
-    .await
-    .expect("the attempt was never cut");
+    let events = tokio::time::timeout(hang::HANG, progress_until_done(&mut ws, "base"))
+        .await
+        .expect("the attempt was never cut");
     let last = &events.last().unwrap().1;
     assert_eq!(last["state"], "failed", "{last}");
     assert!(
@@ -1722,12 +1721,9 @@ async fn a_download_ends_once_the_whole_file_is_in_without_waiting_for_the_respo
     let mut ws = subscribed(&svc, json!(["models"])).await;
     let started = Instant::now();
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
-    let events = tokio::time::timeout(
-        Duration::from_secs(20),
-        progress_until_done(&mut ws, "base"),
-    )
-    .await
-    .expect("the install waited for the end of the response");
+    let events = tokio::time::timeout(hang::HANG, progress_until_done(&mut ws, "base"))
+        .await
+        .expect("the install waited for the end of the response");
     assert_eq!(events.last().unwrap().1["state"], "installed");
     assert!(
         started.elapsed() < Duration::from_secs(4),

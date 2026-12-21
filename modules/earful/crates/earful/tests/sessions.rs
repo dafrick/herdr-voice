@@ -90,37 +90,43 @@ fn herdr_without_target() -> i64 {
     }
 }
 
-/// Notifications until one of `method` satisfies `pred`; `None` after `limit`.
+/// Notifications until one of `method` satisfies `pred`; `None` when the connection closes or after `HANG`.
 async fn until_event(
     ws: &mut Ws,
     method: &str,
-    limit: Duration,
     mut pred: impl FnMut(&Value) -> bool,
 ) -> Option<Value> {
-    let deadline = Instant::now() + limit;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        // timing: the helper's own limit, which task 5.3 removes
-        let msg = tokio::time::timeout(left, recv(ws)).await.ok().flatten()?;
-        if msg["method"] == method && pred(&msg["params"]) {
-            return Some(msg["params"].clone());
+    let found = async {
+        loop {
+            let msg = recv(ws).await?;
+            if msg["method"] == method && pred(&msg["params"]) {
+                return Some(msg["params"].clone());
+            }
         }
-    }
+    };
+    tokio::time::timeout(hang::HANG, found).await.ok().flatten()
+}
+
+/// What `wait` gives within `window`: a "nothing arrives" window, until a barrier replaces it
+/// (nightly-performance task 6.2).
+async fn within<T>(window: Duration, wait: impl Future<Output = Option<T>>) -> Option<T> {
+    // timing: a "nothing arrives" window, until its barrier (task 6.2)
+    tokio::time::timeout(window, wait).await.ok().flatten()
 }
 
 fn session_state(state: &Value) -> Option<&str> {
     state["sessions"][0]["state"].as_str()
 }
 
-async fn until_state(ws: &mut Ws, limit: Duration, want: &str) -> Value {
-    until_event(ws, "event.state", limit, |s| session_state(s) == Some(want))
+async fn until_state(ws: &mut Ws, want: &str) -> Value {
+    until_event(ws, "event.state", |s| session_state(s) == Some(want))
         .await
         .unwrap_or_else(|| panic!("no state event with a {want} session"))
 }
 
 /// Waits for the session to end and returns the last outcome.
-async fn ended(ws: &mut Ws, limit: Duration) -> Value {
-    let state = until_event(ws, "event.state", limit, |s| {
+async fn ended(ws: &mut Ws) -> Value {
+    let state = until_event(ws, "event.state", |s| {
         s["sessions"] == json!([]) && !s["last_outcome"].is_null()
     })
     .await
@@ -128,17 +134,60 @@ async fn ended(ws: &mut Ws, limit: Duration) -> Value {
     state["last_outcome"].clone()
 }
 
-/// Polls `dictation.status` until no session is listed; returns the last outcome.
-async fn idle(ws: &mut Ws, limit: Duration) -> Value {
-    let deadline = Instant::now() + limit;
-    loop {
-        let state = ok(ws, "dictation.status", json!({})).await;
-        if state["sessions"] == json!([]) {
-            return state["last_outcome"].clone();
+/// Polls `dictation.status` until no session is listed, up to `HANG`; returns the last outcome.
+async fn idle(ws: &mut Ws) -> Value {
+    let mut state = Value::Null;
+    let done = async {
+        loop {
+            state = ok(ws, "dictation.status", json!({})).await;
+            if state["sessions"] == json!([]) {
+                return state["last_outcome"].clone();
+            }
+            // timing: a poll interval, not a limit
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(Instant::now() < deadline, "still active: {state}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    match tokio::time::timeout(hang::HANG, done).await {
+        Ok(outcome) => outcome,
+        Err(_) => panic!("still active: {state}"),
     }
+}
+
+#[test]
+fn the_helpers_wait_for_a_late_event_up_to_the_hang_ceiling() {
+    // A fake service whose events come 30 s late, on a paused clock: the clock jumps to the next timer whenever
+    // the runtime is idle, so this takes no real time. A helper with a shorter limit than the ceiling fails here.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let state = |sessions: Value| {
+                json!({"jsonrpc": "2.0", "method": "event.state",
+                       "params": {"sessions": sessions, "last_outcome": {"code": "copied"}}})
+            };
+            for event in [
+                state(json!([{"state": "recording"}])),
+                state(json!([])),
+                json!({"jsonrpc": "2.0", "method": "event.devices", "params": {}}),
+            ] {
+                // timing: the fake's delay, on the paused clock
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                send(&mut ws, event).await;
+            }
+            closes(&mut ws).await;
+        });
+        let mut ws = ws_connect(&url, None, None).await.unwrap();
+        until_state(&mut ws, "recording").await;
+        assert_eq!(ended(&mut ws).await["code"], "copied");
+        assert!(device_levels(&mut ws).await.is_some());
+    });
 }
 
 #[test]
@@ -150,9 +199,7 @@ fn dictation_runs_through_its_states() {
         let started = Instant::now();
         let id = start(&mut ws, json!({"sink": "return"})).await;
         assert!(id.starts_with("d-"), "{id}");
-        let first = until_event(&mut ws, "event.state", SECOND, |_| true)
-            .await
-            .unwrap();
+        let first = until_event(&mut ws, "event.state", |_| true).await.unwrap();
         let session = &first["sessions"][0];
         assert_eq!(session["id"], id.as_str());
         assert_eq!(session["owner"], "t3-code");
@@ -164,7 +211,7 @@ fn dictation_runs_through_its_states() {
         ));
         // State events come only on a change: a session already recording in the first one sends no second.
         if session_state(&first) == Some("starting") {
-            until_state(&mut ws, SECOND, "recording").await;
+            until_state(&mut ws, "recording").await;
         }
         assert!(
             started.elapsed() < Duration::from_millis(750),
@@ -175,7 +222,7 @@ fn dictation_runs_through_its_states() {
         let mut levels = 0;
         while from.elapsed() < SECOND {
             if let Some(level) =
-                until_event(&mut ws, "event.level", SECOND, |l| l["id"] == id.as_str()).await
+                until_event(&mut ws, "event.level", |l| l["id"] == id.as_str()).await
             {
                 assert_eq!(level["levels"].as_array().unwrap().len(), 8);
                 levels += 1;
@@ -184,7 +231,7 @@ fn dictation_runs_through_its_states() {
         assert!(levels >= 8, "{levels} level events in a second");
 
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let transcribing = until_state(&mut ws, SECOND, "transcribing").await;
+        let transcribing = until_state(&mut ws, "transcribing").await;
         assert!(transcribing["sessions"][0]["recorded_ms"].as_u64().unwrap() >= 900);
         let stopped = Instant::now();
         let mut result = None;
@@ -208,7 +255,7 @@ fn dictation_runs_through_its_states() {
         assert!(outcome["at"].as_str().unwrap().ends_with('Z'));
         let result = match result {
             Some(r) => r,
-            None => until_event(&mut ws, "event.result", SECOND, |_| true)
+            None => until_event(&mut ws, "event.result", |_| true)
                 .await
                 .expect("a result event for the owner"),
         };
@@ -249,25 +296,24 @@ fn busy_names_the_owner_and_any_client_can_finish() {
 
         // Another client finishes it; a start while it transcribes is still busy.
         ok(&mut other, "dictation.finish", json!({ "id": id })).await;
-        until_state(&mut other, SECOND, "transcribing").await;
+        until_state(&mut other, "transcribing").await;
         assert_eq!(
             error_code(&mut other, "dictation.start", json!({"sink": "return"})).await,
             "busy"
         );
-        let outcome = ended(&mut other, Duration::from_secs(3)).await;
+        let outcome = ended(&mut other).await;
         assert_eq!(outcome["code"], "copied");
 
         // The result goes to the owner's connection alone.
-        let result = until_event(&mut owner, "event.result", SECOND, |_| true)
+        let result = until_event(&mut owner, "event.result", |_| true)
             .await
             .expect("the owner gets the result");
         assert_eq!(result["text"], "hello world");
         assert!(
-            until_event(
-                &mut other,
-                "event.result",
+            // timing: a "nothing arrives" window, until its barrier (task 6.2)
+            within(
                 Duration::from_millis(300),
-                |_| true
+                until_event(&mut other, "event.result", |_| true)
             )
             .await
             .is_none(),
@@ -292,24 +338,25 @@ fn cancel_discards_while_recording_and_while_transcribing() {
         let mut ws = connect_hello(&info).await;
         subscribe(&mut ws, json!(["state", "result"])).await;
         let id = start(&mut ws, json!({"sink": "clipboard"})).await;
-        until_state(&mut ws, SECOND, "recording").await;
+        until_state(&mut ws, "recording").await;
         ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
-        assert_eq!(ended(&mut ws, SECOND).await["code"], "cancelled");
+        assert_eq!(ended(&mut ws).await["code"], "cancelled");
 
         // The microphone was released: the next dictation records again.
         let id = start(&mut ws, json!({"sink": "clipboard"})).await;
-        until_state(&mut ws, SECOND, "recording").await;
+        until_state(&mut ws, "recording").await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        until_state(&mut ws, SECOND, "transcribing").await;
+        until_state(&mut ws, "transcribing").await;
         let cancelled = Instant::now();
         ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
-        let outcome = ended(&mut ws, SECOND).await;
+        let outcome = ended(&mut ws).await;
         assert_eq!(outcome["code"], "cancelled");
         assert!(cancelled.elapsed() < Duration::from_millis(500));
         assert!(
-            until_event(&mut ws, "event.result", Duration::from_millis(300), |_| {
-                true
-            })
+            within(
+                Duration::from_millis(300), // timing: a "nothing arrives" window, until its barrier (task 6.2)
+                until_event(&mut ws, "event.result", |_| true)
+            )
             .await
             .is_none()
         );
@@ -333,13 +380,13 @@ fn silence_and_model_errors_keep_nothing() {
         let mut ws = connect_hello(&info).await;
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "no_speech");
         assert_eq!(ok(&mut ws, "result.last", json!({})).await, Value::Null);
 
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_model");
         assert!(
             outcome["detail"]
@@ -364,7 +411,7 @@ fn missing_microphone_ends_with_error_no_mic() {
         let mut ws = connect_hello(&info).await;
         for _ in 0..2 {
             start(&mut ws, json!({"sink": "return"})).await;
-            let outcome = idle(&mut ws, SECOND).await;
+            let outcome = idle(&mut ws).await;
             assert_eq!(outcome["code"], "error_no_mic");
         }
         assert_eq!(ok(&mut ws, "devices.list", json!({})).await, json!([]));
@@ -378,7 +425,7 @@ fn microphone_that_fails_to_open_ends_with_error_mic() {
     rt().block_on(async {
         let mut ws = connect_hello(&info).await;
         start(&mut ws, json!({"sink": "return"})).await;
-        let outcome = idle(&mut ws, SECOND).await;
+        let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "error_mic");
         assert_eq!(outcome["detail"], "USB Mic");
         assert_eq!(
@@ -418,7 +465,7 @@ fn lost_microphone_delivers_what_was_captured() {
         let mut ws = connect_hello(&info).await;
         subscribe(&mut ws, json!(["state"])).await;
         start(&mut ws, json!({"sink": "return"})).await;
-        let outcome = ended(&mut ws, Duration::from_secs(3)).await;
+        let outcome = ended(&mut ws).await;
         assert_eq!(outcome["code"], "returned");
         assert_eq!(outcome["notes"], json!([{"code": "mic_lost"}]));
         let last = ok(&mut ws, "result.last", json!({})).await;
@@ -435,16 +482,16 @@ fn limit_stops_recording_and_counts_down() {
         let started = Instant::now();
         start(&mut ws, json!({"sink": "return", "limit_s": 2})).await;
         // In the last 30 seconds the state carries the recorded time once a second.
-        let warning = until_event(&mut ws, "event.state", Duration::from_secs(2), |s| {
+        let warning = until_event(&mut ws, "event.state", |s| {
             session_state(s) == Some("recording") && s["sessions"][0]["recorded_ms"] == 1000
         })
         .await
         .expect("a countdown state");
         assert_eq!(warning["sessions"][0]["limit_ms"], 2000);
         // No finish: the limit stops it, and it is transcribed and delivered as usual.
-        until_state(&mut ws, Duration::from_secs(2), "transcribing").await;
+        until_state(&mut ws, "transcribing").await;
         assert!(started.elapsed() >= Duration::from_millis(1900));
-        assert_eq!(ended(&mut ws, SECOND).await["code"], "returned");
+        assert_eq!(ended(&mut ws).await["code"], "returned");
         assert_eq!(
             ok(&mut ws, "result.last", json!({})).await["text"],
             "long talk"
@@ -461,7 +508,7 @@ fn no_clipboard_keeps_the_text() {
         let mut ws = connect_hello(&info).await;
         let id = start(&mut ws, json!({"sink": "clipboard"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let outcome = idle(&mut ws, Duration::from_secs(2)).await;
+        let outcome = idle(&mut ws).await;
         assert_eq!(outcome["code"], "kept");
         assert_eq!(outcome["reason"], "clipboard_unavailable");
         // Why, in the clipboard's own words (harden-dependency-use design 8).
@@ -489,7 +536,7 @@ fn copying_a_kept_result_again_sanitises_it() {
         let mut ws = connect_hello(&info).await;
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        idle(&mut ws, Duration::from_secs(2)).await;
+        idle(&mut ws).await;
         for variant in ["final", "raw"] {
             ok(&mut ws, "result.copy", json!({ "variant": variant })).await;
             assert_eq!(
@@ -509,10 +556,7 @@ fn kept_result_can_be_copied_delivered_and_cleared() {
         let mut ws = connect_hello(&info).await;
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        assert_eq!(
-            idle(&mut ws, Duration::from_secs(2)).await["code"],
-            "returned"
-        );
+        assert_eq!(idle(&mut ws).await["code"], "returned");
         let last = ok(&mut ws, "result.last", json!({})).await;
         assert_eq!(last["text"], "hello World");
         assert_eq!(last["raw"], "hello world");
@@ -633,7 +677,7 @@ fn stop_waits_for_the_dictation_and_now_cancels_it() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(pid_alive(info.pid), "a stop waits for the dictation");
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let result = until_event(&mut ws, "event.result", Duration::from_secs(2), |_| true)
+        let result = until_event(&mut ws, "event.result", |_| true)
             .await
             .expect("delivered before the service exits");
         assert_eq!(result["text"], "before exit");
@@ -661,7 +705,7 @@ fn crash_while_recording_closes_connections_and_leaves_no_session() {
         let mut ws = connect_hello(&info).await;
         subscribe(&mut ws, json!(["state"])).await;
         start(&mut ws, json!({"sink": "return"})).await;
-        until_state(&mut ws, SECOND, "recording").await;
+        until_state(&mut ws, "recording").await;
         std::process::Command::new("kill")
             .args(["-KILL", &info.pid.to_string()])
             .status()
@@ -927,7 +971,7 @@ async fn long_transcription(info: &ConnectionInfo) -> Ws {
     subscribe(&mut ws, json!(["state"])).await;
     let id = start(&mut ws, json!({"sink": "return"})).await;
     ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-    until_state(&mut ws, SECOND, "transcribing").await;
+    until_state(&mut ws, "transcribing").await;
     ws
 }
 
@@ -961,7 +1005,7 @@ fn stop_now_during_transcription_cancels_and_exits_at_once() {
         let sent = std::time::Instant::now();
         ok(&mut ws, "service.stop", json!({"now": true})).await;
         // The cancel lands before the connections close.
-        let outcome = ended(&mut ws, SECOND).await;
+        let outcome = ended(&mut ws).await;
         assert_eq!(outcome["code"], "cancelled");
         assert_eq!(env.wait_exit(), Some(0));
         assert!(sent.elapsed() < SECOND, "exited after {:?}", sent.elapsed());
@@ -1047,7 +1091,7 @@ fn invalid_herdr_targets_are_invalid_params() {
         // "Insert again" checks the target the same way.
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        idle(&mut ws, Duration::from_secs(2)).await;
+        idle(&mut ws).await;
         let reply = call(
             &mut ws,
             4,
@@ -1105,7 +1149,7 @@ fn a_scripts_catalogue_decides_what_is_installed_and_downloads_from_the_fixture(
         );
 
         ok(&mut ws, "models.install", json!({"id": "base"})).await;
-        until_event(&mut ws, "event.models", Duration::from_secs(10), |p| {
+        until_event(&mut ws, "event.models", |p| {
             p["id"] == "base" && p["state"] == "installed"
         })
         .await
@@ -1152,7 +1196,7 @@ fn a_service_the_cli_starts_reads_its_script_from_the_environment() {
         let mut ws = connect_hello_as(&info, "herdr-voice").await;
         subscribe(&mut ws, json!(["state"])).await;
         start(&mut ws, json!({"sink": "return"})).await;
-        let outcome = ended(&mut ws, Duration::from_secs(5)).await;
+        let outcome = ended(&mut ws).await;
         assert_eq!(
             outcome["code"], "error_no_mic",
             "the scripted machine has no microphone: {outcome}"
@@ -1170,9 +1214,9 @@ fn device_script() -> Value {
         "transcripts": [{"result": "text", "text": "heard", "delay_ms": 0}]})
 }
 
-/// The next `event.devices`, or `None` after `limit`.
-async fn device_levels(ws: &mut Ws, limit: Duration) -> Option<Value> {
-    until_event(ws, "event.devices", limit, |_| true).await
+/// The next `event.devices`, or `None` after `HANG`.
+async fn device_levels(ws: &mut Ws) -> Option<Value> {
+    until_event(ws, "event.devices", |_| true).await
 }
 
 fn newest(levels: &Value, device: usize) -> f64 {
@@ -1200,7 +1244,7 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
         let mut events = 0;
         let mut last = Value::Null;
         while from.elapsed() < SECOND {
-            if let Some(levels) = device_levels(&mut ws, SECOND).await {
+            if let Some(levels) = device_levels(&mut ws).await {
                 assert_eq!(levels["ended"], false);
                 assert_eq!(levels["test_id"], first.as_str());
                 events += 1;
@@ -1214,7 +1258,8 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
         assert!((newest(&last, 1) - 0.6).abs() < 0.02, "{last}");
         assert!(last["devices"][0].get("detail").is_none());
         assert_eq!(
-            device_levels(&mut other, Duration::from_millis(300)).await,
+            // timing: a "nothing arrives" window, until its barrier (task 6.2)
+            within(Duration::from_millis(300), device_levels(&mut other)).await,
             None,
             "another client gets none"
         );
@@ -1229,7 +1274,7 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
         assert_ne!(first, second);
         let mut order = Vec::new();
         let levels = loop {
-            let l = device_levels(&mut ws, SECOND).await.expect("the new test's levels");
+            let l = device_levels(&mut ws).await.expect("the new test's levels");
             order.push((l["test_id"].as_str().unwrap().to_string(), l["ended"] == true));
             if l["test_id"] == second.as_str() {
                 break l;
@@ -1241,7 +1286,8 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
         assert_eq!(new, [(second.clone(), false)]);
         let from = Instant::now();
         while from.elapsed() < Duration::from_millis(500) {
-            if let Some(l) = device_levels(&mut ws, Duration::from_millis(500)).await {
+            // timing: a "nothing arrives" window, until its barrier (task 6.2)
+            if let Some(l) = within(Duration::from_millis(500), device_levels(&mut ws)).await {
                 assert_eq!(l["test_id"], second.as_str(), "nothing of the first test after the second's start");
             }
         }
@@ -1251,13 +1297,14 @@ fn a_device_test_sends_live_levels_only_to_the_client_that_asked() {
 
         // Stopping it ends it with one last event; none come after.
         ok(&mut ws, "devices.unmonitor", json!({})).await;
-        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true)
+        let end = until_event(&mut ws, "event.devices", |l| l["ended"] == true)
             .await
             .expect("an ended event");
         assert_eq!(end["test_id"], second.as_str());
         // The devices are closed: the last event's levels are all 0.
         assert_eq!(end["devices"][0]["levels"], json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
-        assert_eq!(device_levels(&mut ws, Duration::from_millis(300)).await, None);
+        // timing: a "nothing arrives" window, until its barrier (task 6.2)
+        assert_eq!(within(Duration::from_millis(300), device_levels(&mut ws)).await, None);
         // An empty list is refused rather than testing nothing for 60 s.
         let reply = call(&mut ws, 9, "devices.monitor", json!({"devices": []})).await;
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
@@ -1275,12 +1322,12 @@ fn a_dictation_ends_the_device_test_and_none_starts_while_it_records() {
         let mut ws = connect_hello(&info).await;
         subscribe(&mut ws, json!(["devices", "level"])).await;
         ok(&mut ws, "devices.monitor", json!({})).await;
-        device_levels(&mut ws, SECOND).await.expect("levels");
+        device_levels(&mut ws).await.expect("levels");
         let id = start(&mut ws, json!({"sink": "return"})).await;
-        let end = until_event(&mut ws, "event.devices", SECOND, |l| l["ended"] == true).await;
+        let end = until_event(&mut ws, "event.devices", |l| l["ended"] == true).await;
         assert!(end.is_some(), "the test ends when the dictation starts");
         // The dictation records from the configured device, at its level.
-        let level = until_event(&mut ws, "event.level", SECOND, |l| {
+        let level = until_event(&mut ws, "event.level", |l| {
             l["id"] == id.as_str() && l["levels"][7].as_f64().unwrap() > 0.0
         })
         .await
@@ -1294,10 +1341,10 @@ fn a_dictation_ends_the_device_test_and_none_starts_while_it_records() {
             "busy"
         );
         ok(&mut ws, "dictation.cancel", json!({ "id": id })).await;
-        idle(&mut ws, SECOND).await;
+        idle(&mut ws).await;
         ok(&mut ws, "devices.monitor", json!({})).await;
         assert!(
-            device_levels(&mut ws, SECOND).await.is_some(),
+            device_levels(&mut ws).await.is_some(),
             "a test runs again once idle"
         );
     });
@@ -1314,9 +1361,9 @@ fn a_missing_configured_device_falls_back_to_the_default_and_says_so() {
         let mut ws = connect_hello(&info).await;
         subscribe(&mut ws, json!(["state"])).await;
         let id = start(&mut ws, json!({"sink": "return"})).await;
-        until_state(&mut ws, SECOND, "recording").await;
+        until_state(&mut ws, "recording").await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        let outcome = ended(&mut ws, Duration::from_secs(3)).await;
+        let outcome = ended(&mut ws).await;
         assert_eq!(outcome["code"], "returned");
         assert_eq!(outcome["notes"], json!([{"code": "device_fallback"}]));
     });
@@ -1332,13 +1379,13 @@ fn a_slow_microphone_keeps_the_dictation_starting() {
         let started = Instant::now();
         start(&mut ws, json!({"sink": "return"})).await;
         // Still starting while the microphone opens: the first state event says so, and so does the status.
-        let first = until_event(&mut ws, "event.state", SECOND, |_| true)
+        let first = until_event(&mut ws, "event.state", |_| true)
             .await
             .expect("a state event");
         assert_eq!(session_state(&first), Some("starting"), "{first}");
         let status = ok(&mut ws, "dictation.status", json!({})).await;
         assert_eq!(session_state(&status), Some("starting"), "{status}");
-        until_state(&mut ws, Duration::from_secs(3), "recording").await;
+        until_state(&mut ws, "recording").await;
         assert!(
             started.elapsed() >= Duration::from_millis(800),
             "starting while the microphone opens"
