@@ -147,7 +147,7 @@ export default class JourneyReporter implements Reporter {
       }
       if (problems.length || graphs.length === 0) continue;
       const run: RunInfo = { commit: plan.commit, totals: new Map(Object.entries(plan.totals[projectName] ?? {})) };
-      writeJourneys(p.out, `${projectName} journeys`, graphs, shots, realTools, { out: p.demo, journey: demo }, run);
+      await writeJourneys(p.out, `${projectName} journeys`, graphs, shots, realTools, { out: p.demo, journey: demo }, run);
       written.push({ name: projectName, journeys: graphs.length });
     }
     const top = storyboardsDir();

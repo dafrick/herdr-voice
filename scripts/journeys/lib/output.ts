@@ -1,10 +1,10 @@
 // Writes a project's storyboards from the journey graphs and the screenshots of a run (design 2g), and compares the
 // demo GIF with the committed one frame by frame (storyboards-as-artifacts design 7). Output is deterministic: no
 // timestamps, sorted keys and lists, and a screenshot within the tolerance of the one already there is kept as it is.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
@@ -41,15 +41,52 @@ export interface Tools {
   /**
    * Writes an animated GIF of the frames, about one second each, each with its caption below it (the step's number
    * and title, so what the person does shows even when the screen looks the same after it). With `look` (the demo
-   * GIF), each frame shows for its `hold`, cropped and scaled as it says.
+   * GIF), each frame shows for its `hold`, cropped and scaled as it says. Several run at once (`gifWorkers`).
    */
-  gif(frames: Frame[], out: string, look?: GifLook): void;
+  gif(frames: Frame[], out: string, look?: GifLook): Promise<void>;
+}
+
+/** How many GIFs are made at once: one per core, at most eight (each runs ImageMagick, then ffmpeg). */
+export const gifWorkers = () => Math.max(1, Math.min(8, availableParallelism()));
+
+/**
+ * Runs `jobs` with at most `limit` at once and returns their results in order. After one fails no other starts; the
+ * running ones finish (so each cleans up after itself), then the first error is thrown.
+ */
+export async function inPool<T>(jobs: (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const results: T[] = new Array(jobs.length);
+  let next = 0;
+  let failure: { error: unknown } | null = null;
+  const worker = async () => {
+    while (failure === null && next < jobs.length) {
+      const i = next++;
+      try {
+        results[i] = await jobs[i]();
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), jobs.length) }, worker));
+  if (failure !== null) throw (failure as { error: unknown }).error;
+  return results;
 }
 
 function tool(cmd: string, args: string[]): { status: number; output: string } {
   const r = spawnSync(cmd, args, { encoding: "utf8" });
   if (r.error) throw new Error(`${cmd} could not run (${r.error.message}); run journeys in the dev shell (nix develop)`);
   return { status: r.status ?? 1, output: `${r.stdout}${r.stderr}` };
+}
+
+/** `tool`, without blocking: so several GIFs' ImageMagick and ffmpeg run at once. */
+function toolAsync(cmd: string, args: string[]): Promise<{ status: number; output: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT") reject(new Error(`${cmd} could not run (${error!.message}); run journeys in the dev shell (nix develop)`));
+      else resolve({ status: error ? (typeof code === "number" ? code : 1) : 0, output: `${stdout}${stderr}` });
+    });
+  });
 }
 
 type Pixels = { width: number; height: number; data: Buffer };
@@ -130,7 +167,7 @@ export const realTools: Tools = {
     return d !== null && d.different <= tolerance.maxDifferentPixels * d.total;
   },
   gif(frames, out, look) {
-    writeGif(frames, out, look);
+    return writeGif(frames, out, look);
   },
 };
 
@@ -140,20 +177,21 @@ export const realTools: Tools = {
  * compressing a file read once. 24-bit always: a frame of few colours would otherwise become a palette one, which
  * ffmpeg scales otherwise, and a GIF mixing the two kinds came out wrong.
  */
-export function writeGif(frames: Frame[], out: string, look?: GifLook, frameFormat: "bmp3" | "png24" = "bmp3"): void {
+export async function writeGif(frames: Frame[], out: string, look?: GifLook, frameFormat: "bmp3" | "png24" = "bmp3"): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
   try {
     // The caption band, in the dev shell's pinned font (nix/shell.nix), so every machine draws it the same.
     const font = process.env.EARFUL_JOURNEY_FONT;
     if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
-    const files = frames.map((f, i) => {
+    const files: string[] = [];
+    for (const [i, f] of frames.entries()) {
       const file = join(dir, `frame-${i}.${frameFormat === "png24" ? "png" : "bmp"}`);
       const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
-      const r = tool("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+      const r = await toolAsync("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
         "-splice", "0x40", "-annotate", "+0+11", f.caption, "-alpha", "off", "-type", "TrueColor", `${frameFormat}:${file}`]);
       if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
-      return file;
-    });
+      files.push(file);
+    }
     // The concat demuxer ignores the last duration, so the last frame is listed twice.
     const seconds = [...frames, frames[frames.length - 1]].map((f) => (f.hold ?? 1000) / 1000);
     // A frame's time counts in 1/25 s unless its file is read at 100 frames a second (GIF delays are in 1/100 s).
@@ -163,7 +201,7 @@ export function writeGif(frames: Frame[], out: string, look?: GifLook, frameForm
     // Storyboard GIFs: one frame a second. The demo GIF keeps each frame's own time (passthrough).
     const timing = look ? "" : "fps=1,";
     const filter = `${timing}scale=${look?.width ?? 880}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none`;
-    const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
+    const r = await toolAsync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
       ...(look ? ["-fps_mode", "passthrough"] : []), "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
     if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
   } finally {
@@ -221,11 +259,13 @@ function keepShot(src: string, outDir: string, rel: string, changed: string[], t
  * each frame inside a step, as `<step>.<n>`). With `demo`, also writes the demo GIF, or removes it when the module
  * has no demo journey. Returns the files it wrote or removed, relative to `outDir`.
  */
-export function writeJourneys(
+export async function writeJourneys(
   outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools, demo?: Demo,
-  run?: RunInfo,
-): string[] {
+  run?: RunInfo, workers = gifWorkers(),
+): Promise<string[]> {
   const changed: string[] = [];
+  // The paths' GIFs, made once every screenshot is in place, `workers` at a time.
+  const gifs: (() => Promise<void>)[] = [];
   const expected = new Set<string>([files.index]);
   for (const g of graphs) {
     const graphChanged = writeIfChanged(join(outDir, files.graph(g.journey)), graphJson(g), changed, files.graph(g.journey));
@@ -247,12 +287,14 @@ export function writeJourneys(
       const out = join(outDir, rel);
       if (existsSync(out) && !graphChanged && !p.steps.some((s) => newShots.has(s))) continue;
       const title = (id: string) => g.nodes.find((n) => n.id === id)?.title ?? id;
-      tools.gif(p.steps.map((s, i) => ({ file: join(outDir, files.shot(g.journey, s)), caption: `${i + 1}/${p.steps.length} · ${title(s)}` })), out);
+      const frames = p.steps.map((s, i) => ({ file: join(outDir, files.shot(g.journey, s)), caption: `${i + 1}/${p.steps.length} · ${title(s)}` }));
+      gifs.push(() => tools.gif(frames, out));
       changed.push(rel);
     }
   }
+  await inPool(gifs, workers);
   writeIfChanged(join(outDir, files.index), renderIndex(title, graphs, run), changed, files.index);
-  if (demo) writeDemo(outDir, demo, shots, expected, changed, tools);
+  if (demo) await writeDemo(outDir, demo, shots, expected, changed, tools);
 
   for (const rel of listFiles(outDir)) {
     if (expected.has(rel)) continue;
@@ -267,7 +309,7 @@ export function writeJourneys(
  * The demo GIF: frames inside steps are kept like step screenshots, then the GIF is made from the kept files and
  * written only when its bytes differ, so a rerun within tolerance changes nothing.
  */
-function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): void {
+async function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): Promise<void> {
   const shown = relative(outDir, demo.out);
   if (!shown.startsWith("..")) expected.add(shown);
   if (!demo.journey) {
@@ -293,7 +335,7 @@ function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, st
   const tmp = mkdtempSync(join(tmpdir(), "journey-demo-"));
   try {
     const next = join(tmp, "demo.gif");
-    tools.gif(frames, next, look);
+    await tools.gif(frames, next, look);
     if (existsSync(demo.out) && readFileSync(demo.out).equals(readFileSync(next))) return;
     mkdirSync(dirname(demo.out), { recursive: true });
     copyFileSync(next, demo.out);

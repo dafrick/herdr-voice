@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { decodeCache, explainDifference, gifDifference, realTools, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
+import { decodeCache, explainDifference, gifDifference, inPool, realTools, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
 import type { Demo, GifLook, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -21,7 +21,7 @@ const fake: Tools & { gifs: number; captions: string[]; looks: (GifLook | undefi
   similar: (a, b) => readFileSync(a, "utf8").split("\n")[0] === readFileSync(b, "utf8").split("\n")[0],
   captions: [] as string[],
   looks: [] as (GifLook | undefined)[],
-  gif(frames, out, look) {
+  async gif(frames, out, look) {
     this.gifs++;
     this.captions.push(...frames.map((f) => f.caption));
     this.looks.push(look);
@@ -39,9 +39,9 @@ function shotsDir(content: Record<string, string>): Map<string, Map<string, stri
   return new Map([["sample", m]]);
 }
 
-test("writes the graph, storyboard, one screenshot per step, a GIF per path and the index", () => {
+test("writes the graph, storyboard, one screenshot per step, a GIF per path and the index", async () => {
   const out = makeTree({});
-  const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
+  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   assert.deepEqual(changed, [
     "index.html", "sample-a-greets.gif", "sample-b-waves.gif", "sample.html", "sample.json",
     "sample/hello.png", "sample/open.png", "sample/waved.png",
@@ -51,24 +51,24 @@ test("writes the graph, storyboard, one screenshot per step, a GIF per path and 
   assert.ok(fake.captions.some((c) => /^1\/2 · /.test(c)), fake.captions.join(", "));
 });
 
-test("a rerun within tolerance changes nothing; a screenshot beyond it is replaced with its GIFs", () => {
+test("a rerun within tolerance changes nothing; a screenshot beyond it is replaced with its GIFs", async () => {
   const out = makeTree({});
   const graphs = [mergeGraph("sample", "Sample", paths())];
-  writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
+  await writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   // Same first line: within tolerance, so the old bytes stay.
-  assert.deepEqual(writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o\nnoise", hello: "h", waved: "w" }), fake), []);
+  assert.deepEqual(await writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o\nnoise", hello: "h", waved: "w" }), fake), []);
   assert.equal(readFileSync(join(out, "sample/open.png"), "utf8"), "o");
   // Only the path through the changed step gets a new GIF.
-  assert.deepEqual(writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o", hello: "H", waved: "w" }), fake), [
+  assert.deepEqual(await writeJourneys(out, "Journeys", graphs, shotsDir({ open: "o", hello: "H", waved: "w" }), fake), [
     "sample-a-greets.gif", "sample/hello.png",
   ]);
 });
 
-test("files of a removed step or journey are deleted", () => {
+test("files of a removed step or journey are deleted", async () => {
   const out = makeTree({});
-  writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
+  await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake);
   writeFileSync(join(out, "old.html"), "stale");
-  const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths().slice(0, 1))], shotsDir({ open: "o", hello: "h" }), fake);
+  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths().slice(0, 1))], shotsDir({ open: "o", hello: "h" }), fake);
   assert.ok(changed.includes("old.html") && changed.includes("sample/waved.png") && changed.includes("sample-b-waves.gif"));
   assert.ok(!existsSync(join(out, "sample/waved.png")));
 });
@@ -153,35 +153,35 @@ function sampleDemo(out: string): Demo {
   return { out, journey: { name: "sample", look: { width: 800 }, frames } };
 }
 
-test("the demo GIF has the frames inside steps with their times, and its frames are kept next to the screenshots", () => {
+test("the demo GIF has the frames inside steps with their times, and its frames are kept next to the screenshots", async () => {
   // The demo GIF sits next to the output folder: keep both inside this test's own temp folder, so parallel runs never share it.
   const out = join(makeTree({}), "docs");
   mkdirSync(out);
   const demo = sampleDemo(join(out, "../demo.gif"));
   const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
-  const changed = writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
+  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
   assert.ok(changed.includes("sample/hello.1.png") && changed.includes("../demo.gif"), changed.join(", "));
   assert.equal(readFileSync(demo.out, "utf8"), "o|t@80|h@2000");
   assert.deepEqual(fake.looks.at(-1), { width: 800 });
   // Within tolerance: nothing changes, the demo GIF included.
   const again = shotsDir({ open: "o", hello: "h\nnoise", "hello.1": "t\nnoise", waved: "w" });
-  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], again, fake, demo), []);
+  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], again, fake, demo), []);
   // A changed frame is replaced, and the demo GIF with it.
   const changedFrame = shotsDir({ open: "o", hello: "h", "hello.1": "T", waved: "w" });
-  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], changedFrame, fake, demo), ["../demo.gif", "sample/hello.1.png"]);
+  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], changedFrame, fake, demo), ["../demo.gif", "sample/hello.1.png"]);
 });
 
-test("without a demo journey, a demo GIF left over is removed", () => {
+test("without a demo journey, a demo GIF left over is removed", async () => {
   const out = makeTree({});
   mkdirSync(join(out, "docs"));
   const gif = join(out, "demo.gif");
   writeFileSync(gif, "old");
-  const changed = writeJourneys(join(out, "docs"), "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake, { out: gif, journey: null });
+  const changed = await writeJourneys(join(out, "docs"), "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake, { out: gif, journey: null });
   assert.ok(changed.includes("../demo.gif"));
   assert.ok(!existsSync(gif));
 });
 
-test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, () => {
+test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, async () => {
   const dir = makeTree({});
   const img = (name: string, color: string) => {
     const f = join(dir, name);
@@ -189,14 +189,14 @@ test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffm
     return f;
   };
   const out = join(dir, "demo.gif");
-  realTools.gif([{ file: img("a.png", "white"), caption: "A", hold: 1500 }, { file: img("b.png", "black"), caption: "B", hold: 70 }], out,
+  await realTools.gif([{ file: img("a.png", "white"), caption: "A", hold: 1500 }, { file: img("b.png", "black"), caption: "B", hold: 70 }], out,
     { width: 800, crop: { x: 230, y: 0, width: 870, height: 705 } });
   const frames = spawnSync("magick", ["identify", "-format", "%T %W\n", out], { encoding: "utf8" }).stdout.trim().split("\n");
   // Delays in hundredths of a second, exact; the page is 800 px wide.
   assert.deepEqual(frames.slice(0, 2), ["150 800", "7 800"]);
 });
 
-test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for frames of two colours and mixed ones", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, () => {
+test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for frames of two colours and mixed ones", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, async () => {
   const dir = makeTree({});
   const img = (name: string, args: string[]) => {
     const f = join(dir, name);
@@ -209,20 +209,20 @@ test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for 
   for (const [name, files] of [["two colours", [two, inverse]], ["many colours then two", [busy, two]]] as const) {
     for (const look of [undefined, { width: 800, crop: { x: 230, y: 0, width: 870, height: 705 } }]) {
       const frames = files.map((file, i) => ({ file, caption: `${i + 1}/2 · Step`, hold: 500 }));
-      writeGif(frames, join(dir, "png.gif"), look, "png24");
-      writeGif(frames, join(dir, "bmp.gif"), look);
+      await writeGif(frames, join(dir, "png.gif"), look, "png24");
+      await writeGif(frames, join(dir, "bmp.gif"), look);
       assert.ok(readFileSync(join(dir, "bmp.gif")).equals(readFileSync(join(dir, "png.gif"))), `${name}${look ? ", demo" : ""}`);
     }
   }
 });
 
-test("a demo GIF inside the output folder is kept there, next to the storyboards", () => {
+test("a demo GIF inside the output folder is kept there, next to the storyboards", async () => {
   const out = makeTree({});
   const demo = sampleDemo(join(out, "demo.gif"));
   const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
-  writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
+  await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
   assert.equal(readFileSync(join(out, "demo.gif"), "utf8"), "o|t@80|h@2000");
-  assert.deepEqual(writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo), []);
+  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo), []);
   assert.ok(existsSync(join(out, "demo.gif")));
 });
 
@@ -248,4 +248,55 @@ test("demo GIFs are compared frame by frame: a pixel off passes; a changed area,
   assert.match(gifDifference(committed, area)!, /frame 2 differs/);
   assert.match(gifDifference(committed, short)!, /2 frames, now 1/);
   assert.match(gifDifference(committed, slow)!, /frame 2 shows for 70 ms, now 80 ms/);
+});
+
+test("the GIF pool runs every job, at most `limit` at once, and returns their results in order", async () => {
+  let running = 0;
+  let most = 0;
+  const job = (n: number) => async () => {
+    running++;
+    most = Math.max(most, running);
+    await new Promise((r) => setImmediate(r));
+    running--;
+    return n;
+  };
+  assert.deepEqual(await inPool([1, 2, 3, 4, 5, 6, 7].map(job), 3), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(most, 3);
+  assert.deepEqual(await inPool([], 3), []);
+});
+
+test("after a job fails the GIF pool starts no other, lets the running ones finish, then throws the first error", async () => {
+  const started: number[] = [];
+  let finished = 0;
+  const job = (n: number) => async () => {
+    started.push(n);
+    await new Promise((r) => setImmediate(r));
+    if (n === 1) throw new Error("ffmpeg failed on 1");
+    finished++;
+  };
+  await assert.rejects(inPool([1, 2, 3, 4, 5].map(job), 2), /ffmpeg failed on 1/);
+  assert.deepEqual(started, [1, 2]);
+  assert.equal(finished, 1, "job 2, already running, finished before the pool threw");
+});
+
+test("the paths' GIFs are written side by side, as many at once as the workers allow", async () => {
+  let running = 0;
+  let most = 0;
+  const slow: Tools = {
+    similar: fake.similar,
+    async gif(frames, out) {
+      running++;
+      most = Math.max(most, running);
+      await new Promise((r) => setImmediate(r));
+      writeFileSync(out, frames.map((f) => f.caption).join("|"));
+      running--;
+    },
+  };
+  for (const workers of [1, 2]) {
+    most = 0;
+    const out = makeTree({});
+    await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), slow, undefined, undefined, workers);
+    assert.equal(most, workers);
+    assert.equal(readdirSync(out).filter((f) => f.endsWith(".gif")).length, 2);
+  }
 });
