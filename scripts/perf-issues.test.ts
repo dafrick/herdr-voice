@@ -423,10 +423,24 @@ test("a refused night reports its check on the listed machine's missing-run issu
   assert.match(f.issues[0].body, /owner-1 on 2026-12-21: the payload was refused \(signature\)/);
   assert.equal(f.issues.length, 1);
   const g = new FakeGitHub();
-  reportRefused(g.gh, "dafrick", [machine, { ...other, since: undefined }], { machine: null, reason: "stale" }, now);
-  assert.match(g.issues[0].body, /owner-1 on 2026-12-21: the payload was refused \(stale\)/);
+  reportRefused(g.gh, "dafrick", [machine, { ...other, since: undefined }], { machine: null, reason: "schema" }, now);
+  assert.match(g.issues[0].body, /owner-1 on 2026-12-21: the payload was refused \(schema\)/);
   assert.equal(g.issues[0].comments.length, 0);
   assert.throws(() => reportRefused(g.gh, "dafrick", [machine], { machine: null, reason: "because" }, now), /no known reason/);
+});
+
+test("a replay (stale or duplicate) is not a missed night: no missing-run issue opens or gets a comment", () => {
+  const now = new Date("2026-12-21T04:10:00Z");
+  const f = new FakeGitHub();
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-20", { reason: "no-run" });
+  for (const reason of ["stale", "duplicate"]) {
+    reportRefused(f.gh, "dafrick", [machine], { machine: "owner-1", reason }, now);
+    reportRefused(f.gh, "dafrick", [machine], { machine: null, reason }, now);
+  }
+  assert.deepEqual(f.writes(), ["create"]);
+  const g = new FakeGitHub();
+  reportRefused(g.gh, "dafrick", [machine], { machine: "owner-1", reason: "stale" }, now);
+  assert.deepEqual(g.writes(), []);
 });
 
 test("a machine's report takes its source from the stored night, which must name a listed machine", () => {
