@@ -5,14 +5,18 @@
 //! with its name.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use earful::server::{Options, Server};
 use earful::session::{Deps, ModelFiles, testmode};
-use earful::transcribe::{CancelToken, CheckedFile, Language, Request, Script, Transcriber, Vad};
+use earful::transcribe::{
+    CancelToken, CheckedFile, Language, Request, Script, Transcriber, Transcript, Vad,
+};
 use serde_json::{Value, json};
 
-use crate::measure::{ms_since, now, until_event, until_status};
+use crate::measure::{HANG, ms_since, now, until_event, until_status, wait_within, within};
 use crate::metric::{self, median};
 use crate::svc_common::{call, connect_hello};
 
@@ -74,30 +78,54 @@ fn request(whisper: &Path, audio: Vec<f32>) -> Request {
     }
 }
 
+/// One transcription of `audio`, within the hang ceiling.
+fn transcribe(t: &Arc<dyn Transcriber>, whisper: &Path, audio: &[f32]) -> Transcript {
+    let (t, request) = (Arc::clone(t), request(whisper, audio.to_vec()));
+    within(HANG, "a transcription", move || t.transcribe(request)).expect("the transcription runs")
+}
+
 /// Milliseconds one transcription of `audio` takes.
-fn transcribe_ms(t: &dyn Transcriber, whisper: &Path, audio: &[f32]) -> f64 {
+fn transcribe_ms(t: &Arc<dyn Transcriber>, whisper: &Path, audio: &[f32]) -> f64 {
     let started = now();
-    t.transcribe(request(whisper, audio.to_vec()))
-        .expect("the transcription runs");
+    transcribe(t, whisper, audio);
     ms_since(started)
 }
 
-/// Loading `role`'s model into a fresh transcriber, with the file in the page cache: the first transcription
-/// after the preload (requests wait for the load) less a warm one of the same audio.
+/// A model load sample: the first transcription after the preload less a warm one. A negative one means the
+/// measurement is wrong, so it fails instead of counting as 0.
+fn load_sample(role: &str, first: f64, warm: f64) -> f64 {
+    let load = first - warm;
+    assert!(
+        load >= 0.0,
+        "model load of {role} is negative: the first transcription took {first} ms, a warm one {warm} ms"
+    );
+    load
+}
+
+/// Loading `role`'s model into a fresh transcriber, with the file in the page cache. Requests run in order after
+/// the preload, so a request of digital silence (the energy gate answers it without the VAD or Whisper) returns once
+/// the load is done: the load is that request after the preload less the same request warm. A real transcription
+/// would hide the load in its own variance, which is larger than tiny's load. The VAD is loaded first, by recorded
+/// typing, which it decides is no speech before Whisper is needed, so none of its load is counted either way.
 fn model_load_ms(role: &str) -> f64 {
     let whisper = model(role);
     std::fs::read(&whisper).unwrap();
-    let audio = fixture("speech.wav");
+    let typing = fixture("noise-keyboard.wav");
+    let silence = vec![0.0; 16_000];
     let mut samples = Vec::new();
     for _ in 0..MODEL_SAMPLES {
         let t = transcriber();
+        assert_eq!(
+            transcribe(&t, &whisper, &typing),
+            Transcript::NoSpeech,
+            "the VAD loads on typing alone"
+        );
         let started = now();
         t.preload(&CheckedFile::unchecked(&whisper));
-        t.transcribe(request(&whisper, audio.clone()))
-            .expect("the transcription runs");
+        assert_eq!(transcribe(&t, &whisper, &silence), Transcript::NoSpeech);
         let first = ms_since(started);
-        let warm = transcribe_ms(&*t, &whisper, &audio);
-        samples.push((first - warm).max(0.0));
+        let warm = transcribe_ms(&t, &whisper, &silence);
+        samples.push(load_sample(role, first, warm));
     }
     median(samples)
 }
@@ -110,9 +138,9 @@ fn rtf(role: &str) -> f64 {
     for name in RTF_FIXTURES {
         let audio = fixture(name);
         let seconds = audio.len() as f64 / 16_000.0;
-        transcribe_ms(&*t, &whisper, &audio);
+        transcribe_ms(&t, &whisper, &audio);
         for _ in 0..MODEL_SAMPLES {
-            samples.push(transcribe_ms(&*t, &whisper, &audio) / 1000.0 / seconds);
+            samples.push(transcribe_ms(&t, &whisper, &audio) / 1000.0 / seconds);
         }
     }
     median(samples)
@@ -147,9 +175,16 @@ fn rss_peak_mib() -> f64 {
     kib / 1024.0
 }
 
-/// Resets the peak resident memory to the current (Linux: `5` to `clear_refs`).
-fn reset_rss_peak() {
-    std::fs::write("/proc/self/clear_refs", "5").expect("the peak memory resets");
+/// The test [`base_dictations_and_their_peak`] runs, in a process of its own.
+const PEAK_TEST: &str = "models::base_dictations_and_their_peak";
+
+/// This test binary, `exe`, running only [`base_dictations_and_their_peak`].
+fn peak_process(exe: &Path) -> Command {
+    let mut c = Command::new(exe);
+    c.args(["--exact", PEAK_TEST, "--ignored", "--test-threads=1"])
+        .env("EARFUL_PERF_PEAK_PROCESS", "1")
+        .stdout(Stdio::piped());
+    c
 }
 
 /// Stop to `event.result` through the service, with `speech.wav` as the microphone and `role`'s model, warm.
@@ -217,8 +252,29 @@ async fn stop_to_text_ms_and_rss_peak_mib() {
         return;
     }
     metric::record("stop_to_text_ms.tiny", stop_to_text_ms("tiny").await);
-    // The peak of a service that loads base and transcribes with it; the earlier measurements' peaks do not count.
-    reset_rss_peak();
+    // base, and the peak of a service that loads base and transcribes with it, in a fresh process: nothing tiny
+    // or the other measurements held counts.
+    let exe = std::env::current_exe().unwrap();
+    let out = tokio::task::block_in_place(|| {
+        wait_within(
+            peak_process(&exe).spawn().unwrap(),
+            "the base dictations' process",
+        )
+    });
+    assert!(
+        out.status.success(),
+        "the base dictations' process failed: {}",
+        out.status
+    );
+}
+
+/// Run by [`stop_to_text_ms_and_rss_peak_mib`] in a process of its own, which loads only base.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "run in a process of its own by stop_to_text_ms_and_rss_peak_mib"]
+async fn base_dictations_and_their_peak() {
+    if !metric::enabled() || std::env::var_os("EARFUL_PERF_PEAK_PROCESS").is_none_or(|v| v != "1") {
+        return;
+    }
     metric::record("stop_to_text_ms.base", stop_to_text_ms("base").await);
     metric::record("rss_peak_mib", rss_peak_mib());
 }
@@ -247,9 +303,8 @@ fn a_load_sample_is_the_first_transcription_less_the_warm_one() {
 #[should_panic(expected = "a transcription did not end")]
 fn a_call_that_hangs_fails_at_its_ceiling() {
     let (_keep, never) = std::sync::mpsc::channel::<()>();
-    within(Duration::from_millis(10), "a transcription", move || {
-        never.recv()
-    }); // timing: the ceiling under test
+    let limit = Duration::from_millis(10); // timing: the ceiling under test
+    let _ = within(limit, "a transcription", move || never.recv());
 }
 
 #[test]

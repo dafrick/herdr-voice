@@ -55,6 +55,25 @@ pub fn wait_within(mut child: std::process::Child, what: &str) -> std::process::
     }
 }
 
+/// Runs `f` on a thread of its own and returns its value; panics, naming `what`, when it takes longer than `limit`
+/// (the hang ceiling, [`HANG`], but for its own test), or when it panics.
+pub fn within<T: Send + 'static>(
+    limit: Duration,
+    what: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    let got = rx.recv_timeout(limit); // timing: the hang ceiling the caller gives
+    match got {
+        Ok(value) => value,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("{what} did not end"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{what} failed"),
+    }
+}
+
 /// The next event called `method` for which `want` holds; panics after the hang ceiling.
 pub async fn until_event(ws: &mut Ws, method: &str, want: impl Fn(&Value) -> bool) -> Value {
     loop {
