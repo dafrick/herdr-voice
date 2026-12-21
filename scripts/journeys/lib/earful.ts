@@ -19,6 +19,17 @@ import { repoRoot } from "../../lib/repo.ts";
 import { waitMs } from "./herdr.ts";
 import type { Herdr } from "./herdr.ts";
 
+/** Whether `child` has exited, with a code or by a signal (which leaves `exitCode` null). */
+export function exited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+/** Waits for `child` to exit, up to `waitMs`; whether it has. */
+export async function untilExit(child: ChildProcess): Promise<boolean> {
+  if (!exited(child)) await Promise.race([once(child, "exit"), new Promise((r) => setTimeout(r, waitMs).unref())]);
+  return exited(child);
+}
+
 /** Where `just earful-test-mode-build` puts the test-mode binary; `EARFUL_JOURNEY_BIN` overrides it. */
 export function earfulBinDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.EARFUL_JOURNEY_BIN_DIR || join(repoRoot, "modules/earful/target/journey");
@@ -276,8 +287,8 @@ export class Earful {
     child.stderr?.on("data", (d) => (this.log += String(d)));
     this.child = child;
     const connection = join(env.XDG_RUNTIME_DIR!, "earful", "connection.json");
-    await this.herdr.waitFor(() => existsSync(connection) || child.exitCode !== null, waitMs, "Earful to listen");
-    if (child.exitCode !== null) throw new Error(`earful serve exited with ${child.exitCode}:\n${this.log}`);
+    await this.herdr.waitFor(() => existsSync(connection) || exited(child), waitMs, "Earful to listen");
+    if (exited(child)) throw new Error(`earful serve exited with ${child.exitCode ?? child.signalCode}:\n${this.log}`);
   }
 
   /** The environment Earful runs in: the window's, with the sandbox core's session for its herdr sink. */
@@ -346,7 +357,6 @@ export class Earful {
     const child = this.child;
     if (!child) return;
     this.child = null;
-    if (child.exitCode === null) await Promise.race([once(child, "exit"), new Promise((r) => setTimeout(r, waitMs).unref())]);
-    if (child.exitCode === null) child.kill("SIGTERM");
+    if (!(await untilExit(child))) child.kill("SIGTERM");
   }
 }
