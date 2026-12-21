@@ -91,6 +91,18 @@ test("ImageMagick: a few changed pixels are within tolerance, a changed area is 
   assert.equal(realTools.similar(base, small), false);
 });
 
+test("ImageMagick: a picture rewritten in place is decoded again, not taken from the decode cache", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const dir = makeTree({});
+  const a = join(dir, "a.png");
+  const b = join(dir, "b.png");
+  spawnSync("magick", ["-size", "400x300", "xc:white", a]);
+  spawnSync("magick", ["-size", "400x300", "xc:white", b]);
+  assert.equal(realTools.similar(a, b), true);
+  // The same size and name, other pixels: keepShot copies over a kept screenshot like this.
+  spawnSync("magick", ["-size", "400x300", "xc:black", b]);
+  assert.equal(realTools.similar(a, b), false);
+});
+
 test("a shared step that looks different on another path is reported, naming both paths", () => {
   const g = mergeGraph("sample", "Sample", paths());
   const a = shotsDir({ open: "o", hello: "h" }).get("sample")!;
