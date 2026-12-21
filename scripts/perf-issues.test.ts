@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lastNight, readMachines, reportGate, reportGithub, reportMissing, watch } from "./perf-report.ts";
+import { lastNight, nightOf, readMachines, reportGate, reportGithub, reportMissing, watch } from "./perf-report.ts";
 import type { Machine } from "./perf-report.ts";
 import { readReferenceBlock } from "./perf.ts";
 import type { Metric, Night } from "./perf.ts";
@@ -24,7 +24,10 @@ interface Issue {
   closedAt?: string;
   closedBy?: string;
   assignees: string[];
+  /** The workflow's comments. */
   comments: string[];
+  /** Comments by others, with their logins. */
+  others?: { author: string; body: string }[];
 }
 
 /** A GitHub with issues, and perf-ingest.yml runs with their `night` artifacts. */
@@ -43,7 +46,11 @@ class FakeGitHub {
       const found = this.issues.filter((i) => i.labels.includes(opt("--label")) && i.state === opt("--state"));
       return JSON.stringify(found.map((i) => ({ number: i.number, title: i.title, body: i.body, closedAt: i.closedAt ?? null })));
     }
-    if (a === "issue" && b === "view") return JSON.stringify({ body: issue(args[2]).body, comments: issue(args[2]).comments.map((body) => ({ body })) });
+    if (a === "issue" && b === "view") {
+      const i = issue(args[2]);
+      const comments = [...(i.others ?? []).map((c) => ({ author: { login: c.author }, body: c.body })), ...i.comments.map((body) => ({ author: { login: bot }, body }))];
+      return JSON.stringify({ body: i.body, comments });
+    }
     if (a === "issue" && b === "create") {
       const n = this.issues.length + 1;
       const assignee = args.includes("--assignee") ? [opt("--assignee")] : [];
@@ -167,7 +174,6 @@ test("an unreadable reference block gets one comment, and the block is written a
   reportGate(f.gh, repo, metrics, [...nights, night(13, 130), night(14, 130)]);
   assert.equal(f.issues[0].comments.length, 1);
   assert.match(f.issues[0].comments[0], /reference block .* could not be read/);
-  assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number }).reference, 100);
   assert.equal(f.issues.length, 1);
 });
 
@@ -264,4 +270,66 @@ test("machines.json is read strictly", () => {
   write([{ ...machine, timezone: "Europe/Berlin" }]);
   assert.throws(() => readMachines(file), /timezone/);
   rmSync(dir, { recursive: true });
+});
+
+test("a marker counts only in comments by the workflow's bot or the owner, so an outsider cannot silence a report", () => {
+  const f = new FakeGitHub();
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-20", { reason: "no-run" });
+  // An outsider posts tomorrow's marker in advance.
+  f.issues[0].others = [{ author: "stranger", body: "<!-- perf-missing owner-1 2026-12-21 -->" }];
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-21", { reason: "busy-load" });
+  assert.equal(f.issues[0].comments.length, 1);
+  // The owner's own note with the marker does count.
+  f.issues[0].others.push({ author: "dafrick", body: "<!-- perf-missing owner-1 2026-12-22 -->" });
+  reportMissing(f.gh, "dafrick", "owner-1", "2026-12-22", { reason: "busy-load" });
+  assert.equal(f.issues[0].comments.length, 1);
+
+  const g = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 130)];
+  reportGate(g.gh, repo, metrics, nights, "dafrick");
+  g.issues[0].body = g.issues[0].body.replace('"reference":100', '"reference":130');
+  g.issues[0].others = [{ author: "stranger", body: "<!-- perf-reference-unreadable -->" }];
+  reportGate(g.gh, repo, metrics, [...nights, night(13, 130)], "dafrick");
+  assert.equal(g.issues[0].comments.length, 1);
+});
+
+test("a run on another branch never writes into an issue", () => {
+  const f = new FakeGitHub();
+  const nights = [...steady(10), night(11, 130), night(12, 130)];
+  reportGate(f.gh, repo, metrics, nights);
+  const gh = (n: number, value: number) => ({ ...night(n, value), source: "github", cpu_model: "AMD EPYC 7763" });
+  const github = [...Array.from({ length: 10 }, (_, i) => gh(i + 1, 20)), gh(12, 26)];
+  const before = f.issues[0].body;
+  reportGithub(f.gh, repo, metrics, github, "refs/heads/feature");
+  assert.equal(f.issues[0].body, before);
+  assert.deepEqual(f.writes(), ["create"]);
+});
+
+test("one date rule: a night is the UTC day its window starts, also across midnight, in the watch and the night", () => {
+  const late: Machine = { id: "owner-1", window_utc: "23:30-01:00", since: "2026-12-01" };
+  // The run starts on the 20th and ends on the 21st: one night, the 20th.
+  assert.equal(nightOf(late, new Date("2026-12-20T23:40:00Z")), "2026-12-20");
+  assert.equal(nightOf(late, new Date("2026-12-21T00:50:00Z")), "2026-12-20");
+  assert.equal(nightOf(late, new Date("2026-12-21T08:00:00Z")), "2026-12-20");
+  assert.equal(nightOf(machine, new Date("2026-12-21T02:40:00Z")), "2026-12-21");
+  // The night's ingest run comes after midnight, dated as the job dated it: the watch finds it.
+  const dir = mkdtempSync(join(tmpdir(), "perf-watch-"));
+  const f = new FakeGitHub();
+  f.runs = [{ id: 1, created: "2026-12-21T00:55:00Z", night: { source: "owner-1", night: nightOf(late, new Date("2026-12-20T23:40:00Z")) } }];
+  watch(f.gh, repo, "dafrick", [late], new Date("2026-12-21T08:00:00Z"), dir);
+  assert.equal(f.issues.length, 0);
+  rmSync(dir, { recursive: true });
+});
+
+test("the issue lists only the gate machine's nights on its CPU model, and an unreadable block freezes no number", () => {
+  const f = new FakeGitHub();
+  const other = (n: number) => ({ ...night(n, 999), source: "github" });
+  const nights = [...steady(10), other(11), night(11, 130), night(12, 130)];
+  reportGate(f.gh, repo, metrics, nights);
+  assert.doesNotMatch(f.issues[0].body, /999/);
+  // With its block unreadable, the issue stays open with no reference: only the budget and a person decide.
+  f.issues[0].body = f.issues[0].body.replace('"reference":100', '"reference":130');
+  reportGate(f.gh, repo, metrics, [...nights, night(13, 130)]);
+  assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number | null }).reference, null);
+  assert.equal(f.issues[0].state, "open");
 });
