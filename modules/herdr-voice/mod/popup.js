@@ -200,7 +200,8 @@ export class Popup {
   tryIt(_cx) {
     const mic = micIn(layout()) === "shown";
     const at = coachAt(this.viewport, { mic, zoom: Number(settings()?.zoom) || 1 });
-    this.handOff({ section: "practice", window: true }, { kind: "window", width: COACH.width, height: COACH.height, ...(at ? { at } : {}) });
+    const size = at ? { width: at.width, height: at.height } : COACH;
+    this.handOff({ section: "practice", window: true }, { kind: "window", ...size, ...(at ? { at: { x: at.x, y: at.y } } : {}) });
   }
 
   /** "Back to setup": setup's window gives way to the setup dialog, at the step that needs doing. */

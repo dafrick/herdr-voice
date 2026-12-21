@@ -12,6 +12,8 @@ import { type Run, asyncCx, clicks, fire, handlerCx, live, newRun, settle, ui } 
 const { Popup } = await import("../../mod/popup.js");
 // @ts-expect-error -- the mod is plain JavaScript without types
 const { CONNECTION_CLOSED, EarfulError } = await import("../../mod/lib/rpc.js");
+// @ts-expect-error -- the mod is plain JavaScript without types
+const { coachAt } = await import("../../mod/lib/practice.js");
 
 /** A connected Earful that answers every call the popup makes; `calls` lists them. */
 function earful(calls: string[]) {
@@ -164,25 +166,25 @@ test("the footer's actions leave their cx alone once they have returned (review 
   }
 });
 
-test("“Try it” puts setup's window above the mic at herdr's zoom, not only at 1 (owner feedback)", async () => {
-  const p = popup([]);
-  // herdr's window as the journeys have it, at zoom 1.5: `at` is window px, but herdr scales the overlay's size.
-  p.viewport = { width: 1280, height: 820 };
-  const opened: { at?: { x: number; y: number }; width?: number; height?: number }[] = [];
-  const was = { openOverlay: live.openOverlay, settings: live.settings };
-  live.openOverlay = (spec) => (opened.push(spec), "o-1");
-  live.settings = () => ({ zoom: 1.5 });
-  try {
-    await handle((cx) => p.tryIt(cx));
-  } finally {
-    Object.assign(live, was);
+test("“Try it” puts setup's window by the mic at herdr's zoom, at the size that fits (owner feedback)", async () => {
+  // herdr's window at its size in window px; `at` is window px, but herdr scales the overlay's size by the zoom.
+  for (const [width, height, zoom] of [[1280, 820, 1.5], [800, 500, 1.5], [1280, 820, 0.8]]) {
+    const p = popup([]);
+    p.viewport = { width, height };
+    const opened: { at?: { x: number; y: number }; width?: number; height?: number }[] = [];
+    const was = { openOverlay: live.openOverlay, settings: live.settings };
+    live.openOverlay = (spec) => (opened.push(spec), "o-1");
+    live.settings = () => ({ zoom });
+    try {
+      await handle((cx) => p.tryIt(cx));
+    } finally {
+      Object.assign(live, was);
+    }
+    assert.equal(opened.length, 1);
+    const spec = opened[0];
+    const want = coachAt({ width, height }, { mic: true, zoom });
+    assert.deepEqual({ at: spec.at, width: spec.width, height: spec.height }, { at: { x: want.x, y: want.y }, width: want.width, height: want.height }, `${width}×${height} at ${zoom}`);
   }
-  assert.equal(opened.length, 1);
-  const { at, width, height } = opened[0];
-  assert.ok(at && width && height, `a window with a place: ${JSON.stringify(opened[0])}`);
-  // In window px: inside the window, and ending above the mic (20 px in from the corner, 44 px tall, at 1.5).
-  assert.ok(at.x + width * 1.5 <= 1280, `inside the window: ${JSON.stringify(opened[0])}`);
-  assert.ok(at.y + height * 1.5 <= 820 - (20 + 44) * 1.5, `above the mic: ${JSON.stringify(opened[0])}`);
 });
 
 test("Remove the mic and Add the mic say so in the footer, then the words go (review of #60)", async () => {

@@ -39,7 +39,7 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 - A dictation whose mic went away (you switched layouts, or herdr restarted) is finished by the next press of the
   key, which used to say "Busy" until it timed out. Cancel while it starts is no longer lost.
 - Setup's "Try it" window no longer covers the mic. With herdr zoomed in, it ran off the right edge and over the
-  mic; at any zoom it now sits above the mic with a small gap.
+  mic; at any zoom it now sits above the mic with a small gap, or beside it, or smaller, when the window is small.
 
 ### What you need
 
