@@ -38,4 +38,9 @@ A fallback for a machine without the agentos module:
    window, in UTC.
 7. Add the machine as above.
 
+## A failed ingest
+
+The machine dispatches the night again. Don't re-run the ingest run on GitHub: a re-run carries the old night
+and its signature again, so ingest refuses it as `stale`.
+
 `night.schema.json` is what `perf-ingest.yml` accepts from a machine.
