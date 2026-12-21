@@ -402,6 +402,16 @@ impl Transcriber for FakeLoad {
     }
 }
 
+/// A clock for the pure checks: each timed call takes the next of `times`, in milliseconds, whatever it really
+/// took, so no check depends on elapsed time.
+fn fake_times(times: &[f64]) -> impl FnMut(&mut dyn FnMut()) -> f64 + '_ {
+    let mut next = times.iter();
+    move |f| {
+        f();
+        *next.next().expect("a time for every timed call")
+    }
+}
+
 /// A pure check: a load that fails fails the measurement, though the silent request answered at once.
 #[test]
 #[should_panic(expected = "the model of tiny did not load")]
@@ -410,6 +420,7 @@ fn a_failed_load_fails_the_measurement() {
         fails: true,
         preloaded: false.into(),
     });
+    let mut time = fake_times(&[100.0, 1.0]);
     load_once(
         &t,
         Path::new("/m"),
@@ -417,25 +428,28 @@ fn a_failed_load_fails_the_measurement() {
         "tiny",
         &[0.5; 160],
         &[0.5; 160],
+        &mut time,
     );
 }
 
+/// A pure check: the sample is the silent request after the preload less the same request warm.
 #[test]
 fn a_load_that_worked_gives_its_sample() {
     let t: Arc<dyn Transcriber> = Arc::new(FakeLoad {
         fails: false,
         preloaded: false.into(),
     });
-    assert!(
-        load_once(
-            &t,
-            Path::new("/m"),
-            &Vad::Off,
-            "tiny",
-            &[0.5; 160],
-            &[0.5; 160]
-        ) >= 0.0
+    let mut time = fake_times(&[100.0, 1.0]);
+    let sample = load_once(
+        &t,
+        Path::new("/m"),
+        &Vad::Off,
+        "tiny",
+        &[0.5; 160],
+        &[0.5; 160],
+        &mut time,
     );
+    assert_eq!(sample, 99.0);
 }
 
 /// A pure check: the base dictations' process does real work, so its ceiling is three hang ceilings.
