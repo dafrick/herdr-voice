@@ -99,6 +99,13 @@ fn transcribe(t: &Arc<dyn Transcriber>, whisper: &Path, vad: &Vad, audio: &[f32]
     try_transcribe(t, whisper, vad, audio).expect("the transcription runs")
 }
 
+/// Milliseconds `f` takes, by the real clock: the measurements' timer, which the pure checks replace.
+fn timed(f: &mut dyn FnMut()) -> f64 {
+    let started = now();
+    f();
+    ms_since(started)
+}
+
 /// Milliseconds one transcription of `audio` takes.
 fn transcribe_ms(t: &Arc<dyn Transcriber>, whisper: &Path, vad: &Vad, audio: &[f32]) -> f64 {
     let started = now();
@@ -126,7 +133,17 @@ fn model_load_ms(role: &str) -> f64 {
     std::fs::read(&whisper).unwrap();
     let (typing, speech) = (fixture("noise-keyboard.wav"), fixture("speech.wav"));
     let samples = (0..MODEL_SAMPLES)
-        .map(|_| load_once(&transcriber(), &whisper, &vad(), role, &typing, &speech))
+        .map(|_| {
+            load_once(
+                &transcriber(),
+                &whisper,
+                &vad(),
+                role,
+                &typing,
+                &speech,
+                &mut timed,
+            )
+        })
         .collect();
     median(samples)
 }
@@ -141,6 +158,7 @@ fn load_once(
     role: &str,
     typing: &[f32],
     speech: &[f32],
+    time: &mut dyn FnMut(&mut dyn FnMut()) -> f64,
 ) -> f64 {
     let silence = vec![0.0; 16_000];
     assert_eq!(
@@ -148,16 +166,19 @@ fn load_once(
         Transcript::NoSpeech,
         "the VAD loads on typing alone"
     );
-    let started = now();
-    t.preload(&CheckedFile::unchecked(whisper));
-    let outcome = try_transcribe(t, whisper, vad, &silence);
-    let first = ms_since(started);
+    let mut outcome = None;
+    let first = time(&mut || {
+        t.preload(&CheckedFile::unchecked(whisper));
+        outcome = Some(try_transcribe(t, whisper, vad, &silence));
+    });
     assert_eq!(
         outcome,
-        Ok(Transcript::NoSpeech),
+        Some(Ok(Transcript::NoSpeech)),
         "the silent request after the preload of {role}"
     );
-    let warm = transcribe_ms(t, whisper, vad, &silence);
+    let warm = time(&mut || {
+        transcribe(t, whisper, vad, &silence);
+    });
     match try_transcribe(t, whisper, vad, speech) {
         Ok(Transcript::Text(text)) if !text.is_empty() => {}
         other => panic!("the model of {role} did not load: speech gave {other:?}"),
