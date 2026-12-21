@@ -114,6 +114,8 @@ export interface Night {
   metrics: Record<string, number>;
   /** The re-run of design 8: the last good night's commit (`base`) and tonight's (`head`), interleaved. */
   rerun?: { base: Record<string, number>; head: Record<string, number> };
+  /** The metrics left out of `metrics` tonight because their runs were too far apart. */
+  noisy?: string[];
 }
 
 /**
@@ -365,8 +367,6 @@ export function readReferenceBlock(body: string, metric: string): FrozenReferenc
 export interface NightFile extends Night {
   schema: 1;
   image?: string;
-  /** The metrics left out of `metrics` tonight because their runs were too far apart. */
-  noisy?: string[];
   runs: Record<string, number[]>;
 }
 
@@ -415,6 +415,7 @@ export function asNight(v: unknown): Night | undefined {
   if (!n || typeof n !== "object" || typeof n.source !== "string" || !isDate(n.night) || typeof n.valid !== "boolean") return undefined;
   if (typeof n.commit !== "string" || !/^[0-9a-f]{40}$/.test(n.commit)) return undefined;
   if (!n.metrics || typeof n.metrics !== "object" || !Object.values(n.metrics).every((x) => typeof x === "number" && Number.isFinite(x))) return undefined;
+  if (n.noisy !== undefined && (!Array.isArray(n.noisy) || !n.noisy.every((x) => typeof x === "string"))) return undefined;
   return n as Night;
 }
 

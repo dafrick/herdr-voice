@@ -55,7 +55,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
   Dispatch it once on `main` and link the summary in the pull request
 - [x] 3.3 The issues: `perf-regression` per metric (open, edit the body, one comment and close), the GitHub
   numbers next to the owner's, and the missing-run issue (`perf-missing`, assigned to `dafrick`, one comment
-  per further missed night, closed by the next valid night). `perf-watch.yml` and `just perf-watch-verify` find a
+  per further missed night, closed by the next valid night), and `perf-noisy` per metric noisy on three valid nights in a row. `perf-watch.yml` and `just perf-watch-verify` find a
   night with no run at all. `scripts/ci-issue.ts` gains a
   body and editing. Tests with a fake `gh`: no duplicate issue, no comment on an ongoing regression, one on recovery; for the missing-run issue: no run,
   a busy night, a refused payload, a second missed night that comments, and a valid night that closes it
@@ -75,7 +75,7 @@ One pull request per task. Each starts with a failing test. For a race, it start
     `allowed_signers` pull request; the manual steps only as a fallback for other machines; `scripts/perf/allowed_signers` and
     `night.schema.json`.
 - [ ] 3.5 The release gate, once 3.3 and 3.4 have run on real nights: `release-publish earful` and its dry run
-  refuse while a `perf-regression` issue is open, warn prominently after one or two missed nights, and refuse after three, with the count derived from the
+  refuse while a `perf-regression` or `perf-noisy` issue is open, warn prominently after one or two missed nights, and refuse after three, with the count derived from the
   artifacts (design 9). Tests with a fake `gh`: refused
   with the message of design 9, passing once the issue is closed, a warning after one and two missed nights, a refusal naming the nights after three, cleared by a valid night,
   nothing before the machine's first valid night, and the

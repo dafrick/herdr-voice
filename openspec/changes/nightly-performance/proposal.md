@@ -63,6 +63,6 @@ None. The latency promises in Earful's specs stay as they are; only where they a
   - `scripts/perf.ts` and `scripts/perf/`, which holds the machine's script, its systemd units, `machines.json`
     and the setup README;
   - `.github/workflows/perf.yml` and `perf-ingest.yml` and `perf-watch.yml`;
-  - the labels `perf-regression`, `perf-missing` and `perf-job`.
+  - the labels `perf-regression`, `perf-missing`, `perf-noisy` and `perf-job`.
 - **The owner:** sets up the machine and creates its fine-grained token.
 - **CI cost:** one GitHub job a night, skipped when `main` has not moved, plus one small ingest run a night.

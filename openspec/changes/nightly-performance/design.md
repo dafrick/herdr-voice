@@ -642,7 +642,10 @@ An invalid night is still stored and shown. It neither confirms nor clears a reg
 **A noisy metric.** A metric whose spread over the five runs, (max − min) / median, is above 20% and above its
 kind's floor (decision 8) is left out of that night, which is listed in the night's `noisy`. The floor keeps a
 millisecond of jitter on a few milliseconds from counting as noise. The night's other metrics still count, so one
-noisy metric does not cost a whole night.
+noisy metric does not cost a whole night. But a noisy metric is not compared, so one noisy on the gate's last three
+valid nights is a gate problem: it opens one `perf-noisy` issue for that metric, assigned to the owner, holding the
+fixed reason `noisy` and the metric's name only, and releases are refused while it is open. The next valid night that
+measures the metric closes it.
 
 ### 12. The GitHub workflow
 
