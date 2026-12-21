@@ -5,7 +5,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
 
 use earful::runtime::{self, ConnectionInfo};
 use futures_util::{SinkExt, StreamExt};
@@ -18,7 +17,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 pub mod hang;
 
-use hang::Fakes;
+use hang::{Fakes, HANG};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_earful");
 
@@ -111,23 +110,14 @@ impl TestEnv {
             .unwrap();
         let pid = child.id();
         self.children.push(child);
-        let info = wait_for(Duration::from_secs(5), || {
-            self.connection().filter(|i| i.pid == pid)
-        });
+        let info = wait_for(|| self.connection().filter(|i| i.pid == pid));
         info.expect("the service wrote no connection file")
     }
 
-    /// Waits for the last service started with [`serve`] to exit; returns its exit code.
-    pub fn wait_exit(&mut self, limit: Duration) -> Option<i32> {
+    /// Waits for the last service started with [`serve`] to exit, up to `HANG`; returns its exit code.
+    pub fn wait_exit(&mut self) -> Option<i32> {
         let child = self.children.last_mut()?;
-        let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().unwrap() {
-                return status.code();
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        None
+        wait_for(|| child.try_wait().unwrap()).and_then(|status| status.code())
     }
 
     pub fn connection(&self) -> Option<ConnectionInfo> {
@@ -161,18 +151,14 @@ impl Drop for TestEnv {
     }
 }
 
-/// Polls `f` until it gives a value or `limit` passes.
-pub fn wait_for<T>(limit: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
-    let deadline = Instant::now() + limit;
-    loop {
-        if let Some(value) = f() {
-            return Some(value);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// Polls `f` until it gives a value, up to `HANG`.
+pub fn wait_for<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    let mut value = None;
+    hang::wait(|| {
+        value = f();
+        value.is_some()
+    });
+    value
 }
 
 pub fn pid_alive(pid: u32) -> bool {
@@ -217,28 +203,31 @@ pub async fn send(ws: &mut Ws, value: Value) {
     ws.send(Message::text(value.to_string())).await.unwrap();
 }
 
-/// The next JSON text message, or `None` when the connection closes or `limit` passes.
-pub async fn recv(ws: &mut Ws, limit: Duration) -> Option<Value> {
-    let deadline = tokio::time::Instant::now() + limit;
-    loop {
-        match tokio::time::timeout_at(deadline, ws.next()).await {
-            Ok(Some(Ok(Message::Text(text)))) => return Some(serde_json::from_str(&text).unwrap()),
-            Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) | Err(_) => return None,
-            Ok(Some(Ok(_))) => {}
+/// The next JSON text message, or `None` when the connection closes or `HANG` passes.
+pub async fn recv(ws: &mut Ws) -> Option<Value> {
+    let next = async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(&text).unwrap()),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(_)) => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(HANG, next).await.ok().flatten()
 }
 
-/// True when the service closes the connection within `limit`.
-pub async fn closes(ws: &mut Ws, limit: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + limit;
-    loop {
-        match tokio::time::timeout_at(deadline, ws.next()).await {
-            Err(_) => return false,
-            Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) => return true,
-            Ok(Some(Ok(_))) => {}
+/// True when the service closes the connection, within `HANG`.
+pub async fn closes(ws: &mut Ws) -> bool {
+    let closed = async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            }
         }
-    }
+    };
+    tokio::time::timeout(HANG, closed).await.is_ok()
 }
 
 pub fn hello_request(token: &str, protocol: &str) -> Value {
@@ -259,9 +248,7 @@ pub async fn connect_hello(info: &ConnectionInfo) -> Ws {
 pub async fn connect_hello_as(info: &ConnectionInfo, name: &str) -> Ws {
     let mut ws = ws_connect(&info.url, None, None).await.unwrap();
     send(&mut ws, hello_request_as(&info.token, "1.0", name)).await;
-    let reply = recv(&mut ws, Duration::from_secs(2))
-        .await
-        .expect("hello reply");
+    let reply = recv(&mut ws).await.expect("hello reply");
     assert!(reply.get("result").is_some(), "hello failed: {reply}");
     ws
 }
@@ -273,7 +260,7 @@ pub async fn call(ws: &mut Ws, id: u64, method: &str, params: Value) -> Value {
     )
     .await;
     loop {
-        let reply = recv(ws, Duration::from_secs(2)).await.expect("reply");
+        let reply = recv(ws).await.expect("reply");
         if reply.get("id") == Some(&json!(id)) {
             return reply;
         }

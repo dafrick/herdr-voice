@@ -100,7 +100,8 @@ async fn until_event(
     let deadline = Instant::now() + limit;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let msg = recv(ws, left).await?;
+        // timing: the helper's own limit, which task 5.3 removes
+        let msg = tokio::time::timeout(left, recv(ws)).await.ok().flatten()?;
         if msg["method"] == method && pred(&msg["params"]) {
             return Some(msg["params"].clone());
         }
@@ -189,7 +190,7 @@ fn dictation_runs_through_its_states() {
         let mut result = None;
         let mut late_levels = 0;
         let outcome = loop {
-            let msg = recv(&mut ws, Duration::from_secs(3)).await.expect("events");
+            let msg = recv(&mut ws).await.expect("events");
             match msg["method"].as_str() {
                 Some("event.level") if stopped.elapsed() > Duration::from_millis(250) => {
                     late_levels += 1;
@@ -636,9 +637,9 @@ fn stop_waits_for_the_dictation_and_now_cancels_it() {
             .await
             .expect("delivered before the service exits");
         assert_eq!(result["text"], "before exit");
-        assert!(closes(&mut ws, Duration::from_secs(2)).await);
+        assert!(closes(&mut ws).await);
     });
-    assert_eq!(env.wait_exit(Duration::from_secs(2)), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
 
     let file = env.root.join("ses-script.json");
     let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
@@ -646,9 +647,9 @@ fn stop_waits_for_the_dictation_and_now_cancels_it() {
         let mut ws = connect_hello(&info).await;
         start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "service.stop", json!({"now": true})).await;
-        assert!(closes(&mut ws, Duration::from_secs(2)).await);
+        assert!(closes(&mut ws).await);
     });
-    assert_eq!(env.wait_exit(Duration::from_secs(2)), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
     assert!(env.runtime_files().iter().all(|f| f == "last.json"));
 }
 
@@ -666,7 +667,7 @@ fn crash_while_recording_closes_connections_and_leaves_no_session() {
             .status()
             .unwrap();
         assert!(
-            closes(&mut ws, Duration::from_secs(2)).await,
+            closes(&mut ws).await,
             "the client sees the connection close"
         );
     });
@@ -692,7 +693,7 @@ fn cli_starts_finishes_cancels_and_shows_the_last_result() {
     assert_eq!(busy["error"]["code"], "busy");
     let (code, finished) = env.run_json(&["finish", "--json"]);
     assert_eq!((code, finished), (0, json!({})));
-    let last = wait_for(Duration::from_secs(2), || {
+    let last = wait_for(|| {
         let (_, last) = env.run_json(&["last", "--json"]);
         (!last.is_null()).then_some(last)
     })
@@ -714,7 +715,7 @@ fn cli_starts_finishes_cancels_and_shows_the_last_result() {
     // With the service gone, `earful last` reads the kept result and starts nothing.
     let (code, _) = env.run_json(&["service", "stop", "--json"]);
     assert_eq!(code, 0);
-    let _ = env.wait_exit(Duration::from_secs(2));
+    let _ = env.wait_exit();
     let (code, last) = env.run_json(&["last", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(last["text"], "from the cli");
@@ -771,7 +772,7 @@ fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
     }
     let (_, status) = env.run_json(&["status", "--json"]);
     assert_eq!(status["state"]["sessions"][0]["state"], "starting");
-    let recording = wait_for(Duration::from_secs(3), || {
+    let recording = wait_for(|| {
         let (_, status) = env.run_json(&["status", "--json"]);
         (status["state"]["sessions"][0]["state"] == "recording").then_some(())
     });
@@ -781,7 +782,7 @@ fn cli_start_says_still_starting_when_the_microphone_is_slower_than_the_wait() {
     );
     let (code, finished) = env.run_json(&["finish", "--json"]);
     assert_eq!(code, 0, "{finished}");
-    let last = wait_for(Duration::from_secs(2), || {
+    let last = wait_for(|| {
         let (_, last) = env.run_json(&["last", "--json"]);
         (!last.is_null()).then_some(last)
     })
@@ -941,7 +942,7 @@ fn signal_during_transcription_cancels_and_exits_at_once() {
                 .args([signal, &info.pid.to_string()])
                 .status()
                 .unwrap();
-            assert_eq!(env.wait_exit(Duration::from_secs(5)), Some(0), "{signal}");
+            assert_eq!(env.wait_exit(), Some(0), "{signal}");
             assert!(
                 sent.elapsed() < SECOND,
                 "{signal}: exited after {:?}",
@@ -962,7 +963,7 @@ fn stop_now_during_transcription_cancels_and_exits_at_once() {
         // The cancel lands before the connections close.
         let outcome = ended(&mut ws, SECOND).await;
         assert_eq!(outcome["code"], "cancelled");
-        assert_eq!(env.wait_exit(Duration::from_secs(5)), Some(0));
+        assert_eq!(env.wait_exit(), Some(0));
         assert!(sent.elapsed() < SECOND, "exited after {:?}", sent.elapsed());
     });
 }
@@ -1361,7 +1362,7 @@ fn a_late_first_audio_is_not_a_lost_microphone() {
     assert!(begun.elapsed() >= Duration::from_millis(1500));
     let (code, finished) = env.run_json(&["finish", "--json"]);
     assert_eq!(code, 0, "{finished}");
-    let last = wait_for(Duration::from_secs(2), || {
+    let last = wait_for(|| {
         let (_, last) = env.run_json(&["last", "--json"]);
         (!last.is_null()).then_some(last)
     })
@@ -1384,7 +1385,7 @@ fn a_test_mode_build_reports_the_scripts_earful_version_or_a_fixed_default() {
     rt().block_on(async {
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&info.token, "1.0")).await;
-        let reply = recv(&mut ws, SECOND).await.unwrap();
+        let reply = recv(&mut ws).await.unwrap();
         assert_eq!(reply["result"]["service_version"], "7.8.9-test.1");
     });
     // `earful version` reads the script `EARFUL_TEST_SCRIPT` names.
@@ -1401,7 +1402,7 @@ fn a_test_mode_build_reports_the_scripts_earful_version_or_a_fixed_default() {
     rt().block_on(async {
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&info.token, "1.0")).await;
-        let reply = recv(&mut ws, SECOND).await.unwrap();
+        let reply = recv(&mut ws).await.unwrap();
         assert_eq!(reply["result"]["service_version"], "0.1.0");
     });
 }

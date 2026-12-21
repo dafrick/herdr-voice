@@ -138,9 +138,7 @@ async fn install(info: &ConnectionInfo, id: &str) -> Value {
     let reply = call(&mut ws, 2, "models.install", json!({ "id": id })).await;
     assert!(reply.get("result").is_some(), "{reply}");
     loop {
-        let msg = recv(&mut ws, Duration::from_secs(60))
-            .await
-            .expect("an install event");
+        let msg = recv(&mut ws).await.expect("an install event");
         let p = &msg["params"];
         if msg["method"] == "event.models"
             && p["id"] == id
@@ -442,10 +440,8 @@ fn killing_the_service_during_transcription_loses_nothing() {
             .unwrap(),
     );
     let pid = child.0.id();
-    let info = wait_for(Duration::from_secs(30), || {
-        env.connection().filter(|i| i.pid == pid)
-    })
-    .expect("the child service wrote no connection file");
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
+        .expect("the child service wrote no connection file");
     let last = rt().block_on(async {
         // One dictation delivered, so there is a last result to keep.
         let ended = dictate(&info, Then::Finish(AFTER_SPEECH)).await;
@@ -461,9 +457,7 @@ fn killing_the_service_during_transcription_loses_nothing() {
             json!({"jsonrpc": "2.0", "id": 3, "method": "dictation.finish", "params": {"id": id}});
         send(&mut ws, finish).await;
         loop {
-            let msg = recv(&mut ws, Duration::from_secs(10))
-                .await
-                .expect("events");
+            let msg = recv(&mut ws).await.expect("events");
             if msg["params"]["sessions"][0]["state"] == "transcribing" {
                 break;
             }

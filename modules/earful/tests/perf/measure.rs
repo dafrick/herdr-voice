@@ -92,7 +92,7 @@ pub fn within<T: Send + 'static>(
 /// The next event called `method` for which `want` holds; panics after the hang ceiling.
 pub async fn until_event(ws: &mut Ws, method: &str, want: impl Fn(&Value) -> bool) -> Value {
     loop {
-        let msg = recv(ws, HANG)
+        let msg = recv(ws)
             .await
             .unwrap_or_else(|| panic!("no {method} event"));
         if msg["method"] == method && want(&msg["params"]) {

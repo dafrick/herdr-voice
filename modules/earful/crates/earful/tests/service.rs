@@ -57,7 +57,7 @@ fn serve_writes_private_files_and_answers_hello() {
     runtime_rt().block_on(async {
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&info.token, "1.0")).await;
-        let reply = recv(&mut ws, SECOND).await.unwrap();
+        let reply = recv(&mut ws).await.unwrap();
         let result = &reply["result"];
         assert_eq!(result["protocol"], earful_proto::PROTOCOL_VERSION);
         assert_eq!(result["service_version"], reported_version());
@@ -221,24 +221,24 @@ fn first_message_must_be_hello_with_the_token() {
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, json!({"jsonrpc": "2.0", "id": 1, "method": "dictation.start", "params": {"sink": "return"}}))
             .await;
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
 
         // A token from an earlier start.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&"0".repeat(64), "1.0")).await;
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
 
         // No token at all.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, json!({"jsonrpc": "2.0", "id": 1, "method": "hello",
                              "params": {"client": {"name": "t", "version": "0"}, "protocol": "1.0"}}))
         .await;
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
 
         // A binary frame first.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         futures_util::SinkExt::send(&mut ws, tokio_tungstenite::tungstenite::Message::binary(vec![1, 2])).await.unwrap();
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
 
         // The service still serves a client with the token.
         let mut ws = connect_hello(&info).await;
@@ -281,13 +281,13 @@ fn a_first_message_over_4_kib_or_with_extra_members_is_refused() {
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, extra).await;
         assert!(
-            recv(&mut ws, SECOND).await.is_none(),
+            recv(&mut ws).await.is_none(),
             "a hello with an extra member was answered"
         );
         // A token longer than any the service makes.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&format!("{}0", info.token), "1.0")).await;
-        assert!(recv(&mut ws, SECOND).await.is_none());
+        assert!(recv(&mut ws).await.is_none());
         // Just under the limit is fine.
         let fits = format!(
             "{}{}",
@@ -298,10 +298,51 @@ fn a_first_message_over_4_kib_or_with_extra_members_is_refused() {
         futures_util::SinkExt::send(&mut ws, tokio_tungstenite::tungstenite::Message::text(fits))
             .await
             .unwrap();
-        let reply = recv(&mut ws, SECOND)
-            .await
-            .expect("a reply to a hello under 4 KiB");
+        let reply = recv(&mut ws).await.expect("a reply to a hello under 4 KiB");
         assert!(reply.get("result").is_some(), "{reply}");
+    });
+}
+
+#[test]
+fn the_helpers_wait_for_a_slow_service_up_to_the_hang_ceiling() {
+    // A fake service that answers hello 30 s late, on a paused clock: the clock jumps to the next timer whenever
+    // the runtime is idle, so this takes no real time. A helper with a shorter limit than the ceiling fails here.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let info = ConnectionInfo {
+            url: format!("ws://{}", listener.local_addr().unwrap()),
+            token: "t".into(),
+            pid: std::process::id(),
+        };
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let hello = recv(&mut ws).await.expect("hello");
+            // timing: the fake's delay, on the paused clock
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            send(
+                &mut ws,
+                json!({"jsonrpc": "2.0", "id": hello["id"], "result": {}}),
+            )
+            .await;
+            let status = recv(&mut ws).await.expect("a call");
+            // timing: the fake's delay, on the paused clock
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            send(
+                &mut ws,
+                json!({"jsonrpc": "2.0", "id": status["id"], "result": {}}),
+            )
+            .await;
+            closes(&mut ws).await;
+        });
+        let mut ws = connect_hello(&info).await;
+        let reply = call(&mut ws, 2, "dictation.status", json!({})).await;
+        assert_eq!(reply["result"], json!({}));
     });
 }
 
@@ -313,16 +354,14 @@ fn a_typed_hello_still_answers_slow_clients_and_later_protocols() {
         // A client from a later protocol is told so before the close, so it can ask the person to update.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         send(&mut ws, hello_request(&info.token, "99.0")).await;
-        let reply = recv(&mut ws, SECOND).await.expect("a version error reply");
+        let reply = recv(&mut ws).await.expect("a version error reply");
         assert!(reply.get("error").is_some(), "{reply}");
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
         // A client that waits 100 ms after the handshake is still in time.
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         send(&mut ws, hello_request(&info.token, "1.0")).await;
-        let reply = recv(&mut ws, SECOND)
-            .await
-            .expect("a reply to a slow hello");
+        let reply = recv(&mut ws).await.expect("a reply to a slow hello");
         assert!(reply.get("result").is_some(), "{reply}");
     });
 }
@@ -394,7 +433,7 @@ fn oversize_message_closes_only_that_connection() {
             tokio_tungstenite::tungstenite::Message::text(big),
         )
         .await;
-        assert!(closes(&mut ws, 2 * SECOND).await);
+        assert!(closes(&mut ws).await);
         // Just under the limit is fine.
         let fits = format!(
             r#"{{"jsonrpc":"2.0","id":3,"method":"dictation.status","params":{{"x":"{}"}}}}"#,
@@ -402,7 +441,7 @@ fn oversize_message_closes_only_that_connection() {
         );
         let mut ws = connect_hello(&info).await;
         send(&mut ws, serde_json::from_str(&fits).unwrap()).await;
-        assert!(recv(&mut ws, 2 * SECOND).await.is_some());
+        assert!(recv(&mut ws).await.is_some());
         let status = call(&mut other, 9, "dictation.status", json!({})).await;
         assert!(status.get("result").is_some());
     });
@@ -418,12 +457,11 @@ fn protocol_versions_are_negotiated() {
             async move {
                 let mut ws = ws_connect(&info.url, None, None).await.unwrap();
                 send(&mut ws, hello_request(&info.token, protocol)).await;
-                let reply = recv(&mut ws, SECOND).await.unwrap();
-                let closed = closes(&mut ws, SECOND).await;
-                (reply, closed)
+                let reply = recv(&mut ws).await.unwrap();
+                (reply, ws)
             }
         };
-        let (reply, closed) = ask("1.9").await;
+        let (reply, mut ws) = ask("1.9").await;
         assert_eq!(reply["error"]["code"], 1001);
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
         assert_eq!(
@@ -431,14 +469,14 @@ fn protocol_versions_are_negotiated() {
             earful_proto::PROTOCOL_VERSION
         );
         assert_eq!(reply["error"]["data"]["client_protocol"], "1.9");
-        assert!(closed);
+        assert!(closes(&mut ws).await);
         let (reply, _) = ask("2.0").await;
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_old");
-        let (reply, closed) = ask("0.9").await;
+        let (reply, mut ws) = ask("0.9").await;
         assert_eq!(reply["error"]["code"], 1002);
         assert_eq!(reply["error"]["data"]["code"], "protocol_too_new");
         assert_eq!(reply["error"]["data"]["client_protocol"], "0.9");
-        assert!(closed);
+        assert!(closes(&mut ws).await);
         let (reply, _) = ask("1.0.7").await;
         assert_eq!(reply["result"]["protocol"], earful_proto::PROTOCOL_VERSION);
     });
@@ -480,7 +518,7 @@ fn dispatch_answers_every_method() {
         .await;
         assert_eq!(again["error"]["code"], -32600);
         send(&mut ws, json!("not an object")).await;
-        let invalid = recv(&mut ws, SECOND).await.unwrap();
+        let invalid = recv(&mut ws).await.unwrap();
         assert_eq!(invalid["error"]["code"], -32600);
         // A notification gets no reply; the next call still does.
         send(
@@ -524,13 +562,13 @@ fn a_connection_that_followed_events_logs_who_closed_it() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
         .expect("the service wrote no connection file");
     runtime_rt().block_on(async {
         let mut ws = connect_hello_as(&info, "popup").await;
         call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
         ws.send(Message::Close(None)).await.unwrap();
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
         let mut once = connect_hello_as(&info, "one-shot").await;
         call(&mut once, 2, "dictation.status", json!({})).await;
         drop(once);
@@ -567,14 +605,14 @@ fn downloads_use_the_proxy_from_the_environment_and_log_it_without_credentials()
         .spawn()
         .unwrap();
     let pid = child.id();
-    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
         .expect("the service wrote no connection file");
     runtime_rt().block_on(async {
         let mut ws = connect_hello(&info).await;
         let reply = call(&mut ws, 2, "models.install", json!({"id": "tiny"})).await;
         assert!(reply.get("result").is_some(), "{reply}");
     });
-    let connects = wait_for(10 * SECOND, || {
+    let connects = wait_for(|| {
         let seen = proxy.seen();
         (!seen.is_empty()).then_some(seen)
     })
@@ -606,7 +644,7 @@ fn a_socks_proxy_alone_fails_the_download_instead_of_going_direct() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let info = wait_for(5 * SECOND, || env.connection().filter(|i| i.pid == pid))
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
         .expect("the service wrote no connection file");
     let detail = runtime_rt().block_on(async {
         let mut ws = connect_hello(&info).await;
@@ -620,7 +658,7 @@ fn a_socks_proxy_alone_fails_the_download_instead_of_going_direct() {
         let reply = call(&mut ws, 3, "models.install", json!({"id": "tiny"})).await;
         assert!(reply.get("result").is_some(), "{reply}");
         loop {
-            let event = recv(&mut ws, 10 * SECOND).await.expect("no failed event");
+            let event = recv(&mut ws).await.expect("no failed event");
             if event["method"] == "event.models" && event["params"]["state"] == "failed" {
                 return event["params"]["detail"].as_str().unwrap().to_string();
             }
@@ -821,7 +859,7 @@ fn stop_removes_connection_file_and_lock() {
     let (code, value) = env.run_json(&["service", "stop", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(value, json!({"running": false}));
-    assert_eq!(env.wait_exit(2 * SECOND), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
     assert!(!pid_alive(info.pid));
     assert_eq!(env.runtime_files(), Vec::<String>::new());
     // Stopping again is fine.
@@ -837,9 +875,9 @@ fn stop_now_closes_clients() {
         let mut watcher = connect_hello(&info).await;
         let (code, _) = env.run_json(&["service", "stop", "--now", "--json"]);
         assert_eq!(code, 0);
-        assert!(closes(&mut watcher, SECOND).await);
+        assert!(closes(&mut watcher).await);
     });
-    assert_eq!(env.wait_exit(2 * SECOND), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
     assert_eq!(env.runtime_files(), Vec::<String>::new());
 }
 
@@ -853,12 +891,12 @@ fn idle_exit_closes_connected_clients() {
         call(&mut ws, 2, "events.subscribe", json!({"topics": ["state"]})).await;
         let started = Instant::now();
         assert!(
-            closes(&mut ws, 3 * SECOND).await,
+            closes(&mut ws).await,
             "the idle service kept the connection open"
         );
         assert!(started.elapsed() >= Duration::from_millis(500));
     });
-    assert_eq!(env.wait_exit(2 * SECOND), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
     assert!(env.connection().is_none());
     assert_eq!(env.runtime_files(), Vec::<String>::new());
 }
@@ -871,7 +909,7 @@ fn signal_stops_cleanly() {
         .arg(info.pid.to_string())
         .status()
         .unwrap();
-    assert_eq!(env.wait_exit(2 * SECOND), Some(0));
+    assert_eq!(env.wait_exit(), Some(0));
     assert_eq!(env.runtime_files(), Vec::<String>::new());
 }
 
@@ -1005,12 +1043,17 @@ mod events {
         (info, hub, handle)
     }
 
+    /// The events that come within `limit`: a "nothing arrives" window, until barriers replace it
+    /// (nightly-performance task 6.2).
     async fn events_within(ws: &mut Ws, limit: Duration) -> Vec<Value> {
         let mut out = Vec::new();
-        let deadline = Instant::now() + limit;
-        while let Some(msg) = recv(ws, deadline.saturating_duration_since(Instant::now())).await {
-            out.push(msg);
-        }
+        let gather = async {
+            while let Some(msg) = recv(ws).await {
+                out.push(msg);
+            }
+        };
+        // timing: a "nothing arrives" window, until its barrier (task 6.2)
+        let _ = tokio::time::timeout(limit, gather).await;
         out
     }
 
@@ -1103,9 +1146,9 @@ mod events {
         tokio::time::sleep(Duration::from_millis(300)).await;
         hub.publish_result(id, result);
         hub.update_state(|s| s.last_outcome = Some(outcome));
-        let first = recv(&mut ws, SECOND).await.expect("an event");
+        let first = recv(&mut ws).await.expect("an event");
         assert_eq!(first["method"], "event.result", "{first}");
-        let second = recv(&mut ws, SECOND).await.expect("an event");
+        let second = recv(&mut ws).await.expect("an event");
         assert_eq!(second["method"], "event.state", "{second}");
     }
 
@@ -1169,7 +1212,7 @@ mod events {
             });
             let mut got_result = false;
             loop {
-                let msg = recv(&mut ws, SECOND).await.expect("an event");
+                let msg = recv(&mut ws).await.expect("an event");
                 if msg["method"] == "event.result" {
                     got_result = true;
                 } else if msg["params"]["last_outcome"]["id"] == session.as_str() {
@@ -1203,7 +1246,7 @@ mod events {
         // One change goes out at once.
         let changed = Instant::now();
         hub.update_state(|s| s.needs = vec![Need::Model]);
-        let first = recv(&mut ws, SECOND).await.unwrap();
+        let first = recv(&mut ws).await.unwrap();
         assert_eq!(first["method"], "event.state");
         assert_eq!(first["params"]["needs"], json!(["model"]));
         // The service tells `sent` once the write is done, which the client need not wait for.
@@ -1305,7 +1348,7 @@ mod events {
             id: "s1".into(),
             levels: [0.5; 8],
         });
-        let event = recv(&mut ws, SECOND).await.unwrap();
+        let event = recv(&mut ws).await.unwrap();
         assert_eq!(event["method"], "event.level");
         assert_eq!(event["params"]["id"], "s1");
         assert!(
@@ -1357,7 +1400,7 @@ mod events {
             outcome,
         };
         hub.publish_result(id, result);
-        let event = recv(&mut owner, SECOND).await.unwrap();
+        let event = recv(&mut owner).await.unwrap();
         assert_eq!(event["method"], "event.result");
         assert_eq!(event["params"]["text"], "hello world");
         assert!(
@@ -1389,7 +1432,7 @@ mod events {
             total_bytes: 100,
             detail: None,
         });
-        let event = recv(&mut ws, SECOND).await.unwrap();
+        let event = recv(&mut ws).await.unwrap();
         assert_eq!(event["method"], "event.models");
         assert_eq!(event["params"]["received_bytes"], 10);
         assert!(
@@ -1468,7 +1511,7 @@ mod events {
         let (info, _hub, handle) = start(|_| {}).await;
         let mut ws = connect_hello(&info).await;
         handle.request_stop(false);
-        assert!(closes(&mut ws, SECOND).await);
+        assert!(closes(&mut ws).await);
     }
 }
 
@@ -1564,7 +1607,7 @@ fn pre_hello_connections_time_out() {
         // Started before the connect, so the service's 500 ms (from its accept) all fall inside the measurement.
         let started = Instant::now();
         let mut ws = ws_connect(&info.url, None, None).await.unwrap();
-        assert!(closes(&mut ws, 4 * SECOND).await);
+        assert!(closes(&mut ws).await);
         let waited = started.elapsed();
         assert!(
             waited >= Duration::from_millis(500) && waited < Duration::from_secs(2),
@@ -1596,11 +1639,14 @@ async fn idle_sockets_cannot_take_the_slots_of_clients() {
     let status = call(&mut newcomer, 2, "dictation.status", json!({})).await;
     assert!(status.get("result").is_some());
     assert!(
-        closes(&mut idle[0], 4 * SECOND).await,
+        closes(&mut idle[0]).await,
         "the oldest idle connection was not closed for the newcomer"
     );
     assert!(
-        !closes(&mut idle[15], Duration::from_millis(300)).await,
+        // timing: a "nothing arrives" window, until its barrier (nightly-performance task 6.2)
+        tokio::time::timeout(Duration::from_millis(300), closes(&mut idle[15]))
+            .await
+            .is_err(),
         "a newer idle connection was closed"
     );
     // A client that already said hello keeps working.
@@ -1615,7 +1661,7 @@ async fn idle_sockets_cannot_take_the_slots_of_clients() {
     }
     let mut extra = ws_connect(&info.url, None, None).await.unwrap();
     send(&mut extra, hello_request(&info.token, "1.0")).await;
-    assert!(closes(&mut extra, SECOND).await);
+    assert!(closes(&mut extra).await);
     let status = call(&mut clients[0], 3, "dictation.status", json!({})).await;
     assert!(status.get("result").is_some());
     clients.pop();
@@ -1664,7 +1710,7 @@ fn null_id_is_a_request() {
             json!({"jsonrpc": "2.0", "id": null, "method": "dictation.status"}),
         )
         .await;
-        let reply = recv(&mut ws, SECOND)
+        let reply = recv(&mut ws)
             .await
             .expect("a request with a null id gets a reply");
         assert_eq!(reply["id"], Value::Null);
@@ -1695,7 +1741,7 @@ fn fake_service(env: &TestEnv, code: i64, name: &'static str) -> std::thread::Jo
                     return;
                 };
                 let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else { continue };
-                let Some(hello) = recv(&mut ws, SECOND).await else { continue };
+                let Some(hello) = recv(&mut ws).await else { continue };
                 let reply = json!({"jsonrpc": "2.0", "id": hello["id"], "error": {
                     "code": code, "message": "mismatch",
                     "data": {"code": name, "service_protocol": "2.0.0", "client_protocol": "1.0"}}});

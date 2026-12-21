@@ -28,8 +28,6 @@ use fixture_http::Behaviour;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const SECOND: Duration = Duration::from_secs(1);
-
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -165,10 +163,8 @@ async fn subscribed(svc: &Svc, topics: Value) -> Ws {
 /// Collects `event.models` for `id` until it reaches `installed`, `failed` or `cancelled`.
 async fn progress_until_done(ws: &mut Ws, id: &str) -> Vec<(Instant, Value)> {
     let mut events = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let Some(msg) = recv(ws, left).await else {
+        let Some(msg) = recv(ws).await else {
             panic!("no final model event; got {events:?}");
         };
         if msg["method"] != "event.models" || msg["params"]["id"] != id {
@@ -736,7 +732,7 @@ async fn cancel_while_waiting_for_a_dictation_leaves_nothing_installed() {
     // It downloads and verifies, then waits for the dictation to end before it installs and selects.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let msg = recv(&mut ws, SECOND).await.expect("progress");
+        let msg = recv(&mut ws).await.expect("progress");
         if msg["params"]["state"] == "verifying" {
             break;
         }
@@ -1240,7 +1236,7 @@ async fn needs_follow_the_selected_model() {
     .await;
     assert_eq!(reply["result"]["model"], "tiny", "{reply}");
     let event = loop {
-        let msg = recv(&mut ws, SECOND).await.expect("a state event");
+        let msg = recv(&mut ws).await.expect("a state event");
         if msg["method"] == "event.state" && msg["params"]["needs"] == json!(["model"]) {
             break msg;
         }

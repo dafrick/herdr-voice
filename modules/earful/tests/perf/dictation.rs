@@ -57,7 +57,7 @@ fn level_arrivals(mut ws: Ws) -> Arc<Mutex<Vec<Instant>>> {
     let arrivals = Arc::new(Mutex::new(Vec::new()));
     let log = arrivals.clone();
     tokio::spawn(async move {
-        while let Some(msg) = recv(&mut ws, HANG).await {
+        while let Some(msg) = recv(&mut ws).await {
             if msg["method"] == "event.level" {
                 log.lock().unwrap().push(now());
             }
