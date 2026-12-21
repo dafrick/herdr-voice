@@ -442,3 +442,11 @@ test("the token's expiry warns from 14 days ahead", () => {
   assert.match(tokenWarning("2026-12-20 12:00:00 UTC", now) ?? "", /expired on 2026-12-20/);
   assert.equal(tokenWarning(undefined, now), undefined);
 });
+
+test("an owner's night that leaves a metric noisy for the third time opens its perf-noisy issue, assigned to the owner", () => {
+  const f = new FakeGitHub();
+  const noisy = (n: number) => night(n, 0, { metrics: {}, noisy: ["exit_ms"] });
+  reportOwnerNight(f.gh, repo, "dafrick", metrics, [...steady(10), noisy(11), noisy(12), noisy(13)]);
+  const issue = f.issues.find((i) => i.labels.includes("perf-noisy"));
+  assert.deepEqual(issue?.assignees, ["dafrick"]);
+});
