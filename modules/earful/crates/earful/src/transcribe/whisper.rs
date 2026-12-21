@@ -723,9 +723,14 @@ fn load(path: &Path, source: &Path, file: Option<FileId>, threads: i32) -> Resul
 }
 
 /// Threads for inference: half the CPUs this process may use ([`threads_for`]). `available_parallelism` counts
-/// those the affinity mask and the cgroup quota allow; when it cannot tell, 4.
+/// those the affinity mask and the cgroup quota allow.
 fn threads() -> i32 {
-    std::thread::available_parallelism().map_or(4, |n| threads_for(n.get()))
+    threads_from(std::thread::available_parallelism().ok().map(|n| n.get()))
+}
+
+/// [`threads_for`] the CPU count, or for 4 CPUs when it cannot be read: the same rule, so 2 threads.
+fn threads_from(cpus: Option<usize>) -> i32 {
+    threads_for(cpus.unwrap_or(4))
 }
 
 /// Half of `cpus`, at least 1 and at most 8 (more rarely helps ggml). ggml's threads wait for each other at every
