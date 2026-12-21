@@ -39,7 +39,7 @@ impl TestEnv {
         }
         fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
         TestEnv {
-            fakes: Fakes::new(&root),
+            fakes: Fakes::new(),
             root,
             children: Vec::new(),
         }

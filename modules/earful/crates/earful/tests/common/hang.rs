@@ -1,7 +1,6 @@
 //! The hang ceiling, and fakes that block forever (nightly-performance design, "(c)"). Shared by the service tests
 //! (`common`) and the unit tests in `src/` (`crate::hang`).
 
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
@@ -42,60 +41,91 @@ pub fn left_behind(name: &str, value: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Records the fakes a test started, each in its own process group, and kills those groups when dropped: a test
-/// that fails or panics part way leaves no fake behind. A test keeps it in its scratch guard.
+/// Kills the fakes a test started, each in its own process group, when dropped: a test that fails or panics part
+/// way leaves no fake behind. A test keeps it in its scratch guard.
+///
+/// A fake that a product starts is found by a tag in its command line, which it carries from the moment it
+/// exists, so a fake that has not yet reached its own group is found too. A fake the test spawns itself is known
+/// by its pid, which is its group.
 pub struct Fakes {
-    groups: PathBuf,
+    tag: String,
+    spawned: std::sync::Mutex<Vec<i32>>,
 }
 
 impl Fakes {
-    /// Records into `dir`, the test's scratch folder.
-    pub fn new(dir: &Path) -> Fakes {
+    pub fn new() -> Fakes {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Fakes {
-            groups: dir.join("fake-groups"),
+            // A fixed width, so that no tag contains another. `sleep` adds it to `infinity`.
+            tag: format!("0.{:010}{n:06}", std::process::id()),
+            spawned: std::sync::Mutex::new(Vec::new()),
         }
     }
 
-    /// A shell command that blocks forever in a process group of its own, which is recorded. It keeps the pid of the
-    /// shell that runs it (`exec`, and `setsid` does not fork in a process that leads no group), so a product that
-    /// stops its child by pid still stops it. Use it as `…; exec <hang>` or `(<hang> &)`.
+    /// A shell command that blocks forever in a process group of its own. It keeps the pid of the shell that runs
+    /// it (`exec`, and `setsid` does not fork in a process that leads no group), so a product that stops its child
+    /// by pid still stops it. Use it as `…; exec <hang>` or `(<hang> &)`.
     pub fn hang(&self) -> String {
-        format!(
-            "setsid /bin/sh -c 'echo $$ >> \"$0\"; exec sleep infinity' '{}'",
-            self.groups.display()
-        )
+        format!("setsid sleep infinity {}", self.tag)
     }
 
-    /// Spawns `command` in a process group of its own, which is recorded.
+    /// Spawns `command` in a process group of its own.
     pub fn spawn(&self, command: &mut Command) -> Child {
-        use std::io::Write;
         use std::os::unix::process::CommandExt;
         let child = command.process_group(0).spawn().unwrap();
-        let mut groups = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.groups)
-            .unwrap();
-        writeln!(groups, "{}", child.id()).unwrap();
+        self.spawned.lock().unwrap().push(child.id() as i32);
         child
     }
 
-    /// The process groups recorded so far.
-    pub fn groups(&self) -> Vec<i32> {
-        std::fs::read_to_string(&self.groups)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| line.trim().parse().ok())
+    /// The running processes whose command line carries the tag.
+    fn tagged(&self) -> Vec<rustix::process::Pid> {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+            .filter(|pid| {
+                std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+                    line.windows(self.tag.len())
+                        .any(|w| w == self.tag.as_bytes())
+                })
+            })
+            .filter_map(rustix::process::Pid::from_raw)
             .collect()
     }
 
-    /// Kills the recorded groups. A scratch guard calls it before it removes the folder that holds the record.
+    /// Kills the fakes and their groups, and reaps those the test spawned.
     pub fn kill(&self) {
-        for group in self.groups() {
-            if let Some(group) = rustix::process::Pid::from_raw(group) {
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        use rustix::process::{Pid, Signal, getpgid, kill_process, kill_process_group, waitpid};
+        for pid in self.spawned.lock().unwrap().drain(..) {
+            if let Some(pid) = Pid::from_raw(pid) {
+                let _ = kill_process_group(pid, Signal::KILL);
+                let _ = waitpid(Some(pid), rustix::process::WaitOptions::empty());
             }
         }
+        let own = getpgid(None).ok();
+        wait(|| {
+            let tagged = self.tagged();
+            for pid in &tagged {
+                match getpgid(Some(*pid)) {
+                    // Not yet in a group of its own: it still runs the shell before `setsid`.
+                    Ok(group) if Some(group) != own => {
+                        let _ = kill_process_group(group, Signal::KILL);
+                    }
+                    _ => {
+                        let _ = kill_process(*pid, Signal::KILL);
+                    }
+                }
+            }
+            tagged.is_empty()
+        });
+    }
+}
+
+impl Default for Fakes {
+    fn default() -> Fakes {
+        Fakes::new()
     }
 }
 

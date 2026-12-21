@@ -816,7 +816,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("snk-clip-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let fakes = crate::hang::Fakes::new(&dir);
+            let fakes = crate::hang::Fakes::new();
             Scratch(dir, fakes)
         }
 
@@ -1249,6 +1249,34 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
+    #[test]
+    fn a_fake_that_has_not_reached_its_own_group_is_killed_too() {
+        // Started as a product starts one, and held before its `setsid` (its stdin is never written): the guard is
+        // dropped before the fake could say where it runs.
+        let fakes = crate::hang::Fakes::new();
+        let mut held = Command::new("/bin/sh")
+            .args(["-c", &format!("read -r _; exec {}", fakes.hang())])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _stdin = held.stdin.take();
+        drop(fakes);
+        let mut status = None;
+        crate::hang::wait(|| {
+            status = held.try_wait().unwrap();
+            status.is_some()
+        });
+        if status.is_none() {
+            let _ = held.kill();
+            let _ = held.wait();
+        }
+        assert_eq!(
+            status.and_then(|s| s.signal()),
+            Some(9),
+            "the held fake survived"
+        );
+    }
+
     /// Marks the processes of `a_failed_test_leaves_no_fake_behind`'s inner test, which inherit it.
     const LEFT_MARK: &str = "EARFUL_TEST_LEFT_BEHIND";
 
@@ -1259,6 +1287,7 @@ mod tests {
         let inner = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
+                "--ignored",
                 "sink::clipboard::tests::fails_with_its_fake_running",
             ])
             .env(LEFT_MARK, &mark)
@@ -1281,11 +1310,8 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "a_failed_test_leaves_no_fake_behind runs it, and expects it to fail"]
     fn fails_with_its_fake_running() {
-        // Only as `a_failed_test_leaves_no_fake_behind`'s inner test.
-        if std::env::var_os(LEFT_MARK).is_none() {
-            return;
-        }
         let s = Scratch::new("left-behind");
         let out = s.path("served");
         assert_eq!(
