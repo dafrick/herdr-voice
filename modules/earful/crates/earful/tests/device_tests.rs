@@ -122,7 +122,10 @@ async fn devices_event(
 ) -> Option<Value> {
     let deadline = Instant::now() + limit;
     loop {
-        let msg = recv(ws, deadline.saturating_duration_since(Instant::now())).await?;
+        // timing: the helper's own limit, which task 5.3 removes
+        let left = deadline.saturating_duration_since(Instant::now());
+        // timing: the helper's own limit, which task 5.3 removes
+        let msg = tokio::time::timeout(left, recv(ws)).await.ok().flatten()?;
         if msg["method"] == "event.devices" && pred(&msg["params"]) {
             return Some(msg["params"].clone());
         }
@@ -234,11 +237,8 @@ async fn a_dictation_that_starts_while_the_devices_open_ends_the_test() {
         .expect("the test ended");
     assert_eq!(ended["test_id"], id.as_str());
     // The dictation records, from one device, once the test's are closed.
-    let deadline = Instant::now() + 5 * SECOND;
     loop {
-        let msg = recv(&mut ws, deadline.saturating_duration_since(Instant::now()))
-            .await
-            .expect("a recording state");
+        let msg = recv(&mut ws).await.expect("a recording state");
         if msg["method"] == "event.state" && msg["params"]["sessions"][0]["state"] == "recording" {
             break;
         }
@@ -253,11 +253,8 @@ async fn a_dictation_that_starts_while_the_devices_open_ends_the_test() {
         json!({})
     );
     until_closed(&counts, 2 * SECOND).await;
-    let deadline = Instant::now() + 2 * SECOND;
     loop {
-        let msg = recv(&mut ws, deadline.saturating_duration_since(Instant::now()))
-            .await
-            .expect("the dictation ends");
+        let msg = recv(&mut ws).await.expect("the dictation ends");
         if msg["method"] == "event.state" && msg["params"]["sessions"] == json!([]) {
             break;
         }

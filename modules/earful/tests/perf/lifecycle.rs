@@ -65,7 +65,7 @@ async fn exit_ms() {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let info = wait_for(HANG, || env.connection().filter(|c| c.pid == pid))
+        let info = wait_for(|| env.connection().filter(|c| c.pid == pid))
             .expect("the service wrote no connection file");
         let mut ws = connect_hello(&info).await;
         let mut id = 10;
@@ -160,7 +160,7 @@ async fn cancel_ms_download() {
         call(&mut ws, 10 + i * 2, "models.install", json!({"id": "base"})).await;
         until_event(&mut ws, "event.models", |m| is_base(m, "downloading")).await;
         // The server has the request, so the read that waits is under way.
-        wait_for(HANG, || (fixture.seen().len() > seen).then_some(()))
+        wait_for(|| (fixture.seen().len() > seen).then_some(()))
             .expect("the download never reached the server");
         let cancelled = now();
         let reply = call(&mut ws, 11 + i * 2, "models.cancel", json!({"id": "base"})).await;

@@ -107,7 +107,9 @@ pub async fn dictate(info: &ConnectionInfo, then: Then) -> Ended {
             send(&mut ws, rpc(4, "dictation.cancel", json!({ "id": id }))).await;
             cancelled = true;
         }
-        let Some(msg) = recv(&mut ws, Duration::from_millis(5)).await else {
+        // timing: a poll interval for the finish and cancel above, not a limit
+        let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(5), recv(&mut ws)).await
+        else {
             continue;
         };
         match msg["method"].as_str() {
