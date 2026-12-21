@@ -268,7 +268,7 @@ test("machines.json is read strictly", () => {
     write([{ ...machine, window_utc }]);
     assert.throws(() => readMachines(file), /window_utc/, window_utc);
   }
-  write([{ ...machine, timezone: "Europe/Berlin" }]);
+  write([{ ...machine, timezone: "Etc/UTC" }]);
   assert.throws(() => readMachines(file), /timezone/);
   rmSync(dir, { recursive: true });
 });
