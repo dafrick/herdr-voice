@@ -63,8 +63,11 @@ function withFakeImport<T>(frame: string[], body: (dir: string, sandbox: (...arg
   const dir = mkdtempSync(join(tmpdir(), "hvt-sandbox-"));
   const name = `test-${basename(dir)}`;
   try {
+    // SOURCE_DATE_EPOCH, as the dev shell sets it, here too so the test holds outside it: ImageMagick then writes no
+    // clock time into a PNG, and two PNGs of one picture are the same bytes (it ignores a value of 0).
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HERDR_APP_SANDBOX: name, DISPLAY: ":0", SOURCE_DATE_EPOCH: "315532800" };
     const source = join(dir, "frame.png");
-    assert.equal(spawnSync("magick", [...frame, "-depth", "8", source]).status, 0);
+    assert.equal(spawnSync("magick", [...frame, "-depth", "8", source], { env }).status, 0);
     // import -display D -window Herdr [options] <out>: the window options dropped, the rest applied as import would.
     writeFileSync(join(dir, "import"), [
       "#!/usr/bin/env bash",
@@ -76,7 +79,6 @@ function withFakeImport<T>(frame: string[], body: (dir: string, sandbox: (...arg
     chmodSync(join(dir, "import"), 0o755);
     // A sandbox that is up has its folder; shot writes its full-size frame there.
     mkdirSync(`/var/tmp/herdr-app-${name}`, { recursive: true });
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, HERDR_APP_SANDBOX: name, DISPLAY: ":0" };
     const sandbox = (...args: string[]) => {
       const r = spawnSync("bash", [join(import.meta.dirname, "sandbox"), ...args], { encoding: "utf8", env });
       assert.equal(r.status, 0, r.stderr);
@@ -86,23 +88,6 @@ function withFakeImport<T>(frame: string[], body: (dir: string, sandbox: (...arg
     rmSync(dir, { recursive: true, force: true });
     rmSync(`/var/tmp/herdr-app-${name}`, { recursive: true, force: true });
   }
-}
-
-/**
- * A PNG's chunks without the times ImageMagick writes (tIME, and the date:create, date:modify and date:timestamp
- * text), which follow the clock and the input file's times: what is left is the picture and how it is stored.
- */
-function withoutTimes(png: Buffer): Buffer {
-  const kept: Buffer[] = [png.subarray(0, 8)];
-  for (let i = 8; i < png.length; ) {
-    const length = png.readUInt32BE(i);
-    const end = i + 12 + length;
-    const type = png.subarray(i + 4, i + 8).toString("latin1");
-    const text = png.subarray(i + 8, i + 8 + length).toString("latin1");
-    if (!(type === "tIME" || (type === "tEXt" && text.startsWith("date:")))) kept.push(png.subarray(i, end));
-    i = end;
-  }
-  return Buffer.concat(kept);
 }
 
 for (const [kind, frame] of Object.entries(frames)) {
@@ -121,7 +106,7 @@ for (const [kind, frame] of Object.entries(frames)) {
 
 // A window of many colours, as Herdr's always is (anti-aliased text). shot's full-size PNG of a window of a few colours
 // is a palette or 1-bit grey one, so its resize rounds a few pixels otherwise than the resize of grab's 24-bit frame.
-test("grab then encode makes the bytes shot makes, but for the times in them", { skip: noMagick }, () => {
+test("grab then encode makes the very bytes shot makes", { skip: noMagick }, () => {
   withFakeImport(frames.busy, (dir, sandbox) => {
     const shot = join(dir, "shot.png");
     const raw = join(dir, "raw.bmp");
@@ -129,6 +114,6 @@ test("grab then encode makes the bytes shot makes, but for the times in them", {
     sandbox("shot", shot);
     sandbox("grab", raw);
     sandbox("encode", raw, encoded);
-    assert.ok(withoutTimes(readFileSync(shot)).equals(withoutTimes(readFileSync(encoded))), "the screenshot differs from shot's");
+    assert.ok(readFileSync(shot).equals(readFileSync(encoded)), "the screenshot differs from shot's");
   });
 });
