@@ -102,7 +102,7 @@ Each task starts only once its metrics have been recorded on two nights of each 
   `device_levels`, `devices_event`, `until_closed`) lose their limit, and their call sites change
 - [x] 5.4 `E/src/session/tests.rs` (`wait_until` without a limit), `finish_within` in `E/src/audio/capture.rs`, and
   the unit ceilings of (c) in `src/`
-- [ ] 5.5 `herdr_sink.rs` and `x11_clipboard.rs`, including `text()` waiting up to the ceiling
+- [x] 5.5 `herdr_sink.rs` and `x11_clipboard.rs`, including `text()` waiting up to the ceiling
 - [ ] 5.6 The journeys: `waitMs` raised to 60 s, and the small ceilings in `lib/` and `j/helpers.ts`; clerical:
   the fixtures' `timeout = 1` and `cli-check`'s 10 s
 

@@ -12,7 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// The hang ceiling, shared with the other tests.
+#[path = "common/hang.rs"]
+#[expect(dead_code, reason = "this test uses only part of the hang helpers")]
+mod hang;
 
 use earful::sink::herdr::{HcConnector, HerdrSink};
 use earful::sink::{CheckError, Clipboard, ClipboardError, DeliverOptions, Sink};
@@ -262,12 +267,9 @@ fn path(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting until {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// Polls `done` until it holds, up to `HANG`.
+fn wait_until(what: &str, done: impl FnMut() -> bool) {
+    assert!(hang::wait(done), "timed out waiting until {what}");
 }
 
 /// Wait until `file` holds at least `want` bytes, and return what it holds.
@@ -610,7 +612,7 @@ fn names_are_refused_even_when_a_terminal_has_one() {
         "reviewer",
         "sh",
         "-c",
-        "sleep 30",
+        "exec sleep infinity",
     ]);
     assert!(named["address"].is_string());
     assert_eq!(

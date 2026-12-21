@@ -8,6 +8,11 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The hang ceiling, shared with the other tests.
+#[path = "common/hang.rs"]
+#[expect(dead_code, reason = "this test uses only part of the hang helpers")]
+mod hang;
+
 use earful::sink::{Clipboard, SystemClipboard};
 
 /// An Xvfb on `display` (`None`: a free one it picks); dropped, it is stopped.
@@ -48,15 +53,11 @@ impl Xvfb {
     /// Until the display's socket accepts connections.
     fn wait_ready(&self) {
         let socket = format!("/tmp/.X11-unix/X{}", self.display);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
-            assert!(
-                Instant::now() < deadline,
-                "Xvfb :{} did not start",
-                self.display
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert!(
+            hang::wait(|| std::os::unix::net::UnixStream::connect(&socket).is_ok()),
+            "Xvfb :{} did not start",
+            self.display
+        );
     }
 }
 
@@ -120,10 +121,10 @@ impl XClient {
     }
 
     /// What the clipboard's owner serves as UTF-8 text; `None` when nobody owns it or the owner does not answer
-    /// within half a second. Each read asks for a property of its own, so a late answer to an earlier read that
-    /// timed out is not taken for this one's.
+    /// within `HANG`. Each read asks for a property of its own, so a late answer to an earlier read that timed out
+    /// is not taken for this one's.
     fn text(&self) -> Option<String> {
-        self.text_within(Duration::from_millis(500))
+        self.text_within(hang::HANG)
     }
 
     /// [`XClient::text`], waiting up to `wait` for the answer.
@@ -205,15 +206,17 @@ impl XClient {
             .send_event(false, owner, EventMask::STRUCTURE_NOTIFY, event)
             .unwrap();
         self.conn.flush().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.text().is_some() {
-            assert!(
-                Instant::now() < deadline,
-                "arboard still serves after the DestroyNotify"
-            );
-        }
+        // A stopped owner shows only as silence, so each read here waits a short window for its answer.
+        assert!(
+            hang::wait(|| {
+                // timing: the stop shows only as silence: a window, not a limit
+                self.text_within(Duration::from_millis(500)).is_none()
+            }),
+            "arboard still serves after the DestroyNotify"
+        );
         assert_eq!(self.owner(), owner, "the owner changed instead of stopping");
         assert_eq!(
+            // timing: the stop shows only as silence: a window, not a limit
             self.text_within(Duration::from_secs(3)),
             None,
             "arboard still serves after the DestroyNotify"
@@ -229,13 +232,9 @@ fn use_display(xvfb: &Xvfb) {
     }
 }
 
-/// Polls `check` for up to five seconds.
-fn eventually(what: &str, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+/// Polls `check` until it holds, up to `HANG`.
+fn eventually(what: &str, check: impl FnMut() -> bool) {
+    assert!(hang::wait(check), "{what}");
 }
 
 #[test]
