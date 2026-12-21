@@ -96,8 +96,8 @@ test("in tests/perf only measure.rs reads the clock: elsewhere a marker does not
       `let t = ${instant}; ${marker} a helper of its own`,
       `${marker} marked above`,
       `let u = std::time::${instant};`,
-      `use std::time::Instant as Clock; let v = Clock::now(); ${marker} an alias`,
-      `let w = started.elapsed(); ${marker} elapsed too`,
+      `use std::time::${"Inst" + "ant as Clock"}; let v = ${"Clock::" + "now()"}; ${marker} an alias`,
+      `let w = started${".elap" + "sed()"}; ${marker} elapsed too`,
       `let ok = now(); // the guarded clock`,
     ].join("\n"),
   });
