@@ -367,6 +367,8 @@ export function readReferenceBlock(body: string, metric: string): FrozenReferenc
 export interface NightFile extends Night {
   schema: 1;
   image?: string;
+  /** When the machine's token expires, as GitHub said (design 10a). */
+  token_expires?: string;
   runs: Record<string, number[]>;
 }
 
@@ -425,7 +427,7 @@ export function asNight(v: unknown): Night | undefined {
  * the reference's 60 days: the nights before a step up keep it out of the reference. A run on another branch is never
  * downloaded, whatever the listing's filter said.
  */
-export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string, workflow = "perf.yml"): Night[] {
+export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_model?: string; today: string }, dir: string, workflow = "perf.yml", opts: { anyCpu?: boolean } = {}): Night[] {
   // Every page of the 90 days, newest first: two runs a day pass one page long before the oldest night expires.
   const since = new Date(Date.parse(`${want.today}T00:00:00Z`) - keptDays * 86_400_000).toISOString().slice(0, 10);
   type Run = { id: number; head_branch: string; event: string; created_at: string };
@@ -451,7 +453,8 @@ export function readWindow(gh: Gh, repo: string, want: { source: string; cpu_mod
       continue;
     }
     const n = asNight(parsed);
-    if (n && n.source === want.source && n.cpu_model === want.cpu_model) nights.push(n);
+    // One night per date: the newest run's (they are listed newest first), so a second copy never counts twice.
+    if (n && n.source === want.source && (opts.anyCpu || n.cpu_model === want.cpu_model) && !nights.some((m) => m.night === n.night)) nights.push(n);
   }
   return nights.sort((a, b) => a.night.localeCompare(b.night));
 }
@@ -549,12 +552,12 @@ function machine(): { source: string; cpu_model?: string; image?: string } {
 }
 
 /** On GitHub (with GH_TOKEN): the earlier nights of `about`'s source and CPU model, from `workflow`'s artifacts. */
-export function githubWindow(about: { source: string; cpu_model?: string }, workflow = "perf.yml"): Night[] | undefined {
+export function githubWindow(about: { source: string; cpu_model?: string }, workflow = "perf.yml", opts: { anyCpu?: boolean } = {}): Night[] | undefined {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo || !process.env.GH_TOKEN) return undefined;
   const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
   try {
-    return readWindow(ghCli, repo, { ...about, today: today() }, dir, workflow);
+    return readWindow(ghCli, repo, { ...about, today: today() }, dir, workflow, opts);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

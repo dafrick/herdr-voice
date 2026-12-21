@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read # the compare API: is the commit on main
-      checks: read # did the commit pass `required`
+      actions: read # did CI pass on the commit; the nights already stored
     env:
       EARFUL_PERF_NIGHT: ${{ inputs.night }}
       EARFUL_PERF_SIGNATURE: ${{ inputs.signature }}

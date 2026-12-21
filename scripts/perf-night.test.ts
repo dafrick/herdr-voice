@@ -99,6 +99,17 @@ test("the window reads every page of runs, so the oldest nights of the 90 days s
   rmSync(dir, { recursive: true });
 });
 
+test("the window keeps one night per date, the newest run's", () => {
+  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const { gh } = fakeGh([
+    { id: 2, branch: "main", created: "2026-12-20", night: { night: "2026-12-20", metrics: { exit_ms: 30 } } },
+    { id: 1, branch: "main", created: "2026-12-19", night: { night: "2026-12-20", metrics: { exit_ms: 10 } } },
+  ]);
+  const window = readWindow(gh, "o/r", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir);
+  assert.deepEqual(window.map((n) => n.metrics.exit_ms), [30]);
+  rmSync(dir, { recursive: true });
+});
+
 test("the owner's window comes from perf-ingest.yml's runs", () => {
   const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
   const owner = { source: "owner-1", cpu_model: info.cpu_model };
