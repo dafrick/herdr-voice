@@ -123,8 +123,9 @@ carry the same three levels as a dot or, for warnings, a warning icon.
 microphone. It has the last result (Copy, Copy without replacements, Insert again, Clear) and Earful's settings:
 microphone, model, language, vocabulary (terms Whisper should know), replacement rules (`from = to`, one per line)
 the recording limit, and when copied text is cleared from the clipboard (after 5 minutes unless you change it, if
-nothing else was copied since; "Keep" never clears it). Changes apply to the next dictation; closing the popup with
-unsaved changes asks first.
+nothing else was copied since; "Keep" never clears it), and what Earful runs on ("Run on": pick CPU if dictation is
+slow on the GPU). Changes apply to the next dictation, "Run on" once Save has restarted Earful; closing the popup
+with unsaved changes asks first.
 
 ## Privacy
 

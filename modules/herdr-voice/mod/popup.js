@@ -13,7 +13,7 @@ import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, settings, shared, theme, writeTextFile } from "herdr";
 import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, serviceHas, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
-import { EarfulUpdate, lockPath, parseLock, updateOffer } from "./lib/install.js";
+import { EarfulUpdate, lockPath, parseLock, stopService, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { NOTICE, OPT_OUT_KEY, PlacementError, micIn, placeMic } from "./lib/placement.js";
@@ -27,7 +27,7 @@ import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, copyRuns, popu
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { FLASH_MS, FOOTER_MS, afterAnswer, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
+import { BACKEND_CHOICES, FLASH_MS, FOOTER_MS, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -111,6 +111,13 @@ export class Popup {
     // setting (an older Earful still running).
     this.clearList = { open: false, highlight: null };
     this.clearS = null;
+    // "Run on" (`backend`, add-backend-setting design 6), the same way; null with an Earful without it.
+    this.backendList = { open: false, highlight: null };
+    this.backendChoice = null;
+    /** What the connected Earful runs on (`hello`'s `backend`). */
+    this.running = null;
+    /** After a Save that changed `backend`: "restarting" while Earful restarts, "pending" while it waits to. */
+    this.backendStep = null;
     /** The protocol the connected Earful reported in `hello`. */
     this.protocol = null;
     this.languageCode = "auto";
@@ -277,7 +284,7 @@ export class Popup {
 
   /** The settings that wait for Save, as the popup holds them now. */
   fields() {
-    return { model: this.model, language: this.languageCode, vocabulary: this.vocabulary.value(), rules: this.rules.value(), limit: this.limit.value(), clear: this.clearShown() ? this.clearS : undefined };
+    return { model: this.model, language: this.languageCode, vocabulary: this.vocabulary.value(), rules: this.rules.value(), limit: this.limit.value(), clear: this.clearShown() ? this.clearS : undefined, backend: this.backendShown() ? this.backendChoice : undefined };
   }
 
   /** Whether settings wait for Save (the microphone and the key never do: they are saved at once). */
@@ -304,6 +311,7 @@ export class Popup {
     this.languageList.open = false;
     this.modelList.open = false;
     this.clearList.open = false;
+    this.backendList.open = false;
     this.handle.focus();
     cx.notify();
   }
@@ -392,7 +400,10 @@ export class Popup {
     });
   }
 
-  /** Opens or closes the language list (`which` = "languageList"), the model list ("modelList") or the clear list ("clearList"). */
+  /**
+   * Opens or closes the language list (`which` = "languageList"), the model list ("modelList"), the clear list
+   * ("clearList") or the "Run on" list ("backendList").
+   */
   toggleList(which, cx) {
     this.handle.focus();
     // While a model downloads, the model row shows its progress and Cancel, not the list.
@@ -400,6 +411,7 @@ export class Popup {
     this.languageList.open = false;
     this.modelList.open = false;
     this.clearList.open = false;
+    this.backendList.open = false;
     this.keyList = { open: false, highlight: null };
     this[which] = { open, highlight: null };
     if (open && this.picker.open) {
@@ -437,6 +449,51 @@ export class Popup {
   pickClear(seconds, cx) {
     this.clearS = seconds;
     this.clearList = { open: false, highlight: null };
+    cx.notify();
+  }
+
+  /** Whether the connected Earful has the `backend` setting, so the popup shows "Run on". */
+  backendShown() {
+    return serviceHas(this.protocol, "backend") && typeof this.backendChoice === "string";
+  }
+
+  /** The "Run on" list's rows, with the one the arrow keys are on. */
+  backendRows() {
+    const on = this.backendList.highlight ?? this.backendChoice;
+    return BACKEND_CHOICES.map((r) => ({ ...r, on: r.value === on }));
+  }
+
+  pickBackend(value, cx) {
+    this.backendChoice = value;
+    this.backendList = { open: false, highlight: null };
+    cx.notify();
+  }
+
+  /** The line under "Run on" (lib/settings.js `backendApplied`). */
+  backendLine() {
+    return backendApplied({ running: this.running, restarting: this.backendStep === "restarting", pending: this.backendStep === "pending" });
+  }
+
+  /**
+   * After a Save that changed `backend`: Earful picks its build when it starts, so it is stopped and the popup
+   * connects again, which starts it (add-backend-setting design 4). Save is refused during a dictation; one another
+   * client started since keeps the old service until it ends ("pending"), and the drop then connects again.
+   */
+  async restartForBackend(cx) {
+    if (!this.found?.bin) return;
+    this.backendStep = "restarting";
+    cx.notify();
+    const stop = await stopService(exec, this.found.bin);
+    if (stop !== "stopped") {
+      this.backendStep = "pending";
+      this.handover = stop === "stopping";
+      cx.notify();
+      return;
+    }
+    this.link.drop();
+    this.service = null;
+    await this.load(cx, { again: true });
+    this.backendStep = null;
     cx.notify();
   }
 
@@ -569,9 +626,9 @@ export class Popup {
       this.answer("stop", cx);
       return true;
     }
-    for (const which of ["languageList", "modelList", "clearList"]) {
+    for (const which of ["languageList", "modelList", "clearList", "backendList"]) {
       if (!this[which].open) continue;
-      const rows = { languageList: () => this.languageRows(), modelList: () => this.modelRows(), clearList: () => this.clearRows() }[which]();
+      const rows = { languageList: () => this.languageRows(), modelList: () => this.modelRows(), clearList: () => this.clearRows(), backendList: () => this.backendRows() }[which]();
       const at = Math.max(0, rows.findIndex((r) => r.on));
       if ((k === "down" || k === "up") && rows.length) {
         const n = rows.length;
@@ -582,6 +639,7 @@ export class Popup {
       if (k === "enter" && rows[at]) {
         if (which === "languageList") this.pickLanguage(rows[at].value, cx);
         else if (which === "clearList") this.pickClear(rows[at].value, cx);
+        else if (which === "backendList") this.pickBackend(rows[at].value, cx);
         else this.pickModel(rows[at].value, cx);
         return true;
       }
@@ -596,6 +654,7 @@ export class Popup {
       g: () => this.toggleList("languageList", cx),
       m: () => this.toggleList("modelList", cx),
       b: () => this.clearShown() && this.toggleList("clearList", cx),
+      o: () => this.backendShown() && this.toggleList("backendList", cx),
       c: () => (this.download ? this.cancelDownload(cx) : this.result && this.run(cx, (cx) => this.act(cx, "copy"))),
       i: () => this.result && this.run(cx, (cx) => this.act(cx, "insert")),
       // S is "Run setup again"; Enter saves, as it does when the popup asks.
@@ -892,6 +951,9 @@ export class Popup {
         });
         this.service = typeof hello?.service_version === "string" ? hello.service_version : null;
         this.protocol = typeof hello?.protocol === "string" ? hello.protocol : null;
+        this.running = typeof hello?.backend === "string" ? hello.backend : null;
+        // A new service picked its build from the saved `backend`: a restart it waited for is done.
+        if (this.backendStep === "pending") this.backendStep = null;
         return client;
       });
       // The popup closed while it connected.
@@ -954,6 +1016,8 @@ export class Popup {
    * that does not answer in time proves nothing, so the popup connects. `handover`: an update's old service exited.
    */
   async afterDrop(cx, { handover, connectedAt, worked }) {
+    // Stopped on purpose for "Run on": restartForBackend connects again once the old service has exited.
+    if (this.backendStep === "restarting") return;
     const now = Date.now();
     const wait = handover ? 0 : this.reconnects.dropped(now, { worked });
     const say = (detail) => {
@@ -1096,6 +1160,7 @@ export class Popup {
       rules: rulesToText(config.rules),
       limit: String(config.limit_s ?? ""),
       clear: typeof config.clipboard_clear_s === "number" ? config.clipboard_clear_s : null,
+      backend: typeof config.backend === "string" ? config.backend : null,
     });
   }
 
@@ -1107,6 +1172,7 @@ export class Popup {
     this.rules.set_value(fields.rules);
     this.limit.set_value(fields.limit);
     if (fields.clear !== undefined) this.clearS = fields.clear;
+    if (fields.backend !== undefined) this.backendChoice = fields.backend;
   }
 
   async act(cx, what) {
@@ -1166,6 +1232,8 @@ export class Popup {
     };
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     if (this.clearShown()) patch.clipboard_clear_s = this.clearS;
+    if (this.backendShown()) patch.backend = this.backendChoice;
+    const backendBefore = this.backendShown() ? this.config?.backend : undefined;
     let saved = false;
     try {
       // A connection that closed under Save is made again, and Save runs again only if it was never sent: one sent
@@ -1185,6 +1253,8 @@ export class Popup {
       this.message = { level: "error", text: saveErrorText(e, { vocabulary: this.vocabulary.value(), rules: this.rules.value() }) };
     }
     cx.notify();
+    // Earful runs on what `backend` says only from its next start.
+    if (saved && backendBefore !== undefined && this.config?.backend !== backendBefore) await this.restartForBackend(cx);
     return saved;
   }
 
@@ -1248,6 +1318,11 @@ export class Popup {
     for (const r of this.clearList.open ? this.clearRows() : []) {
       out.push(`clear-row:${r.label}`);
       if (r.on) out.push(`on:clear-row:${r.label}`);
+    }
+    if (this.backendShown()) out.push(`run-on:${backendName(this.backendChoice)}`, this.backendLine());
+    for (const r of this.backendList.open ? this.backendRows() : []) {
+      out.push(`run-on-row:${r.label}`);
+      if (r.on) out.push(`on:run-on-row:${r.label}`);
     }
     return out;
   }
@@ -1712,6 +1787,13 @@ export class Popup {
           .child(heading("Clear copied text"))
           .child(dropdown("hv-clear", this.clearS ? `After ${clearName(this.clearS)}` : "Keep", this.clearList.open, "B", (cx) => this.toggleList("clearList", cx)))
           .when(this.clearList.open, (el) => el.child(listRows("hv-clear", this.clearRows(), (v, cx) => this.pickClear(v, cx)))),
+      )
+      .when(this.backendShown(), (el) =>
+        el
+          .child(heading("Run on"))
+          .child(dropdown("hv-backend", backendName(this.backendChoice), this.backendList.open, "O", (cx) => this.toggleList("backendList", cx)))
+          .when(this.backendList.open, (el) => el.child(listRows("hv-backend", this.backendRows(), (v, cx) => this.pickBackend(v, cx))))
+          .when(Boolean(this.backendLine()), (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child(this.backendLine()))),
       )
       .child(heading("Recording limit (seconds)"))
       .child(field(Input.new(this.limit).h(30)));

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, breakScript, expectSlot, floatBounds, mod, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
+import { agentReady, breakScript, expectSlot, floatBounds, mod, newService, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
@@ -37,8 +37,11 @@ async function catalogue(earful: Earful, { hold = [], broken = [] }: { hold?: st
  */
 const CLOSE_BUTTON = [836, 158] as const;
 
-/** The same dialog's "Clear" button under the last result, at (671, 270) in the screenshots. */
-const CLEAR_BUTTON = [781, 314] as const;
+/**
+ * The same dialog's "Clear" button under the last result: its centre, at (671, 284) in the screenshots. (671, 270)
+ * was its top edge, which a taller settings body (add-backend-setting's "Run on") moved out from under the click.
+ */
+const CLEAR_BUTTON = [781, 330] as const;
 
 /** Opens the popup with a right-click on the mic, as a person does. */
 async function rightClickMic(herdr: Herdr): Promise<void> {
@@ -300,6 +303,43 @@ test.describe("J1.6 Settings and the mic", () => {
       await savedAs(herdr, earful, "language", "de");
       await savedAs(herdr, earful, "limit_s", 120);
       await savedAs(herdr, earful, "model", "small");
+    });
+  });
+
+  test("Run on the CPU", async ({ herdr, journey, earful }) => {
+    // add-backend-setting: a GPU slower than the CPU. Earful in test mode runs on the CPU, so the line under "Run on"
+    // says so before and after; what changes is the setting, and the service that restarts to apply it.
+    await start(earful, "Unused");
+    await agentReady(herdr, journey);
+    await journey.you("open-settings-run-on", "You open the settings from the palette and scroll down to “Run on”", { branch: "run on" }, async () => {
+      await openSettings(herdr);
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+    });
+    await journey.check("run-on-automatic", "“Run on” says Automatic, and the line under it what Earful runs on now", async () => {
+      await expect(herdr).toShowInMod(popup, "run-on:Automatic");
+      await expect(herdr).toShowInMod(popup, "Now on the CPU");
+    });
+    const oldPid = servicePid(earful);
+    if (!oldPid) throw new Error("no service runs");
+    await journey.you("pick-cpu", "You press O, ↓ and Enter: CPU", async () => {
+      await herdr.key("o");
+      await expect(herdr).toShowInMod(popup, "run-on-row:GPU");
+      await herdr.key("Down");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+    });
+    await journey.you("save-run-on", "You press Enter: “Save”", async () => {
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
+    await journey.outcome("restarted-on-cpu", "CPU is saved, Earful restarts to apply it, and the settings connect again showing CPU", async () => {
+      await savedAs(herdr, earful, "backend", "cpu");
+      await newService(herdr, earful, oldPid);
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+      await expect(herdr).toShowInMod(popup, "Now on the CPU");
+      await expect(herdr).not.toShowInMod(popup, "Restarting Earful…");
+      await expect(herdr).not.toShowInMod(popup, SAVE_FAILED);
+      await expect(herdr).not.toShowInMod(popup, "Couldn't reach Earful");
     });
   });
 

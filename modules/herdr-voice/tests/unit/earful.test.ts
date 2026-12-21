@@ -508,4 +508,6 @@ test("a setting a later protocol added is used only with an Earful that has it",
   assert.equal(serviceHas("1.1.0", "clipboard_clear_s"), false, "an older Earful still running");
   assert.equal(serviceHas(null, "clipboard_clear_s"), false);
   assert.equal(serviceHas("1.2.0", "language"), false, "only settings listed in FIELDS_SINCE");
+  assert.equal(serviceHas("1.3.0", "backend"), true);
+  assert.equal(serviceHas("1.2.0", "backend"), false, "an rc.3 Earful has no backend setting");
 });

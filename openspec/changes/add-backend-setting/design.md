@@ -71,9 +71,10 @@ which refuses unknown keys, still reads a config this version saved unless the p
 ### 6. The popup
 
 "Run on" sits with the other settings that wait for Save, as a list like "Clear copied text": Automatic, CPU, GPU.
-Under it, one line: "Now on the GPU" or "Now on the CPU" from `hello.backend`, and after a change, "Applies when
-Earful restarts" until the restart is done. The list shows only with a 1.3 Earful. After Save, the footer says
-"Restarting Earful…" while it stops and connects again.
+Under it, one line: "Now on the GPU; on some laptops the CPU is faster" or "Now on the CPU", from `hello.backend`.
+After a Save that changed it, the line says "Restarting Earful…" while the popup stops Earful and connects again, or
+"Applies when Earful restarts" while another client's dictation holds the old service. The list shows only with a
+1.3 Earful.
 
 ## Risks
 
