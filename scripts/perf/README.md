@@ -11,7 +11,10 @@ timer, the token credential, the signing key, and a quiet night window. Nothing 
 
 The job measures code it has just built, which runs as the job's user. So the unit starts a copy of `nightly.sh`
 that the user cannot write, and the token reaches only `gh`: no build or measured process has it in its
-environment. The signing key is still readable by that user; a separate user for measuring is dafrick/agentos#39's.
+environment. The clone's git config is written again each night, and the fetch names a fixed URL.
+
+What is still open: the measured code runs as the job's user, so it can read the signing key and the token file, and
+could tamper with the clone between nights. A separate user for measuring (dafrick/agentos#39) closes all three.
 
 ## Adding a machine, or rotating its key
 

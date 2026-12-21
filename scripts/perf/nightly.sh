@@ -36,10 +36,14 @@ printf '%s' "$EARFUL_PERF_MACHINE" | grep -Eq '^owner-[a-z0-9-]{1,32}$' || fail 
 EARFUL_PERF_TOKEN_PATH="$token"
 export EARFUL_PERF_TOKEN_PATH EARFUL_PERF_SIGN_KEY EARFUL_PERF_MACHINE EARFUL_PERF_REPO
 cd "$EARFUL_PERF_REPO"
-# The job's own code is main's newest: only reviewed code runs here. Hooks and fsmonitor are off, whatever the
-# clone's .git/config says, and every tracked file and untracked one is put back, so nothing last night left runs.
+# The job's own code is main's newest: only reviewed code runs here. Hooks and fsmonitor are off, and every tracked
+# file and untracked one is put back, so nothing last night left runs.
+# The clone's config is written again each night: last night's code could have pointed the remote elsewhere, or
+# added a url rewrite or a filter. The fetch names the fixed URL.
+url=https://github.com/dafrick/herdr-voice.git
+printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/main:refs/remotes/origin/main\n' "$url" > .git/config
 git_() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
-git_ fetch --quiet origin main
+git_ fetch --quiet --no-tags "$url" +refs/heads/main:refs/remotes/origin/main
 git_ checkout --quiet --force --detach FETCH_HEAD
 git_ clean --quiet -ffd
 exec nix develop "$EARFUL_PERF_REPO" -c node scripts/perf-nightly.ts
