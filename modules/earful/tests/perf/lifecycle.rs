@@ -30,7 +30,7 @@ fn service_start_ms() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let output = wait_within(child, "service connect");
+        let output = wait_within(child, "service connect", HANG);
         samples.push(ms_since(started));
         let value: Value =
             serde_json::from_slice(&output.stdout).expect("service connect prints JSON");
@@ -87,7 +87,7 @@ async fn exit_ms() {
         let stopped = now();
         id += 1;
         call(&mut ws, id, "service.stop", json!({"now": true})).await;
-        let status = tokio::task::spawn_blocking(move || wait_within(child, "the service"))
+        let status = tokio::task::spawn_blocking(move || wait_within(child, "the service", HANG))
             .await
             .unwrap()
             .status;

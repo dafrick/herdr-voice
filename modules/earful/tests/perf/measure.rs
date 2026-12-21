@@ -28,8 +28,12 @@ pub fn now() -> Instant {
     Instant::now() // timing: what a measurement measures
 }
 
-/// Waits for `child` to exit; kills it and panics after the hang ceiling.
-pub fn wait_within(mut child: std::process::Child, what: &str) -> std::process::Output {
+/// Waits for `child` to exit; kills it and panics after `limit`, a hang ceiling.
+pub fn wait_within(
+    mut child: std::process::Child,
+    what: &str,
+    limit: Duration,
+) -> std::process::Output {
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel();
     let stdout = child.stdout.take();
@@ -44,7 +48,8 @@ pub fn wait_within(mut child: std::process::Child, what: &str) -> std::process::
             stderr: Vec::new(),
         }));
     });
-    match rx.recv_timeout(HANG) {
+    let got = rx.recv_timeout(limit); // timing: the hang ceiling the caller gives
+    match got {
         Ok(output) => output.unwrap(),
         Err(_) => {
             let _ = std::process::Command::new("kill")
