@@ -42,15 +42,88 @@ fn run(root: &Path, args: &[&str]) -> String {
 }
 
 fn run_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    run_logged(root, args, env).0
+}
+
+/// Runs the release's `earful` with its own config folder (`root/config`); returns stdout and stderr.
+fn run_logged(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (String, String) {
     let out = Command::new(root.join("earful"))
         .args(args)
         .env_remove("EARFUL_PROBE_VULKAN")
         .env_remove("EARFUL_VARIANT")
+        .env("XDG_CONFIG_HOME", root.join("config"))
         .envs(env.iter().copied())
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap()
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+/// Writes `config.toml` for the release at `root`.
+fn config(root: &Path, text: &str) {
+    let dir = root.join("config").join("earful");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("config.toml"), text).unwrap();
+}
+
+/// A release with a Vulkan build whose probe passes and records that it ran, and a v3 build.
+fn release_with_gpu(name: &str) -> PathBuf {
+    let probe = "if [ \"$EARFUL_PROBE_VULKAN\" = 1 ]; then touch \"$(dirname \"$0\")/probed\"; exit 0; fi\necho \"vulkan $*\"";
+    release(
+        name,
+        &[("earful-vulkan", probe), ("earful-v3", "echo \"v3 $*\"")],
+    )
+}
+
+#[test]
+fn backend_cpu_runs_a_cpu_build_without_probing() {
+    let root = release_with_gpu("backend-cpu");
+    config(&root, "backend = \"cpu\"\n");
+    let (out, log) = run_logged(&root, &["serve", "--help"], &[]);
+    if earful::variant::cpu_has_v3() {
+        assert_eq!(out, "v3 serve --help\n");
+    } else {
+        assert!(out.contains("Run the service in the foreground"), "{out}");
+    }
+    assert!(log.contains("backend = cpu in config.toml"), "{log}");
+    assert!(!root.join("libexec/probed").exists(), "the GPU was probed");
+}
+
+#[test]
+fn backend_gpu_without_a_device_warns_and_runs_on_the_cpu() {
+    let root = release(
+        "backend-gpu",
+        &[
+            ("earful-vulkan", &vulkan(1)),
+            ("earful-v3", "echo \"v3 $*\""),
+        ],
+    );
+    config(&root, "backend = \"gpu\"\n");
+    let (_, log) = run_logged(&root, &["serve", "--help"], &[]);
+    assert!(
+        log.contains("earful: warning: running the") && log.contains("no Vulkan device answered"),
+        "{log}"
+    );
+}
+
+#[test]
+fn earful_variant_wins_over_the_backend_setting() {
+    let root = release_with_gpu("backend-forced");
+    config(&root, "backend = \"cpu\"\n");
+    let (out, log) = run_logged(&root, &["serve"], &[("EARFUL_VARIANT", "vulkan")]);
+    assert_eq!(out, "vulkan serve\n");
+    assert!(log.contains("EARFUL_VARIANT asks for it"), "{log}");
+}
+
+#[test]
+fn a_config_that_is_not_valid_chooses_as_auto() {
+    // The service it starts refuses the file, naming the setting; the choice does not say it twice.
+    let root = release_with_gpu("backend-invalid");
+    config(&root, "backend = \"cpu\"\nlimit_s = 0\n");
+    assert_eq!(run(&root, &["serve"]), "vulkan serve\n");
 }
 
 /// A Vulkan build whose probe exits `probe`, and that prints its arguments otherwise.

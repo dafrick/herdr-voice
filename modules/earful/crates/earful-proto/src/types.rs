@@ -531,6 +531,24 @@ fn default_clipboard_clear_s() -> u32 {
     CLIPBOARD_CLEAR_S_DEFAULT
 }
 
+/// What the service should run on, as the person chose it (`Config.backend`). `hello`'s `backend` says what it
+/// does run on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendChoice {
+    /// The GPU through Vulkan when one answers, else the fastest CPU build.
+    #[default]
+    Auto,
+    /// The fastest CPU build for this CPU; the GPU is not tried.
+    Cpu,
+    /// The GPU through Vulkan; the CPU when no GPU answers, with a warning in the service's log.
+    Gpu,
+    /// A value from a later minor version that this version does not know. Never sent; the service refuses it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
 /// The service's settings, stored in `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
@@ -554,6 +572,11 @@ pub struct Config {
     /// 1.2.0; a 1.1 service's config, which lacks it, reads as the default, 300.
     #[serde(default = "default_clipboard_clear_s")]
     pub clipboard_clear_s: u32,
+    /// What the service runs on: `auto`, `cpu` or `gpu`. A release chooses its build when the service starts, so a
+    /// change applies when the service next starts. Since protocol 1.3.0; a 1.2 service's config, which lacks it,
+    /// reads as `auto`.
+    #[serde(default)]
+    pub backend: BackendChoice,
     /// Which clients may connect.
     pub clients: ClientsConfig,
 }
@@ -585,6 +608,9 @@ pub struct ConfigPatch {
     /// See `Config.clipboard_clear_s`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipboard_clear_s: Option<u32>,
+    /// See `Config.backend`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendChoice>,
     /// See `Config.clients`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clients: Option<ClientsPatch>,

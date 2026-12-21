@@ -29,7 +29,7 @@ pub(super) enum ConfigCommand {
     /// Change settings, each given as KEY=VALUE. A value is TOML (numbers, ["lists"], [{from = "a", to = "b"}]);
     /// anything else is taken as text. Refused while a dictation is active.
     #[command(
-        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, clients.allowed_origins.\n\nclipboard_clear_s: seconds until text Earful copied is cleared, if it is still on the clipboard (0 keeps it; on X11 and through wl-copy, not through Wayland data-control without wl-copy).\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run"
+        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, backend, clients.allowed_origins.\n\nclipboard_clear_s: seconds until text Earful copied is cleared, if it is still on the clipboard (0 keeps it; on X11 and through wl-copy, not through Wayland data-control without wl-copy).\n\nbackend: auto (the GPU when one answers, else the CPU), cpu or gpu. It applies when Earful next starts.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run\n  earful config set backend=cpu"
     )]
     Set {
         /// The settings to change.
@@ -94,6 +94,7 @@ const KEYS: &[&str] = &[
     "device",
     "idle_exit_s",
     "clipboard_clear_s",
+    "backend",
     "clients.allowed_origins",
 ];
 
@@ -101,7 +102,7 @@ const KEYS: &[&str] = &[
 /// still reaches an older service that is still running; that service would ignore such a key and reply as if it
 /// were saved, so `config set` refuses it there instead. `protocol-needs-check` accepts a key above
 /// `NEEDED_PROTOCOL` only when it is listed here.
-const KEYS_SINCE: &[(&str, &str)] = &[("clipboard_clear_s", "1.2")];
+const KEYS_SINCE: &[(&str, &str)] = &[("clipboard_clear_s", "1.2"), ("backend", "1.3")];
 
 /// Refuses `changes` that name a key the running service's protocol (`service`, from `hello`) lacks.
 fn refuse_unknown_to(service: &str, changes: &[String]) -> Result<(), Failure> {
@@ -122,6 +123,9 @@ fn refuse_unknown_to(service: &str, changes: &[String]) -> Result<(), Failure> {
     }
     Ok(())
 }
+
+/// What `config set` adds when it set `backend`.
+const BACKEND_APPLIES: &str = "\nbackend applies when Earful next starts: run `earful service stop`, and the next command starts it.\n";
 
 fn usage(message: String) -> Failure {
     Failure {
@@ -228,6 +232,7 @@ pub(super) fn config(command: ConfigCommand) -> Result<Output, Failure> {
                 output.text = format!("Would write:\n{}", output.text);
                 return Ok(output.next(&["earful config set (without --dry-run)"]));
             }
+            let backend = patch.backend;
             let config = with_service(|mut client| async move {
                 refuse_unknown_to(&client.hello.protocol, &changes)?;
                 client
@@ -235,9 +240,17 @@ pub(super) fn config(command: ConfigCommand) -> Result<Output, Failure> {
                     .await
                     .map_err(service_failure)
             })?;
-            let data = json!({"config": config});
+            // The build is chosen when the service starts (earful::variant), so a new backend waits for that.
+            let mut data = json!({"config": config});
+            if backend.is_some() {
+                data["note"] = json!(BACKEND_APPLIES);
+            }
             let mut output = config_output(&config, data);
             output.text = format!("Saved:\n{}", output.text);
+            if backend.is_some() {
+                output.text = format!("{}\n{BACKEND_APPLIES}\n", output.text);
+                return Ok(output.next(&["earful service stop", "earful status"]));
+            }
             Ok(output.next(&["earful config get"]))
         }
     }

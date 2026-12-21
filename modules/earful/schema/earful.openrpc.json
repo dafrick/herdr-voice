@@ -96,6 +96,27 @@
         ],
         "title": "Backend"
       },
+      "BackendChoice": {
+        "description": "What the service should run on, as the person chose it (`Config.backend`). `hello`'s `backend` says what it\ndoes run on.",
+        "oneOf": [
+          {
+            "const": "auto",
+            "description": "The GPU through Vulkan when one answers, else the fastest CPU build.",
+            "type": "string"
+          },
+          {
+            "const": "cpu",
+            "description": "The fastest CPU build for this CPU; the GPU is not tried.",
+            "type": "string"
+          },
+          {
+            "const": "gpu",
+            "description": "The GPU through Vulkan; the CPU when no GPU answers, with a warning in the service's log.",
+            "type": "string"
+          }
+        ],
+        "title": "BackendChoice"
+      },
       "ClientInfo": {
         "description": "The client that connects.",
         "properties": {
@@ -149,6 +170,11 @@
       "Config": {
         "description": "The service's settings, stored in `config.toml`.",
         "properties": {
+          "backend": {
+            "$ref": "#/components/schemas/BackendChoice",
+            "default": "auto",
+            "description": "What the service runs on: `auto`, `cpu` or `gpu`. A release chooses its build when the service starts, so a\nchange applies when the service next starts. Since protocol 1.3.0; a 1.2 service's config, which lacks it,\nreads as `auto`."
+          },
           "clients": {
             "$ref": "#/components/schemas/ClientsConfig",
             "description": "Which clients may connect."
@@ -215,6 +241,10 @@
       "ConfigPatch": {
         "description": "The settings to change; fields left out keep their value.",
         "properties": {
+          "backend": {
+            "$ref": "#/components/schemas/BackendChoice",
+            "description": "See `Config.backend`."
+          },
           "clients": {
             "$ref": "#/components/schemas/ClientsPatch",
             "description": "See `Config.clients`."
@@ -1385,7 +1415,7 @@
       "name": "Apache-2.0"
     },
     "title": "Earful protocol",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "methods": [
     {

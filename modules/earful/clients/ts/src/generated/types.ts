@@ -6,6 +6,12 @@
 export type Backend = "cpu" | "vulkan";
 
 /**
+ * What the service should run on, as the person chose it (`Config.backend`). `hello`'s `backend` says what it
+ * does run on.
+ */
+export type BackendChoice = "auto" | "cpu" | "gpu";
+
+/**
  * The client that connects.
  */
 export interface ClientInfo {
@@ -43,6 +49,12 @@ export interface ClientsPatch {
  * The service's settings, stored in `config.toml`.
  */
 export interface Config {
+  /**
+   * What the service runs on: `auto`, `cpu` or `gpu`. A release chooses its build when the service starts, so a
+   * change applies when the service next starts. Since protocol 1.3.0; a 1.2 service's config, which lacks it,
+   * reads as `auto`.
+   */
+  backend?: BackendChoice;
   /**
    * Which clients may connect.
    */
@@ -88,6 +100,10 @@ export interface Config {
  * The settings to change; fields left out keep their value.
  */
 export interface ConfigPatch {
+  /**
+   * See `Config.backend`.
+   */
+  backend?: BackendChoice;
   /**
    * See `Config.clients`.
    */

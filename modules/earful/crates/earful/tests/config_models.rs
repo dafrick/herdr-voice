@@ -1305,6 +1305,7 @@ async fn config_set_validates_writes_atomically_and_applies() {
         (json!({"device": ""}), "device"),
         (json!({"idle_exit_s": 0}), "idle_exit_s"),
         (json!({"clipboard_clear_s": 86_401}), "clipboard_clear_s"),
+        (json!({"backend": "fast"}), "backend"),
     ] {
         let reply = call(&mut ws, 2, "config.set", json!({ "patch": patch })).await;
         assert_eq!(reply["error"]["code"], 1011, "{patch}: {reply}");
@@ -1509,6 +1510,15 @@ fn cli_config_get_and_set() {
     assert_eq!(code, 2);
     let (_, value) = env.run_json(&["config", "get", "--json"]);
     assert_eq!(value["limit_s"], 120);
+
+    // The backend is chosen when the service starts: setting it says so.
+    let out = env.run(&["config", "set", "backend=cpu"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("backend: cpu"), "{text}");
+    assert!(text.contains("applies when Earful next starts"), "{text}");
+    let (_, value) = env.run_json(&["config", "get", "--json"]);
+    assert_eq!(value["backend"], "cpu");
     env.run(&["service", "stop", "--now"]);
 }
 

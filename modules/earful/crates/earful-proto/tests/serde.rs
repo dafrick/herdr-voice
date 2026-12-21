@@ -119,6 +119,10 @@ fn values_from_later_minor_versions_decode_as_unknown() {
         Backend::Unknown
     );
     assert_eq!(
+        serde_json::from_value::<BackendChoice>(json!("npu")).expect("tolerated"),
+        BackendChoice::Unknown
+    );
+    assert_eq!(
         serde_json::from_value::<Sink>(json!("file")).expect("tolerated"),
         Sink::Unknown
     );
@@ -166,7 +170,7 @@ fn config_and_patch() {
     round_trip::<Config>(json!({
         "model": "base", "language": "auto", "vocabulary": ["PostgreSQL"],
         "rules": [{"from": "cloud code", "to": "Claude Code"}], "limit_s": 300, "device": "system",
-        "idle_exit_s": 600, "clipboard_clear_s": 60, "clients": {"allowed_origins": []}
+        "idle_exit_s": 600, "clipboard_clear_s": 60, "backend": "cpu", "clients": {"allowed_origins": []}
     }));
     // A protocol 1.1 service sends no `clipboard_clear_s`: it reads as the default.
     let old: Config = serde_json::from_value(json!({
@@ -175,6 +179,10 @@ fn config_and_patch() {
     }))
     .expect("a 1.1 config parses");
     assert_eq!(old.clipboard_clear_s, CLIPBOARD_CLEAR_S_DEFAULT);
+    // Nor does a 1.2 service send `backend`: it reads as `auto`.
+    assert_eq!(old.backend, BackendChoice::Auto);
+    let set = round_trip::<ConfigSetParams>(json!({"patch": {"backend": "gpu"}}));
+    assert_eq!(set.patch.backend, Some(BackendChoice::Gpu));
     let set = round_trip::<ConfigSetParams>(json!({"patch": {"model": "small.en"}}));
     assert_eq!(set.patch.language, None);
     // Nested settings are patched key by key.

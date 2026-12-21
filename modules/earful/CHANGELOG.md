@@ -2,6 +2,15 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+- A setting chooses what Earful runs on: `backend` = `auto` (the default: the GPU when one answers, else the CPU),
+  `cpu` or `gpu` (the GPU, and the CPU with a warning in the log when none answers). For a GPU slower than the CPU,
+  `earful config set backend=cpu` replaces setting `EARFUL_VARIANT`, which still wins for troubleshooting. It
+  applies when Earful next starts. Protocol 1.3.0 (compatible with 1.0 to 1.2 clients) adds it to `config.get` and
+  `config.set`. `config.toml` holds it only when it is not `auto`, so 0.1.0-rc.3 can still read a config this
+  version saved.
+
 ## 0.1.0-rc.3
 
 Third pre-release of Earful, the first with the transcribe.cpp speech engine.

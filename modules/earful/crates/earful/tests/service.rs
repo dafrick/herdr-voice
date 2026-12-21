@@ -177,6 +177,24 @@ fn the_cli_works_with_a_service_that_speaks_protocol_1_0() {
 }
 
 #[test]
+fn the_backend_is_refused_by_a_service_before_1_3() {
+    let env = TestEnv::new("old-service-backend");
+    let mut stand_in = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let _seen = fake_service_1_0(&env, stand_in.id());
+    let (code, out) = env.run_json(&["config", "set", "backend=cpu", "--json"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(
+        out["error"]["message"], "The running Earful (protocol 1.0.0) has no backend",
+        "{out}"
+    );
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+}
+
+#[test]
 fn a_setting_an_older_running_service_lacks_is_refused_not_ignored() {
     // Right after an upgrade the old service still runs: it would drop `clipboard_clear_s` and reply with its
     // config, so the person would believe a delay was set that never was.
