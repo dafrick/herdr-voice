@@ -119,10 +119,10 @@ case ${1:-} in
     magick "$root/full.png" -resize '1100x>' "$out"
     echo "$out"
     ;;
-  # herdr-voice patch: a raw frame (BMP3: full size, uncompressed, the format pinned) and its PNG screenshot, so a settle compares
+  # herdr-voice patch: a raw frame (BMP3, 24-bit: full size, uncompressed, the format pinned) and its PNG screenshot, so a settle compares
   # frames before any encode or resize and encodes only the one it keeps (see UPSTREAM.md).
   grab)
-    import -display "$DISPLAY" -window Herdr "bmp3:$2"
+    import -display "$DISPLAY" -window Herdr -type TrueColor "bmp3:$2"
     ;;
   encode)
     magick "$2" -resize '1100x>' "$3"

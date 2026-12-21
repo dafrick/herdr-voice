@@ -49,18 +49,30 @@ const hasMagick = spawnSync("sh", ["-c", "command -v magick"]).status === 0;
 // In CI they never skip: a missing tool fails them there.
 const noMagick = !hasMagick && !process.env.CI && "needs ImageMagick (the dev shell)";
 
+/** The frames a test hands over as X would (8-bit RGB): a busy picture, or one of two colours only. */
+const frames = {
+  busy: ["-size", "1400x900", "-seed", "7", "plasma:"],
+  twoColours: ["-size", "1400x900", "xc:white", "-fill", "black", "-draw", "rectangle 0,0 600,400"],
+};
+
 /**
- * Runs the sandbox script's `args` with `import` replaced by a stand-in that writes `frame` (as X would hand it over:
- * 8-bit RGB) in the format it is asked for, under a sandbox name of its own; returns the folder they wrote to.
+ * Runs the sandbox script's `args` with `import` replaced by a stand-in that writes `frame` (8-bit RGB) with the
+ * options and in the format it is asked for, under a sandbox name of its own; returns the folder they wrote to.
  */
-function withFakeImport<T>(body: (dir: string, sandbox: (...args: string[]) => void) => T): T {
+function withFakeImport<T>(frame: string[], body: (dir: string, sandbox: (...args: string[]) => void) => T): T {
   const dir = mkdtempSync(join(tmpdir(), "hvt-sandbox-"));
   const name = `test-${basename(dir)}`;
   try {
-    const frame = join(dir, "frame.png");
-    assert.equal(spawnSync("magick", ["-size", "1400x900", "-seed", "7", "plasma:", "-depth", "8", "-type", "TrueColor", frame]).status, 0);
-    // import -display D -window Herdr <out>: the last argument is the output, with its format prefix if any.
-    writeFileSync(join(dir, "import"), `#!/usr/bin/env bash\nexec magick ${JSON.stringify(frame)} "\${@: -1}"\n`);
+    const source = join(dir, "frame.png");
+    assert.equal(spawnSync("magick", [...frame, "-depth", "8", source]).status, 0);
+    // import -display D -window Herdr [options] <out>: the window options dropped, the rest applied as import would.
+    writeFileSync(join(dir, "import"), [
+      "#!/usr/bin/env bash",
+      "args=()",
+      'while (($#)); do case $1 in -display | -window) shift 2 ;; *) args+=("$1"); shift ;; esac; done',
+      `exec magick ${JSON.stringify(source)} "\${args[@]}"`,
+      "",
+    ].join("\n"));
     chmodSync(join(dir, "import"), 0o755);
     // A sandbox that is up has its folder; shot writes its full-size frame there.
     mkdirSync(`/var/tmp/herdr-app-${name}`, { recursive: true });
@@ -76,26 +88,47 @@ function withFakeImport<T>(body: (dir: string, sandbox: (...args: string[]) => v
   }
 }
 
-test("grab writes BMP3, uncompressed: a pinned format, so a new ImageMagick cannot change the raw frames", { skip: noMagick }, () => {
-  withFakeImport((dir, sandbox) => {
-    const raw = join(dir, "raw.bmp");
-    sandbox("grab", raw);
-    const b = readFileSync(raw);
-    assert.equal(b.subarray(0, 2).toString(), "BM");
-    assert.equal(b.readUInt32LE(14), 40, "a BITMAPINFOHEADER: BMP3");
-    assert.equal(b.readUInt16LE(28), 24, "24 bits a pixel");
-    assert.equal(b.readUInt32LE(30), 0, "no compression");
-  });
-});
+/**
+ * A PNG's chunks without the times ImageMagick writes (tIME, and the date:create, date:modify and date:timestamp
+ * text), which follow the clock and the input file's times: what is left is the picture and how it is stored.
+ */
+function withoutTimes(png: Buffer): Buffer {
+  const kept: Buffer[] = [png.subarray(0, 8)];
+  for (let i = 8; i < png.length; ) {
+    const length = png.readUInt32BE(i);
+    const end = i + 12 + length;
+    const type = png.subarray(i + 4, i + 8).toString("latin1");
+    const text = png.subarray(i + 8, i + 8 + length).toString("latin1");
+    if (!(type === "tIME" || (type === "tEXt" && text.startsWith("date:")))) kept.push(png.subarray(i, end));
+    i = end;
+  }
+  return Buffer.concat(kept);
+}
 
-test("grab then encode makes the very bytes shot makes", { skip: noMagick }, () => {
-  withFakeImport((dir, sandbox) => {
+for (const [kind, frame] of Object.entries(frames)) {
+  test(`grab writes BMP3, 24 bits, uncompressed, also for a ${kind} frame: a pinned format, so ImageMagick cannot change the raw frames`, { skip: noMagick }, () => {
+    withFakeImport(frame, (dir, sandbox) => {
+      const raw = join(dir, "raw.bmp");
+      sandbox("grab", raw);
+      const b = readFileSync(raw);
+      assert.equal(b.subarray(0, 2).toString(), "BM");
+      assert.equal(b.readUInt32LE(14), 40, "a BITMAPINFOHEADER: BMP3");
+      assert.equal(b.readUInt16LE(28), 24, "24 bits a pixel, not a palette");
+      assert.equal(b.readUInt32LE(30), 0, "no compression");
+    });
+  });
+}
+
+// A window of many colours, as Herdr's always is (anti-aliased text). shot's full-size PNG of a window of a few colours
+// is a palette or 1-bit grey one, so its resize rounds a few pixels otherwise than the resize of grab's 24-bit frame.
+test("grab then encode makes the bytes shot makes, but for the times in them", { skip: noMagick }, () => {
+  withFakeImport(frames.busy, (dir, sandbox) => {
     const shot = join(dir, "shot.png");
     const raw = join(dir, "raw.bmp");
     const encoded = join(dir, "encoded.png");
     sandbox("shot", shot);
     sandbox("grab", raw);
     sandbox("encode", raw, encoded);
-    assert.ok(readFileSync(shot).equals(readFileSync(encoded)), "the screenshot differs from shot's");
+    assert.ok(withoutTimes(readFileSync(shot)).equals(withoutTimes(readFileSync(encoded))), "the screenshot differs from shot's");
   });
 });

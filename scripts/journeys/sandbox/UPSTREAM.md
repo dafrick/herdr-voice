@@ -53,12 +53,13 @@ take them, so the patches can go. `sandbox.test.ts` tests the helpers they touch
 +  while ((SECONDS < until)); do
 ```
 
-5. `grab <bmp>` writes the window's raw frame (`import`, BMP3: full size, no compression; the format is pinned, as
-   `bmp:` would follow ImageMagick's default) and `encode <bmp> <png>` makes the screenshot from one (`magick`,
-   resized as `shot` does; the very bytes `shot` writes, which `sandbox.test.ts` checks, where a PPM frame differs
-   in a few pixels). `settle` compares raw frames and encodes only the settled one: a grab takes about 80 ms where
-   `shot` takes about 270 ms (an `import` to PNG and a `magick` resize to PNG), and a change no longer hides in the
-   resize. `shot` is unchanged.
+5. `grab <bmp>` writes the window's raw frame (`import`, BMP3 and 24-bit: full size, no compression; the format is
+   pinned, as `bmp:` would follow ImageMagick's default and a window of few colours would become a palette or 1-bit
+   one) and `encode <bmp> <png>` makes the screenshot from one (`magick`, resized as `shot` does; for a window of
+   many colours, as Herdr's is, the bytes `shot` writes but for the times in them, which `sandbox.test.ts` checks,
+   where a PPM frame differs in a few pixels). `settle` compares raw frames and encodes only the settled one: a grab
+   takes about 80 ms where `shot` takes about 270 ms (an `import` to PNG and a `magick` resize to PNG), and a change
+   no longer hides in the resize. `shot` is unchanged.
 
 Weston picks a free X display itself; its "failed to bind ... Address already in use" lines are that search.
 
