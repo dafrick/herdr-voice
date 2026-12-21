@@ -547,16 +547,15 @@ export function runCount(args: string[]): number | undefined {
   return n <= maxRuns ? n : undefined;
 }
 
+/** Whether tonight is skipped: on GitHub, when the last night measured the same commit (design 13). */
+export function skipsTonight(source: string, commit: string, window: Night[]): boolean {
+  return source === "github" && lastCommit(window) === commit;
+}
+
 function run(count: number): void {
   const cache = process.env.XDG_CACHE_HOME;
   if (!cache) {
     console.error("perf-run: XDG_CACHE_HOME is not set; run it through `just perf-run`");
-    process.exit(1);
-  }
-  const models = join(cache, cacheFolder);
-  const missing = missingModels(models);
-  if (missing.length) {
-    console.error(`perf-run: ${missing.join(", ")} missing from ${models}; \`just perf-run\` fetches them`);
     process.exit(1);
   }
   const about = machine();
@@ -566,10 +565,22 @@ function run(count: number): void {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const writeNight = (night: NightFile) => writeFileSync(join(outDir, "night.json"), `${JSON.stringify(night, null, 2)}\n`);
-  if (about.source === "github" && lastCommit(githubWindow(about) ?? []) === commit) {
+  if (skipsTonight(about.source, commit, about.source === "github" ? (githubWindow(about) ?? []) : [])) {
     writeNight({ schema: 1, ...about, commit, night, valid: false, reason: "skipped-unchanged", metrics: {}, runs: {} });
     console.log(`perf-run: the last github night measured ${commit} too; no measurement tonight`);
     return;
+  }
+  // The checksummed models, fetched only for a night that is measured.
+  const fetched = spawnSync("node", ["scripts/model-cache.ts", "fetch", "modules/earful/tests/models/models.json"], { cwd: repoRoot, stdio: "inherit" });
+  if (fetched.status !== 0) {
+    console.error("perf-run: the models could not be fetched");
+    process.exit(1);
+  }
+  const models = join(cache, cacheFolder);
+  const missing = missingModels(models);
+  if (missing.length) {
+    console.error(`perf-run: ${missing.join(", ")} missing from ${models}`);
+    process.exit(1);
   }
   const texts: string[] = [];
   for (let i = 1; i <= count; i++) {
