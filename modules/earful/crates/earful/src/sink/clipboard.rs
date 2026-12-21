@@ -808,15 +808,21 @@ mod tests {
         );
     }
 
-    /// A scratch folder for fake clipboard tools.
-    struct Scratch(PathBuf);
+    /// A scratch folder for fake clipboard tools, and the fakes that block forever, which it kills when dropped.
+    struct Scratch(PathBuf, crate::hang::Fakes);
 
     impl Scratch {
         fn new(name: &str) -> Scratch {
             let dir = std::env::temp_dir().join(format!("snk-clip-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
+            let fakes = crate::hang::Fakes::new(&dir);
+            Scratch(dir, fakes)
+        }
+
+        /// A shell command that blocks forever: see `Fakes::hang`.
+        fn hang(&self) -> String {
+            self.1.hang()
         }
 
         /// A tool run by `sh -c` (not a script file: writing an executable while other tests fork can fail with
@@ -832,6 +838,7 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) {
+            self.1.kill();
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
@@ -939,9 +946,10 @@ mod tests {
             s.tool(
                 n,
                 &format!(
-                    "cat > '{}'; echo $$ > '{}'; exec sleep 30",
+                    "cat > '{}'; echo $$ > '{}'; exec {}",
                     out.display(),
-                    pid.display()
+                    pid.display(),
+                    s.hang()
                 ),
             )
         };
@@ -967,9 +975,10 @@ mod tests {
         let serve = s.tool(
             "serve",
             &format!(
-                "cat > '{}'; echo $$ > '{}'; exec sleep 30",
+                "cat > '{}'; echo $$ > '{}'; exec {}",
                 out.display(),
-                pid.display()
+                pid.display(),
+                s.hang()
             ),
         );
         let clipboard = without_arboard(CommandClipboard::with_foreground(vec![], vec![serve]));
@@ -1055,7 +1064,7 @@ mod tests {
         let out = s.path("copied");
         let serve = s.tool(
             "serve",
-            &format!("cat > '{}'; exec sleep 30", out.display()),
+            &format!("cat > '{}'; exec {}", out.display(), s.hang()),
         );
         let clipboard = with_arboard(
             CommandClipboard::with_foreground(vec![], vec![serve]),
@@ -1087,7 +1096,7 @@ mod tests {
         let replaced = s.tool("replaced", "cat > /dev/null; exit 0");
         let after = s.tool(
             "after",
-            &format!("cat > '{}'; exec sleep 30", next.display()),
+            &format!("cat > '{}'; exec {}", next.display(), s.hang()),
         );
         let clipboard = without_arboard(CommandClipboard::with_foreground(
             vec![],
@@ -1104,13 +1113,10 @@ mod tests {
         let pid = s.path("pid");
         let mut served = Served::default();
         served.release();
-        let child = Command::new("/bin/sh")
-            .args([
-                "-c",
-                &format!("echo $$ > '{}'; exec sleep 30", pid.display()),
-            ])
-            .spawn()
-            .unwrap();
+        let child = s.1.spawn(Command::new("/bin/sh").args([
+            "-c",
+            &format!("echo $$ > '{}'; exec sleep infinity", pid.display()),
+        ]));
         let deadline = Instant::now() + Duration::from_secs(5);
         while read(&pid).is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -1126,11 +1132,7 @@ mod tests {
     fn tools_a_crashed_service_left_serving_are_stopped_when_it_starts_again() {
         let s = Scratch::new("left");
         let spawn = || {
-            Command::new("sleep")
-                .arg("30")
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap()
+            s.1.spawn(Command::new("sleep").arg("infinity").stdin(Stdio::null()))
         };
         let mut other = spawn();
         let mut served = Served {
@@ -1168,7 +1170,7 @@ mod tests {
         let refuses = s.tool("refuses", "cat > /dev/null; exit 1");
         let serves = s.tool(
             "serves",
-            &format!("cat > '{}'; exec sleep 30", out.display()),
+            &format!("cat > '{}'; exec {}", out.display(), s.hang()),
         );
         let clipboard = without_arboard(CommandClipboard::with_foreground(
             vec![],
@@ -1223,23 +1225,73 @@ mod tests {
     #[test]
     fn a_hanging_command_times_out() {
         let s = Scratch::new("hang");
-        let hang = s.tool("hang", "cat > /dev/null; exec sleep 30");
+        let hang = s.tool("hang", &format!("cat > /dev/null; exec {}", s.hang()));
         let started = Instant::now();
         assert!(CommandClipboard::new(vec![hang]).set_text("x").is_err());
         assert!(started.elapsed() < COMMAND_TIMEOUT + Duration::from_secs(2));
     }
 
+    /// Like xclip and wl-copy: the tool forks a server that keeps running, and exits.
+    fn forks_a_server(s: &Scratch, out: &Path) -> Vec<OsString> {
+        s.tool(
+            "tool",
+            &format!("cat > '{}'; ({} &) ; exit 0", out.display(), s.hang()),
+        )
+    }
+
     #[test]
     fn a_tool_that_stays_behind_does_not_hold_up_the_copy() {
-        // Like xclip and wl-copy: the tool forks a server that keeps running and exits.
         let s = Scratch::new("fork");
         let out = s.path("served");
-        let tool = s.tool(
-            "tool",
-            &format!("cat > '{}'; (sleep 30 &) ; exit 0", out.display()),
-        );
+        let tool = forks_a_server(&s, &out);
         let started = Instant::now();
         assert_eq!(CommandClipboard::new(vec![tool]).set_text("x"), Ok(()));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// Marks the processes of `a_failed_test_leaves_no_fake_behind`'s inner test, which inherit it.
+    const LEFT_MARK: &str = "EARFUL_TEST_LEFT_BEHIND";
+
+    #[test]
+    fn a_failed_test_leaves_no_fake_behind() {
+        // The inner test runs in a test process of its own, starts a fake that never ends and fails.
+        let mark = format!("{}", std::process::id());
+        let inner = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sink::clipboard::tests::fails_with_its_fake_running",
+            ])
+            .env(LEFT_MARK, &mark)
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&inner.stdout).contains("1 failed"),
+            "{}",
+            String::from_utf8_lossy(&inner.stdout)
+        );
+        let gone = crate::hang::wait(|| crate::hang::left_behind(LEFT_MARK, &mark).is_empty());
+        let left = crate::hang::left_behind(LEFT_MARK, &mark);
+        for pid in &left {
+            let _ = Command::new("kill")
+                .arg("-KILL")
+                .arg(pid.to_string())
+                .status();
+        }
+        assert!(gone, "the failed test left {left:?} running");
+    }
+
+    #[test]
+    fn fails_with_its_fake_running() {
+        // Only as `a_failed_test_leaves_no_fake_behind`'s inner test.
+        if std::env::var_os(LEFT_MARK).is_none() {
+            return;
+        }
+        let s = Scratch::new("left-behind");
+        let out = s.path("served");
+        assert_eq!(
+            CommandClipboard::new(vec![forks_a_server(&s, &out)]).set_text("x"),
+            Ok(())
+        );
+        panic!("the inner test fails with its fake running");
     }
 }

@@ -8,7 +8,7 @@ use earful::transcribe::{
     Language, TranscribeError, Transcriber, Transcript, Vad, WhisperTranscriber, silence, vad,
 };
 
-use crate::common::{fixture, hiss, models, request, words};
+use crate::common::{fixture, hiss, models, request, wait, words};
 
 /// A word the fixture's transcript must contain: it is LibriVox's preamble, "This is a LibriVox recording. All
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
@@ -291,14 +291,7 @@ fn cancel_stops_inference() {
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
     });
-    let waiting = Instant::now();
-    while w.inferences() == 0 {
-        assert!(
-            waiting.elapsed() < Duration::from_secs(120),
-            "Whisper never started"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(wait(|| w.inferences() > 0), "Whisper never started");
     std::thread::sleep(Duration::from_millis(300));
     let cancelled = Instant::now();
     token.cancel();

@@ -16,12 +16,18 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
+pub mod hang;
+
+use hang::Fakes;
+
 pub const BIN: &str = env!("CARGO_BIN_EXE_earful");
 
 /// A test's own folders. Dropping it stops any service it started and removes them.
 pub struct TestEnv {
     pub root: PathBuf,
     children: Vec<Child>,
+    /// The fakes the test started; killed with it.
+    pub fakes: Fakes,
 }
 
 impl TestEnv {
@@ -33,6 +39,7 @@ impl TestEnv {
         }
         fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
         TestEnv {
+            fakes: Fakes::new(&root),
             root,
             children: Vec::new(),
         }
@@ -149,6 +156,7 @@ impl Drop for TestEnv {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.fakes.kill();
         let _ = fs::remove_dir_all(&self.root);
     }
 }

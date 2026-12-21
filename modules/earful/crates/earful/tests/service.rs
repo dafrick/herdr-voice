@@ -1,6 +1,10 @@
 //! The service shell end to end (tasks 2.1–2.4): the `earful` binary with private XDG folders, and the server
 //! in process where a test needs to drive the state.
 
+#[expect(
+    dead_code,
+    reason = "the shared helpers serve several test binaries; this one uses some"
+)]
 mod common;
 #[expect(
     dead_code,
@@ -653,11 +657,11 @@ fn a_second_instance_leaves_the_running_services_clipboard_tools_alone() {
     // loses the race for the lock must not stop it: only the lock holder stops what a crashed service left.
     let mut env = TestEnv::new("second-clip");
     env.serve();
-    let mut tool = std::process::Command::new("sleep")
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut tool = env.fakes.spawn(
+        std::process::Command::new("sleep")
+            .arg("infinity")
+            .stdin(std::process::Stdio::null()),
+    );
     let stat = fs::read_to_string(format!("/proc/{}/stat", tool.id())).unwrap();
     let start = stat[stat.rfind(')').unwrap() + 1..]
         .split_whitespace()
