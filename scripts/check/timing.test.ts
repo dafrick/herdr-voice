@@ -88,6 +88,26 @@ test("a ceiling, a marker with a reason, a fake file and a comment pass", () => 
   assert.deepEqual(found(root), []);
 });
 
+test("in tests/perf only measure.rs reads the clock: elsewhere a marker does not pass it", () => {
+  const perf = "modules/earful/tests/perf";
+  const root = makeTree({
+    [`${perf}/measure.rs`]: `pub fn now() -> Instant {\n    ${instant} ${marker} what a measurement measures\n}\n`,
+    [`${perf}/models.rs`]: [
+      `let t = ${instant}; ${marker} a helper of its own`,
+      `${marker} marked above`,
+      `let u = std::time::${instant};`,
+      `use std::time::Instant as Clock; let v = Clock::now(); ${marker} an alias`,
+      `let w = started.elapsed(); ${marker} elapsed too`,
+      `let ok = now(); // the guarded clock`,
+    ].join("\n"),
+  });
+  assert.deepEqual(found(root), [`${perf}/models.rs:1: timing.perf-clock`, `${perf}/models.rs:3: timing.perf-clock`, `${perf}/models.rs:4: timing.perf-clock`, `${perf}/models.rs:5: timing.perf-clock`]);
+  // The ratchet names the guarded clock to use, and offers no marker.
+  const [problem] = ratchet(findTimings(root), []);
+  assert.match(problem.message, /timing\.perf-clock: .*measure\.rs's now\(\)/);
+  assert.doesNotMatch(problem.message, /mark an allowed one/);
+});
+
 test("a timing marker without a reason fails suppress-check", () => {
   const root = makeTree({ [rustTest]: `${marker}\nlet t = ${instant};\n` });
   assert.deepEqual(checkMarkers(root).map((p) => `${p.file}:${p.line}: ${p.rule}`), [`${rustTest}:1: suppress.reason`]);
