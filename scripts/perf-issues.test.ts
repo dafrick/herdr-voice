@@ -334,3 +334,34 @@ test("the issue lists only the gate machine's nights on its CPU model, and an un
   assert.equal((readReferenceBlock(f.issues[0].body, "exit_ms") as { reference: number | null }).reference, null);
   assert.equal(f.issues[0].state, "open");
 });
+
+test("a metric noisy on three consecutive valid nights opens a gate issue naming only the metric, closed once it is clean", () => {
+  const noisy = (n: number) => night(n, 0, { metrics: {}, noisy: ["exit_ms"] });
+  const f = new FakeGitHub();
+  // Two noisy nights, an invalid one between them that does not break the run, then not yet three: nothing.
+  reportGate(f.gh, repo, metrics, [...steady(10), noisy(11), night(12, 0, { valid: false, metrics: {}, reason: "busy-load" }), noisy(13)], "dafrick");
+  assert.deepEqual(f.writes(), []);
+  // A clean night in between restarts the count.
+  reportGate(f.gh, repo, metrics, [...steady(10), noisy(11), night(12, 100), noisy(13), noisy(14)], "dafrick");
+  assert.deepEqual(f.writes(), []);
+  const three = [...steady(10), noisy(11), noisy(12), noisy(13)];
+  reportGate(f.gh, repo, metrics, three, "dafrick");
+  assert.equal(f.issues.length, 1);
+  const [issue] = f.issues;
+  assert.equal(issue.title, "Performance: `exit_ms` too noisy to compare");
+  assert.deepEqual(issue.labels, ["perf-noisy"]);
+  assert.deepEqual(issue.assignees, ["dafrick"]);
+  assert.match(issue.body, /^`exit_ms` was left out of owner-1's last three valid nights, up to 2026-12-13: noisy\./);
+  // Still noisy: no second issue, no comment.
+  reportGate(f.gh, repo, metrics, [...three, noisy(14)], "dafrick");
+  assert.deepEqual(f.writes(), ["create"]);
+  // Clean again: closed with one comment.
+  reportGate(f.gh, repo, metrics, [...three, noisy(14), night(15, 100)], "dafrick");
+  assert.equal(issue.state, "closed");
+  assert.match(issue.comments[0], /`exit_ms` is clean again on owner-1 on 2026-12-15; closing\./);
+  // A metric not in metrics.json, named in `noisy`, never reaches an issue.
+  const g = new FakeGitHub();
+  const odd = (n: number) => night(n, 100, { noisy: ["free text"] });
+  reportGate(g.gh, repo, metrics, [...steady(10), odd(11), odd(12), odd(13)], "dafrick");
+  assert.deepEqual(g.writes(), []);
+});
