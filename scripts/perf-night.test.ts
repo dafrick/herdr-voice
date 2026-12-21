@@ -111,6 +111,23 @@ test("the summary is one table, with the CPU model in a code span stripped of ba
   assert.match(skipped, /^Skipped earlier nights: 2026-12-01 \(`exit_ms`\)\.$/m);
 });
 
+test("the summary lists a noisy metric with its run range as left out, apart from one never measured", () => {
+  const metrics = [
+    { name: "exit_ms", unit: "ms", kind: "time", better: "lower", max: 600000, budget: { max: 1000 } },
+    { name: "stop_to_text_ms.tiny", unit: "ms", kind: "time", better: "lower", max: 600000 },
+    { name: "rtf.tiny", unit: "ratio", kind: "ratio", better: "lower", max: 100 },
+  ] as Metric[];
+  const a: Assessment[] = [{ metric: "exit_ms", status: "ok", tonight: 20, why: [] }];
+  const night = { noisy: ["stop_to_text_ms.tiny", "not-a-metric"], runs: { "stop_to_text_ms.tiny": [613.66, 441.13, 590.56, 434.47, 557.5], exit_ms: [20, 20] } };
+  const text = summary("github", undefined, a, metrics, night);
+  // A row of its own, with the range and the status saying it was left out, not a value.
+  assert.match(text, /^\| `stop_to_text_ms\.tiny` \| 434\.47–613\.66 ms \| – \| – \| – \| noisy: left out \|$/m);
+  assert.match(text, /^Left out tonight as noisy \(their runs spread over 20% and over the kind's floor\): `stop_to_text_ms\.tiny` \(434\.47–613\.66 ms\)\.$/m);
+  // A metric never measured has no row at all, and a name not in metrics.json is never shown.
+  assert.doesNotMatch(text, /rtf\.tiny|not-a-metric/);
+  assert.doesNotMatch(summary("github", undefined, a, metrics), /noisy/);
+});
+
 test("an unchanged GitHub night is skipped before the models are fetched", () => {
   const window = [{ source: "github", night: "2026-12-20", commit: "a".repeat(40), valid: true, metrics: { exit_ms: 1 } }] as Night[];
   assert.equal(skipsTonight("github", "a".repeat(40), window), true);
