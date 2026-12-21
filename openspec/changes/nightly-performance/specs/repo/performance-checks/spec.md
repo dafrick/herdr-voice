@@ -132,6 +132,20 @@ machine. The next valid night SHALL close the issue with one comment.
 - **WHEN** a valid night arrives while the missing-run issue is open
 - **THEN** the issue closes with one comment
 
+### Requirement: A metric that stays noisy is a gate problem
+A metric left out as noisy on the owner's machine's last three valid nights SHALL open one `perf-noisy` issue for
+that metric, assigned to the owner, naming only the metric and the reason `noisy`. The next valid night that
+measures the metric SHALL close it with one comment.
+
+#### Scenario: Noisy three nights in a row
+- **GIVEN** `exit_ms` was left out as noisy on each of the last three valid nights
+- **WHEN** the night is compared
+- **THEN** one `perf-noisy` issue opens for `exit_ms`, and a fourth noisy night adds nothing to it
+
+#### Scenario: Clean again
+- **WHEN** a valid night measures `exit_ms` while its `perf-noisy` issue is open
+- **THEN** the issue closes with one comment
+
 ### Requirement: The owner's machine gates performance regressions
 A metric SHALL be compared with a reference: the median of its last 14 good, valid nights from the owner's
 machine in the last 60 days, with at least 5 needed. It SHALL be confirmed as regressed when it is worse than
@@ -179,7 +193,8 @@ close, or gate an issue.
 - **THEN** no issue opens; the summary shows the GitHub numbers
 
 ### Requirement: Earful is not released while a regression is open or the gate has been silent for three nights
-Earful's release SHALL refuse to publish, in its dry run too, while a `perf-regression` issue is open. It SHALL
+Earful's release SHALL refuse to publish, in its dry run too, while a `perf-regression` or `perf-noisy` issue is
+open. It SHALL
 name each open issue and its metric, and say how to clear the block. After one or two consecutive nights without
 a valid result from the owner's machine, the release SHALL print a prominent warning. After three or more it
 SHALL refuse, naming the nights. The count SHALL be derived from the stored nights.
