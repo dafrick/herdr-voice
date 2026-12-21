@@ -527,7 +527,8 @@ The commit must be on `main` (compare API), and CI's own workflow (`ci.yml`, who
 for) must have succeeded on it for a push to `main` (`actions: read`): a check run merely named `required`, from any
 app or a pull request, does not count. The night must be the machine's current or previous night (decision 12's
 date rule), from a run's first attempt, and no night of the same machine and date may be stored already, so an old
-run re-run, or a captured night sent again, is refused (`stale`, `duplicate`). Every line of `allowed_signers` is
+run re-run, or a captured night sent again, is refused (`stale`, `duplicate`). A replay is not a missed night, so it
+comments on no issue; a night really missed is still found by the watch. Every line of `allowed_signers` is
 one literal machine id from `machines.json` (a principal is a pattern to `ssh-keygen`, so `owner-*` would let one
 key sign as every machine), `namespaces="herdr-voice-perf"`, and one key; ingest stops otherwise. The validator
 checks only own property names, so `constructor` or `__proto__` is an extra key like any other.
