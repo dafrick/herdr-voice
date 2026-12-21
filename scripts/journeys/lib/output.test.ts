@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
@@ -74,6 +74,7 @@ test("files of a removed step or journey are deleted", async () => {
 });
 
 const hasMagick = spawnSync("magick", ["-version"]).status === 0;
+const needsGifTools = (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)";
 test("ImageMagick: a few changed pixels are within tolerance, a changed area is not", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
   const dir = makeTree({});
   const img = (name: string, draw: string[]) => {
@@ -181,7 +182,7 @@ test("without a demo journey, a demo GIF left over is removed", async () => {
   assert.ok(!existsSync(gif));
 });
 
-test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, async () => {
+test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: needsGifTools }, async () => {
   const dir = makeTree({});
   const img = (name: string, color: string) => {
     const f = join(dir, name);
@@ -196,7 +197,85 @@ test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffm
   assert.deepEqual(frames.slice(0, 2), ["150 800", "7 800"]);
 });
 
-test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for frames of two colours and mixed ones", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, async () => {
+/** Runs `body` with the temp folder (os.tmpdir) set to a fresh one of its own, and returns what is left in it. */
+async function inOwnTmp(body: (tmp: string) => Promise<void>): Promise<string[]> {
+  const tmp = makeTree({});
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    await body(tmp);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+  return readdirSync(tmp);
+}
+
+/** A real ffmpeg failure: a GIF too wide to scale to, after ffmpeg has opened its output. */
+const tooWide: GifLook = { width: 99_999_999 };
+
+test("a GIF that ffmpeg fails to write leaves no file at its name, not even a truncated one, and no temporary file", { skip: needsGifTools }, async () => {
+  const dir = makeTree({});
+  const frame = join(dir, "frame.png");
+  assert.equal(spawnSync("magick", ["-size", "1100x705", "-seed", "3", "plasma:", "-depth", "8", frame]).status, 0);
+  const out = join(dir, "out", "a.gif");
+  mkdirSync(join(dir, "out"));
+  await assert.rejects(writeGif([{ file: frame, caption: "1/1 · Step" }], out, tooWide), /ffmpeg failed/);
+  assert.deepEqual(readdirSync(join(dir, "out")), []);
+});
+
+test("a GIF that ffmpeg fails to write keeps the good GIF already at its name", { skip: needsGifTools }, async () => {
+  const dir = makeTree({ "a.gif": "the GIF of an earlier run" });
+  const frame = join(dir, "frame.png");
+  assert.equal(spawnSync("magick", ["-size", "1100x705", "-seed", "3", "plasma:", "-depth", "8", frame]).status, 0);
+  await assert.rejects(writeGif([{ file: frame, caption: "1/1 · Step" }], join(dir, "a.gif"), tooWide), /ffmpeg failed/);
+  assert.equal(readFileSync(join(dir, "a.gif"), "utf8"), "the GIF of an earlier run");
+  assert.deepEqual(readdirSync(dir).sort(), ["a.gif", "frame.png"]);
+});
+
+test("a real GIF failure in the pool leaves no temporary folders and no processes behind", { skip: needsGifTools }, async () => {
+  const dir = makeTree({});
+  const frame = join(dir, "frame.png");
+  assert.equal(spawnSync("magick", ["-size", "1100x705", "-seed", "3", "plasma:", "-depth", "8", frame]).status, 0);
+  const left = await inOwnTmp(async () => {
+    const jobs = [0, 1, 2, 3, 4, 5].map((i) => () =>
+      writeGif([{ file: frame, caption: `${i}` }, { file: frame, caption: `${i}` }], join(dir, `${i}.gif`), i === 1 ? tooWide : undefined));
+    await assert.rejects(inPool(jobs, 3), /ffmpeg failed/);
+  });
+  assert.deepEqual(left, [], "temporary folders left behind");
+  const children = spawnSync("pgrep", ["-P", String(process.pid)], { encoding: "utf8" }).stdout.trim();
+  assert.equal(children, "", "processes left behind");
+  assert.ok(!readdirSync(dir).some((f) => f.startsWith(".") || f === "1.gif"), readdirSync(dir).join(" "));
+});
+
+test("ImageMagick and ffmpeg run on one thread each, so the pool's bound is how many run at once", { skip: needsGifTools }, async () => {
+  const dir = makeTree({});
+  const frame = join(dir, "frame.png");
+  assert.equal(spawnSync("magick", ["-size", "200x100", "xc:gray", frame]).status, 0);
+  // Stand-ins that note their thread settings, then run the real tool.
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const cmd of ["magick", "ffmpeg"]) {
+    const real = spawnSync("bash", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(join(bin, cmd), `#!/usr/bin/env bash\necho "${cmd} MAGICK_THREAD_LIMIT=$MAGICK_THREAD_LIMIT $*" >> ${JSON.stringify(join(dir, "log"))}\nexec ${JSON.stringify(real)} "$@"\n`);
+    chmodSync(join(bin, cmd), 0o755);
+  }
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}:${saved}`;
+  try {
+    await writeGif([{ file: frame, caption: "1/1 · Step" }], join(dir, "a.gif"));
+  } finally {
+    process.env.PATH = saved;
+  }
+  const log = readFileSync(join(dir, "log"), "utf8").trim().split("\n");
+  assert.ok(log.length >= 2, log.join("\n"));
+  for (const line of log) assert.match(line, /MAGICK_THREAD_LIMIT=1 /, line);
+  const ffmpeg = log.find((l) => l.startsWith("ffmpeg "))!;
+  assert.match(ffmpeg, / -filter_threads 1 /);
+  assert.match(ffmpeg, / -threads 1 /);
+});
+
+test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for frames of two colours and mixed ones", { skip: needsGifTools }, async () => {
   const dir = makeTree({});
   const img = (name: string, args: string[]) => {
     const f = join(dir, name);
