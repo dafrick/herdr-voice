@@ -6,6 +6,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ### Changes since 0.1.0-rc.2
 
+- Known limit: the `tiny` model on an Intel integrated GPU (Vulkan) can miss speech in heavy noise, giving other
+  words where the CPU and other GPUs hear the speech; `base` is not affected. Measured on an Intel HD P630.
+- When the GPU is slower than the CPU, `EARFUL_VARIANT=cpu` (or `v3` on a CPU with AVX2) runs Earful on the CPU.
 - The speech engine is now transcribe.cpp 0.6.0, through the transcribe-cpp crates, instead of whisper.cpp
   through whisper-rs (ADR 0022). It runs the same Whisper and Silero VAD models, from the same files, and is
   faster on the CPU with less memory. Earful still loads only catalogue files that match their SHA-256; the new
