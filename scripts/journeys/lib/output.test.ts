@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { explainDifference, gifDifference, realTools, sharedStepDifferences, writeJourneys } from "./output.ts";
+import { decodeCache, explainDifference, gifDifference, realTools, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
 import type { Demo, GifLook, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -103,6 +103,25 @@ test("ImageMagick: a picture rewritten in place is decoded again, not taken from
   assert.equal(realTools.similar(a, b), false);
 });
 
+test("ImageMagick: the decode cache holds no more bytes than its limit, dropping the least recently used", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const dir = makeTree({});
+  const saved = decodeCache.limitBytes;
+  const picture = 100 * 100 * 3;
+  decodeCache.limitBytes = 3 * picture;
+  try {
+    const files = ["red", "green", "blue", "white", "black"].map((c) => {
+      const f = join(dir, `${c}.png`);
+      spawnSync("magick", ["-size", "100x100", `xc:${c}`, f]);
+      return f;
+    });
+    for (let i = 1; i < files.length; i++) realTools.similar(files[i - 1], files[i]);
+    assert.ok(decodeCache.held().bytes <= decodeCache.limitBytes, JSON.stringify(decodeCache.held()));
+    assert.equal(decodeCache.held().pictures, 3);
+  } finally {
+    decodeCache.limitBytes = saved;
+  }
+});
+
 test("a shared step that looks different on another path is reported, naming both paths", () => {
   const g = mergeGraph("sample", "Sample", paths());
   const a = shotsDir({ open: "o", hello: "h" }).get("sample")!;
@@ -175,6 +194,26 @@ test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffm
   const frames = spawnSync("magick", ["identify", "-format", "%T %W\n", out], { encoding: "utf8" }).stdout.trim().split("\n");
   // Delays in hundredths of a second, exact; the page is 800 px wide.
   assert.deepEqual(frames.slice(0, 2), ["150 800", "7 800"]);
+});
+
+test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for frames of two colours and mixed ones", { skip: (!hasMagick || !process.env.EARFUL_JOURNEY_FONT) && "no ImageMagick or journey font (dev shell)" }, () => {
+  const dir = makeTree({});
+  const img = (name: string, args: string[]) => {
+    const f = join(dir, name);
+    assert.equal(spawnSync("magick", ["-size", "1100x705", ...args, "-depth", "8", f]).status, 0);
+    return f;
+  };
+  const two = img("two.png", ["xc:white", "-fill", "black", "-draw", "rectangle 0,0 500,300"]);
+  const inverse = img("inverse.png", ["xc:black", "-fill", "white", "-draw", "rectangle 0,0 500,300"]);
+  const busy = img("busy.png", ["-seed", "3", "plasma:"]);
+  for (const [name, files] of [["two colours", [two, inverse]], ["many colours then two", [busy, two]]] as const) {
+    for (const look of [undefined, { width: 800, crop: { x: 230, y: 0, width: 870, height: 705 } }]) {
+      const frames = files.map((file, i) => ({ file, caption: `${i + 1}/2 · Step`, hold: 500 }));
+      writeGif(frames, join(dir, "png.gif"), look, "png24");
+      writeGif(frames, join(dir, "bmp.gif"), look);
+      assert.ok(readFileSync(join(dir, "bmp.gif")).equals(readFileSync(join(dir, "png.gif"))), `${name}${look ? ", demo" : ""}`);
+    }
+  }
 });
 
 test("a demo GIF inside the output folder is kept there, next to the storyboards", () => {

@@ -57,10 +57,16 @@ type Pixels = { width: number; height: number; data: Buffer };
 /**
  * Decoded pictures by the SHA-256 of the file's bytes: a run compares many twice, and hashing a screenshot costs about
  * a millisecond where decoding one costs fifty. Keyed on the content, a file rewritten in place is never served stale.
- * The least recently used go first past `decodedLimit` (a screenshot decodes to about 2.5 MB).
+ * The least recently used go first once they hold more than `decodeCache.limitBytes` (a screenshot decodes to about
+ * 2.5 MB).
  */
 const decoded = new Map<string, Pixels>();
-const decodedLimit = 48;
+let decodedHeld = 0;
+export const decodeCache = {
+  limitBytes: 128 * 1024 * 1024,
+  /** The bytes of pixels it holds, and how many pictures. */
+  held: () => ({ bytes: decodedHeld, pictures: decoded.size }),
+};
 
 /** The pixels of a picture as 8-bit RGB, decoded by ImageMagick in one call (a binary PPM: its header has the size). */
 function rgb(file: string): Pixels {
@@ -79,7 +85,12 @@ function rgb(file: string): Pixels {
   const pixels = { width: Number(header[1]), height: Number(header[2]), data: r.stdout.subarray(header[0].length) };
   if (pixels.data.length !== pixels.width * pixels.height * 3) throw new Error(`magick gave a short PPM for ${file}`);
   decoded.set(key, pixels);
-  if (decoded.size > decodedLimit) decoded.delete(decoded.keys().next().value!);
+  decodedHeld += pixels.data.length;
+  for (const [k, p] of decoded) {
+    if (decodedHeld <= decodeCache.limitBytes || k === key) break;
+    decoded.delete(k);
+    decodedHeld -= p.data.length;
+  }
   return pixels;
 }
 
@@ -119,37 +130,46 @@ export const realTools: Tools = {
     return d !== null && d.different <= tolerance.maxDifferentPixels * d.total;
   },
   gif(frames, out, look) {
-    const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
-    try {
-      // The caption band, in the dev shell's pinned font (nix/shell.nix), so every machine draws it the same.
-      const font = process.env.EARFUL_JOURNEY_FONT;
-      if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
-      const files = frames.map((f, i) => {
-        // BMP, not PNG: ffmpeg reads the same pixels, and nothing spends time compressing a file read once.
-        const file = join(dir, `frame-${i}.bmp`);
-        const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
-        const r = tool("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
-          "-splice", "0x40", "-annotate", "+0+11", f.caption, file]);
-        if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
-        return file;
-      });
-      // The concat demuxer ignores the last duration, so the last frame is listed twice.
-      const seconds = [...frames, frames[frames.length - 1]].map((f) => (f.hold ?? 1000) / 1000);
-      // A frame's time counts in 1/25 s unless its file is read at 100 frames a second (GIF delays are in 1/100 s).
-      const rate = look ? "option framerate 100\n" : "";
-      const list = [...files, files[files.length - 1]].map((f, i) => `file '${f.replace(/'/g, "'\\''")}'\n${rate}duration ${seconds[i]}\n`).join("");
-      writeFileSync(join(dir, "frames.txt"), list);
-      // Storyboard GIFs: one frame a second. The demo GIF keeps each frame's own time (passthrough).
-      const timing = look ? "" : "fps=1,";
-      const filter = `${timing}scale=${look?.width ?? 880}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none`;
-      const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
-        ...(look ? ["-fps_mode", "passthrough"] : []), "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
-      if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    writeGif(frames, out, look);
   },
 };
+
+/**
+ * The GIF of `Tools.gif`. Its captioned frames are 24-bit BMP3: ffmpeg reads the same pixels as from a 24-bit PNG
+ * (`frameFormat` "png24", only for the test that checks the two give the same GIF), and nothing spends time
+ * compressing a file read once. 24-bit always: a frame of few colours would otherwise become a palette one, which
+ * ffmpeg scales otherwise, and a GIF mixing the two kinds came out wrong.
+ */
+export function writeGif(frames: Frame[], out: string, look?: GifLook, frameFormat: "bmp3" | "png24" = "bmp3"): void {
+  const dir = mkdtempSync(join(tmpdir(), "journey-gif-"));
+  try {
+    // The caption band, in the dev shell's pinned font (nix/shell.nix), so every machine draws it the same.
+    const font = process.env.EARFUL_JOURNEY_FONT;
+    if (!font) throw new Error("EARFUL_JOURNEY_FONT is not set; run journeys in the dev shell (nix develop)");
+    const files = frames.map((f, i) => {
+      const file = join(dir, `frame-${i}.${frameFormat === "png24" ? "png" : "bmp"}`);
+      const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
+      const r = tool("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+        "-splice", "0x40", "-annotate", "+0+11", f.caption, "-alpha", "off", "-type", "TrueColor", `${frameFormat}:${file}`]);
+      if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
+      return file;
+    });
+    // The concat demuxer ignores the last duration, so the last frame is listed twice.
+    const seconds = [...frames, frames[frames.length - 1]].map((f) => (f.hold ?? 1000) / 1000);
+    // A frame's time counts in 1/25 s unless its file is read at 100 frames a second (GIF delays are in 1/100 s).
+    const rate = look ? "option framerate 100\n" : "";
+    const list = [...files, files[files.length - 1]].map((f, i) => `file '${f.replace(/'/g, "'\\''")}'\n${rate}duration ${seconds[i]}\n`).join("");
+    writeFileSync(join(dir, "frames.txt"), list);
+    // Storyboard GIFs: one frame a second. The demo GIF keeps each frame's own time (passthrough).
+    const timing = look ? "" : "fps=1,";
+    const filter = `${timing}scale=${look?.width ?? 880}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none`;
+    const r = tool("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", filter,
+      ...(look ? ["-fps_mode", "passthrough"] : []), "-loop", "0", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", out]);
+    if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /** JSON with a newline at the end: the graph file. */
 export function graphJson(g: Graph): string {
