@@ -38,7 +38,10 @@ earful version
 ```
 
 The folder holds the `earful` entry point and a `libexec/` folder with the faster builds (x86-64-v3, Vulkan) it picks
-from your CPU and GPU. Keep them together; a symlink to `earful` is fine. The release notes also show how to check
+from your CPU and GPU. Keep them together; a symlink to `earful` is fine. On some machines the GPU is slower than
+the CPU (an older laptop's integrated or discrete GPU, say): then set `EARFUL_VARIANT=cpu` where `earful serve`
+starts, or `EARFUL_VARIANT=v3` on a CPU with AVX2, and Earful runs on the CPU; `earful serve` logs which build it
+chose and why. The release notes also show how to check
 the build provenance with `gh attestation verify` (gh 2.49 or newer), which prints nothing and exits 0 when the file
 is verified.
 
