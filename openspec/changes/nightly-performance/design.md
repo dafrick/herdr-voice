@@ -592,7 +592,9 @@ signed data, which is checked on arrival.
 - **B.** A stolen token can rewrite any issue in the repo, including clearing the release block.
 - **The signing key and the token together.** They let someone forge the machine's nights, and so open or clear
   a regression. Both live on the machine, under the dedicated user. The key never leaves it. The measured code
-  runs as that user too, so it could read the key; measuring as another user is dafrick/agentos#39's.
+  runs as that user too, so it can read the key and the token file, and could tamper with the clone between nights
+  (the script writes the clone's git config again and fetches a fixed URL each night). A separate measuring user
+  (dafrick/agentos#39) closes all three.
 
 The token reaches the script as a systemd credential (`LoadCredential=`, set by the agentos module) and expires
 after a year. The machine reads the expiry date from the `github-authentication-token-expiration` response header and
