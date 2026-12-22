@@ -45,6 +45,6 @@ To try the mod from a clone, copy `mod/` to `mods/herdr-voice/` in your Herdr ho
 
 The mod is released on its own with tags `herdr-voice-vX.Y.Z`, after the Earful release it pins (ADR 0003,
 ADR 0016); the version is `version` in `mod/mod.json`. The release zip holds `mod/` with `RECIPE.md` and
-`preview.png` from this folder and the root `LICENSE`. Whether herdr.dev/mods lists a mod that sits in a subfolder
-of a larger repo is not confirmed yet; check it at the first release. How: [Releases](../../CONTRIBUTING.md#releases)
-in the root CONTRIBUTING.
+`preview.png` from this folder and the root `LICENSE`. herdr.dev/mods installs the copy of a release in the root
+`gallery/herdr-voice/`, written after each release. How: [Releases](../../CONTRIBUTING.md#releases) in the root
+CONTRIBUTING.

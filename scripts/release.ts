@@ -788,6 +788,16 @@ export function expectedAssets(module: ReleaseModule, version: string, arches: r
   return [`herdr-voice-${version}.zip`];
 }
 
+/**
+ * The `gh` arguments that publish a release's draft. GitHub would mark whichever release came last Latest, and an
+ * Earful release often comes last; the release people want is the mod's, so a stable herdr-voice release is marked
+ * Latest and every other one is not (add-mod-gallery design 4).
+ */
+export function undraftArgs(module: ReleaseModule, version: string): string[] {
+  const latest = module === "herdr-voice" && !version.includes("-");
+  return ["release", "edit", releaseTag(module, version), "--draft=false", latest ? "--latest" : "--latest=false"];
+}
+
 /** The tags at HEAD that belong to `module`. */
 function tagsAtHead(root: string, module: string): string[] {
   const r = run("git", ["tag", "--points-at", "HEAD", "--list", `${module}-v*`], { cwd: root });
@@ -868,7 +878,7 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
   const create = ["release", "create", tag, "--draft", "--verify-tag", "--title", `${module} ${version}`, "--notes-file", notesFile];
   if (version.includes("-")) create.push("--prerelease");
   create.push(...files);
-  const undraft = ["release", "edit", tag, "--draft=false"];
+  const undraft = undraftArgs(module, version);
   if (dry) {
     console.log("release: dry run: would run");
     console.log(`  gh ${create.map((a) => (a.includes(" ") ? JSON.stringify(a) : a)).join(" ")}`);

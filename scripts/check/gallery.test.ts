@@ -1,0 +1,152 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkGallery, galleryDir, galleryPath, writeGallery } from "./gallery.ts";
+import type { Fetch } from "./earful-lock.ts";
+import { makeTree } from "../lib/fixture.ts";
+import { assetUrl, formatSums } from "../lib/release.ts";
+import { run } from "../lib/tools.ts";
+
+const modJson = (version: string) => JSON.stringify({ version, place: "none" });
+
+/** The files of a release zip: the mod folder, RECIPE.md, preview.png and LICENSE in one level. */
+const zipFiles = (version: string): Record<string, string> => ({
+  "mod.json": modJson(version),
+  "main.js": "// mic\n",
+  "keys.json": "{}\n",
+  "icons/mic.svg": "<svg/>",
+  "RECIPE.md": "# herdr-voice: local dictation for Linux\n",
+  "preview.png": "png",
+  LICENSE: "MIT\n",
+});
+
+function zipOf(files: Record<string, string>): Buffer {
+  const dir = makeTree(files);
+  const r = run("zip", ["-X", "-q", "out.zip", ...Object.keys(files)], { cwd: dir });
+  assert.equal(r.status, 0, r.output);
+  return readFileSync(join(dir, "out.zip"));
+}
+
+/** Published releases of the mod, each a zip and its SHA256SUMS; every other URL is a 404. */
+function releases(byVersion: Record<string, Buffer>, sumsFor: (zip: Buffer) => string = sha256): { fetch: Fetch; asked: string[] } {
+  const asked: string[] = [];
+  const served = new Map<string, Buffer | string>();
+  for (const [v, zip] of Object.entries(byVersion)) {
+    const name = `herdr-voice-${v}.zip`;
+    served.set(assetUrl(`herdr-voice-v${v}`, name), zip);
+    served.set(assetUrl(`herdr-voice-v${v}`, "SHA256SUMS"), formatSums(new Map([[name, sumsFor(zip)]])));
+  }
+  const fetch: Fetch = async (u) => {
+    asked.push(u);
+    const body = served.get(u);
+    return body === undefined ? new Response("Not Found", { status: 404 }) : new Response(body, { status: 200 });
+  };
+  return { fetch, asked };
+}
+
+function sha256(b: Buffer): string {
+  return createHash("sha256").update(b).digest("hex");
+}
+
+/** A repo whose gallery folder holds the release's files as `galleryPath` places them, changed by `edit`. */
+function repoWithGallery(version: string, edit: Record<string, string | null> = {}): string {
+  const files: Record<string, string> = {};
+  for (const [f, body] of Object.entries(zipFiles(version))) files[join(galleryDir, galleryPath(f))] = body;
+  for (const [f, body] of Object.entries(edit)) {
+    if (body === null) delete files[join(galleryDir, f)];
+    else files[join(galleryDir, f)] = body;
+  }
+  return makeTree({ "README.md": "x\n", ...files });
+}
+
+const rules = (r: { problems: { rule: string }[] }) => r.problems.map((p) => p.rule);
+
+test("the gallery places RECIPE.md and preview.png at its top and the rest, the licence too, in mods/herdr-voice/", () => {
+  assert.equal(galleryPath("RECIPE.md"), "RECIPE.md");
+  assert.equal(galleryPath("preview.png"), "preview.png");
+  assert.equal(galleryPath("LICENSE"), "mods/herdr-voice/LICENSE");
+  assert.equal(galleryPath("icons/mic.svg"), "mods/herdr-voice/icons/mic.svg");
+});
+
+test("a gallery folder that is the published release passes", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const r = await checkGallery(repoWithGallery("0.1.0"), { fetch });
+  assert.deepEqual(r.problems, []);
+});
+
+test("no gallery folder before the first release passes, with a note", async () => {
+  const { fetch, asked } = releases({});
+  const r = await checkGallery(makeTree({ "README.md": "x\n" }), { fetch });
+  assert.deepEqual(r.problems, []);
+  assert.match(r.notes.join("\n"), /no gallery folder yet/);
+  assert.deepEqual(asked, []);
+});
+
+test("a file changed, missing or added in the gallery folder fails and is named", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const changed = await checkGallery(repoWithGallery("0.1.0", { "mods/herdr-voice/main.js": "// edited\n" }), { fetch });
+  assert.deepEqual(rules(changed), ["gallery.differs"]);
+  assert.match(changed.problems[0].file, /mods\/herdr-voice\/main\.js$/);
+  const missing = await checkGallery(repoWithGallery("0.1.0", { "preview.png": null }), { fetch });
+  assert.deepEqual(rules(missing), ["gallery.missing"]);
+  // A root keys.json is not in the release: setup asks for the key.
+  const added = await checkGallery(repoWithGallery("0.1.0", { "keys.json": "{}\n" }), { fetch });
+  assert.deepEqual(rules(added), ["gallery.extra"]);
+  assert.match(added.problems[0].file, /herdr-voice\/keys\.json$/);
+});
+
+test("a gallery folder whose mod.json names an unpublished version fails", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const r = await checkGallery(repoWithGallery("0.2.0"), { fetch });
+  assert.deepEqual(rules(r), ["gallery.release"]);
+  assert.match(r.problems[0].message, /herdr-voice-v0\.2\.0/);
+});
+
+test("a gallery folder without a readable mod.json fails", async () => {
+  const { fetch } = releases({});
+  const r = await checkGallery(repoWithGallery("0.1.0", { "mods/herdr-voice/mod.json": "{" }), { fetch });
+  assert.deepEqual(rules(r), ["gallery.version"]);
+});
+
+test("a zip whose checksum is not the release's SHA256SUMS fails", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) }, () => "0".repeat(64));
+  const r = await checkGallery(repoWithGallery("0.1.0"), { fetch });
+  assert.deepEqual(rules(r), ["gallery.checksum"]);
+});
+
+test("without a network the check is a note locally and a failure in CI", async () => {
+  const fetch: Fetch = async () => {
+    throw new Error("offline");
+  };
+  const ci = process.env.CI;
+  try {
+    delete process.env.CI;
+    const local = await checkGallery(repoWithGallery("0.1.0"), { fetch });
+    assert.deepEqual(local.problems, []);
+    assert.match(local.notes.join("\n"), /offline/);
+    process.env.CI = "true";
+    assert.deepEqual(rules(await checkGallery(repoWithGallery("0.1.0"), { fetch })), ["gallery.network"]);
+  } finally {
+    if (ci === undefined) delete process.env.CI;
+    else process.env.CI = ci;
+  }
+});
+
+test("writing the gallery from a published release replaces the folder, which then passes", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")), "0.2.0": zipOf(zipFiles("0.2.0")) });
+  const root = repoWithGallery("0.1.0", { "mods/herdr-voice/old.js": "gone\n" });
+  await writeGallery(root, "0.2.0", { fetch });
+  assert.ok(!existsSync(join(root, galleryDir, "mods/herdr-voice/old.js")));
+  assert.equal(readFileSync(join(root, galleryDir, "mods/herdr-voice/mod.json"), "utf8"), modJson("0.2.0"));
+  assert.equal(readFileSync(join(root, galleryDir, "RECIPE.md"), "utf8"), "# herdr-voice: local dictation for Linux\n");
+  assert.deepEqual((await checkGallery(root, { fetch })).problems, []);
+});
+
+test("writing the gallery from an unpublished release changes nothing", async () => {
+  const { fetch } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const root = repoWithGallery("0.1.0");
+  await assert.rejects(writeGallery(root, "0.3.0", { fetch }), /herdr-voice-v0\.3\.0/);
+  assert.equal(readFileSync(join(root, galleryDir, "mods/herdr-voice/mod.json"), "utf8"), modJson("0.1.0"));
+});

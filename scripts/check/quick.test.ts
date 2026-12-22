@@ -170,6 +170,8 @@ test("a step not in just check is left out, and the plan names what asked for ea
 test("pr-check: docs and records take the quick plan, any code the full suite", () => {
   const pr = (paths: string[]) => prPlan(paths, ctx);
   assert.equal(pr(["README.md", "openspec/changes/x/design.md"]).full, null);
+  // The gallery folder is a published release, which CI's gallery job checks.
+  assert.equal(pr(["gallery/herdr-voice/mods/herdr-voice/main.js", "gallery/herdr-voice/preview.png"]).full, null);
   assert.deepEqual(pr(["modules/earful/supply-chain/audits.toml"]).steps.map((s) => s.step).filter((s) => !text.includes(s)), ["vet-check"]);
   assert.equal(pr(["README.md", "modules/clerical/src/main.rs"]).full, "modules/clerical/src/main.rs is code");
   assert.equal(pr(["scripts/ci-issue.ts"]).full, "scripts/ci-issue.ts is code");

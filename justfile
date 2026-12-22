@@ -221,6 +221,16 @@ lint-check *modules:
 earful-lock-verify:
     node scripts/check/earful-lock.ts
 
+# Check gallery/herdr-voice/ online: it must be the published herdr-voice release its mod.json names (CI when it changes)
+[group('release')]
+gallery-verify:
+    node scripts/check/gallery.ts
+
+# Write gallery/herdr-voice/ (herdr.dev/mods) from the published herdr-voice release <version>, after the release
+[group('release')]
+gallery-gen version:
+    node scripts/check/gallery.ts write {{quote(version)}}
+
 # Check that every lock file (Cargo.lock, pnpm-lock.yaml, flake.lock) is committed and up to date, and check the form of the mod's earful.lock.json (offline)
 [group('check')]
 lock-check:
