@@ -4,11 +4,8 @@ Earful is a local dictation service with no UI of its own. It records from your 
 machine with Whisper, and delivers the text where the client asks: a herdr terminal, the clipboard, or the client
 itself. Any app can use it through its local WebSocket protocol or its `earful` command.
 
-Status: pre-release (release candidates). Install it from the
-[GitHub releases page](https://github.com/dafrick/herdr-voice/releases) (see [Install](#install)) and read its
-[change log](CHANGELOG.md) first: it lists what is in it and which dependency audits are still open. Expect rough
-edges. The service shell, settings, model downloads and dictations (recording, transcription, the replacement rules,
-delivery through the sinks and the last result) work. The plan is in
+Status: 0.1.0. Install it as [Install](#install) says, and see its [change log](CHANGELOG.md) for what is in it
+and its dependency audits. The plan is in
 [`openspec/changes/add-voice-dictation/`](../../openspec/changes/add-voice-dictation/).
 
 ## What it is for

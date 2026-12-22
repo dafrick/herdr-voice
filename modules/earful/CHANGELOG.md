@@ -4,6 +4,7 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ## Unreleased
 
+- The README's status says 0.1.0, no longer a pre-release.
 - No Earful cargo-vet audit awaits human review now: the owner approved the last one, dasp_sample 0.11.0.
 
 ## 0.1.0-rc.4

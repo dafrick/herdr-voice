@@ -3,6 +3,11 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- The README is shorter, with pictures of setup and the settings; how to install, on NixOS too, and uninstall is
+  in the root README.
+
 ## 0.1.0-rc.4
 
 Fourth pre-release of herdr-voice, for Earful 0.1.0-rc.4: choose what Earful runs on in the settings.
