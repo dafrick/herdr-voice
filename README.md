@@ -20,24 +20,24 @@ audio is never stored or sent. The only network use is downloading Earful and a 
 You need Linux (x86_64 or aarch64) with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
 PulseAudio provide), and [Herdr App](https://herdr.dev/download) 0.1.21 or newer.
 
-**Ubuntu and other distros.** Download `herdr-voice-0.1.0.zip` from the
-[herdr-voice 0.1.0 release](https://github.com/dafrick/herdr-voice/releases/tag/herdr-voice-v0.1.0) and unzip it into
-your Herdr home (`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names). The folder must be called
-`herdr-voice`:
+**Ubuntu and other distros.** Download `herdr-voice-<version>.zip` from the
+[latest herdr-voice release](https://github.com/dafrick/herdr-voice/releases/latest) and unzip it into your Herdr home
+(`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names). The folder must be called `herdr-voice`:
 
 ```sh
 mkdir -p ~/.config/herdr-app/mods
-unzip herdr-voice-0.1.0.zip -d ~/.config/herdr-app/mods/herdr-voice
+unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice
 ```
 
 Then open Herdr's palette and run "Voice: start or finish". The first time, it opens setup, which installs Earful and
 a speech model for you.
 
 **NixOS.** The Earful that setup downloads cannot find `libasound.so.2` there, so install Earful with Nix first and
-keep it on PATH; setup then uses it. It builds from source, which takes a few minutes, and runs on the CPU only:
+keep it on PATH; setup then uses it. Use the Earful version that release's notes name. It builds from source, which
+takes a few minutes, and runs on the CPU only:
 
 ```sh
-nix profile add github:dafrick/herdr-voice/earful-v0.1.0#earful
+nix profile add github:dafrick/herdr-voice/earful-v<version>#earful
 ```
 
 `nix profile add github:dafrick/herdr-voice#herdr-app` installs the herdr-app version `main` is tested with (`nix
