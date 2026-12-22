@@ -18,8 +18,8 @@ WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is
 - The `earful` service and command: dictation, model downloads, settings, replacement rules, and delivery to a herdr
   terminal, the clipboard or the client.
 - The WebSocket protocol 1.3.0, with its schema (`earful.openrpc.json`, attached to this release).
-- One tarball per architecture. It holds several builds (baseline, x86-64-v3, Vulkan), and `earful` picks the best
-  one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that choice.
+- One tarball per architecture. It holds several builds (baseline, Vulkan and, on x86_64, x86-64-v3), and `earful`
+  picks the best one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that choice.
 - Known limit: the `tiny` model on an Intel integrated GPU (Vulkan) can miss speech in heavy noise, giving other
   words where the CPU and other GPUs hear the speech; `base`, the default, is not affected. Measured on an Intel HD
   P630.
