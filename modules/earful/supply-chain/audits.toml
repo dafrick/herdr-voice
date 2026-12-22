@@ -98,10 +98,10 @@ version = "0.2.2"
 notes = "AI-agent audit. Full review of src (853 lines: lib, hazmat, generate). #![forbid(unsafe_code)], no build.rs, no I/O. Size and key/IV traits plus SerializableState impls for integers and arrays (fixed-size, little-endian). Key and IV generation through rand_core or getrandom sits behind features that are off in our tree."
 
 [[audits.dasp_sample]]
-who = "agentbox agent <agent@agentbox>"
+who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.11.0"
-notes = 'AI-agent audit (not a human attestation; human review pending). Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
+notes = 'AI-agent audit. Full review (1.3k lines): sample format conversion traits. The only unsafe is a core::intrinsics sqrt under cfg(not(feature = "std")), not compiled with the default std feature. No I/O, no build.rs.'
 
 [[audits.data-encoding]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
