@@ -13,7 +13,7 @@ Sections 1 to 3 are one pull request; section 4 is the archive pull request.
 - [x] 2.1 `pictures` replaces `demo` (design 1): failing tests first for the reporter's picture jobs, the ring
   enclosing its box, the draw arguments, a real APNG, still and canvas, and `journey-check`'s not committed, out of
   date and left over
-- [x] 2.2 `zoom` and `scale`, `pointer` on a step, the fixture's `speechWav` (test first) and a blank fake agent
+- [x] 2.2 `zoom` and `scale`, `pointer` on a step, the fixture's `speechWav` (test first) and the fake agent's blank and prompt looks
 
 ## 3. herdr-voice pictures
 

@@ -27,8 +27,11 @@ no longer fits, which the preview crops away.
 ## 3. The preview
 
 The preview journey floats the mic at the left edge, centred (`edge: left`), which grows it right: a standalone
-picture reads left to right. The mod's own CSS and SVG draw it; the in-app placement is unchanged. A blank fake
-agent and a 40 px sidebar leave a plain background. The canvas is 720 x 450 (16:10), the mic centred and large.
+picture reads left to right. The mod's own CSS and SVG draw it; the in-app placement is unchanged. The fake
+agent draws only a prompt line, `› ` and its input, on the row above the mic (`--prompt <row>`), and a 40 px
+sidebar leaves a plain background. The mod inserts the transcript there in one go, as in herdr. The cursor blinks
+by frames: F12 tells the fake agent to hide or show it, so the window is still for each screenshot. The canvas is
+880 x 550, scaled to 720 x 450 (16:10), the prompt and the mic centred.
 
 ## 4. Speech in the test script
 

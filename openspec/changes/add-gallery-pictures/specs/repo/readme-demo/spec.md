@@ -12,8 +12,9 @@ journey's picture.
 #### Scenario: The gallery card
 - **GIVEN** herdr-voice's preview journey
 - **WHEN** a contributor runs `just journey-run preview`
-- **THEN** `modules/herdr-voice/preview.png` is an animated PNG of 16:10 showing the mic alone: idle, clicked,
-  recording with its bars moving, stopped, Transcribing and done, its first frame the recording
+- **THEN** `modules/herdr-voice/preview.png` is an animated PNG of 16:10 showing the mic under an agent's prompt:
+  idle, clicked, recording with its bars moving and the cursor blinking, stopped, Transcribing, and done with the
+  dictated text in the prompt, its first frame that end
 
 #### Scenario: Where the mic sits
 - **GIVEN** herdr-voice's demo journey

@@ -1,8 +1,9 @@
-// The gallery card (herdr.dev/mods): the mic alone, large, as it takes a prompt. It waits; you click it; it starts;
-// it records while you speak, its meter moving; you click ■; it transcribes; the check mark. Its picture is
-// ../../preview.png, an animated PNG whose first frame is the mic recording. For this picture alone the mic sits on the
+// The gallery card (herdr.dev/mods): the mic, large, under an agent's prompt, as it takes a prompt. It waits; you
+// click it; it starts; it records while you speak, its meter moving and the prompt's cursor blinking; you click ■;
+// it transcribes; the mod inserts the text in one go, with the check mark. Its picture is ../../preview.png, an
+// animated PNG whose first frame is that end, so a viewer that does not animate shows the text and the check. For this picture alone the mic sits on the
 // left, half way down, and grows to the right; in herdr it sits at the bottom right and grows to the left.
-import { expect, test } from "../../../../scripts/journeys/journey.ts";
+import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr } from "../../../../scripts/journeys/journey.ts";
 import { clickMic, floatBounds, mod, openAgent, options } from "./helpers.ts";
 
@@ -21,17 +22,22 @@ test.use({
     // The display's scale, not herdr's zoom: the path clicks the mic where `bounds` says it is.
     scale: 3,
     floating: { main: [{ ...mic, edge: "left", align: "center" }] },
-    // The white of the pane around the mic, on a 16:10 canvas centred on the mic as it records (screenshot pixels).
+    // The white of the pane around the prompt and the mic, on a 16:10 canvas centred on them (screenshot pixels).
     pictures: [{
       file: "preview.png",
       kind: "apng",
-      // A viewer that does not animate shows the mic recording.
-      start: "preview-speak",
+      start: "preview-done",
       crop: { x: 110, y: 200, width: 970, height: 480 },
-      canvas: { width: 720, height: 450, centre: { x: 132, y: 346, width: 476, height: 104 } },
+      canvas: { width: 880, height: 550, centre: { x: 120, y: 262, width: 760, height: 210 } },
+      width: 720,
     }],
   },
 });
+
+/** What you say, which the mod inserts into the prompt in one go. */
+const said = "Talk to your agent, right in Herdr.";
+/** The prompt's terminal row: just above the mic. */
+const promptRow = 2;
 
 /** Where the pointer rests between clicks, in window pixels: off the mic, where the picture does not show it. */
 const rest: [number, number] = [1150, 830];
@@ -46,15 +52,16 @@ async function pointAt(herdr: Herdr, part: "middle" | "right"): Promise<[number,
 
 test.describe("Preview: the mic takes a prompt", () => {
   test("Gallery card", async ({ herdr, journey, earful }) => {
+    let terminal = "";
     await earful.start({
       open_until: "mic-open",
       audio: { source: "wav", path: earful.writeSpeech(speech), holds: holds.map((at_ms, i) => ({ at_ms, until: `speak-${i + 1}` })) },
-      transcripts: [{ result: "text", text: "Add a test for the login flow", until: "transcribed" }],
+      transcripts: [{ result: "text", text: said, until: "transcribed" }],
     });
     await journey.note("preview-idle", "The mic waits", { hold: 1400 }, async () => {
       // A narrow sidebar leaves the large mic room to grow.
       await herdr.do("layout.resize", { id: "sidebar", px: 40 });
-      await openAgent(herdr, { look: "blank" });
+      terminal = await openAgent(herdr, { promptRow });
       await expect(herdr).toShowInMod(mod, "mic");
     });
     // The pointer is drawn only while it points at what you click; the screenshot does not show the real one.
@@ -71,6 +78,8 @@ test.describe("Preview: the mic takes a prompt", () => {
       for (const [i] of holds.entries()) {
         await earful.held(`speak-${i + 1}`);
         if (i === holds.length - 1) break;
+        // The cursor blinks: F12 hides or shows it (fake-agent.mjs), and the window is still for each frame.
+        await herdr.key("F12");
         await journey.frame({ hold: 300 });
         earful.release(`speak-${i + 1}`);
       }
@@ -85,9 +94,10 @@ test.describe("Preview: the mic takes a prompt", () => {
       await clickMic(herdr, "right", rest);
       await expect(herdr).toShowInMod(mod, "Transcribing");
     });
-    await journey.outcome("preview-done", "The text is in the prompt", { hold: 1800 }, async () => {
+    await journey.outcome("preview-done", "The text is in the prompt", { hold: 3000 }, async () => {
       earful.release("transcribed");
       await expect(herdr).toShowInMod(mod, "inserted");
+      await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes(said), waitMs, "the text in the prompt");
     });
   });
 });

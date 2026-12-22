@@ -75,15 +75,15 @@ export async function clickHoverCancel(herdr: Herdr): Promise<void> {
 
 /**
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
- * without bracketed paste; `look: "demo"` draws it as the README demo shows it, `"blank"` draws nothing. Returns the
- * terminal's address.
+ * without bracketed paste; `look: "demo"` draws it as the README demo shows it, `"blank"` draws nothing;
+ * `promptRow` draws only `› ` and the input on that row (the gallery card). Returns the terminal's address.
  */
-export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "", look = "" } = {}): Promise<string> {
-  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : []), ...(look === "demo" ? ["--demo"] : look === "blank" ? ["--blank"] : [])];
+export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "", look = "", promptRow = 0 } = {}): Promise<string> {
+  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : []), ...(look === "demo" ? ["--demo"] : look === "blank" ? ["--blank"] : []), ...(promptRow ? ["--prompt", String(promptRow)] : [])];
   // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
   const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
-  const ready = look === "demo" ? "Enter to send" : "\n>";
+  const ready = look === "demo" ? "Enter to send" : promptRow ? "›" : "\n>";
   // A blank agent shows nothing to wait for; the screenshot after it waits for a still window.
   if (look !== "blank") await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes(ready), waitMs, "the agent's input line");
   return terminal;

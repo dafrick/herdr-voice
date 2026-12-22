@@ -4,10 +4,15 @@
 // sandbox terminal: `node fake-agent.mjs [--no-paste]`. With bracketed paste on (the default) it asks the terminal
 // for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would. `--demo`
 // draws it as the README demo shows it: an earlier exchange and an input line between two rules, plain on purpose,
-// so it looks like no real product. `--blank` draws nothing at all, for a picture of the mic alone.
+// so it looks like no real product. `--blank` draws nothing at all, for a picture of the mic alone. `--prompt <row>`
+// draws only `› ` and the input on that row, for the gallery card; F12 hides or shows its cursor, so a journey can
+// take the frames of a blinking cursor while the window stays still between them.
 const paste = !process.argv.includes("--no-paste");
 const demo = process.argv.includes("--demo");
 const blank = process.argv.includes("--blank");
+const promptAt = process.argv.indexOf("--prompt");
+const promptRow = promptAt > 0 ? Number(process.argv[promptAt + 1]) : 0;
+let cursorShown = true;
 const titleAt = process.argv.indexOf("--title");
 const title = titleAt > 0 ? process.argv[titleAt + 1] : "agent";
 let input = "";
@@ -40,6 +45,10 @@ function drawDemo() {
 }
 
 function draw() {
+  if (promptRow) {
+    const cursor = cursorShown ? "\x1b[?25h" : "\x1b[?25l";
+    return process.stdout.write(`\x1b]0;${title}\x07\x1b[H\x1b[2J\x1b[${promptRow};1H› ${input}${cursor}`);
+  }
   if (blank) return process.stdout.write(`\x1b]0;${title}\x07\x1b[?25l\x1b[H\x1b[2J`);
   if (demo) return drawDemo();
   const lines = [
@@ -58,7 +67,10 @@ if (paste) process.stdout.write("\x1b[?2004h");
 process.stdin.on("data", (data) => {
   let rest = data;
   while (rest.length) {
-    if (rest.startsWith("\x1b[200~")) {
+    if (promptRow && rest.startsWith("\x1b[24~")) {
+      cursorShown = !cursorShown;
+      rest = rest.slice(5);
+    } else if (rest.startsWith("\x1b[200~")) {
       pasting = true;
       rest = rest.slice(6);
     } else if (rest.startsWith("\x1b[201~")) {
