@@ -75,6 +75,21 @@ test("allows `exit 1` only in the required job", () => {
   assert.deepEqual(found(other), [".github/workflows/ci.yml:29: actions.run-step"]);
 });
 
+test("the required job checks exactly the jobs it needs", () => {
+  const explicit = goodWorkflow
+    .replace("needs: [check]", "needs: [changes, check]")
+    .replace("- if: contains(needs.*.result, 'failure')", "- if: >-\n          needs.changes.result != 'success' ||\n          needs.check.result != 'success'");
+  assert.deepEqual(found(tree(explicit)), []);
+  // A job the condition reads but `needs:` lacks: its result is empty, so the job always fails.
+  const unneeded = explicit.replace("needs: [changes, check]", "needs: [check]");
+  assert.deepEqual(found(tree(unneeded)), [".github/workflows/ci.yml:25: actions.required-needs"]);
+  // A needed job the condition never reads: its failure would pass unseen.
+  const unchecked = explicit.replace("needs: [changes, check]", "needs: [changes, check, gallery]");
+  assert.deepEqual(found(tree(unchecked)), [".github/workflows/ci.yml:25: actions.required-needs"]);
+  // `needs.*` reads every needed job.
+  assert.deepEqual(found(tree(goodWorkflow.replace("needs: [check]", "needs: [changes, check]"))), []);
+});
+
 test("fails on an action used by tag and names the workflow and step", () => {
   const root = tree(goodWorkflow.replace(`actions/checkout@${sha} # v7.0.1`, "actions/checkout@v7"));
   assert.deepEqual(found(root), [".github/workflows/ci.yml:15: actions.uses-pinned"]);

@@ -9,7 +9,8 @@ Sections 1 and 2 are one pull request; section 3 is the archive pull request.
   `mod.json`, a checksum that differs, a 404 not retried, another HTTP error and a network failure retried and then
   failing with their error, and writing (it replaces the
   folder; an unpublished version changes nothing)
-- [x] 1.2 `just gallery-verify` and `just gallery-gen`; CI's `gallery` job and its filter, in `required`
+- [x] 1.2 `just gallery-verify` and `just gallery-gen`; CI's `gallery` job and its filter, in `required`; `actions-check`
+  fails when `required` reads a job it does not need or needs one it never reads (test first)
 - [x] 1.3 The folder runs no journeys and no local checks: tests first in `select.test.ts` and `quick.test.ts`
 
 ## 2. Latest and docs

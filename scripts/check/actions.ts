@@ -16,6 +16,9 @@
 //   modules/earful/tests/models/PATHS (design 2h, fast-checks design 3);
 // - each release workflow runs its dry run on pull requests that change any workflow, the justfile, or any file its
 //   scripts import (`releaseEntries`), so a release cannot break unseen (fast-checks design 3).
+// - the `required` job's conditions read exactly the jobs in its `needs:` (or all of them, through `needs.*`): a job
+//   read but not needed has an empty result, which fails every run, and a job needed but never read could fail
+//   unseen.
 // zizmor (run by the same recipe with the pedantic persona) covers everything else.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -220,6 +223,7 @@ export function checkWorkflow(root: string, file: string): Problem[] {
       problems.push({ file, line, rule: "actions.yaml", message: `job ${job}: write the job as a block mapping` });
       continue;
     }
+    if (job === requiredJob) problems.push(...checkRequiredNeeds(file, value, line));
     problems.push(...checkShell(file, `job ${job}: \`defaults.run\``, get(get(value, "defaults"), "run")));
     problems.push(...checkEnv(file, `job ${job}: \`env:\``, get(value, "env")));
     const jobUses = get(value, "uses");
@@ -248,6 +252,36 @@ export function checkWorkflow(root: string, file: string): Problem[] {
       }
       problems.push(...checkShell(file, where, step));
     });
+  }
+  return problems;
+}
+
+/** The jobs a `needs:` names: `[a, b]`, a block sequence or one name. */
+function neededJobs(needs: Node | undefined): string[] {
+  if (!needs) return [];
+  if (needs.kind === "seq") return needs.items.flatMap((i) => (i.kind === "scalar" ? [i.value] : []));
+  if (needs.kind !== "scalar") return [];
+  return needs.value.replace(/^\[|\]$/g, "").split(",").map((n) => n.trim()).filter(Boolean);
+}
+
+/** The `required` job reads exactly the jobs it needs (header). */
+function checkRequiredNeeds(file: string, job: Node, line: number): Problem[] {
+  const needs = get(job, "needs");
+  const needed = new Set(neededJobs(needs));
+  const steps = get(job, "steps");
+  const conditions = [get(job, "if"), ...(steps?.kind === "seq" ? steps.items.map((s) => get(s, "if")) : [])]
+    .flatMap((c) => (c?.kind === "scalar" ? [c.value] : []))
+    .join("\n");
+  const read = new Set([...conditions.matchAll(/needs\.([A-Za-z0-9_-]+|\*)\./g)].map((m) => m[1]));
+  const at = needs?.line ?? line;
+  const problems: Problem[] = [];
+  const unneeded = [...read].filter((j) => j !== "*" && !needed.has(j));
+  if (unneeded.length) {
+    problems.push({ file, line: at, rule: "actions.required-needs", message: `job ${requiredJob} reads ${unneeded.join(", ")} but does not need it; add it to \`needs:\`, or its empty result fails every run` });
+  }
+  const unread = read.has("*") ? [] : [...needed].filter((j) => !read.has(j));
+  if (unread.length) {
+    problems.push({ file, line: at, rule: "actions.required-needs", message: `job ${requiredJob} needs ${unread.join(", ")} but never checks its result; check it in the condition` });
   }
   return problems;
 }
