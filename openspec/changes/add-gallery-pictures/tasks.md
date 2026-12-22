@@ -5,7 +5,8 @@ Sections 1 to 3 are one pull request; section 4 is the archive pull request.
 ## 1. Earful
 
 - [x] 1.1 `audio.holds` in the test script (design 4): failing tests first that holds parse and reject unknown
-  fields, and that a hold keeps the meter still without a lost microphone, then releases it
+  fields, and that a hold pauses the file until its gate and skips nothing (driven by the hold's marker and
+  gate, not by timing)
 
 ## 2. Journey tools
 
