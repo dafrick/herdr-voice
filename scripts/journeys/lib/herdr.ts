@@ -49,6 +49,13 @@ export interface StartOptions {
   shared?: Record<string, unknown>;
   /** herdr-app's look (default "light"): a path in "dark" shows how the UI reads in the dark theme. */
   appearance?: "light" | "dark";
+  /** herdr-app's own zoom (`app.zoom_in`, by 0.1; default 1): everything drawn larger, in the same window. */
+  zoom?: number;
+  /**
+   * The display's scale (GPUI_X11_SCALE_FACTOR; default 1): everything drawn larger, and float `bounds` stay exact
+   * (`windowPoint`), which they are not under `zoom`. herdr-app's window then no longer fits: its bottom row is cut.
+   */
+  scale?: number;
   /** The sandbox's name instead of a random one (tests of the fixture). */
   name?: string;
   /** Prepares the sandbox once its folders and environment are set, before the window starts (files mods find first). */
@@ -93,6 +100,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * take many seconds to show, and short enough that one that never comes fails well within the test's timeout.
  */
 export const waitMs = 60_000;
+
+/** The sandbox window's width in pixels (the Weston output, `sandbox/sandbox`), and its screenshots' (`encode`). */
+export const windowWidth = 1400;
+export const shotWidth = 1100;
 
 function required(env: NodeJS.ProcessEnv, name: string, why: string): string {
   const v = env[name];
@@ -260,6 +271,19 @@ export class Herdr {
   private started = false;
   /** The sandbox's own runtime folder, when it has one (`isolate`). */
   runtime: string | null = null;
+  /** The display's scale (`StartOptions.scale`). */
+  scale = 1;
+
+  /** A point herdr-app names (a float's `bounds`) in window pixels, where `click` and `move` take it. */
+  windowPoint(x: number, y: number): [number, number] {
+    return [Math.round(x * this.scale), Math.round(y * this.scale)];
+  }
+
+  /** A point herdr-app names in the pixels of the screenshot, which is scaled to `shotWidth` (a picture's `pointer`). */
+  shotPoint(x: number, y: number): [number, number] {
+    const k = (this.scale * shotWidth) / windowWidth;
+    return [Math.round(x * k), Math.round(y * k)];
+  }
 
   private constructor(name: string, env: NodeJS.ProcessEnv) {
     this.name = name;
@@ -294,10 +318,17 @@ export class Herdr {
     };
     delete env.DISPLAY;
     delete env.WAYLAND_DISPLAY;
+    // herdr-app's size is the journey's (`zoom`, `scale`), never the person's display scale.
+    delete env.GPUI_X11_SCALE_FACTOR;
     // Inside a git hook (pre-push runs `just check`) git exports GIT_DIR and friends; the sandbox must not see this
     // repository through them (herdr would show its branch in the sidebar).
     for (const k of Object.keys(env)) if (k.startsWith("GIT_") && k !== "GIT_EXEC_PATH") delete env[k];
     const h = new Herdr(name, env);
+    if (options.scale !== undefined) {
+      if (!(options.scale >= 1 && options.scale <= 4)) throw new Error(`scale ${options.scale}: give 1 to 4`);
+      h.scale = options.scale;
+      env.GPUI_X11_SCALE_FACTOR = String(options.scale);
+    }
     env.HERDR_APP_SANDBOX_USER_HOME = join(h.root, "user-home");
     // Claimed with one mkdir, which fails if the folder exists: two runs can never share a sandbox, however they
     // interleave. Everything else that is per sandbox follows from its name: the core's session and socket, the
@@ -322,6 +353,7 @@ export class Herdr {
       await h.sandbox(["up"]);
       if (options.mergeKeys !== false) await h.mergeKeys(mods);
       await h.showJourneyLayout(options.floating ?? {});
+      if (options.zoom !== undefined) await h.zoomTo(options.zoom);
       await h.waitForMods(mods, options.floating ?? {});
     } catch (e) {
       // The sandbox folder goes with stop(), so read what explains the failure first.
@@ -583,6 +615,20 @@ export class Herdr {
       tail("weston.log"),
       "--- end of diagnostics",
     ].join("\n");
+  }
+
+  /** Zooms herdr-app in (`app.zoom_in`) until its zoom is `zoom`; fails when it stops short or passes it. */
+  async zoomTo(zoom: number): Promise<void> {
+    const now = async () => (await this.status()).zoom as number;
+    for (let was = await now(); was < zoom - 1e-6; ) {
+      await this.do("app.zoom_in");
+      let next = was;
+      await this.waitFor(async () => (next = await now()) !== was, 5_000, "herdr-app to zoom in").catch(() => {});
+      if (next === was) throw new Error(`herdr-app zooms to at most ${was}; asked for ${zoom}`);
+      was = next;
+    }
+    const got = await now();
+    if (Math.abs(got - zoom) > 1e-6) throw new Error(`herdr-app zooms by 0.1; ${zoom} is not a step (it went to ${got})`);
   }
 
   /** Polls `ok` until it returns true; fails after `timeoutMs` naming what it waited for. */

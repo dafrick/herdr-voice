@@ -34,7 +34,7 @@ export type { Release, Script, ScriptModel, Transcript } from "./lib/earful.ts";
 /**
  * What each Playwright project (one per module with journeys) passes to the fixtures in its metadata. Not where the
  * reporter writes: a blob report keeps the metadata of the shard that ran it, so the reporter takes its folders from
- * the run it reports in (`storyboardsDir()/<project>/`, with the demo GIF there as demo.gif).
+ * the run it reports in (`storyboardsDir()/<project>/`, with its pictures in `pictures/`).
  */
 export interface JourneyProject {
   /** The mods installed in the sandbox before it starts. */
@@ -46,8 +46,10 @@ export interface StepOptions {
   sub?: string;
   /** The name of the choice that led to this step, shown on the edge into it. */
   branch?: string;
-  /** Demo journeys only: how long the step's screenshot shows in the demo GIF, in ms (default 1000, at least 20). */
+  /** Animated pictures only: how long the step's screenshot shows, in ms (default 1000, at least 20). */
   hold?: number;
+  /** Animated pictures only: a mouse pointer drawn there in the step's screenshot (`Herdr.shotPoint`). */
+  pointer?: [number, number];
 }
 
 type StepBody = () => unknown | Promise<unknown>;
@@ -57,8 +59,9 @@ type StepFn = {
 };
 export type Journey = Record<StepKind, StepFn> & {
   /**
-   * Demo journeys only (the reporter refuses it elsewhere, after the run): takes a screenshot inside a step, shown in the demo GIF before the step's own (after each
-   * typed character, say), with its own caption (default the step's title) and time in ms (default 1000).
+   * Journeys with an animated picture only (the reporter refuses it elsewhere, after the run): takes a screenshot
+   * inside a step, shown before the step's own (after each typed character, say), with its own caption (default the
+   * step's title), time in ms (default 1000) and drawn pointer.
    */
   frame(options?: FrameRecord): Promise<void>;
 };
@@ -77,9 +80,11 @@ export type Journey = Record<StepKind, StepFn> & {
  * - `mergeKeys`: add each mod's keys.json to the sandbox's keys (default true; setup journeys turn it off).
  * - `shared`: values the mods share from the start (herdr-voice: that its setup has ended).
  * - `appearance`: "dark" runs the path in herdr-app's dark theme (default light).
- * - `demo`: this journey, of one path, is the module's README demo: its path is also written to the module's
- *   `docs/demo.gif`, with the frames and times of `journey.frame()` and `hold`, cropped to `crop` (window pixels of
- *   the 1100 px wide screenshot).
+ * - `pictures`: files this journey writes into its module, committed and checked by `journey-check` (`Picture`).
+ * - `zoom`: herdr-app's own zoom (steps of 0.1), for a picture that shows a small part large. The window stays
+ *   1400 x 900 pixels, so it holds less.
+ * - `scale`: the display's scale instead, when the path clicks a float: its `bounds` stay exact under it
+ *   (`Herdr.windowPoint`), not under `zoom`; but the window's bottom row is cut (`StartOptions.scale`).
  */
 export interface JourneyOptions {
   floating?: StartOptions["floating"];
@@ -88,19 +93,69 @@ export interface JourneyOptions {
   earful?: boolean | "installable";
   installedEarful?: string;
   mergeKeys?: boolean;
-  demo?: DemoOptions;
+  pictures?: Picture[];
+  zoom?: number;
+  scale?: number;
 }
 
-export interface DemoOptions {
-  crop?: { x: number; y: number; width: number; height: number };
+/** A part of the 1100 px wide screenshot, in its pixels. */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * A picture a journey writes into its module (the README demo, the gallery card), committed so docs can show it
+ * and checked like code: `journey-run` rewrites it when a run makes one that differs beyond the screenshot
+ * tolerance, and `journey-check` fails while the committed one differs. `gif` and `apng` need a journey of one
+ * path, and only such a journey may take frames (`journey.frame()`), set `hold` or draw a `pointer`.
+ */
+export interface Picture {
+  /** Where it goes, relative to the module's folder: `docs/demo.gif`, `preview.png`. */
+  file: string;
+  /**
+   * - `gif`: every step's frames and screenshot, each with its time and its title below it (the README demo);
+   * - `apng`: the same as an animated PNG without titles, whose first frame is what a viewer that does not animate
+   *   shows;
+   * - `still`: the screenshot of `step` alone.
+   */
+  kind: "gif" | "apng" | "still";
+  /** The part of the screenshot to keep (default all of it). */
+  crop?: Rect;
+  /**
+   * A picture this large with `centre` (screenshot pixels) in its middle: the crop shows where it reaches, the colour
+   * of its top left pixel (the background) fills the rest. For a part at an edge of the window, which no crop can
+   * centre.
+   */
+  canvas?: { width: number; height: number; centre: Rect };
+  /** Its width in pixels, scaled to it (default 800 for a GIF, else the canvas's or the crop's). */
+  width?: number;
+  /** `still`: the step whose screenshot it is, from whichever path takes it. */
+  step?: string;
+  /**
+   * `apng`: the step whose first frame comes first, the steps before it moved to the end. The loop is the same, but
+   * a viewer that does not animate shows that frame.
+   */
+  start?: string;
+  /** `still`: a red ring, as if drawn by hand, around this part of the screenshot. */
+  ring?: Rect;
 }
 
 export const annotationType = "journey-step";
 /** The attachment with a path's protocol traffic from the mod's connections (lib/coverage.ts `Traffic`). */
 export const trafficAttachment = "earful-traffic";
 export const shotPrefix = "journey-shot:";
-/** The annotation that marks the demo journey; its description is the JSON of its `DemoOptions`. */
-export const demoAnnotation = "journey-demo";
+/** What the reporter needs to know of a journey to make its pictures. */
+export interface JourneyPictures {
+  pictures: Picture[];
+  /** The journey's `zoom` or `scale`: a drawn pointer is as much larger. */
+  zoom: number;
+}
+
+/** The annotation that lists a journey's pictures; its description is the JSON of its `JourneyPictures`. */
+export const picturesAnnotation = "journey-pictures";
 const idPattern = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** A note's identity across re-posts (journey-toast gives a held note a new overlay id). */
@@ -133,6 +188,7 @@ function makeJourney(herdr: Herdr, testInfo: TestInfo): Journey {
       if (options.branch !== undefined) record.branch = options.branch;
       checkHold(options.hold, `step "${id}"`);
       if (options.hold !== undefined) record.hold = options.hold;
+      if (options.pointer !== undefined) record.pointer = options.pointer;
       count++;
       await base.step(title, async () => {
         const notes = new Set<string>();
@@ -199,6 +255,8 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
       mergeKeys: journeyOptions.mergeKeys,
       shared: journeyOptions.shared,
       appearance: journeyOptions.appearance,
+      zoom: journeyOptions.zoom,
+      scale: journeyOptions.scale,
       prepare: journeyOptions.installedEarful ? (h) => placeInstalledEarful(h, journeyOptions.installedEarful!) : undefined,
     });
     try {
@@ -219,7 +277,10 @@ export const test = base.extend<{ journeyOptions: JourneyOptions; herdr: Herdr; 
     }
   },
   journey: async ({ herdr, journeyOptions }, use, testInfo) => {
-    if (journeyOptions.demo) testInfo.annotations.push({ type: demoAnnotation, description: JSON.stringify(journeyOptions.demo) });
+    if (journeyOptions.pictures) {
+      const description = JSON.stringify({ pictures: journeyOptions.pictures, zoom: journeyOptions.zoom ?? journeyOptions.scale ?? 1 } satisfies JourneyPictures);
+      testInfo.annotations.push({ type: picturesAnnotation, description });
+    }
     await use(makeJourney(herdr, testInfo));
   },
   // Earful in test mode (ADR 0021): the path starts it with its script (`earful.start(...)`); stopped at the end.

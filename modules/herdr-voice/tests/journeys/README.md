@@ -2,7 +2,8 @@
 
 Each `*.journey.ts` here is one user journey (ADR 0021), and each test in it one path. `helpers.ts` holds the shared
 setup; `fake-agent.mjs` is a stand-in agent with an input line. `demo.journey.ts` makes the README demo,
-`../../docs/demo.gif`, with the stand-in agent's `--demo` look.
+`../../docs/demo.gif`, with the stand-in agent's `--demo` look, and `docs/layout.png`; `preview.journey.ts` makes
+the gallery card, `../../preview.png`. Setup and the settings journey make `docs/setup.png` and `docs/settings.png`.
 
 ## Run
 
@@ -11,7 +12,7 @@ From the repo root, in the dev shell, on Linux (or in the dev container):
 - `just journey-run` runs the journeys your changes select, or those you name (`just journey-run dictate`, `smoke`,
   `all`), and writes their storyboards to `.dev/journeys/storyboards/`; open its `index.html`. Main's are on the
   repository's GitHub Pages site.
-- `just journey-check` (part of `just check`) fails when a selected journey fails or the demo GIF is stale.
+- `just journey-check` (part of `just check`) fails when a selected journey fails or one of its pictures is stale.
 - `just journey-stress-run`: reproduces #47 under stress-ng (`tests/stress/`); not in `just check`.
 
 How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../../../scripts/journeys/README.md).

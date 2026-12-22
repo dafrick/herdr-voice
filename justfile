@@ -20,7 +20,7 @@ test: earful-test clerical-test herdr-voice-test script-test
 script-test:
     node --test 'scripts/**/*.test.ts'
 
-# Run user journeys (Linux): the named ones, `smoke`, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite a stale demo GIF (ADR 0021)
+# Run user journeys (Linux): the named ones, `smoke`, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite stale pictures (ADR 0021)
 [group('dev')]
 [positional-arguments]
 journey-run *journeys: earful-test-mode-build
@@ -197,7 +197,7 @@ ci-check:
 journey-timings-gen *results:
     node scripts/journeys/run.ts timings "$@"
 
-# Merge the journey shards CI's journey jobs ran (in .dev/journeys/shards/), then check the demo GIF and the smoke coverage and write the summary, as an unsharded journey-check does (CI)
+# Merge the journey shards CI's journey jobs ran (in .dev/journeys/shards/), then check the pictures and the smoke coverage and write the summary, as an unsharded journey-check does (CI)
 [group('dev')]
 [positional-arguments]
 journey-shards-report *all:
@@ -281,7 +281,7 @@ mod-call-check:
     pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/check/mod.ts calls
 
-# Run the journeys the changes since origin/main select (Linux; `all` for every one) and fail when one fails or the demo GIF is stale (ADR 0021)
+# Run the journeys the changes since origin/main select (Linux; `all` for every one) and fail when one fails or a picture is stale (ADR 0021)
 [group('check')]
 [positional-arguments]
 journey-check *all: earful-test-mode-build

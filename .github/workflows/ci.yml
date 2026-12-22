@@ -4,7 +4,7 @@
 # On `main` the check job runs `just ci-check`, every check but the journeys; on a pull request `just pr-check`,
 # which runs those too unless the change is only docs, plans and records (fast-checks design 3). The journeys run in
 # six `journey-shard` jobs, paths balanced by their times, and the `journeys` job replays their blob reports through
-# the journey reporter and runs the checks after a run: the demo GIF, the smoke coverage, the summary (fast-checks
+# the journey reporter and runs the checks after a run: the pictures, the smoke coverage, the summary (fast-checks
 # design 7). Caches are saved only on `main` (fast-checks design 4): a
 # pull request restores them, so it cannot push `main`'s entries out of the repository's 10 GB.
 name: CI
@@ -272,7 +272,7 @@ jobs:
 
   # The shards put together: their blob reports replayed through the journey reporter (storyboards, the shared-step
   # check, results), then a shard that failed or did not report, a selected path that did not run or ran twice, the
-  # demo GIF and the smoke coverage, as an unsharded journey-check checks after its run; then the artifacts and summary.
+  # pictures and the smoke coverage, as an unsharded journey-check checks after its run; then the artifacts and summary.
   journeys:
     name: journeys
     if: always()

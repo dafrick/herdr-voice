@@ -1008,4 +1008,55 @@ mod tests {
         assert!(rec.mic_lost, "lost once it is open");
         assert!(events.contains(&CaptureEvent::Lost));
     }
+
+    #[test]
+    fn a_hold_keeps_the_meter_still_without_a_stall() {
+        // `holds`: at 300 ms the file pauses until its gate exists. The capture must see no stall however long it
+        // lasts, the meter no new level, and after it the audio goes on where it paused.
+        let dir = tempfile::tempdir().unwrap();
+        let gate = dir.path().join("speak");
+        let tone = |amp: f32, n: usize| {
+            (0..n).map(move |i| (i as f32 * 440.0 * TAU / 16_000.0).sin() * amp)
+        };
+        let samples: Vec<f32> = tone(0.5, 8000).chain(tone(0.05, 8000)).collect();
+        // timing: where in the file the hold is, not a limit
+        let hold_at = Duration::from_millis(300);
+        let source = FileSource::new("test", samples, 16_000).holds(vec![(hold_at, gate.clone())]);
+        let mut o = options();
+        // timing: the stall time, which this test is about
+        o.stall = Duration::from_millis(200);
+        let (tx, rx) = mpsc::channel();
+        let capture = start(&source, &DeviceChoice::System, &o, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let marker = crate::audio::test_source::held_marker(&gate);
+        assert!(
+            crate::hang::wait(|| marker.exists()),
+            "the hold was never reached"
+        );
+        // timing: three stall times, which this test is about: unheld, they would bring Lost and 6 more levels
+        std::thread::sleep(o.stall * 3);
+        let held: Vec<CaptureEvent> = rx.try_iter().collect();
+        assert!(
+            !held.contains(&CaptureEvent::Lost),
+            "a hold is no stall: {held:?}"
+        );
+        // The 300 ms before the hold make at most 3 levels; none come while it lasts.
+        assert!(
+            levels(&held).len() <= 3,
+            "the meter moved during the hold: {held:?}"
+        );
+        std::fs::write(&gate, "").unwrap();
+        let mut after = Vec::new();
+        assert!(
+            crate::hang::wait(|| {
+                after.extend(rx.try_iter());
+                !levels(&after).is_empty()
+            }),
+            "the audio did not go on after the hold"
+        );
+        let recording = capture.finish().unwrap();
+        assert!(!recording.mic_lost);
+    }
 }

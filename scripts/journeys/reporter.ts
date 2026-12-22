@@ -7,13 +7,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import type { FullResult, Reporter, Suite, TestCase, TestResult } from "@playwright/test/reporter";
 import { repoRoot } from "../lib/repo.ts";
-import type { DemoOptions } from "./journey.ts";
-import { annotationType, demoAnnotation, shotPrefix, trafficAttachment } from "./journey.ts";
+import type { JourneyPictures, Picture } from "./journey.ts";
+import { annotationType, picturesAnnotation, shotPrefix, trafficAttachment } from "./journey.ts";
 import { mergeGraph, slug } from "./lib/graph.ts";
-import { failuresDir, storyboardsDir } from "./lib/projects.ts";
+import { failuresDir, picturesDir, storyboardsDir } from "./lib/projects.ts";
 import type { Graph, PathRecord, StepRecord } from "./lib/graph.ts";
 import { demoWidth, explainDifference, realTools, sharedStepDifferences, writeJourneys } from "./lib/output.ts";
-import type { Demo } from "./lib/output.ts";
+import type { PictureJob } from "./lib/output.ts";
 import { readPlan, reporterProblemsFile, resultsFile } from "./lib/plan.ts";
 import type { PathResult } from "./lib/plan.ts";
 import { renderTopIndex } from "./lib/storyboard.ts";
@@ -24,8 +24,8 @@ interface Collected {
   paths: PathRecord[];
   /** Per path name: step id (or `<step>.<n>`, a frame inside it) → screenshot file. */
   shots: Map<string, Map<string, string>>;
-  /** Set when the journey is the module's demo (`journeyOptions.demo`). */
-  demo?: DemoOptions;
+  /** Set when the journey writes pictures (`journeyOptions.pictures`). */
+  pictures?: JourneyPictures;
 }
 
 /** The journey's name: its file name without `.journey.ts`. */
@@ -45,33 +45,59 @@ function journeyTitle(test: TestCase): string {
 }
 
 /**
- * The module's demo journey and its frames, or null: at most one journey is the demo, and only it may take frames
- * inside steps or set `hold`.
+ * The module's pictures, each with its frames: no two write the same file, only a journey with an animated picture
+ * (`gif`, `apng`) may take frames inside steps, set `hold` or draw a `pointer`, and a still's step must exist.
  */
-export function moduleDemo(journeys: [string, Pick<Collected, "paths" | "demo">][]): NonNullable<Demo["journey"]> | null {
-  const demos = journeys.filter(([, j]) => j.demo).map(([name]) => name);
-  if (demos.length > 1) throw new Error(`a module has one demo journey; ${demos.join(" and ")} both are`);
+export function modulePictures(journeys: [string, Pick<Collected, "paths" | "pictures">][]): PictureJob[] {
+  const animated = (j: Pick<Collected, "pictures">) => j.pictures?.pictures.some((p) => p.kind !== "still") === true;
+  const owner = new Map<string, string>();
+  const jobs: PictureJob[] = [];
   for (const [name, j] of journeys) {
-    if (!j.demo && j.paths.some((path) => path.steps.some((s) => s.frames || s.hold !== undefined))) {
-      throw new Error(`journey ${name}: journey.frame() and hold are for the demo journey (journeyOptions.demo) only`);
+    const extras = j.paths.some((path) => path.steps.some((s) => s.frames || s.hold !== undefined || s.pointer));
+    if (extras && !animated(j)) {
+      throw new Error(`journey ${name}: journey.frame(), hold and pointer are for a journey with an animated picture (journeyOptions.pictures) only`);
+    }
+    for (const picture of j.pictures?.pictures ?? []) {
+      const other = owner.get(picture.file);
+      if (other) throw new Error(`two pictures write ${picture.file}: journeys ${other} and ${name}`);
+      owner.set(picture.file, name);
+      jobs.push(pictureJob(name, j, picture));
     }
   }
-  const demo = journeys.find(([, j]) => j.demo);
-  return demo ? demoFrames(demo[0], demo[1]) : null;
+  return jobs;
 }
 
-/** The demo GIF's frames: each step's frames, then its screenshot, captioned with its title alone. */
-export function demoFrames(name: string, j: Pick<Collected, "paths" | "demo">): NonNullable<Demo["journey"]> {
-  if (j.paths.length !== 1) throw new Error(`the demo journey has ${j.paths.length} paths; give it one`);
+/**
+ * One picture's frames and look. An animation shows each step's frames, then its screenshot, captioned with its title
+ * alone (a GIF shows the captions); a still is its step's screenshot.
+ */
+export function pictureJob(name: string, j: Pick<Collected, "paths" | "pictures">, picture: Picture): PictureJob {
+  const look = {
+    width: picture.width ?? (picture.kind === "gif" ? demoWidth : (picture.canvas?.width ?? picture.crop?.width ?? 1100)),
+    ...(picture.crop ? { crop: picture.crop } : {}),
+    ...(picture.canvas ? { canvas: picture.canvas } : {}),
+    ...(picture.ring ? { ring: picture.ring } : {}),
+    scale: j.pictures?.zoom ?? 1,
+  };
+  if (picture.kind === "still") {
+    const step = j.paths.flatMap((p) => p.steps).find((s) => s.id === picture.step);
+    if (!step) throw new Error(`journey ${name}: picture ${picture.file} is the screenshot of step "${picture.step ?? ""}", which no path takes`);
+    return { journey: name, picture, look, frames: [{ shot: step.id, caption: step.title }] };
+  }
+  if (j.paths.length !== 1) throw new Error(`journey ${name} has ${j.paths.length} paths; an animated picture (${picture.file}) needs one`);
+  const pointer = (p: [number, number] | undefined) => (p ? { pointer: p } : {});
   const frames = j.paths[0].steps.flatMap((s) => [
-    ...(s.frames ?? []).map((f, i) => ({ shot: `${s.id}.${i + 1}`, caption: f.caption ?? s.title, hold: f.hold })),
-    { shot: s.id, caption: s.title, hold: s.hold },
+    ...(s.frames ?? []).map((f, i) => ({ shot: `${s.id}.${i + 1}`, caption: f.caption ?? s.title, hold: f.hold, ...pointer(f.pointer) })),
+    { shot: s.id, caption: s.title, hold: s.hold, ...pointer(s.pointer) },
   ]);
-  return { name, look: { width: demoWidth, ...(j.demo?.crop ? { crop: j.demo.crop } : {}) }, frames };
+  if (picture.start === undefined) return { journey: name, picture, look, frames };
+  const first = frames.findIndex((f) => f.shot.split(".")[0] === picture.start);
+  if (first < 0) throw new Error(`journey ${name}: picture ${picture.file} starts at step "${picture.start}", which its path does not take`);
+  return { journey: name, picture, look, frames: [...frames.slice(first), ...frames.slice(0, first)] };
 }
 
 export default class JourneyReporter implements Reporter {
-  private readonly projects = new Map<string, { out: string; demo: string; journeys: Map<string, Collected> }>();
+  private readonly projects = new Map<string, { out: string; journeys: Map<string, Collected> }>();
   private failed: string[] = [];
   private readonly results: PathResult[] = [];
   /** `<project>/<journey>` of every journey with a failed path. */
@@ -97,15 +123,15 @@ export default class JourneyReporter implements Reporter {
     if (!project) return;
     // The folders of this run, not the project's metadata: a merged blob report keeps the metadata of its shard.
     const out = join(storyboardsDir(), project.name);
-    const entry = this.projects.get(project.name) ?? { out, demo: join(out, "demo.gif"), journeys: new Map<string, Collected>() };
+    const entry = this.projects.get(project.name) ?? { out, journeys: new Map<string, Collected>() };
     this.projects.set(project.name, entry);
     const name = journeyName(test.location.file);
     const j: Collected = entry.journeys.get(name) ?? { title: journeyTitle(test), paths: [], shots: new Map() };
     entry.journeys.set(name, j);
     const annotations = (result as TestResult & { annotations?: TestCase["annotations"] }).annotations ?? test.annotations;
     const steps = annotations.filter((a) => a.type === annotationType).map((a) => JSON.parse(a.description!) as StepRecord);
-    const demo = annotations.find((a) => a.type === demoAnnotation);
-    if (demo) j.demo = JSON.parse(demo.description!) as DemoOptions;
+    const pictures = annotations.find((a) => a.type === picturesAnnotation);
+    if (pictures) j.pictures = JSON.parse(pictures.description!) as JourneyPictures;
     j.paths.push({ name: test.title, steps });
     j.shots.set(test.title, new Map(
       result.attachments.filter((a) => a.name.startsWith(shotPrefix) && a.path).map((a) => [a.name.slice(shotPrefix.length), a.path!]),
@@ -139,15 +165,15 @@ export default class JourneyReporter implements Reporter {
           problems.push(`journey ${name}: ${(e as Error).message}`);
         }
       }
-      let demo: Demo["journey"] = null;
+      let jobs: PictureJob[] = [];
       try {
-        demo = moduleDemo(passed);
+        jobs = modulePictures(passed);
       } catch (e) {
         problems.push((e as Error).message);
       }
       if (problems.length || graphs.length === 0) continue;
       const run: RunInfo = { commit: plan.commit, totals: new Map(Object.entries(plan.totals[projectName] ?? {})) };
-      await writeJourneys(p.out, `${projectName} journeys`, graphs, shots, realTools, { out: p.demo, journey: demo }, run);
+      await writeJourneys(p.out, `${projectName} journeys`, graphs, shots, realTools, { dir: picturesDir(p.out), jobs }, run);
       written.push({ name: projectName, journeys: graphs.length });
     }
     const top = storyboardsDir();

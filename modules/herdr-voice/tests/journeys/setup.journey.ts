@@ -233,7 +233,9 @@ test.describe("J1.2 Install, first run and practice", () => {
   });
 
   test.describe("installing Earful", () => {
-    test.use({ journeyOptions: { earful: "installable" } });
+    // docs/setup.png, for the README: setup's first screen on a machine without Earful.
+    const picture = { file: "docs/setup.png", kind: "still", step: "install-offered", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
+    test.use({ journeyOptions: { earful: "installable", pictures: [picture] } });
 
     test("Download and model pick", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
       const release = await prepare(earful, { installed: false });

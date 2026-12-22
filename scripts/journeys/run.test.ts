@@ -5,7 +5,7 @@ import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanGitEnv, makeTree, writeTree } from "../lib/fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { cannotRun, committedProblems, demoProblem, mergeProblems, parseListing, parseShard, pathId, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, shardOf, smokeCoverageProblems, smokeTagProblems, splitArgs, testList, timingsFrom } from "./run.ts";
+import { cannotRun, committedProblems, mergeProblems, pictureKind, pictureProblems, parseListing, parseShard, pathId, pathsFor, planOf, problemsAfterRun, runSummary, selectionFor, shardOf, smokeCoverageProblems, smokeTagProblems, splitArgs, testList, timingsFrom } from "./run.ts";
 import type { JourneyPath } from "./run.ts";
 
 test("journeys need Linux and the dev shell; elsewhere journey-check says why", () => {
@@ -14,38 +14,54 @@ test("journeys need Linux and the dev shell; elsewhere journey-check says why", 
   assert.match(cannotRun({ EARFUL_JOURNEY_VK_ICD: "/x.json", PATH: "/nonexistent" }, "linux")!, /herdr-app not found/);
 });
 
-const project = { name: "m", testDir: "modules/m/tests/journeys", demo: "modules/m/docs/demo.gif", mods: [] };
+const project = { name: "m", testDir: "modules/m/tests/journeys", dir: "modules/m", mods: [] };
 const path = (file: string, title: string, tags: string[] = []): JourneyPath => ({ project: "m", file: `modules/m/tests/journeys/${file}`, titles: ["J", title], tags });
 const all = [path("a.journey.ts", "One", ["@smoke"]), path("a.journey.ts", "Two"), path("b.journey.ts", "Three")];
 
-test("the demo GIF: not committed, out of date beyond the tolerance, or left over when no journey made one", () => {
-  const dir = makeTree({});
-  const [committed, fresh] = [join(dir, "committed.gif"), join(dir, "fresh.gif")];
+test("pictures: not committed, out of date beyond the tolerance, or a docs/ file left over when no journey made it", () => {
   const same = () => null;
   const off = () => "frame 2 differs beyond the screenshot tolerance";
-  assert.equal(demoProblem(project, committed, fresh, true, same), null);
-  writeFileSync(fresh, "gif");
-  assert.match(demoProblem(project, committed, fresh, true, same)!.message, /is not committed/);
-  writeFileSync(committed, "gif");
-  assert.equal(demoProblem(project, committed, fresh, true, same), null);
-  assert.match(demoProblem(project, committed, fresh, true, off)!.message, /is out of date: frame 2 differs/);
-  assert.equal(demoProblem(project, committed, fresh, true, off)!.file, "modules/m/docs/demo.gif");
-  const none = join(dir, "none.gif");
-  assert.match(demoProblem(project, committed, none, true, same)!.message, /is left over/);
-  // A run of some paths says nothing about a demo it did not run.
-  assert.equal(demoProblem(project, committed, none, false, same), null);
+  const root = makeTree({ "modules/m/README.md": "" });
+  const out = makeTree({ "m/pictures/docs/demo.gif": "gif", "m/pictures/preview.png": "png" });
+  const rules = (ps: { file: string; message: string }[]) => ps.map((p) => `${p.file}: ${p.message.split(";")[0]}`);
+  assert.deepEqual(rules(pictureProblems(project, root, out, true, same)), [
+    "modules/m/docs/demo.gif: the picture is not committed",
+    "modules/m/preview.png: the picture is not committed",
+  ]);
+  writeTree(root, { "modules/m/docs/demo.gif": "gif", "modules/m/preview.png": "png", "modules/m/docs/old.png": "png" });
+  assert.deepEqual(rules(pictureProblems(project, root, out, true, same)), ["modules/m/docs/old.png: the picture is left over: no journey makes it"]);
+  // A run of some paths says nothing about pictures it did not make.
+  assert.deepEqual(pictureProblems(project, root, out, false, same), []);
+  const kinds: string[] = [];
+  assert.deepEqual(rules(pictureProblems(project, root, out, false, (kind) => (kinds.push(kind), off()))), [
+    "modules/m/docs/demo.gif: the picture is out of date: frame 2 differs beyond the screenshot tolerance",
+    "modules/m/preview.png: the picture is out of date: frame 2 differs beyond the screenshot tolerance",
+  ]);
+  assert.deepEqual(kinds, ["gif", "still"]);
 });
 
-test("journey-check fails on a failing journey and a stale demo GIF, never on pictures that moved", () => {
+test("a picture's kind comes from its bytes: an acTL chunk before the image data makes a PNG animated", () => {
+  const dir = makeTree({});
+  const png = (name: string, chunks: string) => {
+    writeFileSync(join(dir, name), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from(chunks)]));
+    return join(dir, name);
+  };
+  assert.equal(pictureKind(png("a.png", "IHDR....acTL....IDAT")), "apng");
+  assert.equal(pictureKind(png("s.png", "IHDR....IDAT....acTL")), "still");
+  assert.equal(pictureKind(png("p.png", "IHDR....IDAT")), "still");
+  assert.equal(pictureKind(join(dir, "x.gif")), "gif");
+});
+
+test("journey-check fails on a failing journey and a stale picture, never on screenshots that moved", () => {
   const root = makeTree({
     // A committed storyboard whose screenshot no longer matches: no longer compared.
     "modules/m/docs/journeys/a/step.png": "old pixels",
     "modules/m/docs/demo.gif": "gif",
   });
-  const out = makeTree({ "m/demo.gif": "gif", "m/a/step.png": "moved pixels" });
-  assert.deepEqual(problemsAfterRun(0, [project], all, all, root, out, () => null), []);
+  const out = makeTree({ "m/pictures/docs/demo.gif": "gif", "m/a/step.png": "moved pixels" });
+  assert.deepEqual(problemsAfterRun(0, [project], all, all.slice(0, 1), root, out, () => null), []);
   assert.deepEqual(problemsAfterRun(1, [project], all, all, root, out, () => null).map((p) => p.rule), ["journey.failed"]);
-  assert.deepEqual(problemsAfterRun(0, [project], all, all, root, out, () => "frame 1 differs").map((p) => p.rule), ["journey.demo"]);
+  assert.deepEqual(problemsAfterRun(0, [project], all, all.slice(0, 1), root, out, () => "frame 1 differs").map((p) => p.rule), ["journey.picture"]);
 });
 
 test("the paths of a selection: everything, the @smoke paths, journey files, or their union", () => {

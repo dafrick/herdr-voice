@@ -31,9 +31,9 @@ export async function floatBounds(herdr: Herdr, id = "herdr-voice-mic"): Promise
 /**
  * Clicks a part of the mic: its middle (the minimal mic), its left end (× while recording), its right end (■ while
  * recording, or a note's action). Waits until the control has its new width, since it animates, and moves the
- * pointer away afterwards.
+ * pointer away afterwards, to `away` (window pixels).
  */
-export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" = "middle"): Promise<void> {
+export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" = "middle", away: [number, number] = rest): Promise<void> {
   let bounds = await floatBounds(herdr);
   await herdr.waitFor(async () => {
     const next = await floatBounds(herdr);
@@ -42,12 +42,15 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
     return same;
   }, waitMs, "the mic to stop resizing");
   const [x, y, w, h] = bounds;
-  const at = { middle: x + w / 2, left: x + 18, right: x + w - 24 }[part];
-  await herdr.click(Math.round(at), Math.round(y + h / 2));
+  const at = herdr.windowPoint({ middle: x + w / 2, left: x + 18, right: x + w - 24 }[part], y + h / 2);
+  await herdr.click(...at);
   // Move the pointer off the mic, so the control as it grows is not drawn hovered (screenshots of shared steps
   // must match the key's path).
-  await herdr.sandbox(["move", String(Math.round(at)), String(Math.round(y + h / 2)), "700", "450"]);
+  await herdr.sandbox(["move", ...at.map(String), ...away.map(String)]);
 }
+
+/** Where the pointer rests between clicks, in window pixels: away from the mic and from herdr's controls. */
+export const rest: [number, number] = [700, 450];
 
 /**
  * Clicks the × that appears while the pointer is on the small control (Starting, Transcribing): moves the pointer
@@ -55,8 +58,8 @@ export async function clickMic(herdr: Herdr, part: "middle" | "left" | "right" =
  */
 export async function clickHoverCancel(herdr: Herdr): Promise<void> {
   const [x, y, w, h] = await floatBounds(herdr);
-  const cy = Math.round(y + h / 2);
-  await herdr.sandbox(["move", "700", "450", String(Math.round(x + w / 2)), String(cy)]);
+  const [mx, cy] = herdr.windowPoint(x + w / 2, y + h / 2);
+  await herdr.sandbox(["move", ...rest.map(String), String(mx), String(cy)]);
   let bounds = await floatBounds(herdr);
   await herdr.waitFor(async () => {
     const next = await floatBounds(herdr);
@@ -65,22 +68,24 @@ export async function clickHoverCancel(herdr: Herdr): Promise<void> {
     return settled;
   }, waitMs, "× to appear on the mic");
   const [nx, , nw] = bounds;
-  const at = Math.round(nx + nw - 19);
+  const [at] = herdr.windowPoint(nx + nw - 19, 0);
   await herdr.click(at, cy);
-  await herdr.sandbox(["move", String(at), String(cy), "700", "450"]);
+  await herdr.sandbox(["move", String(at), String(cy), ...rest.map(String)]);
 }
 
 /**
  * Opens a space "demo" with the fake agent and waits until it shows its input line. `paste: false` starts it
- * without bracketed paste; `look: "demo"` draws it as the README demo shows it. Returns the terminal's address.
+ * without bracketed paste; `look: "demo"` draws it as the README demo shows it, `"blank"` draws nothing. Returns the
+ * terminal's address.
  */
 export async function openAgent(herdr: Herdr, { paste = true, title = "", place = "", look = "" } = {}): Promise<string> {
-  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : []), ...(look === "demo" ? ["--demo"] : [])];
+  const argv = ["node", agent, ...(paste ? [] : ["--no-paste"]), ...(title ? ["--title", title] : []), ...(look === "demo" ? ["--demo"] : look === "blank" ? ["--blank"] : [])];
   // `place`: beside the focused pane in the same tab; otherwise in a new space "demo".
   const opened = (await (place ? herdr.do("terminal.open", { argv, place }) : herdr.do("space.new", { name: "demo", argv }))) as { terminal: string };
   const terminal = opened.terminal;
   const ready = look === "demo" ? "Enter to send" : "\n>";
-  await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes(ready), waitMs, "the agent's input line");
+  // A blank agent shows nothing to wait for; the screenshot after it waits for a still window.
+  if (look !== "blank") await herdr.waitFor(async () => (await herdr.terminalText(terminal)).includes(ready), waitMs, "the agent's input line");
   return terminal;
 }
 
