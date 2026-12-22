@@ -116,21 +116,61 @@ test("a zip whose checksum is not the release's SHA256SUMS fails", async () => {
   assert.deepEqual(rules(r), ["gallery.checksum"]);
 });
 
-test("without a network the check is a note locally and a failure in CI", async () => {
-  const fetch: Fetch = async () => {
-    throw new Error("offline");
+/** `inner`, but the first `failures` requests for each URL get `fail()` (an HTTP status or a thrown error). */
+function flaky(inner: Fetch, failures: number, fail: () => Response): { fetch: Fetch; tries: Map<string, number> } {
+  const tries = new Map<string, number>();
+  const fetch: Fetch = async (u, init) => {
+    const n = (tries.get(u) ?? 0) + 1;
+    tries.set(u, n);
+    return n <= failures ? fail() : inner(u, init);
   };
+  return { fetch, tries };
+}
+
+const noWait = { retryDelayMs: 0 };
+
+test("only a 404 means not published: it is not retried", async () => {
+  const { fetch, asked } = releases({});
+  const r = await checkGallery(repoWithGallery("0.1.0"), { fetch, ...noWait });
+  assert.deepEqual(rules(r), ["gallery.release"]);
+  assert.match(r.problems[0].message, /not published/);
+  assert.equal(asked.length, 1);
+});
+
+test("another HTTP error is retried, and passes when a retry does", async () => {
+  const { fetch: inner } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const { fetch, tries } = flaky(inner, 2, () => new Response("busy", { status: 503 }));
+  assert.deepEqual((await checkGallery(repoWithGallery("0.1.0"), { fetch, ...noWait })).problems, []);
+  assert.ok([...tries.values()].every((n) => n === 3));
+});
+
+test("an HTTP error that stays fails with its status, not as unpublished", async () => {
+  const { fetch: inner } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const { fetch, tries } = flaky(inner, 99, () => new Response("oops", { status: 500 }));
+  const r = await checkGallery(repoWithGallery("0.1.0"), { fetch, ...noWait });
+  assert.deepEqual(rules(r), ["gallery.http"]);
+  assert.match(r.problems[0].message, /HTTP 500/);
+  assert.doesNotMatch(r.problems[0].message, /not published/);
+  assert.deepEqual([...tries.values()], [3]);
+});
+
+test("a network failure is retried, and one that stays fails with its error, locally too", async () => {
+  const { fetch: inner } = releases({ "0.1.0": zipOf(zipFiles("0.1.0")) });
+  const throws = () => {
+    throw new Error("connection reset");
+  };
+  const once = flaky(inner, 1, throws);
+  assert.deepEqual((await checkGallery(repoWithGallery("0.1.0"), { fetch: once.fetch, ...noWait })).problems, []);
+  const always = flaky(inner, 99, throws);
   const ci = process.env.CI;
   try {
     delete process.env.CI;
-    const local = await checkGallery(repoWithGallery("0.1.0"), { fetch });
-    assert.deepEqual(local.problems, []);
-    assert.match(local.notes.join("\n"), /offline/);
-    process.env.CI = "true";
-    assert.deepEqual(rules(await checkGallery(repoWithGallery("0.1.0"), { fetch })), ["gallery.network"]);
+    const r = await checkGallery(repoWithGallery("0.1.0"), { fetch: always.fetch, ...noWait });
+    assert.deepEqual(rules(r), ["gallery.network"]);
+    assert.match(r.problems[0].message, /connection reset/);
+    assert.deepEqual([...always.tries.values()], [3]);
   } finally {
-    if (ci === undefined) delete process.env.CI;
-    else process.env.CI = ci;
+    if (ci !== undefined) process.env.CI = ci;
   }
 });
 
@@ -141,7 +181,7 @@ test("writing the gallery from a published release replaces the folder, which th
   assert.ok(!existsSync(join(root, galleryDir, "mods/herdr-voice/old.js")));
   assert.equal(readFileSync(join(root, galleryDir, "mods/herdr-voice/mod.json"), "utf8"), modJson("0.2.0"));
   assert.equal(readFileSync(join(root, galleryDir, "RECIPE.md"), "utf8"), "# herdr-voice: local dictation for Linux\n");
-  assert.deepEqual((await checkGallery(root, { fetch })).problems, []);
+  assert.deepEqual((await checkGallery(root, { fetch, ...noWait })).problems, []);
 });
 
 test("writing the gallery from an unpublished release changes nothing", async () => {

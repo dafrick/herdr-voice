@@ -21,7 +21,8 @@ its own pull request.
 `just gallery-verify` reads the version from `gallery/herdr-voice/mods/herdr-voice/mod.json`, downloads that
 release as `gallery-gen` does, and names each file that is missing, extra or different. It goes online, so it is
 a CI job of its own (`gallery`, on a change to the folder or the check), which `required` waits for, like
-`earful-lock`. Without a network it is a note locally and a failure in CI. With no folder it passes with a note:
+`earful-lock`. Only a 404 means a release is not published; another HTTP error or a network failure is tried three
+times in all, with a growing wait, then fails with that error, locally and in CI. With no folder it passes with a note:
 there is none before the first release after this change. The folder runs no journeys and no local checks: it is a
 copy of files that were checked when they were released.
 
