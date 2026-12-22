@@ -87,7 +87,9 @@ export interface Script {
   audio?:
     | { source: "silence" }
     // `until`: the end (`at_end`) waits for that gate, with silence meanwhile (`release`).
-    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string; until?: string }
+    // `holds`: the audio pauses `at_ms` into the file until gate `until` opens, so the meter holds still for a
+    // screenshot while the levels before it moved (`Earful.held` waits for one).
+    | { source: "wav"; path: string; at_end?: "silence" | "stop" | "lost"; device?: string; until?: string; holds?: { at_ms: number; until: string }[] }
     | { source: "none" }
     | { source: "unavailable"; device: string };
   /** Several input devices, each a steady tone at `level` (0 silence, 1 full scale), in place of `audio`. */
@@ -102,10 +104,29 @@ export interface Script {
 
 /** A tone as a 16 kHz mono WAV: steady levels, so the meter holds still and screenshots settle. Synthetic. */
 export function toneWav(seconds: number, amplitude = 0.3, hz = 220): Buffer {
+  return wav(Array.from({ length: 16_000 * seconds }, (_, i) => Math.sin((2 * Math.PI * hz * i) / 16_000) * amplitude));
+}
+
+/**
+ * Synthetic "speech" for the meter: a 220 Hz tone whose every 100 ms (one level window, 22 whole cycles, so its RMS
+ * is exact) is at the meter level given, 0 to 0.95, a full-scale sine (level = (dBFS + 60) / 60, as Earful's meter reads it). With
+ * `holds` in the script, the meter shows these levels moving, yet still for each screenshot.
+ */
+export function speechWav(levels: number[], hz = 220): Buffer {
+  const window = 1600;
+  const samples: number[] = [];
+  for (const level of levels) {
+    const peak = level <= 0 ? 0 : Math.min(1, 10 ** (3 * (Math.min(1, level) - 1)) * Math.SQRT2);
+    for (let i = 0; i < window; i++) samples.push(Math.sin((2 * Math.PI * hz * i) / 16_000) * peak);
+  }
+  return wav(samples);
+}
+
+/** Samples from -1 to 1 as a 16 kHz mono 16-bit WAV. */
+function wav(samples: number[]): Buffer {
   const rate = 16_000;
-  const n = rate * seconds;
-  const data = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * hz * i) / rate) * amplitude * 32767), i * 2);
+  const data = Buffer.alloc(samples.length * 2);
+  for (const [i, v] of samples.entries()) data.writeInt16LE(Math.round(v * 32767), i * 2);
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + data.length, 4);
@@ -183,6 +204,18 @@ export class Earful {
     mkdirSync(this.dir, { recursive: true });
     writeFileSync(join(this.dir, "tone.wav"), toneWav(seconds));
     return "tone.wav";
+  }
+
+  /** A `speechWav` of `levels` in the script's folder, named `speech.wav`, for `{"source": "wav", "path": "speech.wav"}`. */
+  writeSpeech(levels: number[]): string {
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(join(this.dir, "speech.wav"), speechWav(levels));
+    return "speech.wav";
+  }
+
+  /** Waits until the audio reached the hold whose gate is `gate` (Earful creates `<gate>.held` there). */
+  async held(gate: string): Promise<void> {
+    await this.herdr.waitFor(() => existsSync(join(this.dir, `${gate}.held`)), waitMs, `the audio to reach hold ${gate}`);
   }
 
   /**

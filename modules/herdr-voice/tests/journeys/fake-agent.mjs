@@ -4,9 +4,10 @@
 // sandbox terminal: `node fake-agent.mjs [--no-paste]`. With bracketed paste on (the default) it asks the terminal
 // for bracketed paste, as agents' input boxes do; `--no-paste` leaves it off, as a plain program would. `--demo`
 // draws it as the README demo shows it: an earlier exchange and an input line between two rules, plain on purpose,
-// so it looks like no real product.
+// so it looks like no real product. `--blank` draws nothing at all, for a picture of the mic alone.
 const paste = !process.argv.includes("--no-paste");
 const demo = process.argv.includes("--demo");
+const blank = process.argv.includes("--blank");
 const titleAt = process.argv.indexOf("--title");
 const title = titleAt > 0 ? process.argv[titleAt + 1] : "agent";
 let input = "";
@@ -39,6 +40,7 @@ function drawDemo() {
 }
 
 function draw() {
+  if (blank) return process.stdout.write(`\x1b]0;${title}\x07\x1b[?25l\x1b[H\x1b[2J`);
   if (demo) return drawDemo();
   const lines = [
     `\x1b]0;${title}\x07\x1b[H\x1b[2JFake agent · bracketed paste ${paste ? "on" : "off"}`,

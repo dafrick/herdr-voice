@@ -4,8 +4,25 @@
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import { mod, openAgent, options } from "./helpers.ts";
 
-// The GIF shows the terminal pane: the sidebar and the tab bar say nothing about dictation.
-test.use({ journeyOptions: { ...options, demo: { crop: { x: 230, y: 40, width: 870, height: 665 } } } });
+// herdr's zoom at 1.3, so the mic reads in a README. The GIF shows the terminal pane: the sidebar and the tab bar
+// say nothing about dictation. docs/layout.png shows the whole window while you speak, with a ring around the
+// mic, so a reader sees where it sits.
+test.use({
+  journeyOptions: {
+    ...options,
+    zoom: 1.3,
+    pictures: [
+      { file: "docs/demo.gif", kind: "gif", crop: { x: 300, y: 52, width: 792, height: 645 }, width: 792 },
+      {
+        file: "docs/layout.png",
+        kind: "still",
+        step: "demo-speak",
+        ring: { x: 853, y: 636, width: 224, height: 46 },
+        canvas: { width: 1180, height: 785, centre: { x: 0, y: 0, width: 1100, height: 705 } },
+      },
+    ],
+  },
+});
 
 const said = "Add a test for the login flow";
 const typed = " with a wrong password";

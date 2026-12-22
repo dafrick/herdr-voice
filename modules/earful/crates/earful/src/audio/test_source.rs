@@ -45,6 +45,8 @@ pub struct FileSource {
     first_audio_after: Duration,
     /// A gate: after the last sample, silence until this file exists, then `at_end` (test scripts' `audio.until`).
     end_until: Option<std::path::PathBuf>,
+    /// Pauses, by the sample they start at, each until its gate exists (test scripts' `audio.holds`); sorted.
+    holds: Arc<[(usize, std::path::PathBuf)]>,
     /// Samples sent to the capture so far, shared by its clones.
     sent: Arc<AtomicUsize>,
 }
@@ -61,6 +63,7 @@ impl FileSource {
             repeat: false,
             first_audio_after: Duration::ZERO,
             end_until: None,
+            holds: Arc::new([]),
             sent: Arc::default(),
         }
     }
@@ -98,6 +101,19 @@ impl FileSource {
     /// Holds the end (`at_end`) until `gate` exists, with silence meanwhile (at most [`crate::transcribe::script::GATE_MAX`]).
     pub fn end_until(mut self, gate: Option<std::path::PathBuf>) -> Self {
         self.end_until = gate;
+        self
+    }
+
+    /// Pauses the audio `at` into the file until each gate exists (at most [`crate::transcribe::script::GATE_MAX`]),
+    /// so the level meter holds still for a screenshot: see [`FileSource::hold`].
+    pub fn holds(mut self, holds: Vec<(Duration, std::path::PathBuf)>) -> Self {
+        let rate = f64::from(self.sample_rate);
+        let mut at: Vec<(usize, std::path::PathBuf)> = holds
+            .into_iter()
+            .map(|(t, gate)| ((t.as_secs_f64() * rate).round() as usize, gate))
+            .collect();
+        at.sort_by_key(|(n, _)| *n);
+        self.holds = at.into();
         self
     }
 
@@ -417,7 +433,52 @@ impl AudioSource for FileSource {
     }
 }
 
+/// The file a source creates when it reaches a hold whose gate is `gate`: `<gate>.held`.
+pub fn held_marker(gate: &std::path::Path) -> std::path::PathBuf {
+    let mut name = gate.as_os_str().to_owned();
+    name.push(".held");
+    name.into()
+}
+
+/// How often a held source sends one sample: well within the capture's stall time, and so seldom that no 100 ms
+/// level window fills while a test takes its screenshot.
+pub const HOLD_TRICKLE: Duration = Duration::from_millis(100);
+
 impl FileSource {
+    /// A hold: creates [`held_marker`], then, until `gate` exists (at most [`crate::transcribe::script::GATE_MAX`])
+    /// or the source stops, sends the file's next sample every [`HOLD_TRICKLE`] instead of real-time audio. The
+    /// capture sees a live device, so it reports no stall, but no new level window fills, so the meter holds still;
+    /// and the audio is the file's own, in order, so what follows is the same however long the hold lasts.
+    /// Returns how long it held.
+    fn hold(
+        &self,
+        sink: &mut FrameSink,
+        stop: &AtomicBool,
+        gate: &std::path::Path,
+        sent: &mut usize,
+    ) -> Duration {
+        let start = Instant::now();
+        let deadline = start + crate::transcribe::script::GATE_MAX;
+        if let Err(e) = std::fs::write(held_marker(gate), b"") {
+            eprintln!(
+                "earful: test mode: cannot mark the hold at {}: {e}",
+                gate.display()
+            );
+        }
+        let mut next = start;
+        while !gate.exists() && Instant::now() < deadline && !stop.load(Ordering::Acquire) {
+            if Instant::now() >= next {
+                let sample = self.samples.get(*sent).copied().unwrap_or(0.0);
+                sink.push(&[sample]);
+                *sent += 1;
+                self.sent.fetch_add(1, Ordering::Relaxed);
+                next += HOLD_TRICKLE;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        start.elapsed()
+    }
+
     fn feed(&self, sink: &mut FrameSink, stop: &AtomicBool) {
         let block = (self.sample_rate as usize / 100).max(1); // 10 ms
         let mut sent = 0usize;
@@ -432,6 +493,9 @@ impl FileSource {
             );
         }
         let started = Instant::now();
+        // Time spent in holds, which the real-time pace leaves out.
+        let mut paused = Duration::ZERO;
+        let mut holds = self.holds.iter().peekable();
         let gate_deadline = Instant::now() + crate::transcribe::script::GATE_MAX;
         let gate_shut = || {
             self.end_until
@@ -439,11 +503,23 @@ impl FileSource {
                 .is_some_and(|g| !g.exists() && Instant::now() < gate_deadline)
         };
         while !stop.load(Ordering::Acquire) {
+            if let Some((at, gate)) = holds.peek()
+                && sent >= *at
+            {
+                paused += self.hold(sink, stop, gate, &mut sent);
+                holds.next();
+                continue;
+            }
+            // A chunk ends where the next hold starts, so the hold starts at its very sample.
+            let end = holds
+                .peek()
+                .map_or(usize::MAX, |(at, _)| *at)
+                .min(sent + block);
             let chunk: &[f32] = if self.repeat && !self.samples.is_empty() {
                 let at = sent % self.samples.len();
                 &self.samples[at..(at + block).min(self.samples.len())]
             } else if sent < self.samples.len() {
-                &self.samples[sent..(sent + block).min(self.samples.len())]
+                &self.samples[sent..end.min(self.samples.len())]
             } else if gate_shut() {
                 // The end waits for its gate: silence meanwhile, never faster than real time.
                 if self.pace != Pace::RealTime {
@@ -466,6 +542,7 @@ impl FileSource {
                     sent += chunk.len();
                     self.sent.fetch_add(chunk.len(), Ordering::Relaxed);
                     let due = started
+                        + paused
                         + Duration::from_secs_f64(sent as f64 / f64::from(self.sample_rate));
                     std::thread::sleep(due.saturating_duration_since(Instant::now()));
                 }

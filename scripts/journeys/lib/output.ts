@@ -9,6 +9,7 @@ import { basename, dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 import type { RunInfo } from "./storyboard.ts";
+import type { Picture, Rect } from "../journey.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
@@ -18,21 +19,29 @@ export const tolerance = {
   maxDifferentPixels: 0.0001,
 };
 
-/** One frame of a path's GIF. */
+/** One frame of a path's GIF, or of a picture. */
 export interface Frame {
   file: string;
   caption: string;
   /** How long it shows, in ms (default 1000). */
   hold?: number;
+  /** Pictures: a mouse pointer drawn there, in screenshot pixels. */
+  pointer?: [number, number];
 }
 
-/** How the demo GIF differs from a storyboard GIF: each frame's own time, a crop of the window, a width. */
+/**
+ * How a picture differs from a storyboard GIF: each frame's own time, a crop of the window, a width, a drawn ring,
+ * and how large to draw a pointer (`scale`, the journey's zoom).
+ */
 export interface GifLook {
   width: number;
-  crop?: { x: number; y: number; width: number; height: number };
+  crop?: Rect;
+  canvas?: { width: number; height: number; centre: Rect };
+  ring?: Rect;
+  scale?: number;
 }
 
-/** The demo GIF's look: README width. */
+/** A GIF picture's default width: README width. */
 export const demoWidth = 800;
 
 export interface Tools {
@@ -44,6 +53,10 @@ export interface Tools {
    * GIF), each frame shows for its `hold`, cropped and scaled as it says. Several run at once (`gifWorkers`).
    */
   gif(frames: Frame[], out: string, look?: GifLook): Promise<void>;
+  /** Writes an animated PNG of the frames, each for its `hold`, cropped and scaled as `look` says, without captions. */
+  apng(frames: Frame[], out: string, look: GifLook): Promise<void>;
+  /** Writes one frame as a PNG, cropped and scaled as `look` says, with its ring. */
+  still(frame: Frame, out: string, look: GifLook): Promise<void>;
 }
 
 /** How many GIFs are made at once: one per core, at most eight (each runs ImageMagick, then ffmpeg). */
@@ -174,7 +187,128 @@ export const realTools: Tools = {
   gif(frames, out, look) {
     return writeGif(frames, out, look);
   },
+  apng(frames, out, look) {
+    return writeApng(frames, out, look);
+  },
+  still(frame, out, look) {
+    return writeStill(frame, out, look);
+  },
 };
+
+/**
+ * A ring around `r`, as if drawn by hand with a red pen: a wobbly ellipse a little larger than `r` that starts at
+ * the upper left and runs on past where it began. Fixed numbers, so every run draws the same pixels.
+ */
+export function ringPoints(r: Rect, steps = 72): [number, number][] {
+  const cx = r.x + r.width / 2;
+  const cy = r.y + r.height / 2;
+  const pad = Math.max(10, Math.min(r.width, r.height) * 0.35);
+  // Wide enough that the box's corners are inside, even where the pen wobbles in (by at most 7 %).
+  const across = r.width / 2 + Math.max(pad, r.width * 0.12);
+  const a = r.width / 2 / across;
+  const rx = across / 0.93;
+  const ry = (r.height / 2 / Math.sqrt(1 - a * a) + pad) / 0.93;
+  const start = -2.4;
+  const sweep = 2 * Math.PI + 0.55;
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps;
+    const a = start + t * sweep;
+    // A pen that wobbles a little, and opens outwards as it comes round again.
+    const k = 1 + 0.035 * Math.sin(3 * a + 1) + 0.02 * Math.sin(7 * a + 2) + 0.09 * t;
+    return [Math.round((cx + rx * k * Math.cos(a)) * 10) / 10, Math.round((cy + ry * k * Math.sin(a) + 3 * t) * 10) / 10];
+  });
+}
+
+/** A mouse pointer's arrow, its tip at the origin, 20 pixels tall at scale 1. */
+const arrow: [number, number][] = [[0, 0], [0, 17], [4.2, 13.2], [7, 19.6], [9.8, 18.4], [7.1, 12.2], [12.6, 12.2]];
+
+/**
+ * The ImageMagick arguments that crop a frame, put it on its canvas, and draw its pointer and the look's ring (both
+ * given in screenshot pixels, so they move with the crop, and may reach onto the canvas); the frame's file comes
+ * first.
+ */
+export function drawArgs(f: Frame, look?: GifLook): string[] {
+  const k = ((look?.scale ?? 1) * 1100) / 1400;
+  const args: string[] = [f.file];
+  // Where the screenshot's origin lands in the picture.
+  let [ox, oy] = [0, 0];
+  if (look?.crop) {
+    args.push("+repage", "-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage");
+    [ox, oy] = [-look.crop.x, -look.crop.y];
+  }
+  if (look?.canvas) {
+    const p = rgb(f.file);
+    const at = ((look.crop?.y ?? 0) * p.width + (look.crop?.x ?? 0)) * 3;
+    const colour = `#${[...p.data.subarray(at, at + 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const { width, height, centre } = look.canvas;
+    const sign = (v: number) => (v < 0 ? `${v}` : `+${v}`);
+    const dx = Math.round(centre.x + centre.width / 2 - width / 2) + ox;
+    const dy = Math.round(centre.y + centre.height / 2 - height / 2) + oy;
+    args.push("-background", colour, "-extent", `${width}x${height}${sign(dx)}${sign(dy)}`, "+repage");
+    [ox, oy] = [ox - dx, oy - dy];
+  }
+  const xy = (x: number, y: number) => `${Math.round((x + ox) * 10) / 10},${Math.round((y + oy) * 10) / 10}`;
+  if (look?.ring) {
+    const pts = ringPoints(look.ring).map(([x, y]) => xy(x, y)).join(" ");
+    args.push("-fill", "none", "-stroke", "#e0312b", "-strokewidth", String(Math.round(4 * k * 10) / 10),
+      "-draw", `stroke-linecap round stroke-linejoin round polyline ${pts}`);
+  }
+  if (f.pointer) {
+    const [px, py] = f.pointer;
+    const pts = arrow.map(([x, y]) => xy(px + x * k, py + y * k)).join(" ");
+    args.push("-fill", "#000000", "-stroke", "#ffffff", "-strokewidth", String(Math.round(1.5 * k * 10) / 10), "-draw", `polygon ${pts}`);
+  }
+  return args;
+}
+
+/** The arguments that scale a drawn and cropped frame to the look's width, when it differs. */
+function resizeArgs(look: GifLook): string[] {
+  const natural = look.canvas?.width ?? look.crop?.width ?? 1100;
+  return look.width === natural ? [] : ["-filter", "Lanczos", "-resize", `${look.width}x`];
+}
+
+/** A still picture: the frame drawn, cropped and scaled, as a 24-bit PNG without timestamps (the same bytes each run). */
+export async function writeStill(f: Frame, out: string, look: GifLook): Promise<void> {
+  const partial = join(dirname(out), `.${basename(out)}.${process.pid}.png`);
+  try {
+    const r = await toolAsync("magick", [...drawArgs(f, look), ...resizeArgs(look), "-alpha", "off", "-strip", "-define", "png:exclude-chunks=date,time",
+      `png24:${partial}`]);
+    if (r.status !== 0) throw new Error(`magick could not write ${out}: ${r.output}`);
+    renameSync(partial, out);
+  } finally {
+    rmSync(partial, { force: true });
+  }
+}
+
+/**
+ * An animated PNG (APNG) of the frames, each drawn, cropped and scaled, for its `hold`; it loops. Its first frame is
+ * also the picture a viewer that does not animate shows.
+ */
+export async function writeApng(frames: Frame[], out: string, look: GifLook): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "journey-apng-"));
+  const partial = join(dirname(out), `.${basename(out)}.${process.pid}-${basename(dir)}.png`);
+  try {
+    const files: string[] = [];
+    for (const [i, f] of frames.entries()) {
+      const file = join(dir, `frame-${i}.bmp`);
+      const r = await toolAsync("magick", [...drawArgs(f, look), ...resizeArgs(look), "-alpha", "off", "-type", "TrueColor", `bmp3:${file}`]);
+      if (r.status !== 0) throw new Error(`magick could not draw ${f.file}: ${r.output}`);
+      files.push(file);
+    }
+    // Times count in 1/100 s. The concat demuxer ignores the last duration; the muxer's final_delay gives it.
+    const seconds = frames.map((f) => (f.hold ?? 1000) / 1000);
+    const list = files.map((f, i) => `file '${f.replace(/'/g, "'\\''")}'\noption framerate 100\nduration ${seconds[i]}\n`).join("");
+    writeFileSync(join(dir, "frames.txt"), list);
+    const r = await toolAsync("ffmpeg", ["-v", "error", "-y", "-filter_threads", "1", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"),
+      "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-threads", "1", "-plays", "0", "-final_delay", String(seconds[seconds.length - 1]),
+      "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", "-f", "apng", partial]);
+    if (r.status !== 0) throw new Error(`ffmpeg failed to write ${out}: ${r.output}`);
+    renameSync(partial, out);
+  } finally {
+    rmSync(partial, { force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /**
  * The GIF of `Tools.gif`. Its captioned frames are 24-bit BMP3: ffmpeg reads the same pixels as from a 24-bit PNG
@@ -191,8 +325,7 @@ export async function writeGif(frames: Frame[], out: string, look?: GifLook, fra
     const files: string[] = [];
     for (const [i, f] of frames.entries()) {
       const file = join(dir, `frame-${i}.${frameFormat === "png24" ? "png" : "bmp"}`);
-      const crop = look?.crop ? ["-crop", `${look.crop.width}x${look.crop.height}+${look.crop.x}+${look.crop.y}`, "+repage"] : [];
-      const r = await toolAsync("magick", [f.file, ...crop, "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+      const r = await toolAsync("magick", [...drawArgs(f, look), "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
         "-splice", "0x40", "-annotate", "+0+11", f.caption, "-alpha", "off", "-type", "TrueColor", `${frameFormat}:${file}`]);
       if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
       files.push(file);
@@ -242,18 +375,27 @@ function writeIfChanged(file: string, text: string, changed: string[], rel: stri
   return true;
 }
 
-/** A module's demo GIF: where it goes, and the demo journey's frames, or null when the module has none. */
-export interface Demo {
-  /** Where the run writes the demo GIF (run.ts compares it with the committed docs/demo.gif). */
-  out: string;
-  journey: { name: string; look: GifLook; frames: DemoFrame[] } | null;
+/** A module's pictures (`Picture`): where a run writes them, and how to make each. */
+export interface Pictures {
+  /** The folder a run writes them to, each at its `file` (run.ts compares them with the module's committed ones). */
+  dir: string;
+  jobs: PictureJob[];
 }
 
-/** One frame of the demo: a step's screenshot (`shot` is its id) or a frame inside it (`<step>.<n>`). */
-export interface DemoFrame {
+/** One picture: the journey whose screenshots it uses, what it is, its look and its frames (one for a still). */
+export interface PictureJob {
+  journey: string;
+  picture: Picture;
+  look: GifLook;
+  frames: PictureFrame[];
+}
+
+/** One frame of a picture: a step's screenshot (`shot` is its id) or a frame inside it (`<step>.<n>`). */
+export interface PictureFrame {
   shot: string;
   caption: string;
   hold?: number;
+  pointer?: [number, number];
 }
 
 /** Copies a screenshot into `outDir` unless the one there is within tolerance; true when it copied. */
@@ -269,11 +411,12 @@ function keepShot(src: string, outDir: string, rel: string, changed: string[], t
 /**
  * Writes the journeys' graphs, storyboards, screenshots, GIFs and the index into `outDir`, and removes every other
  * file there. `shots` maps each journey to the screenshot file of each of its steps (and, for the demo journey, of
- * each frame inside a step, as `<step>.<n>`). With `demo`, also writes the demo GIF, or removes it when the module
- * has no demo journey. Returns the files it wrote or removed, relative to `outDir`.
+ * each frame inside a step, as `<step>.<n>`). With `pictures`, also writes the module's pictures; the folder they
+ * go to may be inside `outDir`, and then a picture no journey makes any more goes. Returns the files it wrote or
+ * removed, relative to `outDir`.
  */
 export async function writeJourneys(
-  outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools, demo?: Demo,
+  outDir: string, title: string, graphs: Graph[], shots: Map<string, Map<string, string>>, tools: Tools = realTools, pictures?: Pictures,
   run?: RunInfo, workers = gifWorkers(),
 ): Promise<string[]> {
   const changed: string[] = [];
@@ -307,7 +450,7 @@ export async function writeJourneys(
   }
   await inPool(gifs, workers);
   writeIfChanged(join(outDir, files.index), renderIndex(title, graphs, run), changed, files.index);
-  if (demo) await writeDemo(outDir, demo, shots, expected, changed, tools);
+  if (pictures) await writePictures(outDir, pictures, shots, expected, changed, tools);
 
   for (const rel of listFiles(outDir)) {
     if (expected.has(rel)) continue;
@@ -319,42 +462,40 @@ export async function writeJourneys(
 }
 
 /**
- * The demo GIF: frames inside steps are kept like step screenshots, then the GIF is made from the kept files and
- * written only when its bytes differ, so a rerun within tolerance changes nothing.
+ * The pictures: frames inside steps are kept like step screenshots, then each picture is made from the kept files
+ * and written only when its bytes differ, so a rerun within tolerance changes nothing.
  */
-async function writeDemo(outDir: string, demo: Demo, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): Promise<void> {
-  const shown = relative(outDir, demo.out);
-  if (!shown.startsWith("..")) expected.add(shown);
-  if (!demo.journey) {
-    if (existsSync(demo.out)) {
-      rmSync(demo.out);
+async function writePictures(outDir: string, pictures: Pictures, shots: Map<string, Map<string, string>>, expected: Set<string>, changed: string[], tools: Tools): Promise<void> {
+  for (const job of pictures.jobs) {
+    const out = join(pictures.dir, job.picture.file);
+    const shown = relative(outDir, out);
+    if (!shown.startsWith("..")) expected.add(shown);
+    const name = job.journey;
+    const frames: Frame[] = job.frames.map((f) => {
+      const [step, n] = f.shot.split(".");
+      const rel = n === undefined ? files.shot(name, step) : files.frame(name, step, Number(n));
+      if (n !== undefined) {
+        const src = shots.get(name)?.get(f.shot);
+        if (!src) throw new Error(`journey ${name}: no screenshot for frame ${n} of step "${step}"`);
+        keepShot(src, outDir, rel, changed, tools);
+        expected.add(rel);
+      }
+      return { file: join(outDir, rel), caption: f.caption, ...(f.hold === undefined ? {} : { hold: f.hold }), ...(f.pointer ? { pointer: f.pointer } : {}) };
+    });
+    // Made in a folder of its own, so a failure leaves nothing next to the last one.
+    const tmp = mkdtempSync(join(tmpdir(), "journey-picture-"));
+    try {
+      const next = join(tmp, basename(out));
+      if (job.picture.kind === "gif") await tools.gif(frames, next, job.look);
+      else if (job.picture.kind === "apng") await tools.apng(frames, next, job.look);
+      else await tools.still(frames[0], next, job.look);
+      if (existsSync(out) && readFileSync(out).equals(readFileSync(next))) continue;
+      mkdirSync(dirname(out), { recursive: true });
+      copyFileSync(next, out);
       changed.push(shown);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
     }
-    return;
-  }
-  const { name, look } = demo.journey;
-  const frames: Frame[] = demo.journey.frames.map((f) => {
-    const [step, n] = f.shot.split(".");
-    const rel = n === undefined ? files.shot(name, step) : files.frame(name, step, Number(n));
-    if (n !== undefined) {
-      const src = shots.get(name)?.get(f.shot);
-      if (!src) throw new Error(`journey ${name}: no screenshot for frame ${n} of step "${step}"`);
-      keepShot(src, outDir, rel, changed, tools);
-      expected.add(rel);
-    }
-    return { file: join(outDir, rel), caption: f.caption, ...(f.hold === undefined ? {} : { hold: f.hold }) };
-  });
-  // Made in a folder of its own, so a failure leaves nothing next to the committed GIF.
-  const tmp = mkdtempSync(join(tmpdir(), "journey-demo-"));
-  try {
-    const next = join(tmp, "demo.gif");
-    await tools.gif(frames, next, look);
-    if (existsSync(demo.out) && readFileSync(demo.out).equals(readFileSync(next))) return;
-    mkdirSync(dirname(demo.out), { recursive: true });
-    copyFileSync(next, demo.out);
-    changed.push(shown);
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
   }
 }
 
@@ -431,15 +572,38 @@ function gifFrames(file: string, dir: string): { files: string[]; delays: number
   return { files: readdirSync(dir).filter((f) => f.endsWith(".png")).sort().map((f) => join(dir, f)), delays: delays.output.trim().split("\n").map(Number) };
 }
 
+/** An animated PNG's frames as pictures in `dir` (by ffmpeg, which reads APNG), and each frame's time in 1/100 s. */
+function apngFrames(file: string, dir: string): { files: string[]; delays: number[] } {
+  mkdirSync(dir, { recursive: true });
+  const r = tool("ffmpeg", ["-v", "error", "-i", file, "-fps_mode", "passthrough", join(dir, "frame-%04d.png")]);
+  if (r.status !== 0) throw new Error(`ffmpeg could not split ${file}: ${r.output}`);
+  const d = tool("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=duration_time", "-of", "csv=p=0", file]);
+  if (d.status !== 0) throw new Error(`ffprobe could not read ${file}: ${d.output}`);
+  const delays = d.output.trim().split("\n").filter(Boolean).map((t) => Math.round(Number(t) * 100));
+  return { files: readdirSync(dir).filter((f) => f.endsWith(".png")).sort().map((f) => join(dir, f)), delays };
+}
+
 /**
- * How a fresh demo GIF differs from the committed one, or null when it does not: the frame count and each frame's
- * time must be equal, and each frame the same picture within `tolerance` (GIF palettes may round colours apart).
+ * How a fresh picture differs from the committed one, or null when it does not (`gifDifference` for an animation;
+ * a still must be the same picture within `tolerance`).
  */
-export function gifDifference(committed: string, fresh: string, tools: Pick<Tools, "similar"> = realTools): string | null {
+export function pictureDifference(kind: Picture["kind"], committed: string, fresh: string, tools: Pick<Tools, "similar"> = realTools): string | null {
+  if (kind !== "still") return gifDifference(committed, fresh, tools, kind === "apng" ? apngFrames : gifFrames);
+  return tools.similar(committed, fresh) ? null : "it differs beyond the screenshot tolerance";
+}
+
+/**
+ * How a fresh animated picture (a GIF, or an APNG with `frames` set to read one) differs from the committed one, or
+ * null when it does not: the frame count and each frame's time must be equal, and each frame the same picture
+ * within `tolerance` (GIF palettes may round colours apart).
+ */
+export function gifDifference(
+  committed: string, fresh: string, tools: Pick<Tools, "similar"> = realTools, frames: (file: string, dir: string) => { files: string[]; delays: number[] } = gifFrames,
+): string | null {
   const dir = mkdtempSync(join(tmpdir(), "journey-gif-compare-"));
   try {
-    const a = gifFrames(committed, join(dir, "a"));
-    const b = gifFrames(fresh, join(dir, "b"));
+    const a = frames(committed, join(dir, "a"));
+    const b = frames(fresh, join(dir, "b"));
     if (a.files.length !== b.files.length) return `it had ${a.files.length} frames, now ${b.files.length}`;
     for (let i = 0; i < a.files.length; i++) {
       if (a.delays[i] !== b.delays[i]) return `frame ${i + 1} shows for ${a.delays[i] * 10} ms, now ${b.delays[i] * 10} ms`;

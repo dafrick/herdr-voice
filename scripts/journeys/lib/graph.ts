@@ -14,16 +14,22 @@ export interface StepRecord {
   sub?: string;
   branch?: string;
   checks: string[];
-  /** Demo journeys only, not part of the graph: how long the step's screenshot shows in the demo GIF, in ms. */
+  /** Animated pictures only, not part of the graph: how long the step's screenshot shows, in ms. */
   hold?: number;
-  /** Demo journeys only: the frames taken inside the step (`journey.frame()`), shown before its screenshot. */
+  /** Animated pictures only: a mouse pointer drawn there in the step's screenshot, in screenshot pixels. */
+  pointer?: [number, number];
+  /** Animated pictures only: the frames taken inside the step (`journey.frame()`), shown before its screenshot. */
   frames?: FrameRecord[];
 }
 
-/** A frame taken inside a step: its caption (default the step's title) and how long it shows, in ms. */
+/**
+ * A frame taken inside a step: its caption (default the step's title), how long it shows, in ms, and where a mouse
+ * pointer is drawn on it, in screenshot pixels.
+ */
 export interface FrameRecord {
   caption?: string;
   hold?: number;
+  pointer?: [number, number];
 }
 
 /** One test of a journey: a path through it. */

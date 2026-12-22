@@ -4,19 +4,21 @@
 //   node scripts/journeys/run.ts run [journey…|smoke|all]  run the named journeys, the @smoke paths, or by default
 //                                                    what the changes select;
 //                                                    write their storyboards to .dev/journeys/storyboards/, and
-//                                                    rewrite a module's docs/demo.gif when its demo changed
-//   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails, a demo
-//                                                    GIF is stale or the smoke set misses a call; `all` runs every
+//                                                    rewrite a module's pictures (its docs/demo.gif, its
+//                                                    preview.png) that changed
+//   node scripts/journeys/run.ts check [all]         run the selected journeys and fail when one fails, a
+//                                                    picture is stale or the smoke set misses a call; `all` runs every
 //                                                    journey and needs no git history. Locally it skips the paths
 //                                                    that passed with the same files (stamp.ts).
 //   node scripts/journeys/run.ts check [all] --shard=<i>/<n>   CI: run shard i of n of the selection, whole journeys
 //                                                    balanced by their number of paths, and write its report
 //   node scripts/journeys/run.ts check [all] --merge  CI: merge the shards' reports and storyboards from
-//                                                    .dev/journeys/shards/, then check the demo GIF and the smoke
+//                                                    .dev/journeys/shards/, then check the pictures and the smoke
 //                                                    coverage and write the summary, as an unsharded check does
 //   node scripts/journeys/run.ts plan [all]          print the selection and run nothing
 //
-// Journeys pass or fail as tests: their pictures are never compared with committed ones, except the demo GIF.
+// Journeys pass or fail as tests: their screenshots are never compared with committed ones; only the pictures a
+// journey writes into its module (`journeyOptions.pictures`) are.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,8 +26,8 @@ import { basename, dirname, join, relative } from "node:path";
 import { formatProblem, repoRoot } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
 import { cleanGitEnv } from "../lib/tools.ts";
-import { gifDifference } from "./lib/output.ts";
-import { failuresDir, journeyProjects, storyboardsDir } from "./lib/projects.ts";
+import { pictureDifference } from "./lib/output.ts";
+import { failuresDir, journeyProjects, picturesDir, storyboardsDir } from "./lib/projects.ts";
 import type { JourneyProjectSpec } from "./lib/projects.ts";
 import { coverageProblems, requiredSet } from "./lib/coverage.ts";
 import { resultsFile } from "./lib/plan.ts";
@@ -169,24 +171,57 @@ export function planOf(all: JourneyPath[], commit: string): Plan {
   return { commit, totals };
 }
 
-/** Where a run writes a project's demo GIF; run.ts compares it with the committed `docs/demo.gif`. */
-export const freshDemo = (p: JourneyProjectSpec, out = storyboardsDir()) => join(out, p.name, "demo.gif");
+/** The pictures a run wrote for a project, by their path in the module's folder. */
+export function freshPictures(p: JourneyProjectSpec, out = storyboardsDir()): string[] {
+  return listTree(picturesDir(join(out, p.name)));
+}
+
+function listTree(dir: string, rel = ""): string[] {
+  if (!existsSync(join(dir, rel))) return [];
+  return readdirSync(join(dir, rel), { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? listTree(dir, join(rel, e.name)) : [join(rel, e.name)]))
+    .sort();
+}
+
+/** What a picture file is, from its bytes: a GIF, an animated PNG (it has an `acTL` chunk) or a still. */
+export function pictureKind(file: string): "gif" | "apng" | "still" {
+  if (file.endsWith(".gif")) return "gif";
+  const head = readFileSync(file);
+  const idat = head.indexOf("IDAT");
+  const actl = head.indexOf("acTL");
+  return actl >= 0 && (idat < 0 || actl < idat) ? "apng" : "still";
+}
 
 /**
- * The problem with a project's demo GIF after a passing run, or null. `ranAll` says every path of the project ran,
- * so a committed GIF without a demo journey is left over.
+ * The problems with a project's pictures after a passing run: a picture the run made that is not committed or
+ * differs from the committed one beyond the tolerance; and, when every path of the project ran (`ranAll`), a file
+ * in the module's `docs/` folder that no journey made, which is left over.
  */
-export function demoProblem(
-  project: JourneyProjectSpec, committed: string, fresh: string, ranAll: boolean, differ: (a: string, b: string) => string | null = gifDifference,
-): Problem | null {
-  const fix = "run `just journey-run demo` and commit docs/demo.gif";
-  if (existsSync(fresh)) {
-    if (!existsSync(committed)) return { file: project.demo, rule: "journey.demo", message: `the demo GIF is not committed; ${fix}` };
-    const why = differ(committed, fresh);
-    return why ? { file: project.demo, rule: "journey.demo", message: `the demo GIF is out of date: ${why}; ${fix}` } : null;
+export function pictureProblems(
+  project: JourneyProjectSpec, root: string, out: string, ranAll: boolean,
+  differ: (kind: ReturnType<typeof pictureKind>, a: string, b: string) => string | null = pictureDifference,
+): Problem[] {
+  const fix = "run `just journey-run <its journey>` and commit it";
+  const problems: Problem[] = [];
+  const fresh = freshPictures(project, out);
+  for (const rel of fresh) {
+    const file = `${project.dir}/${rel}`;
+    const committed = join(root, file);
+    const made = join(picturesDir(join(out, project.name)), rel);
+    if (!existsSync(committed)) {
+      problems.push({ file, rule: "journey.picture", message: `the picture is not committed; ${fix}` });
+      continue;
+    }
+    const why = differ(pictureKind(made), committed, made);
+    if (why) problems.push({ file, rule: "journey.picture", message: `the picture is out of date: ${why}; ${fix}` });
   }
-  if (ranAll && existsSync(committed)) return { file: project.demo, rule: "journey.demo", message: "the demo GIF is left over: no journey is the demo; delete it" };
-  return null;
+  if (ranAll) {
+    for (const rel of listTree(join(root, project.dir, "docs")).map((f) => join("docs", f))) {
+      if (fresh.includes(rel)) continue;
+      problems.push({ file: `${project.dir}/${rel}`, rule: "journey.picture", message: "the picture is left over: no journey makes it; delete it" });
+    }
+  }
+  return problems;
 }
 
 /** Why journeys cannot run here, or null when they can: Linux, in the dev shell (herdr-app and lavapipe). */
@@ -397,15 +432,15 @@ const ranAllOf = (project: string, all: JourneyPath[], ran: JourneyPath[]) => {
   return all.filter((p) => p.project === project).every((p) => ids.has(pathId(p)));
 };
 
-/** journey-check's problems after a run: a failing journey, then each stale demo GIF. Pictures are not compared. */
+/** journey-check's problems after a run: a failing journey, then each stale picture. Screenshots are not compared. */
 export function problemsAfterRun(
   status: number, projects: JourneyProjectSpec[], all: JourneyPath[], ran: JourneyPath[], root = repoRoot, out = storyboardsDir(),
-  differ?: (a: string, b: string) => string | null,
+  differ?: Parameters<typeof pictureProblems>[4],
 ): Problem[] {
   if (status !== 0) {
     return [{ file: "scripts/journeys", rule: "journey.failed", message: "a journey failed (above); the UI no longer matches it, or it could not run. Screenshots: .dev/journeys/failures/" }];
   }
-  return projects.flatMap((p) => [demoProblem(p, join(root, p.demo), freshDemo(p, out), ranAllOf(p.name, all, ran), differ)].filter((x) => x !== null));
+  return projects.flatMap((p) => pictureProblems(p, root, out, ranAllOf(p.name, all, ran), differ));
 }
 
 /** The projects whose mod speaks Earful's protocol: their smoke set must cover it (`journey.smoke-coverage`). */
@@ -529,16 +564,17 @@ function main(mode: string | undefined, args: string[]): number {
     for (const p of uncovered) console.error(formatProblem(p));
     if (uncovered.length) return 1;
     for (const p of projects) {
-      const committed = join(repoRoot, p.demo);
-      const problem = demoProblem(p, committed, freshDemo(p), ranAllOf(p.name, all(), paths));
-      if (!problem) continue;
-      if (existsSync(freshDemo(p))) {
-        mkdirSync(dirname(committed), { recursive: true });
-        copyFileSync(freshDemo(p), committed);
-        console.log(`journey-run: rewrote ${p.demo}; commit it`);
-      } else {
-        rmSync(committed);
-        console.log(`journey-run: removed ${p.demo}, which no journey makes`);
+      for (const problem of pictureProblems(p, repoRoot, storyboardsDir(), ranAllOf(p.name, all(), paths))) {
+        const committed = join(repoRoot, problem.file);
+        const made = join(picturesDir(join(storyboardsDir(), p.name)), relative(p.dir, problem.file));
+        if (existsSync(made)) {
+          mkdirSync(dirname(committed), { recursive: true });
+          copyFileSync(made, committed);
+          console.log(`journey-run: rewrote ${problem.file}; commit it`);
+        } else {
+          rmSync(committed);
+          console.log(`journey-run: removed ${problem.file}, which no journey makes`);
+        }
       }
     }
     return 0;

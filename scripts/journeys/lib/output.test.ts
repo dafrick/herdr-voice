@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { decodeCache, explainDifference, gifDifference, inPool, realTools, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
-import type { Demo, GifLook, Tools } from "./output.ts";
+import { decodeCache, drawArgs, explainDifference, gifDifference, inPool, pictureDifference, realTools, ringPoints, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
+import type { GifLook, Pictures, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
 const paths = (lastTitle = "Shows Hello") => [
@@ -26,6 +26,14 @@ const fake: Tools & { gifs: number; captions: string[]; looks: (GifLook | undefi
     this.captions.push(...frames.map((f) => f.caption));
     this.looks.push(look);
     writeFileSync(out, frames.map((f) => `${readFileSync(f.file, "utf8")}${f.hold ? `@${f.hold}` : ""}`).join("|"));
+  },
+  async apng(frames, out, look) {
+    this.looks.push(look);
+    writeFileSync(out, `apng:${frames.map((f) => `${readFileSync(f.file, "utf8")}${f.hold ? `@${f.hold}` : ""}${f.pointer ? `^${f.pointer.join(",")}` : ""}`).join("|")}`);
+  },
+  async still(frame, out, look) {
+    this.looks.push(look);
+    writeFileSync(out, `still:${readFileSync(frame.file, "utf8")}`);
   },
 };
 
@@ -148,38 +156,76 @@ test("a screenshot difference is explained: pixel count, where, and both shots w
   for (const k of ["a", "b", "diff"]) assert.ok(existsSync(join(dir, "out", `sample-start-${k}.png`)), k);
 });
 
-/** The demo of the sample journey's first path: a frame inside "hello" for 80 ms, then its screenshot for 2 s. */
-function sampleDemo(out: string): Demo {
+/**
+ * The pictures of the sample journey's first path: a GIF with a frame inside "hello" for 80 ms, then its screenshot
+ * for 2 s; an APNG of the same with a pointer on that frame; and a still of "open".
+ */
+function samplePictures(dir: string): Pictures {
   const frames = [{ shot: "open", caption: "Open" }, { shot: "hello.1", caption: "Typing", hold: 80 }, { shot: "hello", caption: "Hello", hold: 2000 }];
-  return { out, journey: { name: "sample", look: { width: 800 }, frames } };
+  const look = { width: 800 };
+  return {
+    dir,
+    jobs: [
+      { journey: "sample", picture: { file: "docs/demo.gif", kind: "gif" }, look, frames },
+      { journey: "sample", picture: { file: "preview.png", kind: "apng" }, look, frames: frames.map((f, i) => (i === 1 ? { ...f, pointer: [3, 4] as [number, number] } : f)) },
+      { journey: "sample", picture: { file: "docs/open.png", kind: "still", step: "open" }, look, frames: [frames[0]] },
+    ],
+  };
 }
 
-test("the demo GIF has the frames inside steps with their times, and its frames are kept next to the screenshots", async () => {
-  // The demo GIF sits next to the output folder: keep both inside this test's own temp folder, so parallel runs never share it.
+test("pictures: frames inside steps with their times and pointers, kept next to the screenshots; reruns within tolerance change nothing", async () => {
+  // The pictures folder sits next to the output folder: keep both inside this test's own temp folder, so parallel runs never share it.
   const out = join(makeTree({}), "docs");
   mkdirSync(out);
-  const demo = sampleDemo(join(out, "../demo.gif"));
+  const pictures = samplePictures(join(out, "../pictures"));
   const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
-  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
-  assert.ok(changed.includes("sample/hello.1.png") && changed.includes("../demo.gif"), changed.join(", "));
-  assert.equal(readFileSync(demo.out, "utf8"), "o|t@80|h@2000");
+  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, pictures);
+  for (const f of ["sample/hello.1.png", "../pictures/docs/demo.gif", "../pictures/preview.png", "../pictures/docs/open.png"]) assert.ok(changed.includes(f), changed.join(", "));
+  assert.equal(readFileSync(join(pictures.dir, "docs/demo.gif"), "utf8"), "o|t@80|h@2000");
+  assert.equal(readFileSync(join(pictures.dir, "preview.png"), "utf8"), "apng:o|t@80^3,4|h@2000");
+  assert.equal(readFileSync(join(pictures.dir, "docs/open.png"), "utf8"), "still:o");
   assert.deepEqual(fake.looks.at(-1), { width: 800 });
-  // Within tolerance: nothing changes, the demo GIF included.
+  // Within tolerance: nothing changes, the pictures included.
   const again = shotsDir({ open: "o", hello: "h\nnoise", "hello.1": "t\nnoise", waved: "w" });
-  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], again, fake, demo), []);
-  // A changed frame is replaced, and the demo GIF with it.
+  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], again, fake, pictures), []);
+  // A changed frame is replaced, and the animations with it; the still of another step stays.
   const changedFrame = shotsDir({ open: "o", hello: "h", "hello.1": "T", waved: "w" });
-  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], changedFrame, fake, demo), ["../demo.gif", "sample/hello.1.png"]);
+  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], changedFrame, fake, pictures),
+    ["../pictures/docs/demo.gif", "../pictures/preview.png", "sample/hello.1.png"]);
 });
 
-test("without a demo journey, a demo GIF left over is removed", async () => {
+test("a picture no journey makes any more is removed from the pictures folder inside the output folder", async () => {
   const out = makeTree({});
-  mkdirSync(join(out, "docs"));
-  const gif = join(out, "demo.gif");
-  writeFileSync(gif, "old");
-  const changed = await writeJourneys(join(out, "docs"), "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake, { out: gif, journey: null });
-  assert.ok(changed.includes("../demo.gif"));
-  assert.ok(!existsSync(gif));
+  mkdirSync(join(out, "pictures/docs"), { recursive: true });
+  writeFileSync(join(out, "pictures/docs/demo.gif"), "old");
+  const changed = await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shotsDir({ open: "o", hello: "h", waved: "w" }), fake, { dir: join(out, "pictures"), jobs: [] });
+  assert.ok(changed.includes("pictures/docs/demo.gif"));
+  assert.ok(!existsSync(join(out, "pictures/docs/demo.gif")));
+});
+
+test("a hand-drawn ring: around the box with room to spare, starting top left and running on past its start, the same every time", () => {
+  const box = { x: 100, y: 50, width: 200, height: 40 };
+  const pts = ringPoints(box);
+  assert.deepEqual(pts, ringPoints(box));
+  for (const [x, y] of pts) {
+    const inside = x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height;
+    assert.ok(!inside, `${x},${y} is on the box`);
+  }
+  const [x0, y0] = pts[0];
+  assert.ok(x0 < 200 && y0 < 70, "starts at the upper left");
+  const angle = ([x, y]: [number, number]) => Math.atan2(y - 70, x - 200);
+  // Past a full turn: the last point is beyond the first, going round.
+  assert.ok(angle(pts.at(-1)!) > angle(pts[0]), "runs on past its start");
+});
+
+test("a frame is cropped, then drawn on: ring and pointer given in screenshot pixels move with the crop", () => {
+  const args = drawArgs({ file: "a.png", caption: "", pointer: [10, 20] }, { width: 400, crop: { x: 5, y: 6, width: 400, height: 250 }, ring: { x: 50, y: 60, width: 30, height: 20 }, scale: 3 });
+  assert.equal(args[0], "a.png");
+  const draws = args.flatMap((a, i) => (a === "-draw" ? [args[i + 1]] : []));
+  assert.match(draws[0], /^stroke-linecap round stroke-linejoin round polyline /);
+  assert.match(draws[1], /^polygon 5,14 5,/);
+  assert.ok(args.indexOf("-crop") < args.indexOf("-draw"), "drawn after cropping");
+  assert.deepEqual(drawArgs({ file: "b.png", caption: "" }), ["b.png"]);
 });
 
 test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: needsGifTools }, async () => {
@@ -295,16 +341,6 @@ test("GIFs from 24-bit BMP frames are the GIFs from 24-bit PNG frames, also for 
   }
 });
 
-test("a demo GIF inside the output folder is kept there, next to the storyboards", async () => {
-  const out = makeTree({});
-  const demo = sampleDemo(join(out, "demo.gif"));
-  const shots = shotsDir({ open: "o", hello: "h", "hello.1": "t", waved: "w" });
-  await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo);
-  assert.equal(readFileSync(join(out, "demo.gif"), "utf8"), "o|t@80|h@2000");
-  assert.deepEqual(await writeJourneys(out, "Journeys", [mergeGraph("sample", "Sample", paths())], shots, fake, demo), []);
-  assert.ok(existsSync(join(out, "demo.gif")));
-});
-
 /** A GIF of 400 x 300 frames: each a list of ImageMagick draw arguments, with its delay in 1/100 s. */
 function gif(dir: string, name: string, frames: { draw: string[]; delay: number }[]): string {
   const out = join(dir, name);
@@ -327,6 +363,41 @@ test("demo GIFs are compared frame by frame: a pixel off passes; a changed area,
   assert.match(gifDifference(committed, area)!, /frame 2 differs/);
   assert.match(gifDifference(committed, short)!, /2 frames, now 1/);
   assert.match(gifDifference(committed, slow)!, /frame 2 shows for 70 ms, now 80 ms/);
+});
+
+test("an APNG keeps each frame's time, crop and width, its first frame is a still, and it is compared frame by frame", { skip: needsGifTools }, async () => {
+  const dir = makeTree({});
+  const img = (name: string, color: string) => {
+    const f = join(dir, name);
+    spawnSync("magick", ["-size", "1100x705", `xc:${color}`, f]);
+    return f;
+  };
+  const [white, black] = [img("w.png", "white"), img("b.png", "black")];
+  const look = { width: 435, crop: { x: 230, y: 0, width: 870, height: 705 } };
+  const make = async (name: string, hold: number) => {
+    const out = join(dir, name);
+    await realTools.apng([{ file: white, caption: "A", hold: 1500, pointer: [400, 300] }, { file: black, caption: "B", hold }], out, look);
+    return out;
+  };
+  const a = await make("a.png", 70);
+  assert.equal(spawnSync("magick", ["identify", "-format", "%W %H\n", a], { encoding: "utf8" }).stdout.trim().split("\n")[0], "435 353");
+  assert.equal(pictureDifference("apng", a, await make("again.png", 70)), null);
+  assert.match(pictureDifference("apng", a, await make("slow.png", 80))!, /frame 2 shows for 70 ms, now 80 ms/);
+  const still = join(dir, "still.png");
+  const stillAgain = join(dir, "still-again.png");
+  await realTools.still({ file: white, caption: "" }, still, { width: 870, crop: look.crop, ring: { x: 400, y: 300, width: 60, height: 30 } });
+  await realTools.still({ file: white, caption: "" }, stillAgain, { width: 870, crop: look.crop, ring: { x: 400, y: 300, width: 60, height: 30 } });
+  assert.ok(readFileSync(still).equals(readFileSync(stillAgain)), "a still is the same bytes each time");
+  assert.equal(pictureDifference("still", still, stillAgain), null);
+  assert.match(pictureDifference("still", still, a) ?? "", /differs/);
+  // A canvas centred on a part at the edge: the part lands in the middle, the background fills what the crop lacks.
+  const edge = join(dir, "edge.png");
+  spawnSync("magick", ["-size", "1100x705", "xc:#eeeeee", "-fill", "black", "-draw", "rectangle 0,600 99,704", edge]);
+  const centred = join(dir, "centred.png");
+  await realTools.still({ file: edge, caption: "" }, centred, { width: 400, crop: { x: 0, y: 500, width: 300, height: 205 }, canvas: { width: 400, height: 300, centre: { x: 0, y: 600, width: 100, height: 105 } } });
+  const pixel = (x: number, y: number) => spawnSync("magick", [centred, "-format", `%[pixel:p{${x},${y}}]`, "info:"], { encoding: "utf8" }).stdout;
+  assert.match(pixel(200, 150), /black|gray\(0\)|srgb\(0,0,0\)/);
+  assert.doesNotMatch(pixel(20, 150), /black|gray\(0\)|srgb\(0,0,0\)/);
 });
 
 test("the GIF pool runs every job, at most `limit` at once, and returns their results in order", async () => {
@@ -363,6 +434,8 @@ test("the paths' GIFs are written side by side, as many at once as the workers a
   let most = 0;
   const slow: Tools = {
     similar: fake.similar,
+    apng: fake.apng,
+    still: fake.still,
     async gif(frames, out) {
       running++;
       most = Math.max(most, running);

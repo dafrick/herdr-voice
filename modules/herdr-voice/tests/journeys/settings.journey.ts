@@ -9,7 +9,9 @@ import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts
 import { agentReady, breakScript, expectSlot, floatBounds, mod, newService, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
-test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
+// docs/settings.png, for the README: the popup with a last result.
+const picture = { file: "docs/settings.png", kind: "still", step: "open-result", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
+test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true }, pictures: [picture] } });
 
 /**
  * Earful with a tone from a microphone named "Built-in Microphone", and `text` as what is said. `models` replaces

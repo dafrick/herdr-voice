@@ -10,8 +10,11 @@ export interface JourneyProjectSpec {
   name: string;
   /** Folder of the journey tests (`*.journey.ts`), relative to the repo root. */
   testDir: string;
-  /** The committed demo GIF, rewritten by `journey-run` when a journey of the module is its demo (`journeyOptions.demo`). */
-  demo: string;
+  /**
+   * The module's folder, relative to the repo root: its journeys' pictures (`journeyOptions.pictures`) are committed
+   * there, and every file in its `docs/` folder is one.
+   */
+  dir: string;
   mods: Mod[];
 }
 
@@ -19,7 +22,7 @@ export interface JourneyProjectSpec {
 const sample: JourneyProjectSpec = {
   name: "journey-sample",
   testDir: "scripts/journeys/sample/tests/journeys",
-  demo: "scripts/journeys/sample/docs/demo.gif",
+  dir: "scripts/journeys/sample",
   mods: [{ name: "journey-sample", dir: "scripts/journeys/sample/mod" }],
 };
 
@@ -33,13 +36,18 @@ export function storyboardsDir(root = repoRoot): string {
   return join(process.env.HERDR_VOICE_DEV_DIR || join(root, ".dev"), "journeys/storyboards");
 }
 
+/** Where a run writes a project's pictures, each at its `file`: `<storyboards>/<project>/pictures/`. */
+export function picturesDir(projectOut: string): string {
+  return join(projectOut, "pictures");
+}
+
 export function journeyProjects(root: string): JourneyProjectSpec[] {
   const modules = listModules(root)
     .filter((m) => existsSync(join(root, "modules", m, "tests/journeys")))
     .map((m) => ({
       name: m,
       testDir: `modules/${m}/tests/journeys`,
-      demo: `modules/${m}/docs/demo.gif`,
+      dir: `modules/${m}`,
       mods: existsSync(join(root, "modules", m, "mod")) ? [{ name: m, dir: `modules/${m}/mod` }] : [],
     }));
   return [sample, ...modules];

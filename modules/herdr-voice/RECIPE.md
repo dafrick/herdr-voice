@@ -1,16 +1,19 @@
-# herdr-voice
+# herdr-voice: local dictation for Linux
+
+Talk to your coding agent instead of typing. herdr-voice adds voice dictation to Herdr App, and everything runs on
+your own machine. Linux first (x86_64 and aarch64).
+
+![The herdr-voice mic, ringed in red, at the bottom right of the terminal area while you speak](https://raw.githubusercontent.com/dafrick/herdr-voice/main/modules/herdr-voice/docs/layout.png)
 
 A small mic button floats at the bottom right of Herdr's terminal area. You click it, or press Ctrl+Space in a
 terminal, and speak. The button grows into × / a level meter / ■ while it records; when you finish, your words are
 typed into the input box of the terminal you started in, and not sent. Speech is turned into text on your machine by
 Earful, a separate local service (https://github.com/dafrick/herdr-voice).
 
-![herdr-voice](preview.png)
-
 ## What you see
 
 A single control, 32 px high, a rounded card in Herdr's raised surface color, at the bottom right of the terminal
-area (see the preview). It floats over the terminals and never moves them. Its width animates (200 ms, ease-out) to fit what it shows:
+area (see the picture above). It floats over the terminals and never moves them. Its width animates (200 ms, ease-out) to fit what it shows:
 
 - **Mic (idle):** 40 px wide, a 18 px mic icon in the foreground color. Dimmed to 45% opacity when no terminal is
   focused. A 7 px dot at the icon's top right can show: accent (Earful needs setup), working color (a result was
@@ -116,7 +119,7 @@ and dark.
 ## Watch out
 
 - The mod needs Earful and a Whisper model, or pressing the key opens setup. The Earful install needs a release
-  pinned in `earful.lock.json` (Earful 0.1.0-rc.4). Without one the install step says to put `earful` on PATH.
+  pinned in `earful.lock.json`. Without one the install step says to put `earful` on PATH.
   A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA. On NixOS the release
   tarball cannot find `libasound.so.2`; there Earful comes from the repo's Nix package, on PATH.
 - `mod.json` has `"place": "none"`: the mic is in no layout until setup places it with `layout.set`. Never edit a

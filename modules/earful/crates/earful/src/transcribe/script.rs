@@ -181,6 +181,11 @@ pub enum ScriptAudio {
         /// folder; at most [`GATE_MAX`]). A journey holds "unplugged" with it until the step that shows it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<PathBuf>,
+        /// Pauses in the file, each until its gate exists, so the level meter holds still for a screenshot while
+        /// the levels before it move; the source creates `<until>.held` when it reaches one. See
+        /// [`FileSource::holds`](crate::audio::FileSource::holds).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holds: Vec<ScriptHold>,
     },
     /// No input device at all: a dictation ends with `error_no_mic`.
     None,
@@ -189,6 +194,16 @@ pub enum ScriptAudio {
         /// The device name.
         device: String,
     },
+}
+
+/// A pause in a WAV file (`audio.holds`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptHold {
+    /// Where in the file it starts, in milliseconds.
+    pub at_ms: u64,
+    /// Its gate, relative to the script's folder (at most [`GATE_MAX`]).
+    pub until: PathBuf,
 }
 
 fn default_at_end() -> AtEnd {
@@ -274,9 +289,15 @@ impl Script {
                 *gate = base.join(&*gate);
             }
         }
-        if let ScriptAudio::Wav { path, until, .. } = &mut script.audio {
+        if let ScriptAudio::Wav {
+            path, until, holds, ..
+        } = &mut script.audio
+        {
             if path.is_relative() {
                 *path = base.join(&*path);
+            }
+            for hold in holds.iter_mut().filter(|h| h.until.is_relative()) {
+                hold.until = base.join(&hold.until);
             }
             if let Some(gate) = until
                 && gate.is_relative()
@@ -340,8 +361,14 @@ impl Script {
                 at_end,
                 device,
                 until,
+                holds,
             } => {
-                let source = FileSource::from_wav(path)?;
+                let source = FileSource::from_wav(path)?.holds(
+                    holds
+                        .iter()
+                        .map(|h| (Duration::from_millis(h.at_ms), h.until.clone()))
+                        .collect(),
+                );
                 let source = match device {
                     Some(name) => source.named(name.clone()),
                     None => source,
@@ -525,7 +552,8 @@ mod tests {
                 path: "/scripts/hello.wav".into(),
                 at_end: AtEnd::Lost,
                 device: None,
-                until: None
+                until: None,
+                holds: vec![]
             }
         );
         assert_eq!(s.transcripts.len(), 3);
@@ -561,7 +589,8 @@ mod tests {
                 path: "/a.wav".into(),
                 at_end: AtEnd::Silence,
                 device: None,
-                until: None
+                until: None,
+                holds: vec![]
             }
         );
         // The end's gate is relative to the script's folder, as the others are.
@@ -576,8 +605,32 @@ mod tests {
                 path: "/x/a.wav".into(),
                 at_end: AtEnd::Lost,
                 device: None,
-                until: Some("/x/lost".into())
+                until: Some("/x/lost".into()),
+                holds: vec![]
             }
+        );
+        // Holds: their gates are relative to the script's folder too, and a hold takes nothing else.
+        let held = Script::parse(
+            r#"{"version":1,"audio":{"source":"wav","path":"a.wav","holds":[{"at_ms":800,"until":"speak-1"}]}}"#,
+            Path::new("/x"),
+        )
+        .unwrap();
+        let ScriptAudio::Wav { holds, .. } = held.audio else {
+            panic!("not a wav: {:?}", held.audio)
+        };
+        assert_eq!(
+            holds,
+            vec![ScriptHold {
+                at_ms: 800,
+                until: "/x/speak-1".into()
+            }]
+        );
+        assert!(
+            Script::parse(
+                r#"{"version":1,"audio":{"source":"wav","path":"a.wav","holds":[{"at_ms":1,"until":"a","for":2}]}}"#,
+                Path::new("/x"),
+            )
+            .is_err()
         );
     }
 
