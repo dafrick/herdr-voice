@@ -144,3 +144,4 @@ Dated; each holds as of its date and is not updated in place.
 - 2026-12-19, decided by @dafrick: the 55 pending AI-agent audits approved. Only dasp_sample 0.11.0 stays
   pending; it lacked the pending marker until then. Deep-audit reports for seven families are in `reviews/`, each
   pending the owner's review.
+- 2026-12-22, decided by @dafrick: dasp_sample 0.11.0's AI-agent audit approved; no Earful audit is pending now.
