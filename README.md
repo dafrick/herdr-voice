@@ -15,12 +15,48 @@ Talk to your coding agent instead of typing. herdr-voice adds voice dictation to
 Nothing leaves your machine: your speech is turned into text locally with OpenAI's open Whisper models, and the
 audio is never stored or sent. The only network use is downloading Earful and a speech model, once, when you ask.
 
-## Install and try
+## Install
 
-You need [Herdr App](https://herdr.dev/download) on Linux (x86_64 or aarch64, glibc 2.35 or newer). Then download
-the mod from the newest `herdr-voice-v…` release on the [releases page](https://github.com/dafrick/herdr-voice/releases),
-unzip it into your Herdr home and run setup from the palette; [the mod's README](modules/herdr-voice/README.md#install)
-has the steps, and what to do on NixOS.
+You need Linux (x86_64 or aarch64) with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
+PulseAudio provide), and [Herdr App](https://herdr.dev/download) 0.1.21 or newer.
+
+**Ubuntu and other distros.** Download `herdr-voice-0.1.0.zip` from the
+[herdr-voice 0.1.0 release](https://github.com/dafrick/herdr-voice/releases/tag/herdr-voice-v0.1.0) and unzip it into
+your Herdr home (`~/.config/herdr-app`, or the folder `HERDR_APP_HOME` names). The folder must be called
+`herdr-voice`:
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-0.1.0.zip -d ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open Herdr's palette and run "Voice: start or finish". The first time, it opens setup, which installs Earful and
+a speech model for you.
+
+**NixOS.** The Earful that setup downloads cannot find `libasound.so.2` there, so install Earful with Nix first and
+keep it on PATH; setup then uses it. It builds from source, which takes a few minutes, and runs on the CPU only:
+
+```sh
+nix profile add github:dafrick/herdr-voice/earful-v0.1.0#earful
+```
+
+`nix profile add github:dafrick/herdr-voice#herdr-app` installs the herdr-app version `main` is tested with (`nix
+profile install` on older Nix). Then install the mod as above.
+
+Earful uses your GPU (Vulkan) when it finds one. If dictation is slow, set "Run on" to CPU in "Voice: settings".
+How to use the mod: [its README](modules/herdr-voice/README.md).
+
+## Uninstall
+
+With Herdr App closed:
+
+1. Delete `~/.config/herdr-app/mods/herdr-voice/`, and the `herdr-voice.toggle` line in
+   `~/.config/herdr-app/keys.json`.
+2. In `~/.config/herdr-app/layouts/`, delete the copies setup made of Herdr's layouts (`main-mic.json`,
+   `terminals-key.json` and the other `*-mic.json` and `*-key.json`), and the `herdr-voice-mic` float in your own
+   layouts.
+3. Run `earful service stop`, then delete `~/.local/share/earful/` (Earful and its models) and `~/.config/earful/`.
+   If you installed Earful with Nix, also run `nix profile remove earful`.
 
 ## Modules
 
@@ -28,11 +64,11 @@ has the steps, and what to do on NixOS.
   the last result and the settings.
 - **[Earful](modules/earful/README.md)**: the dictation service, with no UI. It records, transcribes and delivers
   the text. Any app can use it through its local WebSocket protocol or its `earful` command.
-- **[clerical](modules/clerical/README.md)**: checks a command-line tool against the clig.dev guidelines and the
-  AXI principles. We use it on `earful`; it depends on nothing else here.
 
 ## More
 
 - Changing the code: [CONTRIBUTING.md](CONTRIBUTING.md). How the pieces fit:
   [`docs/architecture.md`](docs/architecture.md). Specs and planned changes: [`openspec/`](openspec/).
 - Reporting a security problem: [SECURITY.md](SECURITY.md).
+- [clerical](modules/clerical/README.md) checks a command-line tool against the clig.dev guidelines and the AXI
+  principles. We use it on `earful`; it depends on nothing else here.

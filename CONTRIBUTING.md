@@ -75,7 +75,8 @@ earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run
 1. Point `modules/herdr-voice/mod/earful.lock.json` at that release: `version`, `protocol` and, for `linux-x86_64`
    and `linux-aarch64`, the tarball's URL and its SHA-256 from `SHA256SUMS`. `lock-check` fails until all of it
    matches the published release. Set `version` in `mod/mod.json` and `MOD_VERSION` in `mod/lib/earful.js` (a unit
-   test keeps them equal), and turn `## Unreleased` into the release's `## <version>` section in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
+   test keeps them equal), and turn `## Unreleased` into the release's `## <version>` section in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful. Point the root
+   README's Install at the new release (its link, the zip's name and the Earful version for Nix).
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest, every user journey
    first, as for Earful. A stable mod release is marked Latest on GitHub; Earful releases and pre-releases never
    are.
