@@ -44,14 +44,19 @@ What it writes, and how to undo it:
 A layout herdr starts on that never had a copy of the mod has no spot yet; there "Voice: start or finish" offers
 "Add the mic".
 
-## When a note needs a terminal
+## When a note's button is not enough
 
-Most notes on the mic carry their own button. These need a command:
+Most notes carry a button that fixes them. When it doesn't, or a note has none (if setup installed Earful, `earful`
+is `~/.local/share/earful/bin/current/earful`):
 
-| Note | Run |
+| Note | What to do |
 |---|---|
 | No speech model installed | `earful models install base --wait` |
 | Couldn't start dictation, Couldn't start Earful, Couldn't reach Earful | `earful status` shows why. |
+| This Earful can't type into herdr | "Run setup again" in the settings; it offers "Update Earful". |
+
+A dot on the mic: accent, setup is not finished; warning, a result was kept (open the popup); error, the last attempt
+failed.
 
 ## The popup
 

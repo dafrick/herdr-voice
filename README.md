@@ -17,8 +17,8 @@ audio is never stored or sent. The only network use is downloading Earful and a 
 
 ## Install
 
-You need Linux (x86_64 or aarch64) with glibc 2.35 or newer and ALSA (`libasound.so.2`, which PipeWire and
-PulseAudio provide), and [Herdr App](https://herdr.dev/download) 0.1.21 or newer.
+You need Linux (x86_64 or aarch64) with glibc 2.35 or newer and ALSA's `libasound.so.2` (from alsa-lib: the
+`libasound2` package on Ubuntu), and [Herdr App](https://herdr.dev/download) 0.1.21 or newer.
 
 **Ubuntu and other distros.** Download `herdr-voice-<version>.zip` from the
 [latest herdr-voice release](https://github.com/dafrick/herdr-voice/releases/latest) and unzip it into your Herdr home
@@ -27,6 +27,7 @@ PulseAudio provide), and [Herdr App](https://herdr.dev/download) 0.1.21 or newer
 ```sh
 mkdir -p ~/.config/herdr-app/mods
 unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice   # checks that herdr-app can load the mod
 ```
 
 Then open Herdr's palette and run "Voice: start or finish". The first time, it opens setup, which installs Earful and
@@ -55,8 +56,9 @@ With Herdr App closed:
 2. In `~/.config/herdr-app/layouts/`, delete the copies setup made of Herdr's layouts (`main-mic.json`,
    `terminals-key.json` and the other `*-mic.json` and `*-key.json`), and the `herdr-voice-mic` float in your own
    layouts.
-3. Run `earful service stop`, then delete `~/.local/share/earful/` (Earful and its models) and `~/.config/earful/`.
-   If you installed Earful with Nix, also run `nix profile remove earful`.
+3. Stop Earful: `~/.local/share/earful/bin/current/earful service stop` if setup installed it, else `earful service
+   stop`. Then delete `~/.local/share/earful/` (Earful and its models) and `~/.config/earful/`. If you installed
+   Earful with Nix, also run `nix profile remove earful`.
 
 ## Modules
 
