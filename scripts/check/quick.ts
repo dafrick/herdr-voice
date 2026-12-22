@@ -80,6 +80,8 @@ export const rules: Rule[] = [
   // Docs, plans and records: the text checks of `alwaysRun` cover them; a change log also feeds the release check.
   { globs: ["**/*.md", "docs/**", "openspec/**", "LICENSE", "modules/*/LICENSE", "**/CODEOWNERS", ".claude/**", ".agents/**"], steps: [] },
   { globs: ["modules/*/CHANGELOG.md"], steps: ["release-features-check"] },
+  // The herdr.dev/mods folder: a copy of a published release, which CI's gallery job checks (add-mod-gallery).
+  { globs: ["gallery/**"], steps: [] },
   { globs: ["modules/herdr-voice/mod/**"], steps: [...modSteps, "release-features-check"] },
   // Earful's supply chain, notices and release settings.
   { globs: ["modules/*/supply-chain/**"], steps: ["vet-check"] },

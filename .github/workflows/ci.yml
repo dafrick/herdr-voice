@@ -32,6 +32,7 @@ jobs:
     outputs:
       nix: ${{ steps.filter.outputs.nix }}
       lock: ${{ steps.filter.outputs.lock }}
+      gallery: ${{ steps.filter.outputs.gallery }}
       models: ${{ steps.filter.outputs.models }}
       advisories: ${{ steps.filter.outputs.advisories }}
       mod-release: ${{ steps.filter.outputs.mod-release }}
@@ -55,6 +56,12 @@ jobs:
             lock:
               - 'modules/herdr-voice/mod/earful.lock.json'
               - 'scripts/check/earful-lock.ts'
+            gallery:
+              - 'gallery/**'
+              - 'scripts/check/gallery.ts'
+              - 'scripts/check/earful-lock.ts'
+              - 'scripts/lib/release.ts'
+              - 'scripts/lib/tools.ts'
             # modules/earful/tests/models/PATHS, which actions-check keeps this list equal to.
             models:
               - 'modules/earful/tests/models/**'
@@ -375,6 +382,28 @@ jobs:
       - name: Check earful.lock.json against its Earful release
         run: nix develop -c just earful-lock-verify
 
+  # add-mod-gallery: gallery/herdr-voice/ must be the published herdr-voice release its mod.json names, since
+  # herdr.dev/mods installs from main. Online, like earful-lock.
+  gallery:
+    name: gallery
+    needs: changes
+    if: needs.changes.outputs.gallery == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          gc-max-store-size-linux: 8G
+          save: false
+      - name: Check gallery/herdr-voice/ against its herdr-voice release
+        run: nix develop -c just gallery-verify
+
   # The mod's release without publishing it (herdr-voice-release.yml's pack and dry run), on changes the `mod-release`
   # filter names; `required` gates on it. herdr-voice-release.yml keeps the tagged release, the journeys it needs and
   # the nightly dry run.
@@ -570,7 +599,7 @@ jobs:
   # open one (fast-checks design 6). Not in `required`'s needs: it runs only on main, after the failure.
   main-red:
     name: main-red
-    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release, earful-release]
+    needs: [changes, check, journey-shard, journeys, flake, earful-lock, gallery, model-test, advisory-watch, mod-release, earful-release]
     if: always() && github.event_name == 'push' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -612,6 +641,8 @@ jobs:
           !(needs.flake.result == 'skipped' && needs.changes.outputs.nix != 'true')) ||
           (needs.earful-lock.result != 'success' &&
           !(needs.earful-lock.result == 'skipped' && needs.changes.outputs.lock != 'true')) ||
+          (needs.gallery.result != 'success' &&
+          !(needs.gallery.result == 'skipped' && needs.changes.outputs.gallery != 'true')) ||
           (needs.model-test.result != 'success' &&
           !(needs.model-test.result == 'skipped' && needs.changes.outputs.models != 'true')) ||
           (needs.advisory-watch.result != 'success' &&

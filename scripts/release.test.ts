@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -373,6 +373,12 @@ test("finds x86-64-v3 in /proc/cpuinfo flags", () => {
 test("an Earful release attaches a tarball per architecture and the schema; the mod a zip", () => {
   assert.deepEqual(expectedAssets("earful", "0.1.0"), ["earful-0.1.0-linux-x86_64.tar.gz", "earful-0.1.0-linux-aarch64.tar.gz", "earful.openrpc.json"]);
   assert.deepEqual(expectedAssets("herdr-voice", "0.2.0"), ["herdr-voice-0.2.0.zip"]);
+});
+
+test("publishing marks a stable herdr-voice release Latest, and never an Earful release or a pre-release", () => {
+  assert.deepEqual(undraftArgs("herdr-voice", "0.1.0"), ["release", "edit", "herdr-voice-v0.1.0", "--draft=false", "--latest"]);
+  assert.deepEqual(undraftArgs("herdr-voice", "0.2.0-rc.1"), ["release", "edit", "herdr-voice-v0.2.0-rc.1", "--draft=false", "--latest=false"]);
+  assert.deepEqual(undraftArgs("earful", "0.1.0"), ["release", "edit", "earful-v0.1.0", "--draft=false", "--latest=false"]);
 });
 
 test("a mod zip needs RECIPE.md, preview.png, the licence and the lock file", () => {

@@ -77,7 +77,14 @@ earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run
    matches the published release. Set `version` in `mod/mod.json` and `MOD_VERSION` in `mod/lib/earful.js` (a unit
    test keeps them equal), and turn `## Unreleased` into the release's `## <version>` section in [`modules/herdr-voice/CHANGELOG.md`](modules/herdr-voice/CHANGELOG.md), as for Earful.
 2. Merge, then tag and push `herdr-voice-vX.Y.Z`; `herdr-voice-release.yml` does the rest, every user journey
-   first, as for Earful.
+   first, as for Earful. A stable mod release is marked Latest on GitHub; Earful releases and pre-releases never
+   are.
+
+**The gallery**, after the mod release: herdr.dev/mods installs from `gallery/herdr-voice/` on `main`, so that folder
+holds only a published release. `just gallery-gen X.Y.Z` writes it from the release's zip; commit it in a pull
+request of its own. CI's `gallery` job fails while the folder differs from the published release its
+`mods/herdr-voice/mod.json` names. Change the card (`RECIPE.md`, `preview.png`) in `modules/herdr-voice/`; it
+reaches the gallery with the next release.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
 tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). Anyone can check

@@ -38,6 +38,7 @@ test("docs, specs, decisions and the tools the journeys do not use run nothing",
     "modules/earful/crates/earful/tests/sessions.rs", "modules/earful/crates/earful/src/session/tests.rs",
     "modules/earful/supply-chain/audits.toml", "modules/earful/about.toml", "modules/earful/THIRD-PARTY-NOTICES",
     ".github/workflows/codeql.yml", ".github/workflows/earful-release.yml",
+    "gallery/herdr-voice/RECIPE.md", "gallery/herdr-voice/mods/herdr-voice/main.js", "gallery/herdr-voice/preview.png",
   ]) assert.deepEqual(run(change(f)), [], f);
 });
 
