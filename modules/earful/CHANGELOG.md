@@ -2,10 +2,67 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
+## 0.1.0
+
+The first stable release of Earful.
+
+### What Earful is
+
+Earful is a local dictation service. It records from your microphone, turns speech into text on your machine with
+Whisper, run by the transcribe.cpp engine, and hands the text to the app that asked for it. Models are downloaded once
+and checked against a SHA-256 built into Earful. It has no window of its own: other tools talk to it over a local
+WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is its first user.
+
+### What this release contains
+
+- The `earful` service and command: dictation, model downloads, settings, replacement rules, and delivery to a herdr
+  terminal, the clipboard or the client.
+- The WebSocket protocol 1.3.0, with its schema (`earful.openrpc.json`, attached to this release).
+- One tarball per architecture. It holds several builds (baseline, x86-64-v3, Vulkan), and `earful` picks the best
+  one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that choice.
+- Known limit: the `tiny` model on an Intel integrated GPU (Vulkan) can miss speech in heavy noise, giving other
+  words where the CPU and other GPUs hear the speech; `base`, the default, is not affected. Measured on an Intel HD
+  P630.
+
+### Changes since 0.1.0-rc.4
 
 - The README's status says 0.1.0, no longer a pre-release.
 - No Earful cargo-vet audit awaits human review now: the owner approved the last one, dasp_sample 0.11.0.
+
+The changes in each release candidate are in its section below.
+
+### Install
+
+[Earful's README](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0/modules/earful/README.md#install) has the
+steps. On NixOS the tarball does not run, as it cannot find `libasound.so.2`; install Earful with Nix there (it builds
+from source in a few minutes).
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` (gh 2.49 or newer) prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
+```
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU. For a GPU slower than the CPU,
+  `earful config set backend=cpu` runs Earful on the CPU from its next start.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Every dependency is covered by cargo-vet, and no audit awaits human review: audits written by AI agents count only once
+the owner has approved them, and the owner has approved them all. Of the eight critical crates accepted unaudited for
+the first release candidate, six are audited or trusted now (ADR 0020); whisper-rs and whisper-rs-sys are gone with the
+engine. 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt, most of them for Windows, macOS, Android,
+WebAssembly, UEFI or Redox; no release target builds any of them. The deep-audit reports in `supply-chain/reviews/`
+still await the owner's review. The exemptions are listed in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.0/modules/earful/supply-chain/config.toml).
 
 ## 0.1.0-rc.4
 
