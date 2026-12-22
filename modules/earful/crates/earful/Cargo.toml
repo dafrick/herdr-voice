@@ -79,7 +79,7 @@ hound = "=3.5.1"
 # A paused clock for tests whose every wait is on tokio time (nightly-performance design 3).
 tokio = { version = "1.54.2", features = ["test-util"] }
 # The X11 clipboard test sends arboard's window a synthetic DestroyNotify; the version arboard already uses.
-x11rb = "=0.13.2"
+x11rb = "=0.14.0"
 
 # The herdr-terminal sink against a real, isolated herdr-core (task 6.3); needs `hc` on PATH.
 [[test]]
