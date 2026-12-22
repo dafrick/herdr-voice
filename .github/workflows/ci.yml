@@ -627,7 +627,7 @@ jobs:
   required:
     name: required
     if: always()
-    needs: [changes, check, journey-shard, journeys, flake, earful-lock, model-test, advisory-watch, mod-release, earful-release]
+    needs: [changes, check, journey-shard, journeys, flake, earful-lock, gallery, model-test, advisory-watch, mod-release, earful-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
