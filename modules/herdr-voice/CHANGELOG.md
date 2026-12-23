@@ -3,6 +3,51 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## 0.1.2
+
+A release of herdr-voice for the herdr.dev/mods gallery's dark look. It needs the same Earful, 0.1.0.
+
+### Changes since 0.1.1
+
+- The gallery card and the README's pictures (the demo, where the mic sits, setup and the settings) show Herdr's
+  dark theme, as herdr.dev and most of the gallery's cards do. The mod itself is unchanged: it follows Herdr's
+  light or dark theme, as before.
+- The gallery card's blurb says "64-bit Intel/AMD and ARM": the gallery dropped the underscore from "x86_64".
+- The gallery folder keeps the mod's `keys.json` (Ctrl+Space for "Voice: start or finish") beside `RECIPE.md`,
+  where herdr.dev/mods and Herdr's install steps look for it, so an install from the gallery merges the key. It
+  still asks before replacing a key you use, and setup leaves a key that is already bound alone. The release zip
+  is laid out as before, so the install steps below are unchanged.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful 0.1.0, the local dictation service. Setup installs it for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.2/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
+
 ## 0.1.1
 
 A fix release of herdr-voice, from a trial install through the herdr.dev/mods gallery. It needs the same Earful,

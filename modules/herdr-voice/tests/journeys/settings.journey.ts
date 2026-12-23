@@ -9,9 +9,7 @@ import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts
 import { agentReady, breakScript, expectSlot, floatBounds, mod, newService, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
-// docs/settings.png, for the README: the popup with a last result.
-const picture = { file: "docs/settings.png", kind: "still", step: "open-result", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
-test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true }, pictures: [picture] } });
+test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
 
 /**
  * Earful with a tone from a microphone named "Built-in Microphone", and `text` as what is said. `models` replaces
@@ -787,7 +785,30 @@ test.describe("J1.6 Settings and the mic", () => {
   });
 
   test.describe("in the dark theme", () => {
-    test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true }, appearance: "dark" } });
+    // docs/settings.png, for the README: the popup with a last result, in herdr's dark theme, as herdr.dev is dark.
+    const picture = { file: "docs/settings.png", kind: "still", step: "open-result-dark", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
+    test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true }, appearance: "dark", pictures: [picture] } });
+
+    test("Last result in the dark theme", async ({ herdr, journey, earful }) => {
+      await start(earful, "Copy me");
+      let terminal = "";
+      await journey.note("start-result-dark", "An agent runs, in herdr's dark theme; the mic sits at the bottom right", async () => {
+        terminal = await openAgent(herdr);
+      });
+      await journey.you("dictate-for-result-dark", "You dictate “Copy me” with Ctrl+Space", { branch: "dark theme" }, async () => {
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+        await herdr.key("space", "Control_L");
+        await expect(herdr).toShowInTerminal(terminal, "> Copy me");
+      });
+      await journey.you("open-result-dark", "You open the settings from the palette", async () => {
+        await openSettings(herdr);
+        await expect(herdr).toShowInMod(popup, "result:Copy me");
+      });
+      await journey.outcome("result-dark", "The settings show the last result, and read in the dark theme", async () => {
+        await expect(herdr).toShowInMod(popup, "result:Copy me");
+      });
+    });
 
     test("Words in the dark theme", async ({ herdr, journey, earful }) => {
       await earful.start({

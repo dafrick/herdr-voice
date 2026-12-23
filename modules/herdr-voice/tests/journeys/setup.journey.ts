@@ -233,9 +233,7 @@ test.describe("J1.2 Install, first run and practice", () => {
   });
 
   test.describe("installing Earful", () => {
-    // docs/setup.png, for the README: setup's first screen on a machine without Earful.
-    const picture = { file: "docs/setup.png", kind: "still", step: "install-offered", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
-    test.use({ journeyOptions: { earful: "installable", pictures: [picture] } });
+    test.use({ journeyOptions: { earful: "installable" } });
 
     test("Download and model pick", { tag: "@smoke" }, async ({ herdr, journey, earful }) => {
       const release = await prepare(earful, { installed: false });
@@ -286,6 +284,25 @@ test.describe("J1.2 Install, first run and practice", () => {
       await journey.outcome("verify-failed", "The download fails verification and nothing is installed", async () => {
         await expect(herdr).toShowInMod(popup, "The download failed verification; nothing was installed");
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
+      });
+    });
+
+    test.describe("in the dark theme", () => {
+      // docs/setup.png, for the README: setup's first screen on a machine without Earful, in herdr's dark theme, as
+      // herdr.dev is dark. Steps of their own: shared steps must look alike in every path, and these are dark.
+      const picture = { file: "docs/setup.png", kind: "still", step: "install-offered-dark", crop: { x: 340, y: 104, width: 420, height: 500 } } as const;
+      test.use({ journeyOptions: { earful: "installable", appearance: "dark", pictures: [picture] } });
+
+      test("Install offered in the dark theme", async ({ herdr, journey, earful }) => {
+        const release = await prepare(earful, { installed: false });
+        writeLock(herdr, release.lock);
+        await journey.note("start-installable-dark", "herdr-voice is installed but not placed; there is no Earful; herdr is dark", () => {});
+        await openSetup(herdr, journey, "choose-setup-install-dark", "dark theme", "open-palette-dark");
+        await journey.check("install-offered-dark", "Setup offers to install the dictation service, and reads in the dark theme", async () => {
+          await expect(herdr).toShowInMod(popup, "Install the dictation service");
+          await expect(herdr).toShowInMod(popup, `${why} Downloads Earful ${release.version} and checks it. No root needed.`);
+          await expect(herdr).toShowInMod(popup, "Install");
+        });
       });
     });
   });
