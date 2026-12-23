@@ -408,7 +408,9 @@ test("a larger model is the next one up of the same kind", () => {
     { id: "tiny", size_bytes: 75, english_only: false },
     { id: "base", size_bytes: 142, english_only: false, selected: true },
     { id: "base.en", size_bytes: 142, english_only: true },
-    { id: "medium", size_bytes: 1500, english_only: false },
+    { id: "medium", size_bytes: 1534, english_only: false },
+    { id: "medium.en", size_bytes: 1534, english_only: true },
+    { id: "large-v3-turbo", size_bytes: 1625, english_only: false },
     { id: "small", size_bytes: 466, english_only: false },
     { id: "small.en", size_bytes: 466, english_only: true },
     { id: "silero", size_bytes: 1, english_only: false, companion: true },
@@ -416,8 +418,10 @@ test("a larger model is the next one up of the same kind", () => {
   assert.equal(largerModel(models, "base").id, "small");
   assert.equal(largerModel(models, "base.en").id, "small.en");
   assert.equal(largerModel(models, "small").id, "medium");
-  assert.equal(largerModel(models, "medium"), null);
-  assert.equal(largerModel(models, "small.en"), null);
+  assert.equal(largerModel(models, "medium").id, "large-v3-turbo");
+  assert.equal(largerModel(models, "large-v3-turbo"), null);
+  assert.equal(largerModel(models, "small.en").id, "medium.en");
+  assert.equal(largerModel(models, "medium.en"), null, "turbo is not English-only");
   assert.equal(largerModel(models, "nope"), null);
   assert.equal(largerModel(null, "base"), null);
 });

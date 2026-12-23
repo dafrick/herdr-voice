@@ -82,12 +82,14 @@ test("models: every size but the voice activity model, with its download size an
     { id: "tiny", size_bytes: 77_700_000, english_only: false, installed: true, selected: false, companion: false },
     { id: "base", size_bytes: 147_900_000, english_only: false, installed: true, selected: true, companion: false },
     { id: "small.en", size_bytes: 487_600_000, english_only: true, installed: false, selected: false, companion: false },
+    { id: "large-v3-turbo", size_bytes: 1_624_555_275, english_only: false, installed: false, selected: false, companion: false },
     { id: "silero", size_bytes: 885_000, english_only: false, installed: true, selected: false, companion: true },
   ];
   assert.deepEqual(modelChoices(models).map((m: { value: string; label: string }) => [m.value, m.label]), [
     ["tiny", "tiny · 78 MB · installed"],
     ["base", "base · 148 MB · installed"],
     ["small.en", "small.en (English) · 488 MB"],
+    ["large-v3-turbo", "large-v3-turbo · 1625 MB"],
   ]);
 });
 

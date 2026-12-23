@@ -5,7 +5,8 @@
 //! [`HF_REVISION`] so a URL always names the same bytes. Sizes and checksums are the Git LFS object ids and sizes
 //! that Hugging Face's API reports for that commit
 //! (`https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/<commit>`); the `tiny`, `tiny.en`, `base` and
-//! `base.en` files were also downloaded and hashed (2026-12-16) and matched.
+//! `base.en` files were also downloaded and hashed (2026-12-16) and matched, and so was `large-v3-turbo`
+//! (2026-12-23). Every entry is the f16 file, none quantised; `large-v3-turbo` has no English-only variant.
 //!
 //! The catalogue also names the voice activity model the transcriber needs with every Whisper model (design 18):
 //! Silero VAD v6.2.0 in whisper.cpp's GGML format, from `ggml-org/whisper-vad` pinned to [`VAD_REVISION`], MIT
@@ -96,6 +97,11 @@ const BUILTIN: &[(&str, u64, &str)] = &[
         "medium.en",
         1_533_774_781,
         "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+    ),
+    (
+        "large-v3-turbo",
+        1_624_555_275,
+        "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
     ),
 ];
 
@@ -205,7 +211,7 @@ mod tests {
             assert!(entry.url.ends_with(&entry.file));
             assert!(!entry.file.contains('/'));
         }
-        assert_eq!(catalogue.entries().len(), 8);
+        assert_eq!(catalogue.entries().len(), 9);
         let vad = catalogue.vad().unwrap();
         assert!(
             vad.url
@@ -217,5 +223,26 @@ mod tests {
             catalogue.get(&vad.id).is_none(),
             "the VAD model is not a Whisper model"
         );
+    }
+
+    #[test]
+    fn builtin_lists_large_v3_turbo_last_and_multilingual() {
+        // The f16 file, unquantised like every other entry, from the same pinned commit.
+        let catalogue = Catalogue::builtin();
+        let turbo = catalogue.entries().last().unwrap();
+        assert_eq!(turbo.id, "large-v3-turbo");
+        assert_eq!(turbo.file, "ggml-large-v3-turbo.bin");
+        assert_eq!(
+            turbo.url,
+            format!(
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_REVISION}/ggml-large-v3-turbo.bin"
+            )
+        );
+        assert_eq!(turbo.size_bytes, 1_624_555_275);
+        assert_eq!(
+            turbo.sha256,
+            "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+        );
+        assert!(!turbo.english_only, "there is no large-v3-turbo.en");
     }
 }
