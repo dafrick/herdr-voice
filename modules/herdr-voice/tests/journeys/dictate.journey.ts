@@ -77,18 +77,18 @@ test.describe("J1.1 Dictate into an agent", () => {
   });
 
   test.describe("after setup", () => {
-    // The palette's entry opens setup until setup has ended; after it, it starts and finishes as the key does.
+    // The palette's "Voice: start/stop dictation" runs the key's command: it starts and finishes as the key does.
     test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
 
     test("From the palette", async ({ herdr, journey, earful }) => {
       await startEarful(earful);
       const terminal = await agentReady(herdr, journey);
-      await journey.you("palette", "You open the palette and type “Voice: start”", { branch: "palette" }, async () => {
+      await journey.you("palette", "You open the palette and type “Voice: start/stop”", { branch: "palette" }, async () => {
         await herdr.key("p", "Control_L", "Shift_L");
-        await herdr.type("Voice: start");
+        await herdr.type("Voice: start/stop");
         await expect.poll(async () => (await herdr.status()).overlays.length).toBeGreaterThan(0);
       });
-      await journey.you("palette-choose", "You choose “Voice: start or finish”", () => herdr.key("Return"));
+      await journey.you("palette-choose", "You choose “Voice: start/stop dictation”", () => herdr.key("Return"));
       await recording(herdr, journey);
       await journey.you("press-key-again", "You speak, then press Ctrl+Space again", { branch: "key" }, () => herdr.key("space", "Control_L"));
       await inserted(herdr, journey, terminal);

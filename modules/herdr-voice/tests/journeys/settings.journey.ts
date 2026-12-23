@@ -2,11 +2,11 @@
 // rc.1; herdr-app-ui spec "Result and settings popup", "Mod places the mic on request", "Control without the mic",
 // "Readable words on the control"). Earful in test mode with a tone as the microphone, and the fixture's model
 // catalogue (base installed).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, ScriptModel, Transcript } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, breakScript, expectSlot, floatBounds, mod, newService, openAgent, openSettings, options, popup, servicePid } from "./helpers.ts";
+import { agentReady, breakScript, expectNoDialog, expectSlot, floatBounds, mod, newService, openAgent, openSettings, openSetup, options, popup, servicePid } from "./helpers.ts";
 
 // Setup has ended, as for anyone who uses the popup's settings: the palette entry opens them, not setup.
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
@@ -151,7 +151,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.you("save-on-close", "You press Enter: “Save”", () => herdr.key("Return"));
     await journey.outcome("saved-on-close", "The setting is saved and the popup closes", async () => {
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
       await savedAs(herdr, earful, "language", "de");
     });
     await journey.you("change-again", "You open the settings again, press G, ↑ and Enter: English", { branch: "discard" }, async () => {
@@ -180,7 +180,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.you("discard", "You press D: “Discard”", () => herdr.key("d"));
     await journey.outcome("discarded-change", "The popup closes; the language stays German", async () => {
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
       await savedAs(herdr, earful, "language", "de");
     });
   });
@@ -585,7 +585,7 @@ test.describe("J1.6 Settings and the mic", () => {
     });
     await journey.you("close-popup-removed", "You close the popup", async () => {
       await herdr.key("Escape");
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
     });
     await journey.check("removed-note", "Where the mic was, a note says once that the key still dictates", async () => {
       await expectSlot(herdr, "Mic removed · the key still dictates");
@@ -633,33 +633,41 @@ test.describe("J1.6 Settings and the mic", () => {
         await expect(herdr).toShowLayout("main");
         terminal = await openAgent(herdr);
       });
-      await journey.you("open-settings-main", "You open the palette and choose “Voice: start or finish”", { branch: "Herdr's own layout" }, async () => {
+      // No copy of the mod runs here, so herdr runs only the palette's "Voice: setup" (add-uninstall design 6).
+      await journey.you("open-settings-main", "You open the palette and choose “Voice: setup”", { branch: "Herdr's own layout" }, async () => {
         await herdr.key("p", "Control_L", "Shift_L");
-        await herdr.type("Voice: start");
+        await herdr.type("Voice: setup");
         await herdr.key("Return");
         await expect(herdr).toShowOverlay(mod);
       });
-      await journey.check("main-no-mic", "“Herdr” has no mic; the settings say so and offer to add it", async () => {
+      await journey.check("main-no-mic", "“Herdr” has no mic; setup is at its mic step", async () => {
         await expect(herdr).not.toShowFloat("herdr-voice-mic");
-        await expect(herdr).toShowInMod(popup, "This layout has no mic, so dictation can't start here");
-        await expect(herdr).toShowInMod(popup, "Add the mic");
+        await expect(herdr).toShowInMod(popup, "step:mic");
       });
-      await journey.you("add-on-main", "You press A: “Add the mic”", () => herdr.key("a"));
+      await journey.you("add-on-main", "You press Enter: “Make my copy with the mic”", () => herdr.key("Return"));
       await journey.outcome("copy-with-mic", "herdr shows the copy “Herdr + mic” with the mic", async () => {
-        await expect(herdr).toShowLayout("main-mic");
+        await expect(herdr).toShowLayout("main-herdr-voice");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
+        await expect(herdr).toShowInMod(popup, "step:practice");
+      });
+      await journey.you("end-setup-main", "You press S to skip the practice, Enter: “Done”, and open the settings from the palette", async () => {
+        await herdr.key("s");
+        await expect(herdr).toShowInMod(popup, "step:done");
+        await herdr.key("Return");
+        await expectNoDialog(herdr);
+        await openSettings(herdr);
         await expect(herdr).toShowInMod(popup, "Remove the mic");
       });
       await journey.you("remove-on-copy", "You press R: “Remove the mic”", () => herdr.key("r"));
       await journey.outcome("copy-key-only", "The mic is gone; the copy stays, so the key still dictates", async () => {
-        await expect(herdr).toShowLayout("main-mic");
+        await expect(herdr).toShowLayout("main-herdr-voice");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
         await expect(herdr).toShowInMod(popup, "Add the mic");
         await expect(herdr).not.toShowInMod(popup, LAYOUT_FAILED);
       });
       await journey.you("close-popup-on-copy", "You close the popup", async () => {
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
       await journey.check("removed-note-on-copy", "Where the mic was, a note says once that the key still dictates", async () => {
         await expectSlot(herdr, "Mic removed · the key still dictates");
@@ -685,7 +693,7 @@ test.describe("J1.6 Settings and the mic", () => {
         await herdr.key("a");
       });
       await journey.outcome("copy-mic-back", "The mic is back on the copy", async () => {
-        await expect(herdr).toShowLayout("main-mic");
+        await expect(herdr).toShowLayout("main-herdr-voice");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await expect(herdr).toShowInMod(popup, "Remove the mic");
       });
@@ -754,32 +762,29 @@ test.describe("J1.6 Settings and the mic", () => {
 
     test("A copy left without the mic", async ({ herdr, journey, earful }) => {
       await start(earful, "Unused");
-      await journey.note("stale-copy", "An earlier version left your copy “Herdr + mic” without the mic; herdr's own “Herdr” is shown", { branch: "copy left without the mic" }, async () => {
+      await journey.note("stale-copy", "An earlier version left your copy “Herdr + mic” (main-mic) without the mic; herdr's own “Herdr” is shown", { branch: "copy left without the mic" }, async () => {
         await herdr.do("layout.switch", { name: "main" });
         await expect(herdr).toShowLayout("main");
         await herdr.do("layout.clone", { name: "main", as: "main-mic" });
+        await expect(herdr).toShowLayout("main-mic");
+        // As 0.1.4's "Remove the mic" left it: the copy's title, no mic.
+        const file = join(herdr.home, "layouts", "main-mic.json");
+        writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), title: "Herdr + mic" }, null, 2)}\n`);
+        await herdr.waitFor(() => layoutTitle(herdr, "main-mic") === "Herdr + mic", waitMs, "the copy's title to be “Herdr + mic”");
         await herdr.do("layout.switch", { name: "main" });
         await expect(herdr).toShowLayout("main");
       });
-      await journey.you("palette-no-mic", "You open the palette, type “Voice: start” and choose “Voice: start or finish”", async () => {
-        await herdr.key("p", "Control_L", "Shift_L");
-        await herdr.type("Voice: start");
-        await herdr.key("Return");
-        await expect(herdr).toShowOverlay(mod);
-      });
-      await journey.check("no-mic-here", "No error: the settings say this layout has no mic, and offer to add it", async () => {
+      await openSetup(herdr, journey, "choose-setup-stale", undefined, "open-palette-stale");
+      await journey.check("no-mic-here", "No error: setup's mic step offers to add the mic", async () => {
         await expect(herdr).toReportNoErrors();
-        await expect(herdr).toShowInMod(popup, "This layout has no mic, so dictation can't start here");
-        await expect(herdr).toShowInMod(popup, "Add the mic");
-        await new Promise((r) => setTimeout(r, 500));
+        await expect(herdr).toShowInMod(popup, "step:mic");
       });
-      await journey.you("add-to-copy", "You press A: “Add the mic”", () => herdr.key("a"));
-      await journey.outcome("copy-mended", "herdr switches to your copy, the mic is on it, and Settings name it “Herdr + mic”", async () => {
+      await journey.you("add-to-copy", "You press Enter: the mic step's button", () => herdr.key("Return"));
+      await journey.outcome("copy-mended", "herdr switches to your older copy, the mic is on it, and Settings name it “Herdr + mic”", async () => {
         await expect(herdr).toShowLayout("main-mic");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await herdr.waitFor(() => layoutTitle(herdr, "main-mic") === "Herdr + mic", waitMs, "the copy's title to be “Herdr + mic”");
-        await expect(herdr).toShowInMod(popup, "Remove the mic");
-        await expect(herdr).not.toShowInMod(popup, LAYOUT_FAILED);
+        await expect(herdr).toReportNoErrors();
       });
     });
   });

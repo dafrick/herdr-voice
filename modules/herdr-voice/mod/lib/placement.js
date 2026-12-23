@@ -23,27 +23,91 @@ export const BUILT_IN = ["main", "terminals", "win98"];
 export const OPT_OUT_KEY = "herdr-voice.no-slot";
 
 /**
- * The name of our copy of a built-in layout, and the title Settings shows for it: "-mic" / "+ mic" with the mic,
- * "-key" / "+ key" for "Skip, use the key", whose copy shows no mic. herdr-app takes no structural edit on its own
- * layouts (a float is one), so even the hidden copy needs a copy of the layout.
+ * The name of our copy of a built-in layout (add-uninstall design 2): `<name>-herdr-voice`, or `<name>-herdr-voice-<n>`
+ * when that name is taken by something not ours (copyFor). One copy per layout: whether it shows the mic is the
+ * float's `hidden` prop, and its title, the one Settings shows, says it: "+ mic", or "+ key" for "Skip, use the key".
+ * herdr-app takes no structural edit on its own layouts (a float is one), so even the hidden copy needs a copy.
+ * 0.1.4 and older named copies `<name>-mic` and `<name>-key`; those still count as ours (isCopy).
  */
-export function copyName(name, { hidden = false } = {}) {
-  return `${name}-${hidden ? "key" : "mic"}`;
+export function copyName(name, { n = 1 } = {}) {
+  return n > 1 ? `${name}-herdr-voice-${n}` : `${name}-herdr-voice`;
 }
 export function copyTitle(name, { hidden = false } = {}) {
   return `${{ main: "Herdr", terminals: "Terminals", win98: "Herdr 98" }[name] ?? name} + ${hidden ? "key" : "mic"}`;
 }
 
-/** Whether `name` is one of our copies of a built-in layout. */
+const NEW_COPY = new RegExp(`^(${BUILT_IN.join("|")})-herdr-voice(-[0-9]+)?$`);
+const OLD_COPY = new RegExp(`^(${BUILT_IN.join("|")})-(mic|key)$`);
+
+/** Whether `name` is a name of our copies of a built-in layout, this version's or an older one's. */
 export function isCopy(name) {
-  return typeof name === "string" && /-(mic|key)$/.test(name) && BUILT_IN.includes(name.replace(/-(mic|key)$/, ""));
+  return typeof name === "string" && (NEW_COPY.test(name) || OLD_COPY.test(name));
+}
+
+/** The layout our copy was made from (`main` for `main-herdr-voice-2` or `main-key`), else `name`. */
+export function baseOf(name) {
+  if (typeof name !== "string") return name;
+  return NEW_COPY.exec(name)?.[1] ?? OLD_COPY.exec(name)?.[1] ?? name;
+}
+
+/**
+ * Whether the layout `name` with the tree `tree` is a copy the mod made (add-uninstall design 3): a copy's name, and
+ * the mod's float in it or the copy's title. A layout with such a name and neither is the person's.
+ */
+export function isOurCopy(name, tree) {
+  if (!isCopy(name) || !tree || typeof tree !== "object") return false;
+  const base = baseOf(name);
+  return micIn(tree) !== null || tree.title === copyTitle(base) || tree.title === copyTitle(base, { hidden: true });
+}
+
+/** The layout names settings.json holds options for (`layouts.<name>`), from its text; [] when unreadable. */
+export function optionNames(settingsText) {
+  try {
+    const layouts = JSON.parse(settingsText ?? "")?.layouts;
+    return layouts && typeof layouts === "object" && !Array.isArray(layouts) ? Object.keys(layouts) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Which copy of herdr's layout `base` to use (add-uninstall design 2): `{name, reuse}`. A copy of ours that is there
+ * already, an older version's too, is reused (switch to it). Else the first of `<base>-herdr-voice`, `-2`, `-3`, …
+ * with no layout file and no options in settings.json. A name whose only trace is the options of a copy the manifest
+ * says the mod made has those cleared first (`dropOptions`); a name taken by anything else is skipped, so herdr's
+ * "already has layout options" never comes. `herdr` is placeMic's; `layouts`, `read`, `settingsText`, `manifest` and
+ * `dropOptions` are each optional.
+ */
+export async function copyFor(herdr, base) {
+  const existing = typeof herdr.layouts === "function" ? (herdr.layouts() ?? []) : [];
+  const read = async (name) => (typeof herdr.read === "function" ? ((await herdr.read(name))?.tree ?? null) : null);
+  for (const name of existing) {
+    if (isCopy(name) && baseOf(name) === base && isOurCopy(name, await read(name))) return { name, reuse: true };
+  }
+  const options = optionNames(typeof herdr.settingsText === "function" ? await herdr.settingsText() : null);
+  const recorded = (typeof herdr.manifest === "function" ? herdr.manifest()?.copies : null) ?? {};
+  for (let n = 1; n < 100; n++) {
+    const name = copyName(base, { n });
+    if (existing.includes(name)) continue;
+    if (!options.includes(name)) return { name, reuse: false };
+    if (recorded[name] === base && typeof herdr.dropOptions === "function") {
+      try {
+        await herdr.dropOptions(name);
+        return { name, reuse: false };
+      } catch {
+        // Couldn't clear them (settings.json changed meanwhile, say): the next name instead.
+      }
+    }
+  }
+  throw new PlacementError("there is no free name for a copy of this layout");
 }
 
 /**
  * Puts the mic (or, with `hidden`, the key-only copy) into the shown layout. On a built-in layout it first makes
- * our copy (or switches to the one an earlier setup made) and edits only once herdr shows the copy: if the switch
- * does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, layouts,
- * shared, sleep}`. Rejects with the reason.
+ * our copy (or switches to the one an earlier setup made, copyFor) and edits only once herdr shows the copy: if the
+ * switch does not happen in time, it stops without touching the built-in layout. `herdr` is `{run, layout, layouts,
+ * shared, sleep}`, with copyFor's `read`, `settingsText`, `manifest` and `dropOptions`, and `record(change)`
+ * (lib/manifest.js), each optional. Rejects with the reason.
  */
 export async function placeMic(herdr, { hidden = false, journey = false, notice = null, waitMs = 2000 } = {}) {
   const name = herdr.shared("layout");
@@ -55,19 +119,18 @@ export async function placeMic(herdr, { hidden = false, journey = false, notice 
   }
   if (isCopy(name)) {
     // Our copy from an earlier setup: edited in place, its title saying what it now holds ("+ mic" or "+ key").
-    const base = name.replace(/-(mic|key)$/, "");
-    herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), opts), title: copyTitle(base, { hidden }) } });
+    herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), opts), title: copyTitle(baseOf(name), { hidden }) } });
     return name;
   }
   if (!BUILT_IN.includes(name)) {
     herdr.run("layout.set", { layout: withMic(herdr.layout(), opts) });
+    herdr.record?.({ float: name });
     return name;
   }
-  const copy = copyName(name, { hidden });
   // A copy from an earlier setup (on rc.1, "Remove the mic" left one without the mic) is used, not cloned again:
   // herdr refuses a clone onto an existing name with a toast, not an error (rc.1 UX trial).
-  const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
-  if (Array.isArray(existing) && existing.includes(copy)) herdr.run("layout.switch", { name: copy });
+  const { name: copy, reuse } = await copyFor(herdr, name);
+  if (reuse) herdr.run("layout.switch", { name: copy });
   else {
     try {
       herdr.run("layout.clone", { name, as: copy });
@@ -80,12 +143,8 @@ export async function placeMic(herdr, { hidden = false, journey = false, notice 
     await herdr.sleep(50);
   }
   herdr.run("layout.set", { layout: { ...withMic(herdr.layout(), opts), title: copyTitle(name, { hidden }) } });
+  herdr.record?.({ copy, base: name });
   return copy;
-}
-
-/** The layout our copy was made from (`main` for `main-key`), else `name`. */
-export function baseOf(name) {
-  return isCopy(name) ? name.replace(/-(mic|key)$/, "") : name;
 }
 
 /**
@@ -94,7 +153,7 @@ export function baseOf(name) {
  * the keeper the closing mic opens, as herdr names the new layout a moment after it closes the old layout's copies.
  * - A layout the person owns: the hidden copy goes into its file. Our copy someone took the mic out of stays so.
  * - herdr's "Terminals" and "Herdr 98": herdr shows our copy instead, the first with a copy of the mic, else a new
- *   "<name>-key" with the hidden copy, written before the switch, since the switch closes the keeper. A copy is
+ *   "<name>-herdr-voice" with the hidden copy, written before the switch, since the switch closes the keeper. A copy is
  *   never written again: what the person did to it (Add the mic, say) stays.
  * - herdr's "Herdr" (`main`) is never left for a copy: herdr's "next layout" starts from it, so a copy that sorts
  *   later would skip layouts. It gets the key catcher instead (`catchKey`), which can only say why the key does
@@ -126,21 +185,24 @@ export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs
     if (isCopy(to)) return null;
     if (!BUILT_IN.includes(to)) {
       await herdr.write(to, withMic(file.tree, opts), file.text);
+      herdr.record?.({ float: to });
       return to;
     }
     const existing = typeof herdr.layouts === "function" ? herdr.layouts() : [];
-    for (const copy of [copyName(to), copyName(to, { hidden: true })]) {
-      if (!existing.includes(copy)) continue;
+    // Our copies of it, this version's and older ones': the first with the mic is shown instead.
+    const copies = existing.filter((n) => isCopy(n) && baseOf(n) === to);
+    for (const copy of copies) {
       const theirs = await herdr.read(copy);
       if (!theirs || !micIn(theirs.tree)) continue;
       if (!still()) return null;
       herdr.run("layout.switch", { name: copy });
       return copy;
     }
-    const copy = copyName(to, { hidden: true });
     // Ours, but someone took the mic out of it: theirs to keep that way.
-    if (existing.includes(copy)) return null;
+    if (copies.length) return null;
+    const { name: copy } = await copyFor({ layouts: herdr.layouts, settingsText: herdr.settingsText }, to);
     await herdr.write(copy, { ...withMic(file.tree, opts), title: copyTitle(to, { hidden: true }) }, null);
+    herdr.record?.({ copy, base: to });
     if (!still()) return null;
     herdr.run("layout.switch", { name: copy });
     return copy;

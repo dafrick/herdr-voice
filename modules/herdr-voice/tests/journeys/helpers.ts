@@ -110,21 +110,33 @@ export function writeLock(herdr: Herdr, lock: unknown): void {
 }
 
 /**
- * Opens setup from the palette, as a person does before setup has ended: two steps, typing (the palette shows) and
- * choosing "Voice: start or finish", which opens setup until it has ended. `choose` is the id of the second step,
- * whose screenshot is the setup dialog; `palette` the first's, which differs when the mic is on screen.
+ * Opens setup from the palette, as a person does: two steps, typing (the palette shows) and choosing "Voice: setup",
+ * which always opens setup. `choose` is the id of the second step, whose screenshot is the setup dialog; `palette`
+ * the first's, which differs when the mic is on screen.
  */
 export async function openSetup(herdr: Herdr, journey: Journey, choose: string, branch?: string, palette = "open-palette"): Promise<void> {
-  await journey.you(palette, "You open the palette and type “Voice: start”", branch ? { branch } : {}, async () => {
+  await journey.you(palette, "You open the palette and type “Voice: setup”", branch ? { branch } : {}, async () => {
     await herdr.key("p", "Control_L", "Shift_L");
-    await herdr.type("Voice: start");
+    await herdr.type("Voice: setup");
   });
-  await journey.you(choose, "You choose “Voice: start or finish”: setup opens, as setup has not ended", async () => {
+  await journey.you(choose, "You choose “Voice: setup”: setup opens", async () => {
     await herdr.key("Return");
     await expect(herdr).toShowOverlay(mod);
     // Never herdr's "unknown command" (rc.1 UX trial): no copy of the mod runs before setup.
     await expect(herdr).toReportNoErrors();
   });
+}
+
+/**
+ * The mod's dialog or popup is closed. Until setup has ended the mod keeps an empty window that answers its commands
+ * (main.js Listener), an overlay of the mod too: while it runs (it says so in journeys), one overlay of the mod is
+ * that window, else none.
+ */
+export async function expectNoDialog(herdr: Herdr): Promise<void> {
+  const listening = () => ((herdr.shared("journey.shown.herdr-voice/listener") as { shown?: string[] } | undefined)?.shown ?? []).includes("listening");
+  await herdr.waitFor(async () => (await herdr.status()).overlays.filter((o) => o === mod).length === (listening() ? 1 : 0), waitMs, "the mod's dialog to close");
+  if (listening()) await expect(herdr).toShowOverlay(mod);
+  else await expect(herdr).not.toShowOverlay(mod);
 }
 
 /** Stops the Earful service, whoever started it, as its idle exit or `pkill earful` would. */

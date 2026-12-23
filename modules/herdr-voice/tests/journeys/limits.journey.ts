@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, clickMic, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
+import { agentReady, clickMic, expectNoDialog, floatBounds, mod, openAgent, options, popup } from "./helpers.ts";
 
 test.use({ journeyOptions: options });
 
@@ -228,7 +228,7 @@ test.describe("J1.5 Time limit, key in another pane, settings", () => {
     });
     await journey.you("old-key", "You close the popup with Esc and press Ctrl+Space in the agent's pane", async () => {
       await herdr.key("Escape");
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
       await herdr.key("space", "Control_L");
     });
     await journey.check("old-key-ignored", "Ctrl+Space no longer dictates: it reaches the agent (shown as ^@) and the mic stays idle", async () => {

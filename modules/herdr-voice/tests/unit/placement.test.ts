@@ -36,6 +36,7 @@ test("adding the mic on a built-in layout whose copy is already there switches t
     },
     layout: () => trees[shown],
     layouts: () => ["main", "main-mic", "terminals", "win98"],
+    read: async (name: string) => (name in trees ? { text: JSON.stringify(trees[name]), tree: trees[name] } : null),
     shared: (k: string) => (k === "layout" ? shown : undefined),
     sleep: async () => {},
   };
@@ -132,18 +133,19 @@ test("a second switch while the slot is placed: nothing is written or switched",
 
 test("herdr's Terminals switched to: herdr shows our copy of it with the hidden copy, written before the switch", async () => {
   const { herdr, runs, state, tree } = fakeHerdr({ journey: layout({}), main: bare(), terminals: bare(), win98: bare() }, "terminals");
-  assert.equal(await keepSlot(herdr, done), "terminals-key");
+  assert.equal(await keepSlot(herdr, done), "terminals-herdr-voice");
   // The switch closes the window that runs keepSlot (design 24), so it comes last, once the copy is complete.
-  assert.deepEqual(runs, [["write", { name: "terminals-key" }], ["layout.switch", { name: "terminals-key" }]]);
-  assert.equal(state.shown, "terminals-key");
-  assert.equal(micIn(tree("terminals-key")), "hidden");
-  assert.equal(tree("terminals-key").title, "Terminals + key");
+  assert.deepEqual(runs, [["write", { name: "terminals-herdr-voice" }], ["layout.switch", { name: "terminals-herdr-voice" }]]);
+  assert.equal(state.shown, "terminals-herdr-voice");
+  assert.equal(micIn(tree("terminals-herdr-voice")), "hidden");
+  assert.equal(tree("terminals-herdr-voice").title, "Terminals + key");
   assert.equal(micIn(tree("terminals")), null, "herdr's own layout is never changed");
 });
 
 test("our copy that has the mic (shown or hidden) is switched to, never written again: the person's Add the mic stays", async () => {
   for (const [copies, expected] of [
     [{ "terminals-mic": layout({}) }, "terminals-mic"],
+    [{ "terminals-herdr-voice": layout({ hidden: true }) }, "terminals-herdr-voice"],
     [{ "terminals-key": { ...layout({}), title: "Terminals + mic" } }, "terminals-key"],
     [{ "terminals-key": layout({ hidden: true }) }, "terminals-key"],
   ] as const) {

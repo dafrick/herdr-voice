@@ -322,7 +322,7 @@ test("placement: the mic floats over the tab node, bottom right, and comes out a
   assert.deepEqual(withoutMic(shown), layout);
   assert.equal(micIn(layout), null, "the original is not changed");
   assert.throws(() => withMic({ id: "r", type: "block", content: { mod: "x" } }), /no terminals/);
-  assert.deepEqual([BUILT_IN.includes("main"), copyName("main"), copyTitle("main")], [true, "main-mic", "Herdr + mic"]);
+  assert.deepEqual([BUILT_IN.includes("main"), copyName("main"), copyTitle("main")], [true, "main-herdr-voice", "Herdr + mic"]);
 });
 
 test("keys: the default when free, alternatives when taken, the person's file kept", () => {
@@ -372,7 +372,7 @@ test("placement on a built-in layout: a copy, then the edit; a switch that never
     shared: (k: string) => (k === "layout" ? shown : undefined),
     sleep: async () => {},
   });
-  assert.equal(await placeMic(herdr(true)), "main-mic");
+  assert.equal(await placeMic(herdr(true)), "main-herdr-voice");
   const set = runs.find(([c]) => c === "layout.set")![1] as { layout: { title: string } };
   assert.equal(set.layout.title, "Herdr + mic");
   assert.equal(micIn(set.layout), "shown");
@@ -384,7 +384,7 @@ test("placement on a built-in layout: a copy, then the edit; a switch that never
 
   runs.length = 0;
   shown = "main";
-  assert.equal(await placeMic(herdr(true), { hidden: true }), "main-key");
+  assert.equal(await placeMic(herdr(true), { hidden: true }), "main-herdr-voice");
   const hidden = runs.find(([c]) => c === "layout.set")![1] as { layout: { title: string } };
   assert.deepEqual([hidden.layout.title, micIn(hidden.layout)], ["Herdr + key", "hidden"]);
   assert.ok(isCopy("main-key") && isCopy("main-mic") && !isCopy("mine-mic"));

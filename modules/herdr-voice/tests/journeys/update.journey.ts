@@ -7,7 +7,7 @@ import { readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, agentReady, mod, newService, openSettings, options, popup, servicePid, startInstalled, writeLock } from "./helpers.ts";
+import { agentReady, expectNoDialog, mod, newService, OLD_EARFUL, openSettings, options, popup, servicePid, startInstalled, writeLock } from "./helpers.ts";
 
 test.use({ journeyOptions: { ...options, earful: "installable", installedEarful: OLD_EARFUL, shared: { "herdr-voice.setup-done": true } } });
 
@@ -81,7 +81,7 @@ test.describe("J1.7 Earful out of date", () => {
     });
     await journey.you("close-settings-offline", "You press Esc", async () => {
       await herdr.key("Escape");
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
     });
     await dictate(herdr, journey, terminal, "offline", `Dictation still works, on Earful ${OLD_EARFUL}`);
   });
