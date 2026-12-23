@@ -285,7 +285,7 @@ fn models_text(models: &[ModelEntry], needs_model: bool) -> String {
     let mut out = format!("{} models, {installed} installed.\n", models.len());
     for m in models {
         out.push_str(&format!(
-            "  {:<10} {:>7}  {:<12} {:<13}{}\n",
+            "  {:<14} {:>7}  {:<12} {:<13}{}{}\n",
             m.id,
             size(m.size_bytes),
             if m.companion {
@@ -304,6 +304,11 @@ fn models_text(models: &[ModelEntry], needs_model: bool) -> String {
                 "  selected"
             } else if m.companion {
                 "  (installed with any model)"
+            } else {
+                ""
+            },
+            if m.cpu_only {
+                "  (runs on the CPU)"
             } else {
                 ""
             },
@@ -530,4 +535,42 @@ fn install(id: String, wait: bool, timeout: Option<u64>) -> Result<Output, Failu
             "earful models list",
         ]),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_list_says_which_model_runs_on_the_cpu() {
+        let model = |id: &str, cpu_only| ModelEntry {
+            id: id.into(),
+            size_bytes: 1_624_555_275,
+            english_only: false,
+            installed: false,
+            selected: false,
+            companion: false,
+            cpu_only,
+        };
+        let text = models_text(
+            &[model("base", false), model("large-v3-turbo", true)],
+            false,
+        );
+        let line = |id: &str| {
+            text.lines()
+                .find(|l| l.trim_start().starts_with(id))
+                .unwrap()
+                .to_owned()
+        };
+        assert!(
+            line("large-v3-turbo").ends_with("(runs on the CPU)"),
+            "{text}"
+        );
+        assert!(!line("base").contains("CPU"), "{text}");
+        assert_eq!(
+            line("base").find("multilingual"),
+            line("large-v3-turbo").find("multilingual"),
+            "{text}"
+        );
+    }
 }

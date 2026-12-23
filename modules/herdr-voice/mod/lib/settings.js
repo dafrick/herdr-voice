@@ -44,23 +44,42 @@ export function languageName(code) {
   return LANGUAGES[code] ?? code;
 }
 
-/** A download size as people read it: "148 MB", "300 kB". */
+/** A download size as people read it: "1.6 GB", "148 MB", "300 kB". */
 export function megabytes(bytes) {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
   return bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`;
 }
 
+/** What setup and the model list say about a model beyond its size, by id (add-large-v3-turbo design 5). */
+const MODEL_HINTS = { "large-v3-turbo": "Most accurate. Slow on most laptops." };
+
+/** A model's hint: its words from `MODEL_HINTS`, and "Runs on the CPU." for one `models.list` marks `cpu_only`. */
+export function modelHint(m) {
+  return [MODEL_HINTS[m?.id], m?.cpu_only ? "Runs on the CPU." : null].filter(Boolean).join(" ");
+}
+
 /**
- * The model list: every model of `models.list` but the voice activity model (a companion), with its download size
- * and whether it is installed. `[{value, label, installed}]`.
+ * A model as a list shows it: its id, "(English)" for an English-only one, its download size, then `note` (such as
+ * " · installed"), then its hint ([`modelHint`]) unless `hint` is false.
+ */
+export function modelLabel(m, note = "", hint = true) {
+  const short = `${m.id}${m.english_only ? " (English)" : ""} · ${megabytes(m.size_bytes)}${note}`;
+  const words = hint ? modelHint(m) : "";
+  return words ? `${short} · ${words}` : short;
+}
+
+/**
+ * The model list: every model of `models.list` but the voice activity model (a companion), with its download size,
+ * whether it is installed and its hint (`label`), and the same without the hint for the closed list (`short`).
+ * `[{value, label, short, installed}]`.
  */
 export function modelChoices(models) {
   return (models ?? [])
     .filter((m) => !m.companion)
-    .map((m) => ({
-      value: m.id,
-      label: `${m.id}${m.english_only ? " (English)" : ""} · ${megabytes(m.size_bytes)}${m.installed ? " · installed" : ""}`,
-      installed: Boolean(m.installed),
-    }));
+    .map((m) => {
+      const note = m.installed ? " · installed" : "";
+      return { value: m.id, label: modelLabel(m, note), short: modelLabel(m, note, false), installed: Boolean(m.installed) };
+    });
 }
 
 /** Rules as the person edits them: one `from = to` per line. */
@@ -205,11 +224,13 @@ export function backendName(value) {
 /**
  * The line under "Run on": what Earful runs on now (`running`, `hello`'s `backend`), or, after a Save that changed
  * it, that Earful restarts (`restarting`) or that the change waits for a restart another dictation holds up
- * (`pending`). Null before Earful said what it runs on.
+ * (`pending`). `cpuOnly` names the selected model when `models.list` marks it `cpu_only`: Earful runs it on the CPU
+ * whatever `hello.backend` says. Null before Earful said what it runs on.
  */
-export function backendApplied({ running, restarting = false, pending = false }) {
+export function backendApplied({ running, restarting = false, pending = false, cpuOnly = null }) {
   if (restarting) return "Restarting Earful…";
   if (pending) return "Applies when Earful restarts";
+  if (cpuOnly && running) return `Now on the CPU (${cpuOnly} runs on the CPU)`;
   if (running === "vulkan") return "Now on the GPU; on some laptops the CPU is faster";
   if (running === "cpu") return "Now on the CPU";
   return null;

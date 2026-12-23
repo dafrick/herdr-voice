@@ -656,6 +656,10 @@ pub struct ModelEntry {
     /// installed with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds
     /// `model`.
     pub companion: bool,
+    /// Whether the model always runs on the CPU, whatever `Config.backend` says and whatever `hello.backend`
+    /// reports: the engine's GPU path gives wrong text for it. Left out when false. Since protocol 1.4.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cpu_only: bool,
 }
 
 /// The model catalogue.

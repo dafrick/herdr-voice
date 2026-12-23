@@ -480,7 +480,8 @@ export class Popup {
 
   /** The line under "Run on" (lib/settings.js `backendApplied`). */
   backendLine() {
-    return backendApplied({ running: this.running, restarting: this.backendStep === "restarting", pending: this.backendStep === "pending" });
+    const selected = this.models.find((m) => m.selected && !m.companion);
+    return backendApplied({ running: this.running, restarting: this.backendStep === "restarting", pending: this.backendStep === "pending", cpuOnly: selected?.cpu_only ? selected.id : null });
   }
 
   /**
@@ -1761,7 +1762,7 @@ export class Popup {
               .bg(t.background)
               .child(div().flex_1().min_w_0().text_size(12.5).truncate().child(this.downloadText()))
               .child(button("hv-model-cancel", "Cancel download", (cx) => this.cancelDownload(cx)))
-          : dropdown("hv-model", modelChoices(this.models).find((m) => m.value === this.model)?.label ?? this.model, this.modelList.open, "M", (cx) => this.toggleList("modelList", cx)),
+          : dropdown("hv-model", modelChoices(this.models).find((m) => m.value === this.model)?.short ?? this.model, this.modelList.open, "M", (cx) => this.toggleList("modelList", cx)),
       )
       .when(this.modelList.open, (el) => el.child(listRows("hv-model", this.modelRows(), (id, cx) => this.pickModel(id, cx))))
       .child(heading("Language"))

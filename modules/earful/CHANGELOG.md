@@ -6,10 +6,12 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 - A new model, `large-v3-turbo` (1.6 GB, multilingual only): the most accurate Earful offers, above all beyond
   English, and the slowest. On a 4-core laptop CPU it takes about 19 s to turn 5 s of speech into text (`medium` 12 s,
-  `base` 1.2 s), so it suits a fast CPU or GPU. It is the official whisper.cpp `ggml-large-v3-turbo.bin` (f16), from
-  the same pinned commit as the other models, checked against its SHA-256. `base` stays the default.
-- Known limit: on an Intel integrated GPU (Vulkan) `large-v3-turbo` gives wrong text, and very slowly; measured on an
-  Intel HD P630. Use it there with `earful config set backend=cpu`.
+  `base` 1.2 s), so it suits a fast CPU. It is the official whisper.cpp `ggml-large-v3-turbo.bin` (f16), from the same
+  pinned commit as the other models, checked against its SHA-256. `base` stays the default.
+- `large-v3-turbo` always runs on the CPU, whatever the `backend` setting, because the engine's Vulkan path gives wrong
+  text for large models; this is reported upstream. Earful logs it when it loads the model, and `earful models list`
+  marks it "(runs on the CPU)".
+- Protocol 1.4.0 (compatible with 1.0 to 1.3 clients): `models.list` marks such a model `cpu_only`.
 
 ## 0.1.0
 

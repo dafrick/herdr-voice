@@ -3,6 +3,12 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- Setup and the model list show `large-v3-turbo` with its hint, "Most accurate. Slow on most laptops. Runs on the
+  CPU.", and sizes of 1 GB or more in GB ("1.6 GB"). While it is the selected model, the line under "Run on" says
+  "Now on the CPU (large-v3-turbo runs on the CPU)". Needs an Earful with the model (protocol 1.4.0) to see it.
+
 ## 0.1.3
 
 A fix release of herdr-voice for the herdr.dev/mods gallery's card. It needs the same Earful, 0.1.0.

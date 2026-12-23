@@ -108,6 +108,7 @@ fn entry(id: &str, base: &str, body: &[u8]) -> Entry {
             .collect(),
         size_bytes: body.len() as u64,
         english_only: false,
+        cpu_only: false,
     }
 }
 

@@ -46,6 +46,9 @@ pub struct Entry {
     pub size_bytes: u64,
     /// Whether it only knows English; multilingual models know every language in `config::LANGUAGES`.
     pub english_only: bool,
+    /// Whether it always runs on the CPU, whatever the `backend` setting: the engine's Vulkan path gives wrong
+    /// text for large models (add-large-v3-turbo design 4).
+    pub cpu_only: bool,
 }
 
 /// The models, in the order `models.list` shows them. Cheap to clone.
@@ -56,52 +59,61 @@ pub struct Catalogue {
     vad: Option<Arc<Entry>>,
 }
 
-/// `(id, size in bytes, SHA-256)` of each built-in model.
-const BUILTIN: &[(&str, u64, &str)] = &[
+/// `(id, size in bytes, SHA-256, CPU only)` of each built-in model.
+const BUILTIN: &[(&str, u64, &str, bool)] = &[
     (
         "tiny",
         77_691_713,
         "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        false,
     ),
     (
         "tiny.en",
         77_704_715,
         "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+        false,
     ),
     (
         "base",
         147_951_465,
         "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        false,
     ),
     (
         "base.en",
         147_964_211,
         "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+        false,
     ),
     (
         "small",
         487_601_967,
         "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        false,
     ),
     (
         "small.en",
         487_614_201,
         "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+        false,
     ),
     (
         "medium",
         1_533_763_059,
         "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+        false,
     ),
     (
         "medium.en",
         1_533_774_781,
         "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+        false,
     ),
     (
         "large-v3-turbo",
         1_624_555_275,
         "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        true,
     ),
 ];
 
@@ -115,11 +127,12 @@ impl Catalogue {
             sha256: VAD_SHA256.into(),
             size_bytes: VAD_SIZE_BYTES,
             english_only: false,
+            cpu_only: false,
         };
         Catalogue::new(
             BUILTIN
                 .iter()
-                .map(|&(id, size_bytes, sha256)| {
+                .map(|&(id, size_bytes, sha256, cpu_only)| {
                     let file = format!("ggml-{id}.bin");
                     Entry {
                         id: id.into(),
@@ -130,6 +143,7 @@ impl Catalogue {
                         sha256: sha256.into(),
                         size_bytes,
                         english_only: id.ends_with(".en"),
+                        cpu_only,
                     }
                 })
                 .collect(),
@@ -244,5 +258,20 @@ mod tests {
             "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
         );
         assert!(!turbo.english_only, "there is no large-v3-turbo.en");
+    }
+
+    #[test]
+    fn only_large_models_run_on_the_cpu_only() {
+        // The engine's Vulkan path gives wrong text for large models (add-large-v3-turbo design 4).
+        let catalogue = Catalogue::builtin();
+        for entry in catalogue.entries() {
+            assert_eq!(
+                entry.cpu_only,
+                entry.id.starts_with("large"),
+                "{}",
+                entry.id
+            );
+        }
+        assert!(!catalogue.vad().unwrap().cpu_only);
     }
 }

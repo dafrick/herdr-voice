@@ -400,6 +400,7 @@ impl Script {
             sha256: m.sha256.clone(),
             size_bytes: m.size_bytes,
             english_only: m.english_only,
+            cpu_only: false,
         };
         let vads: Vec<&ScriptModel> = models.iter().filter(|m| m.vad).collect();
         if vads.len() > 1 {
