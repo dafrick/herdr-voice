@@ -3,10 +3,62 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.0
+
+The first stable release of herdr-voice.
+
+### What it does
+
+herdr-voice adds voice dictation to herdr-app. Click the mic or press a key (Ctrl+Space), speak, and the text lands in
+the agent's input box in the pane you started in. It is not sent; you press Enter yourself. Speech is turned into
+text on your machine, by Earful, the local dictation service.
+
+### What this release contains
+
+- The mic, the key, the palette entries ("Voice: start or finish", "Voice: settings" and others) and the popup.
+- First-run setup: it installs Earful, downloads a speech model, binds the key, adds the mic and lets you practise.
+- The settings: microphone, model, language, recording limit, replacement rules, "Clear copied text" and "Run on"
+  (Automatic, CPU or GPU).
+
+### Changes since 0.1.0-rc.4
 
 - The README is shorter, with pictures of setup and the settings; how to install, on NixOS too, and uninstall is
   in the root README.
+- It needs Earful 0.1.0.
+
+The changes in each release candidate are in its section below.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful 0.1.0, the local dictation service. Setup installs it for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that. If you set up an earlier
+  version, the settings offer to update it.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.0/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
+
 
 ## 0.1.0-rc.4
 
