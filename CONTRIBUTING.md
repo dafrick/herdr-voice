@@ -82,8 +82,9 @@ earful-release.yml --ref <branch>`, the same for `herdr-voice-release.yml`); run
 
 **The gallery**, after the mod release: herdr.dev/mods installs from `gallery/herdr-voice/` on `main`, so that folder
 holds only a published release. `just gallery-gen X.Y.Z` writes it from the release's zip; commit it in a pull
-request of its own. CI's `gallery` job fails while the folder differs from the published release its
-`mods/herdr-voice/mod.json` names. Change the card (`RECIPE.md`, `preview.png`) in `modules/herdr-voice/`; it
+request of its own, after the release. It may share a pull request only when that pull request changes the
+`gallery` check itself, as #147 did. CI's `gallery` job fails while the folder differs from the published release
+its `mods/herdr-voice/mod.json` names. Change the card (`RECIPE.md`, `preview.png`) in `modules/herdr-voice/`; it
 reaches the gallery with the next release.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'

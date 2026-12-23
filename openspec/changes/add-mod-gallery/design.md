@@ -16,7 +16,7 @@ anyone who unzips the release by hand, and leaves it alone when an install alrea
 The folder follows the mod release as the mod's lock follows the Earful release: after `herdr-voice-vX.Y.Z` is
 published, `just gallery-gen X.Y.Z` downloads `herdr-voice-X.Y.Z.zip` and `SHA256SUMS`, refuses a zip whose
 checksum differs, and replaces the folder (written beside it first, so a failure changes nothing). The change is
-its own pull request.
+its own pull request, unless that pull request also changes the `gallery` check (as #147 did).
 
 ## 3. The check
 
