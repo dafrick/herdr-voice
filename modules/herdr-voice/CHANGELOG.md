@@ -6,7 +6,7 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 ## 0.1.4
 
 A release of herdr-voice for Earful 0.1.1, which adds the `large-v3-turbo` model, and with a new card on the
-herdr.dev/mods gallery. It needs Earful 0.1.1.
+herdr.dev/mods gallery. It installs Earful 0.1.1; large-v3-turbo needs it.
 
 ### Changes since 0.1.3
 
@@ -25,8 +25,8 @@ herdr.dev/mods gallery. It needs Earful 0.1.1.
 ### What you need
 
 - herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
-- Earful 0.1.1, the local dictation service. Setup installs it for you and checks the download against a pinned
-  checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- Earful, the local dictation service: setup installs 0.1.1 for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that; `large-v3-turbo` needs 0.1.1.
 - Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
   (`libasound.so.2`). macOS and Windows are not supported yet.
 
