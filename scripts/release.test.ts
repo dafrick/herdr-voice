@@ -381,10 +381,12 @@ test("publishing marks a stable herdr-voice release Latest, and never an Earful 
   assert.deepEqual(undraftArgs("earful", "0.1.0"), ["release", "edit", "earful-v0.1.0", "--draft=false", "--latest=false"]);
 });
 
-test("a mod zip needs RECIPE.md, preview.png, the licence and the lock file", () => {
-  const all = ["RECIPE.md", "preview.png", "LICENSE", "earful.lock.json", "mod.json"];
+test("a mod zip needs RECIPE.md, preview.png, the licence, the lock file and keys.json beside RECIPE.md", () => {
+  const all = ["RECIPE.md", "preview.png", "LICENSE", "earful.lock.json", "keys.json", "mod.json"];
   assert.deepEqual(modZipMissing(all), []);
   assert.deepEqual(modZipMissing(all.filter((f) => f !== "LICENSE")), ["LICENSE"]);
+  // The gallery and herdr-app's installers read the keys next to RECIPE.md (gallery.ts).
+  assert.deepEqual(modZipMissing(all.filter((f) => f !== "keys.json")), ["keys.json"]);
 });
 
 test("SHA256SUMS is written in the form sha256sum -c reads, and read back", () => {

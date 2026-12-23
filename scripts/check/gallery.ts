@@ -1,7 +1,8 @@
 // The herdr.dev/mods gallery folder (add-mod-gallery): `gallery/herdr-voice/` holds exactly a published release of
 // the mod, since the gallery installs from the default branch, not from releases. RECIPE.md and preview.png sit at
-// its top (the card's title, blurb and picture); the rest of the release zip, the licence too, is
-// `mods/herdr-voice/`. It has no `keys.json` at its top: setup asks for the key.
+// its top (the card's title, blurb and picture), with the mod's `keys.json`, which herdr.dev/mods and herdr-app's
+// installers read there and merge into the person's keys; the rest of the release zip, the licence too, is
+// `mods/herdr-voice/`.
 //
 // `just gallery-verify` (CI, when the folder changes) downloads the release its `mods/herdr-voice/mod.json` names
 // and fails when that release is not published, its zip is not the one SHA256SUMS names, or the folder differs from
@@ -24,8 +25,8 @@ import type { ToolProblem } from "../lib/tools.ts";
 /** The gallery folder, from the repository root. */
 export const galleryDir = "gallery/herdr-voice";
 
-/** The release zip's files the card reads, kept at the folder's top. */
-const cardFiles = new Set(["RECIPE.md", "preview.png"]);
+/** The release zip's files kept at the folder's top: the card's, and the keys an install merges into the person's. */
+const cardFiles = new Set(["RECIPE.md", "preview.png", "keys.json"]);
 
 /** Where a file of the release zip goes in the gallery folder. */
 export function galleryPath(zipPath: string): string {

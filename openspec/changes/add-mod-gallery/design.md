@@ -6,8 +6,10 @@ The gallery reads a folder with `RECIPE.md`, `preview.png` and `mods/<name>/mod.
 `gallery/herdr-voice/` is that folder for herdr-voice. The release zip holds the mod folder, `RECIPE.md`,
 `preview.png` and `LICENSE` at one level; the folder keeps `RECIPE.md` and `preview.png` at its top and puts every
 other file, the licence included, in `mods/herdr-voice/`, so an install carries the licence as the zip does. The
-mod's own `keys.json` stays in `mods/herdr-voice/`, as in the release; no `keys.json` sits at the top, since setup
-asks for the key and writes it.
+mod's `keys.json` goes to the top, beside `RECIPE.md`: herdr.dev/mods reads it there (`hasKeys`), and herdr-app's
+instructions for installing a mod merge that file into the person's keys, asking before replacing a key they use.
+0.1.0 and 0.1.1 kept it in `mods/herdr-voice/`, and the gallery showed no keys. Setup still binds the key for
+anyone who unzips the release by hand, and leaves it alone when an install already bound it.
 
 ## 2. Only through a release
 

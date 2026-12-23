@@ -739,9 +739,9 @@ export const modExtras = ["RECIPE.md", "preview.png"];
 /** The licence goes in too, from the repository root, so whoever passes the zip on has it. */
 export const modLicense = "LICENSE";
 
-/** What a mod zip lacks (by its `unzip -Z1` listing). */
+/** What a mod zip lacks (by its `unzip -Z1` listing): `keys.json` too, which the gallery keeps beside RECIPE.md. */
 export function modZipMissing(listing: string[]): string[] {
-  return [...modExtras, modLicense, "earful.lock.json"].filter((f) => !listing.includes(f));
+  return [...modExtras, modLicense, "earful.lock.json", "keys.json"].filter((f) => !listing.includes(f));
 }
 
 /** Zips the mod folder, RECIPE.md, preview.png and LICENSE into dist/herdr-voice/herdr-voice-<version>.zip. */

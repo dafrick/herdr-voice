@@ -9,8 +9,9 @@ release marked Latest is whichever came last, often Earful's, while people come 
 
 ## What Changes
 
-- **`gallery/herdr-voice/`**: `RECIPE.md` and `preview.png` (the card) and `mods/herdr-voice/` (the rest of the
-  release zip), exactly a published release; no `keys.json` at its top, since setup asks for the key.
+- **`gallery/herdr-voice/`**: `RECIPE.md` and `preview.png` (the card), the mod's `keys.json` beside them, where
+  the gallery and installers read it, and `mods/herdr-voice/` (the rest of the release zip), exactly a published
+  release.
 - **`just gallery-gen <version>`** writes it from the published release zip, checked against its SHA256SUMS.
 - **`just gallery-verify`**, CI's `gallery` job when the folder changes: fails when the release its `mod.json`
   names is not published, or the folder differs from it.
