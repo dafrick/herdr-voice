@@ -3,6 +3,50 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## 0.1.1
+
+A fix release of herdr-voice, from a trial install through the herdr.dev/mods gallery. It needs the same Earful,
+0.1.0.
+
+### Changes since 0.1.0
+
+- The gallery card says all the network use: the Earful release from GitHub, plus the speech models you pick, which
+  Earful downloads from Hugging Face, both checked against pinned checksums, plus the local connection to Earful.
+  0.1.0's card named only the Earful download.
+- On NixOS, setup's install message gives `nix profile install`, which older Nix takes too, and says that Nix builds
+  Earful from source, which takes a few minutes. The README gives the same command.
+- Skipping the practice after it failed no longer leaves "The practice dictation failed" above "You're set".
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful 0.1.0, the local dictation service. Setup installs it for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.1/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
+
 ## 0.1.0
 
 The first stable release of herdr-voice.
