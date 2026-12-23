@@ -24,6 +24,8 @@ text on your machine, by Earful, the local dictation service.
 
 - The README is shorter, with pictures of setup and the settings; how to install, on NixOS too, and uninstall is
   in the root README.
+- The card for herdr.dev/mods is titled "herdr-voice: local dictation for Herdr on Linux", and shows an animated
+  preview of the mic as you dictate, with the prompt filling in, and a picture of where the mic sits in the layout.
 - It needs Earful 0.1.0.
 
 The changes in each release candidate are in its section below.
