@@ -19,7 +19,8 @@ The owner wants this as an option. Pressing the key to start and again to finish
   `config.toml`).
 - Quiet counts only after the first speech, so a person who takes a moment to start is not cut off.
 - A stop on quiet finishes like ■: the text goes to the start target. It never presses Enter, even when send is
-  the default (`add-send-immediately`), because the person asked for nothing.
+  the default (`add-send-immediately`), because the person asked for nothing. That a stop on quiet never sends
+  is the owner's decision (2026-12-23).
 - The speech detector is the Silero voice activity model Earful already loads, now also run on the live audio.
 - **With `add-dictation-pause`**: both settings read one quiet clock that starts at the last speech. The dictation
   pauses at the pause time and stops at the stop time. With both on, a stop time longer than the pause time means

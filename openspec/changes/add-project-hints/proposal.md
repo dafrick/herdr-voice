@@ -26,7 +26,7 @@ Dmitiry1921's herdr-mods (https://github.com/Dmitiry1921/herdr-mods) and aliaksa
 - **Privacy.** Everything stays on the machine. The mod reads names only, never file contents. Hints live in
   memory for one dictation and are never written to config, history, stats or logs.
 - **On and off.** A popup setting, "Use project words", on by default. Off, the mod sends no hints and reads
-  nothing.
+  nothing. The default is the owner's decision (2026-12-23).
 
 Depends on `add-voice-dictation`. Works with `add-chunked-transcription` (its prompt carry-over shares the budget).
 

@@ -48,10 +48,10 @@ synthetic folders.
 
 ### 5. On and off
 "Use project words" in the popup, on by default, because nothing leaves the machine and hints only bias spelling.
-Off, the mod runs no `git` and sends no hints.
+Off, the mod runs no `git` and sends no hints. On by default is the owner's decision (2026-12-23).
 
-- *Alternative: off by default.* Safer if hints hurt accuracy; the tuning task decides, and the owner confirms in
-  review.
+- *Alternative: off by default.* Safer if hints hurt accuracy. Not chosen; if tuning shows hints hurt, raise it with
+  the owner.
 
 ## Risks / Trade-offs
 

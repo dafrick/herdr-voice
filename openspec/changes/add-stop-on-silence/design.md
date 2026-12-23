@@ -38,9 +38,10 @@ Speech before the stop time resets the clock, so a resumed dictation keeps going
 lands, its detector is this one.
 
 ### 4. What a stop on quiet does
-It is a finish without send: the session moves to `transcribing` and delivers to the start target. The outcome is
-the usual one (`inserted`, `fallback_copied`, …) with note `stopped_quiet`, so a client can say why it ended. The
-trailing quiet is cut to 300 ms after the last speech before transcription, so Whisper is not given silence.
+It is a finish without send: the session moves to `transcribing` and delivers to the start target. That it never
+sends is the owner's decision (2026-12-23). The outcome is the usual one (`inserted`, `fallback_copied`, …) with
+note `stopped_quiet`, so a client can say why it ended. The trailing quiet is cut to 300 ms after the last speech
+before transcription, so Whisper is not given silence.
 
 ### 5. Quiet before the first speech
 The clock starts at the first speech. Before it, a dictation records until the person finishes or the limit
