@@ -1,5 +1,7 @@
 # Tasks
 
+Roadmap, not scheduled: start only when the owner schedules this change.
+
 ## 1. Sources
 
 - [ ] 1.1 Find how the mod learns the start terminal's working folder and the workspace's agent names (herdr-app mod API or herdr-core); record it in design 2, or ask herdr for it

@@ -10,12 +10,19 @@ without counting the quiet against the recording limit.
 ### Requirement: Quiet pauses the dictation
 The system SHALL put a recording dictation into `paused` after a configurable number of seconds without speech
 (default 3, 0 turns it off). While paused the microphone SHALL stay open, quiet audio SHALL NOT be kept, and the
-recording limit SHALL NOT advance.
+recording limit SHALL NOT advance. The quiet time SHALL count from the end of the most recent detected speech;
+before the first speech of a dictation it SHALL NOT count, so a dictation never pauses before the person has
+spoken.
 
 #### Scenario: Going quiet
 - **GIVEN** the setting is 3 seconds and a dictation is recording
 - **WHEN** the person is quiet for 3 seconds
 - **THEN** the dictation is `paused` and the microphone is still open
+
+#### Scenario: Quiet before the first word
+- **GIVEN** the setting is 3 seconds
+- **WHEN** a dictation starts and the person is quiet for 5 seconds before speaking
+- **THEN** the dictation stays `recording` until the first speech, and pauses only 3 seconds after speech ends
 
 #### Scenario: Limit does not run while paused
 - **GIVEN** a 5 minute limit, 2 minutes of speech, then 10 minutes of quiet
