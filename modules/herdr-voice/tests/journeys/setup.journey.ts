@@ -401,6 +401,25 @@ test.describe("J1.2 Install, first run and practice", () => {
         expect(existsSync(join(earful.env().XDG_DATA_HOME!, "earful/bin/current"))).toBe(false);
       });
     });
+
+    // "Then run setup again" (the NixOS install message): setup closed opens again with the first "Voice: start or
+    // finish". The gallery dry run seemed to need two; its close (`overlay.close --id herdr-voice`) had closed nothing,
+    // so its first `mod.open` closed setup, as a second `mod.open` does.
+    test("Closed, then opened again", async ({ herdr, journey, earful }) => {
+      const release = await prepare(earful, { installed: false });
+      writeLock(herdr, release.lock);
+      await journey.note("start-installable", "herdr-voice is installed but not placed; there is no Earful", () => {});
+      await openSetup(herdr, journey, "choose-setup-install", "no Earful");
+      await journey.you("close-setup-esc", "You press Esc: setup closes", { branch: "closed" }, async () => {
+        await herdr.key("Escape");
+        await expect(herdr).not.toShowOverlay(mod);
+      });
+      await openSetup(herdr, journey, "choose-setup-again", undefined, "open-palette-again");
+      await journey.check("setup-reopened", "Setup is open again, at the install step", async () => {
+        await expect(herdr).toShowInMod(popup, "step:earful");
+        await expect(herdr).toShowInMod(popup, "Install the dictation service");
+      });
+    });
   });
 
   test.describe("skipping the mic", () => {
