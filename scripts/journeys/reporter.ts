@@ -77,6 +77,7 @@ export function pictureJob(name: string, j: Pick<Collected, "paths" | "pictures"
     ...(picture.crop ? { crop: picture.crop } : {}),
     ...(picture.canvas ? { canvas: picture.canvas } : {}),
     ...(picture.ring ? { ring: picture.ring } : {}),
+    ...(picture.header ? { header: picture.header } : {}),
     scale: j.pictures?.zoom ?? 1,
   };
   if (picture.kind === "still") {

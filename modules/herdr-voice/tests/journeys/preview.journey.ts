@@ -4,7 +4,8 @@
 // that end, since the gallery shows only a static PNG; ../../docs/card-animation.png is the whole path as an
 // animated PNG that starts at that end. For these pictures alone the mic sits on the left, half way down, and grows
 // to the right; in herdr it sits at the bottom right and grows to the left. It runs in herdr's dark theme, as
-// herdr.dev and most of its gallery's cards are dark.
+// herdr.dev and most of its gallery's cards are dark. The same run makes the social pictures, docs/social.gif and
+// docs/social-preview.png: the card with the mod's name and where to get it above.
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr } from "../../../../scripts/journeys/journey.ts";
 import { clickMic, floatBounds, mod, openAgent, options } from "./helpers.ts";
@@ -18,8 +19,29 @@ const speech = [
 const holds = [1000, 1300, 1600, 1900, 2200];
 
 const mic = options.floating!.main[0] as Record<string, unknown>;
+/** The pane around the prompt and the mic (screenshot pixels), and the part the pictures centre. */
 const crop = { x: 110, y: 200, width: 970, height: 480 };
-const canvas = { width: 880, height: 550, centre: { x: 120, y: 262, width: 760, height: 210 } };
+const centre = { x: 120, y: 262, width: 760, height: 210 };
+/** The card's 16:10 canvas, centred on the prompt and the mic. */
+const canvas = { width: 880, height: 550, centre };
+/**
+ * The social pictures (a Discord or X post, GitHub's social preview): the card at 2:1 under a header with the mod's
+ * name and where to get it, its lines starting where the prompt does, in the colours of herdr's dark theme
+ * (foreground, muted, and the check mark's blue).
+ */
+const social = {
+  crop,
+  canvas: { width: 1040, height: 520, centre },
+  header: {
+    height: 210,
+    x: 144,
+    lines: [
+      { text: "herdr-voice", size: 56, colour: "#e8e9eb", bold: true, y: 50 },
+      { text: "local dictation for Herdr on Linux", size: 26, colour: "#a9adb3", y: 120 },
+      { text: "herdr.dev/mods · github.com/dafrick/herdr-voice", size: 22, colour: "#78abff", y: 162 },
+    ],
+  },
+};
 test.use({
   journeyOptions: {
     ...options,
@@ -27,23 +49,15 @@ test.use({
     // The display's scale, not herdr's zoom: the path clicks the mic where `bounds` says it is.
     scale: 3,
     floating: { main: [{ ...mic, edge: "left", align: "center" }] },
-    // The pane around the prompt and the mic, on a 16:10 canvas centred on them (screenshot pixels).
     // The card is the end alone: the gallery shows only a static PNG, at 960 x 600. The animation is kept beside it.
-    pictures: [{
-      file: "preview.png",
-      kind: "still",
-      step: "preview-done",
-      crop,
-      canvas,
-      width: 960,
-    }, {
-      file: "docs/card-animation.png",
-      kind: "apng",
-      start: "preview-done",
-      crop,
-      canvas,
-      width: 720,
-    }],
+    pictures: [
+      { file: "preview.png", kind: "still", step: "preview-done", crop, canvas, width: 960 },
+      { file: "docs/card-animation.png", kind: "apng", start: "preview-done", crop, canvas, width: 720 },
+      // It starts at the end too, so a post that shows only the first frame shows the text and the check.
+      { file: "docs/social.gif", kind: "gif", start: "preview-done", ...social, width: 800 },
+      // GitHub's size; everything is well inside its safe area (40 px from each edge).
+      { file: "docs/social-preview.png", kind: "still", step: "preview-done", ...social, width: 1280 },
+    ],
   },
 });
 

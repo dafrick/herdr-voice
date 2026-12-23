@@ -9,7 +9,7 @@ import { basename, dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 import type { RunInfo } from "./storyboard.ts";
-import type { Picture, Rect } from "../journey.ts";
+import type { Header, Picture, Rect } from "../journey.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
@@ -39,6 +39,7 @@ export interface GifLook {
   canvas?: { width: number; height: number; centre: Rect };
   ring?: Rect;
   scale?: number;
+  header?: Header;
 }
 
 /** A GIF picture's default width: README width. */
@@ -50,7 +51,8 @@ export interface Tools {
   /**
    * Writes an animated GIF of the frames, about one second each, each with its caption below it (the step's number
    * and title, so what the person does shows even when the screen looks the same after it). With `look` (the demo
-   * GIF), each frame shows for its `hold`, cropped and scaled as it says. Several run at once (`gifWorkers`).
+   * GIF), each frame shows for its `hold`, cropped and scaled as it says; a look with a header has no captions.
+   * Several run at once (`gifWorkers`).
    */
   gif(frames: Frame[], out: string, look?: GifLook): Promise<void>;
   /** Writes an animated PNG of the frames, each for its `hold`, cropped and scaled as `look` says, without captions. */
@@ -222,12 +224,21 @@ export function ringPoints(r: Rect, steps = 72): [number, number][] {
 /** A mouse pointer's arrow, its tip at the origin, 20 pixels tall at scale 1. */
 const arrow: [number, number][] = [[0, 0], [0, 17], [4.2, 13.2], [7, 19.6], [9.8, 18.4], [7.1, 12.2], [12.6, 12.2]];
 
+/** The header's fonts: the dev shell's pinned monospace font (nix/shell.nix), regular and bold. */
+function headerFont(bold: boolean | undefined): string {
+  const name = bold ? "EARFUL_JOURNEY_MONO_BOLD_FONT" : "EARFUL_JOURNEY_MONO_FONT";
+  const font = process.env[name];
+  if (!font) throw new Error(`${name} is not set; run journeys in the dev shell (nix develop)`);
+  return font;
+}
+
 /**
- * The ImageMagick arguments that crop a frame, put it on its canvas, and draw its pointer and the look's ring (both
- * given in screenshot pixels, so they move with the crop, and may reach onto the canvas); the frame's file comes
- * first.
+ * The ImageMagick arguments that crop a frame, put it on its canvas, draw its pointer and the look's ring (both
+ * given in screenshot pixels, so they move with the crop, and may reach onto the canvas), then add the look's header
+ * above; the frame's file comes first.
  */
 export function drawArgs(f: Frame, look?: GifLook): string[] {
+  if (look?.header && !look.canvas) throw new Error("a picture's header needs a canvas");
   const k = ((look?.scale ?? 1) * 1100) / 1400;
   const args: string[] = [f.file];
   // Where the screenshot's origin lands in the picture.
@@ -240,7 +251,8 @@ export function drawArgs(f: Frame, look?: GifLook): string[] {
     const p = rgb(f.file);
     const at = ((look.crop?.y ?? 0) * p.width + (look.crop?.x ?? 0)) * 3;
     const colour = `#${[...p.data.subarray(at, at + 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-    const { width, height, centre } = look.canvas;
+    const { width, centre } = look.canvas;
+    const height = look.canvas.height - (look.header?.height ?? 0);
     const sign = (v: number) => (v < 0 ? `${v}` : `+${v}`);
     const dx = Math.round(centre.x + centre.width / 2 - width / 2) + ox;
     const dy = Math.round(centre.y + centre.height / 2 - height / 2) + oy;
@@ -257,6 +269,14 @@ export function drawArgs(f: Frame, look?: GifLook): string[] {
     const [px, py] = f.pointer;
     const pts = arrow.map(([x, y]) => xy(px + x * k, py + y * k)).join(" ");
     args.push("-fill", "#000000", "-stroke", "#ffffff", "-strokewidth", String(Math.round(1.5 * k * 10) / 10), "-draw", `polygon ${pts}`);
+  }
+  if (look?.header) {
+    // The band in the canvas's background (set above), then each line, its top left at (x, y).
+    const { height, x, lines } = look.header;
+    args.push("-stroke", "none", "-gravity", "north", "-splice", `0x${height}`, "-gravity", "northwest");
+    for (const line of lines) {
+      args.push("-font", headerFont(line.bold), "-pointsize", String(line.size), "-fill", line.colour, "-annotate", `+${x}+${line.y}`, line.text);
+    }
   }
   return args;
 }
@@ -325,8 +345,10 @@ export async function writeGif(frames: Frame[], out: string, look?: GifLook, fra
     const files: string[] = [];
     for (const [i, f] of frames.entries()) {
       const file = join(dir, `frame-${i}.${frameFormat === "png24" ? "png" : "bmp"}`);
-      const r = await toolAsync("magick", [...drawArgs(f, look), "-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
-        "-splice", "0x40", "-annotate", "+0+11", f.caption, "-alpha", "off", "-type", "TrueColor", `${frameFormat}:${file}`]);
+      // A picture with a header says what it is there instead.
+      const caption = look?.header ? [] : ["-background", "#1f2328", "-fill", "#ffffff", "-font", font, "-pointsize", "17", "-gravity", "south",
+        "-splice", "0x40", "-annotate", "+0+11", f.caption];
+      const r = await toolAsync("magick", [...drawArgs(f, look), ...caption, "-alpha", "off", "-type", "TrueColor", `${frameFormat}:${file}`]);
       if (r.status !== 0) throw new Error(`magick could not caption ${f.file}: ${r.output}`);
       files.push(file);
     }

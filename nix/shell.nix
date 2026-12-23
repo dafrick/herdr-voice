@@ -35,6 +35,7 @@
   python3,
   mesa,
   dejavu_fonts,
+  jetbrains-mono,
   cargo-zigbuild,
   zig,
   gh,
@@ -126,6 +127,9 @@ mkShell {
     EARFUL_JOURNEY_VK_ICD = lvpIcd;
     # The font of the captions on journey GIFs, pinned so the GIFs are the same on every machine.
     EARFUL_JOURNEY_FONT = "${dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
+    # herdr's terminal font, for the header of the social pictures, pinned the same way.
+    EARFUL_JOURNEY_MONO_FONT = "${jetbrains-mono}/share/fonts/truetype/JetBrainsMono-Regular.ttf";
+    EARFUL_JOURNEY_MONO_BOLD_FONT = "${jetbrains-mono}/share/fonts/truetype/JetBrainsMono-Bold.ttf";
     # The linux-hardware dev container sets EARFUL_VK_USE_NIX_MESA=1, because its Ubuntu base has no Vulkan driver;
     # the shell then points the loader at Mesa's hardware drivers from here (not lavapipe). Untested on real GPUs
     # (task 3.1b); NVIDIA's proprietary driver is not covered.

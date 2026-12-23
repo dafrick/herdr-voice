@@ -116,7 +116,8 @@ export interface Picture {
   /** Where it goes, relative to the module's folder: `docs/demo.gif`, `preview.png`. */
   file: string;
   /**
-   * - `gif`: every step's frames and screenshot, each with its time and its title below it (the README demo);
+   * - `gif`: every step's frames and screenshot, each with its time and its title below it (the README demo), or
+   *   with a `header` instead;
    * - `apng`: the same as an animated PNG without titles, whose first frame is what a viewer that does not animate
    *   shows;
    * - `still`: the screenshot of `step` alone.
@@ -135,12 +136,26 @@ export interface Picture {
   /** `still`: the step whose screenshot it is, from whichever path takes it. */
   step?: string;
   /**
-   * `apng`: the step whose first frame comes first, the steps before it moved to the end. The loop is the same, but
-   * a viewer that does not animate shows that frame.
+   * `apng`, `gif`: the step whose first frame comes first, the steps before it moved to the end. The loop is the
+   * same, but a viewer that does not animate shows that frame.
    */
   start?: string;
   /** `still`: a red ring, as if drawn by hand, around this part of the screenshot. */
   ring?: Rect;
+  /** Lines of text in a band at the top of the canvas (a social post's picture); a GIF with one has no captions. */
+  header?: Header;
+}
+
+/**
+ * A band of text at the top of a picture's canvas, in the canvas's pixels and its background: the band takes the top
+ * `height` pixels, and the canvas's `centre` is centred in the rest. Its lines are in the dev shell's pinned
+ * monospace font, which herdr's terminal uses.
+ */
+export interface Header {
+  height: number;
+  /** Where every line starts, from the left. */
+  x: number;
+  lines: { text: string; size: number; colour: string; bold?: boolean; y: number }[];
 }
 
 export const annotationType = "journey-step";
