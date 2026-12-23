@@ -5,6 +5,10 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ## Unreleased
 
+- The card on herdr.dev/mods is titled "herdr-voice: security-minded local dictation for Herdr on Linux". Its
+  picture now shows the mod's name and that tagline, then three states of the mic side by side, idle, recording and
+  done, joined by hand-drawn arrows labelled "hit record" and "stop", and the dictated text under them. The social
+  pictures carry the same tagline.
 - Setup and the model list show `large-v3-turbo` with its hint, "Most accurate. Slow on most laptops. Runs on the
   CPU.", and sizes of 1 GB or more in GB ("1.6 GB"). While it is the selected model, the line under "Run on" says
   "Now on the CPU (large-v3-turbo runs on the CPU)". Needs an Earful with the model (protocol 1.4.0) to see it.

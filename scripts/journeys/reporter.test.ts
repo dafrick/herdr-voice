@@ -48,6 +48,29 @@ test("a still is one step's screenshot, from any path, with its ring; a step no 
   assert.throws(() => pictureJob("j", two, { ...still, step: "nope" }), /picture docs\/layout.png is the screenshot of step "nope", which no path takes/);
 });
 
+test("a board is one frame per panel, from any path, as wide as the board; it takes no frames, holds or pointers", () => {
+  const crop = { x: 1, y: 2, width: 3, height: 4 };
+  const board = {
+    width: 120, height: 75,
+    panels: [{ step: "type", crop, at: [0, 0] as [number, number] }, { step: "open", crop, at: [50, 0] as [number, number] }],
+    arrows: [{ from: [10, 5] as [number, number], to: [40, 5] as [number, number], label: "next", size: 20 }],
+  };
+  const header = { height: 0, x: 1, lines: [{ text: "name", size: 1, colour: "#ffffff", y: 0 }] };
+  const card: Picture = { file: "preview.png", kind: "board", board, header };
+  const two = { paths: [{ name: "a", steps: [] }, { name: "b", steps }], pictures: { pictures: [card], zoom: 1 } };
+  assert.deepEqual(pictureJob("j", two, card), {
+    journey: "j", picture: card, look: { width: 120, board, header, scale: 1 },
+    frames: [{ shot: "type", caption: "Type" }, { shot: "open", caption: "Open" }],
+  });
+  assert.equal(pictureJob("j", two, { ...card, width: 96 }).look.width, 96);
+  const missing: Picture = { ...card, board: { ...board, panels: [{ step: "nope", crop, at: [0, 0] }] } };
+  assert.throws(() => pictureJob("j", two, missing), /picture preview.png has a panel of step "nope", which no path takes/);
+  assert.throws(() => pictureJob("j", two, { file: "p.png", kind: "board" }), /picture p.png is a board without its board/);
+  const plain = { kind: "you" as const, title: "Step", checks: [] };
+  const held = { paths: [{ name: "P", steps: [{ id: "type", ...plain, hold: 500 }, { id: "open", ...plain }] }], pictures: { pictures: [card], zoom: 1 } };
+  assert.throws(() => modulePictures([["j", held]]), /journey j: journey.frame\(\), hold and pointer are for a journey with an animated picture/);
+});
+
 test("only a journey with an animated picture may take frames, set hold or draw a pointer; two pictures never share a file", () => {
   const plain = { kind: "you" as const, title: "Step", checks: [] };
   const gif: Picture = { file: "docs/demo.gif", kind: "gif" };

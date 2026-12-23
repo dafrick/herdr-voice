@@ -21,11 +21,12 @@ top `index.html`), never committed.
   names (`journey.smoke-coverage`, `lib/coverage.ts`); a method name built at runtime fails that check, so name
   methods as literals. A callback that takes the client's `call` must keep the parameter name `call`, or the calls
   made through it go unchecked and the check fails.
-- A journey's `pictures` option lists the pictures it writes to its module folder, the only committed output: a GIF
-  or animated PNG of a path, or a still of one step, with a crop, a canvas to centre it on, a red ring around a box
-  and a drawn pointer (`journey.ts`). `journey-run` rewrites a picture when a run of its path makes one that
-  differs; `journey-check` fails while one is stale or missing, or, after a run of every path, when a file in a
-  module's `docs/` is no journey's picture. `zoom` and `scale` draw herdr larger for them.
+- A journey's `pictures` option lists the pictures it writes to its module folder, the only committed output: a GIF or
+  animated PNG of a path, a still of one step, or a board of several steps' parts joined by hand-drawn arrows, with a
+  crop, a canvas to centre it on, a red ring around a box and a drawn pointer (`journey.ts`). `journey-run` rewrites a
+  picture when a run of its path makes one that differs; `journey-check` fails while one is stale or missing, or,
+  after a run of every path, when a file in a module's `docs/` is no journey's picture. `zoom` and `scale` draw herdr
+  larger for them.
 - `JOURNEY_STEP_TIMING=<file>` (off by default) appends one JSON line per step to `<file>`: how long its body, its
   screenshot (the captures and pauses of `settle`) and the release of held notes took. It is for speeding the
   journeys up; nothing asserts on it. A step that fails writes no line.

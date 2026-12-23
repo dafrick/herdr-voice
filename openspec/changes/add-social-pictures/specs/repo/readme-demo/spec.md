@@ -11,7 +11,6 @@ social preview, both from its preview journey.
 - **GIVEN** herdr-voice's preview journey
 - **WHEN** a contributor runs `just journey-run preview`
 - **THEN** `modules/herdr-voice/docs/social.gif` is a looping GIF of the gallery card's animation under the header
-  "herdr-voice", "local dictation for Herdr on Linux", "herdr.dev/mods · github.com/dafrick/herdr-voice", its first
-  frame the dictated text with the check
+  "herdr-voice", "Security-minded local dictation for Herdr on Linux", "herdr.dev/mods ·
+  github.com/dafrick/herdr-voice", its first frame the dictated text with the check
 - **AND** `modules/herdr-voice/docs/social-preview.png` is that frame with the header, 1280 x 640
-- **AND** `modules/herdr-voice/preview.png` is unchanged

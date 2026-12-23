@@ -12,8 +12,8 @@ journey's picture.
 #### Scenario: The gallery card
 - **GIVEN** herdr-voice's preview journey
 - **WHEN** a contributor runs `just journey-run preview`
-- **THEN** `modules/herdr-voice/preview.png` is a static PNG (no `acTL` chunk) of 960 x 600 showing the mic under an
-  agent's prompt, done, with the dictated text in the prompt and the check mark
+- **THEN** `modules/herdr-voice/preview.png` is a static PNG (no `acTL` chunk) of 960 x 600 showing the mic's
+  states, ending done, with the dictated text in the prompt and the check mark (its layout: "Three-step gallery card")
 - **AND** `modules/herdr-voice/docs/card-animation.png` is an animated PNG of 16:10 of the same: idle, clicked,
   recording with its bars moving and the cursor blinking, stopped, Transcribing, and done, its first frame that end
 
