@@ -38,11 +38,11 @@ keep it on PATH; setup then uses it. Use the Earful version that release's notes
 takes a few minutes, and runs on the CPU only:
 
 ```sh
-nix profile add github:dafrick/herdr-voice/earful-v<version>#earful
+nix profile install github:dafrick/herdr-voice/earful-v<version>#earful
 ```
 
-`nix profile add github:dafrick/herdr-voice#herdr-app` installs the herdr-app version `main` is tested with (`nix
-profile install` on older Nix). Then install the mod as above.
+`nix profile install github:dafrick/herdr-voice#herdr-app` installs the herdr-app version `main` is tested with. Then
+install the mod as above.
 
 Earful uses your GPU (Vulkan) when it finds one. If dictation is slow, set "Run on" to CPU in "Voice: settings".
 How to use the mod: [its README](modules/herdr-voice/README.md).
