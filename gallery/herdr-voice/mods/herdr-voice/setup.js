@@ -453,7 +453,8 @@ export class SetupFlow {
             });
           }
         }
-        else {
+        else if (p.phase !== "skipped" && p.phase !== "done") {
+          // A practice that ends after setup did (Skip) says nothing: "You're set" stands alone.
           p.phase = "idle";
           const lost = (state.last_outcome.notes ?? []).some((n) => n.code === NOTE.mic_lost);
           this.error =
@@ -561,6 +562,8 @@ export class SetupFlow {
     const testing = this.practice.flat;
     // Forget the microphone list first, so a practice that ends later never starts a device test (endPractice).
     endPractice(this.practice, how);
+    // A failed practice's note would contradict "You're set" (gallery dry run).
+    this.error = null;
     if (testing) this.client?.call("devices.unmonitor", {}).catch(() => {});
     this.endPracticeSession();
     setShared(SETUP_DONE_KEY, true);
