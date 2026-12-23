@@ -742,7 +742,8 @@ fn load(
 
 /// The GPU a model loads onto: `gpu`'s choice ([`crate::variant::gpu`]), or none (the CPU) for a CPU-only model,
 /// whatever the `backend` setting allows. The engine's Vulkan path gives wrong text for large models
-/// (add-large-v3-turbo design 4), so `gpu` is not even asked for one.
+/// (add-large-v3-turbo design 4), so `gpu` is not asked here. [`load`] still asks [`crate::variant::gpu`] whether
+/// there is a GPU, which lists the devices once per process, to log that a CPU-only model does not use it.
 fn device_for<D>(cpu_only: bool, gpu: impl FnOnce() -> Option<D>) -> Option<D> {
     if cpu_only { None } else { gpu() }
 }
@@ -781,7 +782,7 @@ mod tests {
             }),
             None
         );
-        assert!(!asked, "the GPU was not even listed");
+        assert!(!asked, "device_for did not ask for the GPU");
         assert_eq!(device_for(false, || Some(1)), Some(1));
         assert_eq!(device_for::<i32>(false, || None), None);
     }

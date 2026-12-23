@@ -11,7 +11,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - `large-v3-turbo` always runs on the CPU, whatever the `backend` setting, because the engine's Vulkan path gives wrong
   text for large models; this is reported upstream. Earful logs it when it loads the model, and `earful models list`
   marks it "(runs on the CPU)".
-- Protocol 1.4.0 (compatible with 1.0 to 1.3 clients): `models.list` marks such a model `cpu_only`.
+- Protocol 1.4.0 (compatible with 1.0 to 1.3 clients): `models.list` marks such a model `cpu_only`. A client older
+  than 1.4.0 does not know it and may still say Earful runs on the GPU while `large-v3-turbo` runs on the CPU; the
+  herdr-voice mod pins its own Earful, so this shows only where versions are mixed by hand (such as with Nix).
 
 ## 0.1.0
 
