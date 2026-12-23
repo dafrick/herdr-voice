@@ -12,7 +12,8 @@ a fast CPU should be able to pick it.
   commit and format (`.bin`, f16, not quantised) as every other entry, with its size and SHA-256 compiled in.
   Multilingual only; there is no English-only turbo.
 - It always runs on the CPU, whatever the `backend` setting: the engine's Vulkan path gives wrong text for large
-  models (reported upstream). A catalogue flag, `cpu_only`, says so; protocol 1.4.0 lists it in `models.list`.
+  models (an upstream report is pending). A catalogue flag, `cpu_only`, says so; protocol 1.4.0 lists it in
+  `models.list`.
 - Setup and the settings list it with its size and a hint ("Most accurate. Slow on most laptops. Runs on the
   CPU."); "Run on" says when the selected model runs on the CPU.
 - The default stays `base`.
