@@ -36,7 +36,7 @@ median of 3; the box was shared, 1-minute load 2 to 5):
 | Real-time factor, CPU | 0.10 | 1.25 | 1.69 |
 | Peak memory (RSS), CPU | 236 MiB | 1742 MiB | 1693 MiB |
 | Model load, CPU | 0.12 s | 1.39 s | 1.52 s |
-| Stop to text, Intel HD P630 (Vulkan) | 1.7 s | 17.7 s | over 60 s, wrong text (design 4) |
+| Stop to text, Intel HD P630 (Vulkan) | 1.7 s | 17.7 s | wrong text (design 4) |
 | WER "The Raven" (en), CPU | 0 % | 0 % | 0 % |
 | WER "Erlkönig" (de), CPU | 22.6 % | 6.5 % | 3.2 % |
 
@@ -50,16 +50,13 @@ fastest on the CPU and like every other entry. All runs used the same build (x86
 
 ### 4. Large models always run on the CPU: a catalogue flag, `cpu_only`
 
-On Vulkan the engine gives wrong text for large models: "repe" for every fixture on the Intel HD P630, with
-large-v3-turbo f16, q8_0 and q5_0 and with large-v3; `base` and `medium` were right on the same GPU and path. On the
-Quadro M2200 (NVK) turbo was right once in 67 s, then failed. Reported upstream. The owner decided (2026-12-23) to
-ship turbo on the CPU only:
+The engine's Vulkan path gives wrong text for large models; this is reported upstream. The owner decided
+(2026-12-23) to ship turbo on the CPU only:
 
 - A catalogue `Entry` has `cpu_only`; `large-v3-turbo` sets it. It is a flag, not a name check, so a later
   `large-v3` sets it too.
 - `Models::checked` puts the flag on the `CheckedFile` it hands the engine, and the engine's load then uses no GPU
-  device (`device_for`), whatever `backend` allows and without listing the GPUs. It logs one line when a GPU would
-  otherwise have been used.
+  device (`device_for`), whatever `backend` allows. It logs one line when a GPU would otherwise have been used.
 - Protocol 1.4.0 adds `ModelEntry.cpu_only` (left out when false), so a client can say so; `hello.backend` still
   reports the service's own backend. `earful models list` marks the model "(runs on the CPU)".
 
