@@ -19,6 +19,7 @@ import { BUILT_IN, NOTICE, copyTitle, micIn, placeMic } from "./lib/placement.js
 import { deviceRows } from "./lib/devicetest.js";
 import { LEVELS_MS, Redraw } from "./lib/redraw.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
+import { megabytes, modelLabel } from "./lib/settings.js";
 import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, endPractice, heardLine, largerModel, mayTestDevices, nextHold, pickUp, practiceArmed, releaseHold, sessionToEnd, backLine } from "./lib/practice.js";
 
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
@@ -27,7 +28,6 @@ export const SETUP_DONE_KEY = "herdr-voice.setup-done";
 /** The model setup suggests: small, multilingual, good enough on a laptop CPU (design 6). */
 const SUGGESTED_MODEL = "base";
 
-const megabytes = (bytes) => (bytes >= 1_000_000 ? `${Math.round(bytes / 1_000_000)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
 
 /** A device's live level in the microphone list: eight 3 px bars, 2 px in silence, 14 px at full. */
 export function levelBars(levels, color) {
@@ -677,7 +677,7 @@ export class SetupFlow {
         // The list stays up after a failed download too, so another model can be picked (spec "Earful setup").
         modelRow.list = this.models
           .filter((m) => !m.companion)
-          .map((m) => ({ id: m.id, label: `${m.id}${m.english_only ? " (English)" : ""} · ${megabytes(m.size_bytes)}${m.id === SUGGESTED_MODEL ? " · suggested" : ""}`, on: m.id === this.pick }));
+          .map((m) => ({ id: m.id, label: modelLabel(m, m.id === SUGGESTED_MODEL ? " · suggested" : ""), on: m.id === this.pick }));
         const companion = this.models.find((m) => m.companion && !m.installed);
         const f = this.failed;
         modelRow.text = f
