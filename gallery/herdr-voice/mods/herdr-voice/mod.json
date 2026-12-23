@@ -1,0 +1,40 @@
+{
+  "version": "0.1.0",
+  "place": "none",
+  "palette": [
+    {
+      "title": "Voice: start or finish",
+      "command": "mod.open",
+      "args": {
+        "name": "herdr-voice"
+      },
+      "words": "voice dictate dictation speech mic microphone talk start finish set up setup install"
+    },
+    {
+      "title": "Voice: cancel",
+      "command": "herdr-voice.cancel",
+      "words": "voice dictate dictation discard stop"
+    },
+    {
+      "title": "Voice: settings",
+      "command": "herdr-voice.popup",
+      "words": "voice settings last result vocabulary microphone model language key mic dictation"
+    },
+    {
+      "title": "Voice: press the message's button",
+      "command": "herdr-voice.act",
+      "words": "voice message note button action add mic settings insert show change"
+    },
+    {
+      "title": "Voice: no mic spot in this layout",
+      "command": "herdr-voice.not-here",
+      "words": "voice mic spot slot layout not here opt out remove hidden"
+    }
+  ],
+  "title": "Voice",
+  "overlay": {
+    "kind": "dialog",
+    "width": 460,
+    "height": 560
+  }
+}
