@@ -20,7 +20,7 @@ Roadmap, not scheduled: start only when the owner schedules this change.
 
 ## 4. Tuning
 
-- [ ] 4.1 Dictate real prompts with and without hints; set the budget and the default; record both in design.md
+- [ ] 4.1 Dictate real prompts with and without hints; set the budget; record it in design.md
 
 ## 5. Journeys (ADR 0021)
 
