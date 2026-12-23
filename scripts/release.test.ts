@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
@@ -387,6 +387,37 @@ test("a mod zip needs RECIPE.md, preview.png, the licence, the lock file and key
   assert.deepEqual(modZipMissing(all.filter((f) => f !== "LICENSE")), ["LICENSE"]);
   // The gallery and herdr-app's installers read the keys next to RECIPE.md (gallery.ts).
   assert.deepEqual(modZipMissing(all.filter((f) => f !== "keys.json")), ["keys.json"]);
+});
+
+/** A PNG of `width` x `height` with the given chunks after IHDR (each an empty chunk of that type), then IEND. */
+function png(width: number, height: number, chunks: string[] = ["IDAT"], pad = 0): Buffer {
+  const chunk = (type: string, data = Buffer.alloc(0)) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type, "latin1"), data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  const body = chunks.map((t) => chunk(t, t === "IDAT" ? Buffer.alloc(pad) : undefined));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), ...body, chunk("IEND")]);
+}
+
+test("the gallery card is a plain static PNG of 16:10, at least 960 wide and under 2 MB: the gallery shows no other", () => {
+  assert.deepEqual(cardProblems(png(960, 600)), []);
+  assert.deepEqual(cardProblems(png(1440, 900)), []);
+  // herdr.dev/mods showed no picture for 0.1.2's animated PNG (it has an acTL chunk), nor for a JPEG or an 8.5 MB PNG.
+  assert.deepEqual(cardProblems(png(960, 600, ["acTL", "IDAT"])), ["it is an animated PNG (it has an acTL chunk); the gallery shows only a static PNG"]);
+  assert.deepEqual(cardProblems(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0])), ["it is not a PNG"]);
+  const large = png(960, 600, ["IDAT"], 2 * 1024 * 1024);
+  assert.deepEqual(cardProblems(large), [`it has ${large.length} bytes; the gallery wants under 2 MB`]);
+  assert.deepEqual(cardProblems(png(720, 450)), ["it is 720 x 450; the gallery draws cards at 960 x 600, so it wants 16:10 and at least 960 wide"]);
+  assert.deepEqual(cardProblems(png(1000, 1000)), ["it is 1000 x 1000; the gallery draws cards at 960 x 600, so it wants 16:10 and at least 960 wide"]);
+});
+
+test("the committed gallery card, modules/herdr-voice/preview.png, is one the gallery shows", () => {
+  const card = new URL("../modules/herdr-voice/preview.png", import.meta.url).pathname;
+  assert.deepEqual(cardProblems(readFileSync(card)), []);
 });
 
 test("SHA256SUMS is written in the form sha256sum -c reads, and read back", () => {

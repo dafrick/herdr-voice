@@ -744,6 +744,33 @@ export function modZipMissing(listing: string[]): string[] {
   return [...modExtras, modLicense, "earful.lock.json", "keys.json"].filter((f) => !listing.includes(f));
 }
 
+/** The size the gallery draws its cards at (herdr.dev/mods); a card picture is 16:10 and at least this wide. */
+const cardSize = { width: 960, height: 600 };
+/** The largest card picture the gallery takes, in bytes. */
+const cardMaxBytes = 2 * 1024 * 1024;
+
+/**
+ * Why herdr.dev/mods would show no picture for `bytes` as `preview.png`, or nothing. Its processor shows a plain
+ * static PNG only: 0.1.2's animated PNG (an `acTL` chunk), a JPEG named `.png` and an 8.5 MB PNG all showed none.
+ */
+export function cardProblems(bytes: Buffer): string[] {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(signature) || bytes.toString("latin1", 12, 16) !== "IHDR") return ["it is not a PNG"];
+  const problems: string[] = [];
+  for (let at = 8; at + 8 <= bytes.length; at += 12 + bytes.readUInt32BE(at)) {
+    if (bytes.toString("latin1", at + 4, at + 8) === "acTL") {
+      problems.push("it is an animated PNG (it has an acTL chunk); the gallery shows only a static PNG");
+      break;
+    }
+  }
+  const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  if (width * cardSize.height !== height * cardSize.width || width < cardSize.width) {
+    problems.push(`it is ${width} x ${height}; the gallery draws cards at ${cardSize.width} x ${cardSize.height}, so it wants 16:10 and at least ${cardSize.width} wide`);
+  }
+  if (bytes.length >= cardMaxBytes) problems.push(`it has ${bytes.length} bytes; the gallery wants under 2 MB`);
+  return problems;
+}
+
 /** Zips the mod folder, RECIPE.md, preview.png and LICENSE into dist/herdr-voice/herdr-voice-<version>.zip. */
 export function modPack(root: string): void {
   const version = modVersion(root);
@@ -761,6 +788,8 @@ export function modPack(root: string): void {
   for (const f of modExtras) {
     const src = join(root, "modules/herdr-voice", f);
     if (existsSync(src)) {
+      const card = f === "preview.png" ? cardProblems(readFileSync(src)) : [];
+      if (card.length > 0) fail(`modules/herdr-voice/preview.png is no card the gallery shows: ${card.join("; ")}`);
       copyFileSync(src, join(stage, f));
       files.push(f);
     } else {
