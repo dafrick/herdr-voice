@@ -488,7 +488,8 @@ PATH. It SHALL use an `earful` already on PATH instead when that one's protocol 
 #### Scenario: A library missing on NixOS
 - **GIVEN** the machine runs NixOS (`/etc/NIXOS` exists) and the downloaded Earful cannot find `libasound.so.2`
 - **THEN** setup names the library and gives the Nix install line from the README
-  (`nix profile add github:dafrick/herdr-voice/earful-v<version>#earful`), not a distribution package
+  (`nix profile install github:dafrick/herdr-voice/earful-v<version>#earful`, which older and newer Nix both take),
+  not a distribution package, and says that it builds from source and takes a few minutes
 
 #### Scenario: Already on PATH
 - **GIVEN** an `earful` installed with Nix is on PATH and its protocol is new enough
@@ -621,3 +622,4 @@ skipped, besides Esc.
 #### Scenario: Done after skipping
 - **GIVEN** the person skipped the practice
 - **THEN** setup says "You're set. Press <key> in a terminal to dictate." with "Done", which closes it
+- **AND** no note from a practice that failed stays above it
