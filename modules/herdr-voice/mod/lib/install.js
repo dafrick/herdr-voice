@@ -131,7 +131,7 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
         const nixos = (await exec("test", ["-e", "/etc/NIXOS"], { timeout: 5_000 }).catch(() => null))?.code === 0;
         const alsa = missing.startsWith("libasound");
         const advice = nixos
-          ? `On NixOS, install Earful with Nix: ${nixInstall(lock.version)}, then run setup again.`
+          ? `On NixOS, install Earful with Nix: ${nixInstall(lock.version)} (it builds from source, a few minutes), then run setup again.`
           : alsa
             ? "Install your distribution's ALSA library (alsa-lib, libasound2)."
             : "Install the package that provides it.";
@@ -294,9 +294,9 @@ export async function pinnedVersion(readTextFile, appHome) {
   }
 }
 
-/** The command that installs Earful `version` with Nix, as Earful's README gives it (the way on NixOS). */
+/** The command that installs Earful `version` with Nix (the way on NixOS); `install` works on old and new Nix. */
 export function nixInstall(version) {
-  return `nix profile add github:dafrick/herdr-voice/earful-v${version}#earful`;
+  return `nix profile install github:dafrick/herdr-voice/earful-v${version}#earful`;
 }
 
 /** Why setup installs a service of its own (owner feedback on rc.1): one or two short lines. */

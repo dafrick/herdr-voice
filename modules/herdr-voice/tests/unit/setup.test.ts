@@ -127,7 +127,12 @@ test("install: on NixOS a missing ALSA library gets the Nix install line, not a 
   });
   await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
     assert.equal(e.kind, "check");
-    assert.match(e.message, /On NixOS, install Earful with Nix: nix profile add github:dafrick\/herdr-voice\/earful-v0\.2\.0#earful/);
+    // `install`, not `add`: older Nix has only `install`, and newer Nix still takes it (gallery dry run). Nix builds
+    // Earful from source, which the person should know before they wait.
+    assert.equal(
+      e.message,
+      "Earful needs libasound.so.2. On NixOS, install Earful with Nix: nix profile install github:dafrick/herdr-voice/earful-v0.2.0#earful (it builds from source, a few minutes), then run setup again.",
+    );
     assert.doesNotMatch(e.message, /alsa-lib/);
     return true;
   });
