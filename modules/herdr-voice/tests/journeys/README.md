@@ -3,7 +3,8 @@
 Each `*.journey.ts` here is one user journey (ADR 0021), and each test in it one path. `helpers.ts` holds the shared
 setup; `fake-agent.mjs` is a stand-in agent with an input line. `demo.journey.ts` makes the README demo,
 `../../docs/demo.gif`, with the stand-in agent's `--demo` look, and `docs/layout.png`; `preview.journey.ts` makes
-the gallery card, `../../preview.png`. Setup and the settings journey make `docs/setup.png` and `docs/settings.png`.
+the gallery card, `../../preview.png` (a still: the gallery shows no animated PNG), and `docs/card-animation.png`.
+Setup and the settings journey make `docs/setup.png` and `docs/settings.png`.
 
 ## Run
 

@@ -1,9 +1,10 @@
 // The gallery card (herdr.dev/mods): the mic, large, under an agent's prompt, as it takes a prompt. It waits; you
 // click it; it starts; it records while you speak, its meter moving and the prompt's cursor blinking; you click ■;
-// it transcribes; the mod inserts the text in one go, with the check mark. Its picture is ../../preview.png, an
-// animated PNG whose first frame is that end, so a viewer that does not animate shows the text and the check. For this picture alone the mic sits on the
-// left, half way down, and grows to the right; in herdr it sits at the bottom right and grows to the left. It runs in
-// herdr's dark theme, as herdr.dev and most of its gallery's cards are dark.
+// it transcribes; the mod inserts the text in one go, with the check mark. The card, ../../preview.png, is a still of
+// that end, since the gallery shows only a static PNG; ../../docs/card-animation.png is the whole path as an
+// animated PNG that starts at that end. For these pictures alone the mic sits on the left, half way down, and grows
+// to the right; in herdr it sits at the bottom right and grows to the left. It runs in herdr's dark theme, as
+// herdr.dev and most of its gallery's cards are dark.
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr } from "../../../../scripts/journeys/journey.ts";
 import { clickMic, floatBounds, mod, openAgent, options } from "./helpers.ts";
@@ -17,6 +18,8 @@ const speech = [
 const holds = [1000, 1300, 1600, 1900, 2200];
 
 const mic = options.floating!.main[0] as Record<string, unknown>;
+const crop = { x: 110, y: 200, width: 970, height: 480 };
+const canvas = { width: 880, height: 550, centre: { x: 120, y: 262, width: 760, height: 210 } };
 test.use({
   journeyOptions: {
     ...options,
@@ -25,12 +28,20 @@ test.use({
     scale: 3,
     floating: { main: [{ ...mic, edge: "left", align: "center" }] },
     // The pane around the prompt and the mic, on a 16:10 canvas centred on them (screenshot pixels).
+    // The card is the end alone: the gallery shows only a static PNG, at 960 x 600. The animation is kept beside it.
     pictures: [{
       file: "preview.png",
+      kind: "still",
+      step: "preview-done",
+      crop,
+      canvas,
+      width: 960,
+    }, {
+      file: "docs/card-animation.png",
       kind: "apng",
       start: "preview-done",
-      crop: { x: 110, y: 200, width: 970, height: 480 },
-      canvas: { width: 880, height: 550, centre: { x: 120, y: 262, width: 760, height: 210 } },
+      crop,
+      canvas,
       width: 720,
     }],
   },

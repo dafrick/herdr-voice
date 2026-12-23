@@ -31,7 +31,8 @@ picture reads left to right. The mod's own CSS and SVG draw it; the in-app place
 agent draws only a prompt line, `› ` and its input, on the row above the mic (`--prompt <row>`), and a 40 px
 sidebar leaves a plain background. The mod inserts the transcript there in one go, as in herdr. The cursor blinks
 by frames: F12 tells the fake agent to hide or show it, so the window is still for each screenshot. The canvas is
-880 x 550, scaled to 720 x 450 (16:10), the prompt and the mic centred.
+880 x 550 (16:10), the prompt and the mic centred. `preview.png` is the last step alone, scaled to 960 x 600, the
+size the gallery draws its cards at; `docs/card-animation.png` is the whole path, scaled to 720 x 450.
 
 ## 4. Speech in the test script
 
@@ -40,7 +41,11 @@ by frames: F12 tells the fake agent to hide or show it, so the window is still f
 capture does not report a lost microphone, and the meter keeps its level. The journey fixture writes a WAV of
 chosen 100 ms levels (`speechWav`), waits for each `.held` and takes a frame.
 
-## 5. The gallery serves the file
+## 5. The gallery takes a static PNG only
 
-The gallery's images (assets.herdr.dev, named by the file's SHA-256) are the repository's bytes, served as
-`image/png`: checked for three listed mods. An APNG therefore animates on the card.
+The gallery's processor shows a plain static PNG only. 0.1.0 to 0.1.2 shipped an APNG as `preview.png`, and the
+gallery showed no picture: its index (assets.herdr.dev/mods/index.json) had `hasPreview: true` and no `previewUrl`.
+Of about 1,750 entries, the only other two like it were an 8.5 MB 3456 x 2158 PNG and a JPEG named `.png`; every
+card with a picture is a static PNG. (An earlier version of this design said the gallery served the file byte for
+byte, so an APNG would animate; it does not.) So `preview.png` is a still of the end, 16:10 and 960 wide, under
+2 MB, and a unit test (`cardProblems`, `scripts/release.test.ts`) and `release.ts mod-pack` refuse any other.
