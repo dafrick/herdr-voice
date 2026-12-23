@@ -1,7 +1,7 @@
 # herdr-voice: local dictation for Herdr on Linux
 
 Talk to your coding agent instead of typing. herdr-voice adds voice dictation to Herdr App, and everything runs on
-your own machine. Linux first (x86_64 and aarch64).
+your own machine. Linux first (64-bit Intel/AMD and ARM).
 
 ![The herdr-voice mic, ringed in red, at the bottom right of the terminal area while you speak](https://raw.githubusercontent.com/dafrick/herdr-voice/main/modules/herdr-voice/docs/layout.png)
 
