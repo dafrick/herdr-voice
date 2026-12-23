@@ -2,7 +2,28 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
+## 0.1.1
+
+Earful 0.1.1 adds the large-v3-turbo model.
+
+### What Earful is
+
+Earful is a local dictation service. It records from your microphone, turns speech into text on your machine with
+Whisper, run by the transcribe.cpp engine, and hands the text to the app that asked for it. Models are downloaded once
+and checked against a SHA-256 built into Earful. It has no window of its own: other tools talk to it over a local
+WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is its first user.
+
+### What this release contains
+
+- Everything in 0.1.0, and a new model, `large-v3-turbo` (1.6 GB): the most accurate Earful offers. It always runs
+  on the CPU.
+- The WebSocket protocol 1.4.0, with its schema (`earful.openrpc.json`, attached to this release). Clients of 1.0 to
+  1.3 still work; they ignore the new `cpu_only` flag.
+- One tarball per architecture, as in 0.1.0: several builds (baseline, Vulkan and, on x86_64, x86-64-v3), of which
+  `earful` picks the best one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that
+  choice.
+
+### Changes since 0.1.0
 
 - A new model, `large-v3-turbo` (1.6 GB, multilingual only): the most accurate Earful offers, above all beyond
   English, and the slowest. On a 4-core laptop CPU it takes about 19 s to turn 5 s of speech into text (`medium` 12 s,
@@ -14,6 +35,39 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Protocol 1.4.0 (compatible with 1.0 to 1.3 clients): `models.list` marks such a model `cpu_only`. A client older
   than 1.4.0 does not know it and may still say Earful runs on the GPU while `large-v3-turbo` runs on the CPU; the
   herdr-voice mod pins its own Earful, so this shows only where versions are mixed by hand (such as with Nix).
+
+### Install
+
+[Earful's README](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.1/modules/earful/README.md#install) has the
+steps. On NixOS the tarball does not run, as it cannot find `libasound.so.2`; install Earful with Nix there (it builds
+from source in a few minutes).
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` (gh 2.49 or newer) prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
+```
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU. For a GPU slower than the CPU,
+  `earful config set backend=cpu` runs Earful on the CPU from its next start. `large-v3-turbo` runs on the CPU
+  whatever the setting.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Unchanged since 0.1.0, as no dependency changed: every dependency is covered by cargo-vet, and no audit awaits human
+review (audits written by AI agents count only once the owner has approved them, and the owner has approved them
+all). 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt, most of them for Windows, macOS, Android,
+WebAssembly, UEFI or Redox; no release target builds any of them. The deep-audit reports in `supply-chain/reviews/`
+still await the owner's review. The exemptions are listed in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.1/modules/earful/supply-chain/config.toml).
 
 ## 0.1.0
 
