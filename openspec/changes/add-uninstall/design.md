@@ -121,7 +121,9 @@ dialog closes (tried).
   - Either way `uninstall` opens the uninstall dialog, and it closes while the mod is being uninstalled. It leaves a
     command to a copy of the mic as the leader picks the copy that acts (`copyAnswers`): one in the focused herdr
     window, or, with no window focused (`herdr-app do`), any; never to a mic in another window when its own has the
-    focus. herdr reopens a kept window with its layout, so each stays with the layout it was opened in.
+    focus. It has an entry in the copies' election too (`Leader` with `listener: true`, synced before each command,
+    renewed on the heartbeat, released when it closes): a focused listener counts as another window's focus, so a
+    mic in another window yields to it, and exactly one acts; listener entries never count as a copy of the mic. herdr reopens a kept window with its layout, so each stays with the layout it was opened in.
   - Being an overlay of the mod, it would make a journey's "the dialog closed" wrong; in a journey sandbox it says
     that it runs (`journey.shown.herdr-voice/listener`), and the journeys' `expectNoDialog` allows for it.
 - Herdr limitation: nothing of the mod runs, so nothing can answer, on a fresh install before setup has opened and in

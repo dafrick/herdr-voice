@@ -1209,8 +1209,15 @@ class Listener {
     /** The layout said "Not here" to that it answers for, or null: the listener until setup has ended. */
     this.layout = typeof p.layout === "string" ? p.layout : null;
     this.off = false;
+    // Its entry in the copies' election (lib/leader.js): a focused listener keeps a mic in another window from acting
+    // on the same command (re-review of #159).
+    this.leader = new Leader({ id: copyId(), get: shared, set: setShared, active: () => appWindow()?.active === true, listener: true });
     if (checking()) return;
     if (this.done()) return;
+    this.leader.beat();
+    cx.timer.every(HEARTBEAT_MS, () => {
+      if (!this.off) this.leader.beat();
+    });
     // In a journey sandbox it says that it runs, as it is an overlay of the mod (tests/journeys/helpers.ts).
     cx.spawn(async () => {
       this.journey = this.journey || (await journeySandbox(exec));
@@ -1220,6 +1227,7 @@ class Listener {
       for (;;) {
         const command = await nextCommand();
         if (this.done()) return;
+        this.leader.sync();
         // A mic or its slot answers (Mic.command) as the leader picks it; one in another herdr window never stands
         // in for this one (lib/leader.js copyAnswers, the review of #159).
         if (copyAnswers(shared, Date.now(), { ownActive: appWindow()?.active === true })) continue;
@@ -1244,12 +1252,14 @@ class Listener {
     }
     this.off = true;
     if (this.journey) setShared(LISTENER_KEY, { shown: [] });
+    this.leader.release();
     closeOverlay(this.overlay);
     return true;
   }
 
   close() {
     if (this.journey) setShared(LISTENER_KEY, { shown: [] });
+    if (!checking()) this.leader.release();
   }
 
   render() {

@@ -15,6 +15,10 @@
 // and another copy takes over. Copies run on herdr's one script thread, so the first copy to handle a command has
 // taken or renewed its lease before the next one looks.
 //
+// The listener (main.js), a kept window that answers where no mic runs, has an entry too, marked `listener`: it never
+// acts as a copy of the mic, but its focused window counts as "another copy's window has the focus", so a mic in
+// another window yields to it (re-review of #159).
+//
 // No herdr imports: `get`, `set`, `now`, `active` and `busy` come in, so Node tests it (tests/unit/leader.test.ts).
 
 export const LEADER_KEY = "herdr-voice.leader";
@@ -43,8 +47,10 @@ export class Leader {
    * whether this copy's window has the focus (`window()?.active`); `busy()` whether this copy has a dictation under
    * way (asked to start, or listed by Earful).
    */
-  constructor({ id, get, set, now = () => Date.now(), active = () => false, busy = () => false }) {
+  constructor({ id, get, set, now = () => Date.now(), active = () => false, busy = () => false, listener = false }) {
     this.id = id;
+    /** The listener's entry (main.js Listener): marked, so it is never taken for a copy of the mic. */
+    this.listener = listener;
     this.get = get;
     this.set = set;
     this.now = now;
@@ -75,9 +81,10 @@ export class Leader {
     const t = this.now();
     const active = this.sync();
     const copies = this.get(COPIES_KEY) ?? {};
-    const focusedIds = Object.entries(copies)
-      .filter(([, c]) => c?.active && fresh(c, t))
-      .map(([id]) => id);
+    const focused = Object.entries(copies).filter(([, c]) => c?.active && fresh(c, t));
+    // Copies of the mic in a focused window; a focused listener only keeps copies in other windows from acting.
+    const focusedIds = focused.filter(([, c]) => !c.listener).map(([id]) => id);
+    const listenerFocused = focused.some(([id, c]) => c.listener && id !== this.id);
     const lease = this.get(LEADER_KEY);
     const leaseOther = fresh(lease, t) && lease.id !== this.id;
     if (active) {
@@ -85,7 +92,7 @@ export class Leader {
       if (!(fresh(lease, t) && lease.id === this.id) && [...focusedIds].sort()[0] !== this.id) return false;
     } else {
       // Another copy's window has the focus: it acts.
-      if (focusedIds.some((id) => id !== this.id)) return false;
+      if (focusedIds.some((id) => id !== this.id) || listenerFocused) return false;
       if (leaseOther) return false;
     }
     this.set(LEADER_KEY, { id: this.id, until: t + LEASE_MS });
@@ -101,7 +108,7 @@ export class Leader {
     const active = Boolean(this.active());
     const copies = this.get(COPIES_KEY) ?? {};
     const mine = copies[this.id];
-    if (!mine || mine.active !== active || !fresh(mine, t)) this.set(COPIES_KEY, { ...copies, [this.id]: { active, until: t + LEASE_MS } });
+    if (!mine || mine.active !== active || !fresh(mine, t)) this.set(COPIES_KEY, { ...copies, [this.id]: this.entry(active, t) });
     return active;
   }
 
@@ -148,11 +155,16 @@ export class Leader {
     const live = Object.fromEntries(Object.entries(copies).filter(([, c]) => fresh(c, t)));
     const stale = Object.keys(live).length !== Object.keys(copies).length;
     if (!mine || mine.active !== active || mine.until - t < 2 * HEARTBEAT_MS || stale) {
-      this.set(COPIES_KEY, { ...live, [this.id]: { active, until: t + LEASE_MS } });
+      this.set(COPIES_KEY, { ...live, [this.id]: this.entry(active, t) });
     }
     if (this.get(LEADER_KEY)?.id === this.id) this.set(LEADER_KEY, { id: this.id, until: t + LEASE_MS });
     if (this.busy()) this.own();
     else this.disown();
+  }
+
+  /** This copy's entry in COPIES_KEY at `t`. */
+  entry(active, t) {
+    return this.listener ? { active, listener: true, until: t + LEASE_MS } : { active, until: t + LEASE_MS };
   }
 
   /** The copy closes: give up its leases and entry, so another copy acts at once. */
@@ -198,11 +210,11 @@ export function openPopupId(get, now = Date.now()) {
 
 /**
  * Whether some copy of the mod runs, so a command such as `toggle` reaches one: the mic, the key-only copy, or on
- * "Herdr" the mod's window (main.js ToastMic). Entries a crash left behind run out. `active`: only a copy in the
+ * "Herdr" the mod's window (main.js ToastMic); never the listener. Entries a crash left behind run out. `active`: only a copy in the
  * focused window.
  */
 export function copyRuns(get, now = Date.now(), { active = false } = {}) {
-  return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now) && (!active || c.active === true));
+  return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now) && !c.listener && (!active || c.active === true));
 }
 
 /**

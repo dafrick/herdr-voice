@@ -8,9 +8,10 @@ import { HEARTBEAT_MS, LEADER_KEY, LEASE_MS, Leader, OWNER_KEY, PRACTICE_KEY, pr
 function world() {
   const store = new Map<string, unknown>();
   const clock = { t: 1_000 };
-  const copy = (id: string, state: { active?: boolean; busy?: boolean } = {}) => {
+  const copy = (id: string, state: { active?: boolean; busy?: boolean; listener?: boolean } = {}) => {
     const leader = new Leader({
       id,
+      listener: Boolean(state.listener),
       get: (k: string) => store.get(k),
       set: (k: string, v: unknown) => store.set(k, v),
       now: () => clock.t,
@@ -211,4 +212,63 @@ test("the listener leaves a command to a mic in the focused window, never to one
   assert.equal(copyAnswers(get(elsewhere), now, { ownActive: false }), true, "no window focused (herdr-app do): the mic answers");
   assert.equal(copyAnswers(get({}), now, { ownActive: false }), false);
   assert.equal(copyAnswers(get({ c: { active: true, until: now - 1 } }), now, { ownActive: true }), false, "a copy that stopped beating");
+});
+
+/**
+ * What the listener (main.js) does with a command: it syncs its entry, then acts unless a copy of the mic answers
+ * (copyAnswers); `ownActive` is its window's focus.
+ */
+function listenerActs(w: ReturnType<typeof world>, l: { leader: InstanceType<typeof Leader>; state: { active?: boolean } }) {
+  l.leader.sync();
+  return !copyAnswers((k: string) => w.store.get(k), w.clock.t, { ownActive: Boolean(l.state.active) });
+}
+
+test("two herdr windows: a focused “Not here” listener in one, a mic in the other: exactly one acts (re-review of #159)", () => {
+  for (const command of ["toggle", "uninstall"]) {
+    for (const order of ["listener first", "mic first"]) {
+      const w = world();
+      const listener = w.copy("a-listener", { active: true, listener: true });
+      const mic = w.copy("z-mic", { active: false });
+      listener.leader.beat();
+      mic.leader.beat();
+      const acted: string[] = [];
+      const steps = [() => listenerActs(w, listener) && acted.push("listener"), () => mic.leader.claim() && acted.push("mic")];
+      if (order === "mic first") steps.reverse();
+      for (const step of steps) step();
+      assert.deepEqual(acted, ["listener"], `${command}, ${order}: the focused window's listener, never the mic elsewhere`);
+    }
+  }
+});
+
+test("the focus on the mic's window: the mic acts, the listener in the other window stays silent", () => {
+  const w = world();
+  const listener = w.copy("a-listener", { active: false, listener: true });
+  const mic = w.copy("z-mic", { active: true });
+  listener.leader.beat();
+  mic.leader.beat();
+  assert.equal(listenerActs(w, listener), false);
+  assert.equal(mic.leader.claim(), true);
+});
+
+test("a listener and a mic in the same focused window (setup's mic step): the mic acts, the listener stays silent", () => {
+  const w = world();
+  const listener = w.copy("a-listener", { active: true, listener: true });
+  const mic = w.copy("z-mic", { active: true });
+  listener.leader.beat();
+  mic.leader.beat();
+  assert.equal(listenerActs(w, listener), false);
+  assert.equal(mic.leader.claim(), true, "a listener never counts among the copies that act");
+});
+
+test("no window focused (herdr-app do): the mic acts; a listener's entry is no mic for copyRuns", () => {
+  const w = world();
+  const listener = w.copy("a-listener", { listener: true });
+  listener.leader.beat();
+  assert.equal(copyRuns((k: string) => w.store.get(k), w.clock.t), false);
+  const mic = w.copy("z-mic");
+  mic.leader.beat();
+  assert.equal(listenerActs(w, listener), false);
+  assert.equal(mic.leader.claim(), true);
+  listener.leader.release();
+  assert.ok(!("a-listener" in (w.store.get(COPIES_KEY) as Record<string, unknown>)), "released when it closes");
 });
