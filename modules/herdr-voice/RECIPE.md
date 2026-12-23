@@ -55,14 +55,17 @@ and dark.
   Show). Line breaks are joined into one line ("Joined into one line") so nothing is submitted by accident.
 - **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: settings",
   which opens setup until it has ended (done or skipped), then the last result and the settings. "Voice: setup"
-  always opens setup, before any copy of the mod runs too: Herdr runs a mod's own commands only in a copy that runs,
-  so until setup has ended the mod keeps an empty window that answers them, from setup's first opening.
+  always opens setup. Herdr runs a mod's own commands only in a copy that runs, so the mod keeps an empty window that
+  answers them until setup has ended (from setup's first opening) and in a layout said "Not here" to, where
+  start/stop and the settings open the settings with "This layout has no mic" and "Add the mic". Where nothing of the
+  mod runs (a fresh install before setup has opened, a layout that never had a copy of the mod), herdr reports an
+  unknown command for every entry but "Voice: setup".
 - **Uninstall:** "Voice: uninstall" asks once, "Also delete Earful and its speech models?" (No by default), then
   removes what setup and the settings made, each only if it is still the mod's: `herdr-voice.*` lines in `keys.json`,
   the layout copies (`<layout>-herdr-voice`, and older versions' `<layout>-mic`/`<layout>-key`, recognised by the
   mic's float or the copy's title) with their `layouts.<name>` options in `settings.json`, the float in the person's
   own layouts, and the Earful service if setup installed it; on yes also `~/.local/share/earful/` and
-  `~/.config/earful/`, never an `earful` on PATH. It edits a file only if unchanged since read, shows what it removed
+  `~/.config/earful/`, never an `earful` on PATH (whose models and settings are those folders too, which the dialog says). It edits a file only if unchanged since read, shows what it removed
   and left, and deletes the mod's folder when its dialog closes.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
   again on the next press after the service exits.

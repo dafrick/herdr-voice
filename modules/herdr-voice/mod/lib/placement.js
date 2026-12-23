@@ -171,7 +171,11 @@ export async function keepSlot(herdr, { from, setupDone, journey = false, waitMs
   const to = herdr.shared("layout");
   if (typeof to !== "string" || !to || to === from) return null;
   const out = herdr.shared(OPT_OUT_KEY);
-  if (Array.isArray(out) && out.includes(baseOf(to))) return null;
+  if (Array.isArray(out) && out.includes(baseOf(to))) {
+    // No slot, but its listener answers the palette there (main.js Listener, add-uninstall design 6).
+    herdr.openListener?.(baseOf(to));
+    return null;
+  }
   const still = () => herdr.shared("layout") === to;
   try {
     const file = await herdr.read(to);
@@ -224,10 +228,13 @@ export async function leaveOut(herdr) {
   const base = baseOf(name);
   const out = herdr.shared(OPT_OUT_KEY);
   herdr.setShared(OPT_OUT_KEY, [...(Array.isArray(out) ? out.filter((n) => n !== base) : []), base]);
+  // herdr's own layout gets its listener from the keeper there (keepSlot); the person's from here, before the write
+  // closes this copy (main.js Listener, add-uninstall design 6).
   if (base !== name && BUILT_IN.includes(base)) {
     herdr.run("layout.switch", { name: base });
     return base;
   }
+  herdr.openListener?.(name);
   await herdr.write(name, withoutMic(file.tree), file.text);
   return name;
 }

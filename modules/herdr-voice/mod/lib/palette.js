@@ -19,3 +19,15 @@ export function commandAction(command, { setupDone, mic = true }) {
   if (command === "toggle") return mic ? null : "setup";
   return ["popup", "cancel", "act", "not-here"].includes(command) ? "setup" : null;
 }
+
+/**
+ * What the listener does with `command` (main.js Listener, add-uninstall design 6), where no mic answers: before setup
+ * has ended, as commandAction for a copy that is no mic; after it, in a layout said "Not here" to, start/stop and the
+ * settings open the settings with 0.1.4's "This layout has no mic" note and "Add the mic" (`settings`), and uninstall
+ * its dialog. The rest need a mic and stay ignored.
+ */
+export function listenerAction(command, { setupDone }) {
+  if (!setupDone) return commandAction(command, { setupDone: false, mic: false });
+  if (command === "toggle" || command === "popup") return "settings";
+  return commandAction(command, { setupDone: true });
+}

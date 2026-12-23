@@ -8,7 +8,7 @@
       "args": {
         "name": "herdr-voice"
       },
-      "words": "voice setup set up install first dictate dictation speech mic microphone talk start"
+      "words": "voice setup set up install first speech mic microphone"
     },
     {
       "title": "Voice: start/stop dictation",

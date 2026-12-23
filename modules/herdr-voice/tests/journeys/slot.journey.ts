@@ -307,6 +307,29 @@ test.describe("J1.8 Without the mic", () => {
       await expect(herdr).not.toShowFloat("herdr-voice-mic");
       expect(readFileSync(join(herdr.home, "layouts/mine.json"), "utf8")).not.toContain("herdr-voice");
     });
+    // The palette still answers there (add-uninstall design 6, the review of #159): the mod's listener for “Mine”.
+    await journey.you("palette-start-not-here", "You open the palette and choose “Voice: start/stop dictation”", () => palette(herdr, "Voice: start/stop dictation"));
+    await journey.outcome("no-mic-note-not-here", "The settings open and say this layout has no mic, with “Add the mic”; no dictation starts, and herdr reports no error", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "This layout has no mic, so dictation can't start here");
+      await expect(herdr).toShowInMod(popup, "Add the mic");
+      await expect(herdr).not.toShowFloat("herdr-voice-mic");
+      await expect(herdr).toReportNoErrors();
+    });
+    await journey.you("close-note-not-here", "You press Esc", async () => {
+      await herdr.key("Escape");
+      await expectNoDialog(herdr);
+    });
+    await journey.you("palette-uninstall-not-here", "You open the palette and choose “Voice: uninstall”", () => palette(herdr, "Voice: uninstall"));
+    await journey.outcome("uninstall-asks-not-here", "The uninstall dialog asks its question there too; herdr reports no error", async () => {
+      await expect(herdr).toShowInMod("herdr-voice/uninstall", "Also delete Earful and its speech models?");
+      await expect(herdr).toReportNoErrors();
+    });
+    await journey.you("cancel-uninstall-not-here", "You press Esc: nothing is removed", async () => {
+      await herdr.key("Escape");
+      await expectNoDialog(herdr);
+      expect(readFileSync(join(herdr.home, "keys.json"), "utf8")).toContain("herdr-voice.toggle");
+    });
   });
 
   test("Every layout in turn", async ({ herdr, journey, earful }) => {

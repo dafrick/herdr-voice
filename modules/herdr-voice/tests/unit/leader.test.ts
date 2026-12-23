@@ -149,7 +149,7 @@ test("the open popup's lease: fresh while renewed, absent once it ran out (a cra
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { COPIES_KEY, copyRuns } from "../../mod/lib/leader.js";
+import { COPIES_KEY, copyAnswers, copyRuns } from "../../mod/lib/leader.js";
 
 test("whether a copy runs to take the toggle: one with a fresh entry, as on “Herdr” the mod's window (design 24)", () => {
   const w = world();
@@ -199,4 +199,16 @@ test("a press that owns its attempt still finds another copy's dictation an orph
   w2.clock.t += LEASE_MS + 1;
   other.leader.own();
   assert.equal(other.leader.otherOwnerFresh(), false, "once that one ran out");
+});
+
+test("the listener leaves a command to a mic in the focused window, never to one in another window (review of #159)", () => {
+  const now = 10_000;
+  const get = (copies: Record<string, unknown>) => (k: string) => (k === COPIES_KEY ? copies : null);
+  const focused = { a: { active: true, until: now + LEASE_MS } };
+  const elsewhere = { b: { active: false, until: now + LEASE_MS } };
+  assert.equal(copyAnswers(get(focused), now, { ownActive: true }), true);
+  assert.equal(copyAnswers(get(elsewhere), now, { ownActive: true }), false, "a mic in another window: the listener answers");
+  assert.equal(copyAnswers(get(elsewhere), now, { ownActive: false }), true, "no window focused (herdr-app do): the mic answers");
+  assert.equal(copyAnswers(get({}), now, { ownActive: false }), false);
+  assert.equal(copyAnswers(get({ c: { active: true, until: now - 1 } }), now, { ownActive: true }), false, "a copy that stopped beating");
 });

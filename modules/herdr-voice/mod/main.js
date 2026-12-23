@@ -42,14 +42,14 @@ import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel,
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
-import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyId, copyRuns, openPopupId, practiceHold } from "./lib/leader.js";
+import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyAnswers, copyId, openPopupId, practiceHold } from "./lib/leader.js";
 import { NOTICE, OPT_OUT_KEY, keepSlot, leaveOut, placeMic } from "./lib/placement.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { Popup } from "./popup.js";
 import { SETUP_DONE_KEY, placementIO } from "./setup.js";
 import { UninstallDialog, openUninstall } from "./uninstall-dialog.js";
-import { commandAction } from "./lib/palette.js";
-import { UNINSTALLING_KEY } from "./lib/uninstall.js";
+import { commandAction, listenerAction } from "./lib/palette.js";
+import { uninstalling } from "./lib/uninstall.js";
 
 /** The session `dictation.start` started for `terminal` (or setup's practice), while it starts or records. */
 const ourStart = (sessions, terminal, practice) =>
@@ -153,7 +153,7 @@ class Mic {
     // Closed, maybe because herdr shows another layout: the keeper gives that one the slot if it has none (design 24).
     // It opens on every close, the mod's own changes of this layout too: herdr names the new layout only after it
     // closed this copy, so only the keeper, a moment later, can tell a switch from a change (review of #64).
-    if (!checking() && shared(SETUP_DONE_KEY) === true && shared(UNINSTALLING_KEY) !== true) SlotKeeper.open(this.layoutName, this.journey);
+    if (!checking() && shared(SETUP_DONE_KEY) === true && !uninstalling(shared)) SlotKeeper.open(this.layoutName, this.journey);
   }
 
   /** Shows this hidden copy's one-time notice when it is due; returns whether it did. */
@@ -1080,7 +1080,7 @@ class SlotKeeper {
         const files = layoutFiles(cx);
         await keepSlot(
           { ...files, catchKey: () => files.catchKey(p.journey === true) },
-          { from: p.from, setupDone: shared(SETUP_DONE_KEY) === true && shared(UNINSTALLING_KEY) !== true, journey: p.journey === true, waitMs: 1000 },
+          { from: p.from, setupDone: shared(SETUP_DONE_KEY) === true && !uninstalling(shared), journey: p.journey === true, waitMs: 1000 },
         );
       } finally {
         closeOverlay(p.overlay);
@@ -1116,7 +1116,7 @@ class ToastMic extends Mic {
     this.posted = 0;
     // herdr keeps a window with the layout shown when it opens it, which a quick switch can make another layout
     // than "Herdr" (review of #64): there it would answer the key beside the mic. Closed this way, it stays closed.
-    this.off = !checking() && (shared("layout") !== "main" || shared(UNINSTALLING_KEY) === true);
+    this.off = !checking() && (shared("layout") !== "main" || uninstalling(shared));
     if (this.off) {
       closeOverlay(this.overlay);
       return;
@@ -1169,7 +1169,7 @@ class ToastMic extends Mic {
   render() {
     if (this.off || checking()) return div();
     // "Voice: uninstall" runs: this kept window closes for good (add-uninstall design 5).
-    if (shared(UNINSTALLING_KEY) === true) {
+    if (uninstalling(shared)) {
       this.off = true;
       this.post(null);
       closeOverlay(this.overlay);
@@ -1187,11 +1187,16 @@ class ToastMic extends Mic {
 }
 
 /**
- * Until setup has ended: a kept, empty window (like ToastMic, it draws nothing and takes no clicks) that answers the
- * mod's commands where no mic runs yet, so "Voice: settings", "Voice: start/stop dictation" and the others open
- * setup instead of herdr's "unknown command", and "Voice: uninstall" works (add-uninstall design 6). The popup opens
- * it whenever it opens before setup has ended. It closes itself once setup has ended (the mic and its slot answer
- * then) or the mod is being uninstalled. herdr keeps it with the layout shown when it opened and opens it again there.
+ * A kept, empty window (like ToastMic, it draws nothing and takes no clicks) that answers the mod's commands where no
+ * mic runs (add-uninstall design 6), as herdr delivers `herdr-voice.<command>` only to copies that run:
+ * - Until setup has ended (`key` herdr-voice-listener, opened whenever the popup opens before then): "Voice:
+ *   settings", "Voice: start/stop dictation" and the others open setup instead of herdr's "unknown command".
+ * - In a layout said "Not here" to (`layout`, its key herdr-voice-listener-<layout>, opened by lib/placement.js
+ *   leaveOut and keepSlot): start/stop and the settings open the settings with "This layout has no mic" and "Add the
+ *   mic", as 0.1.4's palette entry did there.
+ * Either way "Voice: uninstall" opens its dialog. It closes itself for good once it is not needed: setup has ended,
+ * the layout is off the "Not here" list (Add the mic), or the mod is being uninstalled. herdr keeps it with the layout
+ * shown when it opened and opens it again there.
  */
 /** In journeys the listener says here that it runs. */
 const LISTENER_KEY = "journey.shown.herdr-voice/listener";
@@ -1201,6 +1206,8 @@ class Listener {
     const p = props() ?? {};
     this.overlay = p.overlay;
     this.journey = p.journey === true;
+    /** The layout said "Not here" to that it answers for, or null: the listener until setup has ended. */
+    this.layout = typeof p.layout === "string" ? p.layout : null;
     this.off = false;
     if (checking()) return;
     if (this.done()) return;
@@ -1213,22 +1220,28 @@ class Listener {
       for (;;) {
         const command = await nextCommand();
         if (this.done()) return;
-        // A mic or its slot runs: it answers (Mic.command). Before setup there is at most the one setup placed.
-        if (copyRuns(shared)) continue;
-        const action = commandAction(command, { setupDone: false, mic: false });
+        // A mic or its slot answers (Mic.command) as the leader picks it; one in another herdr window never stands
+        // in for this one (lib/leader.js copyAnswers, the review of #159).
+        if (copyAnswers(shared, Date.now(), { ownActive: appWindow()?.active === true })) continue;
+        const action = listenerAction(command, { setupDone: shared(SETUP_DONE_KEY) === true });
         if (action === "uninstall") openUninstall(this.journey);
-        else if (action === "setup" && !openPopupId(shared)) {
-          openOverlay({ mod: "herdr-voice", kind: "dialog", width: 460, height: 560, props: { view: "popup", section: "setup", journey: this.journey } });
+        else if ((action === "setup" || action === "settings") && !openPopupId(shared)) {
+          const at = action === "setup" ? { section: "setup" } : { section: "result", noMic: true };
+          openOverlay({ mod: "herdr-voice", kind: "dialog", width: 460, height: 560, props: { view: "popup", ...at, journey: this.journey } });
         }
         cx.notify();
       }
     });
   }
 
-  /** Setup has ended or the mod is being uninstalled: closes this window for good; returns whether it did. */
+  /** Not needed any more (see the class): closes this window for good; returns whether it did. */
   done() {
     if (this.off) return true;
-    if (shared(SETUP_DONE_KEY) !== true && shared(UNINSTALLING_KEY) !== true) return false;
+    if (!uninstalling(shared)) {
+      if (this.layout === null && shared(SETUP_DONE_KEY) !== true) return false;
+      const out = shared(OPT_OUT_KEY);
+      if (this.layout !== null && Array.isArray(out) && out.includes(this.layout)) return false;
+    }
     this.off = true;
     if (this.journey) setShared(LISTENER_KEY, { shown: [] });
     closeOverlay(this.overlay);

@@ -65,12 +65,14 @@ export class Popup {
     const p = props() ?? {};
     // From `mod.open` (the palette's "Voice: setup") there is no section: setup, before setup has ended and after it,
     // as "Run setup again" (lib/palette.js, add-uninstall design 6).
+    // After setup has ended it shows the steps again, as "Run setup again" does, but setup has ended until the person
+    // runs a step there (SetupFlow rerun): Esc changes nothing.
     const fromPalette = p.section === undefined && p.view === undefined;
-    if (fromPalette && !checking() && shared(SETUP_DONE_KEY) === true) setShared(SETUP_DONE_KEY, false);
     this.section = p.section ?? (fromPalette ? "setup" : "result");
     // "practice": setup's window by the mic, opened by "Try it" (setup.js).
     // `hold`: the hold on the toggle key the view that opened this one took for it (tryIt, backToSetup).
-    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null }) : null;
+    const rerun = fromPalette && shared(SETUP_DONE_KEY) === true;
+    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null, rerun }) : null;
     this.result = null;
     this.config = null;
     this.devices = [];
@@ -146,6 +148,10 @@ export class Popup {
     // Until setup has ended, a kept empty window answers the mod's commands where no mic runs yet, so "Voice:
     // settings" and the others open setup instead of herdr's error (add-uninstall design 6, main.js Listener).
     if (shared(SETUP_DONE_KEY) !== true) openListener(p.journey === true);
+    // From a layout's listener (a layout said "Not here" to, main.js Listener): 0.1.4's note, with the way back.
+    if (p.noMic === true) {
+      this.message = { level: "info", text: "This layout has no mic, so dictation can't start here", action: { label: "Add the mic", run: (cx) => this.placeMic(cx, { hidden: false }) } };
+    }
     // Setup holds the toggle key from its first moment, so the key never types into the terminal under it.
     this.setupFlow?.holdKey();
     // Setup answers keys (Enter, S, arrows), so the dialog takes the keyboard.

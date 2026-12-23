@@ -9,7 +9,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, exec, keys, layout, layouts, openOverlay, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
+import { appHome, checking, exec, keys, layout, layouts, openOverlay, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { Reconnects, connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful, serviceState, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
@@ -17,7 +17,7 @@ import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, NOTICE, copyTitle, micIn, placeMic } from "./lib/placement.js";
 import { readManifest, recordCopy, recordEarful, recordFloat, recordKey } from "./lib/manifest.js";
-import { dropOptions } from "./lib/uninstall.js";
+import { UNINSTALLING_KEY, dropOptions, uninstalling } from "./lib/uninstall.js";
 import { deviceRows } from "./lib/devicetest.js";
 import { LEVELS_MS, Redraw } from "./lib/redraw.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
@@ -58,6 +58,7 @@ export function placementIO(sleep) {
     manifest: () => readManifest(shared),
     dropOptions: (name) => dropOptions({ readTextFile, writeTextFile }, settingsPath, name),
     record: (c) => (c.copy ? recordCopy(store, c.copy, c.base) : recordFloat(store, c.float)),
+    openListener: (name) => openListener(false, name),
   };
 }
 
@@ -76,11 +77,13 @@ export async function bindToggle(key) {
 }
 
 /**
- * Opens the mod's kept, empty window that answers its commands until setup has ended (main.js Listener). Opening it
- * again replaces it, in its place.
+ * Opens the mod's kept, empty window that answers its commands where no mic runs (main.js Listener): until setup has
+ * ended, or, with `layout`, in that layout said "Not here" to. The key is per layout, as opening a key again replaces
+ * the window open under it; herdr opens a kept window again when its layout shows again.
  */
-export function openListener(journey = false) {
-  openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key: "herdr-voice-listener", keep: true, props: { view: "listener", journey } });
+export function openListener(journey = false, layout = null) {
+  const key = layout ? `herdr-voice-listener-${layout}` : "herdr-voice-listener";
+  openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key, keep: true, props: { view: "listener", journey, ...(layout ? { layout } : {}) } });
 }
 
 /** The mod installed Earful into its data folder: recorded, so uninstall stops it (add-uninstall design 3). */
@@ -121,9 +124,17 @@ export class SetupFlow {
    * `journey`. `window`: this is setup's window by the mic, showing only the practice. `holdId`: this view's id in the
    * hold on the toggle key; the view that opened this one passes it, having taken the hold for it already.
    */
-  constructor(owner, { window = false, holdId = null } = {}) {
+  constructor(owner, { window = false, holdId = null, rerun = false } = {}) {
     this.owner = owner;
     this.window = window;
+    /**
+     * Opened from "Voice: setup" after setup had ended: it shows the steps as "Run setup again" does, but setup counts
+     * as ended until the person runs a step (proceed), so Esc changes nothing (review of #159).
+     */
+    this.rerun = rerun;
+    // An uninstall that never ended (herdr quit mid-run) leaves a lease nobody renews: setup clears it, so a
+    // reinstall is never left off (lib/uninstall.js).
+    if (!checking() && shared(UNINSTALLING_KEY) != null && !uninstalling(shared)) setShared(UNINSTALLING_KEY, null);
     this.holdId = holdId ?? newHoldId();
     this.levelsRedraw = new Redraw(LEVELS_MS);
     /** When to connect again after a drop (#47), and the connection that last read the models (it had worked). */
@@ -326,7 +337,14 @@ export class SetupFlow {
   }
 
   practiceDone() {
-    return this.practice.phase === "done" || this.practice.phase === "skipped" || shared(SETUP_DONE_KEY) === true;
+    return this.practice.phase === "done" || this.practice.phase === "skipped" || (!this.rerun && shared(SETUP_DONE_KEY) === true);
+  }
+
+  /** The person runs a step: setup runs again from here, so it has not ended until Done or Skip (rerun). */
+  proceed() {
+    if (!this.rerun) return;
+    this.rerun = false;
+    setShared(SETUP_DONE_KEY, false);
   }
 
   /** The first step that is not done: `earful`, `model`, `key`, `mic`, `practice`, or `done`. */
@@ -863,6 +881,7 @@ export class SetupFlow {
     }
     const run = (b) => {
       if (!b) return false;
+      this.proceed();
       cx.spawn(async (cx) => {
         await b.run(cx);
         cx.notify();
@@ -922,6 +941,7 @@ export class SetupFlow {
         .cursor_pointer()
         .hover((s) => s.opacity(0.88))
         .on_click((_e, cx) => {
+          this.proceed();
           cx.spawn(async (cx) => {
             await b.run(cx);
             cx.notify();
