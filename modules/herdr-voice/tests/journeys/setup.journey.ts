@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSy
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Release, Script } from "../../../../scripts/journeys/journey.ts";
-import { OLD_EARFUL, breakScript, clickMic, expectEmptySlot, expectSlot, floatBounds, mod, newService, openAgent, openSetup, options, popup, pressMessageButton, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
+import { breakScript, clickMic, expectEmptySlot, expectNoDialog, expectSlot, floatBounds, mod, newService, OLD_EARFUL, openAgent, openSetup, options, popup, pressMessageButton, serviceRunning, startInstalled, stopService, writeLock } from "./helpers.ts";
 
 const sentence = "Open the settings file and add a test for the parser.";
 /** What setup's window says before the practice, with the mic on screen and with the key alone. */
@@ -113,7 +113,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("done", "You press Enter: “Done”", () => herdr.key("Return"));
       await journey.outcome("set", "Setup closes: Ctrl+Space in a terminal dictates", async () => {
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
         expect(herdr.shared("herdr-voice.setup-done")).toBe(true);
       });
     });
@@ -419,8 +419,8 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
     });
 
-    // "Then run setup again" (the NixOS install message): setup closed opens again with the first "Voice: start or
-    // finish". The gallery dry run seemed to need two; its close (`overlay.close --id herdr-voice`) had closed nothing,
+    // "Then run setup again" (the NixOS install message): setup closed opens again with the first "Voice: setup".
+    // The gallery dry run seemed to need two; its close (`overlay.close --id herdr-voice`) had closed nothing,
     // so its first `mod.open` closed setup, as a second `mod.open` does.
     test("Closed, then opened again", async ({ herdr, journey, earful }) => {
       const release = await prepare(earful, { installed: false });
@@ -429,7 +429,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       await openSetup(herdr, journey, "choose-setup-install", "no Earful");
       await journey.you("close-setup-esc", "You press Esc: setup closes", { branch: "closed" }, async () => {
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
       await openSetup(herdr, journey, "choose-setup-again", undefined, "open-palette-again");
       await journey.check("setup-reopened", "Setup is open again, at the install step", async () => {
@@ -486,7 +486,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         // The next dictation's opening is held again, so its Starting can be seen.
         earful.shut("mic-open");
         await herdr.key("Return");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
       await journey.check("skipped-notice", "Where the mic would be, a note says once that the key dictates, with Settings", async () => {
         // Kept for the next step, which presses its button.
@@ -501,7 +501,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("dictate-key-only", "You close the settings and press Ctrl+Space in the agent's pane", async () => {
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
         await herdr.do("pane.focus", { terminal });
         await herdr.key("space", "Control_L");
       });
@@ -536,7 +536,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
       });
       await journey.outcome("copy-made", "herdr shows the copy, “Herdr + mic”, with the mic", async () => {
-        await expect(herdr).toShowLayout("main-mic");
+        await expect(herdr).toShowLayout("main-herdr-voice");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await expect(herdr).toShowInMod(popup, "The mic is at the bottom right");
       });
@@ -563,7 +563,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         await expect(herdr).toShowInMod(popup, "No mic: the key dictates");
       });
       await journey.outcome("key-copy-made", "herdr shows the copy “Herdr + key”: no mic shows, a hidden copy answers the key", async () => {
-        await expect(herdr).toShowLayout("main-key");
+        await expect(herdr).toShowLayout("main-herdr-voice");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: true });
       });
       await journey.check("main-unchanged", "Switched back, “Herdr” itself is unchanged: no mic", async () => {
@@ -703,7 +703,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("done-small", "You press Enter: “Done”", () => herdr.key("Return"));
       await journey.outcome("closed-small", "Setup closes", async () => {
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
     });
 
@@ -744,7 +744,7 @@ test.describe("J1.2 Install, first run and practice", () => {
         // Whatever the key started in the meantime was setup's practice, never a dictation into the agent.
         await new Promise((r) => setTimeout(r, 1500));
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
       await journey.outcome("handoff-nothing-typed", "Nothing was typed into the agent, and no practice is left running", async () => {
         await expect(herdr).not.toShowInTerminal(terminal, "Open the settings");
@@ -763,7 +763,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("esc-recording", "You press Esc", async () => {
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
       });
       await journey.outcome("esc-cancelled", "Setup closes and the practice is cancelled: the mic is idle, nothing kept running", async () => {
         await expect(herdr).toShowInMod(mod, "mic");
@@ -828,7 +828,7 @@ test.describe("J1.2 Install, first run and practice", () => {
       });
       await journey.you("dictate-after-skip", "You press Enter: “Done”, then Ctrl+Space in the agent's pane", async () => {
         await herdr.key("Return");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
         await herdr.do("pane.focus", { terminal });
         await herdr.key("space", "Control_L");
       });
@@ -855,7 +855,7 @@ async function setupDoneThenAgain(herdr: Herdr, journey: Journey) {
     await herdr.key("s");
     await expect(herdr).toShowInMod(popup, "step:done");
     await herdr.key("Return");
-    await expect(herdr).not.toShowOverlay(mod);
+    await expectNoDialog(herdr);
   });
   await journey.you("open-palette-done", "Later, you open the palette and type “Voice: settings”", async () => {
     await herdr.key("p", "Control_L", "Shift_L");

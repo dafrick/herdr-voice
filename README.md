@@ -30,8 +30,7 @@ unzip herdr-voice-<version>.zip -d ~/.config/herdr-app/mods/herdr-voice
 herdr-app check ~/.config/herdr-app/mods/herdr-voice   # checks that herdr-app can load the mod
 ```
 
-Then open Herdr's palette and run "Voice: start or finish". The first time, it opens setup, which installs Earful and
-a speech model for you.
+Then open Herdr's palette and run "Voice: setup", which installs Earful and a speech model for you.
 
 **NixOS.** The Earful that setup downloads cannot find `libasound.so.2` there, so install Earful with Nix first and
 keep it on PATH; setup then uses it. Use the Earful version that release's notes name. It builds from source, which
@@ -49,13 +48,16 @@ How to use the mod: [its README](modules/herdr-voice/README.md).
 
 ## Uninstall
 
-With Herdr App closed:
+Run "Voice: uninstall" from Herdr's palette. It asks whether to delete Earful and its speech models too, removes
+what setup added and then the mod, and says what it removed. An `earful` you installed yourself stays.
 
-1. Delete `~/.config/herdr-app/mods/herdr-voice/`, and the `herdr-voice.toggle` line in
-   `~/.config/herdr-app/keys.json`.
-2. In `~/.config/herdr-app/layouts/`, delete the copies setup made of Herdr's layouts (`main-mic.json`,
-   `terminals-key.json` and the other `*-mic.json` and `*-key.json`), and the `herdr-voice-mic` float in your own
-   layouts.
+By hand, with Herdr App closed:
+
+1. Delete `~/.config/herdr-app/mods/herdr-voice/`, and the `herdr-voice.*` lines in `~/.config/herdr-app/keys.json`.
+2. In `~/.config/herdr-app/layouts/`, delete the copies setup made of Herdr's layouts (`main-herdr-voice.json` and
+   the other `*-herdr-voice.json`; older versions made `main-mic.json`, `terminals-key.json` and the other `*-mic.json`
+   and `*-key.json`), and the `herdr-voice-mic` float in your own layouts. In `~/.config/herdr-app/settings.json`,
+   delete each deleted copy's entry under `layouts` (`"main-herdr-voice": {…}`, `"main-mic": {…}`).
 3. Stop Earful: `~/.local/share/earful/bin/current/earful service stop` if setup installed it, else `earful service
    stop`. Then delete `~/.local/share/earful/` (Earful and its models) and `~/.config/earful/`. If you installed
    Earful with Nix, also run `nix profile remove earful`.

@@ -3,6 +3,23 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- "Voice: uninstall" in the palette removes herdr-voice. It asks once, "Also delete Earful and its speech models?",
+  then removes what setup and the settings added, each only if it is still the mod's: the key in `keys.json`, the
+  layout copies (older versions' too) and their options in `settings.json`, the mic in your own layouts, Earful's
+  service if setup installed it and, if you said yes, Earful's folders. It says what it removed, then deletes the
+  mod. An `earful` you installed yourself (with Nix, say) is never removed.
+- Setup's copies of Herdr's layouts are now named `main-herdr-voice`, `terminals-herdr-voice` and so on. When that
+  name is taken by something that is not the mod's (a layout, or options a deleted copy left in `settings.json`), the
+  copy is `main-herdr-voice-2`, and so on: "Add the mic" no longer fails with "main-mic already has layout options in
+  settings.json". Copies made by older versions (`main-mic`, `terminals-key`) keep working.
+- The palette has "Voice: setup", which opens setup, also to run it again. "Voice: start or finish" is now "Voice:
+  start/stop dictation" (still `herdr-voice.toggle`, so your key keeps working). Until setup has ended, "Voice:
+  settings" and the mod's other entries open setup instead of failing, once setup has been opened; on a fresh install
+  only "Voice: setup" works, as Herdr runs no other entry before the mod has run.
+- The README's manual uninstall steps include the copies' entries in `settings.json`.
+
 ## 0.1.4
 
 A release of herdr-voice for Earful 0.1.1, which adds the `large-v3-turbo` model, and with a new card on the

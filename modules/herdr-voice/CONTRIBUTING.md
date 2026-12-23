@@ -7,7 +7,7 @@ This guide is for anyone who changes the herdr-voice mod, person or agent. The r
 
 | Path | What it holds |
 |---|---|
-| `mod/` | The mod as released: `main.js` (the inline mic), `popup.js` (last result and settings), `setup.js` (first-run setup), `mod.json`, `keys.json` (the suggested key), `icons/`. |
+| `mod/` | The mod as released: `main.js` (the inline mic), `popup.js` (last result and settings), `setup.js` (first-run setup), `uninstall-dialog.js` ("Voice: uninstall"), `mod.json`, `keys.json` (the suggested key), `icons/`. |
 | `mod/lib/` | The parts that import nothing from herdr, so Node tests them (`tests/unit/`). `protocol.js` is generated. |
 | `scripts/` | `protocol.ts`, which generates `mod/lib/protocol.js` from Earful's schema. |
 | `tests/journeys/` | The user journeys; how to run them is in [their README](tests/journeys/README.md). |

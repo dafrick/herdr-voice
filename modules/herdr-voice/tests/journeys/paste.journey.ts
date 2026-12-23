@@ -5,7 +5,7 @@
 // bracketed paste.
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey, Script } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, clickMic, mod, openAgent, options } from "./helpers.ts";
+import { agentReady, clickMic, expectNoDialog, mod, openAgent, options } from "./helpers.ts";
 
 /** The hidden copy "Skip, use the key" places: it draws nothing, so messages come as herdr notifications. */
 const keyOnly = { ...options, floating: { main: [{ id: "herdr-voice-mic", content: { mod, props: { journey: true, hidden: true } }, edge: "bottom", align: "end" }] } };
@@ -143,7 +143,7 @@ test.describe("J1.3 When it can't paste as is", () => {
       let other = "";
       await journey.you("open-other-popup", "You open another agent, then the settings from the palette", async () => {
         await herdr.key("Escape");
-        await expect(herdr).not.toShowOverlay(mod);
+        await expectNoDialog(herdr);
         other = await openAgent(herdr);
         await herdr.do(`${mod}.popup`);
         await expect(herdr).toShowOverlay(mod);

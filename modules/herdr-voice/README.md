@@ -12,8 +12,9 @@ Install, NixOS and uninstall: the [root README](../../README.md#install).
 
 ## First run
 
-The palette's "Voice: start or finish" opens setup until setup has ended; "Run setup again" in the settings brings it
-back.
+The palette's "Voice: setup" opens setup, also to run it again. Until setup has ended, the mod's other palette
+entries open it too, once something of the mod runs (on a fresh install, only "Voice: setup" does: Herdr runs no
+other entry before the mod has run).
 
 ![Setup: five steps, starting with installing the dictation service](docs/setup.png)
 
@@ -25,7 +26,7 @@ goes into your `keys.json` and never replaces a key you use.
 
 Ctrl+Space starts a dictation in the focused terminal and, pressed again, finishes it. To change the key, use
 "Toggle key" in the settings, or edit your own `keys.json` (section `global`); the mod's commands are
-`herdr-voice.toggle`, `herdr-voice.cancel` and `herdr-voice.popup`.
+`herdr-voice.toggle` ("Voice: start/stop dictation" in the palette), `herdr-voice.cancel` and `herdr-voice.popup`.
 
 The mic sits at the bottom right of the terminal area. It is optional: without it, the key still dictates, and the
 dictation's progress and messages show in the same spot.
@@ -34,15 +35,15 @@ What it writes, and how to undo it:
 - **Your own layouts:** one invisible float (`herdr-voice-mic`) in `layouts/<name>.json` in herdr's folder. "Not
   here" takes it out and keeps it out until you choose "Add the mic" in that layout.
 - **Herdr's "Terminals" and "Herdr 98"** take no changes, so herdr shows a copy of them instead, with the spot:
-  "Terminals + key" (`layouts/terminals-key.json`). It is written once and then left as you make it. To remove it,
+  "Terminals + key" (`layouts/terminals-herdr-voice.json`). It is written once and then left as you make it. To remove it,
   choose "Not here" there, then delete the file.
 - **Herdr's own "Herdr"** gets no spot: herdr's "next layout" starts from it, and a copy would make it skip
   layouts. There the key still dictates, and herdr's notifications show its progress instead: no level meter or
   countdown, and they appear where herdr puts notifications. Use "Add the mic" ("Herdr + mic",
-  `layouts/main-mic.json`) for the mic and its spot. To stop this, run "Voice: no mic spot in this layout" from the
+  `layouts/main-herdr-voice.json`; `-2` and on when that name is taken) for the mic and its spot. To stop this, run "Voice: no mic spot in this layout" from the
   palette there; "Add the mic" undoes it.
-A layout herdr starts on that never had a copy of the mod has no spot yet; there "Voice: start or finish" offers
-"Add the mic".
+A layout herdr starts on that never had a copy of the mod has no spot yet; there "Voice: setup" offers "Add the mic".
+"Voice: uninstall" removes all of it.
 
 ## When a note's button is not enough
 

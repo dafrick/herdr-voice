@@ -9,13 +9,15 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, exec, keys, layout, layouts, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
+import { appHome, exec, keys, layout, layouts, openOverlay, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
 import { Reconnects, connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful, serviceState, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
 import { PRACTICE_KEY, PRACTICE_MS, PRACTICE_SESSION_KEY } from "./lib/leader.js";
 import { BUILT_IN, NOTICE, copyTitle, micIn, placeMic } from "./lib/placement.js";
+import { readManifest, recordCopy, recordEarful, recordFloat, recordKey } from "./lib/manifest.js";
+import { dropOptions } from "./lib/uninstall.js";
 import { deviceRows } from "./lib/devicetest.js";
 import { LEVELS_MS, Redraw } from "./lib/redraw.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
@@ -25,6 +27,66 @@ import { FlatWatch, SENTENCE, acceptDevices, coach, doneLine, downloadFailure, e
 const ICON = (name) => `mods/herdr-voice/icons/${name}.svg`;
 /** Set once setup has ended (practice done or skipped), so the popup then opens at the last result. */
 export const SETUP_DONE_KEY = "herdr-voice.setup-done";
+
+/**
+ * herdr's layouts as lib/placement.js uses them (placeMic, keepSlot, leaveOut): the commands, the layout files read
+ * and written (only if unchanged since read), settings.json's text and the clearing of a copy's stale options
+ * there, and the manifest (lib/manifest.js) the copies and floats are recorded in (add-uninstall design 1 and 2).
+ */
+export function placementIO(sleep) {
+  const home = appHome();
+  const path = (name) => `${home}/layouts/${name}.json`;
+  const settingsPath = `${home}/settings.json`;
+  const store = { shared, setShared };
+  return {
+    run,
+    layout,
+    layouts,
+    shared,
+    setShared,
+    sleep,
+    read: async (name) => {
+      try {
+        const text = await readTextFile(path(name));
+        return text == null ? null : { text, tree: JSON.parse(text) };
+      } catch {
+        return null;
+      }
+    },
+    write: (name, tree, expected) => writeTextFile(path(name), `${JSON.stringify(tree, null, 2)}\n`, expected),
+    settingsText: () => readTextFile(settingsPath).catch(() => null),
+    manifest: () => readManifest(shared),
+    dropOptions: (name) => dropOptions({ readTextFile, writeTextFile }, settingsPath, name),
+    record: (c) => (c.copy ? recordCopy(store, c.copy, c.base) : recordFloat(store, c.float)),
+  };
+}
+
+/** Puts the toggle on `key` in keys.json and records it in the manifest, with whether keys.json had a `global`. */
+export async function bindToggle(key) {
+  const file = `${appHome()}/keys.json`;
+  let hadGlobal = true;
+  try {
+    const text = await readTextFile(file);
+    hadGlobal = Boolean(text && text.trim() && JSON.parse(text)?.global);
+  } catch {
+    // writeToggleKey says what is wrong with the file.
+  }
+  await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
+  recordKey({ shared, setShared }, key, { createdGlobal: !hadGlobal });
+}
+
+/**
+ * Opens the mod's kept, empty window that answers its commands until setup has ended (main.js Listener). Opening it
+ * again replaces it, in its place.
+ */
+export function openListener(journey = false) {
+  openOverlay({ mod: "herdr-voice", kind: "window", frame: "none", key: "herdr-voice-listener", keep: true, props: { view: "listener", journey } });
+}
+
+/** The mod installed Earful into its data folder: recorded, so uninstall stops it (add-uninstall design 3). */
+export function recordInstall() {
+  recordEarful({ shared, setShared });
+}
 /** The model setup suggests: small, multilingual, good enough on a laptop CPU (design 6). */
 const SUGGESTED_MODEL = "base";
 
@@ -297,6 +359,7 @@ export class SetupFlow {
     const ok = await this.update.run({ exec, lock: this.lock, dataHome: () => dataHome(exec), found: this.found, notify: () => cx.notify() });
     if (!ok && !this.found?.ok) this.error = this.update.failed;
     if (ok) {
+      recordInstall();
       this.found = await resolveEarful(exec, { pinned: this.lock.version });
       // Let go of the old service's connection, so its close starts no second one (connect's own reconnect).
       const old = this.client;
@@ -355,7 +418,7 @@ export class SetupFlow {
 
   async bindKey(key, cx) {
     try {
-      await writeToggleKey({ appHome, readTextFile, writeTextFile }, key);
+      await bindToggle(key);
     } catch (e) {
       this.error = keyErrorText(e);
     }
@@ -368,7 +431,7 @@ export class SetupFlow {
     try {
       // "Skip, use the key" says once, after setup, where dictation shows (design 24).
       const notice = hidden ? NOTICE.skipped : null;
-      await placeMic({ run, layout, layouts, shared, setShared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice, journey: Boolean(this.owner.journey) });
+      await placeMic(placementIO((ms) => cx.sleep(ms)), { hidden, notice, journey: Boolean(this.owner.journey) });
     } catch (e) {
       this.error = `Couldn't change the layout: ${e?.message ?? e}`;
     }

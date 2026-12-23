@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, dictateInSlot, expectEmptySlot, expectSlot, mod, openSettings, options, palette, popup, pressMessageButton, sharedValue } from "./helpers.ts";
+import { agentReady, dictateInSlot, expectEmptySlot, expectNoDialog, expectSlot, mod, openSettings, options, palette, popup, pressMessageButton, sharedValue } from "./helpers.ts";
 
 test.use({ journeyOptions: { ...options, shared: { "herdr-voice.setup-done": true } } });
 
@@ -87,7 +87,7 @@ test.describe("J1.8 Without the mic", () => {
     });
     await journey.you("close-settings-again", "You close the settings", () => herdr.key("Escape"));
     await journey.check("removed-empty", "The spot is empty; the note does not come back", async () => {
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
       await expectEmptySlot(herdr);
     });
     await dictateInSlot(herdr, journey, earful, terminal, text, "removed");
@@ -126,7 +126,7 @@ test.describe("J1.8 Without the mic", () => {
     const terminal = await agentReady(herdr, journey);
     await journey.you("switch-terminals", "You switch to herdr's own layout “Terminals”", { branch: "herdr's layout" }, () => herdr.do("layout.switch", { name: "terminals" }));
     await journey.check("terminals-copy-notice", "herdr shows your copy “Terminals + key” (herdr's own takes no changes); a note says it has no mic", async () => {
-      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowLayout("terminals-herdr-voice");
       await expectSlot(herdr, "This layout has no mic · the key still dictates");
       await expect(herdr).toShowInMod(mod, "Add the mic");
       await expect(herdr).toShowInMod(mod, "Not here");
@@ -139,7 +139,7 @@ test.describe("J1.8 Without the mic", () => {
       await herdr.do("layout.switch", { name: "terminals" });
     });
     await journey.outcome("no-second-notice", "Your copy again, and no second note, even after a while: the spot stays empty", async () => {
-      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowLayout("terminals-herdr-voice");
       // Past one heartbeat of the new copy (HEARTBEAT_MS), which is when a due notice would show.
       await new Promise((r) => setTimeout(r, 6500));
       await expect(herdr).not.toShowInMod(mod, "This layout has no mic");
@@ -151,10 +151,10 @@ test.describe("J1.8 Without the mic", () => {
       await herdr.key("a");
     });
     await journey.outcome("mic-on-terminals-copy", "The mic is in your copy", async () => {
-      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowLayout("terminals-herdr-voice");
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
       await herdr.key("Escape");
-      await expect(herdr).not.toShowOverlay(mod);
+      await expectNoDialog(herdr);
     });
     await journey.you("away-and-back-mic", "You switch to the journey's layout and back to “Terminals”", async () => {
       await herdr.do("layout.switch", { name: "journey" });
@@ -162,7 +162,7 @@ test.describe("J1.8 Without the mic", () => {
       await herdr.do("layout.switch", { name: "terminals" });
     });
     await journey.outcome("mic-kept", "Your copy, with the mic you added: nothing undid it", async () => {
-      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowLayout("terminals-herdr-voice");
       await new Promise((r) => setTimeout(r, 1500));
       await expect(herdr).toShowInMod(mod, "mic");
       await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
@@ -264,7 +264,7 @@ test.describe("J1.8 Without the mic", () => {
     await recordOnMain(herdr, journey, earful, terminal, "switch");
     await journey.you("switch-recording", "You switch to herdr's “Terminals” while you dictate", { branch: "switch while recording" }, () => herdr.do("layout.switch", { name: "terminals" }));
     await journey.check("switch-toast-gone", "herdr shows “Terminals + key”; the notification is gone", async () => {
-      await expect(herdr).toShowLayout("terminals-key");
+      await expect(herdr).toShowLayout("terminals-herdr-voice");
       await expect(herdr).not.toShowOverlay("toast");
     });
     await journey.you("finish-after-switch", "You press Ctrl+Space in the agent's pane to finish", async () => {
@@ -323,7 +323,7 @@ test.describe("J1.8 Without the mic", () => {
     });
     await journey.outcome("every-layout", "Every layout comes in turn, “Herdr” itself among them; none is skipped", async () => {
       await expect(herdr).toShowLayout(shown[shown.length - 1]);
-      const base = (n: string) => n.replace(/-(mic|key)$/, "");
+      const base = (n: string) => n.replace(/-herdr-voice(-\d+)?$/, "").replace(/-(mic|key)$/, "");
       for (const name of ["main", "journey", "terminals", "win98"]) expect(shown.map(base), `${name} in ${shown.join(", ")}`).toContain(name);
       expect(shown, "“Herdr” is shown as itself").toContain("main");
     });
