@@ -108,6 +108,11 @@ and dark.
   after setup the mic's spot in a layout switched to: the person's own layout file, or a new
   `layouts/<name>-key.json` copy of herdr's Terminals or Herdr 98, each written only if unchanged since read). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
   and nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
+  Network use, all of it: (1) the download of the Earful release pinned in `earful.lock.json` (setup's install, or
+  "Update Earful"), from this project's GitHub release, checked against its pinned SHA-256; (2) the speech models the person picks (in setup's
+  model step or the settings), with a small voice activity model alongside the first, which Earful downloads over
+  HTTPS from Hugging Face (`huggingface.co`, files pinned to one commit, each checked against its pinned SHA-256);
+  (3) the WebSocket to Earful on `127.0.0.1`, which never leaves the machine. Nothing else; audio is never sent.
 - **Earful** (https://github.com/dafrick/herdr-voice, release tarball `earful-<version>-linux-<arch>.tar.gz`) does
   the recording and speech to text with OpenAI's Whisper models. Dictation does not work without it. The mod uses an
   `earful` on PATH when its protocol is compatible (protocol 1), else one in `~/.local/share/earful/bin/current/`.
@@ -121,7 +126,8 @@ and dark.
 - The mod needs Earful and a Whisper model, or pressing the key opens setup. The Earful install needs a release
   pinned in `earful.lock.json`. Without one the install step says to put `earful` on PATH.
   A build that skips this seems broken. Earful: Linux x86_64 or aarch64, glibc 2.35+, ALSA. On NixOS the release
-  tarball cannot find `libasound.so.2`; there Earful comes from the repo's Nix package, on PATH.
+  tarball cannot find `libasound.so.2`; there Earful comes from the repo's Nix package, on PATH
+  (`nix profile install`, which builds it from source in a few minutes).
 - `mod.json` has `"place": "none"`: the mic is in no layout until setup places it with `layout.set`. Never edit a
   built-in layout in place; make a copy first.
 - Mods have no `setTimeout`; use `cx.sleep` for timers. Herdr's `WebSocket` has `read()`, not events, so the mod
@@ -129,8 +135,9 @@ and dark.
 - Never submit the text; never type into a terminal other than the one the dictation started in.
 - The recording limit is 300 s by default (Earful's `limit_s`). If Earful stops during a recording the mic says
   "Dictation lost · Earful stopped".
-- No recording is stored; do not add audio storage. The only network access is setup's download of the pinned
-  Earful release from GitHub, checked against the SHA-256 in `earful.lock.json`; add no other remote call.
+- No recording is stored; do not add audio storage. The only network access is the Earful release from GitHub
+  and the speech models the person picks from Hugging Face, both checked against pinned SHA-256s, plus the
+  localhost WebSocket to Earful; add no other remote call.
 
 ## Done when
 
