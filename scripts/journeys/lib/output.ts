@@ -9,7 +9,7 @@ import { basename, dirname, join, relative } from "node:path";
 import type { Graph } from "./graph.ts";
 import { files, renderIndex, renderStoryboard } from "./storyboard.ts";
 import type { RunInfo } from "./storyboard.ts";
-import type { Header, Picture, Rect } from "../journey.ts";
+import type { Board, Header, Picture, Rect } from "../journey.ts";
 
 /** How far two screenshots of the same step may differ and still count as the same. */
 export const tolerance = {
@@ -40,6 +40,7 @@ export interface GifLook {
   ring?: Rect;
   scale?: number;
   header?: Header;
+  board?: Board;
 }
 
 /** A GIF picture's default width: README width. */
@@ -59,6 +60,8 @@ export interface Tools {
   apng(frames: Frame[], out: string, look: GifLook): Promise<void>;
   /** Writes one frame as a PNG, cropped and scaled as `look` says, with its ring. */
   still(frame: Frame, out: string, look: GifLook): Promise<void>;
+  /** Writes a board (`look.board`) as a PNG, from one frame per panel, in order. */
+  board(frames: Frame[], out: string, look: GifLook): Promise<void>;
 }
 
 /** How many GIFs are made at once: one per core, at most eight (each runs ImageMagick, then ffmpeg). */
@@ -195,6 +198,9 @@ export const realTools: Tools = {
   still(frame, out, look) {
     return writeStill(frame, out, look);
   },
+  board(frames, out, look) {
+    return writeBoard(frames, out, look);
+  },
 };
 
 /**
@@ -224,12 +230,97 @@ export function ringPoints(r: Rect, steps = 72): [number, number][] {
 /** A mouse pointer's arrow, its tip at the origin, 20 pixels tall at scale 1. */
 const arrow: [number, number][] = [[0, 0], [0, 17], [4.2, 13.2], [7, 19.6], [9.8, 18.4], [7.1, 12.2], [12.6, 12.2]];
 
-/** The header's fonts: the dev shell's pinned monospace font (nix/shell.nix), regular and bold. */
-function headerFont(bold: boolean | undefined): string {
-  const name = bold ? "EARFUL_JOURNEY_MONO_BOLD_FONT" : "EARFUL_JOURNEY_MONO_FONT";
+/** A font the dev shell pins (nix/shell.nix), by the variable that names its file. */
+function pinnedFont(name: string): string {
   const font = process.env[name];
   if (!font) throw new Error(`${name} is not set; run journeys in the dev shell (nix develop)`);
   return font;
+}
+
+/** The header's fonts: the dev shell's pinned monospace font, regular and bold. */
+function headerFont(bold: boolean | undefined): string {
+  return pinnedFont(bold ? "EARFUL_JOURNEY_MONO_BOLD_FONT" : "EARFUL_JOURNEY_MONO_FONT");
+}
+
+/** The ring's and the arrows' red pen. */
+const pen = "#e0312b";
+
+/** The colour of a picture's pixel, as `#rrggbb`. */
+function pixelColour(file: string, x: number, y: number): string {
+  const p = rgb(file);
+  const at = (y * p.width + x) * 3;
+  return `#${[...p.data.subarray(at, at + 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const tenth = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * An arrow as if drawn by hand: a shaft from `from` to `to`, bowed to the left of its way (up, for one drawn left to
+ * right) by a tenth of its length and wobbling a little, and a head of two strokes back from the tip. Fixed numbers,
+ * so every run draws the same pixels.
+ */
+export function arrowPoints(from: [number, number], to: [number, number], steps = 32): { shaft: [number, number][]; head: [number, number][] } {
+  const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  const length = Math.hypot(dx, dy);
+  // The unit normal to the left of the way, and the quadratic curve's control point, twice the bow out.
+  const [nx, ny] = [dy / length, -dx / length];
+  const bow = length * 0.1;
+  const control = [(from[0] + to[0]) / 2 + nx * 2 * bow, (from[1] + to[1]) / 2 + ny * 2 * bow];
+  const shaft = Array.from({ length: steps + 1 }, (_, i): [number, number] => {
+    const t = i / steps;
+    const wobble = length * 0.012 * Math.sin(9 * t + 1) * Math.sin(Math.PI * t);
+    const x = (1 - t) ** 2 * from[0] + 2 * t * (1 - t) * control[0] + t ** 2 * to[0] + nx * wobble;
+    const y = (1 - t) ** 2 * from[1] + 2 * t * (1 - t) * control[1] + t ** 2 * to[1] + ny * wobble;
+    return [tenth(x), tenth(y)];
+  });
+  // Back along the curve's way at the tip, turned 27 degrees either side.
+  const [bx, by] = [control[0] - to[0], control[1] - to[1]];
+  const back = Math.hypot(bx, by);
+  const size = Math.min(26, Math.max(14, length * 0.11));
+  const stroke = (turn: number): [number, number] => {
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    return [tenth(to[0] + (size * (bx * c - by * s)) / back), tenth(to[1] + (size * (bx * s + by * c)) / back)];
+  };
+  return { shaft, head: [stroke(0.47), [to[0], to[1]], stroke(-0.47)] };
+}
+
+/**
+ * The ImageMagick arguments that draw a board (`look.board`) from one frame per panel: the canvas in the first
+ * panel's background, each panel cropped and placed, the arrows over them, their labels, then the header's lines.
+ */
+export function boardArgs(frames: Frame[], look: GifLook): string[] {
+  const board = look.board;
+  if (!board) throw new Error("boardArgs needs a look with a board");
+  const n = board.panels.length;
+  if (frames.length !== n) throw new Error(`a board of ${n} panels needs ${n} screenshots, not ${frames.length}`);
+  const first = board.panels[0].crop;
+  const args = ["-size", `${board.width}x${board.height}`, `xc:${pixelColour(frames[0].file, first.x, first.y)}`];
+  board.panels.forEach(({ crop, at }, i) => {
+    args.push("(", frames[i].file, "+repage", "-crop", `${crop.width}x${crop.height}+${crop.x}+${crop.y}`, "+repage", ")", "-geometry", `+${at[0]}+${at[1]}`, "-composite");
+  });
+  const width = tenth(board.width / 180);
+  const line = (pts: [number, number][]) => `stroke-linecap round stroke-linejoin round polyline ${pts.map(([x, y]) => `${x},${y}`).join(" ")}`;
+  const sign = (v: number) => (v < 0 ? `${v}` : `+${v}`);
+  for (const arrow of board.arrows) {
+    const { shaft, head } = arrowPoints(arrow.from, arrow.to);
+    args.push("-fill", "none", "-stroke", pen, "-strokewidth", String(width), "-draw", line(shaft), "-draw", line(head));
+  }
+  for (const arrow of board.arrows) {
+    // Centred above the shaft's highest point, tilted a little as a hand writes.
+    const { shaft } = arrowPoints(arrow.from, arrow.to);
+    const top = Math.min(...shaft.map(([, y]) => y));
+    const x = Math.round((arrow.from[0] + arrow.to[0]) / 2 - board.width / 2);
+    const y = Math.round(top - width * 2 - arrow.size * 0.5 - board.height / 2);
+    args.push("-stroke", "none", "-fill", pen, "-font", pinnedFont("EARFUL_JOURNEY_HAND_FONT"), "-pointsize", String(arrow.size), "-gravity", "center",
+      "-annotate", `-3x-3${sign(x)}${sign(y)}`, arrow.label);
+  }
+  if (look.header) {
+    args.push("-stroke", "none", "-gravity", "northwest");
+    for (const l of look.header.lines) {
+      args.push("-font", headerFont(l.bold), "-pointsize", String(l.size), "-fill", l.colour, "-annotate", `+${look.header.x}+${l.y}`, l.text);
+    }
+  }
+  return args;
 }
 
 /**
@@ -248,9 +339,7 @@ export function drawArgs(f: Frame, look?: GifLook): string[] {
     [ox, oy] = [-look.crop.x, -look.crop.y];
   }
   if (look?.canvas) {
-    const p = rgb(f.file);
-    const at = ((look.crop?.y ?? 0) * p.width + (look.crop?.x ?? 0)) * 3;
-    const colour = `#${[...p.data.subarray(at, at + 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const colour = pixelColour(f.file, look.crop?.x ?? 0, look.crop?.y ?? 0);
     const { width, centre } = look.canvas;
     const height = look.canvas.height - (look.header?.height ?? 0);
     const sign = (v: number) => (v < 0 ? `${v}` : `+${v}`);
@@ -262,7 +351,7 @@ export function drawArgs(f: Frame, look?: GifLook): string[] {
   const xy = (x: number, y: number) => `${Math.round((x + ox) * 10) / 10},${Math.round((y + oy) * 10) / 10}`;
   if (look?.ring) {
     const pts = ringPoints(look.ring).map(([x, y]) => xy(x, y)).join(" ");
-    args.push("-fill", "none", "-stroke", "#e0312b", "-strokewidth", String(Math.round(4 * k * 10) / 10),
+    args.push("-fill", "none", "-stroke", pen, "-strokewidth", String(Math.round(4 * k * 10) / 10),
       "-draw", `stroke-linecap round stroke-linejoin round polyline ${pts}`);
   }
   if (f.pointer) {
@@ -283,15 +372,25 @@ export function drawArgs(f: Frame, look?: GifLook): string[] {
 
 /** The arguments that scale a drawn and cropped frame to the look's width, when it differs. */
 function resizeArgs(look: GifLook): string[] {
-  const natural = look.canvas?.width ?? look.crop?.width ?? 1100;
+  const natural = look.board?.width ?? look.canvas?.width ?? look.crop?.width ?? 1100;
   return look.width === natural ? [] : ["-filter", "Lanczos", "-resize", `${look.width}x`];
 }
 
 /** A still picture: the frame drawn, cropped and scaled, as a 24-bit PNG without timestamps (the same bytes each run). */
-export async function writeStill(f: Frame, out: string, look: GifLook): Promise<void> {
+export function writeStill(f: Frame, out: string, look: GifLook): Promise<void> {
+  return writePng(drawArgs(f, look), out, look);
+}
+
+/** A board (`look.board`): drawn from its panels' frames and scaled, as a still is. */
+export function writeBoard(frames: Frame[], out: string, look: GifLook): Promise<void> {
+  return writePng(boardArgs(frames, look), out, look);
+}
+
+/** Writes what `draw` draws, scaled to the look's width, as a 24-bit PNG without timestamps (the same bytes each run). */
+async function writePng(draw: string[], out: string, look: GifLook): Promise<void> {
   const partial = join(dirname(out), `.${basename(out)}.${process.pid}.png`);
   try {
-    const r = await toolAsync("magick", [...drawArgs(f, look), ...resizeArgs(look), "-alpha", "off", "-strip", "-define", "png:exclude-chunks=date,time",
+    const r = await toolAsync("magick", [...draw, ...resizeArgs(look), "-alpha", "off", "-strip", "-define", "png:exclude-chunks=date,time",
       `png24:${partial}`]);
     if (r.status !== 0) throw new Error(`magick could not write ${out}: ${r.output}`);
     renameSync(partial, out);
@@ -510,6 +609,7 @@ async function writePictures(outDir: string, pictures: Pictures, shots: Map<stri
       const next = join(tmp, basename(out));
       if (job.picture.kind === "gif") await tools.gif(frames, next, job.look);
       else if (job.picture.kind === "apng") await tools.apng(frames, next, job.look);
+      else if (job.picture.kind === "board") await tools.board(frames, next, job.look);
       else await tools.still(frames[0], next, job.look);
       if (existsSync(out) && readFileSync(out).equals(readFileSync(next))) continue;
       mkdirSync(dirname(out), { recursive: true });
@@ -607,10 +707,10 @@ function apngFrames(file: string, dir: string): { files: string[]; delays: numbe
 
 /**
  * How a fresh picture differs from the committed one, or null when it does not (`gifDifference` for an animation;
- * a still must be the same picture within `tolerance`).
+ * a still or a board must be the same picture within `tolerance`).
  */
 export function pictureDifference(kind: Picture["kind"], committed: string, fresh: string, tools: Pick<Tools, "similar"> = realTools): string | null {
-  if (kind !== "still") return gifDifference(committed, fresh, tools, kind === "apng" ? apngFrames : gifFrames);
+  if (kind === "gif" || kind === "apng") return gifDifference(committed, fresh, tools, kind === "apng" ? apngFrames : gifFrames);
   return tools.similar(committed, fresh) ? null : "it differs beyond the screenshot tolerance";
 }
 

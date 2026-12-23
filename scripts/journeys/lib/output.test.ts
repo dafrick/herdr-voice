@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeTree } from "../../lib/fixture.ts";
 import { mergeGraph } from "./graph.ts";
 import type { StepRecord } from "./graph.ts";
-import { decodeCache, drawArgs, explainDifference, gifDifference, inPool, pictureDifference, realTools, ringPoints, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
+import { arrowPoints, boardArgs, decodeCache, drawArgs, explainDifference, gifDifference, inPool, pictureDifference, realTools, ringPoints, sharedStepDifferences, writeGif, writeJourneys } from "./output.ts";
 import type { GifLook, Pictures, Tools } from "./output.ts";
 
 const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "you", title: `Step ${id}`, checks: [], ...extra });
@@ -34,6 +34,10 @@ const fake: Tools & { gifs: number; captions: string[]; looks: (GifLook | undefi
   async still(frame, out, look) {
     this.looks.push(look);
     writeFileSync(out, `still:${readFileSync(frame.file, "utf8")}`);
+  },
+  async board(frames, out, look) {
+    this.looks.push(look);
+    writeFileSync(out, `board:${frames.map((f) => readFileSync(f.file, "utf8")).join("|")}`);
   },
 };
 
@@ -169,6 +173,7 @@ function samplePictures(dir: string): Pictures {
       { journey: "sample", picture: { file: "docs/demo.gif", kind: "gif" }, look, frames },
       { journey: "sample", picture: { file: "preview.png", kind: "apng" }, look, frames: frames.map((f, i) => (i === 1 ? { ...f, pointer: [3, 4] as [number, number] } : f)) },
       { journey: "sample", picture: { file: "docs/open.png", kind: "still", step: "open" }, look, frames: [frames[0]] },
+      { journey: "sample", picture: { file: "docs/board.png", kind: "board" }, look, frames: [frames[2], frames[0]] },
     ],
   };
 }
@@ -184,6 +189,7 @@ test("pictures: frames inside steps with their times and pointers, kept next to 
   assert.equal(readFileSync(join(pictures.dir, "docs/demo.gif"), "utf8"), "o|t@80|h@2000");
   assert.equal(readFileSync(join(pictures.dir, "preview.png"), "utf8"), "apng:o|t@80^3,4|h@2000");
   assert.equal(readFileSync(join(pictures.dir, "docs/open.png"), "utf8"), "still:o");
+  assert.equal(readFileSync(join(pictures.dir, "docs/board.png"), "utf8"), "board:h|o", "a board gets every panel's screenshot, in order");
   assert.deepEqual(fake.looks.at(-1), { width: 800 });
   // Within tolerance: nothing changes, the pictures included.
   const again = shotsDir({ open: "o", hello: "h\nnoise", "hello.1": "t\nnoise", waved: "w" });
@@ -436,6 +442,89 @@ test("an APNG keeps each frame's time, crop and width, its first frame is a stil
   assert.doesNotMatch(pixel(20, 150), /black|gray\(0\)|srgb\(0,0,0\)/);
 });
 
+test("a hand-drawn arrow runs from its start to its end, bowed up a little, its head two strokes back from the tip, the same every time", () => {
+  const { shaft, head } = arrowPoints([100, 200], [300, 200]);
+  assert.deepEqual(arrowPoints([100, 200], [300, 200]), { shaft, head });
+  assert.deepEqual(shaft[0], [100, 200]);
+  assert.deepEqual(shaft.at(-1), [300, 200]);
+  const top = Math.min(...shaft.map(([, y]) => y));
+  assert.ok(top < 190 && top > 160, `bowed up a little (${top})`);
+  assert.ok(shaft.every(([x], i) => i === 0 || x > shaft[i - 1][0]), "always moving on towards the tip");
+  assert.equal(head.length, 3);
+  assert.deepEqual(head[1], [300, 200], "the head's strokes meet at the tip");
+  for (const [x] of [head[0], head[2]]) assert.ok(x < 300 && x > 260, `a stroke back from the tip (${x})`);
+  assert.ok(head[0][1] < 200 !== head[2][1] < 200, "one stroke on each side");
+});
+
+test("a board: panels cropped and placed on a canvas of the first panel's background, then arrows, labels and the header", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const env = { EARFUL_JOURNEY_MONO_FONT: process.env.EARFUL_JOURNEY_MONO_FONT, EARFUL_JOURNEY_MONO_BOLD_FONT: process.env.EARFUL_JOURNEY_MONO_BOLD_FONT, EARFUL_JOURNEY_HAND_FONT: process.env.EARFUL_JOURNEY_HAND_FONT };
+  process.env.EARFUL_JOURNEY_MONO_FONT = "/fonts/regular.ttf";
+  process.env.EARFUL_JOURNEY_MONO_BOLD_FONT = "/fonts/bold.ttf";
+  process.env.EARFUL_JOURNEY_HAND_FONT = "/fonts/hand.ttf";
+  try {
+    const dir = makeTree({});
+    const [a, b] = [join(dir, "a.png"), join(dir, "b.png")];
+    spawnSync("magick", ["-size", "1100x705", "xc:#17191c", a]);
+    spawnSync("magick", ["-size", "1100x705", "xc:#ffffff", b]);
+    const board = {
+      width: 600, height: 375,
+      panels: [{ step: "a", crop: { x: 10, y: 20, width: 100, height: 50 }, at: [40, 200] as [number, number] }, { step: "b", crop: { x: 0, y: 0, width: 80, height: 50 }, at: [400, 200] as [number, number] }],
+      arrows: [{ from: [160, 225] as [number, number], to: [360, 225] as [number, number], label: "go on", size: 30 }],
+    };
+    const header = { height: 0, x: 40, lines: [{ text: "name", size: 40, colour: "#ffffff", bold: true, y: 10 }] };
+    const args = boardArgs([{ file: a, caption: "" }, { file: b, caption: "" }], { width: 600, board, header });
+    assert.deepEqual(args.slice(0, 3), ["-size", "600x375", "xc:#17191c"]);
+    const panels = args.flatMap((x, i) => (x === "-composite" ? [args.slice(i - 9, i)] : []));
+    assert.deepEqual(panels, [
+      ["(", a, "+repage", "-crop", "100x50+10+20", "+repage", ")", "-geometry", "+40+200"],
+      ["(", b, "+repage", "-crop", "80x50+0+0", "+repage", ")", "-geometry", "+400+200"],
+    ]);
+    const draws = args.flatMap((x, i) => (x === "-draw" ? [i] : []));
+    assert.equal(draws.length, 2, "the shaft and the head");
+    assert.ok(draws[0] > args.lastIndexOf("-composite"), "drawn over the panels");
+    assert.equal(args[args.lastIndexOf("-stroke", draws[0])  + 1], "#e0312b", "in the ring's red");
+    assert.match(args[draws[0] + 1], /^stroke-linecap round stroke-linejoin round polyline 160,225 /);
+    const annotations = args.flatMap((x, i) => (x === "-annotate" ? [[args[i - 5], args[i + 2]]] : []));
+    assert.deepEqual(annotations, [["/fonts/hand.ttf", "go on"], ["/fonts/bold.ttf", "name"]]);
+    assert.throws(() => boardArgs([{ file: a, caption: "" }], { width: 600, board }), /a board of 2 panels needs 2 screenshots, not 1/);
+  } finally {
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("a real board is a static PNG of its width, the same bytes each time, compared like a still", { skip: (needsGifTools || !process.env.EARFUL_JOURNEY_HAND_FONT) && "no ImageMagick or journey fonts (dev shell)" }, async () => {
+  const dir = makeTree({});
+  const img = (name: string, colour: string) => {
+    const f = join(dir, name);
+    spawnSync("magick", ["-size", "1100x705", `xc:${colour}`, f]);
+    return f;
+  };
+  const [dark, light] = [img("d.png", "#17191c"), img("l.png", "#eeeeee")];
+  const board = {
+    width: 600, height: 375,
+    panels: [{ step: "a", crop: { x: 0, y: 0, width: 100, height: 50 }, at: [40, 200] as [number, number] }, { step: "b", crop: { x: 0, y: 0, width: 100, height: 50 }, at: [460, 200] as [number, number] }],
+    arrows: [{ from: [160, 225] as [number, number], to: [440, 225] as [number, number], label: "go on", size: 30 }],
+  };
+  const make = async (name: string, frames: string[]) => {
+    const out = join(dir, name);
+    await realTools.board(frames.map((file) => ({ file, caption: "" })), out, { width: 480, board });
+    return out;
+  };
+  const one = await make("one.png", [dark, light]);
+  assert.equal(spawnSync("magick", ["identify", "-format", "%W %H", one], { encoding: "utf8" }).stdout, "480 300");
+  assert.ok(!readFileSync(one).includes("acTL"), "static");
+  assert.ok(readFileSync(one).equals(readFileSync(await make("again.png", [dark, light]))), "the same bytes each time");
+  assert.equal(pictureDifference("board", one, await make("again2.png", [dark, light])), null);
+  assert.match(pictureDifference("board", one, await make("other.png", [light, light])) ?? "", /differs/);
+  const pixel = (x: number, y: number) => spawnSync("magick", [one, "-format", `%[pixel:p{${x},${y}}]`, "info:"], { encoding: "utf8" }).stdout;
+  // The second panel (light) where it is placed, scaled with the board; the background is the first panel's.
+  assert.match(pixel(400, 180), /srgb\(238,238,238\)|gray\(93/);
+  assert.match(pixel(10, 10), /srgb\(23,25,28\)/);
+});
+
 test("the GIF pool runs every job, at most `limit` at once, and returns their results in order", async () => {
   let running = 0;
   let most = 0;
@@ -472,6 +561,7 @@ test("the paths' GIFs are written side by side, as many at once as the workers a
     similar: fake.similar,
     apng: fake.apng,
     still: fake.still,
+    board: fake.board,
     async gif(frames, out) {
       running++;
       most = Math.max(most, running);

@@ -415,6 +415,13 @@ test("the gallery card is a plain static PNG of 16:10, at least 960 wide and und
   assert.deepEqual(cardProblems(png(1000, 1000)), ["it is 1000 x 1000; the gallery draws cards at 960 x 600, so it wants 16:10 and at least 960 wide"]);
 });
 
+test("the gallery card's title, RECIPE.md's heading, gives the tagline: security-minded, never secure", () => {
+  const recipe = readFileSync(new URL("../modules/herdr-voice/RECIPE.md", import.meta.url).pathname, "utf8");
+  const title = recipe.split("\n")[0];
+  assert.equal(title, "# herdr-voice: security-minded local dictation for Herdr on Linux");
+  assert.doesNotMatch(recipe, /\bsecurely?\b/i, "the card says security-minded, never secure");
+});
+
 test("the committed gallery card, modules/herdr-voice/preview.png, is one the gallery shows", () => {
   const card = new URL("../modules/herdr-voice/preview.png", import.meta.url).pathname;
   assert.deepEqual(cardProblems(readFileSync(card)), []);

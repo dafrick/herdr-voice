@@ -36,6 +36,7 @@
   mesa,
   dejavu_fonts,
   jetbrains-mono,
+  excalifont,
   cargo-zigbuild,
   zig,
   gh,
@@ -130,6 +131,8 @@ mkShell {
     # herdr's terminal font, for the header of the social pictures, pinned the same way.
     EARFUL_JOURNEY_MONO_FONT = "${jetbrains-mono}/share/fonts/truetype/JetBrainsMono-Regular.ttf";
     EARFUL_JOURNEY_MONO_BOLD_FONT = "${jetbrains-mono}/share/fonts/truetype/JetBrainsMono-Bold.ttf";
+    # The handwritten labels of a board picture (the gallery card): Excalifont's Latin file, pinned the same way.
+    EARFUL_JOURNEY_HAND_FONT = "${excalifont}/share/fonts/ttf/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.ttf";
     # The linux-hardware dev container sets EARFUL_VK_USE_NIX_MESA=1, because its Ubuntu base has no Vulkan driver;
     # the shell then points the loader at Mesa's hardware drivers from here (not lavapipe). Untested on real GPUs
     # (task 3.1b); NVIDIA's proprietary driver is not covered.

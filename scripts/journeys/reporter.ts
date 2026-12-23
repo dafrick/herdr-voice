@@ -49,7 +49,7 @@ function journeyTitle(test: TestCase): string {
  * (`gif`, `apng`) may take frames inside steps, set `hold` or draw a `pointer`, and a still's step must exist.
  */
 export function modulePictures(journeys: [string, Pick<Collected, "paths" | "pictures">][]): PictureJob[] {
-  const animated = (j: Pick<Collected, "pictures">) => j.pictures?.pictures.some((p) => p.kind !== "still") === true;
+  const animated = (j: Pick<Collected, "pictures">) => j.pictures?.pictures.some((p) => p.kind === "gif" || p.kind === "apng") === true;
   const owner = new Map<string, string>();
   const jobs: PictureJob[] = [];
   for (const [name, j] of journeys) {
@@ -69,19 +69,30 @@ export function modulePictures(journeys: [string, Pick<Collected, "paths" | "pic
 
 /**
  * One picture's frames and look. An animation shows each step's frames, then its screenshot, captioned with its title
- * alone (a GIF shows the captions); a still is its step's screenshot.
+ * alone (a GIF shows the captions); a still is its step's screenshot; a board is its panels' screenshots, in order.
  */
 export function pictureJob(name: string, j: Pick<Collected, "paths" | "pictures">, picture: Picture): PictureJob {
   const look = {
-    width: picture.width ?? (picture.kind === "gif" ? demoWidth : (picture.canvas?.width ?? picture.crop?.width ?? 1100)),
+    width: picture.width ?? (picture.kind === "gif" ? demoWidth : (picture.board?.width ?? picture.canvas?.width ?? picture.crop?.width ?? 1100)),
     ...(picture.crop ? { crop: picture.crop } : {}),
     ...(picture.canvas ? { canvas: picture.canvas } : {}),
     ...(picture.ring ? { ring: picture.ring } : {}),
     ...(picture.header ? { header: picture.header } : {}),
+    ...(picture.board ? { board: picture.board } : {}),
     scale: j.pictures?.zoom ?? 1,
   };
+  const steps = j.paths.flatMap((p) => p.steps);
+  if (picture.kind === "board") {
+    if (!picture.board) throw new Error(`journey ${name}: picture ${picture.file} is a board without its board`);
+    const frames = picture.board.panels.map((panel) => {
+      const step = steps.find((s) => s.id === panel.step);
+      if (!step) throw new Error(`journey ${name}: picture ${picture.file} has a panel of step "${panel.step}", which no path takes`);
+      return { shot: step.id, caption: step.title };
+    });
+    return { journey: name, picture, look, frames };
+  }
   if (picture.kind === "still") {
-    const step = j.paths.flatMap((p) => p.steps).find((s) => s.id === picture.step);
+    const step = steps.find((s) => s.id === picture.step);
     if (!step) throw new Error(`journey ${name}: picture ${picture.file} is the screenshot of step "${picture.step ?? ""}", which no path takes`);
     return { journey: name, picture, look, frames: [{ shot: step.id, caption: step.title }] };
   }

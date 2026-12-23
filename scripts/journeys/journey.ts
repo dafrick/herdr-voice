@@ -120,9 +120,10 @@ export interface Picture {
    *   with a `header` instead;
    * - `apng`: the same as an animated PNG without titles, whose first frame is what a viewer that does not animate
    *   shows;
-   * - `still`: the screenshot of `step` alone.
+   * - `still`: the screenshot of `step` alone;
+   * - `board`: a still made of parts of several steps' screenshots, joined by hand-drawn arrows (`board`).
    */
-  kind: "gif" | "apng" | "still";
+  kind: "gif" | "apng" | "still" | "board";
   /** The part of the screenshot to keep (default all of it). */
   crop?: Rect;
   /**
@@ -142,8 +143,30 @@ export interface Picture {
   start?: string;
   /** `still`: a red ring, as if drawn by hand, around this part of the screenshot. */
   ring?: Rect;
-  /** Lines of text in a band at the top of the canvas (a social post's picture); a GIF with one has no captions. */
+  /**
+   * Lines of text in a band at the top of the canvas (a social post's picture); a GIF with one has no captions. On a
+   * board, drawn where its lines say, without a band.
+   */
   header?: Header;
+  /** `board`: its canvas, panels and arrows. */
+  board?: Board;
+}
+
+/**
+ * A picture of several steps' screenshots, on a canvas of its own, in its own pixels (the gallery card's states,
+ * left to right). Its background is the colour of the first panel's top left pixel. It is scaled to the picture's
+ * `width`.
+ */
+export interface Board {
+  width: number;
+  height: number;
+  /** Each a step's screenshot, cropped to `crop` (screenshot pixels), its top left at `at`. */
+  panels: { step: string; crop: Rect; at: [number, number] }[];
+  /**
+   * Each drawn as if by hand with the ring's red pen, from `from` to `to`, bowed up a little, with an open head; its
+   * `label` is centred above its middle in the dev shell's pinned handwriting font, `size` pixels high.
+   */
+  arrows: { from: [number, number]; to: [number, number]; label: string; size: number }[];
 }
 
 /**

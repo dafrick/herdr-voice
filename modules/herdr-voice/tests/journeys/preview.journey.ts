@@ -1,8 +1,9 @@
 // The gallery card (herdr.dev/mods): the mic, large, under an agent's prompt, as it takes a prompt. It waits; you
 // click it; it starts; it records while you speak, its meter moving and the prompt's cursor blinking; you click ■;
-// it transcribes; the mod inserts the text in one go, with the check mark. The card, ../../preview.png, is a still of
-// that end, since the gallery shows only a static PNG; ../../docs/card-animation.png is the whole path as an
-// animated PNG that starts at that end. For these pictures alone the mic sits on the left, half way down, and grows
+// it transcribes; the mod inserts the text in one go, with the check mark. The card, ../../preview.png, is a still,
+// since the gallery shows only a static PNG: under the mod's name and tagline, three of those states side by side,
+// idle, recording and done, joined by hand-drawn arrows, and the inserted text; ../../docs/card-animation.png is the
+// whole path as an animated PNG that starts at the end. For these pictures alone the mic sits on the left, half way down, and grows
 // to the right; in herdr it sits at the bottom right and grows to the left. It runs in herdr's dark theme, as
 // herdr.dev and most of its gallery's cards are dark. The same run makes the social pictures, docs/social.gif and
 // docs/social-preview.png: the card with the mod's name and where to get it above.
@@ -22,8 +23,64 @@ const mic = options.floating!.main[0] as Record<string, unknown>;
 /** The pane around the prompt and the mic (screenshot pixels), and the part the pictures centre. */
 const crop = { x: 110, y: 200, width: 970, height: 480 };
 const centre = { x: 120, y: 262, width: 760, height: 210 };
-/** The card's 16:10 canvas, centred on the prompt and the mic. */
+/** The animation's 16:10 canvas, centred on the prompt and the mic. */
 const canvas = { width: 880, height: 550, centre };
+/** The tagline, on the card and the social pictures, as in the card's title (RECIPE.md). */
+const tagline = "Security-minded local dictation for Herdr on Linux";
+
+/**
+ * The card: a 1200 x 750 board (16:10, scaled to the gallery's 960 x 600) on one grid, 64 px in from each side. The
+ * header's lines start at the left edge; the idle mic's left edge is there, the done check's right edge and the end
+ * of the text at the right edge, and the recording control is centred between them. Each state is its step's control
+ * alone (the same place in every screenshot, with its shadow); the arrows run between them, a little above their
+ * middle, their labels above them; the text is the prompt line of the end.
+ */
+const control = { x: 133, y: 348, height: 105 };
+const widths = { mic: 100, recording: 479 };
+const card = { width: 1200, height: 750, edge: 64, row: 430 };
+const promptLine = { x: 115, y: 276, width: 770, height: 62 };
+/** A state's control from its step's screenshot, its left edge at `left` and centred on the card's row. */
+function state(step: string, width: number, left: number) {
+  const pad = 16;
+  return {
+    step,
+    crop: { x: control.x - pad, y: control.y - pad, width: width + 2 * pad, height: control.height + 2 * pad + 8 },
+    at: [left - pad, card.row - control.height / 2 - pad] as [number, number],
+  };
+}
+const idleLeft = card.edge;
+const doneLeft = card.width - card.edge - widths.mic;
+const recordingLeft = Math.round((idleLeft + widths.mic + doneLeft - widths.recording) / 2);
+/** An arrow between two controls, 22 px clear of each, 22 px above the row's middle. */
+function between(right: number, left: number, label: string) {
+  const y = card.row - 22;
+  return { from: [right + 22, y] as [number, number], to: [left - 22, y] as [number, number], label, size: 46 };
+}
+const board = {
+  width: card.width,
+  height: card.height,
+  panels: [
+    state("preview-idle", widths.mic, idleLeft),
+    // The meter held on speech; the pointer at ■ is drawn only in the animation.
+    state("preview-point-stop", widths.recording, recordingLeft),
+    state("preview-done", widths.mic, doneLeft),
+    // The prompt's cursor ends where the check does.
+    { step: "preview-done", crop: promptLine, at: [card.width - card.edge - promptLine.width + 10, 600] as [number, number] },
+  ],
+  arrows: [
+    between(idleLeft + widths.mic, recordingLeft, "hit record"),
+    between(recordingLeft + widths.recording, doneLeft, "stop"),
+  ],
+};
+const cardHeader = {
+  height: 0,
+  x: card.edge,
+  lines: [
+    { text: "herdr-voice", size: 76, colour: "#e8e9eb", bold: true, y: 60 },
+    { text: tagline, size: 34, colour: "#a9adb3", y: 162 },
+  ],
+};
+
 /**
  * The social pictures (a Discord or X post, GitHub's social preview): the card at 2:1 under a header with the mod's
  * name and where to get it, its lines starting where the prompt does, in the colours of herdr's dark theme
@@ -37,7 +94,7 @@ const social = {
     x: 144,
     lines: [
       { text: "herdr-voice", size: 56, colour: "#e8e9eb", bold: true, y: 50 },
-      { text: "local dictation for Herdr on Linux", size: 26, colour: "#a9adb3", y: 120 },
+      { text: tagline, size: 26, colour: "#a9adb3", y: 120 },
       { text: "herdr.dev/mods · github.com/dafrick/herdr-voice", size: 22, colour: "#78abff", y: 162 },
     ],
   },
@@ -49,9 +106,9 @@ test.use({
     // The display's scale, not herdr's zoom: the path clicks the mic where `bounds` says it is.
     scale: 3,
     floating: { main: [{ ...mic, edge: "left", align: "center" }] },
-    // The card is the end alone: the gallery shows only a static PNG, at 960 x 600. The animation is kept beside it.
+    // The card is a still: the gallery shows only a static PNG, at 960 x 600. The animation is kept beside it.
     pictures: [
-      { file: "preview.png", kind: "still", step: "preview-done", crop, canvas, width: 960 },
+      { file: "preview.png", kind: "board", board, header: cardHeader, width: 960 },
       { file: "docs/card-animation.png", kind: "apng", start: "preview-done", crop, canvas, width: 720 },
       // It starts at the end too, so a post that shows only the first frame shows the text and the check.
       { file: "docs/social.gif", kind: "gif", start: "preview-done", ...social, width: 800 },
