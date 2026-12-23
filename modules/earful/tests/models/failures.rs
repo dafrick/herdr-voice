@@ -37,6 +37,7 @@ fn entry(id: &str, file: &str, base: &str, body: &[u8], sha256: String) -> Entry
         sha256,
         size_bytes: body.len() as u64,
         english_only: false,
+        cpu_only: false,
     }
 }
 

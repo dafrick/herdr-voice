@@ -52,6 +52,7 @@ fn entry(id: &str, base: &str, body: &[u8]) -> Entry {
         sha256: sha256_hex(body),
         size_bytes: body.len() as u64,
         english_only: id.ends_with(".en"),
+        cpu_only: false,
     }
 }
 

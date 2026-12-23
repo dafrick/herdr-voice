@@ -12,4 +12,4 @@ pub mod rpc;
 pub mod types;
 
 /// The protocol version, `MAJOR.MINOR.PATCH`, separate from Earful's version and recorded in the schema.
-pub const PROTOCOL_VERSION: &str = "1.3.0";
+pub const PROTOCOL_VERSION: &str = "1.4.0";

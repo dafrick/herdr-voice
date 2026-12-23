@@ -595,6 +595,7 @@ fn models_with(vad: bool) -> (tempfile::TempDir, Models, crate::config::Store) {
         sha256: hex(bytes),
         size_bytes: bytes.len() as u64,
         english_only: false,
+        cpu_only: false,
     };
     let mut catalogue = Catalogue::new(vec![entry("w", b"wwww")]);
     if vad {

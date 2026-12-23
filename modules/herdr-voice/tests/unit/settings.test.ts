@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { BACKEND_CHOICES, COMMON_LANGUAGES, NO_GPU_SUPPORT, gpuSupport, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
+import { BACKEND_CHOICES, COMMON_LANGUAGES, NO_GPU_SUPPORT, gpuSupport, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, modelLabel, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -56,6 +56,13 @@ test("the line under Run on says what Earful runs on now, or that a change waits
   assert.equal(backendApplied({ choice: "auto", running: null }), null);
 });
 
+test("a CPU-only model says under Run on that it runs on the CPU, even where Earful has the GPU", () => {
+  assert.equal(backendApplied({ choice: "auto", running: "vulkan", cpuOnly: "large-v3-turbo" }), "Now on the CPU (large-v3-turbo runs on the CPU)");
+  assert.equal(backendApplied({ choice: "gpu", running: "cpu", cpuOnly: "large-v3-turbo" }), "Now on the CPU (large-v3-turbo runs on the CPU)");
+  assert.equal(backendApplied({ choice: "cpu", running: "vulkan", restarting: true, cpuOnly: "large-v3-turbo" }), "Restarting Earful…");
+  assert.equal(backendApplied({ choice: "auto", running: null, cpuOnly: "large-v3-turbo" }), null);
+});
+
 test("without settings loaded, nothing is unsaved", () => {
   assert.equal(unsavedChanges(null, fields), false);
 });
@@ -82,15 +89,23 @@ test("models: every size but the voice activity model, with its download size an
     { id: "tiny", size_bytes: 77_700_000, english_only: false, installed: true, selected: false, companion: false },
     { id: "base", size_bytes: 147_900_000, english_only: false, installed: true, selected: true, companion: false },
     { id: "small.en", size_bytes: 487_600_000, english_only: true, installed: false, selected: false, companion: false },
-    { id: "large-v3-turbo", size_bytes: 1_624_555_275, english_only: false, installed: false, selected: false, companion: false },
+    { id: "large-v3-turbo", size_bytes: 1_624_555_275, english_only: false, installed: false, selected: false, companion: false, cpu_only: true },
     { id: "silero", size_bytes: 885_000, english_only: false, installed: true, selected: false, companion: true },
   ];
   assert.deepEqual(modelChoices(models).map((m: { value: string; label: string }) => [m.value, m.label]), [
     ["tiny", "tiny · 78 MB · installed"],
     ["base", "base · 148 MB · installed"],
     ["small.en", "small.en (English) · 488 MB"],
-    ["large-v3-turbo", "large-v3-turbo · 1625 MB"],
+    ["large-v3-turbo", "large-v3-turbo · 1.6 GB · Most accurate. Slow on most laptops. Runs on the CPU."],
   ]);
+  assert.equal(modelChoices(models).find((m: { value: string }) => m.value === "large-v3-turbo").short, "large-v3-turbo · 1.6 GB", "the closed list leaves the hint out");
+});
+
+test("setup's model list shows the same size and hint, with its own note", () => {
+  const turbo = { id: "large-v3-turbo", size_bytes: 1_624_555_275, english_only: false, cpu_only: true };
+  assert.equal(modelLabel(turbo), "large-v3-turbo · 1.6 GB · Most accurate. Slow on most laptops. Runs on the CPU.");
+  assert.equal(modelLabel({ id: "base", size_bytes: 147_951_465, english_only: false }, " · suggested"), "base · 148 MB · suggested");
+  assert.equal(modelLabel({ id: "medium.en", size_bytes: 1_533_774_781, english_only: true }), "medium.en (English) · 1.5 GB");
 });
 
 test("buttons say on themselves that they worked", () => {

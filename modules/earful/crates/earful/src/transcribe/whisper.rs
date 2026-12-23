@@ -448,7 +448,13 @@ impl Worker {
             }
             // Drop the old model first, so two never share memory.
             self.loaded = None;
-            match load(path, &opened.engine_path(), file, self.threads) {
+            match load(
+                path,
+                &opened.engine_path(),
+                file,
+                self.threads,
+                model.cpu_only(),
+            ) {
                 Ok(l) => {
                     self.shared.loads.fetch_add(1, Ordering::Relaxed);
                     // Rewritten while it was read: what was parsed may not be what was checked.
@@ -691,12 +697,24 @@ fn request_cancelled(shared: &Shared, token: &super::CancelToken) -> bool {
 /// taken before reading it, so a file replaced during the load is loaded again by the next request. It loads onto
 /// the Vulkan GPU when the build has one ([`crate::variant::gpu`]), and onto the CPU when there is none or loading
 /// there fails (design 6).
-fn load(path: &Path, source: &Path, file: Option<FileId>, threads: i32) -> Result<Loaded, String> {
+fn load(
+    path: &Path,
+    source: &Path,
+    file: Option<FileId>,
+    threads: i32,
+    cpu_only: bool,
+) -> Result<Loaded, String> {
     if !source.is_file() {
         return Err("the file does not exist".into());
     }
     quiet_logging();
-    let model = match crate::variant::gpu() {
+    if cpu_only && crate::variant::gpu().is_some() {
+        eprintln!(
+            "earful: {} runs on the CPU only, not the GPU, since the GPU gives wrong text for large models",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
+    let model = match device_for(cpu_only, crate::variant::gpu) {
         Some(device) => Model::load_with(source, &model_options(Some(device)))
             .or_else(|_| Model::load_with(source, &model_options(None))),
         None => Model::load_with(source, &model_options(None)),
@@ -722,6 +740,13 @@ fn load(path: &Path, source: &Path, file: Option<FileId>, threads: i32) -> Resul
     })
 }
 
+/// The GPU a model loads onto: `gpu`'s choice ([`crate::variant::gpu`]), or none (the CPU) for a CPU-only model,
+/// whatever the `backend` setting allows. The engine's Vulkan path gives wrong text for large models
+/// (add-large-v3-turbo design 4), so `gpu` is not even asked for one.
+fn device_for<D>(cpu_only: bool, gpu: impl FnOnce() -> Option<D>) -> Option<D> {
+    if cpu_only { None } else { gpu() }
+}
+
 /// Threads for inference: half the CPUs this process may use ([`threads_for`]). `available_parallelism` counts
 /// those the affinity mask and the cgroup quota allow.
 fn threads() -> i32 {
@@ -743,6 +768,23 @@ fn threads_for(cpus: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CPU-only model loads on the CPU without asking for the GPU, whatever `backend` allows; any other model
+    /// loads on the GPU the rule chose (add-large-v3-turbo design 4).
+    #[test]
+    fn a_cpu_only_model_never_loads_on_the_gpu() {
+        let mut asked = false;
+        assert_eq!(
+            device_for(true, || {
+                asked = true;
+                Some(1)
+            }),
+            None
+        );
+        assert!(!asked, "the GPU was not even listed");
+        assert_eq!(device_for(false, || Some(1)), Some(1));
+        assert_eq!(device_for::<i32>(false, || None), None);
+    }
 
     #[test]
     fn inference_leaves_half_the_cpus_free_with_at_least_one_and_at_most_eight() {

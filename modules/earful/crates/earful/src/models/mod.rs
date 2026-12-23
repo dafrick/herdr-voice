@@ -331,7 +331,7 @@ impl Models {
     pub fn checked(&self, id: &str) -> Result<CheckedFile, Unusable> {
         let entry = self.catalogue().get(id).ok_or(Unusable::NotInstalled)?;
         let checked = self.verified(entry)?;
-        Ok(CheckedFile::new(self.final_path(entry), checked))
+        Ok(CheckedFile::new(self.final_path(entry), checked).with_cpu_only(entry.cpu_only))
     }
 
     /// The installed file of model `id`, if it is installed and matches its SHA-256.
@@ -386,6 +386,7 @@ impl Models {
                 installed: self.installed_unhashed(entry),
                 selected: entry.id == selected,
                 companion: false,
+                cpu_only: entry.cpu_only,
             })
             .collect();
         if let Some(vad) = self.catalogue().vad() {
@@ -396,6 +397,7 @@ impl Models {
                 installed: self.installed_unhashed(vad),
                 selected: false,
                 companion: true,
+                cpu_only: false,
             });
         }
         list
@@ -800,7 +802,41 @@ mod tests {
                 .collect(),
             size_bytes: bytes.len() as u64,
             english_only: false,
+            cpu_only: false,
         }
+    }
+
+    /// A CPU-only model's checked file says so, so the engine keeps it off the GPU, and `models.list` says so too;
+    /// another model's does not.
+    #[test]
+    fn a_cpu_only_model_is_checked_and_listed_as_cpu_only() {
+        let tmp = tempfile::Builder::new()
+            .prefix("models-unit-")
+            .tempdir()
+            .unwrap();
+        let big = Entry {
+            cpu_only: true,
+            ..entry("big", b"bbbb")
+        };
+        let catalogue = Catalogue::new(vec![entry("w", b"wwww"), big]).with_vad(entry("v", b"vvv"));
+        let mut config = crate::config::defaults();
+        config.model = "big".into();
+        let store = Store::new(config, None, catalogue);
+        let models = Models::new(
+            tmp.path().to_path_buf(),
+            Fetch::default(),
+            Hub::default(),
+            store,
+        );
+        std::fs::write(tmp.path().join("ggml-w.bin"), b"wwww").unwrap();
+        std::fs::write(tmp.path().join("ggml-big.bin"), b"bbbb").unwrap();
+        assert!(models.checked("big").unwrap().cpu_only());
+        assert!(!models.checked("w").unwrap().cpu_only());
+        let list = models.list();
+        let listed = |id: &str| list.iter().find(|m| m.id == id).unwrap().cpu_only;
+        assert!(listed("big"));
+        assert!(!listed("w"));
+        assert!(!listed("v"), "the voice activity model is not CPU-only");
     }
 
     /// Models with Whisper model `w` (`wwww`) and voice activity model `v` (`vvv`), in a folder of their own.

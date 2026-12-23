@@ -137,6 +137,8 @@ pub struct CheckedFile {
     /// The identity of the file that was checked; `None` only from [`CheckedFile::unchecked`], which release
     /// builds do not have, so nothing there can load a file no check covers.
     checked: Option<FileId>,
+    /// Whether the model always loads on the CPU, as its catalogue entry says (add-large-v3-turbo design 4).
+    cpu_only: bool,
 }
 
 impl CheckedFile {
@@ -146,7 +148,19 @@ impl CheckedFile {
         CheckedFile {
             path: path.into(),
             checked: Some(checked),
+            cpu_only: false,
         }
+    }
+
+    /// The same file, to be loaded only on the CPU when `cpu_only` (its catalogue entry's flag).
+    pub fn with_cpu_only(mut self, cpu_only: bool) -> CheckedFile {
+        self.cpu_only = cpu_only;
+        self
+    }
+
+    /// Whether the model always loads on the CPU, whatever the `backend` setting.
+    pub fn cpu_only(&self) -> bool {
+        self.cpu_only
     }
 
     /// `path` with no check: for files a caller names itself (tests, model tests), never for the models folder.
@@ -156,6 +170,7 @@ impl CheckedFile {
         CheckedFile {
             path: path.into(),
             checked: None,
+            cpu_only: false,
         }
     }
 

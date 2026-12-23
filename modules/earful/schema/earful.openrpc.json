@@ -796,6 +796,10 @@
             "description": "Whether it is a companion model (the voice activity model) that every Whisper model needs. A companion is\ninstalled with the first Whisper model and cannot be selected; while it is missing, `State.needs` holds\n`model`.",
             "type": "boolean"
           },
+          "cpu_only": {
+            "description": "Whether the model always runs on the CPU, whatever `Config.backend` says and whatever `hello.backend`\nreports: the engine's GPU path gives wrong text for it. Left out when false. Since protocol 1.4.0.",
+            "type": "boolean"
+          },
           "english_only": {
             "description": "Whether the model only knows English.",
             "type": "boolean"
@@ -1423,7 +1427,7 @@
       "name": "Apache-2.0"
     },
     "title": "Earful protocol",
-    "version": "1.3.0"
+    "version": "1.4.0"
   },
   "methods": [
     {

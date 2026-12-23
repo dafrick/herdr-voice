@@ -65,7 +65,7 @@ against a SHA-256 that is built into Earful.
 | `base`, `base.en` | 148 MB | The default. |
 | `small`, `small.en` | 488 MB | A good step up in accuracy. |
 | `medium`, `medium.en` | 1.5 GB | More accurate, slow. |
-| `large-v3-turbo` | 1.6 GB | Most accurate, above all beyond English, and the slowest: on a 4-core laptop CPU it takes several times as long as you spoke. Multilingual only; on an Intel integrated GPU, use it with `backend=cpu`. |
+| `large-v3-turbo` | 1.6 GB | Most accurate, above all beyond English, and the slowest: on a 4-core laptop CPU it takes several times as long as you spoke. Multilingual only. Always runs on the CPU. |
 
 `.en` models know English only and are a little better at it. A small voice activity model (Silero, 0.9 MB) comes with
 the first download; it finds where speech is. Installing a model also selects it.

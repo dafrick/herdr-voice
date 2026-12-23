@@ -482,6 +482,11 @@ export interface ModelEntry {
    */
   companion: boolean;
   /**
+   * Whether the model always runs on the CPU, whatever `Config.backend` says and whatever `hello.backend`
+   * reports: the engine's GPU path gives wrong text for it. Left out when false. Since protocol 1.4.0.
+   */
+  cpu_only?: boolean;
+  /**
    * Whether the model only knows English.
    */
   english_only: boolean;

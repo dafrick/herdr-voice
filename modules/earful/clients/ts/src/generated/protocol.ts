@@ -3,7 +3,7 @@
 import type * as T from "./types.ts";
 
 /** The protocol version this client was generated for. */
-export const PROTOCOL_VERSION = "1.3.0";
+export const PROTOCOL_VERSION = "1.4.0";
 
 /** Every method: its params and its result. */
 export interface Methods {
