@@ -50,7 +50,7 @@ fastest on the CPU and like every other entry. All runs used the same build (x86
 
 ### 4. Large models always run on the CPU: a catalogue flag, `cpu_only`
 
-The engine's Vulkan path gives wrong text for large models; this is reported upstream. The owner decided
+The engine's Vulkan path gives wrong text for large models (an upstream report is pending). The owner decided
 (2026-12-23) to ship turbo on the CPU only:
 
 - A catalogue `Entry` has `cpu_only`; `large-v3-turbo` sets it. It is a flag, not a name check, so a later
