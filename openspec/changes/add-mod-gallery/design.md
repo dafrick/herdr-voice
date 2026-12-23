@@ -11,6 +11,9 @@ instructions for installing a mod merge that file into the person's keys, asking
 0.1.0 and 0.1.1 kept it in `mods/herdr-voice/`, and the gallery showed no keys. Setup still binds the key for
 anyone who unzips the release by hand, and leaves it alone when an install already bound it.
 
+The gallery shows `preview.png` only when it is a plain static PNG of sane size; it showed no picture for 0.1.0 to
+0.1.2, whose `preview.png` was an animated PNG (add-gallery-pictures design 5).
+
 ## 2. Only through a release
 
 The folder follows the mod release as the mod's lock follows the Earful release: after `herdr-voice-vX.Y.Z` is

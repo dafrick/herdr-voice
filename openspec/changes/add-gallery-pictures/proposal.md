@@ -12,10 +12,12 @@ the settings popup. The demo GIF shows the whole window, so the mic is a small p
 - **Pictures from journeys.** A journey lists the pictures it writes: a GIF, an animated PNG (APNG) or a still,
   each with a crop, a width, a canvas to centre it on, a hand-drawn ring and a drawn pointer. They replace the
   demo option; `journey-check` checks every one as it checks the demo GIF now.
-- **`modules/herdr-voice/preview.png`:** an APNG of the mic under an agent's prompt line, drawn three times as large, on
-  the left of the terminal area and growing right: idle, a click, recording while someone speaks (the prompt's
-  cursor blinking), a click on ■, Transcribing, then the text the mod inserts with the check mark, held longest. Its
-  first frame is that end, so a viewer that shows only the first frame shows the result.
+- **`modules/herdr-voice/preview.png`:** a still, 960 x 600, of the mic under an agent's prompt line, drawn three
+  times as large, on the left of the terminal area, with the text the mod inserted and the check mark. The gallery
+  shows only a static PNG (design 5).
+- **`docs/card-animation.png`:** an APNG of the same journey, growing right: idle, a click, recording while someone
+  speaks (the prompt's cursor blinking), a click on ■, Transcribing, then the inserted text, held longest. Its first
+  frame is that end.
 - **`docs/layout.png`:** the demo window while you speak, with a red ring around the mic.
 - **`docs/setup.png` and `docs/settings.png`:** setup's first screen and the settings popup.
 - **`docs/demo.gif`:** cropped to the terminal pane, with herdr zoomed to 1.3.
