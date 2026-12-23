@@ -2,6 +2,15 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+- A new model, `large-v3-turbo` (1.6 GB, multilingual only): the most accurate Earful offers, above all beyond
+  English, and the slowest. On a 4-core laptop CPU it takes about 19 s to turn 5 s of speech into text (`medium` 12 s,
+  `base` 1.2 s), so it suits a fast CPU or GPU. It is the official whisper.cpp `ggml-large-v3-turbo.bin` (f16), from
+  the same pinned commit as the other models, checked against its SHA-256. `base` stays the default.
+- Known limit: on an Intel integrated GPU (Vulkan) `large-v3-turbo` gives wrong text, and very slowly; measured on an
+  Intel HD P630. Use it there with `earful config set backend=cpu`.
+
 ## 0.1.0
 
 The first stable release of Earful.

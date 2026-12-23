@@ -1527,7 +1527,10 @@ fn cli_models_list_install_dry_run_and_remove() {
     let env = TestEnv::new("cli-models");
     let (code, value) = env.run_json(&["models", "list", "--json"]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["total"], 9);
+    assert_eq!(
+        value["total"], 10,
+        "nine Whisper models and the voice activity model"
+    );
     let companion = value["models"]
         .as_array()
         .unwrap()
