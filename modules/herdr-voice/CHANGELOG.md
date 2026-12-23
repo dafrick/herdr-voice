@@ -18,6 +18,10 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
   start/stop dictation" (still `herdr-voice.toggle`, so your key keeps working). Until setup has ended, "Voice:
   settings" and the mod's other entries open setup instead of failing, once setup has been opened; on a fresh install
   only "Voice: setup" works, as Herdr runs no other entry before the mod has run.
+- "Voice: start/stop dictation" no longer opens the settings in a layout that never had a copy of the mod (in 0.1.4,
+  "Voice: start or finish" did, offering "Add the mic"): there Herdr answers it with an unknown command, as it does
+  the key. Use "Voice: setup" there. In a layout you said "Not here" to, it still opens the settings with "Add the
+  mic", and "Voice: uninstall" works there too.
 - The README's manual uninstall steps include the copies' entries in `settings.json`.
 
 ## 0.1.4

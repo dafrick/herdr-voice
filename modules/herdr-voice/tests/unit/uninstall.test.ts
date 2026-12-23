@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { SHARED_KEYS, UNINSTALLING_KEY, layoutPlan, modFolder, removeModFolder, reportSummary, uninstall, withoutBindings, withoutMember, withoutOptions } from "../../mod/lib/uninstall.js";
+import { SHARED_KEYS, UNINSTALLING_KEY, UNINSTALL_LEASE_MS, keepNote, layoutPlan, uninstalling, modFolder, removeModFolder, reportSummary, uninstall, withoutBindings, withoutMember, withoutOptions } from "../../mod/lib/uninstall.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { copyFor, copyName, isCopy, isOurCopy, placeMic } from "../../mod/lib/placement.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
@@ -211,7 +211,8 @@ test("uninstall, keeping the models: copies, options, key and float go; Earful's
   assert.deepEqual(r.failed, []);
   assert.ok(r.removed.includes("The toggle key, Ctrl+Space, in keys.json"));
   assert.ok(r.kept.some((k: string) => k.startsWith("Earful and its speech models")));
-  for (const key of SHARED_KEYS) assert.equal(state.values[key], key === UNINSTALLING_KEY ? true : null, key);
+  for (const key of SHARED_KEYS) assert.equal(key === UNINSTALLING_KEY ? typeof state.values[key] : state.values[key], key === UNINSTALLING_KEY ? "number" : null, key);
+  assert.ok(uninstalling((k: string) => state.values[k]), "the mod stays off until its folder goes");
   assert.ok(removeModFolder(io));
   assert.deepEqual(execs.at(-1), ["sh", "-c", 'sleep 1; rm -rf -- "$1"', "sh", `${home}/mods/herdr-voice`]); // timing: the command the mod runs, compared as text; nothing sleeps
   assert.match(reportSummary(r), /^Removed: /);
@@ -246,4 +247,24 @@ test("the mod's folder is only ever its own", () => {
   assert.equal(modFolder("/home/p/.config/herdr-app"), "/home/p/.config/herdr-app/mods/herdr-voice");
   assert.equal(modFolder(""), null);
   assert.equal(modFolder("/x/.."), null);
+});
+
+test("“uninstalling” is a lease: it ends by itself when herdr quit mid-run, so a reinstall works (review of #159)", () => {
+  const now = 1_000_000;
+  const get = (v: unknown) => (k: string) => (k === UNINSTALLING_KEY ? v : null);
+  assert.equal(uninstalling(get(now - 1_000), now), true);
+  assert.equal(uninstalling(get(now - UNINSTALL_LEASE_MS - 1), now), false, "a lease nobody renewed");
+  assert.equal(uninstalling(get(true), now), false, "a value from before the lease never sticks");
+  assert.equal(uninstalling(get(null), now), false);
+  assert.equal(uninstalling(get(now + 60 * UNINSTALL_LEASE_MS), now), false, "a clock set back gives no lease for good");
+});
+
+test("the dialog's note says what yes does to an earful of the person's own (review of #159)", () => {
+  assert.match(keepNote(null), /reinstall quick/);
+  const nix = keepNote("/home/p/.nix-profile/bin/earful");
+  assert.match(nix, /speech models/);
+  assert.match(nix, /settings/);
+  assert.match(nix, /stops its service/);
+  assert.match(nix, /\/home\/p\/\.nix-profile\/bin\/earful/);
+  assert.match(nix, /stays/);
 });

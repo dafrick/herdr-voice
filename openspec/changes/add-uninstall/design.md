@@ -100,20 +100,43 @@ dialog closes (tried).
 ### 6. The palette
 
 - "Voice: setup" is `mod.open`: the only kind of entry herdr runs when no copy of the mod runs, so it works on a
-  fresh install. The popup opened without a section is setup, before and after setup has ended (after it, as "Run
-  setup again").
+  fresh install. The popup opened without a section is setup, before and after setup has ended. After it, setup shows
+  its steps as "Run setup again" does, but `herdr-voice.setup-done` stays true until the person runs a step
+  (`SetupFlow.proceed`): Esc changes nothing. Its words leave out "dictate", "talk" and "start", which belong to
+  "Voice: start/stop dictation".
 - "Voice: start/stop dictation" is `herdr-voice.toggle`, the key's command. Herdr allows one `mod.open` entry per
   mod (`mod.open` takes no other argument, and duplicate command and argument pairs are skipped), and setup is the
-  one a person must find. This replaces design 23 of add-voice-dictation for this entry: in a layout said "Not
-  here" to, where no copy runs, the entry now gets herdr's note, as the key does there.
-- Before setup has ended, a copy that gets `popup`, `cancel`, `act`, `not-here` or `setup` opens setup (the mic
-  still dictates on `toggle`, as before). So that one runs before any mic is placed, the popup, when it opens
-  before setup has ended, opens a kept empty window (`view: "listener"`, like the window on "Herdr"); it closes
-  itself once setup has ended or the mod is being uninstalled. Being an overlay of the mod, it would make a journey's
-  "the dialog closed" wrong; in a journey sandbox it says that it runs (`journey.shown.herdr-voice/listener`), and
-  the journeys' `expectNoDialog` allows for it.
-- Herdr limitation: on a fresh install, before anything of the mod has run, only "Voice: setup" works; the other
-  entries get herdr's note. The palette's words put "Voice: setup" first for "voice", "setup" and "install".
+  one a person must find. This replaces design 23 of add-voice-dictation for this entry; the MODIFIED "Palette
+  entries" says what now happens (the delta modifies a spec add-voice-dictation still holds: it applies once that
+  change is archived).
+- A kept empty window, the listener (`view: "listener"`, main.js), answers the mod's commands where no mic runs, as
+  herdr delivers `herdr-voice.<command>` only to copies that run:
+  - Until setup has ended (key `herdr-voice-listener`): the popup opens it whenever it opens before then. `popup`,
+    `cancel`, `act`, `not-here` and `toggle` open setup.
+  - In a layout said "Not here" to (key `herdr-voice-listener-<layout>`; a key is global and opening it again
+    replaces the window): `leaveOut` opens it in the person's layout before the hidden copy goes, and `keepSlot`, on
+    its "Not here" return, in herdr's own layout it switched to. `toggle` and `popup` open the settings with 0.1.4's
+    "This layout has no mic, so dictation can't start here" and "Add the mic"; the rest stay ignored. It closes when
+    the layout is off the "Not here" list ("Add the mic").
+  - Either way `uninstall` opens the uninstall dialog, and it closes while the mod is being uninstalled. It leaves a
+    command to a copy of the mic as the leader picks the copy that acts (`copyAnswers`): one in the focused herdr
+    window, or, with no window focused (`herdr-app do`), any; never to a mic in another window when its own has the
+    focus. herdr reopens a kept window with its layout, so each stays with the layout it was opened in.
+  - Being an overlay of the mod, it would make a journey's "the dialog closed" wrong; in a journey sandbox it says
+    that it runs (`journey.shown.herdr-voice/listener`), and the journeys' `expectNoDialog` allows for it.
+- Herdr limitation: nothing of the mod runs, so nothing can answer, on a fresh install before setup has opened and in
+  a layout herdr starts on that never had a copy of the mod: there only "Voice: setup" works, and the other entries
+  get herdr's note. A tab or pane opened for the mod from the palette (`tab.new {mod, props}`) could run a copy to
+  answer, but it would take the focus and need to give it back; not tried, so not done.
+
+### 6a. "Uninstalling" is a lease
+
+`herdr-voice.uninstalling` makes the mod's kept windows close and keeps the keeper and the notifications on "Herdr"
+off. A flag set to true would stay true if herdr quit mid-run, and a reinstall would be quietly broken. So its value
+is the time it was last renewed: the dialog takes it when Uninstall is pressed and renews it every 15 s while open,
+and it counts for 60 s (`uninstalling`). Setup clears a lease nobody renews. While it removes, the dialog takes every
+key, as Esc reaching herdr would close it mid-run; closed before it ends anyway, it clears the lease and says to run
+"Voice: uninstall" again.
 
 ### 7. Uninstall before setup
 

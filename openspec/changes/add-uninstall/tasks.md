@@ -12,6 +12,9 @@
       reinstall over stale options; "Voice: settings" before setup; "Voice: setup"); existing journeys that open
       setup from the palette
 - [x] 1.6 README (root "Uninstall" and the mod's), RECIPE.md, change log
+- [x] 1.7 Review of #159: the listener in layouts said "Not here" to, the MODIFIED "Palette entries", the uninstall
+      lease and keys while it removes, "Voice: setup" changing nothing until a step runs, the note for an earful on
+      PATH (design 6, 6a)
 
 ## 2. Archive
 

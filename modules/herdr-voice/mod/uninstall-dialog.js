@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, layouts, notify, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
 import { dataHome, journeySandbox } from "./lib/earful.js";
-import { removeModFolder, reportSummary, uninstall } from "./lib/uninstall.js";
+import { UNINSTALLING_KEY, keepNote, removeModFolder, renewUninstalling, reportSummary, uninstall } from "./lib/uninstall.js";
 
 /** In journeys the dialog records the words it shows here, for `toShowInMod("herdr-voice/uninstall", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/uninstall";
@@ -45,7 +45,6 @@ export const WHAT = [
   "herdr-voice itself, last",
 ];
 export const QUESTION = "Also delete Earful and its speech models?";
-export const KEEP_NOTE = "Keeping them makes a reinstall quick. An earful you installed yourself (with Nix, say) is never removed.";
 
 export class UninstallDialog {
   init(_props, cx) {
@@ -59,8 +58,18 @@ export class UninstallDialog {
     this.finished = false;
     this.journey = false;
     this.recorded = "";
+    /** The earful on PATH, the person's: the note says what yes does to it (keepNote). */
+    this.onPath = null;
     this.handle = cx.focus_handle();
     if (checking()) return;
+    cx.spawn(async (cx) => {
+      this.onPath = await earfulOnPath();
+      cx.notify();
+    });
+    // The lease on "uninstalling" lasts while the dialog is open (lib/uninstall.js).
+    cx.timer.every(15_000, () => {
+      if (this.phase !== "ask" && !this.finished && !this.abandoned) renewUninstalling(setShared);
+    });
     this.handle.focus();
     cx.timer.after(300, () => this.handle.focus());
     if (p.journey === true) {
@@ -74,6 +83,8 @@ export class UninstallDialog {
   start(cx) {
     if (this.phase !== "ask") return;
     this.phase = "running";
+    // The mod's windows close from now on (main.js), not once the first step has run.
+    renewUninstalling(setShared);
     cx.spawn(async (cx) => {
       const io = {
         appHome,
@@ -100,6 +111,10 @@ export class UninstallDialog {
       } catch (e) {
         this.report = { removed: [], kept: [], failed: [`The uninstall stopped: ${e?.message ?? e}`] };
       }
+      if (this.abandoned) {
+        setShared(UNINSTALLING_KEY, null);
+        return;
+      }
       this.phase = "done";
       this.handle.focus();
       cx.notify();
@@ -115,6 +130,13 @@ export class UninstallDialog {
   }
 
   close() {
+    if (this.phase === "running" && !this.abandoned) {
+      // Closed before it ended (herdr closing its dialogs, say): the mod is left as it is, and on (review of #159).
+      this.abandoned = true;
+      setShared(UNINSTALLING_KEY, null);
+      notify({ title: "herdr-voice's uninstall stopped", body: "It stopped before it ended; run “Voice: uninstall” again to finish it.", level: "warning", timeout: 15_000 });
+      return;
+    }
     this.finish();
   }
 
@@ -127,6 +149,8 @@ export class UninstallDialog {
       cx.notify();
       return true;
     }
+    // While it removes, every key is the dialog's: Esc reaching herdr would close it mid-run (review of #159).
+    if (this.phase === "running") return true;
     if (this.phase === "done" && (key === "enter" || key === "escape")) {
       this.finish();
       closeOverlay(this.overlay);
@@ -137,7 +161,7 @@ export class UninstallDialog {
 
   /** The words shown, for journeys. */
   words() {
-    if (this.phase === "ask") return ["Uninstall herdr-voice", ...WHAT, QUESTION, this.deleteData ? "on:Yes, delete them" : "on:No, keep them", "No, keep them", "Yes, delete them", KEEP_NOTE, "Uninstall", "Cancel"];
+    if (this.phase === "ask") return ["Uninstall herdr-voice", ...WHAT, QUESTION, this.deleteData ? "on:Yes, delete them" : "on:No, keep them", "No, keep them", "Yes, delete them", keepNote(this.onPath), "Uninstall", "Cancel"];
     if (this.phase === "running") return ["Uninstall herdr-voice", `Removing · ${this.step ?? ""}`];
     const r = this.report;
     return ["herdr-voice is uninstalled", ...r.removed.map((x) => `removed:${x}`), ...r.kept.map((x) => `kept:${x}`), ...r.failed.map((x) => `failed:${x}`), "Close"];
@@ -222,7 +246,7 @@ export class UninstallDialog {
       body.child(div().pt(8).text_size(13).font_medium().child(QUESTION));
       body.child(choice("hv-keep-data", "No, keep them", !this.deleteData, false));
       body.child(choice("hv-delete-data", "Yes, delete them", this.deleteData, true));
-      body.child(line(KEEP_NOTE, t.muted));
+      body.child(line(keepNote(this.onPath), t.muted));
       footer = h_flex()
         .gap(8)
         .child(button("hv-uninstall-cancel", "Cancel", () => closeOverlay(this.overlay), { key: "Esc" }))

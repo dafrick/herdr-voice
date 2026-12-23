@@ -180,10 +180,18 @@ test.describe("The palette before setup", () => {
   test("Voice: setup, then Voice: settings", async ({ herdr, journey, earful }) => {
     await preparePath(earful);
     await journey.note("start-palette", "herdr-voice is installed but not set up", () => {});
-    await journey.you("type-voice", "You open the palette and type “Voice”: it lists “Voice: setup” and the other entries", async () => {
+    await journey.you("type-voice", "You open the palette and type “Voice”", async () => {
       await herdr.key("p", "Control_L", "Shift_L");
       await herdr.type("Voice");
       await expect.poll(async () => (await herdr.status()).overlays.length).toBeGreaterThan(0);
+    });
+    // herdr's status does not say what the palette lists: the entries herdr reads from the installed mod are checked,
+    // and the picture shows them listed.
+    await journey.check("palette-entries", "The palette lists the mod's entries: “Voice: setup” first, “Voice: start/stop dictation”, “Voice: uninstall” and the others", async () => {
+      const installed = JSON.parse(readFileSync(join(herdr.home, "mods", mod, "mod.json"), "utf8")) as { palette: { title: string; command: string }[] };
+      expect(installed.palette.map((e) => e.title)).toEqual(["Voice: setup", "Voice: start/stop dictation", "Voice: cancel", "Voice: settings", "Voice: press the message's button", "Voice: no mic spot in this layout", "Voice: uninstall"]);
+      expect(installed.palette.find((e) => e.title === "Voice: start/stop dictation")?.command).toBe("herdr-voice.toggle");
+      await expect(herdr).toReportNoErrors();
     });
     await journey.you("choose-voice-setup", "You choose “Voice: setup”: setup opens", async () => {
       await herdr.key("Escape");

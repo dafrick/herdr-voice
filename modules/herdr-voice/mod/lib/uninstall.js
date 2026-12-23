@@ -6,8 +6,34 @@ import { BUILT_IN, MIC_ID, baseOf, isCopy, isOurCopy, micIn, optionNames, withou
 import { keyLabel } from "./keys.js";
 import { readManifest } from "./manifest.js";
 
-/** Set while the uninstall runs: the mod's kept windows close themselves (main.js). */
+/**
+ * Set while the uninstall runs, and until its dialog closes: the mod's kept windows close themselves (main.js). Its
+ * value is a lease, the time it was last renewed (the dialog renews it while open), so herdr quitting mid-run cannot
+ * leave the mod off for good, a reinstall included (review of #159); setup also clears a lease nobody renews.
+ */
 export const UNINSTALLING_KEY = "herdr-voice.uninstalling";
+/** How long the lease lasts unless renewed. */
+export const UNINSTALL_LEASE_MS = 60_000;
+
+/** Whether an uninstall runs now: a lease renewed less than UNINSTALL_LEASE_MS ago. `get` is herdr's `shared`. */
+export function uninstalling(get, now = Date.now()) {
+  const at = get(UNINSTALLING_KEY);
+  return typeof at === "number" && at <= now + 5_000 && now - at < UNINSTALL_LEASE_MS;
+}
+
+/** Takes or renews the lease. */
+export function renewUninstalling(setShared, now = Date.now()) {
+  setShared(UNINSTALLING_KEY, now);
+}
+
+/**
+ * The dialog's note under its question: what "Yes" does. With an earful on PATH (Nix, say) yes still deletes the
+ * folders it shares with the mod's, its models and its settings, and stops its service: say so (review of #159).
+ */
+export function keepNote(onPath) {
+  if (!onPath) return "Keeping them makes a reinstall quick.";
+  return `Yes deletes the speech models and Earful's settings, which your own earful (${onPath}) uses too, and stops its service; that earful itself stays. Keeping them makes a reinstall quick.`;
+}
 
 /** Every shared key the mod keeps; uninstall sets each to null (herdr cannot remove a key from shared.json). */
 export const SHARED_KEYS = [
@@ -240,7 +266,7 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
   const failed = [];
   const home = io.appHome();
   const manifest = readManifest(io.shared);
-  io.setShared(UNINSTALLING_KEY, true);
+  renewUninstalling(io.setShared);
 
   // The layouts: switch off a copy first, then delete the copies, then the floats in the person's layouts.
   step("Layouts…");
@@ -312,6 +338,8 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
   const ours = ourBin ? (await io.exec("test", ["-x", ourBin]).catch(() => ({ code: 1 }))).code === 0 : false;
   const onPath = await io.earfulOnPath();
   if (ours || deleteData) {
+    // One service per person: whichever earful started it, either binary stops it, so the mod's own, when there,
+    // stops it even if the PATH one runs it.
     const bin = ours ? ourBin : onPath;
     if (bin) {
       const r = await io.exec(bin, ["service", "stop", "--now", "--json"], { timeout: 15_000 }).catch(() => null);
@@ -339,7 +367,8 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
   if (onPath) kept.push(`The earful on your PATH (${onPath}): it isn't the mod's; remove it the way you installed it`);
 
   // The mod's shared state last but one; its folder goes when the dialog closes (removeModFolder).
-  for (const key of SHARED_KEYS) io.setShared(key, key === UNINSTALLING_KEY ? true : null);
+  for (const key of SHARED_KEYS) if (key !== UNINSTALLING_KEY) io.setShared(key, null);
+  renewUninstalling(io.setShared);
   return { removed, kept, failed };
 }
 

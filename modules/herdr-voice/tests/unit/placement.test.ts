@@ -87,6 +87,7 @@ function fakeHerdr(trees: Record<string, unknown>, shown: string, values: Record
       files[name] = JSON.stringify(tree);
     },
     catchKey: () => runs.push(["catchKey", {}]),
+    openListener: (layout: string) => runs.push(["listener", { layout }]),
   };
   const tree = (name: string) => JSON.parse(files[name]);
   return { herdr, runs, state, files, tree };
@@ -179,7 +180,8 @@ test("a layout someone chose “Not here” for gets no slot, and herdr's own on
   for (const [trees, shown] of [[{ journey: layout({}), mine: bare() }, "mine"], [{ journey: layout({}), terminals: bare() }, "terminals"], [{ journey: layout({}), main: bare() }, "main"]] as const) {
     const { herdr, runs } = fakeHerdr(trees, shown, { [OPT_OUT_KEY]: [shown] });
     assert.equal(await keepSlot(herdr, done), null);
-    assert.deepEqual(runs, [], shown);
+    // Its listener answers the palette there (add-uninstall design 6): the settings with “Add the mic”, uninstall.
+    assert.deepEqual(runs, [["listener", { layout: shown }]], shown);
   }
 });
 
@@ -212,7 +214,7 @@ test("herdr names the new layout a moment after it closes the old layout's copy:
 test("“Not here” on the person's layout takes the hidden copy out of its file and remembers the layout", async () => {
   const { herdr, runs, state, tree } = fakeHerdr({ mine: layout({ hidden: true, notice: "switched" }) }, "mine");
   assert.equal(await leaveOut(herdr), "mine");
-  assert.deepEqual(runs, [["write", { name: "mine" }]]);
+  assert.deepEqual(runs, [["listener", { layout: "mine" }], ["write", { name: "mine" }]], "the listener opens before the copy closes");
   assert.equal(micIn(tree("mine")), null);
   assert.deepEqual(state.values[OPT_OUT_KEY], ["mine"]);
 });
@@ -220,7 +222,7 @@ test("“Not here” on the person's layout takes the hidden copy out of its fil
 test("“Not here” on our copy of herdr's layout goes back to herdr's own and remembers that one", async () => {
   const { herdr, runs, state } = fakeHerdr({ terminals: bare(), "terminals-key": layout({ hidden: true }) }, "terminals-key", { [OPT_OUT_KEY]: ["mine"] });
   assert.equal(await leaveOut(herdr), "terminals");
-  assert.deepEqual(runs, [["layout.switch", { name: "terminals" }]]);
+  assert.deepEqual(runs, [["layout.switch", { name: "terminals" }]], "herdr's own layout gets its listener from the keeper there (keepSlot)");
   assert.deepEqual(state.values[OPT_OUT_KEY], ["mine", "terminals"]);
 });
 

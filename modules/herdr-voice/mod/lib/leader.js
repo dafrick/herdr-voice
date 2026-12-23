@@ -205,6 +205,17 @@ export function copyRuns(get, now = Date.now(), { active = false } = {}) {
   return Object.values(get(COPIES_KEY) ?? {}).some((c) => fresh(c, now) && (!active || c.active === true));
 }
 
+/**
+ * Whether the listener (main.js) leaves a command to a copy of the mic, as claimIdle picks the copy that acts: a copy
+ * whose herdr window has the focus answers; with the listener's own window focused and no copy there, the listener
+ * answers, never a mic in another window (the review of #159); with no window focused (`herdr-app do`), any copy that
+ * runs answers.
+ */
+export function copyAnswers(get, now = Date.now(), { ownActive = false } = {}) {
+  if (copyRuns(get, now, { active: true })) return true;
+  return !ownActive && copyRuns(get, now);
+}
+
 /** A copy's id: random enough to tell copies apart. */
 export function copyId() {
   return `c-${Math.random().toString(36).slice(2, 10)}`;
