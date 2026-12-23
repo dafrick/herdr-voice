@@ -63,9 +63,11 @@ function repoWithGallery(version: string, edit: Record<string, string | null> = 
 
 const rules = (r: { problems: { rule: string }[] }) => r.problems.map((p) => p.rule);
 
-test("the gallery places RECIPE.md and preview.png at its top and the rest, the licence too, in mods/herdr-voice/", () => {
+test("the gallery places RECIPE.md, preview.png and keys.json at its top and the rest, the licence too, in mods/herdr-voice/", () => {
   assert.equal(galleryPath("RECIPE.md"), "RECIPE.md");
   assert.equal(galleryPath("preview.png"), "preview.png");
+  // herdr.dev/mods and herdr-app's installers read a mod's keys.json next to RECIPE.md, and merge it into the person's.
+  assert.equal(galleryPath("keys.json"), "keys.json");
   assert.equal(galleryPath("LICENSE"), "mods/herdr-voice/LICENSE");
   assert.equal(galleryPath("icons/mic.svg"), "mods/herdr-voice/icons/mic.svg");
 });
@@ -91,10 +93,10 @@ test("a file changed, missing or added in the gallery folder fails and is named"
   assert.match(changed.problems[0].file, /mods\/herdr-voice\/main\.js$/);
   const missing = await checkGallery(repoWithGallery("0.1.0", { "preview.png": null }), { fetch });
   assert.deepEqual(rules(missing), ["gallery.missing"]);
-  // A root keys.json is not in the release: setup asks for the key.
-  const added = await checkGallery(repoWithGallery("0.1.0", { "keys.json": "{}\n" }), { fetch });
+  // keys.json sits at the top, not in mods/herdr-voice/ as in the zip.
+  const added = await checkGallery(repoWithGallery("0.1.0", { "mods/herdr-voice/keys.json": "{}\n" }), { fetch });
   assert.deepEqual(rules(added), ["gallery.extra"]);
-  assert.match(added.problems[0].file, /herdr-voice\/keys\.json$/);
+  assert.match(added.problems[0].file, /mods\/herdr-voice\/keys\.json$/);
 });
 
 test("a gallery folder whose mod.json names an unpublished version fails", async () => {

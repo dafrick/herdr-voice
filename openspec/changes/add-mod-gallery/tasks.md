@@ -5,7 +5,7 @@ Sections 1 and 2 are one pull request; section 3 is the archive pull request.
 ## 1. The gallery folder
 
 - [x] 1.1 `scripts/check/gallery.ts` (designs 1 to 3): failing tests first for the layout, a folder that is the
-  release, no folder, a changed, missing and extra file (a top `keys.json`), an unpublished version, an unreadable
+  release, no folder, a changed, missing and extra file (a `keys.json` in `mods/herdr-voice/`), an unpublished version, an unreadable
   `mod.json`, a checksum that differs, a 404 not retried, another HTTP error and a network failure retried and then
   failing with their error, and writing (it replaces the
   folder; an unpublished version changes nothing)

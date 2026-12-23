@@ -4,7 +4,7 @@
 
 ### Requirement: The gallery gets only published releases
 `gallery/herdr-voice/` SHALL hold exactly a published herdr-voice release: its `RECIPE.md` and `preview.png` at the
-top and its other files in `mods/herdr-voice/`, with no `keys.json` at the top. `just gallery-gen <version>`
+top with its `keys.json`, and its other files in `mods/herdr-voice/`. `just gallery-gen <version>`
 SHALL write it from that release's zip, checked against the release's SHA256SUMS. CI SHALL fail a change to it
 when the release its `mods/herdr-voice/mod.json` names is not published or the folder differs from it.
 
