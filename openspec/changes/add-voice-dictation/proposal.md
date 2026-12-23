@@ -24,11 +24,11 @@ integration, T3 Code) can reuse.
 - Releases: Earful tarballs for Linux x86_64 and aarch64 (plus Vulkan), a Nix package; the mod as a shareable
   herdr mod with a lock file pinning the Earful release it installs.
 
-Depends on `add-repo-foundation`. Out of scope: macOS and Windows builds, hold-to-talk (no key-release event in
-herdr-app), streaming text while speaking, chunked transcription, voice commands, Herdr TUI, and UIs other than the herdr-app mod.
+Depends on `add-repo-foundation`. Out of scope: macOS and Windows builds, hold-to-talk on a key or the mic (the
+owner prefers a toggle: press to start, press again to finish), streaming text while speaking, chunked transcription, voice commands, Herdr TUI, and UIs other than the herdr-app mod.
 Follow-ups: `add-dictation-pause`, `add-transcript-cleanup`, `add-dictation-history`,
-`add-dictation-analytics`, `add-send-immediately`, `add-earful-updates`. Deferred: chunked transcription; the
-pipeline is staged so it can be added later (ADR 0015).
+`add-dictation-analytics`, `add-send-immediately`, `add-earful-updates`. Deferred: chunked transcription (`add-chunked-transcription`, not
+scheduled); the pipeline is staged so it can be added later (ADR 0015).
 
 ## Capabilities
 

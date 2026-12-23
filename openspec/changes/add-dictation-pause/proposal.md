@@ -21,7 +21,8 @@ and speaking again simply continues.
 - Every pause becomes a segment mark in the pipeline, the natural cut point if chunked transcription is added later
   (ADR 0015).
 
-Depends on `add-voice-dictation`.
+Depends on `add-voice-dictation`. A pause never ends the dictation by itself, apart from the pause limit. Ending
+on quiet is a separate option, off by default, in `add-stop-on-silence`; the two share one quiet clock (its design 3).
 
 ## Capabilities
 

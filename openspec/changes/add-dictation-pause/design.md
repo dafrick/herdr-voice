@@ -22,6 +22,7 @@ Start with an energy detector on the level samples already computed for the mete
 adaptive noise floor (20th percentile of the last 5 s plus a margin) for 150 ms. If breathing or typing keeps it
 awake, switch to Silero VAD (whisper.cpp's built-in VAD or a Rust crate; see
 `docs/research/chunked-transcription.md`). The detector lives in the `segment` stage so chunking can reuse it.
+If `add-stop-on-silence` lands first, Silero already runs on the live audio there, and pausing uses it.
 
 ### 3. Timing
 `pause_after_quiet_s`, default 3 s, 0 = off; the popup offers Off, 2, 3, 5, 8 s. 3 s is short because a pause is
@@ -36,7 +37,12 @@ Each pause closes a segment `{seq, start_ms, end_ms}`. In this change segments a
 finish (joined with a space, or a line break after a pause of 8 s or more, `[TO TUNE]`). Chunked transcription can
 later transcribe each closed segment at once.
 
-### 6. The control
+### 6. Pause and stop on quiet
+`add-stop-on-silence` adds an optional stop on quiet, off by default. Both read one clock, the time since the last
+speech: the dictation pauses at `pause_after_quiet_s` and finishes at `stop_after_quiet_s`; a stop time at or below
+the pause time stops without pausing. With stop off, nothing here changes.
+
+### 7. The control
 Paused uses the small size: a pause icon and "Speak to resume". Hover reveals × (cancel) and ■ (finish). The width
 animates between expanded (recording) and small (paused) in both directions.
 
