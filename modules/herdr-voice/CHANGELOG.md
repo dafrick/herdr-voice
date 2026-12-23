@@ -3,15 +3,54 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.4
 
+A release of herdr-voice for Earful 0.1.1, which adds the `large-v3-turbo` model, and with a new card on the
+herdr.dev/mods gallery. It needs Earful 0.1.1.
+
+### Changes since 0.1.3
+
+- The model choice in setup and the settings offers `large-v3-turbo` (1.6 GB), Earful 0.1.1's new model, with the
+  hint "Most accurate. Slow on most laptops. Runs on the CPU." Sizes of 1 GB or more are shown in GB. While it is the
+  selected model, the line under "Run on" says "Now on the CPU (large-v3-turbo runs on the CPU)", as Earful runs it
+  on the CPU whatever "Run on" is set to. `base` stays the default.
+- If setup installed Earful 0.1.0 for you, setup and the settings say "Earful 0.1.1 is available" and offer "Update
+  Earful". Dictation keeps working with 0.1.0 until you update. An `earful` on your PATH (one you installed with
+  Nix, for example) is yours to update; the mod uses it as it is.
 - The card on herdr.dev/mods is titled "herdr-voice: security-minded local dictation for Herdr on Linux". Its
-  picture now shows the mod's name and that tagline, then three states of the mic side by side, idle, recording and
+  picture shows the mod's name and that tagline, then three states of the mic side by side, idle, recording and
   done, joined by hand-drawn arrows labelled "hit record" and "stop", and the dictated text under them. The social
   pictures carry the same tagline.
-- Setup and the model list show `large-v3-turbo` with its hint, "Most accurate. Slow on most laptops. Runs on the
-  CPU.", and sizes of 1 GB or more in GB ("1.6 GB"). While it is the selected model, the line under "Run on" says
-  "Now on the CPU (large-v3-turbo runs on the CPU)". Needs an Earful with the model (protocol 1.4.0) to see it.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful 0.1.1, the local dictation service. Setup installs it for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: start or finish", which opens setup the first time. Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.4/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
 
 ## 0.1.3
 
