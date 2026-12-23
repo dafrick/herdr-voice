@@ -6,10 +6,11 @@ import { mod, openAgent, options } from "./helpers.ts";
 
 // herdr's zoom at 1.3, so the mic reads in a README. The GIF shows the terminal pane: the sidebar and the tab bar
 // say nothing about dictation. docs/layout.png shows the whole window while you speak, with a ring around the
-// mic, so a reader sees where it sits.
+// mic, so a reader sees where it sits. Both show herdr's dark theme, as herdr.dev does.
 test.use({
   journeyOptions: {
     ...options,
+    appearance: "dark",
     zoom: 1.3,
     pictures: [
       { file: "docs/demo.gif", kind: "gif", crop: { x: 300, y: 52, width: 792, height: 645 }, width: 792 },

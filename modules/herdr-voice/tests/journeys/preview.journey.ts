@@ -2,7 +2,8 @@
 // click it; it starts; it records while you speak, its meter moving and the prompt's cursor blinking; you click ■;
 // it transcribes; the mod inserts the text in one go, with the check mark. Its picture is ../../preview.png, an
 // animated PNG whose first frame is that end, so a viewer that does not animate shows the text and the check. For this picture alone the mic sits on the
-// left, half way down, and grows to the right; in herdr it sits at the bottom right and grows to the left.
+// left, half way down, and grows to the right; in herdr it sits at the bottom right and grows to the left. It runs in
+// herdr's dark theme, as herdr.dev and most of its gallery's cards are dark.
 import { expect, test, waitMs } from "../../../../scripts/journeys/journey.ts";
 import type { Herdr } from "../../../../scripts/journeys/journey.ts";
 import { clickMic, floatBounds, mod, openAgent, options } from "./helpers.ts";
@@ -19,10 +20,11 @@ const mic = options.floating!.main[0] as Record<string, unknown>;
 test.use({
   journeyOptions: {
     ...options,
+    appearance: "dark",
     // The display's scale, not herdr's zoom: the path clicks the mic where `bounds` says it is.
     scale: 3,
     floating: { main: [{ ...mic, edge: "left", align: "center" }] },
-    // The white of the pane around the prompt and the mic, on a 16:10 canvas centred on them (screenshot pixels).
+    // The pane around the prompt and the mic, on a 16:10 canvas centred on them (screenshot pixels).
     pictures: [{
       file: "preview.png",
       kind: "apng",
