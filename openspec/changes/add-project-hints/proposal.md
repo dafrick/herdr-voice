@@ -1,5 +1,8 @@
 # Proposal
 
+**Status: roadmap, not scheduled.** This records the owner's decision (2026-12-23) to put it on the roadmap. Do
+not start it until the owner schedules it.
+
 ## Why
 
 Prompts to coding agents are full of words Whisper has never seen: the branch being worked on, the files in the
