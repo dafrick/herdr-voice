@@ -27,6 +27,11 @@ test("an animated picture shows each step's frames, then its screenshot, caption
   // An APNG is as wide as its crop unless it says otherwise, and draws its pointer as large as the journey's zoom.
   const apng: Picture = { file: "preview.png", kind: "apng", crop };
   assert.deepEqual(pictureJob("demo", with_([apng], 3), apng).look, { width: 3, crop, scale: 3 });
+  // A header goes into the look, with its canvas.
+  const canvas = { width: 10, height: 5, centre: crop };
+  const header = { height: 2, x: 1, lines: [{ text: "name", size: 1, colour: "#ffffff", y: 0 }] };
+  const social: Picture = { file: "docs/social.gif", kind: "gif", crop, canvas, header };
+  assert.deepEqual(pictureJob("demo", with_([social]), social).look, { width: 800, crop, canvas, header, scale: 1 });
   const two = { paths: [{ name: "a", steps }, { name: "b", steps }], pictures: { pictures: [gif], zoom: 1 } };
   assert.throws(() => pictureJob("demo", two, gif), /journey demo has 2 paths; an animated picture \(docs\/demo.gif\) needs one/);
   // `start`: the same loop, from the first frame of that step, so a still viewer shows it.

@@ -228,6 +228,42 @@ test("a frame is cropped, then drawn on: ring and pointer given in screenshot pi
   assert.deepEqual(drawArgs({ file: "b.png", caption: "" }), ["b.png"]);
 });
 
+test("a header is a band above the canvas, added after the pointer is drawn, its lines in the mono font; it needs a canvas", { skip: !hasMagick && "no ImageMagick (macOS shell)" }, () => {
+  const env = { EARFUL_JOURNEY_MONO_FONT: process.env.EARFUL_JOURNEY_MONO_FONT, EARFUL_JOURNEY_MONO_BOLD_FONT: process.env.EARFUL_JOURNEY_MONO_BOLD_FONT };
+  process.env.EARFUL_JOURNEY_MONO_FONT = "/fonts/regular.ttf";
+  process.env.EARFUL_JOURNEY_MONO_BOLD_FONT = "/fonts/bold.ttf";
+  try {
+    const header = { height: 100, x: 20, lines: [{ text: "name", size: 40, colour: "#ffffff", bold: true, y: 10 }, { text: "where", size: 20, colour: "#aaaaaa", y: 60 }] };
+    // A still frame: drawArgs reads the canvas colour from the file only with a canvas, so give it one it can read.
+    const dir = makeTree({});
+    const file = join(dir, "f.png");
+    spawnSync("magick", ["-size", "1100x705", "xc:#17191c", file]);
+    const look = { width: 400, canvas: { width: 400, height: 300, centre: { x: 0, y: 0, width: 100, height: 100 } }, header };
+    const args = drawArgs({ file, caption: "", pointer: [10, 20] }, look);
+    assert.equal(args[args.indexOf("-extent") + 1].split("+")[0].split("-")[0], "400x200", "the canvas leaves room for the band");
+    assert.ok(args.indexOf("-splice") > args.lastIndexOf("-draw"), "the band comes after the pointer, which moves down with the picture");
+    assert.equal(args[args.indexOf("-splice") + 1], "0x100");
+    const annotations = args.flatMap((a, i) => (a === "-annotate" ? [[args[i - 5], args[i + 1], args[i + 2]]] : []));
+    assert.deepEqual(annotations, [["/fonts/bold.ttf", "+20+10", "name"], ["/fonts/regular.ttf", "+20+60", "where"]]);
+    assert.throws(() => drawArgs({ file, caption: "" }, { width: 400, header }), /header needs a canvas/);
+  } finally {
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("a GIF with a header has no caption band: it is as tall as its canvas", { skip: (needsGifTools || !process.env.EARFUL_JOURNEY_MONO_BOLD_FONT) && "no ImageMagick or journey fonts (dev shell)" }, async () => {
+  const dir = makeTree({});
+  const file = join(dir, "f.png");
+  spawnSync("magick", ["-size", "1100x705", "xc:#17191c", file]);
+  const header = { height: 100, x: 20, lines: [{ text: "herdr-voice", size: 40, colour: "#e8e9eb", bold: true, y: 20 }] };
+  const out = join(dir, "social.gif");
+  await writeGif([{ file, caption: "A", hold: 500 }, { file, caption: "B", hold: 500 }], out, { width: 400, canvas: { width: 400, height: 200, centre: { x: 0, y: 0, width: 100, height: 100 } }, header });
+  assert.equal(spawnSync("magick", ["identify", "-format", "%W %H\n", out], { encoding: "utf8" }).stdout.trim().split("\n")[0], "400 200");
+});
+
 test("the demo GIF: frames keep their own time and the crop (ImageMagick and ffmpeg)", { skip: needsGifTools }, async () => {
   const dir = makeTree({});
   const img = (name: string, color: string) => {
