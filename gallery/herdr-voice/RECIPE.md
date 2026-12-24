@@ -42,8 +42,7 @@ and dark.
 
 ## How it behaves
 
-- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Voice: start or finish" (before setup it
-  opens setup). It starts with the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
+- **Start:** a left click on the mic, Ctrl+Space, or the palette entry "Voice: start/stop dictation". It starts with the focused terminal as the target. With no terminal focused it says "Focus a terminal to dictate" and starts
   nothing. If another dictation is running (here or from another app) it says "Busy · in <pane>" or
   "Busy · <app>".
 - **Finish:** click ■, or press Ctrl+Space again (in the same pane; from another pane it says "Busy · in <pane>"
@@ -55,8 +54,19 @@ and dark.
   paste it into the focused terminal); if that fails too it is kept in the popup ("Couldn't copy · text kept",
   Show). Line breaks are joined into one line ("Joined into one line") so nothing is submitted by accident.
 - **Right click** on the mic opens the popup at the microphone setting. The palette also has "Voice: settings",
-  which, in a layout with a copy of the mod, opens setup until it has ended (done or skipped), then the last result
-  and the settings; without a copy herdr reports an unknown command, and "Voice: start or finish" is the way in.
+  which opens setup until it has ended (done or skipped), then the last result and the settings. "Voice: setup"
+  always opens setup. Herdr runs a mod's own commands only in a copy that runs, so the mod keeps an empty window that
+  answers them until setup has ended (from setup's first opening) and in a layout said "Not here" to, where
+  start/stop and the settings open the settings with "This layout has no mic" and "Add the mic". Where nothing of the
+  mod runs (a fresh install before setup has opened, a layout that never had a copy of the mod), herdr reports an
+  unknown command for every entry but "Voice: setup".
+- **Uninstall:** "Voice: uninstall" asks once, "Also delete Earful and its speech models?" (No by default), then
+  removes what setup and the settings made, each only if it is still the mod's: `herdr-voice.*` lines in `keys.json`,
+  the layout copies (`<layout>-herdr-voice`, and older versions' `<layout>-mic`/`<layout>-key`, recognised by the
+  mic's float or the copy's title) with their `layouts.<name>` options in `settings.json`, the float in the person's
+  own layouts, and the Earful service if setup installed it; on yes also `~/.local/share/earful/` and
+  `~/.config/earful/`, never an `earful` on PATH (whose models and settings are those folders too, which the dialog says). It edits a file only if unchanged since read, shows what it removed
+  and left, and deletes the mod's folder when its dialog closes.
 - **Idle cost:** none. No timers and no connection while idle; the mod connects to Earful on the first press and
   again on the next press after the service exits.
 - **Setup:** with no usable Earful or no speech model, the mic shows the accent dot and a press opens setup, a
@@ -82,18 +92,18 @@ and dark.
 
 ## Built from
 
-- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, five palette entries, an
+- A Herdr mod folder `mods/herdr-voice/`: `mod.json` (`"place": "none"`, `version`, seven palette entries, an
   overlay dialog), `main.js` (a `View` that is the mic, or the popup when `props.view == "popup"` or opened as an
-  overlay), `popup.js`, `setup.js` (the five setup steps), `lib/*.js` (plain
+  overlay), `popup.js`, `setup.js` (the five setup steps), `uninstall-dialog.js`, `lib/*.js` (plain
   JavaScript: `control.js` the state of the control, `earful.js` finding and reaching Earful, `rpc.js` a JSON-RPC
-  client, `install.js` the Earful installer, `keys.js`, `placement.js`, `palette.js`, `result.js`, `practice.js`, `leader.js` which copy of the
+  client, `install.js` the Earful installer, `keys.js`, `placement.js`, `manifest.js` what setup made, `uninstall.js`, `palette.js`, `result.js`, `practice.js`, `leader.js` which copy of the
   mod acts when there are several, `protocol.js` and `known.js` the protocol's names), `icons/*.svg` (mic, mic-off, stop, cancel, check, ring,
   warning, arrow-down), and `keys.json`: `{"global": {"ctrl-space": "herdr-voice.toggle"}}`.
 - Commands: `herdr-voice.toggle`, `herdr-voice.cancel`, `herdr-voice.popup`, `herdr-voice.act` (the shown
   message's button, "Voice: press the message's button"), `herdr-voice.not-here` ("Voice: no mic spot in this
-  layout"); the palette's "Voice: start or
-  finish" is `mod.open`, which works before any copy of the mod is placed and passes the toggle on to the mic
-  (palette titles start with "Voice: "; words: voice, dictate, speech, mic).
+  layout"), `herdr-voice.uninstall` ("Voice: uninstall"); "Voice: start/stop dictation" is `herdr-voice.toggle` and
+  "Voice: setup" is `mod.open`, which works before any copy of the mod is placed (palette titles start with "Voice: ";
+  words: voice, dictate, speech, mic, setup).
 - Herdr functions: `focused()`, `notify()`, `openOverlay()`, `exec()`, `theme()`, `props()`, `nextCommand()`,
   `WebSocket` from `websocket`, and gpui-kit's `div`, `svg`, `h_flex`, `View`.
 - **It runs programs, writes files and uses the network.** Through `exec` it runs:
@@ -106,7 +116,8 @@ and dark.
   It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` (setup's key step and the
   popup's toggle key setting, which moves the toggle's entry to the picked key) and layouts (setup's mic step, and
   after setup the mic's spot in a layout switched to: the person's own layout file, or a new
-  `layouts/<name>-key.json` copy of herdr's Terminals or Herdr 98, each written only if unchanged since read). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
+  `layouts/<name>-herdr-voice.json` copy of herdr's Terminals or Herdr 98, each written only if unchanged since read),
+  and, for "Voice: uninstall", deletes what it made (`rm`, and `sh -c 'sleep 1; rm -rf -- "$1"'` for its own folder). It opens a WebSocket to `ws://127.0.0.1:<port>/` only (Earful's token goes to loopback URLs
   and nowhere else). Earful, not the mod, reads the microphone and writes its own settings and models.
   Network use, all of it: (1) the download of the Earful release pinned in `earful.lock.json` (setup's install, or
   "Update Earful"), from this project's GitHub release, checked against its pinned SHA-256; (2) the speech models the person picks (in setup's
