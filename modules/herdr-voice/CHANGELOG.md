@@ -5,6 +5,11 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
 
 ## Unreleased
 
+## 0.1.5
+
+A release of herdr-voice that can remove itself cleanly, and with clearer palette entries. It still installs
+Earful 0.1.1.
+
 - "Voice: uninstall" in the palette removes herdr-voice. It asks once, "Also delete Earful and its speech models?",
   then removes what setup and the settings added, each only if it is still the mod's: the key in `keys.json`, the
   layout copies (older versions' too) and their options in `settings.json`, the mic in your own layouts, Earful's
