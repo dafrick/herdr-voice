@@ -3,12 +3,12 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
-
 ## 0.1.5
 
-A release of herdr-voice that can remove itself cleanly, and with clearer palette entries. It still installs
-Earful 0.1.1.
+A release of herdr-voice that can remove itself cleanly with "Voice: uninstall", adds "Voice: setup" to the palette
+and renames "Voice: start or finish" to "Voice: start/stop dictation". It still installs Earful 0.1.1.
+
+### Changes since 0.1.4
 
 - "Voice: uninstall" in the palette removes herdr-voice. It asks once, "Also delete Earful and its speech models?",
   then removes what setup and the settings added, each only if it is still the mod's: the key in `keys.json`, the
@@ -28,6 +28,36 @@ Earful 0.1.1.
   the key. Use "Voice: setup" there. In a layout you said "Not here" to, it still opens the settings with "Add the
   mic", and "Voice: uninstall" works there too.
 - The README's manual uninstall steps include the copies' entries in `settings.json`.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful, the local dictation service: setup installs 0.1.1 for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that; `large-v3-turbo` needs 0.1.1.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: setup". Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.5/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice && echo verified
+```
 
 ## 0.1.4
 
