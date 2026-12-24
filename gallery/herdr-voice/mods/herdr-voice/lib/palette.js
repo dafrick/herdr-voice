@@ -1,29 +1,33 @@
-// The palette's "Voice: start or finish" (herdr-app-ui spec "Palette entries", rc.1 UX trial). herdr-app 0.1.21
-// delivers `herdr-voice.<command>` only to copies of the mod that run, and before setup (`"place": "none"`) or in a
-// layout without the mic there is none: the palette then fails with a developer's error. `mod.open` always works, so
-// the entry opens the popup without a section, and the popup decides here what to do. Plain JavaScript without
+// The palette's entries (herdr-app-ui spec "Palette entries name setup", add-uninstall design 6). herdr-app 0.1.21
+// runs an app command from the palette at any time, but delivers `herdr-voice.<command>` only to copies of the mod
+// that run, and `mod.open` takes no argument but the mod's name. So "Voice: setup" is `mod.open`, the one entry that
+// works on a fresh install, and the popup it opens is always setup. The others are the mod's commands; until setup
+// has ended, a copy that gets one opens setup instead (the mic still dictates on `toggle`). Plain JavaScript without
 // herdr imports, so Node tests it (tests/unit/palette.test.ts).
 
 /**
- * What "Voice: start or finish" does: `setup` until setup has ended (`setupDone`), `toggle` (forwarded to the mic,
- * which starts or finishes) when a copy of the mic is in the shown layout (`mic`: `shown` or `hidden`, from
- * placement.js `micIn`) or runs as the mod's window on "Herdr" in this window (`window`, `herdrWindowStarts`),
- * else `settings`, which offer "Add the mic". During setup's practice (`practice`: its hold is armed) the mic takes
- * it too, as it takes the key, and starts the practice dictation.
+ * What a copy of the mod does with `command` before or after setup: `setup` (open setup), `uninstall` (open the
+ * uninstall dialog), or null (its usual handling). `setup` and `uninstall` always open their dialogs; before setup
+ * has ended (`setupDone` false), the settings, cancel, the message's button and "Not here" open setup, while the
+ * toggle goes on to the mic (`mic`: a copy that dictates, the mic or the hidden copy), which starts setup's practice
+ * or opens setup itself when Earful or a model is missing. A copy that is no mic (the listener) opens setup for it.
  */
-export function paletteStart({ setupDone, mic, practice = false }) {
-  // Setup's practice waits for the key or a click on the mic: the entry does the same (review of #51).
-  if (practice && mic) return "toggle";
-  if (!setupDone) return "setup";
-  return mic ? "toggle" : "settings";
+export function commandAction(command, { setupDone, mic = true }) {
+  if (command === "setup") return "setup";
+  if (command === "uninstall") return "uninstall";
+  if (setupDone) return null;
+  if (command === "toggle") return mic ? null : "setup";
+  return ["popup", "cancel", "act", "not-here"].includes(command) ? "setup" : null;
 }
 
 /**
- * Whether "Voice: start or finish" goes to the mod's window on herdr's "Herdr" (main.js ToastMic): the shown layout
- * is "Herdr", not left out with "Not here" (`optOut`), and a copy runs in this window (`activeCopy`, lib/leader.js
- * `copyRuns` with `active`). A mic in another window never takes it: it would dictate into a pane the person is not
- * looking at (review of #76, 2).
+ * What the listener does with `command` (main.js Listener, add-uninstall design 6), where no mic answers: before setup
+ * has ended, as commandAction for a copy that is no mic; after it, in a layout said "Not here" to, start/stop and the
+ * settings open the settings with 0.1.4's "This layout has no mic" note and "Add the mic" (`settings`), and uninstall
+ * its dialog. The rest need a mic and stay ignored.
  */
-export function herdrWindowStarts({ layout, optOut, activeCopy }) {
-  return layout === "main" && !(Array.isArray(optOut) && optOut.includes("main")) && activeCopy === true;
+export function listenerAction(command, { setupDone }) {
+  if (!setupDone) return commandAction(command, { setupDone: false, mic: false });
+  if (command === "toggle" || command === "popup") return "settings";
+  return commandAction(command, { setupDone: true });
 }

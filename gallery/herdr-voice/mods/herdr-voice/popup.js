@@ -5,25 +5,24 @@
 // the settings above it scroll. The microphone and the toggle key are saved at once when picked. Closing it with
 // unsaved settings asks "Save changes?" first (design 22). It has its own connection to Earful while it is open.
 //
-// Opened at "setup" (from the mic's setup badge, or from the palette before setup has ended) it shows setup instead
+// Opened at "setup" (from the mic's setup badge, or from the palette's "Voice: setup") it shows setup instead
 // (setup.js): install, model, key, mic and practice. The palette opens it with `mod.open`, which needs no copy of
 // the mod in the layout, so setup can start before the mic is placed.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
-import { appHome, checking, closeOverlay, exec, focused, keys, layout, layouts, nextCommand, openOverlay, props, readTextFile, run, setShared, settings, shared, theme, writeTextFile } from "herdr";
+import { appHome, checking, closeOverlay, exec, focused, keys, layout, nextCommand, openOverlay, props, readTextFile, setShared, settings, shared, theme, writeTextFile } from "herdr";
 import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, restartService, serviceHas, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, lockPath, parseLock, stopService, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
-import { NOTICE, OPT_OUT_KEY, PlacementError, micIn, placeMic } from "./lib/placement.js";
-import { herdrWindowStarts, paletteStart } from "./lib/palette.js";
+import { NOTICE, PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
-import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId } from "./setup.js";
+import { SETUP_DONE_KEY, SetupFlow, levelBars, newHoldId, openListener, placementIO, recordInstall } from "./setup.js";
 import { PickerConnection, pickerKeyAction } from "./lib/devicetest.js";
 import { LEVELS_MS, Redraw } from "./lib/redraw.js";
-import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, copyRuns, popupLease, popupLeaseLow, practiceHold } from "./lib/leader.js";
+import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, popupLeaseLow } from "./lib/leader.js";
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
@@ -64,19 +63,16 @@ export function outcomeNote(outcome) {
 export class Popup {
   init(_props, cx) {
     const p = props() ?? {};
-    // From `mod.open` (the palette's "Voice: start or finish") there is no section: setup until it has ended, then
-    // the mic's toggle when the mic is in the layout or a copy runs to take it (on "Herdr", the mod's window), else the
-    // settings, which can add it (lib/palette.js).
-    const start =
-      p.section === undefined && p.view === undefined
-        ? paletteStart({ setupDone: shared(SETUP_DONE_KEY) === true, mic: micIn(layout()) ?? (herdrWindowStarts({ layout: shared("layout"), optOut: shared(OPT_OUT_KEY), activeCopy: copyRuns(shared, Date.now(), { active: true }) }) ? "window" : null), practice: practiceHold(shared)?.armed === true })
-        : null;
-    /** Opened only to pass the palette's start or finish on to the mic: it closes at once and draws nothing. */
-    this.forward = start === "toggle";
-    this.section = p.section ?? (start === "setup" ? "setup" : "result");
+    // From `mod.open` (the palette's "Voice: setup") there is no section: setup, before setup has ended and after it,
+    // as "Run setup again" (lib/palette.js, add-uninstall design 6).
+    // After setup has ended it shows the steps again, as "Run setup again" does, but setup has ended until the person
+    // runs a step there (SetupFlow rerun): Esc changes nothing.
+    const fromPalette = p.section === undefined && p.view === undefined;
+    this.section = p.section ?? (fromPalette ? "setup" : "result");
     // "practice": setup's window by the mic, opened by "Try it" (setup.js).
     // `hold`: the hold on the toggle key the view that opened this one took for it (tryIt, backToSetup).
-    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null }) : null;
+    const rerun = fromPalette && shared(SETUP_DONE_KEY) === true;
+    this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null, rerun }) : null;
     this.result = null;
     this.config = null;
     this.devices = [];
@@ -147,15 +143,13 @@ export class Popup {
     this.recorded = "";
     this.handle = cx.focus_handle();
     if (checking()) return;
-    if (this.forward) {
-      // Closed first, so the mic sees the terminal the palette was opened over as the focused one.
-      closeOverlay(p.overlay);
-      run("herdr-voice.toggle");
-      return;
-    }
     this.overlay = p.overlay ?? null;
     this.renewOpen();
-    if (start === "settings") {
+    // Until setup has ended, a kept empty window answers the mod's commands where no mic runs yet, so "Voice:
+    // settings" and the others open setup instead of herdr's error (add-uninstall design 6, main.js Listener).
+    if (shared(SETUP_DONE_KEY) !== true) openListener(p.journey === true);
+    // From a layout's listener (a layout said "Not here" to, main.js Listener): 0.1.4's note, with the way back.
+    if (p.noMic === true) {
       this.message = { level: "info", text: "This layout has no mic, so dictation can't start here", action: { label: "Add the mic", run: (cx) => this.placeMic(cx, { hidden: false }) } };
     }
     // Setup holds the toggle key from its first moment, so the key never types into the terminal under it.
@@ -271,7 +265,7 @@ export class Popup {
     cx.spawn(async (cx) => {
       try {
         // The hidden copy says once, after the settings close, that the key still dictates (design 24).
-        await placeMic({ run, layout, layouts, shared, setShared, sleep: (ms) => cx.sleep(ms) }, { hidden, notice: hidden ? NOTICE.removed : null, journey: this.journey });
+        await placeMic(placementIO((ms) => cx.sleep(ms)), { hidden, notice: hidden ? NOTICE.removed : null, journey: this.journey });
         // It takes effect at once, so Save has nothing to do: the footer says it worked, for a few seconds.
         this.flashMessage({ level: "info", text: hidden ? "Mic removed ✓ · the key still dictates" : "Mic added ✓" }, cx);
       } catch (e) {
@@ -1082,6 +1076,7 @@ export class Popup {
     if (!this.found?.ok || this.update.busy) return;
     const ok = await this.update.run({ exec, lock: this.lock, dataHome: () => dataHome(exec), found: this.found, notify: () => cx.notify() });
     if (!ok) return;
+    recordInstall();
     this.found = await resolveEarful(exec, { pinned: this.lock?.version });
     this.link.drop();
     this.service = null;
@@ -1376,7 +1371,6 @@ export class Popup {
   }
 
   render(cx) {
-    if (this.forward) return div();
     const t = theme();
     const p = props() ?? {};
     // herdr's window size, for where setup's window goes during the practice (lib/practice.js, coachAt).
