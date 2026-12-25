@@ -79,9 +79,9 @@ minutes, and runs on the CPU only:
 nix profile install github:dafrick/herdr-voice/earful-v<version>#earful
 ```
 
-Releases published since December 2026 are immutable: their files and their tag cannot change. An older release's
-tag could still be moved, so to pin exactly the code a release was built from, use its commit (the full SHA its tag
-points to):
+Releases published from now on, after Earful 0.1.1 and herdr-voice 0.1.5, are immutable: their files and their tag
+cannot change. Those releases and older ones are not, and their tags could be moved, so to pin exactly the code a
+release was built from, use its commit (the full SHA its tag points to):
 
 ```sh
 nix profile install github:dafrick/herdr-voice/<full commit sha>#earful
