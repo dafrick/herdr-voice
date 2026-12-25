@@ -3,7 +3,11 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.6
+
+A release of herdr-voice with a one-line installer. It still installs Earful 0.1.1.
+
+### Changes since 0.1.5
 
 - A one-line installer: `curl -fsSL https://github.com/dafrick/herdr-voice/releases/latest/download/install.sh | sh`.
   Each release now carries `install.sh`, with its version written in and listed in `SHA256SUMS`. It checks the zip
@@ -11,6 +15,43 @@ release notes are that section; a release without it is refused (CONTRIBUTING, "
   `~/.config/herdr-app/mods/herdr-voice` (or under `HERDR_APP_HOME`), replacing an older install, and runs
   `herdr-app check` on it. It needs no root.
 - The README starts with how to install: a line to give your coding agent, then the installer.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful, the local dictation service: setup installs 0.1.1 for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that; `large-v3-turbo` needs 0.1.1.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+curl -fsSL https://github.com/dafrick/herdr-voice/releases/download/herdr-voice-v0.1.6/install.sh | sh
+```
+
+Or by hand:
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: setup". Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.6/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice \
+  --signer-workflow dafrick/herdr-voice/.github/workflows/herdr-voice-release.yml && echo verified
+```
 
 ## 0.1.5
 
