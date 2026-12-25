@@ -90,9 +90,8 @@ its `mods/herdr-voice/mod.json` names. Change the card (`RECIPE.md`, `preview.pn
 reaches the gallery with the next release.
 
 The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
-tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). Anyone can check
-a download: `sha256sum -c SHA256SUMS --ignore-missing` and `gh attestation verify <file> -R dafrick/herdr-voice`
-(gh 2.49 or newer).
+tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). How anyone checks
+a download, and what the owner does when a bad release ships: [SECURITY.md](SECURITY.md).
 
 ## Development environment
 
