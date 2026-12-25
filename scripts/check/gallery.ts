@@ -54,21 +54,32 @@ export interface GalleryOptions {
   fetch?: Fetch;
   retryDelayMs?: number;
   /**
-   * Verifies the release zip, saved at `file`, against its build attestation: null when it holds, else why not.
-   * Left out, no attestation is checked.
+   * Verifies the release zip, saved at `file`, against its build attestation from the release `tag`: null when it
+   * holds, else why not. Left out, no attestation is checked.
    */
-  attestation?: (file: string) => string | null;
+  attestation?: (file: string, tag: string) => string | null;
 }
 
-/** `gh`'s arguments that verify `file` was built by this repository's release workflow (the attestation). */
-export function attestationArgs(file: string): string[] {
-  return ["attestation", "verify", file, "-R", releaseRepo];
+/** The workflow that builds and attests the mod's release zip; `-R` alone would accept any of the repository's. */
+export const modReleaseWorkflow = `${releaseRepo}/.github/workflows/herdr-voice-release.yml`;
+
+/** `gh`'s arguments that verify `file` was attested by the mod's release workflow, run for the tag `tag`. */
+export function attestationArgs(file: string, tag: string): string[] {
+  return ["attestation", "verify", file, "-R", releaseRepo, "--signer-workflow", modReleaseWorkflow, "--source-ref", `refs/tags/${tag}`];
 }
 
-/** The attestation check through `gh` (2.49 or newer, with GH_TOKEN in CI). */
-export function ghAttestation(file: string): string | null {
-  const r = run("gh", attestationArgs(file), { cwd: dirname(file) });
-  return r.status === 0 ? null : r.output.trim() || `gh exited with ${r.status}`;
+/**
+ * The attestation check through `gh` (2.49 or newer, with GH_TOKEN in CI). A failure is tried once more, as the
+ * downloads are, so one failed API call does not turn main red.
+ */
+export function ghAttestation(file: string, tag: string, runGh: (args: string[]) => { status: number; output: string } = (args) => run("gh", args, { cwd: dirname(file) })): string | null {
+  let last = "";
+  for (let n = 1; n <= 2; n++) {
+    const r = runGh(attestationArgs(file, tag));
+    if (r.status === 0) return null;
+    last = r.output.trim() || `gh exited with ${r.status}`;
+  }
+  return last;
 }
 
 /**
@@ -120,7 +131,7 @@ async function releasedFiles(version: string, opts: GalleryOptions): Promise<Map
   const dir = mkdtempSync(join(tmpdir(), "herdr-voice-gallery-"));
   try {
     writeFileSync(join(dir, name), bytes);
-    const attested = opts.attestation?.(join(dir, name));
+    const attested = opts.attestation?.(join(dir, name), tag);
     if (attested) throw new GalleryFailure("attestation", `${name} of ${tag} does not verify against its build attestation: ${attested}`);
     const out = join(dir, "out");
     const r = run("unzip", ["-q", name, "-d", out], { cwd: dir });
