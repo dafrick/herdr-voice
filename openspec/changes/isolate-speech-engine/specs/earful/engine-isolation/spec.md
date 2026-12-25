@@ -9,8 +9,9 @@ accepts from it.
 
 ### Requirement: The engine runs only in a worker process
 The system SHALL run the speech engine (the Whisper and voice activity models) only in a worker process that the
-service starts, and SHALL NOT link the engine or any copy of ggml into the service. A worker SHALL NOT outlive the
-service that started it.
+service starts and supervises, and SHALL NOT link the engine or any copy of ggml into the service. A worker SHALL
+NOT outlive the service that started it. The worker SHALL ship in the same release as the service and SHALL NOT need
+to be installed or started by the person.
 
 #### Scenario: The service's dependencies
 - **WHEN** the dependency check runs on Earful
@@ -21,23 +22,55 @@ service that started it.
 - **WHEN** the service is killed with `SIGKILL`
 - **THEN** the worker exits too
 
+#### Scenario: One download
+- **WHEN** the mod installs an Earful release
+- **THEN** the one tarball it downloads holds the service and every worker build, and nothing else is downloaded
+
 ### Requirement: The worker is confined
-On Linux, the worker SHALL confine itself before it reads any model or audio: no new privileges, no core dump, no
-new sockets of any kind, no kernel keyring, no starting of programs and no tracing of other processes. Where the
-kernel has Landlock, the worker SHALL also be unable to read files outside the models folder or, on a GPU build,
-to open devices other than the GPU's render nodes.
+On Linux, the worker SHALL confine itself before it reads any model or audio and before any GPU driver code runs:
+no inherited files besides its channel and standard streams, no new privileges, no core dump, no new sockets of any
+kind, no kernel keyring, no programs or processes of its own, and no signals or tracing of other processes.
 
 #### Scenario: Forbidden actions after confinement
-- **GIVEN** a worker that has confined itself on a kernel with Landlock
-- **WHEN** it tries to read a file in the person's home folder or `connection.json` in the runtime folder, to
-  write to the models folder, to open a TCP or UDP socket, to connect to the D-Bus socket, to add a key to the
-  kernel keyring, or to run `/bin/true`
+- **GIVEN** a worker that has confined itself
+- **WHEN** it tries to open a TCP, UDP or Unix socket, to connect to the D-Bus socket, to add a key to the kernel
+  keyring, to run `/bin/true`, to fork, to start a thread in a new user namespace, or to signal its process group or
+  the service
+- **THEN** each attempt fails
+
+#### Scenario: A descriptor leaked into the service
+- **GIVEN** the service holds an open socket without close-on-exec when it starts the worker
+- **WHEN** the worker has confined itself
+- **THEN** the worker holds no descriptor but its channel and its standard streams
+
+### Requirement: File access is confined
+Where the kernel has Landlock, the worker SHALL be unable to read files outside the models folder and, for a GPU
+build, the files the GPU driver needs to start, and unable to open devices other than the GPU's render nodes. A CPU
+worker SHALL be unable to write, create, rename, truncate or delete any file, with or without Landlock.
+
+#### Scenario: The person's files
+- **GIVEN** a CPU worker that has confined itself on a kernel with Landlock
+- **WHEN** it tries to read a file in the person's home folder or `connection.json` in the runtime folder
+- **THEN** each attempt fails
+
+#### Scenario: Writing without Landlock
+- **GIVEN** a CPU worker that has confined itself on a kernel without Landlock
+- **WHEN** it tries to write to a file in the home folder, to create one, or to rename or delete one
 - **THEN** each attempt fails
 
 #### Scenario: The model it was handed
 - **GIVEN** a confined worker
 - **WHEN** the service hands it a checked model file
 - **THEN** it loads that model
+
+### Requirement: The service is out of the worker's reach
+The service SHALL make itself not dumpable, so that no other process of the same user, its workers included, can
+read or write its memory or read its environment or descriptors through `/proc`.
+
+#### Scenario: The service's memory
+- **GIVEN** a running service and its confined worker
+- **WHEN** the worker tries to open `/proc/<service pid>/mem`
+- **THEN** the attempt fails
 
 ### Requirement: The worker starts with a clean environment
 The worker SHALL start with none of the service's environment variables except those the GPU driver needs to be
@@ -49,27 +82,26 @@ found and the person's GPU device filter.
 - **THEN** none of them is in the worker's environment
 
 ### Requirement: Older kernels confine as far as they can
-The worker SHALL apply every confinement the kernel offers and report what it achieved. It SHALL refuse to run
-without no-new-privileges and system call filtering. Without Landlock it SHALL run with the rest, the service SHALL
-warn once when it starts, and `earful version --json` SHALL report the sandbox state. A model outside Earful's
-catalogue, or in a format the catalogue does not ship, SHALL NOT be loaded by a worker without Landlock filesystem
-rules.
+The worker SHALL apply every confinement the kernel offers, report what it achieved, and refuse to run without
+no-new-privileges and system call filtering. Without Landlock, a CPU worker SHALL run with the rest and the service
+SHALL warn once and report it in `earful version --json`; a GPU worker SHALL NOT be used. A model outside the
+catalogue's files and formats SHALL NOT be loaded by a worker without Landlock filesystem rules.
 
 #### Scenario: A kernel without Landlock
 - **GIVEN** a kernel without Landlock
 - **WHEN** a dictation of a catalogue model is transcribed
-- **THEN** the text is delivered, the worker could open no socket, and the service's log and `earful version
-  --json` say that file access is not confined
+- **THEN** the text is delivered by a CPU worker that could open no socket and write no file, and the service's log
+  and `earful version --json` say that file reads are not confined
 
 #### Scenario: No system call filtering
 - **GIVEN** a worker that cannot install its system call filter
 - **WHEN** a dictation is transcribed
-- **THEN** the dictation ends with `error_model` and a message naming what is missing
+- **THEN** the dictation ends with `error_internal` and a detail naming what is missing
 
 ### Requirement: Models reach the worker as checked open files
 The service SHALL hand the worker each model as the open file it checked, and the worker SHALL load that file and
-no other. The worker SHALL keep a loaded model across dictations until another file is handed over, the service
-stops, or the worker ends.
+no other. The worker SHALL keep a loaded model across dictations until another file, device or thread count is
+asked for, the service stops, or the worker ends.
 
 #### Scenario: The file is replaced after the check
 - **GIVEN** a model checked and handed to the worker
@@ -81,12 +113,26 @@ stops, or the worker ends.
 - **WHEN** the next dictation uses the same model
 - **THEN** the model is not loaded again
 
+### Requirement: The worker's output is untrusted
+The system SHALL bound and check every message from the worker before using it, and SHALL treat a message that
+breaks the limits as a crash. It SHALL NOT pass the worker's standard error to its own log unbounded or with control
+characters.
+
+#### Scenario: A reply too large
+- **GIVEN** a worker that replies with more text than the protocol's limit
+- **WHEN** the service reads the reply
+- **THEN** it does not use the text, stops that worker, and ends the dictation with `error_model`
+
+#### Scenario: Escape sequences on standard error
+- **GIVEN** a worker that writes terminal escape sequences and thousands of lines to its standard error
+- **WHEN** the service logs them
+- **THEN** the log holds no control characters, and only a bounded number of the lines
+
 ### Requirement: A worker crash costs one dictation
-When the worker crashes, exits, or sends a reply that breaks the protocol's limits while it transcribes a
-dictation, the system SHALL end that dictation with `error_model` and a message that the speech engine stopped,
-SHALL keep every other session and connection, and SHALL start a new worker for the next dictation. When the
-worker crashed on the GPU, the system SHALL use the CPU from then on, and MAY transcribe that dictation again on the
-CPU once.
+When the worker crashes, exits, or breaks the protocol while it transcribes a dictation, the system SHALL end that
+dictation with `error_model` and a detail that the speech engine stopped, SHALL keep every other session and
+connection, and SHALL start a new worker for the next dictation. When the worker crashed on the GPU, the system SHALL
+use the CPU from then on and SHALL transcribe that dictation again on the CPU once, unless it was cancelled.
 
 #### Scenario: The engine aborts while transcribing
 - **GIVEN** a worker that aborts while it transcribes a dictation
@@ -94,20 +140,29 @@ CPU once.
 - **THEN** it ends with `error_model`, the service keeps running and its connections stay open, and the next
   dictation is transcribed and delivered
 
-#### Scenario: A reply too large
-- **GIVEN** a worker that replies with more text than the protocol's limit
-- **WHEN** the service reads the reply
-- **THEN** it does not use the text, stops that worker, and ends the dictation with `error_model`
+#### Scenario: A crash on the GPU
+- **GIVEN** a GPU worker that crashes while it transcribes a dictation
+- **WHEN** that dictation is finished
+- **THEN** a CPU worker transcribes it and its text is delivered, and later dictations run on the CPU
+
+### Requirement: A job that never answers is ended
+Every transcription job SHALL have a deadline that grows with the length of its audio. When it passes without an
+answer, the system SHALL kill the worker and end the dictation with `error_model`.
+
+#### Scenario: A worker that hangs while transcribing
+- **GIVEN** a worker that stops answering while it transcribes a dictation, and no cancel
+- **WHEN** the job's deadline passes
+- **THEN** the worker is killed, the dictation ends with `error_model`, and the next dictation is transcribed by a
+  new worker
 
 ### Requirement: Repeated crashes back off
 The system SHALL wait longer between starts of a worker that keeps crashing, and SHALL refuse, with `error_model`
-and a request to reinstall it, a model whose file crashed the engine three times in a row, until that file
-changes. A dictation SHALL NOT wait for the backoff longer than its transcription would take; it ends with
-`error_model` instead.
+and a request to reinstall it, a model whose file crashed the engine three times in a row, until that file changes.
+A dictation SHALL NOT wait for the backoff past its deadline; it ends with `error_model` instead.
 
 #### Scenario: A model file that crashes the engine
 - **GIVEN** a model file on which the engine has crashed three times in a row
-- **WHEN** a dictation starts with that model
+- **WHEN** a dictation with that model is finished
 - **THEN** it ends with `error_model` asking to reinstall the model, and no worker loads it
 
 #### Scenario: A reinstall
@@ -119,7 +174,7 @@ changes. A dictation SHALL NOT wait for the backoff longer than its transcriptio
 A cancel SHALL end the dictation at once, whatever the worker is doing. A worker that does not answer a cancel or
 a stop within a grace period SHALL be killed.
 
-#### Scenario: A worker that hangs
+#### Scenario: A cancel while the worker hangs
 - **GIVEN** a worker that stops answering while it transcribes
 - **WHEN** a client cancels the dictation
 - **THEN** the dictation ends `cancelled` at once, the worker is killed after the grace period, and the next
@@ -130,12 +185,22 @@ a stop within a grace period SHALL be killed.
 - **WHEN** the service is asked to stop
 - **THEN** the service and the worker have both exited within the grace period plus the service's own stop
 
-### Requirement: Worker and service come from one release
-The system SHALL use only the worker builds in its own release folder, never one found through `PATH` or an
-environment variable, and SHALL refuse a worker whose version differs from its own, ending the dictation with
-`error_model` and a message to reinstall Earful.
+### Requirement: Worker problems never fail a start
+The system SHALL NOT fail `dictation.start` because of the worker. Engine failures SHALL end the dictation with
+`error_model`; a broken install (no worker build, a worker of another version, a worker that refuses to run) SHALL
+end it with `error_internal` and a detail asking to reinstall Earful.
 
 #### Scenario: A mismatched worker
 - **GIVEN** a release folder whose worker reports another version than the service
-- **WHEN** a dictation is transcribed
-- **THEN** it ends with `error_model` and a message to reinstall Earful
+- **WHEN** a dictation is started and finished
+- **THEN** the start succeeds, and the dictation ends with `error_internal` and a detail asking to reinstall Earful
+
+### Requirement: Worker and service come from one release
+The system SHALL use only the worker builds that came with it, never one found through `PATH` or an environment
+variable. `earful version --json` SHALL report each worker build and the sandbox the CPU worker gets, without
+starting the service, and SHALL exit with an error when no worker build is found or one reports another version.
+
+#### Scenario: The install check
+- **GIVEN** a release folder without its worker builds
+- **WHEN** `earful version --json` runs
+- **THEN** it exits with an error that names the missing worker, and no service is started

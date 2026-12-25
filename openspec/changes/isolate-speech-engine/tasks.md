@@ -5,81 +5,109 @@ push-blocking tests (`nightly-performance`).
 
 ## 0. Decisions (owner)
 
-- [ ] 0.1 The owner decides ADR 0024 and the open questions of the design (Open Questions 1–5); the answers go into
-  the design. `adr-0024.md` moves to `docs/adrs/0024-service-with-sandboxed-engine-worker.md` as Accepted (or
-  Rejected), and ADR 0007's status becomes `Superseded by [0024](0024-service-with-sandboxed-engine-worker.md)`,
-  in this change's pull request before it merges (design 15)
+- [ ] 0.1 The owner decides ADR 0024 and ADR 0025 and the open questions the design still lists as proposed
+  (Open Questions 1–3); the answers go into the design, and both records become Accepted (or Rejected), with
+  ADR 0007's and 0008's status lines `Superseded by …`, in this change's pull request before it merges (design 15)
+- [ ] 0.2 Once the git hooks let Proposed records through (separate pull request), move `adr-0024.md` and
+  `adr-0025.md` to `docs/adrs/0024-service-with-sandboxed-engine-worker.md` and
+  `docs/adrs/0025-rust-program-with-engine-workers.md`, still Proposed, with 0007's and 0008's status lines
+  (design 15)
 
 ## 1. Before the code
 
 - [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock` and
   `seccompiler`, or of the alternatives the audit prefers; no crate merges on a pending audit (design 2)
-- [ ] 1.2 Spike on agentbox and the two-GPU machine, findings written into the design: whether a passed file under
-  `/proc/self/fd` loads without the models folder rule; which files and devices Mesa (Intel, NVK, AMD if one is at
-  hand) and NVIDIA's driver open after confinement; the Vulkan worker's start with and without the shader cache
-  (design 4, 8)
+- [ ] 1.2 Spike on agentbox and the two-GPU machine, findings written into the design: for Mesa (Intel, NVK, AMD if
+  one is at hand) and NVIDIA's driver, the files, folders and devices the loader and driver open during and after
+  `devices()` and a first model run, and the thread count after `devices()`; whether a passed file under
+  `/proc/self/fd` loads under Landlock without the models-folder rule; the cold first Stop to text with and without
+  a shader cache (design 4, 8)
+- [ ] 1.3 Ask upstream (transcribe.cpp) for a load from a buffer, a reader or a descriptor, if 0.6.0's path load is
+  all there is; with one, the worker needs neither the models-folder rule nor `/proc` (design 4)
 
-## 2. The protocol crate
+## 2. The protocol and script crates
 
-- [ ] 2.1 `crates/earful-engine-ipc`: frames, kinds, limits and the messages of design 5 and 6, `forbid(unsafe_code)`.
-  Tests first: every limit at and past its bound, unknown kinds, broken UTF-8, out-of-order replies, times outside
-  the audio, too much text for the audio
+- [ ] 2.1 `crates/earful-engine-ipc`: frames, kinds, limits, the messages of design 5 and 6, and the descriptor
+  rules (one per `load`, `MSG_CMSG_CLOEXEC`, `MSG_CTRUNC` refused), `forbid(unsafe_code)`. Tests first: every limit
+  at and past its bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text
+  for the audio, a descriptor on another frame, two descriptors, a truncated control message
 - [ ] 2.2 A fuzz target for the service's reader of worker replies, with a seed corpus, next to `hello` and
   `request`
+- [ ] 2.3 `crates/earful-script`: the test script's types moved out of `transcribe/script.rs`, so the service's test
+  mode and the test-mode worker share them (design 1, 12). Test first: today's scripts still parse
 
 ## 3. The worker
 
 - [ ] 3.1 `crates/earful-transcribe`: the channel on stdin, `ready`, `load` with a passed file, `begin`, audio,
-  `cut`, `finish`, `cancel` on a reader thread, `shutdown`; the engine code moved from `transcribe/whisper.rs` and
-  `vad.rs`, policy (energy gate, per-segment rule, GPU choice, prompt) left in the service (design 1, 5–7, 11).
-  Tests first: a whole job gives the same segments as today's worker thread on the speech fixtures; a cancel
-  between encoder steps; `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: death signal and parent check, no-new-privileges, no core dump, GPU
-  listing, Landlock by ABI, the seccomp deny list for x86_64 and aarch64, the clean environment of design 3. Tests
-  first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1 and 3
+  `cut`, `finish`, `cancel` on a reader thread, `shutdown`; the cache keyed by role, file identity, device and
+  threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
+  GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
+  today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
+- [ ] 3.2 Confinement in the order of design 2: `close_range`, death signal and parent check, no-new-privileges, no
+  core dump, the one-thread check and Landlock by ABI before any driver code, GPU listing, the seccomp filter of
+  design 2a for x86_64 and aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`,
+  namespaces, signals by pid, `TIOCSTI`, io_uring, path truncation; the write filter in CPU workers), the clean
+  environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
+  and 3
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
-  malformed and oversized replies, and a slow start on cue (design 12)
+  malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
+- [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit, without a driver or a model
+  (design 13). Test first
 
 ## 4. The service
 
-- [ ] 4.1 The worker client behind `Transcriber`: start, `ready` and version check, preload, jobs, results checked as
-  untrusted, the open model file sent and checked unchanged after the load (design 5, 7). Tests first with the
-  test-mode worker: model loaded once across dictations; a version mismatch refused; an oversized reply stops the
-  worker
-- [ ] 4.2 Crashes, hangs, backoff and the three-crash refusal; GPU crash to CPU with one retry; cancel at once and
-  the kill after the grace; `shutdown` at idle exit and stop (design 10, 11). Tests first, on the fake clock, with
-  the test-mode worker: each scenario of the spec's crash, backoff and cancel requirements
+- [ ] 4.1 The worker client behind `Transcriber`: start from one long-lived supervisor thread with the service's
+  pid, its own process group, `ready` and version check, preload, jobs, results checked as untrusted, reader and
+  writer threads with bounded channels and a write timeout, the worker's stderr through a bounded, sanitised pipe,
+  the open model file sent and checked unchanged after the load (design 2, 5, 7). Tests first with the test-mode
+  worker: model loaded once across dictations; a version mismatch refused; an oversized reply stops the worker; the
+  stderr flood cut and cleaned
+- [ ] 4.2 Crashes, hangs, the per-job deadline, backoff and the three-crash refusal (with its charging rule); GPU
+  crash to CPU with one retry, not when cancelled, remembered in the runtime folder by version; cancel at once and
+  the kill after the grace; `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with
+  the test-mode worker: each scenario of the spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
-  the Vulkan worker's `ready` as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found only in
-  `libexec/` or, in development, next to the service. Tests first: the choice over a fake host, as today's tests;
-  `hello`'s `backend` after a GPU crash
-- [ ] 4.4 `earful` drops `transcribe-cpp`; `deny.toml` or `deps-check` fails when `earful` depends on a crate that
-  bundles ggml (design 1). Test first: a fixture graph with it fails
-- [ ] 4.5 `sandbox` in `earful version --json` and the warning at start (design 13); the rule that only a worker
-  with Landlock may load a model outside the catalogue's formats (design 4). Tests first
+  the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
+  in `libexec/`, `../libexec/earful/` or next to the service. Tests first: the choice over a fake host, as today's
+  tests; `hello`'s `backend` after a GPU crash; each layout
+- [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
+  (design 1). Test first: a fixture graph with it fails
+- [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
+  failures and `error_internal` for a broken install; `worker` in `earful version --json`, which fails on a missing
+  or mismatched worker; the mod's install check refuses such a release with a message that says to reinstall.
+  Tests first, in Earful and in the mod's install tests
+- [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
+  the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
+- [ ] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
+  Vulkan worker runs only with Landlock (design 4). Tests first
 
 ## 5. Builds and release
 
 - [ ] 5.1 `scripts/release.ts`: one service build per architecture, `libexec/earful-transcribe`, `-v3` and
-  `-vulkan`; the instruction scan on the worker builds; the smoke test runs the sandbox self-test on the built
-  binaries; `binary_bytes` covers the folder. Tests first in `release.test.ts`
-- [ ] 5.2 `nix/earful.nix` and `.cargo/config.toml` build the worker variants; the mod's install keeps `libexec/`
-  (check its unpacking and its test)
+  `-vulkan`; the instruction scan on the worker builds; the ELF checks (glibc, `NEEDED`) on every ELF in the folder;
+  the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder; `cargo binstall` metadata.
+  Tests first in `release.test.ts`
+- [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
+  `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
+  already does; a test with the new layout)
+- [ ] 5.3 The `just` recipes that run Earful's tests build `earful-transcribe` first (with `test-mode` where needed),
+  and the tests find it through `Options` (design 12)
 
 ## 6. Tests across the boundary
 
 - [ ] 6.1 Model tests (`just model-test`) through the worker, on x86_64 and aarch64; the by-hand run on the two-GPU
   machine before the release, as for the switch
 - [ ] 6.2 The crash journey (design 12), its storyboard compared with the board if there is one
-- [ ] 6.3 Perf: `worker_start_ms.cpu`, `worker_start_ms.vulkan`, `worker_restart_ms` and `ipc_ms.5min` in
-  `metrics.json` with the budgets of design 14; `rss_peak_mib` over both processes; a by-hand `just perf-run` on
-  agentbox before and after, recorded in the pull request
+- [ ] 6.3 Perf: the metrics of design 14 in `metrics.json` with their budgets; `rss_peak_mib` over both processes;
+  a by-hand `just perf-run` on agentbox before and after, recorded in the pull request
+- [ ] 6.4 A nightly run of the model and GPU tests with the filter in `SECCOMP_RET_LOG` mode, listing the calls the
+  engine makes, compared with the deny list on each engine bump (design 2a)
 
 ## 7. Docs
 
 - [ ] 7.1 `docs/architecture.md` §1 and §5 (the worker, the process model), Earful's README (what the sandbox does,
-  `earful version --json`), CONTRIBUTING (building and finding the worker), `modules/earful/CHANGELOG.md` under
-  `## Unreleased`
+  `earful version --json`, installing from source with the worker) and CONTRIBUTING (building and finding the
+  worker), `modules/earful/CHANGELOG.md` under `## Unreleased`
 
 ## 8. Follow-ups
 
@@ -90,4 +118,5 @@ push-blocking tests (`nightly-performance`).
 
 ## 9. Archive
 
-- [ ] 9.1 Archive the change, in a pull request of its own
+- [ ] 9.1 Archive the change, in a pull request of its own, after `add-voice-dictation`, `add-backend-setting` and
+  `switch-to-transcribe-cpp`, whose specs its `MODIFIED` deltas change (design 16)

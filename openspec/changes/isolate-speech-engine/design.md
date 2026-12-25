@@ -23,13 +23,22 @@ What exists that this change builds on:
   real-time factor, Stop to text, peak memory and service start already measured through `Deps::system`.
 
 An independent second opinion on this plan recommended that the worker's interface be able to carry chunked or
-streaming transcription later (push audio, cut a segment, finish) without a rewrite. Decision 6 does that.
+streaming transcription later (push audio, cut a segment, finish) without a rewrite. Decision 6 does that. A review
+of the first version of this design (PR #164) found gaps in the confinement and contradictions with records and
+pending specs; this version answers each of them.
+
+**Kernel floor.** Earful's oldest target is Ubuntu 22.04 (the glibc 2.35 baseline, ADR 0023), whose kernel is 5.15.
+So seccomp filters with `SECCOMP_FILTER_FLAG_TSYNC` (3.17) and `close_range` (5.9) are always there. Landlock ABI 1
+(5.13) is built into that kernel but may be missing from the active security modules on some distributions;
+network rules need ABI 4 (6.7), device `ioctl` rules ABI 5 (6.10), and signal and abstract-socket scoping ABI 6
+(6.12).
 
 ## Goals / Non-Goals
 
 **Goals:** the engine out of the service's address space; the worker confined as far as the kernel allows, with
-a clear rule for what happens when it allows less; a crash costs one dictation at most; no change clients can see
-when nothing crashes; no measurable slowdown; an interface that chunking and streaming fit.
+a clear rule for what happens when it allows less, and no way out of the sandbox even then; a crash or a hang
+costs one dictation at most; no change clients can see when nothing crashes; no measurable slowdown; an interface
+that chunking and streaming fit.
 
 **Non-goals:** chunking, streaming, GGUF or person-supplied models (each a change of its own, now possible);
 confinement on macOS or Windows; the cleanup model's runtime; protocol changes.
@@ -39,8 +48,9 @@ confinement on macOS or Windows; the cleanup model's runtime; protocol changes.
 ### 1. A separate executable in its own package, not a subcommand
 
 The worker is `earful-transcribe`, built from a new crate `crates/earful-transcribe`. The protocol between them is
-a third crate, `crates/earful-engine-ipc`, plain Rust with no native code, which both use. `earful` drops its
-`transcribe-cpp` dependency.
+a crate `crates/earful-engine-ipc`, plain Rust with no native code, which both use. The test script's data types
+move into a third small crate, `crates/earful-script` (plain Rust, `serde`), so the test-mode worker can read the
+script without linking the service (decision 12). `earful` drops its `transcribe-cpp` dependency.
 
 Why not `earful transcribe-worker`, the same binary started again:
 
@@ -56,10 +66,12 @@ Why not `earful transcribe-worker`, the same binary started again:
 - **No hidden command.** A subcommand would show up in the CLI that `cli-check` (clerical) checks, or need an
   exception there.
 
-The cost: one more crate and binary in the build, the release and the Nix package; tests that start the real
-worker need it built (it is a workspace member, so `cargo build` and `cargo test` in the workspace build it); and
-the worker has to be found (decision 9). A later cleanup worker (`add-transcript-cleanup`) would follow the same
-pattern with its own package.
+This changes ADR 0008's rule that Earful is "one binary, `earful`": the record of this change is ADR 0025, which
+supersedes ADR 0008 with `earful` still the one program people run, plus engine workers it starts (decision 15).
+
+The cost: three more crates and a second binary in the build, the release and the Nix package (decision 9);
+tests that start the real worker need it built (decision 12); and the worker has to be found (decision 9). A later
+cleanup worker (`add-transcript-cleanup`) would follow the same pattern with its own package.
 
 **Where the line is.** The worker is mechanism, the service is policy:
 
@@ -74,50 +86,88 @@ before any audio crosses the boundary.
 
 ### 2. Confinement on Linux, in this order
 
-The worker confines itself as it starts, before it reads any model or any audio. Steps, in order:
+The worker confines itself as it starts, before it reads any model or any audio, and before any driver code runs.
+Steps, in order:
 
-1. **Started clean.** The service starts it with `env_clear()` and an allowlist (decision 3), stdin as its end of
-   the socket pair (decision 5), stdout to `/dev/null`, stderr to the service's stderr, no other open file
-   descriptor (`O_CLOEXEC` everywhere, which Rust's standard library already does), the working folder `/`.
-2. **Ties to the service.** `PR_SET_PDEATHSIG` with `SIGKILL`, then a check that the parent is still the one that
-   started it (the race the man page describes), so the worker never outlives the service.
-3. **No new privileges.** `PR_SET_NO_NEW_PRIVS`. Required: seccomp needs it, and it stops a setuid program from
-   gaining anything should the worker manage to start one.
-4. **No core dumps, no tracing.** `RLIMIT_CORE` to 0 and `PR_SET_DUMPABLE` to 0. A crash dump of the worker would
+1. **Started clean.** The service starts it from one long-lived thread of its own (decision 10), with
+   `env_clear()` and the allowlist of decision 3, its own process group (`process_group(0)`), stdin as its end of
+   the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
+   folder `/`, and the service's pid as an argument.
+2. **No inherited descriptors.** Its first act is `close_range(3, ~0)`: every descriptor above stderr goes,
+   whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins,
+   the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12).
+3. **Ties to the service.** `PR_SET_PDEATHSIG` with `SIGKILL`, then a check that `getppid()` is the pid it was
+   given; if not, the parent died in between and it exits. The death signal fires when the parent *thread* exits,
+   which is why the service starts workers from one thread that lives as long as the service.
+4. **No new privileges.** `PR_SET_NO_NEW_PRIVS`. Required: seccomp needs it, and it stops a setuid program from
+   gaining anything.
+5. **No core dumps, no tracing.** `RLIMIT_CORE` to 0 and `PR_SET_DUMPABLE` to 0. A crash dump of the worker would
    hold the person's audio and text (ADR 0013); not dumpable also keeps other processes of the same user from
    attaching to it or reading its memory through `/proc`.
-5. **GPU set-up, Vulkan build only.** It lists the Vulkan devices (`transcribe_cpp::devices()`), which loads the
-   Vulkan loader and the driver and opens the render nodes. This runs driver code, but on no input from outside:
-   no model and no audio has arrived yet. Implicit Vulkan layers are turned off (decision 3).
-6. **Landlock**, best effort by kernel (decision 4): the filesystem rules, then the network and scope rules where
-   the kernel has them.
-7. **seccomp**, required: a filter for the whole process (`SECCOMP_FILTER_FLAG_TSYNC`; there is only one thread at
-   this point), which returns `EPERM` (not a kill, so a library that only probes fails cleanly) for:
-   - every socket call: `socket`, `socketpair`, `connect`, `bind`, `listen`, `accept`, `accept4`, and `sendto` or
-     `sendmsg` with an address. The worker never needs a new socket: its one socket is inherited. This is what
-     makes "no network" hold on every kernel, and it also covers D-Bus, the keyring daemon's socket and any
-     abstract Unix socket;
-   - the kernel keyring: `add_key`, `request_key`, `keyctl`;
-   - starting programs: `execve`, `execveat`;
-   - other processes: `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_getfd`, `kill` and `tgkill` outside
-     its own process;
-   - escaping the sandbox: `io_uring_setup`, `io_uring_enter`, `io_uring_register` (io_uring would open sockets
-     and files past this filter), `unshare`, `setns`, `mount` and the new mount API, `pivot_root`, `chroot`,
-     `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`, `finit_module`, `delete_module`,
-     `personality`, `seccomp` itself;
-   - a call made with another architecture's numbers (32-bit calls on x86_64) kills the process.
-
-   A deny list, not an allowlist: ggml, its thread pool and the GPU drivers make many calls (`ioctl` on the render
-   node, `mmap`, `futex`, `clone` for threads) that change with each driver and library version. An allowlist would
-   break dictation on a driver update; the deny list blocks what an attacker needs to leave the process or reach
-   the person's data. The list is in one place, tested (decision 12) and re-read on every engine bump.
-8. **Report and serve.** The worker sends `ready` with what it achieved (decision 4) and starts reading jobs.
+6. **Landlock**, by kernel (decision 4), while the worker still has one thread: the CPU build's rules, or the
+   Vulkan build's, which also let the loader and the driver read what they need to start. Landlock confines the
+   calling thread and the threads it starts later, not threads that already exist, and the drivers start threads
+   while they set up a device; so the worker reads `/proc/self/task` first and applies Landlock only while it has
+   one thread. Otherwise it reports Landlock as absent (decision 4).
+7. **GPU set-up, Vulkan build only.** It lists the Vulkan devices (`transcribe_cpp::devices()`), which loads the
+   driver, opens the render nodes and may start the driver's threads, all inside the Landlock domain of step 6. No
+   model and no audio has arrived yet. Implicit Vulkan layers are off (decision 3).
+8. **seccomp**, required, with `SECCOMP_FILTER_FLAG_TSYNC`, so the driver's threads get the filter too. The filter
+   (decision 2a) returns `EPERM` for what it refuses (not a kill, so a library that only probes fails cleanly),
+   except where it says otherwise.
+9. **Report and serve.** The worker sends `ready` with what it achieved (decision 4) and starts reading jobs.
 
 Tools: the `landlock` crate (from the Landlock maintainers) and `seccompiler` (from the rust-vmm and Firecracker
-projects, pure Rust, x86_64 and aarch64). Both are critical dependencies (ADR 0005), audited at tier 3 by ADR 0020
-before they merge, in the worker's package only. Steps 2 to 4 use `rustix`, which Earful already depends on. No
-step needs `unsafe` code of Earful's own: the worker's crate is `#![forbid(unsafe_code)]` like the service's,
-since the engine's bindings live in `transcribe-cpp`.
+projects, pure Rust, x86_64 and aarch64, with argument filters). Both are critical dependencies (ADR 0005), audited
+at tier 3 by ADR 0020 before they merge, in the worker's package only. Steps 2 to 5 use `rustix`, which Earful
+already depends on. No step needs `unsafe` code of Earful's own: the worker's crate is `#![forbid(unsafe_code)]`
+like the service's, since the engine's bindings live in `transcribe-cpp`.
+
+### 2a. The system call filter
+
+A deny list with argument checks. Every worker gets:
+
+- **No sockets of any kind.** `socket`, `socketpair`, `connect`, `bind`, `listen`, `accept`, `accept4`, `sendto`,
+  `sendmsg` and `sendmmsg` are refused. The worker writes its replies with `write`, so it never needs to send
+  ancillary data, and `sendmsg` cannot be filtered by address (seccomp cannot look inside `msghdr`). `recvmsg`
+  stays, since the models arrive with `SCM_RIGHTS`. With step 2 and `pidfd_getfd` refused (below), the worker
+  holds no socket but its channel, and cannot make or get another: that is what "no network" rests on, on every
+  kernel, and it also covers D-Bus, the keyring daemon's socket and abstract Unix sockets.
+- **No kernel keyring:** `add_key`, `request_key`, `keyctl`.
+- **No programs and no new processes:** `execve` and `execveat` refused; `fork` and `vfork` refused; `clone` only
+  with `CLONE_THREAD` and without any `CLONE_NEW*` flag; `clone3` returns `ENOSYS`, so the C library falls back to
+  `clone`, whose flags the filter can read.
+- **No reach into other processes:** `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
+  `pidfd_getfd`, `pidfd_send_signal`, `tkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo` refused; `kill` and
+  `tgkill` allowed only when their pid argument is the worker's own pid, fixed when the filter is installed, so
+  `kill(0, …)` (its group) and `kill(-1, …)` (every process of the user) are refused too. Landlock's signal scoping
+  (ABI 6) is a second wall where the kernel has it.
+- **No terminal tricks:** `ioctl` with `TIOCSTI` or `TIOCLINUX` refused.
+- **No way past the filter or out of the namespace:** `io_uring_setup`, `io_uring_enter`, `io_uring_register`
+  (io_uring would open sockets and files past this filter), `unshare`, `setns`, `mount` and the new mount API,
+  `pivot_root`, `chroot`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`, `finit_module`,
+  `delete_module`, `personality`, `seccomp`, `prctl` with `PR_SET_DUMPABLE` set to 1.
+- **No path truncation:** `truncate` refused everywhere (Landlock covers it only from ABI 3).
+- **A call with another architecture's numbers** (32-bit calls on x86_64) kills the process.
+
+The CPU worker also gets the **write filter**, whether or not Landlock is there, since it writes no file at all:
+
+- `open` and `openat` with `O_WRONLY`, `O_RDWR`, `O_CREAT` or `O_TRUNC` refused; `creat` refused; `openat2`
+  returns `ENOSYS` (its flags are in a struct the filter cannot read), so the C library falls back to `openat`;
+- `rename`, `renameat`, `renameat2`, `link`, `linkat`, `symlink`, `symlinkat`, `unlink`, `unlinkat`, `rmdir`,
+  `mkdir`, `mkdirat`, `mknod`, `mknodat`, `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`,
+  `lchown`, `fchownat`, `utimensat`, `utimes`, `futimesat`, `setxattr` and its variants refused.
+
+The Vulkan worker needs to open render nodes read-write, so it cannot have the write filter; it runs only with
+Landlock filesystem rules, and the service uses a CPU build where they are missing (decision 4).
+
+A deny list, not an allowlist: ggml, its thread pool and the GPU drivers make many calls (`ioctl` on the render
+node, `mmap`, `futex`, `clone` for threads) that change with each driver and library version. An allowlist would
+break dictation on a driver update; the deny list blocks what an attacker needs to leave the process or reach the
+person's data, and each of its claims ("no socket", "no writes") rests on a short list that can be enumerated. The
+list lives in one place, is tested (decision 12), is re-read on every engine bump, and a nightly run with
+`SECCOMP_RET_LOG` over the model and GPU tests lists the calls the engine really makes (task 6.4), so an allowlist
+stays possible later.
 
 Rejected:
 
@@ -125,9 +175,17 @@ Rejected:
   user namespace limits (Ubuntu 24.04 restricts unprivileged user namespaces), and one more program to trust.
 - **A network namespace** (`unshare(CLONE_NEWNET)`): needs an unprivileged user namespace, which many systems turn
   off; seccomp gives the same result for a process that needs no sockets.
-- **A seccomp allowlist**: see step 7.
+- **A seccomp allowlist**: see above.
 - **A memory limit** (`RLIMIT_AS`): GPU drivers map large address ranges, and the large models need gigabytes; an
   out-of-memory kill of the worker already costs only its dictation.
+
+### 2b. The service protects itself too
+
+The service sets `PR_SET_DUMPABLE` to 0 on itself at start. Its `/proc/<pid>/mem`, `environ` and `fd` are then
+closed to every other process of the same user, the worker included, wherever Yama's `ptrace_scope` is 0 (the
+default on several distributions). seccomp's `ptrace` rule does not cover writing to `/proc/<pid>/mem`; this does,
+and it also keeps the service's memory (audio, text, the token) out of core dumps. Development tooling that reads
+the service's `/proc` (`scripts/dev.ts` reaping) moves to the service's pid file and `kill` (task 4.6).
 
 ### 3. The worker's environment
 
@@ -135,10 +193,16 @@ The worker starts with an empty environment plus only what the Vulkan loader nee
 `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, and
 `GGML_VK_VISIBLE_DEVICES`, which ADR 0023 keeps as the person's way to narrow the list. The service adds
 `VK_LOADER_LAYERS_DISABLE=~implicit~`, so overlay layers that other programs install (screen recorders, game
-overlays) are not loaded into the worker, and the GPU shader cache settings of decision 8.
+overlays) are not loaded into the worker, and the shader cache settings of decision 8.
+
+The `VK_*_FILES` variables can make the loader load any driver library the person names. That is within the threat
+model: it is the person's own environment, and the threat this change answers is a hostile model file, not the
+person. They are passed so drivers installed outside the standard folders still work.
 
 So no `TRANSCRIBE_*` variable can reach the engine however the service was started, and no `LD_PRELOAD`,
-`HOME`, `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`. The re-exec of `serve` without `TRANSCRIBE_*`
+`LD_LIBRARY_PATH`, `HOME`, `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`. Without `LD_LIBRARY_PATH`, a machine
+that finds `libvulkan.so.1` only that way cannot start the Vulkan worker; the service then uses a CPU build and logs
+why (the worker's start failed with the loader's message). The re-exec of `serve` without `TRANSCRIBE_*`
 (`switch-to-transcribe-cpp` design 4) becomes unnecessary once the service no longer links the engine; it stays
 until that change is archived, and a later clean-up removes it with its spec. The CPU builds get no variables at
 all.
@@ -148,53 +212,67 @@ the worker reads nothing from `/sys` or `/proc` for it.
 
 ### 4. Landlock rules and the policy when the kernel has less
 
-**Filesystem rules** (Landlock ABI 1, Linux 5.13, and later):
+**Filesystem rules, CPU build** (Landlock ABI 1 and later):
 
 | What | Access |
 |---|---|
 | The models folder (`$XDG_DATA_HOME/earful/models/`) | read files |
-| Vulkan build: `/dev/dri/renderD*` (never `/dev/dri/card*`), and `/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm` where they exist | read and write files, and `ioctl` on devices (ABI 5) |
-| Vulkan build: the shader cache folder, only if decision 8 keeps one | read and write files, make files |
 | everything else | nothing |
 
-The models folder is readable because the engine loads a path, and the path it gets is `/proc/self/fd/<n>` of the
-file the service sent (decision 7); Landlock checks such an open against the file's real place. Task 1.2 checks on
-a real kernel whether the passed file alone is enough. If it is, the rule goes, and the worker can read no file it
-was not handed. The shared libraries and the Vulkan driver are loaded before step 6, so they need no rule; a driver
-that loads more files later shows up in the spike (task 1.2) and gets a read-only rule for exactly that folder.
+**Filesystem rules, Vulkan build**, applied before the driver loads (decision 2, step 6):
 
-**Network and scope rules** where the kernel has them: TCP bind and connect denied (ABI 4, Linux 6.7), abstract
-Unix sockets and signals to processes outside the sandbox denied (ABI 6, Linux 6.12). seccomp already blocks every
-socket, so these are a second wall, not the first.
+| What | Access |
+|---|---|
+| The models folder | read files |
+| The Vulkan loader's manifest folders (`/usr/share/vulkan`, `/etc/vulkan`, and those under `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS`), and the folders of the driver libraries the manifests name | read files and folders |
+| `/sys/dev/char`, the PCI device folders under `/sys/devices`, `/sys/bus/pci` | read files and folders |
+| `/etc/drirc`, `/usr/share/drirc.d` | read files |
+| `/dev/dri/renderD*` (never `/dev/dri/card*`), and `/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm` where they exist | read and write files, and `ioctl` on devices (ABI 5) |
+| The shader cache folder, only if decision 8 keeps one | read and write files, make files |
+| everything else | nothing |
 
-**When the kernel has less.** The worker always applies the highest Landlock ABI the kernel offers, and reports in
-`ready` what it got: the Landlock ABI (or none), and that seccomp and no-new-privileges are on. The policy:
+The exact list is the spike's output (task 1.2), recorded here before the worker lands. Read access to system
+library and `/sys` folders gives a compromised worker nothing of the person's: no home folder, no runtime folder.
 
-- **Required everywhere:** a separate process, no-new-privileges, the clean environment, no core dump, and seccomp.
-  Every kernel Earful supports (glibc 2.35 and later) has seccomp filters. If the worker cannot install them it
-  refuses to run, and a dictation ends with `error_model` and a message that names the missing feature. There is
-  no in-process fallback: the service does not link the engine.
-- **Best effort for catalogue models:** with no Landlock (a kernel older than 5.13, or one built without it in its
-  security modules), the worker still runs, with seccomp only: no network, no keyring, no programs, but the files
-  of the person's user are readable. `serve` logs a warning once per start, and the sandbox state is in `earful
-  version --json` (decision 13). The catalogue's `.bin` models are hash-checked and their loaders were found
-  hardened by the audit, so refusing dictation there would cost more than it protects.
+**The models folder rule.** The engine loads a path, and the worker hands it `/proc/self/fd/<n>` of the file the
+service sent (decision 7). That reopens the file, and Landlock checks a reopen against the file's real place, so
+the models-folder rule is almost certainly needed. transcribe-cpp 0.6.0 loads only from a path (`Model::load`,
+`Model::load_with`); if it can load from a buffer or a reader (now or by an upstream request, task 1.3), the worker
+`read()`s the passed descriptor instead and needs neither the models folder nor `/proc`. Models already load with
+`no_mmap`, so reading into memory costs nothing extra.
+
+**Network and scope rules** where the kernel has them: TCP bind and connect denied (ABI 4), abstract Unix sockets
+and signals to processes outside the sandbox denied (ABI 6). seccomp already blocks every socket and every signal
+outside the worker, so these are a second wall, not the first.
+
+**When the kernel has less.** The worker applies the highest Landlock ABI the kernel offers, and reports in `ready`
+what it got: the Landlock ABI (or none, also when step 6 found more than one thread), and that seccomp,
+no-new-privileges and the write filter are on. The policy:
+
+- **Required everywhere:** a separate process, no inherited descriptors, no-new-privileges, the clean environment,
+  no core dump, and seccomp. Every supported kernel has these. If the worker cannot apply one, it refuses to run;
+  the service treats that as a broken install (decision 10a).
+- **The CPU worker without Landlock** still runs catalogue models, with seccomp and the write filter: no network,
+  no keyring, no programs, no signals or tracing of other processes, no file it can write, no service memory it
+  can reach (decision 2b). It can still read the person's files, but has no way to send them anywhere or to
+  change anything. `serve` logs a warning once per start, and `earful version --json` reports it (decision 13).
+  The catalogue's `.bin` models are hash-checked and their loaders were found hardened by the audit, so refusing
+  dictation there would cost more than it protects.
+- **The Vulkan worker without Landlock** (or with more than one thread at step 6) is not used: the service uses a
+  CPU build and logs why, as for a driver that cannot run confined.
 - **Required for anything else:** a model from outside the catalogue, any GGUF model, and any model the person
-  supplies MUST NOT be loaded unless the worker reports Landlock filesystem rules (ABI 1 or later) on top of
-  seccomp. This change adds that check, though nothing in the catalogue needs it yet, so the change that brings
-  the first such model finds the rule in place.
+  supplies MUST NOT be loaded unless the worker reports Landlock filesystem rules (ABI 1 or later) on top of the
+  rest. This change adds that check, though nothing in the catalogue needs it yet, so the change that brings the
+  first such model finds the rule in place.
 
 A test-only switch makes the worker apply at most a given ABI, so the tests cover the old-kernel paths on a new
 kernel (decision 12).
-
-Open for the owner: whether to refuse catalogue models too without Landlock (fail closed everywhere). This design
-says no, for the reasons above.
 
 ### 5. The channel: a socket pair, framed messages
 
 The service makes a Unix stream socket pair and gives one end to the worker as its stdin (`Stdio::from` an
 `OwnedFd`, no `pre_exec` and so no `unsafe`). A stream rather than a packet socket, so the same framing works on
-macOS later; file descriptors travel with `SCM_RIGHTS` on the same socket (`rustix`).
+macOS later.
 
 Each message is a frame:
 
@@ -210,6 +288,12 @@ Each message is a frame:
   floats, as `to_f32` does today. Half the bytes of sending floats.
 - **Results** from the worker: JSON, at most 1 MiB.
 
+**Descriptors.** Exactly one descriptor travels with each `load` frame, attached to its first byte. The worker
+receives with `MSG_CMSG_CLOEXEC`, and refuses (exits) on `MSG_CTRUNC`, on a `load` frame without exactly one, and on
+a descriptor attached to any other frame. The service reads the worker's frames with plain `read`, so any
+descriptor the worker might attach is dropped by the kernel unread; and the worker cannot send one anyway
+(decision 2a).
+
 **Trust runs one way.** The service trusts nothing the worker says: the worker is the process a hostile model may
 control. The service's reader checks every frame's length before reading it, refuses an unknown kind, an oversized
 body, invalid UTF-8, a reply for a job it did not send or out of order, a segment whose times fall outside the
@@ -218,19 +302,29 @@ more segments than that. Any violation is treated as a crash: the worker is kill
 This reader is a fuzz target next to `hello` and `request` (ADR 0005: inputs from outside have limits and are
 validated; the parser is fuzzed).
 
+**The service never blocks on the worker.** Each worker has a reader thread and a writer thread in the service;
+the async runtime only exchanges messages with them over bounded channels. A write that does not complete within
+the grace of decision 10 (a worker that stopped reading) counts as a hang.
+
 The worker checks the service's frames too, but only to fail cleanly: a malformed frame from the service is a bug,
 and the worker exits.
 
+**The worker's stderr** is untrusted output too. It goes to a pipe the service reads on its own thread, never to
+the service's stderr directly: each line at most 512 bytes, at most 20 lines a second (the rest dropped and
+counted), control characters removed, and written to the service's log with an `earful-transcribe:` prefix. The
+engine's own logging is off (`switch-to-transcribe-cpp` design 9), so normally the worker writes only its own
+start and sandbox lines.
+
 **Versions.** The first message is the worker's `ready`, with its version and the IPC version. The service accepts
 only its own Earful version: worker and service always come from the same release folder (decision 9), and a
-mismatch means a broken install, which ends the dictation with `error_model` and a message to reinstall.
+mismatch means a broken install (decision 10a).
 
 The message list (names illustrative; the code decides the spelling):
 
 | From | Message | Meaning |
 |---|---|---|
 | worker | `ready {version, ipc, devices, sandbox}` | started and confined; the GPU devices (Vulkan build); what confinement it achieved |
-| service | `load {role, file id, device, threads}` + fd | load the Whisper or voice activity model from this open file onto this device; unchanged identity means it is already loaded |
+| service | `load {role, file id, device, threads}` + fd | load the Whisper or voice activity model from this open file onto this device; the same key means it is already loaded |
 | worker | `loaded {role, file id, backend}` / `load_failed {role, message}` | |
 | service | `begin {job, mode, language, prompt, vad}` | a new job; `mode` is `whole` here (decision 6) |
 | service | audio frames `{job, seq, samples}` | |
@@ -244,8 +338,9 @@ The message list (names illustrative; the code decides the spelling):
 
 ### 6. Jobs that can grow into chunks and streams
 
-The second opinion asked that the interface carry chunked or streaming transcription later without a rewrite. So
-the unit is a **job** that is fed incrementally, not a call that takes a whole recording:
+The second opinion asked that the interface carry chunked or streaming transcription later without a rewrite, and
+the owner made that a requirement (2026-12-25: "we must"; ADR 0024). So the unit is a **job** that is fed
+incrementally, not a call that takes a whole recording:
 
 - **Today (`mode: whole`).** The service sends `begin`, the recording's audio frames and `finish` when the person
   stops. The worker treats `finish` as the one `cut`: it finds the speech span, runs Whisper once and replies
@@ -254,106 +349,159 @@ the unit is a **job** that is fed incrementally, not a call that takes a whole r
   recording and a `cut` at each pause it chose. The worker transcribes each closed segment at once and replies
   `segment` for it, in order; the service joins the texts. The carry-over prompt (that change's design 2) is a
   field of `cut`, since the service holds the joined text. Memory stays bounded: the worker drops a segment's
-  audio once it has replied, and the socket's own buffer and a cap of closed segments waiting push back on the
+  audio once it has replied, and the bounded writer channel and a cap of closed segments waiting push back on the
   service.
 - **A streaming model** (Nemotron, the non-goal of `switch-to-transcribe-cpp`): `mode: stream` maps onto
   transcribe.cpp's `Session::stream` (begin, feed, finalize), with `segment` replies as the engine commits text.
 - **A live voice activity stream** for pauses and stopping on silence (`add-dictation-pause`,
   `add-stop-on-silence`): a job with `mode: vad`, whose replies are the speech probabilities per frame. Those
   changes planned to run Silero in the service; after this change every use of the engine goes through the worker,
-  which their designs must say (tasks 8.1).
+  which their designs must say (task 8.1).
 
 What this change builds is only `whole`. The others are listed so the message shapes do not need to change: a job
-id on every message, sequence numbers on audio, `cut` separate from `finish`, results per segment. The worker
-refuses any mode it does not know with `failed`. Jobs run one at a time, in the order they began, which is what a
-queue of dictations (`add-send-immediately`) needs.
+id on every message, sequence numbers on audio, `cut` separate from `finish`, results per segment. Partial
+hypotheses are not needed, since live text is not a goal. The worker refuses any mode it does not know with
+`failed`. Jobs run one at a time, in the order they began, which is what a queue of dictations
+(`add-send-immediately`) needs.
 
 ### 7. Models handed over as open files
 
 The service opens and checks the model as today (`CheckedFile::open`: identity, SHA-256 check by identity, magic)
 and sends that open file to the worker in `load`, with its identity. The worker passes `/proc/self/fd/<n>` to the
-engine, as the service does today, so the engine parses the very file that was checked; the worker never opens a
-model by name and never sees the models folder's names. The worker keeps the model loaded and the file closed
+engine (or reads the descriptor itself, decision 4), so the engine parses the very file that was checked; the
+worker never opens a model by name and never sees the models folder's names. The worker closes the descriptor
 after the load.
 
-**The cache.** The worker keeps one loaded Whisper model and one voice activity model, keyed by the identity the
-service sent, across dictations, as today's worker thread does. A `load` with the identity that is loaded costs
-nothing; another identity drops the old model first, so two never share memory. The service sends `load` at the
-start of a dictation (`preload`), so a cold load still overlaps with speech (ADR 0007), and again before `begin`,
-which the worker answers at once when nothing changed. After the load the service checks again that its open file
-is unchanged (`OpenModel::unchanged`), as today, and drops the job if it changed.
+**The cache.** The worker keeps one loaded Whisper model and one voice activity model across dictations, as
+today's worker thread does, each keyed by (role, file identity, device, thread count). A `load` with the key that
+is loaded costs nothing; another key drops the old model first, so two never share memory. The service sends `load`
+at the start of a dictation (`preload`), so a cold load still overlaps with speech (ADR 0007), and again before
+`begin`, which the worker answers at once when nothing changed. After the load the service checks again that its
+open file is unchanged (`OpenModel::unchanged`), as today, and drops the job if it changed.
 
 ### 8. The GPU in the worker
 
-The Vulkan build lists the devices before confinement (decision 2, step 5) and sends them in `ready`. The service
-chooses the device with today's rule (`gpu_index`, ADR 0023) and names it in `load`. If the load on the GPU fails,
-the worker loads on the CPU, as today, and says so in `loaded`. `backend = "cpu"` in the config means the service
-starts a CPU build of the worker at all (decision 9).
+The Vulkan build lists the devices inside its Landlock domain (decision 2, steps 6 and 7) and sends them in
+`ready`. The service chooses the device with today's rule (`gpu_index`, ADR 0023) and names it in `load`. If the
+load on the GPU fails, the worker loads on the CPU, as today, and says so in `loaded`. `backend = "cpu"` in the
+config means the service starts a CPU build of the worker (decision 9).
 
-**Shader cache.** Mesa writes compiled GPU programs to `~/.cache/mesa_shader_cache`. The worker has no access
-there. Two choices, decided by task 1.2's measurement:
-
-- no cache (`MESA_SHADER_CACHE_DISABLE=true`), if the worker's Vulkan start is at most about 300 ms slower without
-  it; nothing the worker writes outlives it;
-- otherwise a folder of Earful's own, `$XDG_CACHE_HOME/earful/gpu-cache/` (`MESA_SHADER_CACHE_DIR`), the only
-  place the worker may write. A compromised worker could leave files there that a later worker's driver reads, so
-  this is the second choice.
+**Shader cache.** Mesa writes compiled GPU programs to `~/.cache/mesa_shader_cache`, NVIDIA's driver to its own
+cache. The worker has no access there. Decided (the owner, 2026-12-25): no cache, `MESA_SHADER_CACHE_DISABLE=true`
+and `__GL_SHADER_DISK_CACHE=0`, so nothing the worker writes outlives it, confirmed by measurement: ggml-vulkan
+compiles its pipelines when a model first runs, after confinement, so the spike (task 1.2) measures the cold
+worker's first Stop to text with and without a cache, not the worker's start, and records the cost here. Only if
+that cost turns out large (more than about 300 ms) does the question come back to the owner, with a folder of
+Earful's own as the alternative, cleared on a version change and after a GPU crash.
 
 NVIDIA's proprietary driver needs `/dev/nvidia*` and may read more; the spike records what it needs, and if it
-cannot run confined the Vulkan build falls back to the CPU on such a machine, with a warning, rather than run
-unconfined.
+cannot run confined the service uses a CPU build on such a machine, with a warning, rather than run unconfined.
 
-### 9. Builds and choosing one: no more re-exec of the service
+### 9. Builds, finding them, and choosing one: no more re-exec of the service
 
-A release folder holds `earful` (the service and CLI, one build per architecture) and in `libexec/`:
-`earful-transcribe` (baseline CPU), `earful-transcribe-v3` (x86_64 only) and `earful-transcribe-vulkan`. The
-service finds them in `libexec/` next to its own executable (`/proc/self/exe`), never through `PATH` or a variable;
-a development build finds `earful-transcribe` next to itself in Cargo's target folder. Test builds may name another
-binary through `Options`; release builds cannot.
+**One download.** Both executables ship in the one Earful release tarball per architecture, as the CPU and GPU
+builds already do today: `earful` and, in `libexec/`, the worker builds. The mod's installer downloads that one
+tarball, checks its SHA-256 and unpacks it as today (ADR 0016); the Nix package and `cargo binstall` install the
+same set. Nothing is separate for the person: they never download, install, start or update the worker on its own,
+and `earful` refuses a worker that did not come with it (decision 5).
 
-The choice is today's rule in `variant::choose`, now about the worker: `EARFUL_VARIANT`, then `backend` in the
-config, then Vulkan if its worker starts and lists a GPU, then v3 if the CPU has its features, else the baseline.
-The Vulkan probe is the Vulkan worker's own start: its `ready` with a device is the probe passing, and that worker
-stays as the worker. No separate probe process, and `serve` no longer execs another build of itself.
+**Layouts.** The service looks for a worker build in these places, in order, relative to its own executable
+(`/proc/self/exe`), never through `PATH` or a variable:
+
+1. `libexec/` next to it: the release tarball (`earful`, `libexec/earful-transcribe`, `libexec/earful-transcribe-v3`
+   on x86_64, `libexec/earful-transcribe-vulkan`);
+2. `../libexec/earful/`: the Nix package (`$out/bin/earful`, `$out/libexec/earful/earful-transcribe`, and
+   `earful-transcribe-vulkan` when built with Vulkan) and any FHS-style install;
+3. the same folder as itself: development builds (Cargo's `target/<profile>/`) and `cargo install`.
+
+Test builds may name a worker binary through `Options`; release builds cannot.
+
+**`cargo install`.** Installing the `earful` package alone installs no worker; `earful` then reports the missing
+worker in `earful version --json` and refuses to transcribe (decision 10a). Earful's README says to install
+`earful-transcribe` from the same source as well (`cargo install --path crates/earful-transcribe`, or the same
+tag), which puts it next to `earful` in `~/.cargo/bin`. `cargo binstall` metadata points at the release tarball,
+which holds both.
+
+**Choosing.** Today's rule in `variant::choose`, now about the worker: `EARFUL_VARIANT`, then `backend` in the
+config, then Vulkan if its worker starts with Landlock and lists a GPU, then v3 if the CPU has its features, else
+the baseline. The Vulkan probe is the Vulkan worker's own start: its `ready` with a device is the probe passing,
+and that worker stays as the worker. No separate probe process, and `serve` no longer execs another build of
+itself.
 
 **When the worker starts.** `serve` starts the worker before it listens, so `hello`'s `backend` is known as
 today, and waits for its `ready` up to today's probe limit when the GPU may be used. A CPU-only start does not
 wait: the CPU worker's `ready` comes within milliseconds, and the service listens meanwhile. The worker has no
 model until the first dictation's `preload`, as today. Idle exit (ADR 0007) sends `shutdown`, then kills the worker
-after a short wait.
+after the grace of decision 10.
 
-**GPU fallback.** If the Vulkan worker crashes while loading or running, the service starts the CPU worker for the
-rest of its life and logs it; the dictation that crashed fails (decision 10), and `hello`'s `backend` reports `cpu`
-to later connections. Before, a driver crash during the probe only changed the build; now any driver crash does.
+**GPU fallback.** If the Vulkan worker crashes while loading or running, the service starts a CPU worker for the
+rest of its life and logs it; `hello`'s `backend` reports `cpu` to later connections. Proposed (awaiting the owner,
+Open Question 3): the service also writes the crash, with Earful's version, to the runtime folder, so the next
+services of that login start on the CPU at once instead of losing a dictation in every burst; a new Earful version,
+a reboot (the runtime folder is gone) or `backend = "gpu"` tries the GPU again.
 
-The release check of the CPU level (the instruction scan) moves to the worker builds; the service has no ggml, so
-there is nothing to scan in it. `earful version --json` keeps `cpu_features`, reported for the worker build the
-service would choose.
+**Release checks.** The release's CPU-level check (the instruction scan) applies to the worker builds; the service
+has no ggml. The ELF checks (glibc 2.35 symbols at most; `NEEDED` holds only `libasound.so.2` and the C library's
+own, ADR 0023, plus `libvulkan.so.1` for the Vulkan worker) run on every ELF file in the folder. The smoke test runs
+each worker's sandbox self-test (decision 12).
 
 ### 10. Crashes, hangs and restarts
 
-The service watches the worker through its socket (end of file) and its exit status.
+**The service is the worker's supervisor; no process manager is needed.** The service starts the worker, watches
+it, restarts it with backoff, and kills it when it hangs, all from one long-lived supervisor thread of its own
+(decision 2, step 3), through the socket (end of file), the exit status and the deadlines below. The worker cannot
+outlive the service (the death signal, decision 2), so nothing else (systemd, launchd, a watchdog) has to know it
+exists, and ADR 0007's "no setup" still holds.
 
-- **A crash while a job runs** (a signal, an exit, a reply that breaks decision 5's rules): that job ends with
-  `error_model` and a message ("the speech engine stopped"), and the session ends as any `error_model` does. No
-  retry on the same build: a crash a model causes would happen again and double the wait. The one exception is a
-  crash on the GPU, which falls back to the CPU (decision 9) and retries that dictation there once, since the
-  recording is still in the service's memory.
+- **A crash while a job runs** (a signal, an exit, a reply that breaks decision 5's rules, a write that cannot
+  complete): that job ends with `error_model` and the message "the speech engine stopped", and the session ends as
+  any `error_model` does. No retry on the same build: a crash a model causes would happen again and double the
+  wait. The one exception is a crash on the GPU, which falls back to the CPU (decision 9) and transcribes that
+  dictation again there once, since the recording is still in the service's memory; not when the dictation was
+  cancelled meanwhile. The retry's crash counts like any other.
 - **A crash with no job** (while loading, or idle): logged; the next dictation's `preload` starts a new worker.
 - **Restarts back off.** Every start is lazy (on the next `preload` or `begin`). After two crashes in a row, the
   next start waits 1 s, then 2 s, 4 s, up to 30 s; a job that finishes resets it. A dictation never waits for the
-  backoff beyond its own transcription: it fails with `error_model` saying the engine keeps stopping.
-- **A model that keeps crashing the engine** (three crashes in a row while that file identity was loading or
-  running) is refused before it reaches a worker, with `error_model` asking to reinstall it, until its identity
-  changes. A damaged or hostile file then cannot crash-loop the worker.
-- **A hang.** A cancel or a `shutdown` that the worker does not answer within a grace period (5 s by default,
-  longer than one encoder pass of the large models on a slow CPU) ends in `SIGKILL`. The next dictation pays one
-  model load. The values here are defaults in the code, tuned with the nightly numbers.
+  backoff beyond its own deadline: it fails with `error_model` saying the engine keeps stopping.
+- **A model that keeps crashing the engine**: a crash while a model file is loading is charged to that file; a crash
+  during a job is charged to the job's Whisper model (the voice activity model is small, catalogue-fixed and
+  loaded first, so its crashes come at its own load). Three crashes in a row charged to the same file identity, a
+  retry's crash included, and the service refuses that file before it reaches a worker, with `error_model` asking to
+  reinstall the model, until its identity changes. The count lives in the service's memory for the service's life,
+  so an idle exit forgets it.
+- **A job that never answers.** Every job has a deadline: the model's load time (if it was not loaded) plus the
+  audio's length times a slow real-time factor (4, a value in the code), with a floor of 30 s. When it passes
+  without `done`, `failed` or `cancelled`, the worker is killed, the job ends with `error_model` ("the speech engine
+  stopped answering"), and it counts as a crash. So a worker that hangs mid-transcription cannot hold a session in
+  `transcribing` for ever, nor the dictations queued behind it.
+- **A cancel or stop that is not answered.** A cancel or a `shutdown` that the worker does not answer within a
+  grace period (5 s by default, longer than one encoder pass of the large models on a slow CPU) ends in `SIGKILL`.
+  The next dictation pays one model load.
+
+The deadlines run on the service's clock abstraction, so the tests drive them with the fake clock (decision 12).
+The values here are defaults in the code, tuned with the nightly numbers.
 
 Clients see no new outcome: an engine crash was a service crash before (the connection closed, `error_internal`
 in the client); now it is the dictation's own `error_model`, with the other sessions and connections untouched.
-Outcome code: `error_model`, since the engine failed on this model; open for the owner (`error_internal` is the
-other choice).
+
+### 10a. How failures reach the person
+
+The mod renders `dictation.start`'s `error_model` error as "No speech model installed / Set up"
+(`modules/herdr-voice/mod/main.js`), which would be wrong for anything this change adds. So:
+
+- **Nothing this change adds fails `dictation.start`.** The start's `error_model` keeps its meaning: the selected
+  model is not installed or fails its check. Worker problems show only as the dictation's outcome, at the end,
+  which the mod renders as "Couldn't transcribe" with its detail.
+- **The engine failed** (a crash, a hang, a malformed reply, a model refused after three crashes, a load failure):
+  outcome `error_model`, the protocol's "no usable model, or inference failed", with a detail saying which.
+- **The install is broken** (no worker build found, a worker of another version, a worker that refuses to run
+  because seccomp or another required part is missing): outcome `error_internal`, with a detail asking to
+  reinstall Earful (or, for seccomp, naming the kernel feature). These are not the model's fault, and setup cannot
+  fix them.
+- **At install.** `earful version --json` reports the worker (decision 13) and exits with an error when no worker
+  build is found or its version differs. The mod's install check already runs `earful version --json` and refuses
+  an install that fails it (`mod/lib/install.js`), so a broken tarball is caught at install, not at the first
+  dictation (task 4.5 checks the mod's message for it).
 
 ### 11. Cancel
 
@@ -368,24 +516,40 @@ cancel can no longer be held up by a long encoder pass beyond that.
 Test-first, as every change here:
 
 - **Framing and validation** (unit, in `earful-engine-ipc` and the service's reader): every limit at and past its
-  bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text; a fuzz target
-  for the service's reader.
+  bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text, a descriptor on
+  a frame that is not `load`, two descriptors, a truncated control message; a fuzz target for the service's
+  reader.
 - **A test-mode worker.** `earful-transcribe` built with `test-mode` runs the test script's scripted engine instead
-  of transcribe.cpp, behind the real channel and the real sandbox. The script can make it crash with `abort()` at a
-  given step (start, load, run), hang, exit, send a malformed or oversized reply, or start slowly. Test mode
-  (journeys, ADR 0021) then runs through the worker too, so every journey crosses the process boundary.
-- **Session tests** (service side, with the test-mode worker): a crash during transcription ends that dictation
-  with `error_model` and the next dictation succeeds with a new worker; a second connection's session is
-  untouched; a hang is killed after the grace; a cancel ends at once; backoff and the three-crash refusal, on the
-  fake clock (`nightly-performance` design, no timing on push); a GPU crash falls back to the CPU and retries once;
-  a version mismatch is refused; the model stays loaded across dictations (`loads` stays 1).
+  of transcribe.cpp, behind the real channel and the real sandbox. It reads the script's types from
+  `earful-script` (decision 1), so it does not link the service. The script can make it crash with `abort()` at a
+  given step (start, load, run), hang, exit, send a malformed or oversized reply, write a flood or escape sequences
+  to stderr, or start slowly. Test mode (journeys, ADR 0021) then runs through the worker too, so every journey
+  crosses the process boundary.
+- **Session tests** (service side, with the test-mode worker, on the fake clock: no timing on push,
+  `nightly-performance`): a crash during transcription ends that dictation with `error_model` and the next
+  dictation succeeds with a new worker; a second connection's session is untouched; a job past its deadline is
+  killed and ends `error_model`; a hang during a cancel is killed after the grace; a cancel ends at once; backoff
+  and the three-crash refusal; a GPU crash falls back to the CPU and retries once, not when cancelled; a version
+  mismatch and a missing worker end `error_internal`, and `dictation.start` never fails for them; the model stays
+  loaded across dictations (`loads` stays 1); the worker's stderr flood is cut and its escape sequences removed.
 - **Sandbox self-test.** A test-only mode of the worker confines itself and then tries each forbidden thing,
-  reporting each result: read a file in the home folder and in the runtime folder (`connection.json`), write to the
-  models folder, open a TCP and a UDP socket, connect to the D-Bus socket, call `keyctl`, `execve` `/bin/true`,
-  `ptrace` its parent, `io_uring_setup`; and the allowed things: read the model through the passed file, open a
-  render node on a GPU machine. The test asserts each against the Landlock ABI the kernel reports, and runs again
-  with the ABI capped at 0, 1 and 3, so the old-kernel paths are tested on CI's kernel. The release smoke test runs
-  it on the built binaries.
+  reporting each result:
+  - only descriptors 0 to 2 are open (with a non-`O_CLOEXEC` descriptor and a socket leaked into it on purpose);
+  - read a file in the home folder and `connection.json` in the runtime folder; write, create, rename, truncate or
+    delete a file anywhere, the models folder included;
+  - open a TCP, a UDP and a Unix socket, connect to the D-Bus socket, `sendmsg` on its own channel;
+  - `keyctl`; `execve` `/bin/true`; `fork`; `clone` with `CLONE_NEWUSER`; `clone3`; `io_uring_setup`;
+  - `ptrace` and `kill(0, 0)`, `kill(-1, 0)` and `kill(<service pid>, 0)`; open `/proc/<service pid>/mem`
+    (refused because the service is not dumpable);
+  - `ioctl(TIOCSTI)`;
+  - and the allowed things: read the model through the passed file; on a GPU machine, open a render node.
+
+  The test asserts each against the Landlock ABI the kernel reports, and runs again with the ABI capped at 0, 1 and
+  3, so the old-kernel paths are tested on CI's kernel. The release smoke test runs it on the built binaries.
+- **Tests across packages.** `CARGO_BIN_EXE_*` exists only for a package's own binaries, and `cargo test -p earful`
+  does not build another package's binary. The `just` recipes that run Earful's tests (`test`, `model-test`,
+  `perf-run`, `journey-run`) build `earful-transcribe` (with `test-mode` where they need it) first; the tests find
+  it in Cargo's target folder through `Options`, and fail with its name when it is missing.
 - **Model tests** (`just model-test`): the existing suite, through the worker. Same words, the same no-speech
   baseline, CPU and (by hand, release-blocking as today) the two-GPU machine.
 - **The crash journey**: the person dictates, the scripted worker aborts while transcribing, the mic shows the
@@ -394,10 +558,18 @@ Test-first, as every change here:
 
 ### 13. Seeing the sandbox
 
-`earful version --json` gains `sandbox`: for the worker build the service would choose, the Landlock ABI (or
-none), seccomp, and whether models outside the catalogue could load (decision 4). `serve` logs the same once at
-start. Not in the protocol: no client needs it to work, and the protocol stays unchanged; a field in `hello` can
-follow if a UI wants to show it.
+`earful version --json` gains `worker`: for each worker build found, its version, the CPU features it was built
+for, and, for the CPU build the service would choose, the sandbox it gets on this kernel: the Landlock ABI (or
+none), seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the
+service: it runs that CPU worker in a report-only mode, which confines itself, prints its report and exits, in
+milliseconds, without loading a driver or a model. The other builds report their version and CPU features the same
+way, without confining themselves; the Vulkan build reports `unavailable` when it cannot start (no Vulkan loader).
+Whether the GPU worker runs confined on this machine is a `serve` log line, since only starting the driver shows
+it. When no worker build is found, or one reports another version, `version --json` says so and exits with an
+error (decision 10a).
+
+Not in the protocol: no client needs it to work, and the protocol stays unchanged; a field in `hello` can follow
+if a UI wants to show it.
 
 ### 14. Performance budget
 
@@ -410,57 +582,131 @@ tests. New metrics:
 | `worker_start_ms.vulkan` | the same on a GPU machine | trend; no slower than today's probe plus 100 ms |
 | `worker_restart_ms` | a crash to the next worker's `loaded` (tiny) | trend |
 | `ipc_ms.5min` | sending 5 minutes of audio and getting the reply, scripted engine | at most 50 ms |
+| `stop_to_text_ms.base.vulkan.cold` | the first dictation of a new Vulkan worker | trend; decides the shader cache (decision 8) |
 
 Existing metrics that must not get worse beyond the nightly tolerance, compared with the nights before the
 worker: `stop_to_text_ms.{tiny,base}`, `stop_to_text_ms.base.vulkan`, `model_load_ms.{tiny,base}`,
 `rtf.{tiny,base}`, `cancel_ms.transcribing` and `service_start_ms`. `rss_peak_mib` becomes the service's peak plus
-the worker's, and may grow by at most 30 MiB (a second process's runtime). The model stays warm across dictations,
-which a functional test checks through the `stats` counters, not a timer. The worker pull request records a
-by-hand run on agentbox before and after (`no-timing-checks-on-push`: 0.1.0's by-hand perf run is the model).
+the worker's, and may grow by at most 30 MiB (a second process's runtime). `binary_bytes` covers the whole release
+folder. The model stays warm across dictations, which a functional test checks through the `stats` counters, not a
+timer. The worker pull request records a by-hand run on agentbox before and after (0.1.0's by-hand perf run is the
+model).
 
-### 15. The record: ADR 0024 supersedes ADR 0007
+### 15. The records: ADR 0024 supersedes ADR 0007, ADR 0025 supersedes ADR 0008
 
-ADR 0007 says Earful runs as "at most one process per user". A worker is a second process, so the record changes;
-ADR 0024 restates 0007's rules for the service and adds the worker, as ADR 0023 restated ADR 0017. One topic (the
-process model), one record. The details here (messages, limits, the syscall list, the rules per path, the values)
-stay in this design and the spec, not in the record (ADR 0000).
+- **ADR 0024** (the process model). ADR 0007 says Earful runs as "at most one process per user". A worker is a
+  second process, so the record changes; ADR 0024 restates 0007's rules for the service word for word and adds the
+  worker, as ADR 0023 restated ADR 0017.
+- **ADR 0025** (the binaries). ADR 0008 says Earful is "one binary, `earful`" that is both CLI and service, and
+  names whisper.cpp and llama.cpp bindings linked into it. With the engine in its own package, that no longer
+  holds; ADR 0025 restates 0008 with `earful` still the one program people install and run, the service and the CLI,
+  and engine workers as separate executables it starts, shipped and versioned with it.
 
-ADR 0022's "SHOULD move into a worker process" becomes a MUST in ADR 0024; that strengthens it and contradicts
-nothing, so 0022 stays as it is.
+The details here (messages, limits, the system call list, the rules per path, the values) stay in this design and
+the spec, not in the records (ADR 0000). ADR 0022's "SHOULD move into a worker process" becomes a MUST in ADR 0024;
+that strengthens it and contradicts nothing, so 0022 stays as it is.
 
-**Where the record is until the owner decides.** `adr-check` fails on any Proposed record, and it runs before
-every commit and every push (`lefthook.yml`), so a Proposed record in `docs/adrs/` cannot be committed without
-skipping the hooks, which nobody may do. The proposed record is therefore `adr-0024.md` in this change's folder,
-written exactly as it will stand in `docs/adrs/` (its relative links resolve from there). It passes `adr-check`
-there with only the `adr.proposed` finding. Task 0.1 moves it to
-`docs/adrs/0024-service-with-sandboxed-engine-worker.md` as Accepted (or Rejected) and sets 0007's status line to
-`Superseded by [0024](…)`, in this change's pull request once the owner has decided, before it merges.
+**Where the records are until the owner decides.** Today `adr-check` fails on any Proposed record before every
+commit and push, so the records are `adr-0024.md` and `adr-0025.md` in this change's folder, written exactly as they
+will stand in `docs/adrs/` (their relative links resolve from there); each passes `adr-check` there with only the
+`adr.proposed` finding. A separate small pull request lets the git hooks pass Proposed records while CI still
+refuses them; once it merges, both records move to `docs/adrs/` in this pull request, still Proposed (task 0.2),
+and ADR 0007's and 0008's status lines change with them. Task 0.1 sets them to Accepted or Rejected once the owner
+has decided, before this pull request merges.
+
+### 16. What this changes in other pending changes
+
+Three pending changes have requirements that this change contradicts. Their specs are not archived yet, so this
+change carries `MODIFIED` deltas for them, and it is archived after them (task 9.1):
+
+- `add-voice-dictation`, `earful/earful-service`, "Started on demand, one per user": one *service* process per
+  user, plus the engine workers it starts.
+- `add-backend-setting`, `earful/backend-choice`, "The setting picks the build at start": the setting picks a
+  worker build, and the service does not exec another build of itself.
+- `switch-to-transcribe-cpp`, `repo/speech-engine-build`, "The release proves each variant's CPU level": the
+  variants are the worker builds, and `earful version --json` reports each one's CPU features.
+
+### 17. macOS and Windows later
+
+The split carries over unchanged: a service that links no engine, a worker executable per engine build, the framed
+job protocol on a local channel, models handed over as open files, replies treated as untrusted, the supervisor in
+the service, crash to one dictation. What is per OS is only the confinement layer:
+
+| OS | Confinement (a later change for each) |
+|---|---|
+| Linux | Landlock and seccomp, no-new-privileges, not dumpable (this change) |
+| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device |
+| Windows | an AppContainer or a restricted token, in a job object that kills the worker with the service and forbids child processes |
+
+What this change keeps neutral so that holds:
+
+- the IPC crate is plain Rust over a byte stream (a Unix socket pair now; a socket pair on macOS, a named pipe or
+  an inherited handle pair on Windows), with descriptor passing behind one small function per OS (`SCM_RIGHTS` on
+  Unix, `DuplicateHandle` on Windows);
+- the `ready` message reports the sandbox as a list of what is confined, not as Landlock ABI numbers alone, so
+  another OS fills in its own;
+- the rule of decision 4 is stated per capability (file reads confined, network denied, writes denied), not per
+  Linux mechanism, so "models outside the catalogue need file confinement" applies on every OS;
+- the supervisor's kill and death handling sit behind one trait, since a job object replaces the death signal on
+  Windows;
+- until an OS has its confinement, the worker runs there as a plain process (crash isolation only), and such models
+  are not loaded there (ADR 0024).
 
 ## Risks / Trade-offs
 
 - **GPU drivers vary.** What the drivers need under Landlock is known only for the machines the spike runs on
-  (Mesa on Intel, NVK, and AMD if one is at hand). A driver that needs more falls back to the CPU worker with a
-  warning, which is slower but never unconfined. The spike's findings go into this design before the worker lands.
-- **A deny list can miss a call.** It blocks what is known to escape or reach data; the list is reviewed with each
-  engine and kernel update, and Landlock is the second wall where the kernel has it.
-- **Without Landlock the person's files stay readable** to a compromised worker. It can still send them nowhere:
-  no sockets, no programs, no writes outside its socket. Catalogue models only (decision 4).
+  (Mesa on Intel, NVK, and AMD if one is at hand). A driver that needs more, or that starts threads before
+  Landlock, falls back to the CPU worker with a warning, which is slower but never unconfined. The spike's findings
+  go into this design before the worker lands.
+- **A deny list can miss a call.** It blocks what is known to escape or reach data, each of its claims rests on a
+  short list, the list is reviewed with each engine and kernel update, the nightly `SECCOMP_RET_LOG` run shows what
+  the engine really calls, and Landlock is the second wall where the kernel has it.
+- **Without Landlock, the CPU worker can read the person's files.** It cannot send them anywhere (no sockets, no
+  programs, no signals), change any file (the write filter), or reach the service (not dumpable). Catalogue models
+  only (decision 4); the Vulkan worker is not used.
+- **Read access to system folders for the GPU worker** exposes nothing of the person's, but is wider than the CPU
+  worker's rules.
 - **The release grows a little** (a fourth binary) but loses two copies of the service; net smaller, measured by
   `binary_bytes`.
-- **A crash during a cancel's grace kills the warm model**; the next dictation reloads it. Rare by design (5 s).
-- **Two processes to keep in step**: one release folder, one version check (decision 5).
-- **Development friction**: tests that run the engine need the worker binary built; `cargo test` in the workspace
-  builds it, and the service's error names the missing file.
+- **A crash during a cancel's grace or past a deadline kills the warm model**; the next dictation reloads it.
+- **Two processes to keep in step**: one release folder, one version check (decision 5), caught at install
+  (decision 10a).
+- **Development friction**: tests that run the engine need the worker built; the `just` recipes build it first, and
+  the error names the missing file.
+- **A non-dumpable service** cannot be inspected through `/proc` by the person's own tools (a debugger needs
+  root); development tooling uses the pid file instead.
 
 ## Open Questions
 
-For the owner:
+Decided by the owner on 2026-12-25:
 
-1. Fail closed for catalogue models on kernels without Landlock (decision 4)? Proposed: no.
-2. The outcome code for an engine crash: `error_model` (proposed) or `error_internal` (decision 10)?
-3. The one retry after a GPU crash, on the CPU (decision 10): keep it, or fail the dictation like any crash?
-4. A separate package and executable (proposed) rather than a subcommand (decision 1): agreed?
-5. The shader cache: decided by measurement, with no cache preferred (decision 8). Agreed?
+- **The outcome codes** (was question 2): `error_model` for engine failures; `error_internal` for a broken install
+  (missing or mismatched worker, missing seccomp); none of them through `dictation.start`'s error (decision 10a).
+- **The CPU retry after a GPU crash** (was question 3): kept, once per dictation; a retry's crash counts toward the
+  model's streak; no retry for a cancelled dictation (decision 10).
+- **The GPU shader cache** (was question 5): none (`MESA_SHADER_CACHE_DISABLE`, `__GL_SHADER_DISK_CACHE=0`),
+  confirmed by the spike's measurement of the cold first Stop to text (decision 8).
+- **The job protocol**: it MUST be able to carry chunked and streaming transcription without a new interface
+  (decision 6; ADR 0024).
 
-Left to task 1.2, the spike, before the worker is built: whether the passed file alone is enough without the models
-folder rule; which files each tested GPU driver opens after confinement; the cost of no shader cache.
+Still proposed, awaiting the owner, who asked for the explanations below first:
+
+1. **A separate package and executable rather than a subcommand?** Proposed: yes. Why: a Cargo package's native
+   link settings apply to every binary in it (ADR 0022), so only a package of its own keeps ggml and transcribe.cpp
+   out of the process that holds the token, the keyring and the sinks; the CPU and GPU builds shrink to the worker;
+   a GPU crash falls back to the CPU without restarting the service. What it costs the person: nothing. Both
+   executables ship in the one Earful tarball (`earful` and `libexec/earful-transcribe*`), the mod's installer
+   downloads, checks and unpacks that one tarball as today, and nobody ever runs or installs the worker on its own
+   (decision 9). ADR 0025 records the change to ADR 0008 (decisions 1, 15).
+2. **Fail closed for catalogue models on kernels without Landlock?** Proposed: no. Why: without Landlock, the CPU
+   worker still has no network, no way to start programs or signal other processes, no file it can write or
+   change (the write filter) and no way into the service (not dumpable), so a hostile model could read the
+   person's files but not send them anywhere or keep anything; and catalogue models are hash-checked `.bin` files
+   whose loaders the audit found hardened. Failing closed would stop dictation on such machines for little gain.
+   Without the write filter and the non-dumpable service the answer would be yes (decisions 2a, 2b, 4).
+3. **Remember a GPU crash in the runtime folder** for that Earful version, so later services of the same login
+   start on the CPU at once? Proposed: yes (decision 9).
+
+Left to the spike (task 1.2), before the worker is built: which files, folders and devices each tested GPU driver
+needs, and how many threads the worker has after `devices()`; whether the passed file loads under Landlock without
+the models-folder rule; the cold first Stop to text with and without a shader cache.
