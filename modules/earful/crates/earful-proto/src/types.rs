@@ -75,7 +75,9 @@ pub struct HelloResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sink {
-    /// The client gets the text in `event.result` and `result.last` and inserts it itself.
+    /// The client gets the text in `event.result` and `result.last` and inserts it itself. The text is as
+    /// transcribed and replaced, not sanitised: it may hold control characters and line breaks, which a client
+    /// that types it into a terminal must remove first.
     Return,
     /// The system clipboard.
     Clipboard,
@@ -525,7 +527,9 @@ pub struct Rule {
 /// Which clients may connect.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClientsConfig {
-    /// Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default.
+    /// Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default. Each
+    /// is fully trusted: a page from it that gets the token can do anything a client can. Set only in the config
+    /// file (or with `earful config set`), never through `config.set`; read when the service starts.
     pub allowed_origins: Vec<String>,
 }
 
@@ -629,7 +633,8 @@ pub struct ClientsPatch {
     pub allowed_origins: Option<Vec<String>>,
 }
 
-/// Change settings. Refused with `busy` while a dictation is active.
+/// Change settings. Refused with `busy` while a dictation is active, and with `invalid_config` when the patch
+/// names `clients`: allowed origins are set only in the config file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigSetParams {
     /// The settings to change.

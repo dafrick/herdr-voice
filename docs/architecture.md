@@ -151,7 +151,8 @@ trait Sink {
 - `clipboard`: `arboard` (Wayland data-control, or X11 on a display of this machine), then `wl-copy
   --sensitive` if installed. Text is cleared after `clipboard_clear_s` (X11 and `wl-copy`).
 - `herdr-terminal`: `hc connect`, framed `terminal.attach` at the current size, never FOCUS or RESIZE, bracketed
-  paste when the terminal enabled it, otherwise typed with line breaks joined into spaces (note `joined_lines`),
+  paste when the terminal's modes, read from this delivery's attach right before the write, have it on, otherwise
+  typed with line breaks joined into spaces (note `joined_lines`),
   control characters removed; with `send`, a carriage return after the paste, 64 KiB limit. Cargo feature `sink-herdr`, on in release builds.
 
 ### 4.5 herdr-voice mod ↔ herdr-app and Earful

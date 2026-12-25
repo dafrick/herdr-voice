@@ -140,7 +140,7 @@
         "description": "Which clients may connect.",
         "properties": {
           "allowed_origins": {
-            "description": "Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default.",
+            "description": "Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default. Each\nis fully trusted: a page from it that gets the token can do anything a client can. Set only in the config\nfile (or with `earful config set`), never through `config.set`; read when the service starts.",
             "items": {
               "type": "string"
             },
@@ -298,7 +298,7 @@
         "type": "object"
       },
       "ConfigSetParams": {
-        "description": "Change settings. Refused with `busy` while a dictation is active.",
+        "description": "Change settings. Refused with `busy` while a dictation is active, and with `invalid_config` when the patch\nnames `clients`: allowed origins are set only in the config file.",
         "properties": {
           "patch": {
             "$ref": "#/components/schemas/ConfigPatch",
@@ -1313,7 +1313,7 @@
         "oneOf": [
           {
             "const": "return",
-            "description": "The client gets the text in `event.result` and `result.last` and inserts it itself.",
+            "description": "The client gets the text in `event.result` and `result.last` and inserts it itself. The text is as\ntranscribed and replaced, not sanitised: it may hold control characters and line breaks, which a client\nthat types it into a terminal must remove first.",
             "type": "string"
           },
           {
@@ -1427,7 +1427,7 @@
       "name": "Apache-2.0"
     },
     "title": "Earful protocol",
-    "version": "1.4.0"
+    "version": "1.4.1"
   },
   "methods": [
     {

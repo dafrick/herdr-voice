@@ -30,7 +30,9 @@ export interface ClientInfo {
  */
 export interface ClientsConfig {
   /**
-   * Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default.
+   * Web page origins allowed to open the WebSocket (for example `https://app.example`); empty by default. Each
+   * is fully trusted: a page from it that gets the token can do anything a client can. Set only in the config
+   * file (or with `earful config set`), never through `config.set`; read when the service starts.
    */
   allowed_origins: string[];
 }
@@ -143,7 +145,8 @@ export interface ConfigPatch {
 }
 
 /**
- * Change settings. Refused with `busy` while a dictation is active.
+ * Change settings. Refused with `busy` while a dictation is active, and with `invalid_config` when the patch
+ * names `clients`: allowed origins are set only in the config file.
  */
 export interface ConfigSetParams {
   /**

@@ -144,6 +144,13 @@ while you are subscribed. Subscribe with
 `events.subscribe`; `event.state` comes within 250 ms of a change and never while nothing changes. When the service
 exits it closes the connection; fetch `url` and `token` again before reconnecting, as both change at every start.
 
+Every client with the token is trusted alike: it can start dictations, read and insert any kept result
+(`result.last`, `result.deliver`) and change settings. An origin in `clients.allowed_origins` is trusted the same
+way, as a page from it may be given the token, so only the config file sets it (`earful config set` writes the
+file) and the service reads it when it starts; `config.set` refuses it. The `return` sink's text (`event.result`,
+`result.last`) is not sanitised: remove control characters before you type it into a terminal, and join its line
+breaks unless the program there has bracketed paste on, as the `herdr-terminal` sink does.
+
 ## Privacy
 
 Audio never leaves your machine and is never stored: it is transcribed in memory and dropped. Earful listens only
