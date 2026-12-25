@@ -338,3 +338,25 @@ test("an unset HOME, or a relative HERDR_APP_HOME, is refused before anything is
   assert.doesNotMatch(relative.out, /Installing/);
   assert.deepEqual(tree(b.tmp), []);
 });
+
+test("an http base with userinfo is refused, so plain http really stays on this machine", async () => {
+  for (const base of ["http://127.0.0.1:1@example.com/release", "http://localhost@example.com/release"]) {
+    const r = await install(box(), { HERDR_VOICE_INSTALL_BASE: base });
+    assert.equal(r.status, 1, base);
+    assert.match(r.err, /HERDR_VOICE_INSTALL_BASE must be an https URL, or http on 127\.0\.0\.1 or localhost/);
+    assert.doesNotMatch(r.out, /Installing/);
+  }
+});
+
+test("a first move that fails halfway (another filesystem) leaves the old install in place and says nothing is changed", async () => {
+  const b = box();
+  const target = oldInstall(b);
+  // mv across filesystems copies first: the copy stops after a part, and the original stays where it was.
+  mvShim(b, `case "$2" in */previous) mkdir -p "$2/partial"; echo "mv: no space left" >&2; exit 1 ;; esac`);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /could not move the old mod out of \S+; nothing was changed/);
+  assert.doesNotMatch(r.err, /kept in|is back in/);
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/mod.json", "mods/herdr-voice/userfile"]);
+  assert.deepEqual(tree(target), ["mod.json", "userfile"]);
+});
