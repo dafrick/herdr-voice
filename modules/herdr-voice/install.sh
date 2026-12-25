@@ -8,7 +8,9 @@
 # when a recent gh is logged in, puts the mod in ${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-voice
 # (replacing an existing install) and runs `herdr-app check` on it. It needs no root and sends nothing anywhere.
 #
-# HERDR_VOICE_INSTALL_BASE replaces the release's download URL. It is for tests only.
+# HERDR_VOICE_SKIP_PROVENANCE=1 skips the gh provenance check when gh cannot verify (no network, rate limit); the
+# checksum is still checked. HERDR_VOICE_INSTALL_BASE replaces the release's download URL. It is for tests only:
+# https, or plain http on 127.0.0.1 or localhost.
 #
 # Everything is in main, called on the last line, so a download cut off midway runs nothing.
 
@@ -26,7 +28,13 @@ main() {
   zip="herdr-voice-$version.zip"
   base="${HERDR_VOICE_INSTALL_BASE:-https://github.com/$repo/releases/download/herdr-voice-v$version}"
   protocols='=https'
-  if [ -n "${HERDR_VOICE_INSTALL_BASE:-}" ]; then protocols='=https,http'; fi
+  if [ -n "${HERDR_VOICE_INSTALL_BASE:-}" ]; then
+    case "$base" in
+      https://*) ;;
+      http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) protocols='=https,http' ;;
+      *) fail "HERDR_VOICE_INSTALL_BASE must be an https URL, or http on 127.0.0.1 or localhost (it is $base)" ;;
+    esac
+  fi
 
   os=$(uname -s)
   arch=$(uname -m)
@@ -53,14 +61,28 @@ main() {
     fail "neither unzip nor python3 is installed; one is needed to unpack the mod"
   fi
 
-  herdr_home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+  if [ -n "${HERDR_APP_HOME:-}" ]; then
+    herdr_home=$HERDR_APP_HOME
+    case "$herdr_home" in
+      /*) ;;
+      *) fail "HERDR_APP_HOME must be an absolute path (it is $herdr_home)" ;;
+    esac
+  else
+    case "${HOME:-}" in
+      /*) ;;
+      *) fail "HOME is not set to an absolute path; set it, or set HERDR_APP_HOME to your Herdr home" ;;
+    esac
+    herdr_home="$HOME/.config/herdr-app"
+  fi
   target="$herdr_home/mods/herdr-voice"
 
   downloads=''
   stage=''
+  swapped=''
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
 
+  if [ -n "${HERDR_VOICE_INSTALL_BASE:-}" ]; then say "Using HERDR_VOICE_INSTALL_BASE=$base (for tests only)"; fi
   say "Installing herdr-voice $version into $target"
   downloads=$(mktemp -d)
   fetch "$base/$zip" "$downloads/$zip"
@@ -82,16 +104,17 @@ main() {
     fail "herdr-app check failed on the new mod; nothing was changed"
   fi
 
+  # The swap: two renames that no signal may split. Until it is done, cleanup keeps or restores the old install.
+  trap '' HUP INT TERM
+  replaced=''
   if [ -e "$target" ] || [ -L "$target" ]; then
     if ! mv "$target" "$stage/previous"; then fail "could not move the old mod out of $target; nothing was changed"; fi
-    if ! mv "$stage/herdr-voice" "$target"; then
-      mv "$stage/previous" "$target"
-      fail "could not move the new mod into $target; the old one is back"
-    fi
-    say "Replaced the herdr-voice that was in $target."
-  else
-    mv "$stage/herdr-voice" "$target"
+    replaced=1
   fi
+  if ! mv "$stage/herdr-voice" "$target"; then fail "could not move the new mod into $target"; fi
+  swapped=1
+  trap 'exit 1' HUP INT TERM
+  if [ -n "$replaced" ]; then say "Replaced the herdr-voice that was in $target."; fi
 
   say ""
   say "herdr-voice $version is installed. Next:"
@@ -116,7 +139,7 @@ fail() {
 
 # Downloads $1 to $2 over HTTPS only (or http too, for tests).
 fetch() {
-  if ! curl -fsSL --proto "$protocols" --retry 2 -o "$2" "$1"; then
+  if ! curl -fsSL --proto "$protocols" --tlsv1.2 --retry 2 -o "$2" "$1"; then
     fail "could not download $1; nothing was installed"
   fi
 }
@@ -125,6 +148,10 @@ fetch() {
 provenance() {
   if ! command -v gh >/dev/null 2>&1; then
     say "Build provenance not checked: gh is not installed (optional)."
+    return 0
+  fi
+  if [ "${HERDR_VOICE_SKIP_PROVENANCE:-}" = 1 ]; then
+    say "Build provenance not checked: HERDR_VOICE_SKIP_PROVENANCE=1."
     return 0
   fi
   gh_version=$(gh --version 2>/dev/null | awk 'NR == 1 { print $3 }')
@@ -141,20 +168,30 @@ provenance() {
     say "Build provenance not checked: gh $gh_version is older than 2.49 (optional)."
     return 0
   fi
-  if ! gh auth status >/dev/null 2>&1; then
+  if ! gh auth status --hostname github.com >/dev/null 2>&1; then
     say "Build provenance not checked: gh is not logged in (optional)."
     return 0
   fi
   say "Checking the build provenance with gh attestation verify..."
-  if ! gh attestation verify "$1" -R "$repo" >/dev/null; then
-    fail "gh attestation verify failed: this zip was not built by $repo's release workflow; nothing was installed"
+  if ! gh attestation verify "$1" -R "$repo" --hostname github.com >/dev/null; then
+    fail "could not verify the build provenance of $zip (gh's error is above); nothing was installed. To install without this check (the checksum is still checked), run it again with HERDR_VOICE_SKIP_PROVENANCE=1, for example: curl -fsSL https://github.com/$repo/releases/latest/download/install.sh | HERDR_VOICE_SKIP_PROVENANCE=1 sh"
   fi
   say "Build provenance verified."
 }
 
-# Removes the download folder and the folder the new mod was unpacked into (with the old install, after a swap).
+# Removes the download folder and the folder the new mod was unpacked into, which holds the old install after a
+# swap. If the swap did not finish, the old install goes back to its place when that is free, or stays where it is.
 cleanup() {
+  trap '' HUP INT TERM
   if [ -n "$downloads" ]; then rm -rf -- "$downloads"; fi
+  if [ -n "$stage" ] && [ -z "$swapped" ] && { [ -e "$stage/previous" ] || [ -L "$stage/previous" ]; }; then
+    if [ ! -e "$target" ] && [ ! -L "$target" ] && mv "$stage/previous" "$target"; then
+      printf 'herdr-voice install: the old install is back in %s\n' "$target" >&2
+    else
+      printf 'herdr-voice install: the old install is kept in %s; move it back to %s yourself\n' "$stage/previous" "$target" >&2
+      return 0
+    fi
+  fi
   if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
 }
 

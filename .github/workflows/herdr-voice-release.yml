@@ -148,8 +148,9 @@ jobs:
         run: nix develop -c just release-publish herdr-voice --publish
         env:
           GH_TOKEN: ${{ github.token }}
+      # releases/latest must now be this tag, or the README's installer still installs the previous release.
       - name: Check the published install.sh
-        run: nix develop -c just installer-verify
+        run: nix develop -c just installer-verify --released
 
   # Only for the nightly run: a run by hand is watched. The release is main's, so a failure is main red.
   report:

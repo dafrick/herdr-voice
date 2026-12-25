@@ -40,6 +40,7 @@ names), and only after the download matches the release's checksum. To read it b
 
 ```sh
 curl -fsSLO https://github.com/dafrick/herdr-voice/releases/latest/download/install.sh
+gh attestation verify install.sh -R dafrick/herdr-voice   # optional: built by this repo's release (gh 2.49+)
 less install.sh
 sh install.sh
 ```

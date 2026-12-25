@@ -76,3 +76,36 @@ test("Latest must be a mod release", async () => {
   const r = await verifyInstaller({ fetch: github("earful-v0.2.0", {}), show });
   assert.match(r.problems.map((p) => p.message).join(), /releases\/latest is earful-v0\.2\.0, not a herdr-voice release/);
 });
+
+test("after a release, releases/latest must be the tag just released; it is asked again before failing", async () => {
+  const tag = "herdr-voice-v0.2.0";
+  const good = renderInstaller(template, "0.2.0", "0.1.1");
+  const assets = { [assetUrl(tag, "install.sh")]: good, [assetUrl(tag, "SHA256SUMS")]: formatSums(new Map([["install.sh", sha256(good)]])) };
+  const ok = await verifyInstaller({ fetch: github(tag, assets), show, expectTag: tag, retryDelayMs: 0 });
+  assert.deepEqual(ok.problems, []);
+
+  let asked = 0;
+  const stale: InstallerFetch = async (url, init) => {
+    if (url === latestInstallerUrl) asked++;
+    return github("herdr-voice-v0.1.5", assets)(url, init);
+  };
+  const r = await verifyInstaller({ fetch: stale, show, expectTag: tag, retryDelayMs: 0 });
+  assert.match(r.problems.map((p) => p.message).join(), /releases\/latest is herdr-voice-v0\.1\.5, not herdr-voice-v0\.2\.0, the release just published/);
+  assert.equal(asked, 3);
+
+  // Latest moves to the new release on the second try.
+  let tries = 0;
+  const late: InstallerFetch = async (url, init) => github(url === latestInstallerUrl && tries++ === 0 ? "herdr-voice-v0.1.5" : tag, assets)(url, init);
+  assert.deepEqual((await verifyInstaller({ fetch: late, show, expectTag: tag, retryDelayMs: 0 })).problems, []);
+});
+
+test("a pre-release is never Latest, so after one there is nothing to check", async () => {
+  const r = await verifyInstaller({ fetch: github("herdr-voice-v0.1.5", {}), show, expectTag: "herdr-voice-v0.3.0-rc.1", retryDelayMs: 0 });
+  assert.deepEqual(r.problems, []);
+  assert.match(r.notes.join(), /herdr-voice-v0\.3\.0-rc\.1 is a pre-release, which is never Latest/);
+});
+
+test("an expected tag that is not a herdr-voice tag is refused", async () => {
+  const r = await verifyInstaller({ fetch: github("herdr-voice-v0.1.5", {}), show, expectTag: "earful-v0.2.0", retryDelayMs: 0 });
+  assert.match(r.problems.map((p) => p.message).join(), /earful-v0\.2\.0 is not a herdr-voice release tag/);
+});

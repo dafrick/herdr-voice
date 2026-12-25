@@ -2,9 +2,13 @@
 //
 //   node scripts/check/installer.ts          `just installer-check` (offline, in `just check`): shellcheck on the
 //                                            template, modules/herdr-voice/install.sh, and its placeholders
-//   node scripts/check/installer.ts verify   `just installer-verify` (online; the mod's release workflow): the
+//   node scripts/check/installer.ts verify [<tag>]
+//                                            `just installer-verify` (online; the mod's release workflow): the
 //                                            install.sh that releases/latest serves is its tag's template with that
-//                                            release's versions, and is listed in that release's SHA256SUMS
+//                                            release's versions, and is listed in that release's SHA256SUMS. With
+//                                            <tag> (after publishing it), releases/latest must also be that tag,
+//                                            asked three times before failing; a pre-release tag is a note.
+//                                            `--released` takes the tag from GITHUB_REF_NAME (the release workflow).
 //
 // A latest release from before the installer (no template at its tag) is a note. The tag must be in the clone
 // (CI checks out with fetch-depth 0; locally, `git fetch --tags`).
@@ -73,7 +77,9 @@ async function get(fetchFn: InstallerFetch, url: string): Promise<string | null>
 }
 
 /** Checks the install.sh that releases/latest serves against its tag's template and its release's SHA256SUMS. */
-export async function verifyInstaller(opts: { fetch?: InstallerFetch; show?: (tag: string, path: string) => string | null } = {}): Promise<{ problems: ToolProblem[]; notes: string[] }> {
+export async function verifyInstaller(
+  opts: { fetch?: InstallerFetch; show?: (tag: string, path: string) => string | null; expectTag?: string; retryDelayMs?: number } = {},
+): Promise<{ problems: ToolProblem[]; notes: string[] }> {
   const fetchFn = opts.fetch ?? fetch;
   const show = opts.show ?? gitShow;
   const problems: ToolProblem[] = [];
@@ -82,11 +88,29 @@ export async function verifyInstaller(opts: { fetch?: InstallerFetch; show?: (ta
     problems.push(problem(message, undefined, rule));
     return { problems, notes };
   };
+  const expected = opts.expectTag;
+  if (expected !== undefined) {
+    const v = expected.match(/^herdr-voice-v(.+)$/)?.[1];
+    if (!v) return fail(`${expected} is not a herdr-voice release tag`);
+    if (v.includes("-")) {
+      notes.push(`${installerTemplate}: installer.release: ${expected} is a pre-release, which is never Latest; nothing to check`);
+      return { problems, notes };
+    }
+  }
+  const delay = opts.retryDelayMs ?? 10_000;
   try {
-    const head = await fetchFn(latestInstallerUrl, { redirect: "manual", signal: AbortSignal.timeout(fetchTimeoutMs) });
-    const location = head.headers.get("location") ?? "";
-    const tag = location.match(/\/releases\/download\/([^/]+)\//)?.[1];
-    if (!tag) return fail(`${latestInstallerUrl} answered HTTP ${head.status} without a release to redirect to`);
+    let tag: string | undefined;
+    for (let n = 1; n <= 3; n++) {
+      if (n > 1 && delay > 0) await new Promise((r) => setTimeout(r, delay));
+      const head = await fetchFn(latestInstallerUrl, { redirect: "manual", signal: AbortSignal.timeout(fetchTimeoutMs) });
+      tag = (head.headers.get("location") ?? "").match(/\/releases\/download\/([^/]+)\//)?.[1];
+      if (!tag) return fail(`${latestInstallerUrl} answered HTTP ${head.status} without a release to redirect to`);
+      if (expected === undefined || tag === expected) break;
+    }
+    if (!tag) return fail(`${latestInstallerUrl} redirects to no release`);
+    if (expected !== undefined && tag !== expected) {
+      return fail(`releases/latest is ${tag}, not ${expected}, the release just published (3 tries); the README's installer would install ${tag}`);
+    }
     const version = tag.match(/^herdr-voice-v(.+)$/)?.[1];
     if (!version) return fail(`releases/latest is ${tag}, not a herdr-voice release; only a stable herdr-voice release may be Latest`);
     const published = await get(fetchFn, assetUrl(tag, installerAsset));
@@ -122,11 +146,20 @@ if (import.meta.main) {
   if (mode === undefined) {
     const { problems, notes } = checkInstaller(repoRoot);
     reportTool("installer-check", problems, notes);
-  } else if (mode === "verify") {
-    const { problems, notes } = await verifyInstaller();
+  } else if (mode === "verify" && process.argv.length <= 4) {
+    // `--released`: the tag the release workflow runs for (GITHUB_REF_NAME), as a workflow step passes no variables.
+    let expectTag: string | undefined = process.argv[3];
+    if (expectTag === "--released") {
+      expectTag = process.env.GITHUB_REF_NAME;
+      if (!expectTag) {
+        console.error("installer-verify: --released needs GITHUB_REF_NAME, the tag being released (GitHub Actions sets it)");
+        process.exit(2);
+      }
+    }
+    const { problems, notes } = await verifyInstaller({ expectTag });
     reportTool("installer-verify", problems, notes);
   } else {
-    console.error("usage: node scripts/check/installer.ts [verify]");
+    console.error("usage: node scripts/check/installer.ts [verify [<tag> | --released]]");
     process.exit(2);
   }
 }
