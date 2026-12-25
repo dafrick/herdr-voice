@@ -16,10 +16,13 @@ invalid setting. An empty `clients: {}` is refused too, so a client cannot probe
 
 ### 2. The CLI writes the file
 
-The person's own command still sets origins: `earful config set` takes `clients.*` out of the patch, applies it to
-the file with `config::load`, `apply`, `validate` and `save` (the same private, atomic write), and sends the rest,
-if any, to the service. The service is not restarted for it; the command says the origins apply when Earful next
-starts, as it does for `backend`. The CLI is no more trusted than another client in what it can send the service,
+The person's own command still sets origins: `earful config set` takes `clients.*` out of the patch and checks it
+against the file (`config::load`, `apply`, `validate`), sends the rest, if any, to the service, and only then
+writes the origins to the file with the same private, atomic `save`, after reading it again. So a refusal from the
+service (`busy`, an invalid value) saves nothing. The service is not restarted for it; the command says the
+origins apply when Earful next starts, as it does for `backend`. Removing an origin is the change that matters for
+security, so when the new list leaves out one the file held, it also says that the removed origin stays allowed
+until Earful restarts, and to run `earful service stop` now. It leaves the stop to the person, as for `backend`. The CLI is no more trusted than another client in what it can send the service,
 but it runs as the person, who can edit the file anyway.
 
 ### 3. The file keeps its origins

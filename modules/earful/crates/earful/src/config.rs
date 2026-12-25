@@ -890,6 +890,22 @@ mod tests {
         let on_disk = load(&path).unwrap();
         assert_eq!(on_disk.limit_s, 60);
         assert_eq!(on_disk.clients.allowed_origins, ["https://app.example"]);
+
+        // A file that does not read as valid is written over with the service's settings, its origins included.
+        fs::write(
+            &path,
+            "limit_s = \"long\"\n[clients]\nallowed_origins = [\"https://app.example\"]\n",
+        )
+        .unwrap();
+        store
+            .set(ConfigPatch {
+                limit_s: Some(90),
+                ..ConfigPatch::default()
+            })
+            .unwrap();
+        let on_disk = load(&path).unwrap();
+        assert_eq!(on_disk.limit_s, 90);
+        assert!(on_disk.clients.allowed_origins.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

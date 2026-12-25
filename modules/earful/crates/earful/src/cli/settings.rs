@@ -130,9 +130,17 @@ const BACKEND_APPLIES: &str = "\nbackend applies when Earful next starts: run `e
 /// What `config set` adds when it set `clients.allowed_origins`.
 const CLIENTS_APPLIES: &str = "\nclients.allowed_origins applies when Earful next starts: run `earful service stop`, and the next command starts it. Each allowed origin is fully trusted: a page from it that gets the token can do anything a client can.\n";
 
-/// Applies `patch` (only `clients`) to the config file and writes it, as the service would: validated, private,
-/// atomic. Resolves the config as the file now holds it.
-fn set_clients_in_file(file: &std::path::Path, patch: ConfigPatch) -> Result<Config, Failure> {
+/// What `config set` adds when the new origins leave out one the file held.
+const ORIGINS_REMOVED: &str =
+    "\nA removed origin stays allowed until Earful restarts: run `earful service stop` now.\n";
+
+/// Applies `patch` (only `clients`) to the config file, validated, and writes it when `write`, as the service
+/// would: private and atomic. Resolves the config as the file then holds it and the origins it no longer holds.
+fn set_clients_in_file(
+    file: &std::path::Path,
+    patch: ConfigPatch,
+    write: bool,
+) -> Result<(Config, Vec<String>), Failure> {
     let mut config = config::load(file).map_err(|err| match err {
         ConfigError::Invalid(invalid) => invalid_failure(&invalid),
         ConfigError::Io(err) => Failure::new(
@@ -141,17 +149,25 @@ fn set_clients_in_file(file: &std::path::Path, patch: ConfigPatch) -> Result<Con
             "Check the file named above.",
         ),
     })?;
+    let before = config.clients.allowed_origins.clone();
     config::apply(&mut config, patch);
     config::validate(&config, &Catalogue::builtin())
         .map_err(|invalid| invalid_failure(&invalid))?;
-    config::save(file, &config).map_err(|err| {
-        Failure::new(
-            "config_unwritable",
-            format!("Cannot write the config: {err}"),
-            "Check that the config folder is yours and writable.",
-        )
-    })?;
-    Ok(config)
+    if write {
+        config::save(file, &config).map_err(|err| {
+            Failure::new(
+                "config_unwritable",
+                format!("Cannot write the config: {err}"),
+                "Check that the config folder is yours and writable.",
+            )
+        })?;
+    }
+    let after = &config.clients.allowed_origins;
+    let removed = before
+        .into_iter()
+        .filter(|o| !after.iter().any(|a| a.eq_ignore_ascii_case(o)))
+        .collect();
+    Ok((config, removed))
 }
 
 fn usage(message: String) -> Failure {
@@ -261,44 +277,59 @@ pub(super) fn config(command: ConfigCommand) -> Result<Output, Failure> {
             }
             let mut patch = patch;
             let backend = patch.backend;
-            // The service refuses `clients` (config::refuse_clients), so the CLI writes it to the file itself.
-            let clients = patch.clients.take().map(|clients| {
-                set_clients_in_file(
-                    &paths.config_file,
-                    ConfigPatch {
-                        clients: Some(clients),
-                        ..ConfigPatch::default()
-                    },
-                )
+            // The service refuses `clients` (config::refuse_clients), so the CLI writes it to the file itself:
+            // checked first, written last, after the service took the other keys, so a refusal saves nothing.
+            let clients = patch.clients.take().map(|clients| ConfigPatch {
+                clients: Some(clients),
+                ..ConfigPatch::default()
             });
-            let clients = clients.transpose()?;
+            if let Some(clients) = &clients {
+                set_clients_in_file(&paths.config_file, clients.clone(), false)?;
+            }
             let rest: Vec<String> = changes
                 .iter()
                 .filter(|c| !c.trim_start().starts_with("clients."))
                 .cloned()
                 .collect();
-            let mut config = match &clients {
-                Some(saved) if rest.is_empty() => saved.clone(),
-                _ => with_service(|mut client| async move {
+            let from_service = if rest.is_empty() {
+                None
+            } else {
+                Some(with_service(|mut client| async move {
                     refuse_unknown_to(&client.hello.protocol, &rest)?;
                     client
                         .call::<ConfigSet>(&ConfigSetParams { patch })
                         .await
                         .map_err(service_failure)
-                })?,
+                })?)
             };
+            let saved = clients
+                .map(|clients| set_clients_in_file(&paths.config_file, clients, true))
+                .transpose()?;
             // What was saved: the service's settings, with the origins as the file now holds them.
-            if let Some(saved) = &clients {
-                config.clients = saved.clients.clone();
+            let mut config = match (from_service, &saved) {
+                (Some(config), _) => config,
+                (None, Some((file, _))) => file.clone(),
+                (None, None) => return Err(usage("give at least one KEY=VALUE".into())),
+            };
+            let removed = saved
+                .as_ref()
+                .is_some_and(|(_, removed)| !removed.is_empty());
+            if let Some((file, _)) = &saved {
+                config.clients = file.clients.clone();
             }
             // The build is chosen when the service starts (earful::variant), so a new backend waits for that;
             // allowed origins are read then too.
-            let applies = match (backend.is_some(), clients.is_some()) {
-                (true, true) => Some(format!("{BACKEND_APPLIES}{CLIENTS_APPLIES}")),
-                (true, false) => Some(BACKEND_APPLIES.to_string()),
-                (false, true) => Some(CLIENTS_APPLIES.to_string()),
-                (false, false) => None,
-            };
+            let mut notes = String::new();
+            if backend.is_some() {
+                notes.push_str(BACKEND_APPLIES);
+            }
+            if saved.is_some() {
+                notes.push_str(CLIENTS_APPLIES);
+            }
+            if removed {
+                notes.push_str(ORIGINS_REMOVED);
+            }
+            let applies = (!notes.is_empty()).then_some(notes);
             let mut data = json!({"config": config});
             if let Some(note) = &applies {
                 data["note"] = json!(note);
