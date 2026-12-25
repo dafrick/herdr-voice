@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkGallery, galleryDir, galleryPath, writeGallery } from "./gallery.ts";
+import { attestationArgs, checkGallery, galleryDir, galleryPath, writeGallery } from "./gallery.ts";
 import type { Fetch } from "./earful-lock.ts";
 import { makeTree } from "../lib/fixture.ts";
 import { assetUrl, formatSums } from "../lib/release.ts";
@@ -191,4 +191,28 @@ test("writing the gallery from an unpublished release changes nothing", async ()
   const root = repoWithGallery("0.1.0");
   await assert.rejects(writeGallery(root, "0.3.0", { fetch }), /herdr-voice-v0\.3\.0/);
   assert.equal(readFileSync(join(root, galleryDir, "mods/herdr-voice/mod.json"), "utf8"), modJson("0.1.0"));
+});
+
+test("with attestation, the release zip's build attestation is verified with gh against this repository", async () => {
+  const zip = zipOf(zipFiles("0.1.0"));
+  const { fetch } = releases({ "0.1.0": zip });
+  const seen: { name: string; bytes: Buffer }[] = [];
+  const ok = await checkGallery(repoWithGallery("0.1.0"), {
+    fetch,
+    attestation: (file) => {
+      seen.push({ name: file.split("/").pop()!, bytes: readFileSync(file) });
+      return null;
+    },
+  });
+  assert.deepEqual(ok.problems, []);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].name, "herdr-voice-0.1.0.zip");
+  assert.ok(seen[0].bytes.equals(zip), "the zip SHA256SUMS names");
+  const bad = await checkGallery(repoWithGallery("0.1.0"), { fetch, attestation: () => "no attestation found" });
+  assert.deepEqual(rules(bad), ["gallery.attestation"]);
+  assert.match(bad.problems[0].message, /herdr-voice-0\.1\.0\.zip.*no attestation found/);
+});
+
+test("gh is asked to verify the zip by this repository's workflow", () => {
+  assert.deepEqual(attestationArgs("/tmp/x/herdr-voice-0.1.0.zip"), ["attestation", "verify", "/tmp/x/herdr-voice-0.1.0.zip", "-R", "dafrick/herdr-voice"]);
 });

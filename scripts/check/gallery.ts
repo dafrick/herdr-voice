@@ -6,11 +6,13 @@
 //
 // `just gallery-verify` (CI, when the folder changes) downloads the release its `mods/herdr-voice/mod.json` names
 // and fails when that release is not published, its zip is not the one SHA256SUMS names, or the folder differs from
-// it. `just gallery-gen <version>` writes the folder from a published release, after the release (CONTRIBUTING
+// it. `just gallery-release-verify` (every night on main, harden-release-checks design 2) also verifies the zip's
+// build attestation with `gh attestation verify`. `just gallery-gen <version>` writes the folder from a published release, after the release (CONTRIBUTING
 // "Releases"). Only a 404 means a release is not published; another HTTP error or a network failure is tried
 // again (`attempts` in all), then fails with that error, locally too.
 //
 //   node scripts/check/gallery.ts               the check
+//   node scripts/check/gallery.ts --attestation the check and the zip's attestation (with gh and GH_TOKEN)
 //   node scripts/check/gallery.ts write <ver>   write the folder from the published release <ver>
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fetchTimeoutMs } from "./earful-lock.ts";
 import type { Fetch } from "./earful-lock.ts";
-import { assetUrl, parseSums, releaseTag, semver, sumsAsset } from "../lib/release.ts";
+import { assetUrl, parseSums, releaseRepo, releaseTag, semver, sumsAsset } from "../lib/release.ts";
 import { run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 
@@ -51,6 +53,22 @@ const retryDelayMs = 2_000;
 export interface GalleryOptions {
   fetch?: Fetch;
   retryDelayMs?: number;
+  /**
+   * Verifies the release zip, saved at `file`, against its build attestation: null when it holds, else why not.
+   * Left out, no attestation is checked.
+   */
+  attestation?: (file: string) => string | null;
+}
+
+/** `gh`'s arguments that verify `file` was built by this repository's release workflow (the attestation). */
+export function attestationArgs(file: string): string[] {
+  return ["attestation", "verify", file, "-R", releaseRepo];
+}
+
+/** The attestation check through `gh` (2.49 or newer, with GH_TOKEN in CI). */
+export function ghAttestation(file: string): string | null {
+  const r = run("gh", attestationArgs(file), { cwd: dirname(file) });
+  return r.status === 0 ? null : r.output.trim() || `gh exited with ${r.status}`;
 }
 
 /**
@@ -102,6 +120,8 @@ async function releasedFiles(version: string, opts: GalleryOptions): Promise<Map
   const dir = mkdtempSync(join(tmpdir(), "herdr-voice-gallery-"));
   try {
     writeFileSync(join(dir, name), bytes);
+    const attested = opts.attestation?.(join(dir, name));
+    if (attested) throw new GalleryFailure("attestation", `${name} of ${tag} does not verify against its build attestation: ${attested}`);
     const out = join(dir, "out");
     const r = run("unzip", ["-q", name, "-d", out], { cwd: dir });
     if (r.status !== 0) throw new GalleryFailure("release", `cannot unzip ${name}: ${r.output.trim()}`);
@@ -179,11 +199,12 @@ if (import.meta.main) {
       console.error(`gallery-gen: ${(e as Error).message}`);
       process.exit(1);
     }
-  } else if (cmd === undefined) {
-    const { problems, notes } = await checkGallery(repoRoot);
-    reportTool("gallery-verify", problems, notes);
+  } else if (cmd === undefined || (cmd === "--attestation" && version === undefined)) {
+    const attest = cmd === "--attestation";
+    const { problems, notes } = await checkGallery(repoRoot, attest ? { attestation: ghAttestation } : {});
+    reportTool(attest ? "gallery-release-verify" : "gallery-verify", problems, notes);
   } else {
-    console.error("usage: node scripts/check/gallery.ts [write <version>]");
+    console.error("usage: node scripts/check/gallery.ts [--attestation | write <version>]");
     process.exit(2);
   }
 }
