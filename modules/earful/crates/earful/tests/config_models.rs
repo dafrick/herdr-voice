@@ -1528,12 +1528,33 @@ fn cli_config_get_and_set() {
         value["clients"]["allowed_origins"],
         json!(["https://app.example"])
     );
-    // Alone, it needs no service.
+    // When the service refuses the other keys, the origins are not saved either.
+    let (code, value) = env.run_json(&[
+        "config",
+        "set",
+        "clients.allowed_origins=[\"https://other.example\"]",
+        "limit_s=0",
+        "--json",
+    ]);
+    assert_eq!(code, 1, "{value}");
+    assert!(
+        !fs::read_to_string(&config_file)
+            .unwrap()
+            .contains("https://other.example")
+    );
+    // Alone, it needs no service; removing an origin says it stays allowed until a restart.
     env.run(&["service", "stop", "--now"]);
     let (code, value) = env.run_json(&["config", "set", "clients.allowed_origins=[]", "--json"]);
     assert_eq!(code, 0, "{value}");
     assert_eq!(value["config"]["clients"]["allowed_origins"], json!([]));
     assert_eq!(value["config"]["limit_s"], 120);
+    assert!(
+        value["note"]
+            .as_str()
+            .unwrap()
+            .contains("A removed origin stays allowed until Earful restarts"),
+        "{value}"
+    );
     let (code, value) =
         env.run_json(&["config", "set", "clients.allowed_origins=[\"*\"]", "--json"]);
     assert_eq!(code, 1, "{value}");
