@@ -41,6 +41,12 @@ export function picturesDir(projectOut: string): string {
   return join(projectOut, "pictures");
 }
 
+/** A module's mod, with its journey overlay (`tests/journeys/overlay/`) when it has one. */
+function modOf(root: string, m: string): Mod {
+  const overlay = `modules/${m}/tests/journeys/overlay`;
+  return existsSync(join(root, overlay)) ? { name: m, dir: `modules/${m}/mod`, overlay } : { name: m, dir: `modules/${m}/mod` };
+}
+
 export function journeyProjects(root: string): JourneyProjectSpec[] {
   const modules = listModules(root)
     .filter((m) => existsSync(join(root, "modules", m, "tests/journeys")))
@@ -48,7 +54,7 @@ export function journeyProjects(root: string): JourneyProjectSpec[] {
       name: m,
       testDir: `modules/${m}/tests/journeys`,
       dir: `modules/${m}`,
-      mods: existsSync(join(root, "modules", m, "mod")) ? [{ name: m, dir: `modules/${m}/mod` }] : [],
+      mods: existsSync(join(root, "modules", m, "mod")) ? [modOf(root, m)] : [],
     }));
   return [sample, ...modules];
 }

@@ -536,3 +536,32 @@ test("a restart a dictation holds up stays pending, and one that could not stop 
     assert.deepEqual(steps, ["restarting", "pending"]);
   }
 });
+
+// @ts-expect-error -- the mod is plain JavaScript without types
+import { configHome, dataHome } from "../../mod/lib/earful.js";
+import { execFile } from "node:child_process";
+
+/** herdr's `exec`, running the real program with `env` only. */
+function realExec(env: Record<string, string>) {
+  return (cmd: string, args: string[]) =>
+    new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      execFile(cmd, args, { env: { PATH: process.env.PATH ?? "", ...env } }, (err, stdout, stderr) => {
+        resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr });
+      });
+    });
+}
+
+test("the XDG folders ignore a relative or empty value, as the XDG spec and Earful do", async () => {
+  const cases: [Record<string, string>, string | null, string | null][] = [
+    [{ HOME: "/home/p" }, "/home/p/.local/share", "/home/p/.config"],
+    [{ HOME: "/home/p", XDG_DATA_HOME: "/x/data", XDG_CONFIG_HOME: "/x/config" }, "/x/data", "/x/config"],
+    [{ HOME: "/home/p", XDG_DATA_HOME: "rel/data", XDG_CONFIG_HOME: "./config" }, "/home/p/.local/share", "/home/p/.config"],
+    [{ HOME: "/home/p", XDG_DATA_HOME: "", XDG_CONFIG_HOME: "" }, "/home/p/.local/share", "/home/p/.config"],
+    [{ HOME: "home/p", XDG_DATA_HOME: "rel" }, null, null],
+    [{}, null, null],
+  ];
+  for (const [env, data, config] of cases) {
+    assert.equal(await dataHome(realExec(env)), data, JSON.stringify(env));
+    assert.equal(await configHome(realExec(env)), config, JSON.stringify(env));
+  }
+});

@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { makeTree } from "../../lib/fixture.ts";
 import { journeyProjects, storyboardsDir } from "./projects.ts";
 
-test("every module with tests/journeys/ is a project with its folder, where its pictures go, and its mod; the sample is always one", () => {
+test("every module with tests/journeys/ is a project with its folder, where its pictures go, and its mod with its journey overlay when it has one; the sample is always one", () => {
   const root = makeTree({
     "modules/herdr-voice/tests/journeys/dictate.journey.ts": "",
+    "modules/herdr-voice/tests/journeys/overlay/lib/journey.js": "",
     "modules/herdr-voice/mod/main.js": "",
     "modules/earful/src/lib.rs": "",
+    "modules/other/tests/journeys/a.journey.ts": "",
+    "modules/other/mod/main.js": "",
   });
   assert.deepEqual(journeyProjects(root), [
     {
@@ -20,8 +23,9 @@ test("every module with tests/journeys/ is a project with its folder, where its 
       name: "herdr-voice",
       testDir: "modules/herdr-voice/tests/journeys",
       dir: "modules/herdr-voice",
-      mods: [{ name: "herdr-voice", dir: "modules/herdr-voice/mod" }],
+      mods: [{ name: "herdr-voice", dir: "modules/herdr-voice/mod", overlay: "modules/herdr-voice/tests/journeys/overlay" }],
     },
+    { name: "other", testDir: "modules/other/tests/journeys", dir: "modules/other", mods: [{ name: "other", dir: "modules/other/mod" }] },
   ]);
 });
 

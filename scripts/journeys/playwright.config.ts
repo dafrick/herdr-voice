@@ -28,7 +28,7 @@ export default defineConfig({
     name: p.name,
     testDir: join(repoRoot, p.testDir),
     metadata: {
-      mods: p.mods.map((m) => ({ name: m.name, dir: join(repoRoot, m.dir) })),
+      mods: p.mods.map((m) => ({ name: m.name, dir: join(repoRoot, m.dir), ...(m.overlay ? { overlay: join(repoRoot, m.overlay) } : {}) })),
     } satisfies JourneyProject,
   })),
 });

@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { EarfulUpdate, InstallError, archiveProblem, earfulStep, installEarful, lockVersion, parseLock, platformKey, updateEarful, updateOffer } from "../../mod/lib/install.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
+import { JOURNEY, testRelease } from "../../mod/lib/journey.js";
+// @ts-expect-error -- the journeys' copy of it, plain JavaScript without types
+import { JOURNEY as journeyMode, testRelease as journeyTestRelease } from "../journeys/overlay/lib/journey.js";
+// @ts-expect-error -- the mod is plain JavaScript without types
 import { BUILT_IN, copyName, copyTitle, isCopy, micIn, placeMic, tabNode, withMic, withoutMic } from "../../mod/lib/placement.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { KeyError, inUse, keyChoices, keyErrorText, keyLabel, keyStatus, normalKey, withBinding, withToggleKey, writeToggleKey } from "../../mod/lib/keys.js";
@@ -24,16 +28,51 @@ const lock = {
   },
 };
 
-test("the lock file must name Earful's releases (loopback only when allowed)", () => {
+test("the lock file must name exactly the locked release's tarballs on Earful's releases", () => {
   assert.equal(parseLock(JSON.stringify(lock)).version, "0.2.0");
-  const local = { ...lock, assets: { "linux-x86_64": { url: "http://127.0.0.1:4100/e.tar.gz", sha256: sha } } };
-  assert.throws(() => parseLock(JSON.stringify(local)), /bad entry/);
-  assert.equal(parseLock(JSON.stringify(local), { loopback: true }).version, "0.2.0");
-  const evil = { ...lock, assets: { "linux-x86_64": { url: "https://example.com/e.tar.gz", sha256: sha } } };
-  assert.throws(() => parseLock(JSON.stringify(evil), { loopback: true }), /bad entry/);
+  const base = "https://github.com/dafrick/herdr-voice/releases/download/";
+  const bad = (url: string) => ({ ...lock, assets: { "linux-x86_64": { url, sha256: sha } } });
+  for (const url of [
+    "http://127.0.0.1:4100/e.tar.gz",
+    "https://example.com/e.tar.gz",
+    // Dot segments that a prefix test lets through, plain and percent-encoded.
+    `${base}../../../../evil/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz`,
+    `${base}earful-v0.2.0/../../../../../evil/earful-0.2.0-linux-x86_64.tar.gz`,
+    `${base}%2e%2e/%2e%2e/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz`,
+    `${base}./earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz`,
+    // Another host, user info, port, query, fragment, case.
+    "https://github.com.evil.example/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz",
+    "https://github.com@evil.example/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz",
+    "https://github.com:8443/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz",
+    `${base}earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz?x=1`,
+    `${base}earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz#x`,
+    "HTTPS://GITHUB.COM/dafrick/herdr-voice/releases/download/earful-v0.2.0/earful-0.2.0-linux-x86_64.tar.gz",
+    // Another release, another platform's tarball, another file of the release.
+    `${base}earful-v0.1.0/earful-0.1.0-linux-x86_64.tar.gz`,
+    `${base}earful-v0.2.0/earful-0.2.0-linux-aarch64.tar.gz`,
+    `${base}earful-v0.2.0/SHA256SUMS`,
+  ]) {
+    assert.throws(() => parseLock(JSON.stringify(bad(url))), /bad entry for linux-x86_64/, url);
+  }
+  assert.throws(() => parseLock(JSON.stringify({ ...lock, version: "0.2" })), /broken/);
   assert.throws(() => parseLock("{"), /broken/);
   assert.equal(platformKey("x86_64\n"), "linux-x86_64");
   assert.equal(platformKey("riscv64"), null);
+});
+
+test("the shipped mod has no journey hooks: no loopback release, no journey mode", () => {
+  assert.equal(JOURNEY, false);
+  assert.equal(testRelease("http://127.0.0.1:4100/e.tar.gz"), false);
+  const local = { ...lock, assets: { "linux-x86_64": { url: "http://127.0.0.1:4100/e.tar.gz", sha256: sha } } };
+  assert.throws(() => parseLock(JSON.stringify(local)), /bad entry/);
+});
+
+test("the journeys' copy of the mod accepts only a loopback fixture server's files", () => {
+  for (const url of ["http://127.0.0.1:4100/e.tar.gz", "http://127.0.0.1:1/missing.tar.gz"]) assert.equal(journeyTestRelease(url), true, url);
+  for (const url of ["https://127.0.0.1:4100/e.tar.gz", "http://127.0.0.1:4100/a/e.tar.gz", "http://127.0.0.1:4100/..", "http://127.0.0.1:4100/.", "http://127.0.0.2:4100/e", "http://127.0.0.1/e", "http://127.0.0.1:4100/e?x"]) {
+    assert.equal(journeyTestRelease(url), false, url);
+  }
+  assert.equal(journeyMode, true);
 });
 
 /** A fake `exec` that records commands; `answers(cmd, args)` gives the result. */
@@ -77,6 +116,10 @@ test("install: a fresh folder, download, verify, list, unpack, check, move, then
   assert.deepEqual(steps, ["download", "verify", "unpack", "check", "done"]);
   const curl = calls.find((c) => c[0] === "curl")!;
   assert.ok(curl.includes("--proto") && curl.includes("=https"), curl.join(" "));
+  // Dot segments stay as they are, and a download larger than any release stops early.
+  assert.ok(curl.includes("--path-as-is"), curl.join(" "));
+  assert.equal(curl[curl.indexOf("--max-filesize") + 1], String(200 * 1024 * 1024));
+  assert.equal(curl.at(-1), lock.assets["linux-x86_64"].url);
   const at = (pred: (c: string[]) => boolean) => calls.findIndex(pred);
   assert.ok(at((c) => c[0] === "tar" && c[1] === "-tvzf") < at((c) => c[0] === "tar" && c[1] === "-xzf"), "listed before unpacking");
   assert.ok(at((c) => c[0] === `${work}/earful/earful`) < at((c) => c[0] === "mv" && c[2] === `${work}/earful`), "checked before moving");

@@ -49,8 +49,9 @@ example, a mod with one label and a journey with two paths, is in `sample/`.
   that asserts it with `toShowNote` ends, so screenshots do not depend on timing.
 - Before the first step the fixture sends `<mod>.journey-ready` until each docked or floated mod accepts it, so a
   mod's command loop must ignore commands it does not know.
-- A mod reports what it shows for `toShowInMod` only in a journey: its layout props say so and the window has
-  `HERDR_JOURNEY_SANDBOX=1`, which only the fixture sets. It then holds its timed forms (a check mark, a note) until
+- A mod reports what it shows for `toShowInMod` only in a journey: its layout props say so and its copy in the
+  sandbox has the module's journey overlay (`tests/journeys/overlay/`, laid over the mod), which a release never
+  ships. It then holds its timed forms (a check mark, a note) until
   it gets `<mod>.journey-release`, which the asserting step sends after its screenshot.
 - Never install Playwright's browsers; only its test runner is used, from the pnpm lock file.
 - The sandbox script is vendored from the pinned herdr-app release with small fixes (`sandbox/UPSTREAM.md`).

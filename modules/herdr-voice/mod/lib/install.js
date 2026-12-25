@@ -6,9 +6,21 @@
 //
 // `exec` comes in as an argument, so Node tests it with a fake (tests/unit/install.test.ts).
 import { compareVersions, protocolFit } from "./earful.js";
+import { testRelease } from "./journey.js";
 
 /** Where Earful's releases are downloaded from (scripts/lib/release.ts). */
 export const RELEASES = "https://github.com/dafrick/herdr-voice/releases/download/";
+
+/** The largest download the installer takes, in bytes: several times a release's tarball (about 30 MB). */
+export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
+
+/**
+ * The URL of Earful `version`'s tarball for platform `key` (scripts/lib/release.ts: `assetUrl`, `earfulTarball`).
+ * The lock must name exactly this: an exact match leaves no room for dot segments, another host or another file.
+ */
+export function releaseUrl(version, key) {
+  return `${RELEASES}earful-v${version}/earful-${version}-${key}.tar.gz`;
+}
 
 /** Why an install stopped, for the person. */
 export class InstallError extends Error {
@@ -22,22 +34,22 @@ export class InstallError extends Error {
 }
 
 /**
- * The lock file's content, checked: `{version, protocol, assets: {"linux-x86_64": {url, sha256}, ...}}`. URLs must
- * be Earful's GitHub releases; `loopback` also allows `http://127.0.0.1:<port>/`, the journeys' fixture server.
+ * The lock file's content, checked: `{version, protocol, assets: {"linux-x86_64": {url, sha256}, ...}}`. Each URL
+ * must be exactly that release's tarball for its platform on Earful's GitHub releases (`releaseUrl`).
  */
-export function parseLock(text, { loopback = false } = {}) {
+export function parseLock(text) {
   let lock;
   try {
     lock = JSON.parse(text);
   } catch {
     throw new InstallError("lock", "The mod's earful.lock.json is broken");
   }
-  const semver = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
-  if (!semver.test(lock?.version ?? "") || !semver.test(lock?.protocol ?? "") || typeof lock.assets !== "object") {
+  const semver = (v) => typeof v === "string" && compareVersions(v, v) === 0 && !v.includes("+");
+  if (!semver(lock?.version) || !semver(lock?.protocol) || typeof lock.assets !== "object" || lock.assets === null) {
     throw new InstallError("lock", "The mod's earful.lock.json is broken");
   }
   for (const [key, asset] of Object.entries(lock.assets)) {
-    const okUrl = typeof asset?.url === "string" && (asset.url.startsWith(RELEASES) || (loopback && /^http:\/\/127\.0\.0\.1:\d+\//.test(asset.url)));
+    const okUrl = typeof asset?.url === "string" && (asset.url === releaseUrl(lock.version, key) || testRelease(asset.url));
     if (!okUrl || !/^[0-9a-f]{64}$/.test(asset?.sha256 ?? "")) {
       throw new InstallError("lock", `The mod's earful.lock.json has a bad entry for ${key}`);
     }
@@ -103,11 +115,12 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
   const aside = `${work}/old`;
   try {
     step("download");
-    const https = asset.url.startsWith("https://");
+    const https = !testRelease(asset.url);
+    const args = ["-fsSL", "--retry", "2", "--path-as-is", "--max-filesize", String(MAX_DOWNLOAD_BYTES)];
     await run(
       exec,
       "curl",
-      ["-fsSL", "--retry", "2", ...(https ? ["--proto", "=https", "--proto-redir", "=https"] : []), "-o", tmp, asset.url],
+      [...args, ...(https ? ["--proto", "=https", "--proto-redir", "=https"] : []), "-o", tmp, asset.url],
       "download",
       "The download failed",
       600_000,
