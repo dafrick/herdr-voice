@@ -548,6 +548,9 @@ As built (PR 1e, 2026-12-16):
      coordinator with admin rights) can push a release tag.
   3. Together with the `origin/main` check in `release-publish`, a release needs an admin-pushed tag on a merged
      commit.
+  4. CodeQL on pull requests (harden-release-checks design 1): add its `analyze (rust)`, `analyze
+     (javascript-typescript)` and `analyze (actions)` checks to the `main` ruleset's required checks, so a finding
+     blocks the merge; until then it is advisory.
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;

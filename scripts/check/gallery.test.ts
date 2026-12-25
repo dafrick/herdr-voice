@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { attestationArgs, checkGallery, galleryDir, galleryPath, writeGallery } from "./gallery.ts";
+import { attestationArgs, checkGallery, ghAttestation, galleryDir, galleryPath, writeGallery } from "./gallery.ts";
 import type { Fetch } from "./earful-lock.ts";
 import { makeTree } from "../lib/fixture.ts";
 import { assetUrl, formatSums } from "../lib/release.ts";
@@ -199,7 +199,8 @@ test("with attestation, the release zip's build attestation is verified with gh 
   const seen: { name: string; bytes: Buffer }[] = [];
   const ok = await checkGallery(repoWithGallery("0.1.0"), {
     fetch,
-    attestation: (file) => {
+    attestation: (file, tag) => {
+      assert.equal(tag, "herdr-voice-v0.1.0");
       seen.push({ name: file.split("/").pop()!, bytes: readFileSync(file) });
       return null;
     },
@@ -213,6 +214,20 @@ test("with attestation, the release zip's build attestation is verified with gh 
   assert.match(bad.problems[0].message, /herdr-voice-0\.1\.0\.zip.*no attestation found/);
 });
 
-test("gh is asked to verify the zip by this repository's workflow", () => {
-  assert.deepEqual(attestationArgs("/tmp/x/herdr-voice-0.1.0.zip"), ["attestation", "verify", "/tmp/x/herdr-voice-0.1.0.zip", "-R", "dafrick/herdr-voice"]);
+test("gh is asked to verify the zip by the mod's release workflow, run for the release's tag", () => {
+  assert.deepEqual(attestationArgs("/tmp/x/herdr-voice-0.1.0.zip", "herdr-voice-v0.1.0"), [
+    "attestation", "verify", "/tmp/x/herdr-voice-0.1.0.zip", "-R", "dafrick/herdr-voice",
+    "--signer-workflow", "dafrick/herdr-voice/.github/workflows/herdr-voice-release.yml",
+    "--source-ref", "refs/tags/herdr-voice-v0.1.0",
+  ]);
+});
+
+test("a failed gh is tried once more; a failure that stays is the answer", () => {
+  const answers = [{ status: 1, output: "HTTP 502" }, { status: 0, output: "" }];
+  let calls = 0;
+  assert.equal(ghAttestation("/tmp/x/z.zip", "herdr-voice-v0.1.0", () => answers[calls++]), null);
+  assert.equal(calls, 2);
+  calls = 0;
+  assert.equal(ghAttestation("/tmp/x/z.zip", "herdr-voice-v0.1.0", () => (calls++, { status: 1, output: "no attestation" })), "no attestation");
+  assert.equal(calls, 2);
 });

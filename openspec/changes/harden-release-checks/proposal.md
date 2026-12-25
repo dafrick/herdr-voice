@@ -13,8 +13,8 @@ bad state there, or a release whose zip was replaced, would reach people unnotic
   require it (the owner can add it).
 - A nightly workflow, `gallery.yml`, runs `just gallery-release-verify` on `main`: the gallery check of
   `gallery-verify` (the folder equals the published release zip its `mod.json` names, the zip matches
-  `SHA256SUMS`), and `gh attestation verify` on that zip against this repository. A failure opens or updates the
-  `main-red` issue, as the nightly release dry runs do.
+  `SHA256SUMS`), and `gh attestation verify` on that zip, which must be signed by the mod's release workflow at
+  its tag. A failure opens or updates the `main-red` issue, as the nightly release dry runs do.
 
 ## Capabilities
 
