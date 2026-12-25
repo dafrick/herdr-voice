@@ -29,5 +29,5 @@ How to write one, and the runner's traps: [`scripts/journeys/README.md`](../../.
 - A script's `open_delay_ms` keeps a dictation starting; `devices` gives named microphones at steady levels for the
   device test.
 - The demo's level meter is even and steady, because it follows Earful's steady test tone.
-- Outside a journey (no `props.journey`, or no `HERDR_JOURNEY_SANDBOX=1`) none of this happens, and
-  `journey-release` is ignored.
+- Outside a journey (no `props.journey`, or a copy of the mod without the journeys' overlay, `overlay/`, as every
+  release is) none of this happens, and `journey-release` is ignored.

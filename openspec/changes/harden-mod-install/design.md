@@ -23,6 +23,8 @@ uninstall dialog uses the same function instead of its own.
 `scripts/lib/release.ts` (`assetUrl`, `earfulTarball`), and compares for equality. With the version checked as
 semver (no `/`, no build part), no dot segment, other host, port, user info, query or other release fits. curl
 also gets `--path-as-is`, so it never rewrites the path, and `--max-filesize` of 200 MB (a tarball is about 30 MB).
+curl refuses a larger `Content-Length` at once, which GitHub always sends; a server that sends none is stopped past
+the limit only by curl 8.4 or newer, and the SHA-256 check refuses what an older curl let through.
 `lock-check` already holds the repo's lock to the same URLs.
 
 ### 3. Journey hooks in a file the release checks

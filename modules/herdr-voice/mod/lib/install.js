@@ -44,7 +44,7 @@ export function parseLock(text) {
   } catch {
     throw new InstallError("lock", "The mod's earful.lock.json is broken");
   }
-  const semver = (v) => typeof v === "string" && compareVersions(v, v) === 0 && !v.includes("+");
+  const semver = (v) => typeof v === "string" && v === v.trim() && compareVersions(v, v) === 0 && !v.includes("+");
   if (!semver(lock?.version) || !semver(lock?.protocol) || typeof lock.assets !== "object" || lock.assets === null) {
     throw new InstallError("lock", "The mod's earful.lock.json is broken");
   }
