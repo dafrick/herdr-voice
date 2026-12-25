@@ -43,26 +43,27 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: `close_range`, death signal and parent check, no-new-privileges, no
-  core dump, the one-thread check and Landlock by ABI before any driver code, GPU listing, the seccomp filter of
+- [ ] 3.2 Confinement in the order of design 2: `close_range`, `setsid`, death signal and parent check,
+  no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code, GPU listing, the seccomp filter of
   design 2a for x86_64 and aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`,
-  namespaces, signals by pid, `TIOCSTI`, io_uring, path truncation; the write filter in CPU workers), the clean
+  namespaces, signals and limits and scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the clean
   environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
   and 3
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
-- [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit, without a driver or a model
-  (design 13). Test first
+- [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
+  driver or a model (design 13). Test first
 
 ## 4. The service
 
 - [ ] 4.1 The worker client behind `Transcriber`: start from one long-lived supervisor thread with the service's
-  pid, its own process group, `ready` and version check, preload, jobs, results checked as untrusted, reader and
+  pid, `setsid` in the worker, `ready` and version check, preload, jobs, results checked as untrusted, reader and
   writer threads with bounded channels and a write timeout, the worker's stderr through a bounded, sanitised pipe,
   the open model file sent and checked unchanged after the load (design 2, 5, 7). Tests first with the test-mode
   worker: model loaded once across dictations; a version mismatch refused; an oversized reply stops the worker; the
   stderr flood cut and cleaned
-- [ ] 4.2 Crashes, hangs, the per-job deadline, backoff and the three-crash refusal (with its charging rule); GPU
+- [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
+  backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled, remembered in the runtime folder by version; cancel at once and
   the kill after the grace; `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with
   the test-mode worker: each scenario of the spec's crash, deadline, backoff and cancel requirements
@@ -85,7 +86,7 @@ push-blocking tests (`nightly-performance`).
 
 - [ ] 5.1 `scripts/release.ts`: one service build per architecture, `libexec/earful-transcribe`, `-v3` and
   `-vulkan`; the instruction scan on the worker builds; the ELF checks (glibc, `NEEDED`) on every ELF in the folder;
-  the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder; `cargo binstall` metadata.
+  the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder.
   Tests first in `release.test.ts`
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule

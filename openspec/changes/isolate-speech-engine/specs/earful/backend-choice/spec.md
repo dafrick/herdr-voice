@@ -26,3 +26,20 @@ no GPU answered. A change SHALL apply when the service next starts.
 #### Scenario: One service process
 - **WHEN** `earful serve` starts from a release folder with every worker build
 - **THEN** the service runs in the process that was started, without an exec of another service build
+
+### Requirement: The setting holds in every build
+The system SHALL apply `backend` in every installation, not only in a release folder: with a Vulkan worker build
+present, `cpu` SHALL start a CPU worker unless `EARFUL_VARIANT` forced the build, and without one, `gpu` SHALL start a
+CPU worker and log a warning that this installation has no GPU support. `hello` SHALL list in `backends` what the
+installation can run on: `cpu`, and `vulkan` when it has a Vulkan worker build.
+
+#### Scenario: GPU asked of an installation without GPU support
+- **GIVEN** an installation without a Vulkan worker build, and `backend = "gpu"`
+- **WHEN** `earful serve` starts
+- **THEN** it logs a warning that this installation has no GPU support, and `hello` reports `backend` `cpu` and
+  `backends` `["cpu"]`
+
+#### Scenario: CPU asked of an installation with a Vulkan worker
+- **GIVEN** an installation with a Vulkan worker build and `backend = "cpu"`, without `EARFUL_VARIANT`
+- **WHEN** a model loads
+- **THEN** it loads in a CPU worker, and `hello` reports `backend` `cpu`

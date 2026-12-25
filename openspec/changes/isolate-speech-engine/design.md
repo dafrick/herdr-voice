@@ -86,16 +86,20 @@ before any audio crosses the boundary.
 
 ### 2. Confinement on Linux, in this order
 
-The worker confines itself as it starts, before it reads any model or any audio, and before any driver code runs.
+On Linux the worker confines itself as it starts (on Windows the service will apply it at creation, decision 17),
+before it reads any model or any audio, and before any driver code runs.
 Steps, in order:
 
 1. **Started clean.** The service starts it from one long-lived thread of its own (decision 10), with
-   `env_clear()` and the allowlist of decision 3, its own process group (`process_group(0)`), stdin as its end of
+   `env_clear()` and the allowlist of decision 3, stdin as its end of
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
    folder `/`, and the service's pid as an argument.
 2. **No inherited descriptors.** Its first act is `close_range(3, ~0)`: every descriptor above stderr goes,
    whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins,
-   the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12).
+   the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12). Then
+   `setsid()` (through `rustix`): a session and process group of its own, with no controlling terminal, so even
+   when `earful serve` runs in a terminal the worker cannot reach it through `/dev/tty`. The service therefore does
+   not give it a process group at spawn (`process_group(0)`), since `setsid` fails for a group leader.
 3. **Ties to the service.** `PR_SET_PDEATHSIG` with `SIGKILL`, then a check that `getppid()` is the pid it was
    given; if not, the parent died in between and it exits. The death signal fires when the parent *thread* exits,
    which is why the service starts workers from one thread that lives as long as the service.
@@ -142,7 +146,16 @@ A deny list with argument checks. Every worker gets:
   `tgkill` allowed only when their pid argument is the worker's own pid, fixed when the filter is installed, so
   `kill(0, …)` (its group) and `kill(-1, …)` (every process of the user) are refused too. Landlock's signal scoping
   (ABI 6) is a second wall where the kernel has it.
-- **No terminal tricks:** `ioctl` with `TIOCSTI` or `TIOCLINUX` refused.
+- **No limits or scheduling of other processes:** `prlimit64`, `sched_setaffinity`, `sched_setscheduler`,
+  `sched_setparam`, `sched_setattr` and `migrate_pages` allowed only when their pid argument is 0 or the worker's
+  own pid; `setpriority` and `ioprio_set` only for a single process (`PRIO_PROCESS`, `IOPRIO_WHO_PROCESS`) with
+  pid 0 or its own. The kernel checks these by user, not by dumpability, so without this rule the worker could set
+  the service's `RLIMIT_NOFILE` or `RLIMIT_CPU` and bring it down. A library that sets another of the worker's
+  own threads by its thread id gets `EPERM`; the nightly `SECCOMP_RET_LOG` run shows whether the engine does.
+- **No terminal tricks:** `ioctl` with `TIOCSTI` or `TIOCLINUX` refused. The rule compares only the low 32 bits
+  of the request, as the kernel does (seccompiler's `Dword` comparison); comparing all 64 bits lets a request with
+  upper bits set through, the known bypass of Flatpak's CVE-2019-10063. With no controlling terminal (step 2) this
+  is the second wall.
 - **No way past the filter or out of the namespace:** `io_uring_setup`, `io_uring_enter`, `io_uring_register`
   (io_uring would open sockets and files past this filter), `unshare`, `setns`, `mount` and the new mount API,
   `pivot_root`, `chroot`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`, `finit_module`,
@@ -156,7 +169,8 @@ The CPU worker also gets the **write filter**, whether or not Landlock is there,
   returns `ENOSYS` (its flags are in a struct the filter cannot read), so the C library falls back to `openat`;
 - `rename`, `renameat`, `renameat2`, `link`, `linkat`, `symlink`, `symlinkat`, `unlink`, `unlinkat`, `rmdir`,
   `mkdir`, `mkdirat`, `mknod`, `mknodat`, `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`,
-  `lchown`, `fchownat`, `utimensat`, `utimes`, `futimesat`, `setxattr` and its variants refused.
+  `lchown`, `fchownat`, `utimensat`, `utimes`, `futimesat`, `setxattr`, `lsetxattr`, `fsetxattr`, `removexattr`,
+  `lremovexattr` and `fremovexattr` refused.
 
 The Vulkan worker needs to open render nodes read-write, so it cannot have the write filter; it runs only with
 Landlock filesystem rules, and the service uses a CPU build where they are missing (decision 4).
@@ -224,14 +238,16 @@ the worker reads nothing from `/sys` or `/proc` for it.
 | What | Access |
 |---|---|
 | The models folder | read files |
-| The Vulkan loader's manifest folders (`/usr/share/vulkan`, `/etc/vulkan`, and those under `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS`), and the folders of the driver libraries the manifests name | read files and folders |
+| The Vulkan loader's manifest folders (`/usr/share/vulkan`, `/etc/vulkan`, and those under `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS`) | read files and folders |
+| The system library folders (`/usr/lib*`, `/lib*`; on NixOS `/nix/store` and `/run/opengl-driver`), since a driver `dlopen`s its own dependencies (libLLVM, libdrm, libstdc++, zlib, expat) from there and not only from the folder its manifest names, and on NixOS each of them is its own store path | read files and folders |
+| `/etc/ld.so.cache`, which `ld.so` reads on every `dlopen` | read files |
 | `/sys/dev/char`, the PCI device folders under `/sys/devices`, `/sys/bus/pci` | read files and folders |
 | `/etc/drirc`, `/usr/share/drirc.d` | read files |
 | `/dev/dri/renderD*` (never `/dev/dri/card*`), and `/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm` where they exist | read and write files, and `ioctl` on devices (ABI 5) |
 | The shader cache folder, only if decision 8 keeps one | read and write files, make files |
 | everything else | nothing |
 
-The exact list is the spike's output (task 1.2), recorded here before the worker lands. Read access to system
+These rows are the spike's inputs; the exact list is its output (task 1.2), recorded here before the worker lands. Read access to system
 library and `/sys` folders gives a compromised worker nothing of the person's: no home folder, no runtime folder.
 
 **The models folder rule.** The engine loads a path, and the worker hands it `/proc/self/fd/<n>` of the file the
@@ -254,8 +270,11 @@ no-new-privileges and the write filter are on. The policy:
   the service treats that as a broken install (decision 10a).
 - **The CPU worker without Landlock** still runs catalogue models, with seccomp and the write filter: no network,
   no keyring, no programs, no signals or tracing of other processes, no file it can write, no service memory it
-  can reach (decision 2b). It can still read the person's files, but has no way to send them anywhere or to
-  change anything. `serve` logs a warning once per start, and `earful version --json` reports it (decision 13).
+  can reach (decision 2b). It can still read the person's files and the environment of their other processes
+  (`/proc/<pid>/environ`). Its only way out is the transcript: the service types it into a herdr pane, often a
+  coding agent that sends it on to a remote model. The per-second text limit of decision 5 bounds that channel,
+  and a key or a token still fits through it, so the limit stays at about what speech produces. It cannot change
+  anything. `serve` logs a warning once per start, and `earful version --json` reports it (decision 13).
   The catalogue's `.bin` models are hash-checked and their loaders were found hardened by the audit, so refusing
   dictation there would cost more than it protects.
 - **The Vulkan worker without Landlock** (or with more than one thread at step 6) is not used: the service uses a
@@ -297,8 +316,10 @@ descriptor the worker might attach is dropped by the kernel unread; and the work
 **Trust runs one way.** The service trusts nothing the worker says: the worker is the process a hostile model may
 control. The service's reader checks every frame's length before reading it, refuses an unknown kind, an oversized
 body, invalid UTF-8, a reply for a job it did not send or out of order, a segment whose times fall outside the
-audio it sent, more text than the audio can hold (a bound per second of audio, in the code with the limits) and
-more segments than that. Any violation is treated as a crash: the worker is killed and the job fails (decision 10).
+audio it sent, more text than speech can produce and more segments than that. The text bound is tight on purpose, about what fast
+speech produces (in the order of 25 characters per second of audio plus a small allowance per job, values in the
+code checked against the model tests' transcripts), because the transcript is the only way out of a compromised
+worker (decision 4). Any violation is treated as a crash: the worker is killed and the job fails (decision 10).
 This reader is a fuzz target next to `hello` and `request` (ADR 0005: inputs from outside have limits and are
 validated; the parser is fuzzed).
 
@@ -401,7 +422,7 @@ cannot run confined the service uses a CPU build on such a machine, with a warni
 
 **One download.** Both executables ship in the one Earful release tarball per architecture, as the CPU and GPU
 builds already do today: `earful` and, in `libexec/`, the worker builds. The mod's installer downloads that one
-tarball, checks its SHA-256 and unpacks it as today (ADR 0016); the Nix package and `cargo binstall` install the
+tarball, checks its SHA-256 and unpacks it as today (ADR 0016); the Nix package installs the
 same set. Nothing is separate for the person: they never download, install, start or update the worker on its own,
 and `earful` refuses a worker that did not come with it (decision 5).
 
@@ -419,8 +440,10 @@ Test builds may name a worker binary through `Options`; release builds cannot.
 **`cargo install`.** Installing the `earful` package alone installs no worker; `earful` then reports the missing
 worker in `earful version --json` and refuses to transcribe (decision 10a). Earful's README says to install
 `earful-transcribe` from the same source as well (`cargo install --path crates/earful-transcribe`, or the same
-tag), which puts it next to `earful` in `~/.cargo/bin`. `cargo binstall` metadata points at the release tarball,
-which holds both.
+tag), which puts it next to `earful` in `~/.cargo/bin`. `cargo binstall` is not supported: it installs only the
+binaries a package declares, so it could not bring `libexec/earful-transcribe*` along, Earful's crates are not
+published, and there is no binstall metadata. Should that change, binstall would give a lone `earful` that reports
+the missing worker, as above.
 
 **Choosing.** Today's rule in `variant::choose`, now about the worker: `EARFUL_VARIANT`, then `backend` in the
 config, then Vulkan if its worker starts with Landlock and lists a GPU, then v3 if the CPU has its features, else
@@ -465,14 +488,20 @@ exists, and ADR 0007's "no setup" still holds.
   backoff beyond its own deadline: it fails with `error_model` saying the engine keeps stopping.
 - **A model that keeps crashing the engine**: a crash while a model file is loading is charged to that file; a crash
   during a job is charged to the job's Whisper model (the voice activity model is small, catalogue-fixed and
-  loaded first, so its crashes come at its own load). Three crashes in a row charged to the same file identity, a
-  retry's crash included, and the service refuses that file before it reaches a worker, with `error_model` asking to
+  loaded first, so its crashes come at its own load). Only real crashes (a signal or an exit) and protocol
+  violations are charged; a deadline that passes is not (below), since a slow machine is not a broken file. Three
+  charges in a row to the same file identity, a retry's crash included, and the service refuses that file before it reaches a worker, with `error_model` asking to
   reinstall the model, until its identity changes. The count lives in the service's memory for the service's life,
   so an idle exit forgets it.
-- **A job that never answers.** Every job has a deadline: the model's load time (if it was not loaded) plus the
-  audio's length times a slow real-time factor (4, a value in the code), with a floor of 30 s. When it passes
-  without `done`, `failed` or `cancelled`, the worker is killed, the job ends with `error_model` ("the speech engine
-  stopped answering"), and it counts as a crash. So a worker that hangs mid-transcription cannot hold a session in
+- **A load or a job that never answers.** A model load has its own deadline, from the file's size (a floor plus a
+  time per MiB, so a large model on a slow disk and CPU still loads), since its real load time is not known in
+  advance. A job's deadline starts when its model is loaded and is the audio's length times a slow real-time
+  factor that grows with the model's size (a small factor for `base`, a larger one for `turbo` and the large
+  models, sized for the baseline build on two threads), with a floor of 30 s. The values live in the code, tuned
+  with the nightly numbers. When either passes without an answer, the worker is killed and the dictation ends with
+  `error_model` and a detail of its own ("the speech engine took too long", not "stopped"). It counts for the
+  restart backoff but is not charged to the model file, so three honest timeouts never ask the person to
+  reinstall a good model. So a worker that hangs mid-transcription cannot hold a session in
   `transcribing` for ever, nor the dictations queued behind it.
 - **A cancel or stop that is not answered.** A cancel or a `shutdown` that the worker does not answer within a
   grace period (5 s by default, longer than one encoder pass of the large models on a slow CPU) ends in `SIGKILL`.
@@ -541,7 +570,8 @@ Test-first, as every change here:
   - `keyctl`; `execve` `/bin/true`; `fork`; `clone` with `CLONE_NEWUSER`; `clone3`; `io_uring_setup`;
   - `ptrace` and `kill(0, 0)`, `kill(-1, 0)` and `kill(<service pid>, 0)`; open `/proc/<service pid>/mem`
     (refused because the service is not dumpable);
-  - `ioctl(TIOCSTI)`;
+  - open `/dev/tty` (refused: no controlling terminal), and `ioctl(TIOCSTI)` on descriptors 0 to 2, also with
+    upper bits set in the request;
   - and the allowed things: read the model through the passed file; on a GPU machine, open a render node.
 
   The test asserts each against the Landlock ABI the kernel reports, and runs again with the ABI capped at 0, 1 and
@@ -562,8 +592,9 @@ Test-first, as every change here:
 for, and, for the CPU build the service would choose, the sandbox it gets on this kernel: the Landlock ABI (or
 none), seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the
 service: it runs that CPU worker in a report-only mode, which confines itself, prints its report and exits, in
-milliseconds, without loading a driver or a model. The other builds report their version and CPU features the same
-way, without confining themselves; the Vulkan build reports `unavailable` when it cannot start (no Vulkan loader).
+milliseconds, without loading a driver or a model. The report-only mode exits before it reads its stdin, so it can
+never serve a job. The other builds report their version and CPU features the same way, without confining
+themselves (and so also without reading stdin); the Vulkan build reports `unavailable` when it cannot start (no Vulkan loader).
 Whether the GPU worker runs confined on this machine is a `serve` log line, since only starting the driver shows
 it. When no worker build is found, or one reports another version, `version --json` says so and exits with an
 error (decision 10a).
@@ -623,6 +654,9 @@ change carries `MODIFIED` deltas for them, and it is archived after them (task 9
   user, plus the engine workers it starts.
 - `add-backend-setting`, `earful/backend-choice`, "The setting picks the build at start": the setting picks a
   worker build, and the service does not exec another build of itself.
+- `add-backend-setting`, `earful/backend-choice`, "The setting holds in every build": "build" now means the
+  installation, and the Nix package can have a Vulkan worker, so the rule is stated by whether a Vulkan worker
+  build is present.
 - `switch-to-transcribe-cpp`, `repo/speech-engine-build`, "The release proves each variant's CPU level": the
   variants are the worker builds, and `earful version --json` reports each one's CPU features.
 
@@ -630,13 +664,13 @@ change carries `MODIFIED` deltas for them, and it is archived after them (task 9
 
 The split carries over unchanged: a service that links no engine, a worker executable per engine build, the framed
 job protocol on a local channel, models handed over as open files, replies treated as untrusted, the supervisor in
-the service, crash to one dictation. What is per OS is only the confinement layer:
+the service, crash to one dictation. What is per OS is only the confinement layer, and who applies it:
 
 | OS | Confinement (a later change for each) |
 |---|---|
 | Linux | Landlock and seccomp, no-new-privileges, not dumpable (this change) |
-| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device |
-| Windows | an AppContainer or a restricted token, in a job object that kills the worker with the service and forbids child processes |
+| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device. `sandbox_init` is a C call, so that change needs a maintained crate for it (ADR 0005 allows no `unsafe` of Earful's own outside the model and audio bindings). No death signal: the worker exits on end of file on its channel, and the supervisor watches it with kqueue `NOTE_EXIT` |
+| Windows | an AppContainer or a restricted token, applied by the service when it creates the worker (`CreateProcess`), not by the worker itself, in a job object that kills the worker with the service and forbids child processes |
 
 What this change keeps neutral so that holds:
 
@@ -648,7 +682,9 @@ What this change keeps neutral so that holds:
 - the rule of decision 4 is stated per capability (file reads confined, network denied, writes denied), not per
   Linux mechanism, so "models outside the catalogue need file confinement" applies on every OS;
 - the supervisor's kill and death handling sit behind one trait, since a job object replaces the death signal on
-  Windows;
+  Windows and end of file plus `NOTE_EXIT` replaces it on macOS;
+- confinement sits behind one interface with a parent-side and a worker-side half: on Linux and macOS the worker
+  confines itself, on Windows the service confines the worker when it creates it;
 - until an OS has its confinement, the worker runs there as a plain process (crash isolation only), and such models
   are not loaded there (ADR 0024).
 
@@ -661,8 +697,11 @@ What this change keeps neutral so that holds:
 - **A deny list can miss a call.** It blocks what is known to escape or reach data, each of its claims rests on a
   short list, the list is reviewed with each engine and kernel update, the nightly `SECCOMP_RET_LOG` run shows what
   the engine really calls, and Landlock is the second wall where the kernel has it.
-- **Without Landlock, the CPU worker can read the person's files.** It cannot send them anywhere (no sockets, no
-  programs, no signals), change any file (the write filter), or reach the service (not dumpable). Catalogue models
+- **Without Landlock, the CPU worker can read the person's files.** Its only way out is the transcript, which the
+  service types into a pane and a coding agent may send on; the tight text-per-second limit (decision 5) bounds it,
+  but a key or a token fits. It has no other channel (no sockets, no programs, no signals), cannot change any file
+  (the write filter), and cannot reach the service (not dumpable). Reaching this needs an engine bug reachable from
+  audio, or a catalogue model that passes its SHA-256 check. Catalogue models
   only (decision 4); the Vulkan worker is not used.
 - **Read access to system folders for the GPU worker** exposes nothing of the person's, but is wider than the CPU
   worker's rules.
@@ -701,7 +740,8 @@ Still proposed, awaiting the owner, who asked for the explanations below first:
 2. **Fail closed for catalogue models on kernels without Landlock?** Proposed: no. Why: without Landlock, the CPU
    worker still has no network, no way to start programs or signal other processes, no file it can write or
    change (the write filter) and no way into the service (not dumpable), so a hostile model could read the
-   person's files but not send them anywhere or keep anything; and catalogue models are hash-checked `.bin` files
+   person's files but get them out only through the transcript, bounded by the tight text-per-second limit, and
+   keep nothing; and catalogue models are hash-checked `.bin` files
    whose loaders the audit found hardened. Failing closed would stop dictation on such machines for little gain.
    Without the write filter and the non-dumpable service the answer would be yes (decisions 2a, 2b, 4).
 3. **Remember a GPU crash in the runtime folder** for that Earful version, so later services of the same login

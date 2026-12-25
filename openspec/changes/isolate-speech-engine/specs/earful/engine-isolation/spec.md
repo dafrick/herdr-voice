@@ -146,8 +146,10 @@ use the CPU from then on and SHALL transcribe that dictation again on the CPU on
 - **THEN** a CPU worker transcribes it and its text is delivered, and later dictations run on the CPU
 
 ### Requirement: A job that never answers is ended
-Every transcription job SHALL have a deadline that grows with the length of its audio. When it passes without an
-answer, the system SHALL kill the worker and end the dictation with `error_model`.
+Every model load SHALL have a deadline that grows with the model file's size, and every transcription job a
+deadline that grows with the length of its audio and the size of its model. When one passes without an answer, the
+system SHALL kill the worker and end the dictation with `error_model`, and SHALL NOT count it toward refusing the
+model file.
 
 #### Scenario: A worker that hangs while transcribing
 - **GIVEN** a worker that stops answering while it transcribes a dictation, and no cancel
@@ -155,9 +157,15 @@ answer, the system SHALL kill the worker and end the dictation with `error_model
 - **THEN** the worker is killed, the dictation ends with `error_model`, and the next dictation is transcribed by a
   new worker
 
+#### Scenario: Slow, not broken
+- **GIVEN** a model whose jobs have passed their deadline three times in a row, without a crash
+- **WHEN** the next dictation with that model is finished
+- **THEN** a worker loads the model and transcribes it, and the person is not asked to reinstall the model
+
 ### Requirement: Repeated crashes back off
 The system SHALL wait longer between starts of a worker that keeps crashing, and SHALL refuse, with `error_model`
-and a request to reinstall it, a model whose file crashed the engine three times in a row, until that file changes.
+and a request to reinstall it, a model whose file crashed the engine three times in a row (a crash or a reply that
+breaks the protocol, not a deadline), until that file changes.
 A dictation SHALL NOT wait for the backoff past its deadline; it ends with `error_model` instead.
 
 #### Scenario: A model file that crashes the engine
