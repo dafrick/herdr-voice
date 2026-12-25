@@ -55,6 +55,8 @@ test("the lock file must name exactly the locked release's tarballs on Earful's 
     assert.throws(() => parseLock(JSON.stringify(bad(url))), /bad entry for linux-x86_64/, url);
   }
   assert.throws(() => parseLock(JSON.stringify({ ...lock, version: "0.2" })), /broken/);
+  assert.throws(() => parseLock(JSON.stringify({ ...lock, version: "0.2.0\n" })), /broken/);
+  assert.throws(() => parseLock(JSON.stringify({ ...lock, protocol: " 1.0.0" })), /broken/);
   assert.throws(() => parseLock("{"), /broken/);
   assert.equal(platformKey("x86_64\n"), "linux-x86_64");
   assert.equal(platformKey("riscv64"), null);
