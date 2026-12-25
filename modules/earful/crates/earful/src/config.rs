@@ -478,6 +478,19 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
+/// Refuses a `config.set` patch that names `clients`. An allowed origin is fully trusted: a web page from it that
+/// gets the token can do whatever the token allows. So no client of the service may add one; only the config
+/// file sets them, by hand or with `earful config set`, which writes the file itself.
+pub fn refuse_clients(patch: &ConfigPatch) -> Result<(), Invalid> {
+    match patch.clients {
+        Some(_) => Err(invalid(
+            "clients.allowed_origins",
+            "a client cannot change it; set it in the config file or with `earful config set`, and it applies when Earful next starts",
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The service's settings: the current config, where it is stored, and who watches it. Cheap to clone. The
 /// server, the model installer and (later) the session engine read the config here, so a `config.set` takes
 /// effect for the next dictation without a restart.
@@ -526,7 +539,11 @@ impl Store {
 
     /// Applies `patch`, validates the result, writes it and then publishes it. Nothing changes when the result
     /// is not valid or cannot be written. Whether a dictation is active is the caller's check.
+    ///
+    /// A patch that names `clients` is refused ([`refuse_clients`]). The file keeps the `clients` it holds, which
+    /// may be newer than the service's (written by `earful config set` or by hand); they apply at the next start.
     pub fn set(&self, patch: ConfigPatch) -> Result<Config, ConfigError> {
+        refuse_clients(&patch).map_err(ConfigError::Invalid)?;
         let _guard = self
             .inner
             .write
@@ -536,7 +553,11 @@ impl Store {
         apply(&mut config, patch);
         validate(&config, &self.inner.catalogue).map_err(ConfigError::Invalid)?;
         if let Some(file) = &self.inner.file {
-            save(file, &config)?;
+            let mut written = config.clone();
+            if let Ok(on_disk) = load_with(file, &self.inner.catalogue) {
+                written.clients = on_disk.clients;
+            }
+            save(file, &written)?;
         }
         self.inner.config.send_replace(config.clone());
         Ok(config)
@@ -831,12 +852,22 @@ mod tests {
         assert!(!rx.has_changed().unwrap());
         assert_eq!(store.get(), defaults());
 
-        let config = store
+        // Who may connect is not the service's to change.
+        let err = store
             .set(ConfigPatch {
-                language: Some("de".into()),
                 clients: Some(ClientsPatch {
                     allowed_origins: Some(vec!["https://app.example".into()]),
                 }),
+                ..ConfigPatch::default()
+            })
+            .unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid(ref i) if i.field == "clients.allowed_origins"));
+        assert!(!path.exists());
+        assert!(!rx.has_changed().unwrap());
+
+        let config = store
+            .set(ConfigPatch {
+                language: Some("de".into()),
                 ..ConfigPatch::default()
             })
             .unwrap();
@@ -844,6 +875,21 @@ mod tests {
         assert_eq!(config.model, "base");
         assert!(rx.has_changed().unwrap());
         assert_eq!(load(&path).unwrap(), config);
+
+        // Origins in the file stay there, and are not the service's until it starts again.
+        let mut edited = load(&path).unwrap();
+        edited.clients.allowed_origins = vec!["https://app.example".into()];
+        save(&path, &edited).unwrap();
+        let config = store
+            .set(ConfigPatch {
+                limit_s: Some(60),
+                ..ConfigPatch::default()
+            })
+            .unwrap();
+        assert!(config.clients.allowed_origins.is_empty());
+        let on_disk = load(&path).unwrap();
+        assert_eq!(on_disk.limit_s, 60);
+        assert_eq!(on_disk.clients.allowed_origins, ["https://app.example"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

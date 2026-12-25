@@ -1299,10 +1299,12 @@ async fn config_set_validates_writes_atomically_and_applies() {
             "vocabulary[1]",
         ),
         (json!({"rules": [{"from": "", "to": "x"}]}), "rules[0].from"),
+        // Allowed origins are fully trusted, so a client cannot add one: only the config file can.
         (
-            json!({"clients": {"allowed_origins": ["*"]}}),
-            "clients.allowed_origins[0]",
+            json!({"clients": {"allowed_origins": ["https://evil.example"]}}),
+            "clients.allowed_origins",
         ),
+        (json!({"clients": {}}), "clients.allowed_origins"),
         (json!({"device": ""}), "device"),
         (json!({"idle_exit_s": 0}), "idle_exit_s"),
         (json!({"clipboard_clear_s": 86_401}), "clipboard_clear_s"),
@@ -1331,8 +1333,7 @@ async fn config_set_validates_writes_atomically_and_applies() {
         4,
         "config.set",
         json!({"patch": {"language": "de", "vocabulary": ["PostgreSQL"], "limit_s": 120,
-                         "rules": [{"from": "cloud code", "to": "Claude Code"}],
-                         "clients": {"allowed_origins": ["https://app.example"]}}}),
+                         "rules": [{"from": "cloud code", "to": "Claude Code"}]}}),
     )
     .await;
     let config = &reply["result"];
@@ -1355,20 +1356,41 @@ async fn config_set_validates_writes_atomically_and_applies() {
     .unwrap();
     assert_eq!(serde_json::to_value(on_disk).unwrap(), *config);
 
-    // A nested key changes alone, and the new origin is allowed at once.
+    // A refused origin stays refused.
+    assert!(
+        ws_connect(&svc.info.url, None, Some("https://evil.example"))
+            .await
+            .is_err()
+    );
+
+    // Origins written to the file while the service runs stay there when a client changes another setting, and
+    // apply only once the service starts again.
+    let text = fs::read_to_string(svc.config_file()).unwrap();
+    assert!(text.contains("allowed_origins = []"), "{text}");
+    fs::write(
+        svc.config_file(),
+        text.replace(
+            "allowed_origins = []",
+            "allowed_origins = [\"https://app.example\"]",
+        ),
+    )
+    .unwrap();
     let reply = call(
         &mut ws,
         6,
         "config.set",
-        json!({"patch": {"clients": {"allowed_origins": ["https://other.example"]}}}),
+        json!({"patch": {"language": "fr"}}),
     )
     .await;
-    assert_eq!(reply["result"]["language"], "de");
-    assert!(
-        ws_connect(&svc.info.url, None, Some("https://other.example"))
-            .await
-            .is_ok()
-    );
+    assert_eq!(reply["result"]["language"], "fr", "{reply}");
+    assert_eq!(reply["result"]["clients"]["allowed_origins"], json!([]));
+    let on_disk = earful::config::load_with(
+        &svc.config_file(),
+        &Catalogue::new(vec![entry("base", "x", &[1]), entry("tiny", "x", &[2])]),
+    )
+    .unwrap();
+    assert_eq!(on_disk.language, "fr");
+    assert_eq!(on_disk.clients.allowed_origins, ["https://app.example"]);
     assert!(
         ws_connect(&svc.info.url, None, Some("https://app.example"))
             .await
@@ -1483,9 +1505,39 @@ fn cli_config_get_and_set() {
         value["config"]["clients"]["allowed_origins"],
         json!(["https://app.example"])
     );
+    assert!(
+        value["note"]
+            .as_str()
+            .unwrap()
+            .contains("applies when Earful next starts"),
+        "{value}"
+    );
     assert_eq!(mode(&config_file), 0o600);
+    // The CLI wrote the origin to the file itself; the running service takes it at its next start.
+    assert!(
+        fs::read_to_string(&config_file)
+            .unwrap()
+            .contains("https://app.example")
+    );
     let (_, value) = env.run_json(&["config", "get", "--json"]);
     assert_eq!(value["limit_s"], 120);
+    assert_eq!(value["clients"]["allowed_origins"], json!([]));
+    env.run(&["service", "stop", "--now"]);
+    let (_, value) = env.run_json(&["config", "get", "--json"]);
+    assert_eq!(
+        value["clients"]["allowed_origins"],
+        json!(["https://app.example"])
+    );
+    // Alone, it needs no service.
+    env.run(&["service", "stop", "--now"]);
+    let (code, value) = env.run_json(&["config", "set", "clients.allowed_origins=[]", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["config"]["clients"]["allowed_origins"], json!([]));
+    assert_eq!(value["config"]["limit_s"], 120);
+    let (code, value) =
+        env.run_json(&["config", "set", "clients.allowed_origins=[\"*\"]", "--json"]);
+    assert_eq!(code, 1, "{value}");
+    assert_eq!(value["error"]["code"], "invalid_config");
 
     // Invalid values fail with the setting named, exit 1, and change nothing.
     let (code, value) = env.run_json(&["config", "set", "limit_s=0", "--json"]);

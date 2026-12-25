@@ -29,7 +29,7 @@ pub(super) enum ConfigCommand {
     /// Change settings, each given as KEY=VALUE. A value is TOML (numbers, ["lists"], [{from = "a", to = "b"}]);
     /// anything else is taken as text. Refused while a dictation is active.
     #[command(
-        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, backend, clients.allowed_origins.\n\nclipboard_clear_s: seconds until text Earful copied is cleared, if it is still on the clipboard (0 keeps it; on X11 and through wl-copy, not through Wayland data-control without wl-copy).\n\nbackend: auto (the GPU when one answers, else the CPU), cpu or gpu. It applies when Earful next starts.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run\n  earful config set backend=cpu"
+        after_help = "Keys: model, language, vocabulary, rules, limit_s, device, idle_exit_s, clipboard_clear_s, backend, clients.allowed_origins.\n\nclipboard_clear_s: seconds until text Earful copied is cleared, if it is still on the clipboard (0 keeps it; on X11 and through wl-copy, not through Wayland data-control without wl-copy).\n\nbackend: auto (the GPU when one answers, else the CPU), cpu or gpu. It applies when Earful next starts.\n\nclients.allowed_origins: web page origins (https://app.example) allowed to open the WebSocket. Each is fully trusted: a page from it that gets the token can do anything a client can. Only this command or the config file sets it, never a client of the service; it applies when Earful next starts.\n\nExamples:\n  earful config set language=de limit_s=120\n  earful config set 'vocabulary=[\"PostgreSQL\", \"Kubernetes\"]'\n  earful config set 'rules=[{from = \"cloud code\", to = \"Claude Code\"}]' --dry-run\n  earful config set backend=cpu"
     )]
     Set {
         /// The settings to change.
@@ -126,6 +126,33 @@ fn refuse_unknown_to(service: &str, changes: &[String]) -> Result<(), Failure> {
 
 /// What `config set` adds when it set `backend`.
 const BACKEND_APPLIES: &str = "\nbackend applies when Earful next starts: run `earful service stop`, and the next command starts it.\n";
+
+/// What `config set` adds when it set `clients.allowed_origins`.
+const CLIENTS_APPLIES: &str = "\nclients.allowed_origins applies when Earful next starts: run `earful service stop`, and the next command starts it. Each allowed origin is fully trusted: a page from it that gets the token can do anything a client can.\n";
+
+/// Applies `patch` (only `clients`) to the config file and writes it, as the service would: validated, private,
+/// atomic. Resolves the config as the file now holds it.
+fn set_clients_in_file(file: &std::path::Path, patch: ConfigPatch) -> Result<Config, Failure> {
+    let mut config = config::load(file).map_err(|err| match err {
+        ConfigError::Invalid(invalid) => invalid_failure(&invalid),
+        ConfigError::Io(err) => Failure::new(
+            "config_unreadable",
+            format!("Cannot read the config: {err}"),
+            "Check the file named above.",
+        ),
+    })?;
+    config::apply(&mut config, patch);
+    config::validate(&config, &Catalogue::builtin())
+        .map_err(|invalid| invalid_failure(&invalid))?;
+    config::save(file, &config).map_err(|err| {
+        Failure::new(
+            "config_unwritable",
+            format!("Cannot write the config: {err}"),
+            "Check that the config folder is yours and writable.",
+        )
+    })?;
+    Ok(config)
+}
 
 fn usage(message: String) -> Failure {
     Failure {
@@ -232,23 +259,54 @@ pub(super) fn config(command: ConfigCommand) -> Result<Output, Failure> {
                 output.text = format!("Would write:\n{}", output.text);
                 return Ok(output.next(&["earful config set (without --dry-run)"]));
             }
+            let mut patch = patch;
             let backend = patch.backend;
-            let config = with_service(|mut client| async move {
-                refuse_unknown_to(&client.hello.protocol, &changes)?;
-                client
-                    .call::<ConfigSet>(&ConfigSetParams { patch })
-                    .await
-                    .map_err(service_failure)
-            })?;
-            // The build is chosen when the service starts (earful::variant), so a new backend waits for that.
+            // The service refuses `clients` (config::refuse_clients), so the CLI writes it to the file itself.
+            let clients = patch.clients.take().map(|clients| {
+                set_clients_in_file(
+                    &paths.config_file,
+                    ConfigPatch {
+                        clients: Some(clients),
+                        ..ConfigPatch::default()
+                    },
+                )
+            });
+            let clients = clients.transpose()?;
+            let rest: Vec<String> = changes
+                .iter()
+                .filter(|c| !c.trim_start().starts_with("clients."))
+                .cloned()
+                .collect();
+            let mut config = match &clients {
+                Some(saved) if rest.is_empty() => saved.clone(),
+                _ => with_service(|mut client| async move {
+                    refuse_unknown_to(&client.hello.protocol, &rest)?;
+                    client
+                        .call::<ConfigSet>(&ConfigSetParams { patch })
+                        .await
+                        .map_err(service_failure)
+                })?,
+            };
+            // What was saved: the service's settings, with the origins as the file now holds them.
+            if let Some(saved) = &clients {
+                config.clients = saved.clients.clone();
+            }
+            // The build is chosen when the service starts (earful::variant), so a new backend waits for that;
+            // allowed origins are read then too.
+            let applies = match (backend.is_some(), clients.is_some()) {
+                (true, true) => Some(format!("{BACKEND_APPLIES}{CLIENTS_APPLIES}")),
+                (true, false) => Some(BACKEND_APPLIES.to_string()),
+                (false, true) => Some(CLIENTS_APPLIES.to_string()),
+                (false, false) => None,
+            };
             let mut data = json!({"config": config});
-            if backend.is_some() {
-                data["note"] = json!(BACKEND_APPLIES);
+            if let Some(note) = &applies {
+                data["note"] = json!(note);
             }
             let mut output = config_output(&config, data);
             output.text = format!("Saved:\n{}", output.text);
-            if backend.is_some() {
-                output.text = format!("{}\n{BACKEND_APPLIES}\n", output.text);
+            if let Some(note) = &applies {
+                output.text = format!("{}\n{note}\n", output.text);
                 return Ok(output.next(&["earful service stop", "earful status"]));
             }
             Ok(output.next(&["earful config get"]))

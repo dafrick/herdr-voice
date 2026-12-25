@@ -2,6 +2,14 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+- Protocol 1.4.1. `config.set` refuses a patch that names `clients` (`invalid_config`): an allowed origin is fully
+  trusted, so no client of the service can add one. `earful config set clients.allowed_origins=...` still works: it
+  writes the config file itself, and the origins apply when Earful next starts. A `config.set` no longer overwrites
+  origins written to the file meanwhile.
+- The schema says that the `return` sink's text is not sanitised, and that an allowed origin is fully trusted.
+
 ## 0.1.1
 
 Earful 0.1.1 adds the large-v3-turbo model.
