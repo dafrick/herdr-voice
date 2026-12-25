@@ -45,7 +45,7 @@ No sudo, no other network use, nothing sent anywhere.
 ## 3. Testing the script
 
 `HERDR_VOICE_INSTALL_BASE` replaces the release's download URL, for tests only: the script says it is in use, and
-allows plain http only on 127.0.0.1 or localhost. The tests
+allows plain http only on 127.0.0.1 or localhost, with no user part in the URL. The tests
 (`modules/herdr-voice/scripts/install.test.ts`) render the template, serve a zip and `SHA256SUMS` from a local HTTP
 server, and run `sh` with a PATH of only the tools the script may use, a fake `herdr-app` and, in one case, a fake
 `gh`: a good install, a checksum mismatch refused with nothing written, a reinstall over an existing folder, a

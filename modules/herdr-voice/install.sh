@@ -31,6 +31,8 @@ main() {
   if [ -n "${HERDR_VOICE_INSTALL_BASE:-}" ]; then
     case "$base" in
       https://*) ;;
+      # No userinfo: in http://127.0.0.1:x@example.com/ the host is example.com.
+      http://*@*) fail "HERDR_VOICE_INSTALL_BASE must be an https URL, or http on 127.0.0.1 or localhost without a user (it is $base)" ;;
       http://127.0.0.1:* | http://127.0.0.1/* | http://localhost:* | http://localhost/*) protocols='=https,http' ;;
       *) fail "HERDR_VOICE_INSTALL_BASE must be an https URL, or http on 127.0.0.1 or localhost (it is $base)" ;;
     esac
@@ -78,6 +80,7 @@ main() {
 
   downloads=''
   stage=''
+  replaced=''
   swapped=''
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
@@ -106,7 +109,6 @@ main() {
 
   # The swap: two renames that no signal may split. Until it is done, cleanup keeps or restores the old install.
   trap '' HUP INT TERM
-  replaced=''
   if [ -e "$target" ] || [ -L "$target" ]; then
     if ! mv "$target" "$stage/previous"; then fail "could not move the old mod out of $target; nothing was changed"; fi
     replaced=1
@@ -180,11 +182,13 @@ provenance() {
 }
 
 # Removes the download folder and the folder the new mod was unpacked into, which holds the old install after a
-# swap. If the swap did not finish, the old install goes back to its place when that is free, or stays where it is.
+# swap. If the old install was moved there and the swap did not finish, it goes back to its place when that is free, or
+# stays where it is. Without `replaced`, `previous` can only be a partial copy (a first move across filesystems that
+# failed), and the original is still in place.
 cleanup() {
   trap '' HUP INT TERM
   if [ -n "$downloads" ]; then rm -rf -- "$downloads"; fi
-  if [ -n "$stage" ] && [ -z "$swapped" ] && { [ -e "$stage/previous" ] || [ -L "$stage/previous" ]; }; then
+  if [ -n "$stage" ] && [ -n "$replaced" ] && [ -z "$swapped" ]; then
     if [ ! -e "$target" ] && [ ! -L "$target" ] && mv "$stage/previous" "$target"; then
       printf 'herdr-voice install: the old install is back in %s\n' "$target" >&2
     else
