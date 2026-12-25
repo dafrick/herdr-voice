@@ -95,7 +95,7 @@ earful-fuzz-failure-report:
 advisory-watch-failure-report:
     node scripts/ci-issue.ts advisories "Advisory watch failed" 'Run `just advisory-watch-verify` to see which advisory affects Earful.'
 
-# Open an issue labelled main-red, assigned to the owner, for a failed run on main of a workflow that runs on push (CI, CodeQL, Scorecard) or of a nightly release dry run, or comment on the open one (CI, with GH_TOKEN)
+# Open an issue labelled main-red, assigned to the owner, for a failed run on main of a workflow that runs on push (CI, CodeQL, Scorecard), of a nightly release dry run or of the nightly gallery check, or comment on the open one (CI, with GH_TOKEN)
 [group('dev')]
 main-red-report:
     node scripts/ci-issue.ts main-red "A workflow failed on main" 'The failed job names its recipe; run it at the failed commit to reproduce it (`just check` for CI). Merges wait until main is green (fast-checks design 6).' --assign-owner
@@ -225,6 +225,11 @@ earful-lock-verify:
 [group('release')]
 gallery-verify:
     node scripts/check/gallery.ts
+
+# Check gallery/herdr-voice/ online as gallery-verify does, and the release zip's build attestation with gh (nightly on main in CI, with GH_TOKEN)
+[group('release')]
+gallery-release-verify:
+    node scripts/check/gallery.ts --attestation
 
 # Write gallery/herdr-voice/ (herdr.dev/mods) from the published herdr-voice release <version>, after the release
 [group('release')]

@@ -53,7 +53,7 @@ export const runsNothing = [
   "modules/earful/clippy.toml", "modules/earful/THIRD-PARTY-NOTICES",
   // Workflows the journeys do not run in.
   ".github/workflows/codeql.yml", ".github/workflows/scorecard.yml", ".github/workflows/model-test.yml",
-  ".github/workflows/earful-release.yml", ".github/workflows/herdr-voice-release.yml",
+  ".github/workflows/earful-release.yml", ".github/workflows/herdr-voice-release.yml", ".github/workflows/gallery.yml",
   // The herdr.dev/mods folder: a copy of a published release, which CI's gallery job checks (add-mod-gallery).
   "gallery/**",
 ];

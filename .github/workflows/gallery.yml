@@ -1,0 +1,60 @@
+# The gallery, every night on main (harden-release-checks design 2). herdr.dev/mods installs from
+# gallery/herdr-voice/ on main, so a bad state there reaches people without a release: CI checks the folder only
+# when it changes, and this checks it every night against the published release its mod.json names, and that
+# release's zip against its build attestation. A failure is main red: it opens or updates the `main-red` issue.
+name: gallery
+
+on:
+  schedule:
+    - cron: "29 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read # gh attestation verify reads the release zip's attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          gc-max-store-size-linux: 8G
+          save: false
+      - name: Check gallery/herdr-voice/ against its release and the release's attestation
+        run: nix develop -c just gallery-release-verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Only for the nightly run: a run by hand is watched. The gallery is main's, so a failure is main red.
+  report:
+    name: report
+    needs: [verify]
+    if: always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open or comment on the `main-red` issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Open or update the main-red issue
+        run: nix develop -c just main-red-report
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,9 +1,11 @@
 # Code scanning with CodeQL (ADR 0005, design 2b). No build is needed: every language uses build-mode none. It runs
-# on main and weekly, not on pull requests (fast-checks design 3): a finding shows on main, after the merge.
+# on pull requests, so a finding shows before the merge (harden-release-checks design 1), on main and weekly.
 name: CodeQL
 
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   schedule:
     - cron: "17 5 * * 1"
