@@ -105,3 +105,35 @@ export function parseSums(text: string): Map<string, string> {
 export function formatSums(sums: Map<string, string>): string {
   return [...sums].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, sum]) => `${sum}  ${name}\n`).join("");
 }
+
+/** The mod release's installer: its asset name and its template (add-curl-installer design 1). */
+export const installerAsset = "install.sh";
+export const installerTemplate = "modules/herdr-voice/install.sh";
+
+/** The placeholders of the installer's template, each on exactly one line. */
+export const installerPlaceholders = { version: "@VERSION@", earfulVersion: "@EARFUL_VERSION@" } as const;
+
+/** What keeps `template` from being the installer's template: a placeholder missing or on more than one line. */
+export function installerTemplateProblems(template: string): string[] {
+  const problems: string[] = [];
+  for (const p of Object.values(installerPlaceholders)) {
+    const lines = template.split("\n").filter((l) => l.includes(p)).length;
+    if (lines !== 1) problems.push(`${p} must be on exactly one line, not ${lines}`);
+  }
+  return problems;
+}
+
+/** The installer a release publishes: the template with the mod's version and its Earful's written in. */
+export function renderInstaller(template: string, version: string, earfulVersion: string): string {
+  const problems = installerTemplateProblems(template);
+  if (problems.length) throw new Error(`${installerTemplate}: ${problems.join("; ")}`);
+  for (const v of [version, earfulVersion]) if (!semver.test(v)) throw new Error(`${v} is not a version`);
+  return template.replace(installerPlaceholders.version, version).replace(installerPlaceholders.earfulVersion, earfulVersion);
+}
+
+/** The Earful version the mod pins: `version` in modules/herdr-voice/mod/earful.lock.json. */
+export function lockedEarfulVersion(root: string): string {
+  const lock = JSON.parse(readFileSync(join(root, "modules/herdr-voice/mod/earful.lock.json"), "utf8")) as { version?: unknown };
+  if (typeof lock.version !== "string") throw new Error("modules/herdr-voice/mod/earful.lock.json has no \"version\"");
+  return lock.version;
+}

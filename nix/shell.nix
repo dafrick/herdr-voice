@@ -42,6 +42,7 @@
   gh,
   zip,
   unzip,
+  shellcheck,
   openssh,
 }:
 let
@@ -94,6 +95,8 @@ mkShell {
     gh
     zip
     unzip
+    # The mod release's install.sh (`installer-check`, add-curl-installer design 4).
+    shellcheck
     # The nightly performance nights' signatures: `ssh-keygen -Y verify` in perf-ingest.yml and its tests, and
     # `-Y sign` on the machine (nightly-performance design 10a).
     openssh

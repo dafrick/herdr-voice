@@ -4,7 +4,7 @@
 //   node scripts/release.ts earful-build <baseline|v3|vulkan>   build one Earful variant for this machine's arch
 //   node scripts/release.ts earful-size                         print the x86_64 baseline's size as the binary_bytes metric
 //   node scripts/release.ts earful-pack                         pack this arch's variants into one tarball, test it
-//   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md, preview.png and LICENSE
+//   node scripts/release.ts mod-pack                            zip the mod with RECIPE.md, preview.png and LICENSE; write install.sh
 //   node scripts/release.ts publish <earful|herdr-voice> [--publish] [--host-only]
 //   node scripts/release.ts dry-run                             all of the above for this arch, without publishing
 //
@@ -28,7 +28,7 @@ import { checkRelease } from "./check/release.ts";
 import { checkNotices, noticesPath } from "./notices.ts";
 import { formatProblem } from "./lib/repo.ts";
 import {
-  changelogSection, earfulArches, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseNotesProblems, releaseTag, schemaAsset, schemaPath, sumsAsset,
+  changelogSection, earfulArches, installerAsset, installerTemplate, lockedEarfulVersion, renderInstaller, earfulTarball, earfulTarballDir, earfulVersion, formatSums, modVersion, releaseNotesProblems, releaseTag, schemaAsset, schemaPath, sumsAsset,
 } from "./lib/release.ts";
 import type { Arch } from "./lib/release.ts";
 
@@ -805,6 +805,10 @@ export function modPack(root: string): void {
   must(run("zip", ["-X", "-D", "-q", zip, ...files.sort()], { cwd: stage }), "zip");
   rmSync(stage, { recursive: true, force: true });
   console.log(`release: wrote ${zip} (${files.join(", ")})`);
+  const installer = join(out, installerAsset);
+  writeFileSync(installer, installerFor(root, version));
+  chmodSync(installer, 0o755);
+  console.log(`release: wrote ${installer}`);
 }
 
 // ---- Publishing -------------------------------------------------------------------------------------------------
@@ -814,7 +818,29 @@ export type ReleaseModule = "earful" | "herdr-voice";
 /** The files a module's release attaches, besides SHA256SUMS. */
 export function expectedAssets(module: ReleaseModule, version: string, arches: readonly Arch[] = earfulArches): string[] {
   if (module === "earful") return [...arches.map((a) => earfulTarball(version, a)), schemaAsset];
-  return [`herdr-voice-${version}.zip`];
+  return [`herdr-voice-${version}.zip`, installerAsset];
+}
+
+/**
+ * Why dist/herdr-voice/install.sh in `dir` is not the installer of `version`: missing, or not the template with the
+ * versions written in. A missing one is also refused as a missing asset; this names the fix.
+ */
+export function installerProblems(root: string, dir: string, version: string): string[] {
+  const installer = join(dir, installerAsset);
+  if (!existsSync(installer)) return [`dist/herdr-voice/${installerAsset} is missing; run \`just herdr-voice-release-pack\``];
+  let expected: string;
+  try {
+    expected = installerFor(root, version);
+  } catch (e) {
+    return [`cannot write the installer: ${(e as Error).message}`];
+  }
+  if (readFileSync(installer, "utf8") === expected) return [];
+  return [`dist/herdr-voice/${installerAsset} is not ${installerTemplate} with version ${version} and Earful ${lockedEarfulVersion(root)}; run \`just herdr-voice-release-pack\``];
+}
+
+/** The installer a mod release publishes, from the template in `root` (add-curl-installer design 1). */
+export function installerFor(root: string, version: string): string {
+  return renderInstaller(readFileSync(join(root, installerTemplate), "utf8"), version, lockedEarfulVersion(root));
 }
 
 /**
@@ -888,6 +914,7 @@ export async function publish(root: string, module: ReleaseModule, opts: { publi
     const lock = await checkEarfulLock(root);
     for (const n of lock.notes) soft(n);
     for (const p of lock.problems) problems.push(`${p.file}: ${p.rule}: ${p.message}`);
+    if (existsSync(join(dir, installerAsset))) problems.push(...installerProblems(root, dir, version));
     const zip = join(dir, `herdr-voice-${version}.zip`);
     if (existsSync(zip)) {
       const listing = must(run("unzip", ["-Z1", zip], { cwd: dir }), "unzip -Z1").stdout.split("\n");

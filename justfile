@@ -159,7 +159,7 @@ adr-list *args:
     @node {{quote(justfile_directory() / "scripts/adr.ts")}} list "$@"
 
 # The steps `just check` runs, in this order (design 2); `just-check` fails when a check is missing here.
-check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check mod-call-check journey-check just-check deps-check vet-check secrets-check suppress-check timing-check actions-check release-features-check notices-check"
+check_steps := "fmt-check lint-check test aws-lc-check script-type-check schema-check client-check compat-check protocol-needs-check cli-check lock-check spec-check adr-check docs-check module-check mod-protocol-check mod-check mod-call-check journey-check just-check deps-check vet-check secrets-check suppress-check timing-check actions-check release-features-check installer-check notices-check"
 
 # Run every check in a fixed order; stop at the first failure and name it
 [group('check')]
@@ -252,6 +252,16 @@ cli-check: clerical-build earful-build
 [group('check')]
 aws-lc-check:
     node scripts/check/aws-lc.ts
+
+# Check the mod release's installer template, modules/herdr-voice/install.sh: shellcheck (POSIX sh) and its version placeholders
+[group('check')]
+installer-check:
+    node scripts/check/installer.ts
+
+# Check online that the install.sh releases/latest serves is its tag's template with its version, listed in its SHA256SUMS (the mod's release workflow; needs the tags: git fetch --tags)
+[group('release')]
+installer-verify:
+    node scripts/check/installer.ts verify
 
 # Check that release builds leave out test mode, and that a released version has its CHANGELOG section; a new release feature set goes in scripts/check/release.ts
 [group('check')]
@@ -370,7 +380,7 @@ earful-size-report:
 earful-release-pack:
     node scripts/release.ts earful-pack
 
-# Zip the mod with RECIPE.md, preview.png and LICENSE into dist/herdr-voice/
+# Zip the mod with RECIPE.md, preview.png and LICENSE into dist/herdr-voice/ and write install.sh from its template
 [group('release')]
 herdr-voice-release-pack: mod-check
     node scripts/release.ts mod-pack

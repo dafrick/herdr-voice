@@ -83,6 +83,8 @@ export const rules: Rule[] = [
   // The herdr.dev/mods folder: a copy of a published release, which CI's gallery job checks (add-mod-gallery).
   { globs: ["gallery/**"], steps: [] },
   { globs: ["modules/herdr-voice/mod/**"], steps: [...modSteps, "release-features-check"] },
+  // The mod release's installer template: its check, its tests, and the release's tests that read it.
+  { globs: ["modules/herdr-voice/install.sh"], steps: ["installer-check", "herdr-voice-test", "script-test"] },
   // Earful's supply chain, notices and release settings.
   { globs: ["modules/*/supply-chain/**"], steps: ["vet-check"] },
   { globs: ["modules/earful/THIRD-PARTY-NOTICES", "modules/earful/about.toml"], steps: ["notices-check"] },

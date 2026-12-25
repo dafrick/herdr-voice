@@ -108,6 +108,7 @@ jobs:
               - 'modules/herdr-voice/CHANGELOG.md'
               - 'modules/herdr-voice/RECIPE.md'
               - 'modules/herdr-voice/preview.png'
+              - 'modules/herdr-voice/install.sh'
               - 'modules/herdr-voice/mod/**'
             # Earful's release dry run: the workflows, the justfiles, what scripts/release.ts imports (actions-check
             # keeps this list covering it), the toolchain, and Earful's build, packaging, lock and Cargo files.

@@ -3,6 +3,15 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- A one-line installer: `curl -fsSL https://github.com/dafrick/herdr-voice/releases/latest/download/install.sh | sh`.
+  Each release now carries `install.sh`, with its version written in and listed in `SHA256SUMS`. It checks the zip
+  against `SHA256SUMS` (and its build provenance when gh 2.49 or newer is logged in), installs the mod into
+  `~/.config/herdr-app/mods/herdr-voice` (or under `HERDR_APP_HOME`), replacing an older install, and runs
+  `herdr-app check` on it. It needs no root.
+- The README starts with how to install: a line to give your coding agent, then the installer.
+
 ## 0.1.5
 
 A release of herdr-voice that can remove itself cleanly with "Voice: uninstall", adds "Voice: setup" to the palette
