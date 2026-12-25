@@ -3,7 +3,8 @@
 # pushed changes can affect, or every check but the journeys when it cannot tell (fast-checks design 1, 2); CI runs
 # everything. pre-commit runs the fast checks. Git exports GIT_DIR and friends to hooks; every command runs through
 # scripts/hook-env, which unsets every GIT_* variable, so no recipe (a fixture `git init` in a test, herdr in a
-# journey) can reach this repository through them (design 2c).
+# journey) can reach this repository through them (design 2c). Both hooks check ADRs with --allow-proposed, so a
+# Proposed record can be committed and pushed for review; `just check` and CI refuse it until it is decided.
 pre-push:
   commands:
     check:
@@ -17,7 +18,7 @@ pre-commit:
     secrets-check:
       run: scripts/hook-env just secrets-check
     adr-check:
-      run: scripts/hook-env just adr-check
+      run: scripts/hook-env just adr-check --allow-proposed
     docs-check:
       run: scripts/hook-env just docs-check
     module-check:

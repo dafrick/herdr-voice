@@ -327,6 +327,18 @@ function checkRelations(adrs: Adr[]): Problem[] {
 }
 
 /**
+ * The findings for review: a Proposed record is a note, not a problem, so it can be committed and pushed while its pull
+ * request is discussed (the git hooks run `adr-check --allow-proposed`). `just check` and CI run `adr-check` without
+ * it, so a pull request that adds a Proposed record cannot merge (ADR 0000).
+ */
+export function forReview(problems: Problem[]): { problems: Problem[]; notes: Problem[] } {
+  return {
+    problems: problems.filter((p) => p.rule !== "adr.proposed"),
+    notes: problems.filter((p) => p.rule === "adr.proposed"),
+  };
+}
+
+/**
  * Every problem with the records under `root`. Enforced by may name `review`, one of `recipes` (the just
  * recipes), or a check that an unchecked task of an open OpenSpec change names, so it is planned.
  */

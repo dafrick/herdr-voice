@@ -14,7 +14,10 @@ import { repoRoot, walkFiles } from "../lib/repo.ts";
 const env = Object.fromEntries(Object.entries(cleanGitEnv()).filter(([k]) => k !== "LEFTHOOK" && k !== "NODE_TEST_CONTEXT"));
 
 /** The fast checks design 2c puts in the pre-commit hook, in its order. */
-const fastChecks = ["fmt-check", "secrets-check", "adr-check", "docs-check", "module-check", "just-check", "spec-check"];
+// adr-check with --allow-proposed: a Proposed record can be committed and pushed for review; CI's checks refuse it.
+const fastChecks = ["fmt-check", "secrets-check", "adr-check --allow-proposed", "docs-check", "module-check", "just-check", "spec-check"];
+/** A stub recipe for a fast check (its name, taking any flags) with `body`. */
+const stub = (check: string, body: string) => `${check.split(" ")[0]} *flags:\n    ${body}\n`;
 
 /** A fixture repo with the real hook config and the real wrapper (mode and all). */
 function hookTree(files: Record<string, string>): string {
@@ -60,7 +63,7 @@ test("hook-env unsets every GIT_* variable, whatever its name, and keeps the res
 
 test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook variables, and pre-push passes the refs", () => {
   const dump = "    @env | grep '^GIT_' > {{justfile_directory()}}/seen-$HOOK.txt || true\n";
-  const recipes = fastChecks.map((c) => `${c}:\n    @true\n`).join("\n").replace("fmt-check:\n    @true\n", `fmt-check:\n${dump.replace("$HOOK", "commit")}`);
+  const recipes = fastChecks.map((c) => stub(c, "@true")).join("\n").replace("fmt-check *flags:\n    @true\n", `fmt-check *flags:\n${dump.replace("$HOOK", "commit")}`);
   const pushed = "    @cat > {{justfile_directory()}}/pushed.txt\n";
   const root = hookTree({ justfile: `${recipes}\nquick-check *flags:\n${dump.replace("$HOOK", "push")}${pushed}`, "a.txt": "x\n" });
   const remote = makeTree({});
@@ -129,7 +132,7 @@ test("a failing just check stops the push", () => {
 
 test("a failing check stops the commit and is named", () => {
   // A stub justfile: every fast check passes except fmt-check, which fails like a staged format error.
-  const recipes = fastChecks.map((c) => `${c}:\n    ${c === "fmt-check" ? "@echo 'Diff in src/lib.rs' && exit 1" : "@true"}\n`);
+  const recipes = fastChecks.map((c) => stub(c, c === "fmt-check" ? "@echo 'Diff in src/lib.rs' && exit 1" : "@true"));
   const root = hookTree({ justfile: recipes.join("\n"), "src/lib.rs": "fn x(){}\n" });
   const git = (...args: string[]) =>
     spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], {

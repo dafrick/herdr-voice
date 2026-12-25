@@ -200,6 +200,16 @@ and on any Proposed record.
 - **WHEN** `just check` runs
 - **THEN** it fails and names both records
 
+### Requirement: Proposed records can be reviewed in place
+The git hooks SHALL check ADRs with `just adr-check --allow-proposed`, which reports a Proposed record without
+failing, so the record can be committed and pushed to its pull request in `docs/adrs/`. `just check` and CI SHALL
+still fail on it.
+
+#### Scenario: Proposed record under review
+- **GIVEN** a branch that adds an ADR with status Proposed and no other problem
+- **WHEN** the contributor commits and pushes it with the hooks installed
+- **THEN** the hooks pass and name the Proposed record, and CI's checks fail on it
+
 ### Requirement: ADR check cases
 `just adr-check` SHALL fail when a section or fact line is missing or out of order, the file name does not match
 the number, the summary is not one sentence or exceeds 100 words, the status is invalid or Proposed, Supersedes

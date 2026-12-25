@@ -275,11 +275,12 @@ spec-check:
     openspec validate --all --strict
     node scripts/check/spec.ts
 
-# Check every ADR against ADR 0000 and the repo-foundation spec
+# Check every ADR against ADR 0000 and the repo-foundation spec; --allow-proposed (the git hooks) lets a Proposed record through for review, which CI refuses
 [group('adr')]
 [group('check')]
-adr-check:
-    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/adr.ts check
+[positional-arguments]
+adr-check *flags:
+    JUST_EXECUTABLE={{quote(just_executable())}} node scripts/adr.ts check "$@"
 
 # Check the root and module documents and their links and anchors, and that .github/CODEOWNERS is what `just codeowners-gen` writes
 [group('check')]
