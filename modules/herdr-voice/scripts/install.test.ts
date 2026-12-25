@@ -1,0 +1,244 @@
+// The release's installer, install.sh (add-curl-installer design 2 and 3): the template with a version written in,
+// run by `sh` against a local HTTP server that serves a release's zip and SHA256SUMS, with a PATH of only the tools
+// the script may use, a fake herdr-app and, in one case, a fake gh.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { installerTemplate, renderInstaller } from "../../../scripts/lib/release.ts";
+import { makeTree } from "../../../scripts/lib/fixture.ts";
+
+const root = new URL("../../../", import.meta.url).pathname;
+const template = readFileSync(join(root, installerTemplate), "utf8");
+const version = "0.9.0";
+const script = renderInstaller(template, version, "0.8.0");
+const zipName = `herdr-voice-${version}.zip`;
+
+/** The programs the script may run, linked into the test's PATH from this one. */
+const tools = ["uname", "mktemp", "rm", "mv", "mkdir", "curl", "sha256sum", "unzip", "awk"];
+
+function which(tool: string): string {
+  const r = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" });
+  assert.equal(r.status, 0, `${tool} is needed for these tests`);
+  return r.stdout.trim();
+}
+
+function executable(file: string, body: string): void {
+  writeFileSync(file, `#!${which("sh")}\n${body}`);
+  chmodSync(file, 0o755);
+}
+
+interface Box {
+  dir: string;
+  home: string;
+  herdrHome: string;
+  tmp: string;
+  bin: string;
+  release: string;
+  checkLog: string;
+}
+
+/** A home, a temp folder, a bin folder with the tools and a fake herdr-app, and a release folder with a zip of `files`. */
+function box(files: Record<string, string> = { "mod.json": `{"version": "${version}"}`, "main.js": "// new\n" }): Box {
+  // makeTree removes the folder when the tests end.
+  const dir = makeTree({});
+  const b: Box = {
+    dir,
+    home: join(dir, "home"),
+    herdrHome: join(dir, "home/.config/herdr-app"),
+    tmp: join(dir, "tmp"),
+    bin: join(dir, "bin"),
+    release: join(dir, "release"),
+    checkLog: join(dir, "checks.log"),
+  };
+  for (const d of [b.home, b.tmp, b.bin, b.release, join(dir, "zipped")]) mkdirSync(d, { recursive: true });
+  for (const t of tools) symlinkSync(which(t), join(b.bin, t));
+  // herdr-app check: logs the folder it checks and passes when it holds a mod.json, unless FAKE_CHECK says fail.
+  executable(join(b.bin, "herdr-app"), `[ "$1" = check ] || exit 2\necho "$2" >> "${b.checkLog}"\n[ "\${FAKE_CHECK:-pass}" = pass ] && [ -f "$2/mod.json" ]\n`);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, "zipped", name), text);
+  const zip = spawnSync(which("zip"), ["-q", "-r", join(b.release, zipName), "."], { cwd: join(dir, "zipped") });
+  assert.equal(zip.status, 0, String(zip.stderr));
+  sums(b);
+  return b;
+}
+
+/** Writes the release's SHA256SUMS for its zip, or with `sum` instead of its checksum. */
+function sums(b: Box, sum?: string): void {
+  const real = createHash("sha256").update(readFileSync(join(b.release, zipName))).digest("hex");
+  writeFileSync(join(b.release, "SHA256SUMS"), `${sum ?? real}  ${zipName}\n${"0".repeat(64)}  install.sh\n`);
+}
+
+/** Runs the script with `sh`, serving the release folder over HTTP, with only the box's PATH. */
+async function install(b: Box, env: Record<string, string> = {}, text = script): Promise<{ status: number; out: string; err: string }> {
+  const server = createServer((req, res) => {
+    const file = join(b.release, (req.url ?? "/").slice(1));
+    if (!existsSync(file)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200).end(readFileSync(file));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const child = spawn(which("sh"), ["-s"], {
+      env: { PATH: b.bin, HOME: b.home, TMPDIR: b.tmp, HERDR_VOICE_INSTALL_BASE: `http://127.0.0.1:${port}`, ...env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.stdin.end(text);
+    const status = await new Promise<number>((done) => child.on("close", (code) => done(code ?? 1)));
+    return { status, out, err };
+  } finally {
+    server.close();
+  }
+}
+
+/** Every path under `dir`, relative to it, sorted. */
+function tree(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort();
+}
+
+test("a good install puts the release in mods/herdr-voice, checks it and says what to do next", async () => {
+  const b = box();
+  const r = await install(b);
+  assert.equal(r.status, 0, r.err);
+  const target = join(b.herdrHome, "mods/herdr-voice");
+  assert.deepEqual(tree(target), ["main.js", "mod.json"]);
+  assert.match(r.out, /Checksum matches SHA256SUMS/);
+  assert.match(r.out, /Build provenance not checked: gh is not installed/);
+  assert.match(r.out, /Restart Herdr App/);
+  assert.match(r.out, /"Voice: setup"/);
+  // herdr-app checked the new mod once, before it was moved into place.
+  assert.equal(readFileSync(b.checkLog, "utf8").trim().split("\n").length, 1);
+  // No stray files: only mods/ in the Herdr home, nothing in the temp folder.
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/main.js", "mods/herdr-voice/mod.json"]);
+  assert.deepEqual(tree(b.tmp), []);
+});
+
+test("HERDR_APP_HOME chooses the Herdr home", async () => {
+  const b = box();
+  const other = join(b.dir, "other-herdr");
+  const r = await install(b, { HERDR_APP_HOME: other });
+  assert.equal(r.status, 0, r.err);
+  assert.deepEqual(tree(join(other, "mods/herdr-voice")), ["main.js", "mod.json"]);
+  assert.ok(!existsSync(b.herdrHome));
+});
+
+test("a checksum mismatch is refused and changes nothing", async () => {
+  const b = box();
+  sums(b, "f".repeat(64));
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /checksum of herdr-voice-0\.9\.0\.zip does not match SHA256SUMS/);
+  assert.match(r.err, /nothing was installed/);
+  assert.ok(!existsSync(b.herdrHome));
+  assert.deepEqual(tree(b.tmp), []);
+});
+
+test("a SHA256SUMS without the zip is refused", async () => {
+  const b = box();
+  writeFileSync(join(b.release, "SHA256SUMS"), `${"0".repeat(64)}  install.sh\n`);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /SHA256SUMS has no line for herdr-voice-0\.9\.0\.zip/);
+  assert.ok(!existsSync(b.herdrHome));
+});
+
+test("a reinstall replaces the old folder with exactly the new release and leaves nothing behind", async () => {
+  const b = box();
+  const target = join(b.herdrHome, "mods/herdr-voice");
+  mkdirSync(join(target, "lib"), { recursive: true });
+  writeFileSync(join(target, "mod.json"), `{"version": "0.1.0"}`);
+  writeFileSync(join(target, "lib/old.js"), "// old\n");
+  writeFileSync(join(b.herdrHome, "mods/other-mod"), "kept");
+  const r = await install(b);
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.out, /Replaced the herdr-voice/);
+  assert.deepEqual(tree(target), ["main.js", "mod.json"]);
+  assert.equal(readFileSync(join(target, "main.js"), "utf8"), "// new\n");
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/main.js", "mods/herdr-voice/mod.json", "mods/other-mod"]);
+  assert.deepEqual(tree(b.tmp), []);
+});
+
+test("a failing herdr-app check keeps the old install as it was", async () => {
+  const b = box();
+  const target = join(b.herdrHome, "mods/herdr-voice");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "mod.json"), `{"version": "0.1.0"}`);
+  const r = await install(b, { FAKE_CHECK: "fail" });
+  assert.equal(r.status, 1);
+  assert.match(r.err, /herdr-app check failed on the new mod; nothing was changed/);
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/mod.json"]);
+  assert.equal(readFileSync(join(target, "mod.json"), "utf8"), `{"version": "0.1.0"}`);
+});
+
+test("without herdr-app on PATH it says where to get it and writes nothing", async () => {
+  const b = box();
+  spawnSync(which("rm"), [join(b.bin, "herdr-app")]);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /herdr-app is not on your PATH/);
+  assert.match(r.err, /https:\/\/herdr\.dev\/download/);
+  assert.ok(!existsSync(b.herdrHome));
+  assert.deepEqual(tree(b.tmp), []);
+});
+
+test("it stops on a system other than Linux", async () => {
+  const b = box();
+  spawnSync(which("rm"), [join(b.bin, "uname")]);
+  executable(join(b.bin, "uname"), `[ "$1" = -s ] && echo Darwin || echo arm64\n`);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /runs on Linux only \(this is Darwin\)/);
+  assert.ok(!existsSync(b.herdrHome));
+});
+
+test("a recent, logged-in gh verifies the build provenance; a failure stops the install", async () => {
+  const b = box();
+  const log = join(b.dir, "gh.log");
+  executable(join(b.bin, "gh"), `echo "$*" >> "${log}"\n[ "$1" = --version ] && echo "gh version 2.50.0 (2026-01-01)"\nexit 0\n`);
+  const ok = await install(b);
+  assert.equal(ok.status, 0, ok.err);
+  assert.match(ok.out, /Build provenance verified/);
+  assert.match(readFileSync(log, "utf8"), /^attestation verify \S+herdr-voice-0\.9\.0\.zip -R dafrick\/herdr-voice$/m);
+  const failing = box();
+  executable(join(failing.bin, "gh"), `case "$1" in\n  --version) echo "gh version 2.50.0 (2026-01-01)" ;;\n  attestation) exit 1 ;;\nesac\n`);
+  const r = await install(failing);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /gh attestation verify failed/);
+  assert.ok(!existsSync(failing.herdrHome));
+});
+
+test("an old gh is skipped, not required", async () => {
+  const b = box();
+  executable(join(b.bin, "gh"), `[ "$1" = --version ] && echo "gh version 2.40.1 (2023-12-01)"\n`);
+  const r = await install(b);
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.out, /gh 2\.40\.1 is older than 2\.49/);
+});
+
+test("a download cut off midway runs nothing", async () => {
+  const b = box();
+  // Cut inside main's body: the function is never closed, so sh stops with a syntax error before running it.
+  const cut = script.slice(0, script.indexOf("mkdir -p"));
+  const r = await install(b, {}, cut);
+  assert.notEqual(r.status, 0);
+  assert.doesNotMatch(r.out, /Installing herdr-voice/);
+  assert.deepEqual(tree(b.tmp), []);
+});
+
+test("the template itself refuses to run", async () => {
+  const b = box();
+  const r = await install(b, {}, template);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /this is the installer's template/);
+});

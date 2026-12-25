@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
-import { changelogSection, earfulVersion, formatSums, modVersion, parseSums } from "./lib/release.ts";
+import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
 
 const script = new URL("./release.ts", import.meta.url).pathname;
 
@@ -372,7 +372,37 @@ test("finds x86-64-v3 in /proc/cpuinfo flags", () => {
 
 test("an Earful release attaches a tarball per architecture and the schema; the mod a zip", () => {
   assert.deepEqual(expectedAssets("earful", "0.1.0"), ["earful-0.1.0-linux-x86_64.tar.gz", "earful-0.1.0-linux-aarch64.tar.gz", "earful.openrpc.json"]);
-  assert.deepEqual(expectedAssets("herdr-voice", "0.2.0"), ["herdr-voice-0.2.0.zip"]);
+  assert.deepEqual(expectedAssets("herdr-voice", "0.2.0"), ["herdr-voice-0.2.0.zip", "install.sh"]);
+});
+
+test("the installer is its template with the mod's and Earful's versions written in", () => {
+  const template = "version='@VERSION@'\nearful_version='@EARFUL_VERSION@'\ncase $v in *@*) ;; esac\n";
+  assert.equal(renderInstaller(template, "0.2.0", "0.1.1"), "version='0.2.0'\nearful_version='0.1.1'\ncase $v in *@*) ;; esac\n");
+  assert.throws(() => renderInstaller("version='@VERSION@'\n", "0.2.0", "0.1.1"), /@EARFUL_VERSION@ must be on exactly one line, not 0/);
+  assert.throws(() => renderInstaller(`${template}# @VERSION@\n`, "0.2.0", "0.1.1"), /@VERSION@ must be on exactly one line, not 2/);
+  assert.throws(() => renderInstaller(template, "0.2.0'; rm -rf ~; '", "0.1.1"), /is not a version/);
+  assert.deepEqual(installerTemplateProblems(readFileSync(new URL("../modules/herdr-voice/install.sh", import.meta.url).pathname, "utf8")), []);
+});
+
+// The mod's release inputs: the version, the Earful it pins, the installer's template, and dist/herdr-voice/.
+const installerText = "#!/bin/sh\nversion='@VERSION@'\nearful_version='@EARFUL_VERSION@'\n";
+function modReleaseTree(dist: Record<string, string>): string {
+  return makeTree({
+    "modules/herdr-voice/mod/mod.json": `{ "version": "0.2.0" }`,
+    "modules/herdr-voice/mod/earful.lock.json": `{ "version": "0.1.1" }`,
+    "modules/herdr-voice/install.sh": installerText,
+    ...Object.fromEntries(Object.entries(dist).map(([k, v]) => [`dist/herdr-voice/${k}`, v])),
+  });
+}
+
+test("a mod release without install.sh, or with one that is not its template, is refused", () => {
+  const check = (root: string) => installerProblems(root, join(root, "dist/herdr-voice"), "0.2.0");
+  assert.match(check(modReleaseTree({})).join(), /dist\/herdr-voice\/install.sh is missing/);
+  assert.match(check(modReleaseTree({ "install.sh": "#!/bin/sh\necho changed\n" })).join(),
+    /dist\/herdr-voice\/install.sh is not modules\/herdr-voice\/install.sh with version 0.2.0 and Earful 0.1.1; run `just herdr-voice-release-pack`/);
+  assert.deepEqual(check(modReleaseTree({ "install.sh": renderInstaller(installerText, "0.2.0", "0.1.1") })), []);
+  // A release publishes SHA256SUMS of its assets, so install.sh is listed in it.
+  assert.ok(expectedAssets("herdr-voice", "0.2.0").includes("install.sh"));
 });
 
 test("publishing marks a stable herdr-voice release Latest, and never an Earful release or a pre-release", () => {
