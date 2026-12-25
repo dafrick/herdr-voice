@@ -73,7 +73,7 @@ function sums(b: Box, sum?: string): void {
 }
 
 /** Runs the script with `sh`, serving the release folder over HTTP, with only the box's PATH. */
-async function install(b: Box, env: Record<string, string> = {}, text = script): Promise<{ status: number; out: string; err: string }> {
+async function install(b: Box, env: Record<string, string | undefined> = {}, text = script): Promise<{ status: number; out: string; err: string }> {
   const server = createServer((req, res) => {
     const file = join(b.release, (req.url ?? "/").slice(1));
     if (!existsSync(file)) {
@@ -86,7 +86,8 @@ async function install(b: Box, env: Record<string, string> = {}, text = script):
   const port = (server.address() as AddressInfo).port;
   try {
     const child = spawn(which("sh"), ["-s"], {
-      env: { PATH: b.bin, HOME: b.home, TMPDIR: b.tmp, HERDR_VOICE_INSTALL_BASE: `http://127.0.0.1:${port}`, ...env },
+      // A variable given as undefined is left out.
+      env: Object.fromEntries(Object.entries({ PATH: b.bin, HOME: b.home, TMPDIR: b.tmp, HERDR_VOICE_INSTALL_BASE: `http://127.0.0.1:${port}`, ...env }).filter((e): e is [string, string] => e[1] !== undefined)),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -209,13 +210,22 @@ test("a recent, logged-in gh verifies the build provenance; a failure stops the 
   const ok = await install(b);
   assert.equal(ok.status, 0, ok.err);
   assert.match(ok.out, /Build provenance verified/);
-  assert.match(readFileSync(log, "utf8"), /^attestation verify \S+herdr-voice-0\.9\.0\.zip -R dafrick\/herdr-voice$/m);
+  const calls = readFileSync(log, "utf8");
+  assert.match(calls, /^auth status --hostname github\.com$/m);
+  assert.match(calls, /^attestation verify \S+herdr-voice-0\.9\.0\.zip -R dafrick\/herdr-voice --hostname github\.com$/m);
   const failing = box();
   executable(join(failing.bin, "gh"), `case "$1" in\n  --version) echo "gh version 2.50.0 (2026-01-01)" ;;\n  attestation) exit 1 ;;\nesac\n`);
   const r = await install(failing);
   assert.equal(r.status, 1);
-  assert.match(r.err, /gh attestation verify failed/);
+  assert.match(r.err, /could not verify the build provenance/);
+  assert.doesNotMatch(r.err, /not built by/);
+  assert.match(r.err, /HERDR_VOICE_SKIP_PROVENANCE=1/);
   assert.ok(!existsSync(failing.herdrHome));
+  // The documented way past it: the install goes ahead and says it skipped the check.
+  const skipped = await install(failing, { HERDR_VOICE_SKIP_PROVENANCE: "1" });
+  assert.equal(skipped.status, 0, skipped.err);
+  assert.match(skipped.out, /Build provenance not checked: HERDR_VOICE_SKIP_PROVENANCE=1/);
+  assert.deepEqual(tree(join(failing.herdrHome, "mods/herdr-voice")), ["main.js", "mod.json"]);
 });
 
 test("an old gh is skipped, not required", async () => {
@@ -241,4 +251,90 @@ test("the template itself refuses to run", async () => {
   const r = await install(b, {}, template);
   assert.equal(r.status, 1);
   assert.match(r.err, /this is the installer's template/);
+});
+
+/** Replaces mv in the box with a shim: `body` runs first with the source in $1 and the destination in $2. */
+function mvShim(b: Box, body: string): void {
+  const real = which("mv");
+  spawnSync(which("rm"), [join(b.bin, "mv")]);
+  executable(join(b.bin, "mv"), `${body}\nexec "${real}" "$@"\n`);
+}
+
+/** An existing install with a file of the person's own. */
+function oldInstall(b: Box): string {
+  const target = join(b.herdrHome, "mods/herdr-voice");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "mod.json"), `{"version": "0.1.0"}`);
+  writeFileSync(join(target, "userfile"), "mine");
+  return target;
+}
+
+test("when the new mod cannot be moved into place, the old install is put back", async () => {
+  const b = box();
+  const target = oldInstall(b);
+  // Fail only the move of the new mod (out of the install folder, named herdr-voice) into place.
+  mvShim(b, `case "$1" in */.herdr-voice-install.*/herdr-voice) echo "mv: refused" >&2; exit 1 ;; esac`);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /could not move the new mod into/);
+  assert.deepEqual(tree(target), ["mod.json", "userfile"]);
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/mod.json", "mods/herdr-voice/userfile"]);
+});
+
+test("when nothing can be moved back, the old install is kept and the script says where", async () => {
+  const b = box();
+  oldInstall(b);
+  // Fail every move out of the install folder: the new mod's, and the old install's way back.
+  mvShim(b, `case "$1" in */.herdr-voice-install.*) echo "mv: refused" >&2; exit 1 ;; esac`);
+  const r = await install(b);
+  assert.equal(r.status, 1);
+  const kept = r.err.match(/old install is kept in ([^;\s]+)/)?.[1];
+  assert.ok(kept, r.err);
+  assert.equal(readFileSync(join(kept, "userfile"), "utf8"), "mine");
+  assert.ok(kept.startsWith(b.herdrHome));
+});
+
+test("a signal between the two renames neither stops the swap nor loses the old install", async () => {
+  const b = box();
+  const target = oldInstall(b);
+  // Right after the old install is moved aside, the script gets TERM, then HUP and INT.
+  mvShim(b, `case "$2" in */previous) "${which("mv")}" "$@" || exit 1; kill -TERM $PPID; kill -HUP $PPID; kill -INT $PPID; exit 0 ;; esac`);
+  const r = await install(b);
+  assert.equal(r.status, 0, r.err);
+  assert.deepEqual(tree(target), ["main.js", "mod.json"]);
+  assert.deepEqual(tree(b.herdrHome), ["mods", "mods/herdr-voice", "mods/herdr-voice/main.js", "mods/herdr-voice/mod.json"]);
+});
+
+test("by default it downloads the release's URL over HTTPS only, with TLS 1.2 or newer", async () => {
+  const b = box();
+  const log = join(b.dir, "curl.log");
+  spawnSync(which("rm"), [join(b.bin, "curl")]);
+  executable(join(b.bin, "curl"), `echo "$*" >> "${log}"\nexit 22\n`);
+  const r = await install(b, { HERDR_VOICE_INSTALL_BASE: undefined });
+  assert.equal(r.status, 1);
+  assert.match(readFileSync(log, "utf8"), /--proto =https --tlsv1\.2 .*https:\/\/github\.com\/dafrick\/herdr-voice\/releases\/download\/herdr-voice-v0\.9\.0\/herdr-voice-0\.9\.0\.zip$/m);
+  assert.doesNotMatch(r.out, /HERDR_VOICE_INSTALL_BASE/);
+  assert.ok(!existsSync(b.herdrHome));
+});
+
+test("HERDR_VOICE_INSTALL_BASE says it is for tests, and allows plain http only on this machine", async () => {
+  const b = box();
+  const ok = await install(b);
+  assert.equal(ok.status, 0, ok.err);
+  assert.match(ok.out, /Using HERDR_VOICE_INSTALL_BASE=http:\/\/127\.0\.0\.1:\d+ \(for tests only\)/);
+  const remote = await install(box(), { HERDR_VOICE_INSTALL_BASE: "http://example.com/release" });
+  assert.equal(remote.status, 1);
+  assert.match(remote.err, /HERDR_VOICE_INSTALL_BASE must be an https URL, or http on 127\.0\.0\.1 or localhost/);
+});
+
+test("an unset HOME, or a relative HERDR_APP_HOME, is refused before anything is downloaded", async () => {
+  const b = box();
+  const noHome = await install(b, { HOME: undefined });
+  assert.equal(noHome.status, 1);
+  assert.match(noHome.err, /HOME is not set to an absolute path/);
+  const relative = await install(b, { HERDR_APP_HOME: "herdr" });
+  assert.equal(relative.status, 1);
+  assert.match(relative.err, /HERDR_APP_HOME must be an absolute path \(it is herdr\)/);
+  assert.doesNotMatch(relative.out, /Installing/);
+  assert.deepEqual(tree(b.tmp), []);
 });

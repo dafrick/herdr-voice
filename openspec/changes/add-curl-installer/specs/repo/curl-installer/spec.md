@@ -30,6 +30,11 @@ and run nothing when its download is cut off.
 - **THEN** the mod is in `mods/herdr-voice`, `herdr-app check` passed on it, and the script says to restart Herdr and
   run "Voice: setup"
 
+#### Scenario: An interrupted swap
+- **GIVEN** an installed mod, and a `mv` that fails or a signal after the old install is moved aside
+- **WHEN** the script runs
+- **THEN** the old install is in `mods/herdr-voice` again, or kept where the script says, and never deleted
+
 #### Scenario: A reinstall
 - **GIVEN** an installed mod with a file the new release lacks
 - **WHEN** the script runs

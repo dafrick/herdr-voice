@@ -258,10 +258,11 @@ aws-lc-check:
 installer-check:
     node scripts/check/installer.ts
 
-# Check online that the install.sh releases/latest serves is its tag's template with its version, listed in its SHA256SUMS (the mod's release workflow; needs the tags: git fetch --tags)
+# Check online that the install.sh releases/latest serves is its tag's template with its version, listed in its SHA256SUMS; with a tag, or --released for GITHUB_REF_NAME, that releases/latest is that tag (the mod's release workflow; needs the tags: git fetch --tags)
 [group('release')]
-installer-verify:
-    node scripts/check/installer.ts verify
+[positional-arguments]
+installer-verify *tag:
+    node scripts/check/installer.ts verify "$@"
 
 # Check that release builds leave out test mode, and that a released version has its CHANGELOG section; a new release feature set goes in scripts/check/release.ts
 [group('check')]
