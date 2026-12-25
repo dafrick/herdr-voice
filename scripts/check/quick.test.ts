@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   alwaysRun, changedPaths, checkOrder, ciOnly, contextOf, describePlan, dumpJustfile, fallbacks, justfileChangeSince,
-  justfileSteps, localSteps, parsePushed, plan, prPlan, pushedPaths, rules, rustModuleSteps, rustModulesIn,
+  hookStep, justfileSteps, localSteps, parsePushed, plan, prPlan, pushedPaths, rules, rustModuleSteps, rustModulesIn,
 } from "./quick.ts";
 import type { Context } from "./quick.ts";
 import { workspacesOf } from "./rust.ts";
@@ -450,4 +450,11 @@ test("in this repo: a change to a pnpm lock or manifest always runs a step that 
     checks.filter(({ when }) => when === "" || when === `github.event_name ${event === "push" ? "==" : "!="} 'push'`).map((c) => c.recipe);
   assert.ok(on("pull_request").includes("pr-check"), `a pull request runs no pr-check: ${JSON.stringify(checks)}`);
   assert.ok(on("push").some((r) => r !== "pr-check"), `a push to main runs no full check: ${JSON.stringify(checks)}`);
+});
+
+test("the pre-push hook runs adr-check for review, so a Proposed record can be pushed; pr-check and ci-check refuse it", () => {
+  assert.equal(hookStep("adr-check", false), "adr-check --allow-proposed");
+  assert.equal(hookStep("adr-check", true), "adr-check");
+  assert.equal(hookStep("spec-check", false), "spec-check");
+  assert.equal(hookStep("lint-check earful", false), "lint-check earful");
 });

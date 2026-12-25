@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkAdrs, parseAdr, scopeCovers } from "./adr.ts";
+import { checkAdrs, forReview, parseAdr, scopeCovers } from "./adr.ts";
 import { makeTree, writeTree } from "../lib/fixture.ts";
 
 const recipes = ["adr-check", "docs-check", "test"];
@@ -124,6 +124,14 @@ test("a Proposed record fails", () => {
   const problems = checkAdrs(tree({ "0000-do-a-thing.md": adr({ status: "Proposed" }) }), recipes);
   assert.deepEqual(problems.map((p) => p.rule), ["adr.proposed"]);
   assert.match(problems[0].message, /Accepted or Rejected/);
+});
+
+test("for review (--allow-proposed), a Proposed record is a note, not a problem; every other finding stays", () => {
+  const problems = checkAdrs(tree({ "0000-do-a-thing.md": adr({ status: "Proposed", authors: "Claude" }) }), recipes);
+  const review = forReview(problems);
+  assert.deepEqual(review.notes.map((p) => p.rule), ["adr.proposed"]);
+  assert.deepEqual(review.problems.map((p) => p.rule), problems.map((p) => p.rule).filter((r) => r !== "adr.proposed"));
+  assert.ok(review.problems.length > 0, "the Authors finding still fails");
 });
 
 test("Rejected and Deprecated are valid statuses", () => {

@@ -3,14 +3,15 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { globMatches, isDir, report, repoRelative, repoRoot } from "./lib/repo.ts";
-import { adrDir, adrFiles, checkAdrs, factKeys, parseAdr, scopeGlobs } from "./check/adr.ts";
+import { formatProblem, globMatches, isDir, report, repoRelative, repoRoot } from "./lib/repo.ts";
+import { adrDir, adrFiles, checkAdrs, factKeys, forReview, parseAdr, scopeGlobs } from "./check/adr.ts";
 import type { Adr } from "./check/adr.ts";
 
 const usage = `usage:
   adr.ts new "<title>"                     start a record from docs/adrs/template.md
   adr.ts list [path] [--verbose] [--json]  list records, optionally only those whose scope covers path
-  adr.ts check                             check every record (ADR 0000)`;
+  adr.ts check [--allow-proposed]          check every record (ADR 0000); with the flag (the git hooks), a Proposed
+                                           record is a note, not a failure`;
 
 class UsageError extends Error {}
 
@@ -52,7 +53,7 @@ export const nextSteps = `Next:
 - Rules use MUST, SHOULD and MAY; Enforced by names review, test or the *-check recipes that cover them.
 - A narrower record overrides a broader one only by listing it under Overrides.
 - Status stays Proposed while the pull request is discussed; set it to Accepted or Rejected before it merges
-  (adr-check fails on Proposed).
+  (the git hooks let a Proposed record through; adr-check in just check and CI fails on it).
 - just adr-check checks the format; just adr-list <path> shows which records apply to a file.`;
 
 interface ListOptions {
@@ -151,8 +152,16 @@ function main(args: string[]): void {
     }
     process.stdout.write(listAdrs(repoRoot, opts));
   } else if (command === "check") {
-    if (rest.length) throw new UsageError("adr check takes no arguments");
-    report("adr-check", checkAdrs(repoRoot, justRecipes(repoRoot)));
+    const allowProposed = rest.length === 1 && rest[0] === "--allow-proposed";
+    if (rest.length && !allowProposed) throw new UsageError("adr check takes only --allow-proposed");
+    const problems = checkAdrs(repoRoot, justRecipes(repoRoot));
+    if (!allowProposed) {
+      report("adr-check", problems);
+    } else {
+      const review = forReview(problems);
+      for (const n of review.notes) console.log(`note: ${formatProblem(n)} (CI fails on it until the record is decided)`);
+      report("adr-check", review.problems);
+    }
   } else {
     throw new UsageError(command ? `unknown command ${command}` : "missing command");
   }

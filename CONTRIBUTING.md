@@ -173,7 +173,9 @@ the repository's GitHub Pages site, the reference to compare a change with.
 
 What gets a record, its format and its statuses are in
 [ADR 0000](docs/adrs/0000-record-architecture-decisions.md). `just adr-new "Title"` starts one and prints the
-next steps; `just adr-list <path>` shows which records apply to a file.
+next steps; `just adr-list <path>` shows which records apply to a file. A Proposed record lives in `docs/adrs/`
+while its pull request is discussed: the git hooks let it through (`adr-check --allow-proposed`), and `just check`
+and CI fail on it until it is Accepted or Rejected.
 
 ## Writing docs
 

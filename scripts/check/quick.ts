@@ -232,6 +232,14 @@ export function describePlan(p: Plan, changed: number, pr = false): string {
   return `quick-check: ${changed} changed file${changed === 1 ? "" : "s"}; journeys and model tests run in CI\n${lines.join("\n")}`;
 }
 
+/**
+ * A step as the pre-push hook runs it (`pr` false) or as pr-check and ci-check run it: the hook checks ADRs for
+ * review, so a Proposed record can be pushed while its pull request is discussed; CI refuses it (ADR 0000).
+ */
+export function hookStep(step: string, pr: boolean): string {
+  return !pr && step === "adr-check" ? "adr-check --allow-proposed" : step;
+}
+
 /** The checks CI runs that quick-check never does: they need a display and minutes per journey. */
 export const ciOnly = new Set(["journey-check"]);
 
@@ -551,7 +559,8 @@ if (import.meta.main) {
       {
         // In CI too, the journeys run in their own jobs (journey-check --shard), never here.
         const order = ctx?.order ?? checkOrder(dumpJustfile(repoRoot, just));
-        for (const { step } of p.full ? localSteps(order) : p.steps) {
+        for (const { step: planned } of p.full ? localSteps(order) : p.steps) {
+          const step = hookStep(planned, forPr);
           console.log(`==> ${step}`);
           if (!runStep(just, step)) {
             console.error(`quick-check failed: ${step}`);
