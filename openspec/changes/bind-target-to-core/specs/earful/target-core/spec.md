@@ -12,6 +12,16 @@ owned by Earful's user in a folder no other user can write. A target without `co
 - **WHEN** the mod in session B dictates into its `t7`, naming B's core
 - **THEN** the text lands in session B's `t7`, and session A's `t7` gets nothing
 
+#### Scenario: The core is gone at delivery
+- **GIVEN** a dictation started with a target whose core was usable at the start
+- **WHEN** that core cannot be used at delivery (stopped, or its socket no longer passes the check)
+- **THEN** the text goes to the clipboard with `target_gone`, and no other core gets it
+
+#### Scenario: A target without core
+- **GIVEN** a client of protocol 1.4 that sends `{terminal: "t7"}`
+- **WHEN** it dictates
+- **THEN** the text is delivered through the core Earful's own environment names, as before
+
 #### Scenario: Another user's socket
 - **GIVEN** a target whose `core.socket` is owned by another user
 - **WHEN** a client starts a dictation with it
