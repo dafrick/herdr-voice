@@ -10,7 +10,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, exec, keys, layout, layouts, openOverlay, readTextFile, run, setShared, shared, writeTextFile } from "herdr";
-import { Reconnects, connectEarful, connectFailure, dataHome, journeySandbox, reconnectAfterDrop, resolveEarful, serviceState, withReconnect } from "./lib/earful.js";
+import { Reconnects, connectEarful, connectFailure, dataHome, reconnectAfterDrop, resolveEarful, serviceState, withReconnect } from "./lib/earful.js";
 import { EarfulUpdate, InstallError, earfulStep, lockPath, parseLock } from "./lib/install.js";
 import { inUse, keyErrorText, keyLabel, keyPicks, keyStatus, writeToggleKey } from "./lib/keys.js";
 import { EVENT, NEED, NOTE, OUTCOME, TOPIC } from "./lib/known.js";
@@ -178,7 +178,7 @@ export class SetupFlow {
   async load(cx) {
     try {
       const text = await readTextFile(lockPath(appHome()));
-      this.lock = text === null ? null : parseLock(text, { loopback: await journeySandbox(exec) });
+      this.lock = text === null ? null : parseLock(text);
     } catch (e) {
       this.lock = null;
       this.lockError = e instanceof InstallError ? e.message : String(e);

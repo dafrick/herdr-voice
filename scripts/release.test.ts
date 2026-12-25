@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
@@ -698,4 +698,15 @@ test("binary_bytes accepts the section table of a real release-profile build", (
   // The same table with a debug section added is refused.
   assert.throws(() => binaryBytes(root, () => real.replace("  [ 1] .interp ", "  [ 1] .debug_info ")), ReleaseFailure);
   rmSync(root, { recursive: true });
+});
+
+test("a mod is released only with its journey hooks turned off", () => {
+  const shipped = readFileSync(join(import.meta.dirname, "../modules/herdr-voice/mod/lib/journey.js"), "utf8");
+  assert.deepEqual(journeyHookProblems(shipped), []);
+  const journeys = readFileSync(join(import.meta.dirname, "../modules/herdr-voice/tests/journeys/overlay/lib/journey.js"), "utf8");
+  assert.equal(journeyHookProblems(journeys).length, 1);
+  assert.equal(journeyHookProblems(shipped.replace("JOURNEY = false", "JOURNEY = true")).length, 1);
+  assert.equal(journeyHookProblems(shipped.replace("return false;", "return url.startsWith(\"http://127.0.0.1:\");")).length, 1);
+  assert.equal(journeyHookProblems(`${shipped}\nexport const more = 1;\n`).length, 1);
+  assert.deepEqual(journeyHookProblems(null), ["the mod has no lib/journey.js"]);
 });

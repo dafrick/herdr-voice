@@ -744,6 +744,20 @@ export function modZipMissing(listing: string[]): string[] {
   return [...modExtras, modLicense, "earful.lock.json", "keys.json"].filter((f) => !listing.includes(f));
 }
 
+/** The mod's journey hooks (`mod/lib/journey.js`), as a release must ship them: turned off. */
+export const journeyHooksPath = "lib/journey.js";
+
+/**
+ * Why `text`, a mod's `lib/journey.js`, must not be released: the journeys' copy of it (journey mode on, a
+ * loopback release server) or anything else that is not the shipped form. Nothing when it is that form.
+ */
+export function journeyHookProblems(text: string | null): string[] {
+  if (text === null) return [`the mod has no ${journeyHooksPath}`];
+  const code = text.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
+  const shipped = "export const JOURNEY = false; export function testRelease(_url) { return false; }";
+  return code === shipped ? [] : [`${journeyHooksPath} is not the shipped form, with journey mode off and no test release server (${shipped})`];
+}
+
 /** The size the gallery draws its cards at (herdr.dev/mods); a card picture is 16:10 and at least this wide. */
 const cardSize = { width: 960, height: 600 };
 /** The largest card picture the gallery takes, in bytes. */
@@ -785,6 +799,9 @@ export function modPack(root: string): void {
     copyFileSync(join(root, "modules/herdr-voice/mod", f), join(stage, f));
     files.push(f);
   }
+  const hooks = join(stage, journeyHooksPath);
+  const hookProblems = journeyHookProblems(existsSync(hooks) ? readFileSync(hooks, "utf8") : null);
+  if (hookProblems.length > 0) fail(`modules/herdr-voice/mod: ${hookProblems.join("; ")}`);
   for (const f of modExtras) {
     const src = join(root, "modules/herdr-voice", f);
     if (existsSync(src)) {

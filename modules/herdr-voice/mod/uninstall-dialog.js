@@ -4,7 +4,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, layouts, notify, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { dataHome, journeySandbox } from "./lib/earful.js";
+import { configHome, dataHome } from "./lib/earful.js";
+import { JOURNEY } from "./lib/journey.js";
 import { UNINSTALLING_KEY, keepNote, removeModFolder, renewUninstalling, reportSummary, uninstall } from "./lib/uninstall.js";
 
 /** In journeys the dialog records the words it shows here, for `toShowInMod("herdr-voice/uninstall", ...)`. */
@@ -13,16 +14,6 @@ const JOURNEY_KEY = "journey.shown.herdr-voice/uninstall";
 /** Opens the uninstall dialog. */
 export function openUninstall(journey = false) {
   openOverlay({ mod: "herdr-voice", kind: "dialog", modal: true, width: 460, height: 560, props: { view: "uninstall", journey } });
-}
-
-/** `$XDG_CONFIG_HOME`, as Earful resolves it, or null. */
-async function configHome() {
-  try {
-    const r = await exec("sh", ["-c", 'printf %s "${XDG_CONFIG_HOME:-$HOME/.config}"'], { timeout: 5_000 });
-    return r.code === 0 && r.stdout ? r.stdout : null;
-  } catch {
-    return null;
-  }
 }
 
 /** The `earful` on PATH, or null: the person's, never removed (add-uninstall design 3). */
@@ -72,12 +63,7 @@ export class UninstallDialog {
     });
     this.handle.focus();
     cx.timer.after(300, () => this.handle.focus());
-    if (p.journey === true) {
-      cx.spawn(async (cx) => {
-        this.journey = await journeySandbox(exec);
-        cx.notify();
-      });
-    }
+    this.journey = p.journey === true && JOURNEY;
   }
 
   start(cx) {
@@ -97,7 +83,7 @@ export class UninstallDialog {
         setShared,
         sleep: (ms) => cx.sleep(ms),
         dataHome: () => dataHome(exec),
-        configHome,
+        configHome: () => configHome(exec),
         earfulOnPath,
       };
       try {

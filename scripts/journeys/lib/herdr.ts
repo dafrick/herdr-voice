@@ -25,6 +25,11 @@ export interface Mod {
   /** The folder name under mods/, which is also the prefix of its commands (`<name>.<command>`). */
   name: string;
   dir: string;
+  /**
+   * A folder laid over the sandbox's copy of the mod, file by file: its journey hooks, which the released mod has
+   * turned off (herdr-voice: `tests/journeys/overlay/lib/journey.js`).
+   */
+  overlay?: string;
 }
 
 /** How a journey's sandbox differs from the plain one. */
@@ -309,8 +314,6 @@ export class Herdr {
       HERDR_APP_NO_UPDATE: "1",
       DO_NOT_TRACK: "1",
       HERDR_TELEMETRY: "0",
-      // Tells mods they run in a journey sandbox; a mod's journey hooks need it (herdr-voice: with props.journey).
-      HERDR_JOURNEY_SANDBOX: "1",
       // Lavapipe, so rendering is the same on every machine and needs no GPU.
       VK_ICD_FILENAMES: required(base, "EARFUL_JOURNEY_VK_ICD", "the dev shell sets it to Mesa's lavapipe on Linux"),
       // sandbox-input.py's python-xlib, at the version pinned there.
@@ -376,6 +379,7 @@ export class Herdr {
     writeFileSync(join(this.root, ownerFile), required(this.env, "HERDR_VOICE_DEV_DIR", "set by scripts/dev.ts"));
     for (const m of mods) {
       cpSync(m.dir, join(this.home, "mods", m.name), { recursive: true, filter: (src) => !generated.has(src.split("/").pop()!) });
+      if (m.overlay) cpSync(m.overlay, join(this.home, "mods", m.name), { recursive: true });
     }
     const json = (file: string, value: unknown) => writeFileSync(join(this.home, file), `${JSON.stringify(value, null, 2)}\n`);
     json("shared.json", { "frame.welcomed": "skipped", ...shared });

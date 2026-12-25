@@ -3,6 +3,14 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
+## Unreleased
+
+- Hardening from a security review. Setup's Earful download takes only the exact release tarball `earful.lock.json`
+  pins (no other path on GitHub, no `..` in it), as HTTPS, and at most 200 MB. A relative `XDG_DATA_HOME` or
+  `XDG_CONFIG_HOME` is ignored, as the XDG spec says and Earful does, so the mod installs Earful where Earful
+  looks. The mod no longer reads `HERDR_JOURNEY_SANDBOX`: its test hooks are off in the released mod, and no
+  environment variable turns them on.
+
 ## 0.1.6
 
 A release of herdr-voice with a one-line installer. It still installs Earful 0.1.1.
