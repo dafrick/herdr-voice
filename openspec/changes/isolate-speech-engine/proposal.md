@@ -45,8 +45,8 @@ change is due as a proposal by 2027-03-31 and in a release by 2027-06-19.
   or hang on cue; a sandbox self-test proves each confinement on the running kernel; a journey shows a crash
   costing one dictation.
 - **Records.** ADR 0024 supersedes ADR 0007 with the worker added to the process model; ADR 0025 supersedes ADR 0008
-  with `earful` the one program people run and engine workers beside it. Both are Proposed, in this change's folder
-  until the git hooks let Proposed records into `docs/adrs/` (design 15).
+  with `earful` the one program people run and engine workers beside it. Both are in `docs/adrs/` as Proposed until the owner
+  decides; CI refuses the pull request until then (design 15).
 - **Later OSes.** The worker, its protocol and the supervisor carry over to macOS and Windows; only the confinement
   is per OS (design 17).
 

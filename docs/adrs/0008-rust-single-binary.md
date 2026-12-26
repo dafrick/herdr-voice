@@ -1,6 +1,6 @@
 # 0008. Write Earful in Rust as one binary that is both CLI and service
 
-- Status: Accepted
+- Status: Superseded by [0025](0025-rust-program-with-engine-workers.md)
 - Date: 2026-12-13
 - Authors: @dafrick
 - Scope: `modules/earful/**`
