@@ -329,11 +329,36 @@ fn joined() -> Note {
 }
 
 #[test]
-fn multi_line_text_is_one_bracketed_paste() {
+fn multi_line_text_is_one_line_in_one_bracketed_paste() {
     let s = setup(Fake::bracketed());
-    assert_eq!(s.deliver("first line\nsecond line"), inserted(vec![]));
-    assert_eq!(s.typed(), "\x1b[200~first line\nsecond line\x1b[201~");
+    assert_eq!(
+        s.deliver("first line\nsecond line"),
+        inserted(vec![joined()])
+    );
+    assert_eq!(s.typed(), "\x1b[200~first line second line\x1b[201~");
     assert!(s.clipboard.copied().is_empty());
+}
+
+#[test]
+fn crlf_and_blank_lines_are_one_space_in_a_paste() {
+    let s = setup(Fake::bracketed());
+    assert_eq!(
+        s.deliver("one\r\ntwo\n\n\nthree\u{2028}four"),
+        inserted(vec![joined()])
+    );
+    assert_eq!(s.typed(), "\x1b[200~one two three four\x1b[201~");
+}
+
+#[test]
+fn text_ending_in_a_line_break_ends_without_it() {
+    for (fake, want) in [
+        (Fake::bracketed(), "\x1b[200~done\x1b[201~"),
+        (Fake::plain(), "done"),
+    ] {
+        let s = setup(fake);
+        assert_eq!(s.deliver("done\r\n"), inserted(vec![]), "no note");
+        assert_eq!(s.typed(), want);
+    }
 }
 
 #[test]
@@ -371,7 +396,7 @@ fn the_mode_is_read_across_paint_frames() {
         ..Fake::default()
     });
     s.deliver("x\ny");
-    assert_eq!(s.typed(), "\x1b[200~x\ny\x1b[201~");
+    assert_eq!(s.typed(), "\x1b[200~x y\x1b[201~");
 }
 
 #[test]
@@ -379,7 +404,7 @@ fn control_characters_never_reach_the_terminal() {
     let s = setup(Fake::bracketed());
     s.deliver("a\x1b[201~\x1b]52;c;evil\x07b\x03\r\x7f");
     let typed = s.typed();
-    assert_eq!(typed, "\x1b[200~a[201~]52;c;evilb\n\x1b[201~");
+    assert_eq!(typed, "\x1b[200~a[201~]52;c;evilb\x1b[201~");
     assert_eq!(typed.matches('\x1b').count(), 2, "only the paste markers");
 }
 
@@ -684,6 +709,13 @@ fn without_a_clipboard_the_text_is_kept_with_the_reason() {
 fn empty_text_types_nothing() {
     let s = setup(Fake::bracketed());
     assert_eq!(s.deliver("\x1b\x07"), inserted(vec![]));
+    assert!(s.methods().is_empty());
+}
+
+#[test]
+fn only_line_breaks_type_nothing() {
+    let s = setup(Fake::bracketed());
+    assert_eq!(s.deliver("\r\n\n \u{2028}"), inserted(vec![]));
     assert!(s.methods().is_empty());
 }
 

@@ -86,7 +86,7 @@ original transcript for it; an entry that was not cleaned SHALL have no original
 
 ### Requirement: Copy and deliver from history
 The system SHALL copy any entry's text, or its original when there is one, and deliver it to a target the client
-names, using the base change's insertion rules (never submitted, bracketed paste for multi-line text).
+names, using the base change's insertion rules (never submitted, always one line).
 
 #### Scenario: Copy an old entry
 - **WHEN** a client asks to copy an entry from 3 days ago

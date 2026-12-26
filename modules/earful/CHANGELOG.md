@@ -9,6 +9,11 @@ One `## <version>` section per release, exactly the version (no date). The secti
   writes the config file itself, and the origins apply when Earful next starts. A `config.set` no longer overwrites
   origins written to the file meanwhile.
 - The schema says that the `return` sink's text is not sanitised, and that an allowed origin is fully trusted.
+- Dictated text always reaches a herdr terminal as one line, also when the program has bracketed paste on, so a
+  line break can never act as Enter. Each run of line breaks (blank lines and CRLF too) becomes one space, line
+  breaks at the start and end are dropped, and the result notes `joined_lines` when lines were joined. The text
+  is still sent as a bracketed paste when the program asked for one. The clipboard and the kept result keep line
+  breaks.
 
 ## 0.1.1
 
