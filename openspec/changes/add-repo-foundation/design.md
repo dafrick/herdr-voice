@@ -99,7 +99,7 @@ has a test with a failing example. `spec-check` is one: after `openspec validate
 `tasks.md` has tasks and all are ticked, naming the change and telling the contributor to archive it in its own pull
 request (`scripts/check/spec.ts`).
 
-The repo scripts (the checks, the ADR tool, the CODEOWNERS generator) are TypeScript that Node 24 runs directly
+The repo scripts (the checks, the ADR tool) are TypeScript that Node 24 runs directly
 through type stripping: no build step and no npm dependencies, only Node's standard library. They therefore use
 only erasable syntax (no `enum`, no parameter properties) and import with `.ts` extensions. Tests use
 `node --test` (`just script-test`, part of `just test`); each check's test builds a small repo tree in a temporary
@@ -406,7 +406,7 @@ merges, no force pushes or deletion, and one status check named `required` from 
 may bypass it for pull requests only; while the code owner is the only person, the coordinator merges this way
 after an agent review is posted as a comment. Once the agent account exists, the owner changes this as the owner
 checklist in decision 5 says (`narrow-code-owners`, ADR 0026): the owner reviews only their code owner paths, and
-the agent account approves the rest. Secret scanning with push protection, private vulnerability
+the rest merges on the checks after the coordinator's independent agent review. Secret scanning with push protection, private vulnerability
 reporting and Dependabot alerts are on; workflow tokens are read-only and cannot approve pull requests. Merged
 branches are deleted.
 
@@ -539,17 +539,21 @@ As built (PR 1e, 2026-12-16):
   the pack and its smoke test, the mod's zip and both publish checks without `--publish` (only this architecture
   is expected). Publishing needs `--publish` and a tag; nothing else in the repo can create a release.
 - **Owner checklist** (repository settings the agents' tokens cannot change). The owner approves only the gallery
-  folder, `.github/`, the supply-chain records and releases (ADR 0026, `narrow-code-owners`); an agent account
-  approves the rest. Items 5 to 8 apply once that account exists.
-  1. Environment `release` (Settings → Environments): the owner as required reviewer, "Allow administrators to
-     bypass configured protection rules" off, no wait timer; "Deployment branches and tags": "Selected branches
-     and tags", with two tag rules, `earful-v*` and `herdr-voice-v*`, and no branch rule. So only a job running
-     for such a tag can use it, only `publish` asks for it, and each publish waits for the owner. (Until
-     2026-12-26 it had no required reviewer, so the coordinator released unattended.)
+  folder, `.github/`, the supply-chain records, the security tools' and hooks' settings, and releases (ADR 0026,
+  `narrow-code-owners`). One agent account opens the pull requests; GitHub asks for no other approval, and the
+  coordinator's process requires an independent agent review before every merge. Items 5 to 8 apply once that
+  account exists.
+  1. Environment `release` (Settings → Environments): the owner as required reviewer, "Prevent self-review" off
+     (the owner may approve a run they started), "Allow administrators to bypass configured protection rules" off,
+     no wait timer; "Deployment branches and tags": "Selected branches and tags", with two tag rules, `earful-v*`
+     and `herdr-voice-v*`, and no branch rule. So only a job running for such a tag can use it, only `publish`
+     asks for it, and each publish waits for the owner. (Until 2026-12-26 it had no required reviewer, so the
+     coordinator released unattended.)
   2. Tag ruleset (Settings → Rules → Rulesets → New tag ruleset), name `release tags`, enforcement Active, targets
      `refs/tags/earful-v*` and `refs/tags/herdr-voice-v*`; rules: restrict creations, restrict updates, restrict
      deletions, block force pushes; bypass list: Repository admin (always). So only an admin (the owner, or the
-     coordinator with admin rights) can push a release tag.
+     coordinator with admin rights) can push a release tag. Owner decision: whether to add the agent account to
+     the bypass list so it can push release tags; each publish still waits for the owner in `release` (item 1).
   3. Together with the `origin/main` check in `release-publish`, a release needs an admin-pushed tag on a merged
      commit.
   4. CodeQL on pull requests (harden-release-checks design 1): add its `analyze (rust)`, `analyze
@@ -557,15 +561,17 @@ As built (PR 1e, 2026-12-16):
      blocks the merge; until then it is advisory.
   5. The agent account: a GitHub user with two-factor authentication and the Write role on the repository (not
      Maintain or Admin). It is not listed in `.github/CODEOWNERS`, since `vet-check` takes audit approvers from
-     there.
-  6. `main` ruleset: "Require a pull request before merging" with one required approval and "Require review from
-     Code Owners" on, so a path with a code owner waits for the owner and every other path merges on the agent
-     account's approval. Remove the Repository admin bypass, or the coordinator's admin token skips both (owner
-     decision whether to keep a bypass for emergencies).
-  7. Pull requests are opened by an account that is neither the owner nor the approving agent account: GitHub
-     does not count an author's own review (`narrow-code-owners` design 5).
-  8. Check: a pull request that changes only module code merges on the agent account's approval; one that changes
-     `.github/`, `gallery/` or a `supply-chain/` folder waits for the owner.
+     there. The coordinator opens pull requests with its token, not the owner's: GitHub does not count an
+     author's own review, so the owner could not approve a change to their own paths.
+  6. `main` ruleset: "Require a pull request before merging" with 0 required approvals and "Require review from
+     Code Owners" on, so a pull request that touches an owned path waits for the owner and every other one merges
+     on the checks. Remove the Repository admin bypass, or the coordinator's admin token skips the owner's review
+     (owner decision whether to keep a bypass for emergencies).
+  7. The independent agent review stays a required step of the coordinator's process, not a GitHub rule: an agent
+     that did not write the change reviews it, and the coordinator merges only when it has no open findings.
+  8. Check: a pull request from the agent account that changes only module code merges on green checks; one that
+     changes `.github/`, `gallery/`, a `supply-chain/` folder, `deny.toml`, `.gitleaks.toml` or `lefthook.yml`
+     waits for the owner.
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;

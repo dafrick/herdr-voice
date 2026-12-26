@@ -98,7 +98,7 @@ test("fails on a module CODEOWNERS, which GitHub does not read", () => {
 });
 
 test("fails on a default owner for every file in .github/CODEOWNERS", () => {
-  for (const pattern of ["*", "**", "/", "/*", "/**"]) {
+  for (const pattern of ["*", "**", "/", "/*", "/**", "**/*", "/**/*"]) {
     const root = goodTree();
     writeTree(root, { ".github/CODEOWNERS": `${pattern} @owner\n/.github/ @owner\n` });
     const problems = checkDocs(root);

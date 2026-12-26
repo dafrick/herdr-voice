@@ -49,7 +49,7 @@ group that matches:
      `openspec/**`, `LICENSE`, `**/CODEOWNERS`;
    - other modules and tools the journeys do not use: `modules/clerical/**`, `scripts/check/**`, `scripts/adr.ts`,
      `scripts/release*.ts`, `scripts/notices*.ts`, `scripts/protocol-needs*.ts`, `scripts/model-cache.ts`,
-     `scripts/codeowners.ts`, every `*.test.ts` outside `modules/*/tests/journeys/`;
+     every `*.test.ts` outside `modules/*/tests/journeys/`;
    - tests that are not journeys: `modules/*/tests/unit/**`, `modules/earful/tests/**`,
      `modules/earful/crates/*/tests/**`, `**/tests.rs`;
    - Earful's supply chain and metadata: `modules/earful/supply-chain/**`, `modules/earful/about.toml`,

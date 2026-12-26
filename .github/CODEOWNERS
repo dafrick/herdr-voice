@@ -1,5 +1,5 @@
-# Code owners (ADR 0026): only the paths the owner approves themself. Every other file has no code owner, so any
-# approving review with write access lets it merge; there is no default owner, and `docs-check` fails on one.
+# Code owners (ADR 0026): only the paths the owner approves themself. Every other file has no code owner and
+# merges on the checks and an agent review; there is no default owner, and `docs-check` fails on one.
 # Releases are approved in the `release` environment, not here.
 
 # What gallery installs get (herdr.dev/mods installs from main).
@@ -10,3 +10,8 @@
 
 # cargo-vet audits, which carry the owner's name (ADR 0020).
 **/supply-chain/ @dafrick
+
+# The settings of the dependency and secret checks and of the git hooks, which decide what the checks let through.
+/deny.toml @dafrick
+/.gitleaks.toml @dafrick
+/lefthook.yml @dafrick
