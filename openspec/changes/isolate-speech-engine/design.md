@@ -95,11 +95,12 @@ Steps, in order:
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
    folder `/`, and the service's pid as an argument.
 2. **No inherited descriptors.** Its first act, after checking that it has one thread, is one
-   `close_range(3, u32::MAX, 0)` call: every descriptor above stderr goes, whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or
-   Pulse plugins, the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12). Then
-   `setsid()` (through `rustix`): a session and process group of its own, with no controlling terminal, so even
-   when `earful serve` runs in a terminal the worker cannot reach it through `/dev/tty`. The service therefore does
-   not give it a process group at spawn (`process_group(0)`), since `setsid` fails for a group leader.
+   `close_range(3, u32::MAX, 0)` call: every descriptor above stderr goes, whatever leaked into the service from C
+   libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins, the keyring, D-Bus). The sandbox self-test
+   checks that only 0 to 2 are open afterwards (decision 12). Then `setsid()` (through `rustix`): a session and process
+   group of its own, with no controlling terminal, so even when `earful serve` runs in a terminal the worker cannot
+   reach it through `/dev/tty`. The service therefore does not give it a process group at spawn (`process_group(0)`),
+   since `setsid` fails for a group leader.
 3. **Ties to the service.** `PR_SET_PDEATHSIG` with `SIGKILL`, then a check that `getppid()` is the pid it was
    given; if not, the parent died in between and it exits. The death signal fires when the parent *thread* exits,
    which is why the service starts workers from one thread that lives as long as the service.
@@ -147,9 +148,9 @@ constructors (`.init_array`) run first and could open a descriptor or start a th
 descriptor is not undefined behaviour in Rust, but a later `open` could reuse its number and the library would then
 use the wrong file. The design assumes no constructor does either, and checks what it can:
 
-- **Threads, at every start.** Before the call, the worker lists `/proc/self/task` (dropping that listing's
-  descriptor before the call) and refuses to run, with the `ready` error of decision 4, if it has more than one
-  thread. Only code before `main` can have started one, so this catches a constructor that does.
+- **Threads, at every start.** Before the call, the worker lists `/proc/self/task` (dropping that listing's descriptor
+  before the call) and refuses to run, with the `ready` error of decision 4, if it cannot list the folder or if it has
+  more than one thread. Only code before `main` can have started one, so this catches a constructor that does.
 - **Descriptors, in the spike.** A constructor's descriptor cannot be told apart at run time from one that leaked
   from the service, so task 1.2 confirms, for each worker build, that nothing above 2 is open at `main`'s entry
   when the service passes none. A new native dependency, or a new release of one, is checked the same way.
@@ -168,20 +169,23 @@ and are not covered: today several have no `forbid`, and `crates/earful/tests/x1
 - holds the call in one function, `close_inherited_descriptors`, under the one suppression
   `#[expect(unsafe_code, reason = "…")]` (`#[expect]`, not `#[allow]`, which the repo's clippy settings refuse,
   ADR 0002; `expect` also fails if the function stops needing it);
-- checks it has one thread, then calls `close_range(3, u32::MAX, 0)` once; a non-zero return refuses to run, with
+- checks it has one thread (refusing to run if `/proc/self/task` cannot be listed or holds more than one), then
+  calls `close_range(3, u32::MAX, 0)` once; a non-zero return refuses to run, with
   the `ready` error of decision 4;
 - then lists `/proc/self/fd` and refuses to run (exit with the `ready` error of decision 4) if it cannot list the
   folder or if a number above 2 is open, leaving out the listing's own descriptor.
 
 No tool can say "exactly one `unsafe` in this package", so `suppress-check` does (ADR 0002, a script only where no
-tool can). It reads the worker's `src/` (its library and binary targets, unit tests included) and the library and
-binary roots of the other Earful packages (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs`). It does not read `tests/`,
-`benches/`, `examples/`, build scripts or `fuzz/`. It fails:
+tool can). It finds the library and binary targets from `cargo metadata` (targets of kind `lib` and `bin`), not
+from file paths, so a `[[bin]]` with its own `path`, a `src/bin/<name>/main.rs` or a library at another path is
+covered too. It reads the worker's library and binary targets (each root and the module files under its folder,
+unit tests included) and the root of every other package's library and binary targets. It does not read targets of
+other kinds (`test`, `bench`, `example`, `custom-build`) or the fuzz workspace. It fails:
 
-- if the worker's `src/` holds more than one `unsafe_code` suppression, or one that is at crate or module level or
+- if the worker's targets hold more than one `unsafe_code` suppression, or one that is at crate or module level or
   not on `close_inherited_descriptors`;
 - if the `unsafe` keyword, outside comments, string literals and character literals, appears in the worker's
-  `src/` anywhere but that function's one block (`unsafe fn`, `unsafe impl`, `unsafe trait`, `unsafe extern`,
+  targets anywhere but that function's one block (`unsafe fn`, `unsafe impl`, `unsafe trait`, `unsafe extern`,
   `#[unsafe(…)]` attributes and a second block all count; `unsafe_code` and lint names do not, since the keyword is
   matched as a whole word);
 - if another package's library or binary root is not `#![forbid(unsafe_code)]`.
@@ -837,8 +841,8 @@ that strengthens it and contradicts nothing, so 0022 stays as it is.
 
 **Where the records are.** Both are in `docs/adrs/`
 (`0024-service-with-sandboxed-engine-worker.md`, `0025-rust-program-with-engine-workers.md`), Accepted by the owner
-on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2). ADR 0027 is in `docs/adrs/0027-one-unsafe-call-in-engine-worker.md`, Proposed
-until the owner accepts it (task 0.3).
+on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2). ADR 0027 is in
+`docs/adrs/0027-one-unsafe-call-in-engine-worker.md`, Proposed until the owner accepts it (task 0.3).
 
 ### 16. What this changes in other pending changes
 

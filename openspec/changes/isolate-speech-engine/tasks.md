@@ -49,33 +49,35 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped
-  before the close; more than one thread refuses to run), then inherited descriptors closed with one
+- [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped before the
+  close; a folder it cannot list or more than one thread refuses to run), then inherited descriptors closed with one
   `close_range(3, u32::MAX, 0)` through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block,
-  under `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as
-  the first step, in one thread, before anything holds an `OwnedFd`, and only if no C or C++ static constructor
-  keeps a descriptor or starts a thread before `main` (task 1.2); the package `#![deny(unsafe_code)]` with
+  under `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as the
+  first step, in one thread, before anything holds an `OwnedFd`, and only if no C or C++ static constructor keeps a
+  descriptor or starts a thread before `main` (task 1.2); the package `#![deny(unsafe_code)]` with
   `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` denied; a non-zero return, a
-  `/proc/self/fd` that cannot be listed or a number above 2 left after it refuses to run), `setsid`, death signal and parent
-  check, no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code (the shader
-  cache rule with the exact rights of design 4), GPU listing, the seccomp filter of design 2a for x86_64 and aarch64
-  (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`, namespaces, signals and limits and
+  `/proc/self/fd` that cannot be listed or a number above 2 left after it refuses to run), `setsid`, death signal and
+  parent check, no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code (the
+  shader cache rule with the exact rights of design 4), GPU listing, the seccomp filter of design 2a for x86_64 and
+  aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`, namespaces, signals and limits and
   scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the
-  clean environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at
-  0, 1 and 3, with a descriptor leaked into the worker on purpose
+  clean environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
+  and 3, with a descriptor leaked into the worker on purpose
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
   driver or a model (design 13). Test first
-- [ ] 3.5 `suppress-check` over the worker's `src/` and the other packages' library and binary roots, not
-  `tests/`, `benches/`, `examples/`, build scripts or `fuzz/` (design 2): it fails when the worker's `src/` holds
+- [ ] 3.5 `suppress-check` over the library and binary targets that `cargo metadata` lists (kinds `lib` and `bin`,
+  not `test`, `bench`, `example`, `custom-build` or the fuzz workspace), the worker's with their module files and
+  the other packages' roots (design 2): it fails when the worker's targets hold
   more than one `unsafe_code` suppression, holds it at crate or module level or on another function than
   `close_inherited_descriptors`, or has the `unsafe` keyword (outside comments, string and character literals)
-  outside that function's one block, and when another package's `src/lib.rs`, `src/main.rs` or `src/bin/*.rs` is not
+  outside that function's one block, and when another package's library or binary root is not
   `#![forbid(unsafe_code)]`. Tests first, in `suppress.test.ts`:
   - each fails: a second `unsafe` block, an `unsafe fn`, an `unsafe impl`, an `unsafe extern` block,
-    `#[unsafe(no_mangle)]`, a crate-level `expect`, the suppression moved to another function, and a service
-    library root with `deny` instead of `forbid`;
+    `#[unsafe(no_mangle)]`, a crate-level `expect`, the suppression moved to another function, a service
+    library root with `deny` instead of `forbid`, and roots found only through `cargo metadata` without `forbid`:
+    a `[[bin]]` with `path = "tools/x.rs"`, a `src/bin/<name>/main.rs` and a `[lib]` with its own `path`;
   - each passes: the allowed function with its `// SAFETY:` comment and `reason = "…"` string, a doc or line
     comment and a string literal that mention unsafe, an integration test under another package's `tests/` that
     uses `unsafe` (as `crates/earful/tests/x11_clipboard.rs` does) or has no `forbid`, and a fuzz target without
