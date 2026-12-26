@@ -12,12 +12,15 @@ push-blocking tests (`nightly-performance`).
   `adr-0025.md` to `docs/adrs/0024-service-with-sandboxed-engine-worker.md` and
   `docs/adrs/0025-rust-program-with-engine-workers.md`, still Proposed, with 0007's and 0008's status lines
   (design 15)
+- [ ] 0.3 The owner accepts ADR 0026 (decided 2026-12-27: the worker closes inherited descriptors with one
+  `close_range` call through `libc`, not `nix`, so its package is `deny(unsafe_code)` with one allowed block),
+  which overrides ADR 0005's `forbid(unsafe_code)` rule for the worker's package alone (design 2)
 
 ## 1. Before the code
 
-- [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock`,
-  `seccompiler` and `nix` 0.32 without default features (the safe close of step 2), or of the alternatives the audit
-  prefers; no crate merges on a pending audit (design 2)
+- [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock` and
+  `seccompiler`, or of the alternatives the audit prefers; no crate merges on a pending audit. Step 2 needs no new
+  crate: `libc` is already locked and trusted by its publisher (design 2)
 - [ ] 1.2 Spike on agentbox and the two-GPU machine, findings written into the design: for Mesa (Intel, NVK, AMD if
   one is at hand) and NVIDIA's driver, the files, folders and devices the loader and driver open during and after
   `devices()` and a first model run, and the thread count after `devices()`; whether a passed file under
@@ -44,9 +47,12 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed with `nix` (collect the numbers from
-  `/proc/self/fd` first, then close; refuse to run if it cannot be listed or a number above 2 is left after; a code
-  comment that closing by number is sound only as the first step, in one thread), `setsid`, death signal and parent
+- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed with one `close_range(3, u32::MAX, 0)`
+  through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block, under
+  `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as the
+  first step, in one thread, before anything holds an `OwnedFd`; the package `#![deny(unsafe_code)]` with
+  `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` denied; a non-zero return, a
+  `/proc/self/fd` that cannot be listed or a number above 2 left after it refuses to run), `setsid`, death signal and parent
   check, no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code (the shader
   cache rule with the exact rights of design 4), GPU listing, the seccomp filter of design 2a for x86_64 and aarch64
   (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`, namespaces, signals and limits and
@@ -57,6 +63,11 @@ push-blocking tests (`nightly-performance`).
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
   driver or a model (design 13). Test first
+- [ ] 3.5 `suppress-check` fails when the worker's package holds more than one `unsafe_code` suppression, holds it
+  anywhere but on `close_inherited_descriptors` or at crate or module level, or has `unsafe` outside that
+  function's one block, and when another Earful crate's root is not `#![forbid(unsafe_code)]` (design 2). Tests
+  first, in `suppress.test.ts`: a second `unsafe` block, an `unsafe fn`, an `unsafe impl`, a crate-level `expect`,
+  the suppression moved to another function, and a service crate with `deny` instead of `forbid` each fail
 
 ## 4. The service
 
