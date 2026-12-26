@@ -510,8 +510,9 @@ exists, and ADR 0007's "no setup" still holds.
   charged; a deadline that passes is not (below), since a slow machine is not a broken file. Nor is a reply over the
   text or segment budget: a Whisper repetition loop on a good model can produce one. The service refuses that job
   like any violation (it kills the worker and ends the dictation with `error_model`, since it cannot tell a loop
-  from a hostile worker), and it counts for the backoff, but it is not charged to the model file. Three charges in a row
-  to the same file identity, a retry's crash included, and the service refuses that file before it reaches a worker,
+  from a hostile worker), and it counts for the backoff, but it is not charged to the model file and is not a GPU
+  crash (decision 9: no retry on the CPU, `backend` unchanged; `Violation::is_gpu_crash`). Three charges in a row to
+  the same file identity, a retry's crash included, and the service refuses that file before it reaches a worker,
   with `error_model` asking to reinstall the model, until its identity changes. The count lives in the service's
   memory for the service's life, so an idle exit forgets it.
 - **A load or a job that never answers.** A model load has its own deadline, from the file's size (a floor plus a
