@@ -45,7 +45,7 @@ export const runsNothing = [
   "**/*.md", "docs/**", "openspec/**", "LICENSE", "**/CODEOWNERS",
   // Other modules and tools the journeys do not use.
   "modules/clerical/**", "scripts/check/**", "scripts/adr.ts", "scripts/release*.ts", "scripts/notices*.ts",
-  "scripts/protocol-needs*.ts", "scripts/model-cache.ts", "scripts/codeowners.ts",
+  "scripts/protocol-needs*.ts", "scripts/model-cache.ts",
   // Tests that are not journeys (a `*.test.ts` in a journeys folder is not on the list: see `isTestOutsideJourneys`).
   "modules/*/tests/unit/**", "modules/earful/tests/**", "modules/earful/crates/*/tests/**", "**/tests.rs",
   // Earful's supply chain and metadata.

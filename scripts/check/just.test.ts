@@ -37,7 +37,7 @@ function goodTree(): string {
 const found = (root: string) => checkJustfile(root).map((p) => `${p.file}: ${p.rule}: ${p.message}`);
 
 test("names are noun then verb, with the standard short names allowed", () => {
-  for (const name of ["adr-new", "schema-check", "release-dry-run", "codeowners-gen", "help", "check", "test", "fmt"]) {
+  for (const name of ["adr-new", "schema-check", "release-dry-run", "notices-gen", "help", "check", "test", "fmt"]) {
     assert.equal(isNounVerb(name), true, name);
   }
   for (const name of ["build", "check-schema", "new-adr", "Adr-new", "adr_new", "adr-frobnicate", "lint"]) {

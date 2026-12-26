@@ -31,9 +31,9 @@ const run = (...changes: Change[]) => short(select(changes, { projects, read: ()
 test("docs, specs, decisions and the tools the journeys do not use run nothing", () => {
   for (const f of [
     "CONTRIBUTING.md", "modules/herdr-voice/README.md", "docs/adrs/0021-journeys-as-tests-storyboards-from-ci.md",
-    "docs/architecture.md", "openspec/changes/x/tasks.md", "LICENSE", "modules/earful/CODEOWNERS",
+    "docs/architecture.md", "openspec/changes/x/tasks.md", "LICENSE", ".github/CODEOWNERS",
     "modules/clerical/src/main.rs", "scripts/check/docs.ts", "scripts/adr.ts", "scripts/release.ts", "scripts/notices.ts",
-    "scripts/protocol-needs.ts", "scripts/model-cache.ts", "scripts/codeowners.ts", "scripts/journeys/lib/output.test.ts",
+    "scripts/protocol-needs.ts", "scripts/model-cache.ts", "scripts/journeys/lib/output.test.ts",
     "modules/herdr-voice/tests/unit/rpc.test.ts", "modules/earful/tests/models/main.rs",
     "modules/earful/crates/earful/tests/sessions.rs", "modules/earful/crates/earful/src/session/tests.rs",
     "modules/earful/supply-chain/audits.toml", "modules/earful/about.toml", "modules/earful/THIRD-PARTY-NOTICES",
