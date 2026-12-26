@@ -94,9 +94,9 @@ Steps, in order:
    `env_clear()` and the allowlist of decision 3, stdin as its end of
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
    folder `/`, and the service's pid as an argument.
-2. **No inherited descriptors.** Its first act is `close_range(3, ~0)`: every descriptor above stderr goes,
-   whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins,
-   the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12). Then
+2. **No inherited descriptors.** Its first act is one `close_range(3, u32::MAX, 0)` call: every descriptor above
+   stderr goes, whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or
+   Pulse plugins, the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12). Then
    `setsid()` (through `rustix`): a session and process group of its own, with no controlling terminal, so even
    when `earful serve` runs in a terminal the worker cannot reach it through `/dev/tty`. The service therefore does
    not give it a process group at spawn (`process_group(0)`), since `setsid` fails for a group leader.
@@ -123,28 +123,44 @@ Steps, in order:
 
 Tools: the `landlock` crate (from the Landlock maintainers) and `seccompiler` (from the rust-vmm and Firecracker
 projects, pure Rust, x86_64 and aarch64, with argument filters). Both are critical dependencies (ADR 0005), audited
-at tier 3 by ADR 0020 before they merge, in the worker's package only. Steps 2 to 5 use `rustix`, which Earful
-already depends on. No step needs `unsafe` code of Earful's own: the worker's crate is `#![forbid(unsafe_code)]`
-like the service's, since the engine's bindings live in `transcribe-cpp`.
+at tier 3 by ADR 0020 before they merge, in the worker's package only. Steps 3 to 5 and `setsid` use `rustix`,
+which Earful already depends on. The engine's bindings live in `transcribe-cpp`, so the one step that needs `unsafe`
+code of Earful's own is step 2.
 
 Step 2 is the exception to rustix: rustix 1.1.6 has no `close_range`, and closing a descriptor by its number with
-rustix or std takes `unsafe` code (`OwnedFd::from_raw_fd`). The owner chose (2026-12-26) a small, maintained crate
-with a safe close by number: `nix` 0.32 with its default features off (it then brings only `libc`, `bitflags` and
-`cfg-if`, which Earful already has), whose `nix::unistd::close` takes a plain descriptor number. Closing by number
-is sound here only because it is the worker's first step, in its only thread, before any code of its own or of a
-library holds a descriptor (an `OwnedFd` closed this way would be closed twice); the code says so where it does it.
-The worker:
+rustix or std takes `unsafe` code (`OwnedFd::from_raw_fd`). The owner decided (2026-12-27) to make that one call
+through `libc`, which Earful already has in its lock file and which cargo-vet trusts by its publisher
+(`rust-lang/libc`), and not to add a crate with a safe close by number (`nix` was proposed for that and is
+withdrawn, with its audit). `libc` 0.2.191 has `close_range(first: c_uint, last: c_uint, flags: c_int) -> c_int`
+on Linux with glibc, which is every Earful target: x86_64 and aarch64 `unknown-linux-gnu`, built against glibc 2.35
+(ADR 0023), whose `close_range` wrapper came in glibc 2.34, so the release's ELF check (no glibc symbol newer than
+2.35) passes. The kernel floor (5.15) has the system call (5.9). A raw `syscall(SYS_close_range, …)` is not needed;
+a target without glibc would need it.
 
-- lists `/proc/self/fd` and collects every number above 2 (leaving out the listing's own descriptor) before it closes
-  any, so closing does not change the listing it reads;
-- closes each collected number, which is what `close_range(3, ~0)` does;
-- lists `/proc/self/fd` again and refuses to run (exit with the `ready` error of decision 4) if it cannot list the
-  folder either time or if a number above 2 is still open.
+The call is `unsafe` only because it closes descriptors by number behind Rust's back: an `OwnedFd` that a closed
+number belonged to would be closed twice. It is sound here because it is the worker's first step, in its only
+thread, before any code of its own or of a library holds a descriptor; its `// SAFETY:` comment says so. So the
+worker's package is the one Earful crate that is not `#![forbid(unsafe_code)]` (ADR 0026, which overrides ADR
+0005's rule for it alone); the service's crate and every other stay `forbid`. The worker:
 
-The spike did this with a file, a socket pair's end and a datagram socket leaked into it on purpose: only 0 to 2
-were left (decision 4a). `nix` is a
-critical dependency in the worker's package only, and waits for its tier-3 audit (ADR 0020), which the owner
-approves, before it merges.
+- is `#![deny(unsafe_code)]`, with `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block`
+  denied too, so an `unsafe` block anywhere else fails to compile and the allowed one holds one call and its
+  `SAFETY` comment;
+- holds the call in one function, `close_inherited_descriptors`, under the one suppression
+  `#[expect(unsafe_code, reason = "…")]` (`#[expect]`, not `#[allow]`, which the repo's clippy settings refuse,
+  ADR 0002; `expect` also fails if the function stops needing it);
+- calls `close_range(3, u32::MAX, 0)` once; a non-zero return is a failure;
+- then lists `/proc/self/fd` and refuses to run (exit with the `ready` error of decision 4) if it cannot list the
+  folder or if a number above 2 is open, leaving out the listing's own descriptor.
+
+No tool can say "exactly one `unsafe` in this package", so `suppress-check` does (ADR 0002, a script only where no
+tool can): it fails if the worker's package holds more than one `unsafe_code` suppression, if that suppression is
+not on `close_inherited_descriptors` or is at crate or module level, if the word `unsafe` appears in its Rust code
+outside that function's one block, or if any other Earful crate's root is not `#![forbid(unsafe_code)]`.
+
+The spike closed by number from a `/proc/self/fd` listing (with `nix`'s `close`), with a file, a socket pair's end
+and a datagram socket leaked into it on purpose: only 0 to 2 were left (decision 4a). `close_range` closes the same
+numbers in one call.
 
 ### 2a. The system call filter
 
@@ -367,8 +383,9 @@ recorded every file call.
   makes its first dictation 1.4 s slower on the Intel GPU and 4.4 s on NVK, far past the 300 ms of decision 8; the
   owner then chose a cache folder of Earful's own (decision 8).
 - **Inherited descriptors** (step 2): with a file, a socket pair's end and a datagram socket leaked into the spike
-  on purpose (descriptors 3, 4 and 6), listing `/proc/self/fd` and closing every number above 2 with `nix`'s safe
-  `close` left only 0 to 2, and the GPU run that followed worked.
+  on purpose (descriptors 3, 4 and 6), listing `/proc/self/fd` and closing every number above 2 left only 0 to 2,
+  and the GPU run that followed worked. The spike closed them one by one with `nix`'s `close`; the worker does it
+  with one `close_range` (decision 2).
 
 Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
 folders.
@@ -778,6 +795,11 @@ model).
   names whisper.cpp and llama.cpp bindings linked into it. With the engine in its own package, that no longer
   holds; ADR 0025 restates 0008 with `earful` still the one program people install and run, the service and the CLI,
   and engine workers as separate executables it starts, shipped and versioned with it.
+- **ADR 0026** (the worker's one `unsafe` call, decided by the owner 2026-12-27). ADR 0005 says Rust code outside
+  the model and audio bindings MUST be `#![forbid(unsafe_code)]`; the worker is not a binding, and closing
+  inherited descriptors with `close_range` takes one `unsafe` call (decision 2). Accepted records are not rewritten
+  (ADR 0000), so ADR 0026 overrides that one rule of ADR 0005 for the worker's package alone, with a narrower scope,
+  and ADR 0005 stays as it is. It is Proposed until the owner accepts it (task 0.3).
 
 The details here (messages, limits, the system call list, the rules per path, the values) stay in this design and
 the spec, not in the records (ADR 0000). ADR 0022's "SHOULD move into a worker process" becomes a MUST in ADR 0024;
@@ -785,7 +807,8 @@ that strengthens it and contradicts nothing, so 0022 stays as it is.
 
 **Where the records are.** Both are in `docs/adrs/`
 (`0024-service-with-sandboxed-engine-worker.md`, `0025-rust-program-with-engine-workers.md`), Accepted by the owner
-on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2).
+on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2). ADR 0026 is in `docs/adrs/0026-one-unsafe-call-in-engine-worker.md`, Proposed
+until the owner accepts it (task 0.3).
 
 ### 16. What this changes in other pending changes
 
@@ -813,7 +836,7 @@ the service, crash to one dictation. What is per OS is only the confinement laye
 | OS | Confinement (a later change for each) |
 |---|---|
 | Linux | Landlock and seccomp, no-new-privileges, not dumpable (this change) |
-| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device. `sandbox_init` is a C call, so that change needs a maintained crate for it (ADR 0005 allows no `unsafe` of Earful's own outside the model and audio bindings). No death signal: the worker exits on end of file on its channel, and the supervisor watches it with kqueue `NOTE_EXIT` |
+| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device. `sandbox_init` is a C call, so that change needs a maintained crate for it (ADR 0005 allows no `unsafe` of Earful's own outside the model and audio bindings, and ADR 0026 only the one `close_range` call). No death signal: the worker exits on end of file on its channel, and the supervisor watches it with kqueue `NOTE_EXIT` |
 | Windows | an AppContainer or a restricted token, applied by the service when it creates the worker (`CreateProcess`), not by the worker itself, in a job object that kills the worker with the service and forbids child processes |
 
 What this change keeps neutral so that holds:
@@ -901,10 +924,11 @@ Decided by the owner on 2026-12-26:
 - **The shader cache, after the spike** (decision 4a measured 1.4 s on the Intel GPU and 4.4 s on NVK without
   one): a cache folder of Earful's own per version, cleared on every version change and after any GPU crash
   (decision 8).
-- **Closing inherited descriptors** (step 2): a small, maintained crate with a safe close by number, `nix` 0.32
-  without default features (decision 2, tools).
+- **Closing inherited descriptors** (step 2, decided 2026-12-27): one `close_range(3, u32::MAX, 0)` call through
+  `libc`, in one function with the worker's only `unsafe` block, not the `nix` crate, which is withdrawn with its
+  audit. The worker's package is `#![deny(unsafe_code)]` instead of `forbid`, by ADR 0026; `suppress-check` keeps
+  it to that one block (decision 2).
 
-No open questions are left for the owner but one approval: `nix`'s audit (ADR 0020), before the worker that uses it
-merges.
+No open questions are left for the owner but one: accepting ADR 0026.
 
 Left to the spike (task 1.2): NVIDIA's proprietary driver, AMD and an FHS distribution, where one is at hand.
