@@ -2,20 +2,74 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
-## Unreleased
+## 0.1.2
 
-- Protocol 1.4.1. `config.set` refuses a patch that names `clients` (`invalid_config`): an allowed origin is fully
-  trusted, so no client of the service can add one. `earful config set clients.allowed_origins=...` still works: it
-  writes the config file itself, and the origins apply when Earful next starts. A `config.set` no longer overwrites
-  origins written to the file meanwhile.
-- The schema says that the `return` sink's text is not fully sanitised (bidirectional controls stay), and that an
-  allowed origin is fully trusted.
-- Dictated text is always one line, so a line break can never act as Enter: in a herdr terminal (also when the
-  program has bracketed paste on; the text is still sent as a bracketed paste when the program asked for one), on
-  the clipboard (the `clipboard` sink, the fallback and Copy), from the `return` sink and in the kept result. Each
-  run of line breaks (blank lines, CRLF, NEL, VT and FF too) becomes one space, line breaks at the start and end
-  are dropped, and the outcome notes `joined_lines` when lines were joined. A result kept by Earful 0.1.1 with line
-  breaks is read as one line. The `return` sink's text has no control characters any more.
+Earful 0.1.2 makes dictated text always arrive as one line, and lets only the config file say which web pages may
+talk to Earful.
+
+### What Earful is
+
+Earful is a local dictation service. It records from your microphone, turns speech into text on your machine with
+Whisper, run by the transcribe.cpp engine, and hands the text to the app that asked for it. Models are downloaded once
+and checked against a SHA-256 built into Earful. It has no window of its own: other tools talk to it over a local
+WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is its first user.
+
+### What this release contains
+
+- Everything in 0.1.1, with the fixes below.
+- The WebSocket protocol 1.4.1, with its schema (`earful.openrpc.json`, attached to this release). Clients of 1.0 to
+  1.4.0 still work.
+- One tarball per architecture, as in 0.1.1: several builds (baseline, Vulkan and, on x86_64, x86-64-v3), of which
+  `earful` picks the best one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that
+  choice.
+
+### Changes since 0.1.1
+
+- Dictated text is always one line, so a line break in it can never act as Enter. This holds in a herdr terminal
+  (also when the program there has bracketed paste on), on the clipboard (the `clipboard` sink, the fallback and
+  Copy), from the `return` sink and in the kept result. Each run of line breaks becomes one space, and line breaks at
+  the start and end are dropped. A result kept by Earful 0.1.1 with line breaks is read as one line. The `return`
+  sink's text has no control characters any more.
+- Only the config file sets which web origins may talk to Earful, as such an origin is fully trusted. `earful config
+  set clients.allowed_origins=...` still works: it writes the config file, and the origins apply when Earful next
+  starts. Over the protocol, `config.set` now refuses a change to `clients` (`invalid_config`), and it no longer
+  overwrites origins written to the file meanwhile.
+- Protocol 1.4.1: the outcome notes `joined_lines` when lines were joined, and the schema says that an allowed origin
+  is fully trusted and that the `return` sink's text is not fully sanitised (remove bidirectional controls before you
+  type or show it).
+
+### Install
+
+[Earful's README](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.2/modules/earful/README.md#install) has the
+steps. On NixOS the tarball does not run, as it cannot find `libasound.so.2`; install Earful with Nix there (it builds
+from source in a few minutes).
+
+### Verify your download
+
+Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` (gh 2.49 or newer) prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
+```
+
+### Platforms
+
+- Linux x86_64 and aarch64, glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA (`libasound.so.2`).
+- Vulkan is used when a GPU supports it. Otherwise Earful runs on the CPU. For a GPU slower than the CPU,
+  `earful config set backend=cpu` runs Earful on the CPU from its next start. `large-v3-turbo` runs on the CPU
+  whatever the setting.
+- macOS and Windows are not supported yet.
+
+### Supply-chain audits
+
+Unchanged since 0.1.0, as no dependency changed: every dependency is covered by cargo-vet, and no audit awaits human
+review (audits written by AI agents count only once the owner has approved them, and the owner has approved them
+all). 17 crates (18 exemptions; `jni-sys` has two versions) stay exempt, most of them for Windows, macOS, Android,
+WebAssembly, UEFI or Redox; no release target builds any of them. The deep-audit reports in `supply-chain/reviews/`
+still await the owner's review. The exemptions are listed in
+[`supply-chain/config.toml`](https://github.com/dafrick/herdr-voice/blob/earful-v0.1.2/modules/earful/supply-chain/config.toml).
 
 ## 0.1.1
 
