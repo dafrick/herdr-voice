@@ -1,4 +1,4 @@
-# 0026. Allow the engine worker one unsafe call, to close inherited descriptors
+# 0027. Allow the engine worker one unsafe call, to close inherited descriptors
 
 - Status: Proposed
 - Date: 2026-12-27

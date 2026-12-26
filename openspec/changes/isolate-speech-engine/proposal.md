@@ -47,7 +47,7 @@ change is due as a proposal by 2027-03-31 and in a release by 2027-06-19.
   costing one dictation.
 - **Records.** ADR 0024 supersedes ADR 0007 with the worker added to the process model; ADR 0025 supersedes ADR 0008
   with `earful` the one program people run and engine workers beside it. Both are Accepted, in `docs/adrs/` (design 15).
-  ADR 0026 overrides ADR 0005's `forbid(unsafe_code)` for the worker's package alone: it holds one `unsafe` block,
+  ADR 0027 overrides ADR 0005's `forbid(unsafe_code)` for the worker's package alone: it holds one `unsafe` block,
   the `close_range` call that closes inherited descriptors, and a check keeps it to that one (design 2).
 - **Later OSes.** The worker, its protocol and the supervisor carry over to macOS and Windows; only the confinement
   is per OS (design 17).
@@ -105,7 +105,7 @@ These capabilities are still in pending changes, so this change is archived afte
   control and popup show the `gpu_fallback` note.
 - Docs: `docs/architecture.md` §1 and §5, Earful's README (what the sandbox does, how to see its state, installing
   from source with the worker) and CONTRIBUTING (building and finding the worker), `modules/earful/CHANGELOG.md`.
-- Records: ADR 0024 supersedes ADR 0007; ADR 0025 supersedes ADR 0008; ADR 0026 overrides ADR 0005 for the
+- Records: ADR 0024 supersedes ADR 0007; ADR 0025 supersedes ADR 0008; ADR 0027 overrides ADR 0005 for the
   worker's package.
 - Checks: `suppress-check` (`scripts/check/suppress.ts`) keeps the worker to its one `unsafe` block and every other
   Earful crate `forbid(unsafe_code)`.
