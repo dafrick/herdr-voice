@@ -140,7 +140,7 @@ a target without glibc would need it.
 The call is `unsafe` only because it closes descriptors by number behind Rust's back: an `OwnedFd` that a closed
 number belonged to would be closed twice. It is sound here because it is the worker's first step, in its only
 thread, before any code of its own or of a library holds a descriptor; its `// SAFETY:` comment says so. So the
-worker's package is the one Earful crate that is not `#![forbid(unsafe_code)]` (ADR 0026, which overrides ADR
+worker's package is the one Earful crate that is not `#![forbid(unsafe_code)]` (ADR 0027, which overrides ADR
 0005's rule for it alone); the service's crate and every other stay `forbid`. The worker:
 
 - is `#![deny(unsafe_code)]`, with `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block`
@@ -795,10 +795,10 @@ model).
   names whisper.cpp and llama.cpp bindings linked into it. With the engine in its own package, that no longer
   holds; ADR 0025 restates 0008 with `earful` still the one program people install and run, the service and the CLI,
   and engine workers as separate executables it starts, shipped and versioned with it.
-- **ADR 0026** (the worker's one `unsafe` call, decided by the owner 2026-12-27). ADR 0005 says Rust code outside
+- **ADR 0027** (the worker's one `unsafe` call, decided by the owner 2026-12-27). ADR 0005 says Rust code outside
   the model and audio bindings MUST be `#![forbid(unsafe_code)]`; the worker is not a binding, and closing
   inherited descriptors with `close_range` takes one `unsafe` call (decision 2). Accepted records are not rewritten
-  (ADR 0000), so ADR 0026 overrides that one rule of ADR 0005 for the worker's package alone, with a narrower scope,
+  (ADR 0000), so ADR 0027 overrides that one rule of ADR 0005 for the worker's package alone, with a narrower scope,
   and ADR 0005 stays as it is. It is Proposed until the owner accepts it (task 0.3).
 
 The details here (messages, limits, the system call list, the rules per path, the values) stay in this design and
@@ -807,7 +807,7 @@ that strengthens it and contradicts nothing, so 0022 stays as it is.
 
 **Where the records are.** Both are in `docs/adrs/`
 (`0024-service-with-sandboxed-engine-worker.md`, `0025-rust-program-with-engine-workers.md`), Accepted by the owner
-on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2). ADR 0026 is in `docs/adrs/0026-one-unsafe-call-in-engine-worker.md`, Proposed
+on 2026-12-26, and ADR 0007's and 0008's status lines name them (tasks 0.1, 0.2). ADR 0027 is in `docs/adrs/0027-one-unsafe-call-in-engine-worker.md`, Proposed
 until the owner accepts it (task 0.3).
 
 ### 16. What this changes in other pending changes
@@ -836,7 +836,7 @@ the service, crash to one dictation. What is per OS is only the confinement laye
 | OS | Confinement (a later change for each) |
 |---|---|
 | Linux | Landlock and seccomp, no-new-privileges, not dumpable (this change) |
-| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device. `sandbox_init` is a C call, so that change needs a maintained crate for it (ADR 0005 allows no `unsafe` of Earful's own outside the model and audio bindings, and ADR 0026 only the one `close_range` call). No death signal: the worker exits on end of file on its channel, and the supervisor watches it with kqueue `NOTE_EXIT` |
+| macOS | a Seatbelt sandbox profile applied by the worker as it starts (`sandbox_init`), or the App Sandbox if Earful is signed as an app: no network, reads only the models folder, the Metal device. `sandbox_init` is a C call, so that change needs a maintained crate for it (ADR 0005 allows no `unsafe` of Earful's own outside the model and audio bindings, and ADR 0027 only the one `close_range` call). No death signal: the worker exits on end of file on its channel, and the supervisor watches it with kqueue `NOTE_EXIT` |
 | Windows | an AppContainer or a restricted token, applied by the service when it creates the worker (`CreateProcess`), not by the worker itself, in a job object that kills the worker with the service and forbids child processes |
 
 What this change keeps neutral so that holds:
@@ -926,9 +926,9 @@ Decided by the owner on 2026-12-26:
   (decision 8).
 - **Closing inherited descriptors** (step 2, decided 2026-12-27): one `close_range(3, u32::MAX, 0)` call through
   `libc`, in one function with the worker's only `unsafe` block, not the `nix` crate, which is withdrawn with its
-  audit. The worker's package is `#![deny(unsafe_code)]` instead of `forbid`, by ADR 0026; `suppress-check` keeps
+  audit. The worker's package is `#![deny(unsafe_code)]` instead of `forbid`, by ADR 0027; `suppress-check` keeps
   it to that one block (decision 2).
 
-No open questions are left for the owner but one: accepting ADR 0026.
+No open questions are left for the owner but one: accepting ADR 0027.
 
 Left to the spike (task 1.2): NVIDIA's proprietary driver, AMD and an FHS distribution, where one is at hand.
