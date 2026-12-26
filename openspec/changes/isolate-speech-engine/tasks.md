@@ -64,9 +64,10 @@ push-blocking tests (`nightly-performance`).
   stderr flood cut and cleaned
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
-  crash to CPU with one retry, not when cancelled, remembered in the runtime folder by version; cancel at once and
-  the kill after the grace; `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with
-  the test-mode worker: each scenario of the spec's crash, deadline, backoff and cancel requirements
+  crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline) `backend = "cpu"` saved in the
+  config and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace; `shutdown` at
+  idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker: each scenario of
+  the spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service. Tests first: the choice over a fake host, as today's
@@ -81,6 +82,9 @@ push-blocking tests (`nightly-performance`).
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
 - [ ] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
   Vulkan worker runs only with Landlock (design 4). Tests first
+- [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
+  protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on". Tests
+  first, in Earful and the mod; the crash journey of 6.2 covers it on the GPU path where the script can say so
 
 ## 5. Builds and release
 

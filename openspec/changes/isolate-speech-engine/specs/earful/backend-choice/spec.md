@@ -11,7 +11,8 @@ When `earful serve` starts, the system SHALL pick the speech engine worker build
 any model loads, without starting another build of the service itself: for `cpu` the x86-64-v3 worker when the
 CPU supports it, else the baseline worker, without starting the Vulkan worker; for `gpu` and `auto` the Vulkan
 worker when it starts confined and lists a GPU, else the fastest CPU worker, and for `gpu` a warning in the log that
-no GPU answered. A change SHALL apply when the service next starts.
+no GPU answered. A change SHALL apply when the service next starts, except the system's own change to `cpu` after a
+GPU crash (engine-isolation), which applies at once.
 
 #### Scenario: CPU on a machine with a GPU
 - **GIVEN** a release folder on a machine whose GPU answers, and `backend = "cpu"`

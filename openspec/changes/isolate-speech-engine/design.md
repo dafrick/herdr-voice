@@ -41,7 +41,7 @@ costs one dictation at most; no change clients can see when nothing crashes; no 
 that chunking and streaming fit.
 
 **Non-goals:** chunking, streaming, GGUF or person-supplied models (each a change of its own, now possible);
-confinement on macOS or Windows; the cleanup model's runtime; protocol changes.
+confinement on macOS or Windows; the cleanup model's runtime; protocol changes beyond the one note of decision 9.
 
 ## Decisions
 
@@ -459,11 +459,23 @@ wait: the CPU worker's `ready` comes within milliseconds, and the service listen
 model until the first dictation's `preload`, as today. Idle exit (ADR 0007) sends `shutdown`, then kills the worker
 after the grace of decision 10.
 
-**GPU fallback.** If the Vulkan worker crashes while loading or running, the service starts a CPU worker for the rest
-of its life and logs it; `hello`'s `backend` reports `cpu` to later connections. Proposed (awaiting the owner, the
-one open question left): the service also writes the crash, with Earful's version, to the runtime folder, so the next
-services of that login start on the CPU at once instead of losing a dictation in every burst; a new Earful version, a
-reboot (the runtime folder is gone) or `backend = "gpu"` tries the GPU again.
+**GPU fallback** (decided by the owner, 2026-12-26). If the Vulkan worker crashes while loading or running (a
+signal, an exit or a reply that breaks decision 5's rules; a deadline that passes is not a crash, decision 10), the
+service:
+
+- starts a CPU worker for the rest of its life and logs it; `hello`'s `backend` reports `cpu` to later connections;
+- saves `backend = "cpu"` in the config, as a Save of "Run on" in the mod would, so later services start on the CPU
+  too. It stays there until the person changes "Run on" (or `backend`) again; nothing switches it back by itself;
+- tells the person: the next outcome it reports after the switch (the retried dictation's, decision 10, or the next
+  dictation's when the crash came at a load or while idle) carries a new note, `gpu_fallback`. The mod shows it in
+  the control and the popup, in plain words, with how to switch back, along the lines of "The GPU engine crashed, so
+  Earful now runs on the CPU. You can switch back in Voice: settings → Run on."
+
+The note is a new `NoteCode` value: a minor protocol change, which older clients ignore (unknown codes are skipped).
+If saving the config fails, the service still runs on the CPU for its life, logs why, and still sends the note.
+
+Not chosen: remembering the crash in the runtime folder by Earful version until a reboot. It would switch the GPU
+back on without the person knowing, and hide why dictation got slower.
 
 **Release checks.** The release's CPU-level check (the instruction scan) applies to the worker builds; the service
 has no ggml. The ELF checks (glibc 2.35 symbols at most; `NEEDED` holds only `libasound.so.2` and the C library's
@@ -483,7 +495,8 @@ exists, and ADR 0007's "no setup" still holds.
   any `error_model` does. No retry on the same build: a crash a model causes would happen again and double the
   wait. The one exception is a crash on the GPU, which falls back to the CPU (decision 9) and transcribes that
   dictation again there once, since the recording is still in the service's memory; not when the dictation was
-  cancelled meanwhile. The retry's crash counts like any other.
+  cancelled meanwhile. The retry's crash counts like any other. One GPU crash is enough to save `backend = "cpu"`
+  and send the `gpu_fallback` note (decision 9).
 - **A crash with no job** (while loading, or idle): logged; the next dictation's `preload` starts a new worker.
 - **Restarts back off.** Every start is lazy (on the next `preload` or `begin`). After two crashes in a row, the
   next start waits 1 s, then 2 s, 4 s, up to 30 s; a job that finishes resets it. A dictation never waits for the
@@ -560,7 +573,8 @@ Test-first, as every change here:
   `nightly-performance`): a crash during transcription ends that dictation with `error_model` and the next
   dictation succeeds with a new worker; a second connection's session is untouched; a job past its deadline is
   killed and ends `error_model`; a hang during a cancel is killed after the grace; a cancel ends at once; backoff
-  and the three-crash refusal; a GPU crash falls back to the CPU and retries once, not when cancelled; a version
+  and the three-crash refusal; a GPU crash falls back to the CPU and retries once, not when cancelled, saves
+  `backend = "cpu"` and sends the `gpu_fallback` note once; a GPU job past its deadline changes neither; a version
   mismatch and a missing worker end `error_internal`, and `dictation.start` never fails for them; the model stays
   loaded across dictations (`loads` stays 1); the worker's stderr flood is cut and its escape sequences removed.
 - **Sandbox self-test.** A test-only mode of the worker confines itself and then tries each forbidden thing,
@@ -744,10 +758,12 @@ Decided by the owner on 2026-12-26:
   would stop dictation on such machines for little gain. Without the write filter and the non-dumpable service the
   answer would be yes (decisions 2a, 2b, 4).
 
-Still proposed, awaiting the owner:
+- **After a GPU crash** (was question 1, remembering it in the runtime folder): no runtime-folder memory. One GPU
+  crash retries that dictation on the CPU, saves `backend = "cpu"` and tells the person what happened and how to
+  switch back (the `gpu_fallback` note); it stays on the CPU until the person changes "Run on". A deadline that
+  passes is not a crash (decision 9).
 
-1. **Remember a GPU crash in the runtime folder** for that Earful version, so later services of the same login
-   start on the CPU at once? Proposed: yes (decision 9).
+No open questions are left for the owner.
 
 Left to the spike (task 1.2), before the worker is built: which files, folders and devices each tested GPU driver
 needs, and how many threads the worker has after `devices()`; whether the passed file loads under Landlock without
