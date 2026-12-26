@@ -12,8 +12,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - Dictated text is always one line, so a line break can never act as Enter: in a herdr terminal (also when the
   program has bracketed paste on; the text is still sent as a bracketed paste when the program asked for one), on
   the clipboard (the `clipboard` sink, the fallback and Copy), from the `return` sink and in the kept result. Each
-  run of line breaks (blank lines and CRLF too) becomes one space, line breaks at the start and end are dropped,
-  and the outcome notes `joined_lines` when lines were joined.
+  run of line breaks (blank lines, CRLF, NEL, VT and FF too) becomes one space, line breaks at the start and end
+  are dropped, and the outcome notes `joined_lines` when lines were joined. A result kept by Earful 0.1.1 with line
+  breaks is read as one line. The `return` sink's text has no control characters any more.
 
 ## 0.1.1
 

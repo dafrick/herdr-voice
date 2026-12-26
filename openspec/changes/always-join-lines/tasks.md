@@ -12,6 +12,9 @@ Section 1 is one pull request; section 2 is the archive pull request.
 - [x] 1.4 One line everywhere (design 2): failing tests first for the kept result, the `return` sink, the
   clipboard sink, the fallback and `for_clipboard`; then `text::one_line` in the session and `for_clipboard` at
   every clipboard write
+- [x] 1.5 Review of #176, failing tests first: a `last.json` with line breaks is read as one line (`result.last`,
+  `result.copy`, `earful last`); control characters go before lines are joined; NEL, VT and FF are line breaks;
+  the `joined_lines` description; `add-dictation-pause` design 5
 
 ## 2. Archive
 

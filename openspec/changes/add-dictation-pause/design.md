@@ -34,8 +34,9 @@ history and analytics later so "time saved" stays honest.
 
 ### 5. Segment marks
 Each pause closes a segment `{seq, start_ms, end_ms}`. In this change segments are still transcribed together at
-finish (joined with a space, or a line break after a pause of 8 s or more, `[TO TUNE]`). Chunked transcription can
-later transcribe each closed segment at once.
+finish, joined with a space, or with a sentence end after a pause of 8 s or more `[TO TUNE]`: never a line break,
+since dictated text is always one line (`always-join-lines`). Chunked transcription can later transcribe each
+closed segment at once.
 
 ### 6. Pause and stop on quiet
 `add-stop-on-silence` adds an optional stop on quiet, off by default. Both read one clock, the time since the last

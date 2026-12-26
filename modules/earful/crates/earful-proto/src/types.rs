@@ -76,8 +76,8 @@ pub struct HelloResult {
 #[serde(rename_all = "kebab-case")]
 pub enum Sink {
     /// The client gets the text in `event.result` and `result.last` and inserts it itself. The text is one line
-    /// (line breaks joined into spaces), but not sanitised: it may hold control characters, which a client that
-    /// types it into a terminal must remove first.
+    /// (line breaks joined into spaces) without control characters, but not otherwise sanitised: it may hold
+    /// bidirectional controls, which a client that types or shows it must remove first.
     Return,
     /// The system clipboard.
     Clipboard,
@@ -258,7 +258,7 @@ pub enum Reason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteCode {
-    /// Line breaks were replaced by spaces: text is always delivered into a terminal as one line.
+    /// Line breaks were replaced by spaces: dictated text is always one line.
     JoinedLines,
     /// The microphone went away during recording; what was captured was delivered.
     MicLost,
