@@ -27,7 +27,7 @@ push-blocking tests (`nightly-performance`).
 
 ## 2. The protocol and script crates
 
-- [ ] 2.1 `crates/earful-engine-ipc`: frames, kinds, limits, the messages of design 5 and 6, and the descriptor
+- [x] 2.1 `crates/earful-engine-ipc`: frames, kinds, limits, the messages of design 5 and 6, and the descriptor
   rules (one per `load`, `MSG_CMSG_CLOEXEC`, `MSG_CTRUNC` refused), `forbid(unsafe_code)`. Tests first: every limit
   at and past its bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text
   for the audio, a descriptor on another frame, two descriptors, a truncated control message

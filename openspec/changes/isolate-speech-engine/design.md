@@ -317,7 +317,8 @@ descriptor the worker might attach is dropped by the kernel unread; and the work
 **Trust runs one way.** The service trusts nothing the worker says: the worker is the process a hostile model may
 control. The service's reader checks every frame's length before reading it, refuses an unknown kind, an oversized
 body, invalid UTF-8, a reply for a job it did not send or out of order, a segment whose times fall outside the audio
-it sent, more text than speech can produce and more segments than that. The text bound is tight on purpose, about
+it sent, more text than speech can produce and more segments than that, and a control character in the text
+(Whisper produces none, and the text is typed into a terminal). The text bound is tight on purpose, about
 what fast speech produces (in the order of 25 characters per second of audio plus a small allowance per job, values
 in the code checked against the model tests' transcripts), because the transcript is the only way out of a
 compromised worker (decision 4). Any violation is treated as a crash: the worker is killed and the job fails
@@ -347,7 +348,7 @@ The message list (names illustrative; the code decides the spelling):
 |---|---|---|
 | worker | `ready {version, ipc, devices, sandbox}` | started and confined; the GPU devices (Vulkan build); what confinement it achieved |
 | service | `load {role, file id, device, threads}` + fd | load the Whisper or voice activity model from this open file onto this device; the same key means it is already loaded |
-| worker | `loaded {role, file id, backend}` / `load_failed {role, message}` | |
+| worker | `loaded {role, file id, backend, multilingual}` / `load_failed {role, file id, message}` | the file id, so the service matches the reply to its load; `multilingual`, since the language rule needs it and only a loaded model knows |
 | service | `begin {job, mode, language, prompt, vad}` | a new job; `mode` is `whole` here (decision 6) |
 | service | audio frames `{job, seq, samples}` | |
 | service | `cut {job, seq}` | the audio up to `seq` is one closed segment (decision 6) |
