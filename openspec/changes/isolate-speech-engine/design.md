@@ -94,8 +94,8 @@ Steps, in order:
    `env_clear()` and the allowlist of decision 3, stdin as its end of
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
    folder `/`, and the service's pid as an argument.
-2. **No inherited descriptors.** Its first act is one `close_range(3, u32::MAX, 0)` call: every descriptor above
-   stderr goes, whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or
+2. **No inherited descriptors.** Its first act, after checking that it has one thread, is one
+   `close_range(3, u32::MAX, 0)` call: every descriptor above stderr goes, whatever leaked into the service from C libraries without `O_CLOEXEC` (ALSA and its PipeWire or
    Pulse plugins, the keyring, D-Bus). The sandbox self-test checks that only 0 to 2 are open afterwards (decision 12). Then
    `setsid()` (through `rustix`): a session and process group of its own, with no controlling terminal, so even
    when `earful serve` runs in a terminal the worker cannot reach it through `/dev/tty`. The service therefore does
@@ -139,9 +139,28 @@ a target without glibc would need it.
 
 The call is `unsafe` only because it closes descriptors by number behind Rust's back: an `OwnedFd` that a closed
 number belonged to would be closed twice. It is sound here because it is the worker's first step, in its only
-thread, before any code of its own or of a library holds a descriptor; its `// SAFETY:` comment says so. So the
-worker's package is the one Earful crate that is not `#![forbid(unsafe_code)]` (ADR 0027, which overrides ADR
-0005's rule for it alone); the service's crate and every other stay `forbid`. The worker:
+thread, before any code of its own or of a library holds a descriptor. For Rust that is certain: std's start-up on
+Linux only checks descriptors 0 to 2 (and opens `/dev/null` into a closed one), and glibc and the loader keep
+nothing above 2, so no `OwnedFd` exists before `main`'s first statement. Code before `main` is the one gap: the
+worker links C and C++ (transcribe-cpp, ggml and, in the Vulkan build, the Vulkan loader), whose static
+constructors (`.init_array`) run first and could open a descriptor or start a thread. Closing a C library's
+descriptor is not undefined behaviour in Rust, but a later `open` could reuse its number and the library would then
+use the wrong file. The design assumes no constructor does either, and checks what it can:
+
+- **Threads, at every start.** Before the call, the worker lists `/proc/self/task` (dropping that listing's
+  descriptor before the call) and refuses to run, with the `ready` error of decision 4, if it has more than one
+  thread. Only code before `main` can have started one, so this catches a constructor that does.
+- **Descriptors, in the spike.** A constructor's descriptor cannot be told apart at run time from one that leaked
+  from the service, so task 1.2 confirms, for each worker build, that nothing above 2 is open at `main`'s entry
+  when the service passes none. A new native dependency, or a new release of one, is checked the same way.
+
+The `// SAFETY:` comment states both the soundness argument and this assumption.
+
+So the worker's library and binary targets are the one Earful code that is not `#![forbid(unsafe_code)]` (ADR 0027,
+which overrides ADR 0005's rule for them alone); the library and binary targets of every other Earful package, the
+service's included, are `forbid`. Integration tests and fuzz targets, the worker's included, are their own crates
+and are not covered: today several have no `forbid`, and `crates/earful/tests/x11_clipboard.rs` uses `unsafe` for
+`std::env::set_var` and `remove_var` (edition 2024); ADR 0027 changes nothing for them. The worker:
 
 - is `#![deny(unsafe_code)]`, with `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block`
   denied too, so an `unsafe` block anywhere else fails to compile and the allowed one holds one call and its
@@ -149,14 +168,25 @@ worker's package is the one Earful crate that is not `#![forbid(unsafe_code)]` (
 - holds the call in one function, `close_inherited_descriptors`, under the one suppression
   `#[expect(unsafe_code, reason = "…")]` (`#[expect]`, not `#[allow]`, which the repo's clippy settings refuse,
   ADR 0002; `expect` also fails if the function stops needing it);
-- calls `close_range(3, u32::MAX, 0)` once; a non-zero return is a failure;
+- checks it has one thread, then calls `close_range(3, u32::MAX, 0)` once; a non-zero return refuses to run, with
+  the `ready` error of decision 4;
 - then lists `/proc/self/fd` and refuses to run (exit with the `ready` error of decision 4) if it cannot list the
   folder or if a number above 2 is open, leaving out the listing's own descriptor.
 
 No tool can say "exactly one `unsafe` in this package", so `suppress-check` does (ADR 0002, a script only where no
-tool can): it fails if the worker's package holds more than one `unsafe_code` suppression, if that suppression is
-not on `close_inherited_descriptors` or is at crate or module level, if the word `unsafe` appears in its Rust code
-outside that function's one block, or if any other Earful crate's root is not `#![forbid(unsafe_code)]`.
+tool can). It reads the worker's `src/` (its library and binary targets, unit tests included) and the library and
+binary roots of the other Earful packages (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs`). It does not read `tests/`,
+`benches/`, `examples/`, build scripts or `fuzz/`. It fails:
+
+- if the worker's `src/` holds more than one `unsafe_code` suppression, or one that is at crate or module level or
+  not on `close_inherited_descriptors`;
+- if the `unsafe` keyword, outside comments, string literals and character literals, appears in the worker's
+  `src/` anywhere but that function's one block (`unsafe fn`, `unsafe impl`, `unsafe trait`, `unsafe extern`,
+  `#[unsafe(…)]` attributes and a second block all count; `unsafe_code` and lint names do not, since the keyword is
+  matched as a whole word);
+- if another package's library or binary root is not `#![forbid(unsafe_code)]`.
+
+On today's `main` it passes: every library and binary root there is `forbid`, and the worker does not exist yet.
 
 The spike closed by number from a `/proc/self/fd` listing (with `nix`'s `close`), with a file, a socket pair's end
 and a datagram socket leaked into it on purpose: only 0 to 2 were left (decision 4a). `close_range` closes the same

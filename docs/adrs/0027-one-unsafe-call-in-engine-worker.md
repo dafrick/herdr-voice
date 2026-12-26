@@ -27,7 +27,11 @@ descriptor by its number without `unsafe` code, because a number closed behind R
 descriptor that is later closed again.
 
 The call is sound when it is the worker's first step, in its only thread, before any code holds an owned
-descriptor. `libc` is already in Earful's lock file and trusted by its publisher, so using it adds nothing to
+descriptor. Rust's runtime keeps no descriptor above standard error before `main`, and neither do glibc and the
+loader. The worker also links C and C++ libraries (the engine and, in the Vulkan build, the Vulkan loader), whose
+static constructors run before `main`. The argument assumes none of them keeps a descriptor open or starts a
+thread there. Closing a C library's descriptor is not undefined behaviour in Rust, but a later `open` could reuse
+the number, and the library would then use the wrong file. `libc` is already in Earful's lock file and trusted by its publisher, so using it adds nothing to
 audit.
 
 ## Options considered
@@ -48,16 +52,23 @@ than it protects. Every other rule of ADR 0005 holds for the worker.
 - The worker's package MUST use `#![deny(unsafe_code)]`, and MUST hold exactly one `unsafe` block: one
   `close_range` call through `libc`, closing every descriptor above standard error, in one function that carries
   the package's only `unsafe_code` suppression and a safety comment saying why it is sound.
-- That call MUST be the worker's first step, before it starts a thread or opens anything.
-- After it, the worker MUST check that only standard input, output and error are open, and refuse to run otherwise.
-- Every other Earful crate, the service's included, MUST stay `#![forbid(unsafe_code)]`.
-- Another `unsafe` block in the worker MUST NOT be added without a new record.
+- That call MUST be the worker's first step, before it starts a thread or keeps anything open. Only one check
+  MAY come before it: that the worker has a single thread. With a second thread, which only code before `main`
+  can have started, the worker MUST refuse to run without making the call.
+- The worker MUST refuse to run if the call fails, or if anything above standard error is still open after it.
+- The library and binary targets of every other Earful package, the service's included, MUST be
+  `#![forbid(unsafe_code)]`.
+- The worker's one `unsafe` block is in its library and binary targets. Its integration tests and fuzz targets are
+  treated like every other package's: this record does not change the rules for them.
+- Another `unsafe` block in the worker's library and binary targets MUST NOT be added without a new record.
 
 ## Consequences
 
 - No new dependency and no audit for closing descriptors; the `nix` crate is not added.
-- The worker's package is the one place in Earful's own code with `unsafe`, and the check names it if a second one
-  appears.
+- The worker's package is the one place in Earful's shipped code with `unsafe`, and the check names it if a second
+  one appears.
+- The assumption about code before `main` holds only for the libraries the worker links today. A new native
+  dependency, or a new release of one, has to be checked against it.
 - A future target without glibc's `close_range` wrapper needs the raw system call instead, still in the same one
   block.
 - macOS and Windows confinement (ADR 0024) that needs C calls still needs a maintained crate, or a new record.

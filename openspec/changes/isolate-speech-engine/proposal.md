@@ -107,6 +107,7 @@ These capabilities are still in pending changes, so this change is archived afte
   from source with the worker) and CONTRIBUTING (building and finding the worker), `modules/earful/CHANGELOG.md`.
 - Records: ADR 0024 supersedes ADR 0007; ADR 0025 supersedes ADR 0008; ADR 0027 overrides ADR 0005 for the
   worker's package.
-- Checks: `suppress-check` (`scripts/check/suppress.ts`) keeps the worker to its one `unsafe` block and every other
-  Earful crate `forbid(unsafe_code)`.
+- Checks: `suppress-check` (`scripts/check/suppress.ts`) keeps the worker's library and binary targets to their one
+  `unsafe` block and those of every other Earful package `forbid(unsafe_code)`; test and fuzz crates are not
+  covered.
 - Protocol: one new note code, `gpu_fallback` (a minor version).
