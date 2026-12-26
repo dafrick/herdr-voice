@@ -31,7 +31,7 @@ push-blocking tests (`nightly-performance`).
   rules (one per `load`, `MSG_CMSG_CLOEXEC`, `MSG_CTRUNC` refused), `forbid(unsafe_code)`. Tests first: every limit
   at and past its bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text
   for the audio, a descriptor on another frame, two descriptors, a truncated control message
-- [ ] 2.2 A fuzz target for the service's reader of worker replies, with a seed corpus, next to `hello` and
+- [x] 2.2 A fuzz target for the service's reader of worker replies, with a seed corpus, next to `hello` and
   `request`
 - [ ] 2.3 `crates/earful-script`: the test script's types moved out of `transcribe/script.rs`, so the service's test
   mode and the test-mode worker share them (design 1, 12). Test first: today's scripts still parse

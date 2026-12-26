@@ -73,13 +73,13 @@ journey-failure-report:
 advisory-watch-verify:
     node scripts/advisory-watch.ts
 
-# Fuzz Earful's protocol parser (parse_request, the hello parse) for SECONDS each from the seed corpus in modules/earful/fuzz/corpus (weekly in CI)
+# Fuzz Earful's protocol parser (parse_request, the hello parse) and the reader of the engine worker's replies for SECONDS each from the seed corpus in modules/earful/fuzz/corpus (weekly in CI)
 [group('dev')]
 earful-fuzz-run seconds="60":
     #!/usr/bin/env bash
     set -euo pipefail
     cd modules/earful/fuzz
-    for target in request hello; do
+    for target in request hello replies; do
         work="target/corpus/$target"
         mkdir -p "$work"
         cargo fuzz run --sanitizer none "$target" "$work" "corpus/$target" -- -max_total_time={{seconds}} -max_len=8192 -timeout=10
