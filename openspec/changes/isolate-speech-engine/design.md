@@ -125,7 +125,10 @@ Tools: the `landlock` crate (from the Landlock maintainers) and `seccompiler` (f
 projects, pure Rust, x86_64 and aarch64, with argument filters). Both are critical dependencies (ADR 0005), audited
 at tier 3 by ADR 0020 before they merge, in the worker's package only. Steps 2 to 5 use `rustix`, which Earful
 already depends on. No step needs `unsafe` code of Earful's own: the worker's crate is `#![forbid(unsafe_code)]`
-like the service's, since the engine's bindings live in `transcribe-cpp`.
+like the service's, since the engine's bindings live in `transcribe-cpp`. One gap, found while preparing the spike: rustix 1.1.6 has
+no `close_range`, and closing a descriptor by its number takes `unsafe` code (`OwnedFd::from_raw_fd`), so step 2
+needs either a maintained crate that offers it safely (a critical dependency, audited by ADR 0020) or rustix adding
+it; the owner decides which.
 
 ### 2a. The system call filter
 
@@ -207,7 +210,9 @@ The worker starts with an empty environment plus only what the Vulkan loader nee
 `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`, `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, and
 `GGML_VK_VISIBLE_DEVICES`, which ADR 0023 keeps as the person's way to narrow the list. The service adds
 `VK_LOADER_LAYERS_DISABLE=~implicit~`, so overlay layers that other programs install (screen recorders, game
-overlays) are not loaded into the worker, and the shader cache settings of decision 8.
+overlays) are not loaded into the worker, with `VK_LOADER_LAYERS_ENABLE=VK_LAYER_MESA_device_select`, the one
+implicit layer kept, since it sets the device order `gpu_index` relies on (decision 4a), and the shader cache
+settings of decision 8.
 
 The `VK_*_FILES` variables can make the loader load any driver library the person names. That is within the threat
 model: it is the person's own environment, and the threat this change answers is a hostile model file, not the
@@ -241,13 +246,16 @@ the worker reads nothing from `/sys` or `/proc` for it.
 | The Vulkan loader's manifest folders (`/usr/share/vulkan`, `/etc/vulkan`, and those under `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS`) | read files and folders |
 | The system library folders (`/usr/lib*`, `/lib*`; on NixOS `/nix/store` and `/run/opengl-driver`), since a driver `dlopen`s its own dependencies (libLLVM, libdrm, libstdc++, zlib, expat) from there and not only from the folder its manifest names, and on NixOS each of them is its own store path | read files and folders |
 | `/etc/ld.so.cache`, which `ld.so` reads on every `dlopen` | read files |
-| `/sys/dev/char`, the PCI device folders under `/sys/devices`, `/sys/bus/pci` | read files and folders |
+| `/sys/dev/char`, `/sys/bus/pci`, the PCI device folders (`/sys/devices/pci*`) and `/sys/devices/system/cpu` (ggml's CPU topology) | read files and folders |
 | `/etc/drirc`, `/usr/share/drirc.d` | read files |
+| `/dev/dri` itself, which libdrm lists to find the render nodes | read the folder only |
 | `/dev/dri/renderD*` (never `/dev/dri/card*`), and `/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm` where they exist | read and write files, and `ioctl` on devices (ABI 5) |
 | The shader cache folder, only if decision 8 keeps one | read and write files, make files |
 | everything else | nothing |
 
-These rows are the spike's inputs; the exact list is its output (task 1.2), recorded here before the worker lands.
+The rows are the spike's output on agentbox (decision 4a); the FHS rows (`/usr/lib*`, `/lib*`, `/etc/ld.so.cache`,
+the drirc files) are not tried yet, since agentbox runs NixOS. No row needs Landlock's execute right: `dlopen` maps
+libraries with read access alone.
 Read access to system library and `/sys` folders gives a compromised worker nothing of the person's: no home folder,
 no runtime folder.
 
@@ -287,6 +295,54 @@ no-new-privileges and the write filter are on. The policy:
 
 A test-only switch makes the worker apply at most a given ABI, so the tests cover the old-kernel paths on a new
 kernel (decision 12).
+
+### 4a. What the spike found (task 1.2, agentbox, 2026-12-26)
+
+A throwaway program in the shape of the worker (not merged) ran transcribe-cpp 0.6.0's Vulkan build with the rules
+above and the filter of decision 2a, with `landlock` 0.4.8 and `seccompiler` 0.5.0, on agentbox: NixOS, kernel
+6.18 (Landlock ABI 6 active), an Intel HD Graphics P630 (Mesa ANV 26.1.8) and a Quadro M2200 (Mesa NVK). Strace
+recorded every file call.
+
+- **The GPU runs confined, on both drivers.** `devices()` lists both GPUs inside the Landlock domain, the model loads
+  through `/proc/self/fd/<n>`, and `base.en` and `tiny.en` give the same text as unconfined, at ABI 6 and capped at
+  1, 3, 4 and 5. The self-test's checks refuse as planned: reading `/etc/passwd`, creating a file, TCP and Unix
+  sockets, spawning `/bin/sh`, `kill` of the parent, `/dev/tty`.
+- **The models-folder rule is needed.** Without it the reopen through `/proc/self/fd/<n>` is refused and the load
+  fails, so with 0.6.0's path load the rule stays (decision 4; task 1.3 asks upstream for more).
+- **One thread throughout set-up.** The worker has one thread before and after `devices()` on both drivers; ggml
+  starts its threads at the first run. Landlock before the driver (step 6) costs nothing.
+- **What Landlock refused and nothing missed**: `/proc/meminfo`, `/proc/cpuinfo` and
+  `/proc/sys/dev/i915/perf_stream_paranoid`. `/dev/dri/card0` and `/dev/udmabuf` fail unconfined too (file
+  permissions). `/proc` is closed after step 6, so the thread check reads `/proc/self/task` before it.
+- **What the filter refused and nothing missed**: Mesa's Intel driver sets its shader compiler thread to
+  `SCHED_BATCH` and nice 19 by thread id (`sched_setscheduler`, `setpriority`), which the pid rule refuses, as
+  decision 2a expected. `clone3` gets `ENOSYS` and glibc falls back to `clone` with `CLONE_THREAD`. No other call
+  of the engine or the drivers was refused.
+- **Order of the filters.** The deny list refuses `seccomp` itself, so the `ENOSYS` filter (`clone3`, `openat2`) is
+  installed first and the deny list last, or both go into one program.
+- **The `landlock` crate refuses an empty access set** even in best-effort mode (network rules below ABI 4, scopes
+  below ABI 6), so the worker asks for those only from the ABI that has them.
+- **Implicit layers decide the device order.** With `VK_LOADER_LAYERS_DISABLE=~implicit~` alone, Mesa's
+  `VK_LAYER_MESA_device_select` is off and the loader lists the NVK GPU first, so `gpu_index` (ADR 0023) would
+  choose it instead of the integrated GPU it chooses today. Adding
+  `VK_LOADER_LAYERS_ENABLE=VK_LAYER_MESA_device_select` restores today's order with every other implicit layer still
+  off, so decision 3 sets both.
+- **Worker start**: `devices()` takes 50 to 110 ms; the first process after a long idle took 1.5 to 2 s.
+- **The cold first run without a shader cache** (decision 8), `base.en` on the 5 s speech fixture, three fresh
+  confined workers each, against a cache folder of the worker's own (allowed by a Landlock rule, which works):
+
+  | GPU | first run, no cache | first run, warm cache | later runs |
+  |---|---|---|---|
+  | Intel P630 (chosen by default) | 2.93 s | 1.54 s | 1.50 s |
+  | Quadro M2200, NVK | 7.40 s | 2.93 s | 2.93 s |
+
+  Without a cache, every new Vulkan worker (each service start, also after an idle exit, and after every crash)
+  makes its first dictation 1.4 s slower on the Intel GPU and 4.4 s on NVK: far past the 300 ms of decision 8, so
+  that question goes back to the owner. A cache folder of Earful's own also gives a compromised worker a place that
+  later workers read (compiled GPU programs), which a version change and a GPU crash clear.
+
+Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
+folders.
 
 ### 5. The channel: a socket pair, framed messages
 
@@ -789,6 +845,11 @@ Decided by the owner on 2026-12-26:
 
 No open questions are left for the owner.
 
-Left to the spike (task 1.2), before the worker is built: which files, folders and devices each tested GPU driver
-needs, and how many threads the worker has after `devices()`; whether the passed file loads under Landlock without
-the models-folder rule; the cold first Stop to text with and without a shader cache.
+Back to the owner after the spike (decision 4a): the shader cache, since the cold first dictation costs 1.4 s (Intel)
+to 4.4 s (NVK) without one; the alternative is a folder of Earful's own, cleared on a version change and after a GPU
+crash.
+
+Also back to the owner: how step 2 closes inherited descriptors without `unsafe` code of Earful's own (decision 2,
+tools), since rustix has no `close_range`.
+
+Left to the spike (task 1.2): NVIDIA's proprietary driver, AMD and an FHS distribution, where one is at hand.
