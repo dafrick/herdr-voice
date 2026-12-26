@@ -588,11 +588,7 @@ fn the_limit_counts_sanitised_text() {
 fn a_terminal_that_is_gone_falls_back_to_the_clipboard() {
     let s = setup(Fake::default());
     assert_eq!(s.deliver("two\nlines"), fallback_copied(Reason::TargetGone));
-    assert_eq!(
-        s.clipboard.copied(),
-        vec!["two\nlines"],
-        "with its line breaks"
-    );
+    assert_eq!(s.clipboard.copied(), vec!["two lines"], "as one line");
     assert!(s.typed().is_empty());
 }
 

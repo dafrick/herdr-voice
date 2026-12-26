@@ -456,7 +456,18 @@ pub(super) async fn run(
     };
 
     // Replace and deliver, to the target fixed at start.
-    let replaced = apply_rules(&spec.rules, &raw);
+    let mut replaced = apply_rules(&spec.rules, &raw);
+    // One line for every sink and client, and for the kept result: a line break can act as Enter wherever the
+    // text is pasted or typed (always-join-lines design 2).
+    let (text, joined) = crate::sink::text::one_line(&replaced.text);
+    replaced.text = text;
+    replaced.raw = crate::sink::text::one_line(&replaced.raw).0;
+    if joined {
+        notes.push(Note {
+            code: NoteCode::JoinedLines,
+            reason: None,
+        });
+    }
     update(&inner, &id, |s| s.state = SessionState::Delivering);
     let sinks = Arc::clone(&inner.deps.sinks);
     let (kind, target, text) = (spec.sink, spec.target.clone(), replaced.text.clone());

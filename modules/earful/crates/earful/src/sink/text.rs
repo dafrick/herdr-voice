@@ -89,6 +89,28 @@ pub fn join_lines(text: &str) -> (String, bool) {
     (lines.join(" ").replace('\t', " "), lines.len() > 1)
 }
 
+/// `text`, not sanitised, as one line: what a dictation keeps and every client gets (always-join-lines design
+/// 2). Carriage returns and Unicode's line and paragraph separators count as line breaks, as in [`sanitize`];
+/// other control characters stay for the sinks to remove. Returns the line and whether lines were joined.
+pub fn one_line(text: &str) -> (String, bool) {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' | '\u{2028}' | '\u{2029}' => out.push('\n'),
+            c => out.push(c),
+        }
+    }
+    join_lines(&out)
+}
+
+/// `text` as the clipboard gets it: sanitised and one line, since a person may paste it into a terminal without
+/// bracketed paste, where a line break would submit (always-join-lines design 2).
+pub fn for_clipboard(text: &str) -> String {
+    join_lines(&sanitize(text)).0
+}
+
 /// Sanitised `text` as one bracketed paste.
 pub fn bracket(text: &str) -> String {
     format!("{PASTE_START}{text}{PASTE_END}")
@@ -207,6 +229,22 @@ mod tests {
         let (line, _) = join_lines(&sanitize("a\r\nb\rc\u{2028}d\u{2029}e\u{85}f\x0bg\x0ch\n"));
         assert_eq!(line, "a b c d efgh", "NEL, VT and FF are dropped");
         assert!(!line.contains(['\r', '\n']), "{line:?}");
+    }
+
+    #[test]
+    fn one_line_joins_without_sanitising() {
+        assert_eq!(
+            one_line("a\r\nb\rc\u{2028}d\u{2029}\n\x1b[31me\n"),
+            ("a b c d \x1b[31me".into(), true),
+            "control characters stay for the sinks"
+        );
+        assert_eq!(one_line("one line\r\n"), ("one line".into(), false));
+    }
+
+    #[test]
+    fn clipboard_text_is_sanitised_and_one_line() {
+        assert_eq!(for_clipboard("two\r\n\nlines\x07\n"), "two lines");
+        assert_eq!(for_clipboard("a\tb"), "a b");
     }
 
     #[test]

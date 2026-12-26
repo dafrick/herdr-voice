@@ -13,6 +13,8 @@ const keyOnly = { ...options, floating: { main: [{ id: "herdr-voice-mic", conten
 test.use({ journeyOptions: options });
 
 const lines = "Rename the config loader\nthen run the tests";
+/** What every path gets: one line (always-join-lines). */
+const line = "Rename the config loader then run the tests";
 
 async function startEarful(earful: Earful, script: Script = {}) {
   await earful.start({
@@ -52,7 +54,7 @@ test.describe("J1.3 When it can't paste as is", () => {
     await journey.you("finish", "You speak two sentences, then press Ctrl+Space again", { branch: "pane open" }, () => herdr.key("space", "Control_L"));
     await journey.outcome("pasted", "Both sentences are in the agent's input as one line in one paste, nothing sent; the mic says “Joined into one line”", async () => {
       await expect(herdr).toShowInMod(mod, "Joined into one line");
-      await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader then run the tests");
+      await expect(herdr).toShowInTerminal(terminal, `> ${line}`);
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
       await expect(herdr).toShowNoNotes();
     });
@@ -77,21 +79,21 @@ test.describe("J1.3 When it can't paste as is", () => {
     const terminal = await agentReady(herdr, journey);
     await record(herdr, journey);
     await closePane(herdr, journey, terminal, true);
-    await journey.outcome("copied", "The mic warns “Copied to clipboard” with Insert; the text is on the clipboard", async () => {
+    await journey.outcome("copied", "The mic warns “Copied to clipboard” with Insert; the text is on the clipboard as one line", async () => {
       // Kept shown for the next steps: the note stays while the person acts on it (longer while hovered).
       await expect(herdr).toShowInMod(mod, "Copied to clipboard", { keep: true });
       await expect(herdr).toShowInMod(mod, "Insert", { keep: true });
-      expect(earful.clipboard()).toBe(lines);
+      expect(earful.clipboard()).toBe(line);
     });
     let other = "";
     await journey.you("open-other", "You open another agent", { branch: "insert" }, async () => {
       other = await openAgent(herdr);
     });
     await journey.you("click-insert", "You click Insert on the mic's warning", () => clickMic(herdr, "right"));
-    await journey.outcome("inserted-elsewhere", "The text is in the new agent's input as one line, not sent; the mic says “Joined into one line”", async () => {
-      await expect(herdr).toShowInTerminal(other, "> Rename the config loader then run the tests");
+    await journey.outcome("inserted-elsewhere", "The text is in the new agent's input as one line, not sent", async () => {
+      await expect(herdr).toShowInTerminal(other, `> ${line}`);
       await expect(herdr).not.toShowInTerminal(other, "sent:");
-      await expect(herdr).toShowInMod(mod, "Joined into one line");
+      await expect(herdr).toShowInMod(mod, "inserted");
     });
   });
 
@@ -105,10 +107,10 @@ test.describe("J1.3 When it can't paste as is", () => {
       await expect(herdr).toShowInMod(mod, "Show", { keep: true });
     });
     await journey.you("click-show", "You click Show", { branch: "show" }, () => clickMic(herdr, "right"));
-    await journey.outcome("popup", "The popup shows the kept text, why it was kept, Copy and Insert again", async () => {
+    await journey.outcome("popup", "The popup shows the kept text as one line, why it was kept, Copy and Insert again", async () => {
       await expect(herdr).toShowOverlay(mod);
       const popup = `${mod}/popup`;
-      await expect(herdr).toShowInMod(popup, `result:${lines}`, { keep: true });
+      await expect(herdr).toShowInMod(popup, `result:${line}`, { keep: true });
       await expect(herdr).toShowInMod(popup, "Kept here: its pane had closed, and there was no clipboard", { keep: true });
       await expect(herdr).toShowInMod(popup, "Copy", { keep: true });
       await expect(herdr).toShowInMod(popup, "Insert again", { keep: true });
@@ -137,7 +139,7 @@ test.describe("J1.3 When it can't paste as is", () => {
       });
       await journey.outcome("focus-first", "The popup says “Focus a terminal, then Insert again”; the text stays", async () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Focus a terminal, then Insert again");
-        await expect(herdr).toShowInMod(`${mod}/popup`, `result:${lines}`);
+        await expect(herdr).toShowInMod(`${mod}/popup`, `result:${line}`);
       });
       let other = "";
       await journey.you("open-other-popup", "You open another agent, then the settings from the palette", async () => {
@@ -154,7 +156,7 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓", { keep: true });
       });
       await journey.outcome("inserted-focused", "The text is in the focused agent's input, not sent; the button says “Inserted ✓”", async () => {
-        await expect(herdr).toShowInTerminal(other, "> Rename the config loader then run the tests");
+        await expect(herdr).toShowInTerminal(other, `> ${line}`);
         await expect(herdr).not.toShowInTerminal(other, "sent:");
         await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓");
         // "Inserted ✓" shows even when the step after the insert failed (review of #60): the footer must be clear.
@@ -174,7 +176,7 @@ test.describe("J1.3 When it can't paste as is", () => {
     await journey.outcome("joined", "The text is typed as one line, never as Enter; the mic says “Joined into one line”", async () => {
       await expect(herdr).toShowInMod(mod, "Joined into one line");
       await expect(herdr).toShowNoNotes();
-      await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader then run the tests");
+      await expect(herdr).toShowInTerminal(terminal, `> ${line}`);
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
     });
   });
@@ -203,7 +205,7 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(mod, "Copied to clipboard");
         await expect(herdr).toShowFloat("herdr-voice-mic", { hidden: false });
         await expect(herdr).toShowNoNotes();
-        expect(earful.clipboard()).toBe(lines);
+        expect(earful.clipboard()).toBe(line);
       });
       await journey.check("gone-again", "Once the message ends, the control disappears again", async () => {
         await expect(herdr).toShowInMod(mod, "nothing");

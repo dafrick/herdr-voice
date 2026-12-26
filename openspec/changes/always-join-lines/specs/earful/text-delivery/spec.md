@@ -2,7 +2,8 @@
 
 ## Purpose
 
-Dictated text reaches a terminal as one line, so a line break can never act as Enter.
+Dictated text is one line in every path (terminal, clipboard, `return`, the kept result), so a line break can
+never act as Enter, also when the person pastes it into a terminal.
 
 ## RENAMED Requirements
 
@@ -23,12 +24,14 @@ paste mode, so the program takes it as a paste and not as keys. The paste SHALL 
   submitted, and the result notes `joined_lines`
 
 ### Requirement: Text is always one line
-The system SHALL deliver text into a terminal as one line, whether or not the target program has enabled bracketed
-paste mode, because a line break can act as Enter. Each run of line breaks (carriage return, newline, both
-together, Unicode's line and paragraph separators, and blank lines), together with the spaces and tabs next to it,
-SHALL become one space; line breaks at the start or end of the text SHALL be removed; each other tab SHALL become a
-space. The text sent SHALL hold no byte that can act as Enter. The delivery result SHALL note `joined_lines` when
-lines were joined, and the kept result SHALL keep the original line breaks.
+The system SHALL make a dictation's final text and its original transcript one line before any sink gets them,
+SHALL keep them as one line, and SHALL put only one line on the clipboard (the `clipboard` sink, the clipboard
+fallback and copying a kept result), whether or not a target program has enabled bracketed paste mode, because a
+line break can act as Enter wherever the text is typed or pasted. Each run of line breaks (carriage return,
+newline, both together, Unicode's line and paragraph separators, and blank lines), together with the spaces and
+tabs next to it, SHALL become one space; line breaks at the start or end of the text SHALL be removed; each other
+tab SHALL become a space where the text is typed, pasted or copied. The text sent to a terminal or the clipboard
+SHALL hold no byte that can act as Enter. The outcome SHALL note `joined_lines` when lines were joined.
 
 #### Scenario: Single line without bracketed paste
 - **GIVEN** the target program has not enabled bracketed paste
@@ -48,3 +51,12 @@ lines were joined, and the kept result SHALL keep the original line breaks.
 #### Scenario: Text ending in a line break
 - **WHEN** the text is `done\n`
 - **THEN** the terminal receives `done`, with no space after it and no note
+
+#### Scenario: Clipboard
+- **WHEN** a dictation with sink `clipboard`, or one that falls back to the clipboard, has a line break
+- **THEN** the clipboard holds one line, with a space at the break
+
+#### Scenario: Kept result and return sink
+- **WHEN** a dictation with a line break finishes, with any sink
+- **THEN** the kept result, `result.last` and the result event hold one line, the outcome notes `joined_lines`,
+  and copying the kept result puts that one line on the clipboard

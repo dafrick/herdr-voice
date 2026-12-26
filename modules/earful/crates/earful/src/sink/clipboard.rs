@@ -495,8 +495,9 @@ impl Clipboard for SystemClipboard {
     }
 
     fn set_text(&self, text: &str) -> Result<(), ClipboardError> {
-        // Every caller sanitises already; this keeps a new one from forgetting (ADR 0013).
-        let text = &text::sanitize(text);
+        // Every caller sanitises and joins lines already; this keeps a new one from forgetting (ADR 0013,
+        // always-join-lines design 2).
+        let text = &text::for_clipboard(text);
         let after = *self.clear_after.lock().unwrap_or_else(|e| e.into_inner());
         // With a clear due and Wayland, `wl-copy --foreground` first: it can be stopped, so the text is cleared
         // also on compositors with data-control, where arboard's copy cannot be (harden-dependency-use design 10).
@@ -762,7 +763,7 @@ impl Sink for ClipboardSink {
     }
 
     fn deliver(&self, text: &str, _opts: &DeliverOptions<'_>) -> Delivery {
-        match self.clipboard.set_text(&text::sanitize(text)) {
+        match self.clipboard.set_text(&text::for_clipboard(text)) {
             Ok(()) => delivery(OutcomeCode::Copied),
             Err(e) => Delivery {
                 code: OutcomeCode::Kept,
@@ -787,10 +788,14 @@ mod tests {
         let sink = ClipboardSink::new(clipboard.clone());
         assert_eq!(sink.check(None), Ok(()));
         assert_eq!(
-            sink.deliver("two\nlines", &DeliverOptions::default()),
+            sink.deliver("two\r\n\nlines\n", &DeliverOptions::default()),
             delivery(OutcomeCode::Copied)
         );
-        assert_eq!(clipboard.copied(), vec!["two\nlines"]);
+        assert_eq!(
+            clipboard.copied(),
+            vec!["two lines"],
+            "one line: a paste into a terminal must not submit (always-join-lines design 2)"
+        );
     }
 
     #[test]
