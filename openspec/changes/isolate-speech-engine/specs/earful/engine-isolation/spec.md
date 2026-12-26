@@ -65,8 +65,9 @@ file, with or without Landlock.
 - **THEN** it loads that model
 
 ### Requirement: The GPU worker's shader cache
-A GPU worker SHALL write files only in the shader cache folder of its own Earful version. The service SHALL clear
-that folder after any GPU crash, and SHALL remove the folders of other versions.
+A GPU worker SHALL write only regular files and folders, and only in the shader cache folder of its own Earful
+version. The service SHALL clear that folder after any GPU crash, when the Whisper model changes, before a model
+outside the catalogue loads and when it grows past a size limit, and SHALL remove the folders of other versions.
 
 #### Scenario: The shader cache after a GPU crash
 - **GIVEN** a GPU worker that wrote files to its shader cache folder and then crashed
@@ -77,6 +78,11 @@ that folder after any GPU crash, and SHALL remove the folders of other versions.
 - **GIVEN** a shader cache folder left by another Earful version
 - **WHEN** the service starts a GPU worker
 - **THEN** that folder is gone, and the worker cannot read it
+
+#### Scenario: A model from the person
+- **GIVEN** a shader cache folder that a worker running a catalogue model filled
+- **WHEN** the person's own model, outside the catalogue, is about to load on the GPU
+- **THEN** the service clears the folder first, and clears it again before a catalogue model runs on the GPU
 
 ### Requirement: The service is out of the worker's reach
 The service SHALL make itself not dumpable, so that no other process of the same user, its workers included, can

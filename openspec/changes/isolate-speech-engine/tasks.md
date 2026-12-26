@@ -44,12 +44,15 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed (`nix`), `setsid`, death signal and parent check,
-  no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code, GPU listing, the seccomp filter of
-  design 2a for x86_64 and aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`,
-  namespaces, signals and limits and scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the clean
-  environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
-  and 3
+- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed with `nix` (collect the numbers from
+  `/proc/self/fd` first, then close; refuse to run if it cannot be listed or a number above 2 is left after; a code
+  comment that closing by number is sound only as the first step, in one thread), `setsid`, death signal and parent
+  check, no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code (the shader
+  cache rule with the exact rights of design 4), GPU listing, the seccomp filter of design 2a for x86_64 and aarch64
+  (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`, namespaces, signals and limits and
+  scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the
+  clean environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at
+  0, 1 and 3, with a descriptor leaked into the worker on purpose
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
@@ -73,9 +76,10 @@ push-blocking tests (`nightly-performance`).
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
-  shader cache folder of design 8 (created per version, other versions' removed, cleared after a GPU crash). Tests
-  first: the choice over a fake host, as today's tests; `hello`'s `backend` after a GPU crash; each layout; the cache
-  folder after a version change and after a crash
+  shader cache folder of design 8 (created per version with mode 0700, other versions' removed with
+  `remove_dir_all`; cleared after a GPU crash or a failure before `ready`, when the Whisper model changes, before a
+  model outside the catalogue loads, and when over 64 MiB). Tests first: the choice over a fake host, as today's
+  tests; `hello`'s `backend` after a GPU crash; each layout; the cache folder in each of those cases
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
@@ -126,6 +130,10 @@ push-blocking tests (`nightly-performance`).
   voice activity model and chunks go through the worker (`mode: vad`, `cut`; design 6)
 - [ ] 8.2 Issue #99's ship date met: the worker is in an Earful release by 2027-06-19; the speech review file's
   re-review entry updated by its owner (supply-chain pull request)
+
+- [ ] 8.3 The Vulkan worker's read rule on NixOS narrowed from all of `/nix/store` to the driver's closure: the store
+  paths that `/run/opengl-driver`, the ICD and layer manifests and the worker's own libraries resolve to, with their
+  `RUNPATH` dependencies (design 4); the spike's GPU runs repeated with the narrow rule
 
 ## 9. Archive
 

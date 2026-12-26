@@ -130,10 +130,19 @@ like the service's, since the engine's bindings live in `transcribe-cpp`.
 Step 2 is the exception to rustix: rustix 1.1.6 has no `close_range`, and closing a descriptor by its number with
 rustix or std takes `unsafe` code (`OwnedFd::from_raw_fd`). The owner chose (2026-12-26) a small, maintained crate
 with a safe close by number: `nix` 0.32 with its default features off (it then brings only `libc`, `bitflags` and
-`cfg-if`, which Earful already has), whose `nix::unistd::close` takes a plain descriptor number. The worker lists
-`/proc/self/fd` (leaving out the listing's own descriptor) and closes every number above 2, which is what
-`close_range(3, ~0)` does, in the single thread that runs at that point. The spike did this with a file, a socket
-pair's end and a datagram socket leaked into it on purpose: only 0 to 2 were left (decision 4a). `nix` is a
+`cfg-if`, which Earful already has), whose `nix::unistd::close` takes a plain descriptor number. Closing by number
+is sound here only because it is the worker's first step, in its only thread, before any code of its own or of a
+library holds a descriptor (an `OwnedFd` closed this way would be closed twice); the code says so where it does it.
+The worker:
+
+- lists `/proc/self/fd` and collects every number above 2 (leaving out the listing's own descriptor) before it closes
+  any, so closing does not change the listing it reads;
+- closes each collected number, which is what `close_range(3, ~0)` does;
+- lists `/proc/self/fd` again and refuses to run (exit with the `ready` error of decision 4) if it cannot list the
+  folder either time or if a number above 2 is still open.
+
+The spike did this with a file, a socket pair's end and a datagram socket leaked into it on purpose: only 0 to 2
+were left (decision 4a). `nix` is a
 critical dependency in the worker's package only, and waits for its tier-3 audit (ADR 0020), which the owner
 approves, before it merges.
 
@@ -258,7 +267,7 @@ the worker reads nothing from `/sys` or `/proc` for it.
 | `/dev/dri` itself, which libdrm lists to find the render nodes | read the folder only |
 | `/dev/dri/renderD*` (never `/dev/dri/card*`) | read and write files, and `ioctl` on devices (ABI 5) |
 | NVIDIA's device files where they exist: `/dev/nvidia0` to `/dev/nvidiaN`, `/dev/nvidiactl`, `/dev/nvidia-uvm` (never `/dev/nvidia-modeset`, the display control, nor `/dev/nvidia-caps/`); not tried yet, no NVIDIA driver at hand | read and write files, and `ioctl` on devices (ABI 5) |
-| The shader cache folder of this Earful version, `$XDG_CACHE_HOME/earful/shader-cache/<version>/` (decision 8) | read, write, make and remove files and folders in it, rename within it, truncate (ABI 3) |
+| The shader cache folder of this Earful version, `$XDG_CACHE_HOME/earful/shader-cache/<version>/` (decision 8) | beneath that folder only: read and write files, read folders, make regular files and folders, remove files and folders, truncate (ABI 3); not make symbolic links, FIFOs, sockets, block or character devices, and no `REFER` (no rename or link across folders) |
 | everything else | nothing |
 
 The rows are the spike's output on agentbox (decision 4a), except the FHS rows (`/usr/lib*`, `/lib*`,
@@ -501,12 +510,22 @@ and nowhere else:
 - **cleared on every version change**: the folder is per Earful version, and the service removes every other
   version's folder when it creates its own, so nothing a worker of another version wrote is read. The version is in
   the path, not in a file inside the folder, which the worker could rewrite;
-- **cleared after any GPU crash** (decision 9): the service removes the folder before it starts another Vulkan worker,
-  so a compromised worker's files, or a cache that made the driver crash, never reach the next one;
+- **cleared after any GPU crash** (decision 9), and after a Vulkan worker that fails before `ready`: the service
+  removes the folder before it starts another Vulkan worker, so a compromised worker's files, or a cache that made
+  the driver crash, never reach the next one;
+- **cleared when the Whisper model changes, and before a model outside the catalogue loads**: only workers that ran
+  the same catalogue model share a cache, so a model from the person, which may be hostile (decision 4), never
+  leaves programs for a catalogue model's worker, nor finds any;
+- **capped on the service's side**: before it starts a Vulkan worker the service adds up the folder's size, and
+  clears it if it is over 64 MiB (the spike's cache for `base.en` was 2.6 MiB), so a worker cannot fill the disk
+  across restarts. Within one worker's life, the size is bounded only by the disk, as for any program of the
+  person's;
+- **cleared, never trusted**: the service removes the folder with `std::fs::remove_dir_all`, which does not follow
+  symbolic links (the worker cannot make one there anyway), and creates it anew with mode 0700;
 - the CPU worker has no cache and writes no file (decision 2a).
 
 What it costs: a compromised Vulkan worker can leave compiled GPU programs that later Vulkan workers of the same
-version load, until the next crash or update. Those workers are confined the same way, so it gains nothing beyond
+version and the same catalogue model load, until the next crash, model change or update. Those workers are confined the same way, so it gains nothing beyond
 what the first one had. The owner accepted that for the 1.4 to 4.4 s.
 
 NVIDIA's proprietary driver needs `/dev/nvidia*` and may read more; the spike records what it needs, and if it
