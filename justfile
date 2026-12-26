@@ -141,11 +141,6 @@ script-type-check:
     pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     pnpm exec tsc --noEmit -p scripts
 
-# Rewrite the module section of .github/CODEOWNERS from modules/*/CODEOWNERS
-[group('dev')]
-codeowners-gen:
-    node scripts/codeowners.ts
-
 # Start a new ADR from docs/adrs/template.md with the next number, and print how to finish it (ADR 0000)
 [group('adr')]
 adr-new title:
@@ -287,7 +282,7 @@ spec-check:
 adr-check *flags:
     JUST_EXECUTABLE={{quote(just_executable())}} node scripts/adr.ts check "$@"
 
-# Check the root and module documents and their links and anchors, and that .github/CODEOWNERS is what `just codeowners-gen` writes
+# Check the root and module documents and their links and anchors, and that only .github/CODEOWNERS names code owners, with no default owner
 [group('check')]
 docs-check:
     node scripts/check/docs.ts

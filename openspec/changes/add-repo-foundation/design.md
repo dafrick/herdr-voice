@@ -176,16 +176,15 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
 - `modules/herdr-voice/`: the mod is JavaScript on gpui-kit: no DOM, HTML/CSS, Node APIs or `setTimeout`. The installed
   `herdr.d.ts` and `gpui-kit.d.ts` are the API truth; every mod change passes `herdr-app check`.
 
-### 2f. Modules and code owners (ADR 0003)
+### 2f. Modules and code owners (ADR 0003, ADR 0026)
 - A module is a folder directly in `modules/`; scripts find them with a glob, never a list.
 - `module-check` fails when a module's source, manifest (`Cargo.toml` path dependencies, `package.json`) or build
   file points into another module's folder. Using Earful's schema or generated TypeScript client is allowed only
   through their published paths (`modules/earful/schema/`, `modules/earful/clients/ts/`), listed in Earful's
   `CONTRIBUTING.md` as its interface.
-- `just codeowners-gen` rewrites the generated section of `.github/CODEOWNERS` between two marker lines, prefixing
-  each module's `CODEOWNERS` paths with `/modules/<name>/`. The hand-written part outside the markers covers shared
-  paths: the default owner above them, and the paths that need extra care below them, because GitHub uses the
-  last matching line. `docs-check` runs the generator in memory and fails on any difference.
+- Code owners: `.github/CODEOWNERS` only, naming the owner for the gallery folder, `.github/` and the
+  supply-chain folders, with no default owner (`narrow-code-owners`, which removed the module `CODEOWNERS` files
+  and `just codeowners-gen`). `docs-check` fails on a module `CODEOWNERS` and on a default owner.
 - `module-check` reads a module's published paths from the backticked items under "Published interface" in its
   `CONTRIBUTING.md`. It scans every file in a module except Markdown documents and `CODEOWNERS`, and fails on a
   symbolic link in a module that points into another module outside its published paths.
@@ -405,7 +404,9 @@ passes. Without herdr-app it is a note locally and a failure in CI. The `tsc --c
 The `main` ruleset requires a pull request with one approving code owner review, linear history, squash or rebase
 merges, no force pushes or deletion, and one status check named `required` from GitHub Actions. Repository admins
 may bypass it for pull requests only; while the code owner is the only person, the coordinator merges this way
-after an agent review is posted as a comment. Secret scanning with push protection, private vulnerability
+after an agent review is posted as a comment. Once the agent account exists, the owner changes this as the owner
+checklist in decision 5 says (`narrow-code-owners`, ADR 0026): the owner reviews only their code owner paths, and
+the agent account approves the rest. Secret scanning with push protection, private vulnerability
 reporting and Dependabot alerts are on; workflow tokens are read-only and cannot approve pull requests. Merged
 branches are deleted.
 
@@ -537,11 +538,14 @@ As built (PR 1e, 2026-12-16):
 - **Dry run** (ADR 0004): `just release-dry-run` runs `mod-check`, every variant for this machine's architecture,
   the pack and its smoke test, the mod's zip and both publish checks without `--publish` (only this architecture
   is expected). Publishing needs `--publish` and a tag; nothing else in the repo can create a release.
-- **Owner checklist** (repository settings the agents' tokens cannot change; the coordinator releases unattended,
-  so no required reviewer):
-  1. Environment `release` (Settings → Environments): no required reviewers, no wait timer; "Deployment branches
-     and tags": "Selected branches and tags", with two tag rules, `earful-v*` and `herdr-voice-v*`, and no branch
-     rule. So only a job running for such a tag can use it, and only `publish` asks for it.
+- **Owner checklist** (repository settings the agents' tokens cannot change). The owner approves only the gallery
+  folder, `.github/`, the supply-chain records and releases (ADR 0026, `narrow-code-owners`); an agent account
+  approves the rest. Items 5 to 8 apply once that account exists.
+  1. Environment `release` (Settings → Environments): the owner as required reviewer, "Allow administrators to
+     bypass configured protection rules" off, no wait timer; "Deployment branches and tags": "Selected branches
+     and tags", with two tag rules, `earful-v*` and `herdr-voice-v*`, and no branch rule. So only a job running
+     for such a tag can use it, only `publish` asks for it, and each publish waits for the owner. (Until
+     2026-12-26 it had no required reviewer, so the coordinator released unattended.)
   2. Tag ruleset (Settings → Rules → Rulesets → New tag ruleset), name `release tags`, enforcement Active, targets
      `refs/tags/earful-v*` and `refs/tags/herdr-voice-v*`; rules: restrict creations, restrict updates, restrict
      deletions, block force pushes; bypass list: Repository admin (always). So only an admin (the owner, or the
@@ -551,6 +555,17 @@ As built (PR 1e, 2026-12-16):
   4. CodeQL on pull requests (harden-release-checks design 1): add its `analyze (rust)`, `analyze
      (javascript-typescript)` and `analyze (actions)` checks to the `main` ruleset's required checks, so a finding
      blocks the merge; until then it is advisory.
+  5. The agent account: a GitHub user with two-factor authentication and the Write role on the repository (not
+     Maintain or Admin). It is not listed in `.github/CODEOWNERS`, since `vet-check` takes audit approvers from
+     there.
+  6. `main` ruleset: "Require a pull request before merging" with one required approval and "Require review from
+     Code Owners" on, so a path with a code owner waits for the owner and every other path merges on the agent
+     account's approval. Remove the Repository admin bypass, or the coordinator's admin token skips both (owner
+     decision whether to keep a bypass for emergencies).
+  7. Pull requests are opened by an account that is neither the owner nor the approving agent account: GitHub
+     does not count an author's own review (`narrow-code-owners` design 5).
+  8. Check: a pull request that changes only module code merges on the agent account's approval; one that changes
+     `.github/`, `gallery/` or a `supply-chain/` folder waits for the owner.
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;

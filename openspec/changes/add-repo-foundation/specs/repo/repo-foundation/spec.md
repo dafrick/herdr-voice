@@ -263,7 +263,7 @@ reach into another module's folder.
 
 #### Scenario: New module
 - **WHEN** a contributor adds `modules/example/` with its documents
-- **THEN** `just check`, `just adr-list` and the code owner generator treat it as a module with no other change
+- **THEN** `just check` and `just adr-list` treat it as a module with no other change
 
 #### Scenario: Reaching into another module
 - **GIVEN** `modules/herdr-voice/` imports a file from `modules/earful/crates/`
@@ -272,15 +272,9 @@ reach into another module's folder.
 
 ### Requirement: Repo and module documents
 The repository root and each module SHALL have `README.md` (use), `CONTRIBUTING.md` (development), `AGENTS.md`
-(pointing to both and to the ADRs and OpenSpec) and `CLAUDE.md` containing only `@AGENTS.md`, and each module
-SHALL have a `CODEOWNERS`, as set out in ADR 0003. `just check` SHALL fail when one is missing, when `CLAUDE.md`
-holds anything else, when `.github/CODEOWNERS` differs from what `just codeowners-gen` writes, or when a link in
-them is broken.
-
-#### Scenario: Code owners out of date
-- **GIVEN** a line is added to `modules/earful/CODEOWNERS` and `just codeowners-gen` is not run
-- **WHEN** `just check` runs
-- **THEN** it fails with `docs-check` and says to run `just codeowners-gen`
+(pointing to both and to the ADRs and OpenSpec) and `CLAUDE.md` containing only `@AGENTS.md`, as set out in ADR
+0026. `just check` SHALL fail when one is missing, when `CLAUDE.md` holds anything else, or when a link in them is
+broken. Code owners are in `repo/code-owners` (`narrow-code-owners`).
 
 #### Scenario: Module without AGENTS.md
 - **GIVEN** `modules/earful/AGENTS.md` is deleted

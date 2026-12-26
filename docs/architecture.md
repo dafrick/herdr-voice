@@ -5,7 +5,7 @@ this document in the same change.
 
 ## 1. What we are building
 
-Modules in one repo (ADR 0003), each in its own folder in `modules/`:
+Modules in one repo (ADR 0026), each in its own folder in `modules/`:
 
 - **Earful**: a local dictation service. It records the microphone, transcribes with Whisper, optionally tidies
   the text, and delivers it to a target. It has no UI. Any app can use it.
@@ -205,10 +205,10 @@ trait Sink {
 
 ```
 herdr-voice/                (the repo)
-  README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md   whole repo (ADR 0003)
-  modules/                  every folder here is a module (ADR 0003)
+  README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md   whole repo (ADR 0026)
+  modules/                  every folder here is a module (ADR 0026)
    earful/                  module: Earful
-    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, CODEOWNERS
+    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
     Cargo.toml              workspace
     crates/earful-proto/    protocol types, schema generation
     crates/earful/          engine, sinks, server, CLI → binary `earful`
@@ -217,22 +217,22 @@ herdr-voice/                (the repo)
     schema/                 earful.openrpc.json (generated, checked in)
     tests/models/           real-model tests and speech fixtures (`add-voice-dictation` design 16)
    herdr-voice/             module: herdr-voice mod
-    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, CODEOWNERS
+    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
     mod/                    main.js, mod.json, keys.json, earful.lock.json (released as folder herdr-voice/)
     tests/journeys/         user journeys as Playwright tests (ADR 0021)
    clerical/                module: clerical, a general CLI checker, standalone crate (ADR 0004)
-    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md, CODEOWNERS
+    README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
   docs/                     this file, ADRs (docs/adrs/), research, install guides
   openspec/                 specs and changes for all modules (ADR 0001)
   scripts/check/            custom checks (ADR 0002)
   scripts/journeys/         journey runner: selection, step helper, herdr fixture, reporter (ADR 0021)
   flake.nix, justfile       the one environment and entry point, locally and in CI (ADR 0019)
   .devcontainer/            enters the Nix dev shell; nothing of its own
-  .github/workflows/, .github/CODEOWNERS (module sections generated)
+  .github/workflows/, .github/CODEOWNERS (the owner's paths only, ADR 0026)
 ```
 
-ADRs and OpenSpec live only at the root; each module has its own user, contributor and agent documents and its
-own code owners. A module uses another only through its published interface (ADR 0003).
+ADRs and OpenSpec live only at the root; each module has its own user, contributor and agent documents. A module
+uses another only through its published interface (ADR 0026).
 
 ## 7. Versioning and releases
 
