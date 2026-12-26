@@ -26,11 +26,11 @@ fn key(ino: u64) -> FileKey {
 /// audio, cut after the first second, then finished; after a Whisper load (0), also cancelled (1), or after a voice
 /// activity load and a Whisper load (2).
 fn sent(choice: u8) -> Checker {
-    let mut c = Checker::new("0.1.1");
+    let mut c = Checker::new("0.1.1", false);
     if choice % 3 == 2 {
-        c.sent_load(Role::Vad, key(1));
+        c.sent_load(Role::Vad, key(1), None);
     }
-    c.sent_load(Role::Whisper, key(2));
+    c.sent_load(Role::Whisper, key(2), None);
     c.sent_begin(1).unwrap();
     c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
     c.sent_cut(1, 0).unwrap();

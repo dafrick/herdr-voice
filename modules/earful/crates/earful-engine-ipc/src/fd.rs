@@ -211,6 +211,7 @@ pub(crate) fn send_with(
             &mut control,
             SendFlags::NOSIGNAL,
         ) {
+            Ok(0) if !bytes.is_empty() => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => break n,
             Err(Errno::INTR) => continue,
             Err(e) => return Err(e.into()),
@@ -224,6 +225,7 @@ pub(crate) fn send_with(
             &mut none,
             SendFlags::NOSIGNAL,
         ) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => sent += n,
             Err(Errno::INTR) => {}
             Err(e) => return Err(e.into()),

@@ -1,6 +1,10 @@
 //! The control messages and replies (design 5, 6): JSON objects tagged by `type`, read with unknown fields refused.
 //! [`ToWorker::parse`] and [`FromWorker::parse`] check each field's own limits; whether a reply fits what the
 //! service sent is [`crate::Checker`]'s job.
+//!
+//! Memory is bounded by the frame, not by these limits: serde builds a message before its counts and lengths are
+//! checked, and a frame holds at most 1 MiB ([`crate::frame::MAX_REPLY`]), so a message costs a small multiple of
+//! that at most.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +25,10 @@ pub const MAX_NAME: usize = 256;
 pub const MAX_DEVICES: usize = 16;
 /// The most inference threads a load may ask for.
 pub const MAX_THREADS: u32 = 256;
+/// The most entries in `ready`'s list of what is confined.
+pub const MAX_CONFINED: usize = 16;
+/// The highest Landlock ABI a worker may report.
+pub const MAX_LANDLOCK_ABI: u32 = 64;
 
 /// Which model a load is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +269,15 @@ fn at_most(value: &str, max: usize, what: &'static str) -> Result<(), MessageErr
     Ok(())
 }
 
+/// [`at_most`], and no control character: the service logs or shows these strings.
+fn plain(value: &str, max: usize, what: &'static str) -> Result<(), MessageError> {
+    at_most(value, max, what)?;
+    if value.chars().any(char::is_control) {
+        return Err(MessageError::ControlCharacter(what));
+    }
+    Ok(())
+}
+
 impl ToWorker {
     /// The message in a control frame's `body`.
     pub fn parse(body: &[u8]) -> Result<ToWorker, MessageError> {
@@ -300,18 +317,38 @@ impl FromWorker {
         let reply: FromWorker = json(body)?;
         match &reply {
             FromWorker::Ready(ready) => {
-                at_most(&ready.version, MAX_NAME, "version")?;
+                plain(&ready.version, MAX_NAME, "version")?;
                 if ready.devices.len() > MAX_DEVICES {
                     return Err(MessageError::TooLong("devices"));
                 }
                 for d in &ready.devices {
-                    at_most(&d.kind, MAX_NAME, "device kind")?;
-                    at_most(&d.name, MAX_NAME, "device name")?;
-                    at_most(&d.description, MAX_NAME, "device description")?;
+                    plain(&d.kind, MAX_NAME, "device kind")?;
+                    plain(&d.name, MAX_NAME, "device name")?;
+                    plain(&d.description, MAX_NAME, "device description")?;
+                }
+                let confined = &ready.sandbox.confined;
+                if confined.len() > MAX_CONFINED {
+                    return Err(MessageError::TooLong("confined"));
+                }
+                if confined
+                    .iter()
+                    .enumerate()
+                    .any(|(i, c)| confined[..i].contains(c))
+                {
+                    return Err(MessageError::Malformed("a confinement listed twice".into()));
+                }
+                if ready
+                    .sandbox
+                    .landlock_abi
+                    .is_some_and(|abi| abi == 0 || abi > MAX_LANDLOCK_ABI)
+                {
+                    return Err(MessageError::Malformed(
+                        "a Landlock ABI out of range".into(),
+                    ));
                 }
             }
             FromWorker::LoadFailed { message, .. } | FromWorker::Failed { message, .. } => {
-                at_most(message, MAX_MESSAGE, "message")?;
+                plain(message, MAX_MESSAGE, "message")?;
             }
             _ => {}
         }
@@ -472,6 +509,90 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    fn ready_with(confined: Vec<Confined>, landlock_abi: Option<u32>) -> Vec<u8> {
+        FromWorker::Ready(Ready {
+            version: "0.1.1".into(),
+            ipc: IPC_VERSION,
+            devices: vec![],
+            sandbox: Sandbox {
+                confined,
+                landlock_abi,
+            },
+        })
+        .to_body()
+    }
+
+    #[test]
+    fn the_sandbox_report_is_bounded() {
+        assert!(
+            FromWorker::parse(&ready_with(
+                vec![Confined::Reads, Confined::Writes],
+                Some(MAX_LANDLOCK_ABI)
+            ))
+            .is_ok()
+        );
+        assert!(matches!(
+            FromWorker::parse(&ready_with(vec![Confined::Reads, Confined::Reads], None)),
+            Err(MessageError::Malformed(_))
+        ));
+        assert!(matches!(
+            FromWorker::parse(&ready_with(vec![Confined::Reads; MAX_CONFINED + 1], None)),
+            Err(MessageError::TooLong("confined"))
+        ));
+        for abi in [0, MAX_LANDLOCK_ABI + 1] {
+            assert!(matches!(
+                FromWorker::parse(&ready_with(vec![], Some(abi))),
+                Err(MessageError::Malformed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn control_characters_are_refused_in_every_string_the_service_shows() {
+        let replies = [
+            FromWorker::Failed {
+                job: 1,
+                message: "a\u{1b}[31m".into(),
+            },
+            FromWorker::LoadFailed {
+                role: Role::Vad,
+                file: key(),
+                message: "line\nbreak".into(),
+            },
+        ];
+        for r in replies {
+            assert!(matches!(
+                FromWorker::parse(&r.to_body()),
+                Err(MessageError::ControlCharacter("message"))
+            ));
+        }
+        let ready = |version: &str, name: &str| {
+            FromWorker::Ready(Ready {
+                version: version.into(),
+                ipc: IPC_VERSION,
+                devices: vec![Device {
+                    kind: "vulkan".into(),
+                    name: name.into(),
+                    description: String::new(),
+                }],
+                sandbox: Sandbox {
+                    confined: vec![],
+                    landlock_abi: None,
+                },
+            })
+            .to_body()
+        };
+        assert!(matches!(
+            FromWorker::parse(&ready("0.1.1\r", "GPU")),
+            Err(MessageError::ControlCharacter("version"))
+        ));
+        assert!(matches!(
+            FromWorker::parse(&ready("0.1.1", "G\u{9b}PU")),
+            Err(MessageError::ControlCharacter("device name"))
+        ));
+        assert!(FromWorker::parse(&ready("0.1.1", "Intel(R) HD Graphics P630 (KBL GT2)")).is_ok());
     }
 
     #[test]
