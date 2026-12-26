@@ -5,9 +5,9 @@ push-blocking tests (`nightly-performance`).
 
 ## 0. Decisions (owner)
 
-- [ ] 0.1 The owner decides ADR 0024 and ADR 0025 and the open questions the design still lists as proposed
-  (Open Questions 1–3); the answers go into the design, and both records become Accepted (or Rejected), with
-  ADR 0007's and 0008's status lines `Superseded by …`, in this change's pull request before it merges (design 15)
+- [x] 0.1 The owner decides ADR 0024 and ADR 0025 and the open questions on the separate package and on
+  kernels without Landlock (decided 2026-12-26); the answers go into the design, and both records become Accepted,
+  with ADR 0007's and 0008's status lines `Superseded by …`, in this change's pull request (design 15)
 - [x] 0.2 Once the git hooks let Proposed records through (separate pull request), move `adr-0024.md` and
   `adr-0025.md` to `docs/adrs/0024-service-with-sandboxed-engine-worker.md` and
   `docs/adrs/0025-rust-program-with-engine-workers.md`, still Proposed, with 0007's and 0008's status lines
