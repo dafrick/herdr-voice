@@ -29,7 +29,8 @@ change is due as a proposal by 2027-03-31 and in a release by 2027-06-19.
 - **Crash isolation, supervised by the service.** The service starts, restarts (with backoff) and kills its worker;
   no process manager is involved. A crashed worker costs the dictation it was running (`error_model`), never the
   service; the next dictation gets a new worker. A model that crashes the engine three times in a row is refused
-  until its file changes. A crash on the GPU falls back to the CPU and transcribes that dictation again there once.
+  until its file changes. A crash on the GPU falls back to the CPU and transcribes that dictation again there once,
+  saves "Run on" as CPU and tells the person, with how to switch back.
   A broken install (missing or mismatched worker) ends a dictation with `error_internal` and fails `earful version
   --json`, so the mod's install check catches it; no worker problem fails `dictation.start`.
 - **Builds, one download.** The CPU and Vulkan builds become builds of the worker only: one service binary per
@@ -60,7 +61,8 @@ the engine crashes, only that dictation fails, with a message, and the next one 
   that OS adds one.
 - Running local cleanup models (llama.cpp) in a worker: `add-transcript-cleanup` decides that, though it can reuse
   this design.
-- A protocol change. Clients see the same methods, states and outcomes.
+- A protocol change beyond one new note. Clients see the same methods, states and outcomes; a GPU crash adds the
+  note `gpu_fallback` (design 9).
 
 ## Capabilities
 
@@ -94,8 +96,9 @@ These capabilities are still in pending changes, so this change is archived afte
   self-test.
 - Tests: `modules/earful/tests/perf/` (new metrics), `tests/models/` (through the worker), journeys (the crash
   journey), the fuzz targets (the service's reader of worker replies).
-- The mod: its install check reports a release whose worker is missing or mismatched (`mod/lib/install.js`).
+- The mod: its install check reports a release whose worker is missing or mismatched (`mod/lib/install.js`); the
+  control and popup show the `gpu_fallback` note.
 - Docs: `docs/architecture.md` §1 and §5, Earful's README (what the sandbox does, how to see its state, installing
   from source with the worker) and CONTRIBUTING (building and finding the worker), `modules/earful/CHANGELOG.md`.
 - Records: ADR 0024 supersedes ADR 0007; ADR 0025 supersedes ADR 0008.
-- Protocol: none.
+- Protocol: one new note code, `gpu_fallback` (a minor version).

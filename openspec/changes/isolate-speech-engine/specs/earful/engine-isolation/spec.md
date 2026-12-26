@@ -131,8 +131,7 @@ characters.
 ### Requirement: A worker crash costs one dictation
 When the worker crashes, exits, or breaks the protocol while it transcribes a dictation, the system SHALL end that
 dictation with `error_model` and a detail that the speech engine stopped, SHALL keep every other session and
-connection, and SHALL start a new worker for the next dictation. When the worker crashed on the GPU, the system SHALL
-use the CPU from then on and SHALL transcribe that dictation again on the CPU once, unless it was cancelled.
+connection, and SHALL start a new worker for the next dictation.
 
 #### Scenario: The engine aborts while transcribing
 - **GIVEN** a worker that aborts while it transcribes a dictation
@@ -140,10 +139,27 @@ use the CPU from then on and SHALL transcribe that dictation again on the CPU on
 - **THEN** it ends with `error_model`, the service keeps running and its connections stay open, and the next
   dictation is transcribed and delivered
 
+### Requirement: A GPU crash moves Earful to the CPU
+When the worker crashes on the GPU, the system SHALL use the CPU from then on, SHALL transcribe that dictation again
+on the CPU once unless it was cancelled, SHALL save `backend = "cpu"` in the config, and SHALL put the note
+`gpu_fallback` on the next outcome it reports. A job that passes its deadline SHALL NOT count as a GPU crash.
+
 #### Scenario: A crash on the GPU
 - **GIVEN** a GPU worker that crashes while it transcribes a dictation
 - **WHEN** that dictation is finished
-- **THEN** a CPU worker transcribes it and its text is delivered, and later dictations run on the CPU
+- **THEN** a CPU worker transcribes it and its text is delivered with the note `gpu_fallback`, the config holds
+  `backend = "cpu"`, and later dictations, and later starts of the service, run on the CPU
+
+#### Scenario: A crash on the GPU while cancelled
+- **GIVEN** a GPU worker that crashes while it transcribes a dictation that the person cancels meanwhile
+- **WHEN** the next dictation is finished
+- **THEN** the cancelled dictation is not transcribed again, and the next one runs on the CPU and carries the note
+  `gpu_fallback`
+
+#### Scenario: A slow GPU is not a crash
+- **GIVEN** a GPU worker whose job passes its deadline
+- **WHEN** the dictation ends with `error_model`
+- **THEN** `backend` in the config is unchanged and no outcome carries the note `gpu_fallback`
 
 ### Requirement: A job that never answers is ended
 Every model load SHALL have a deadline that grows with the model file's size, and every transcription job a
