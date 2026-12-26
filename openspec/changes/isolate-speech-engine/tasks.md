@@ -25,7 +25,9 @@ push-blocking tests (`nightly-performance`).
   one is at hand) and NVIDIA's driver, the files, folders and devices the loader and driver open during and after
   `devices()` and a first model run, and the thread count after `devices()`; whether a passed file under
   `/proc/self/fd` loads under Landlock without the models-folder rule; the cold first Stop to text with and without
-  a shader cache (design 4, 8)
+  a shader cache; for each worker build (CPU and Vulkan), that nothing above descriptor 2 is open and only one
+  thread runs at `main`'s entry when the service passes no descriptor, so no C or C++ static constructor keeps one
+  (design 2, 4, 8)
 - [ ] 1.3 Ask upstream (transcribe.cpp) for a load from a buffer, a reader or a descriptor, if 0.6.0's path load is
   all there is; with one, the worker needs neither the models-folder rule nor `/proc` (design 4)
 
@@ -47,10 +49,12 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed with one `close_range(3, u32::MAX, 0)`
-  through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block, under
-  `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as the
-  first step, in one thread, before anything holds an `OwnedFd`; the package `#![deny(unsafe_code)]` with
+- [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped
+  before the close; more than one thread refuses to run), then inherited descriptors closed with one
+  `close_range(3, u32::MAX, 0)` through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block,
+  under `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as
+  the first step, in one thread, before anything holds an `OwnedFd`, and only if no C or C++ static constructor
+  keeps a descriptor or starts a thread before `main` (task 1.2); the package `#![deny(unsafe_code)]` with
   `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` denied; a non-zero return, a
   `/proc/self/fd` that cannot be listed or a number above 2 left after it refuses to run), `setsid`, death signal and parent
   check, no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code (the shader
@@ -63,11 +67,20 @@ push-blocking tests (`nightly-performance`).
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
   driver or a model (design 13). Test first
-- [ ] 3.5 `suppress-check` fails when the worker's package holds more than one `unsafe_code` suppression, holds it
-  anywhere but on `close_inherited_descriptors` or at crate or module level, or has `unsafe` outside that
-  function's one block, and when another Earful crate's root is not `#![forbid(unsafe_code)]` (design 2). Tests
-  first, in `suppress.test.ts`: a second `unsafe` block, an `unsafe fn`, an `unsafe impl`, a crate-level `expect`,
-  the suppression moved to another function, and a service crate with `deny` instead of `forbid` each fail
+- [ ] 3.5 `suppress-check` over the worker's `src/` and the other packages' library and binary roots, not
+  `tests/`, `benches/`, `examples/`, build scripts or `fuzz/` (design 2): it fails when the worker's `src/` holds
+  more than one `unsafe_code` suppression, holds it at crate or module level or on another function than
+  `close_inherited_descriptors`, or has the `unsafe` keyword (outside comments, string and character literals)
+  outside that function's one block, and when another package's `src/lib.rs`, `src/main.rs` or `src/bin/*.rs` is not
+  `#![forbid(unsafe_code)]`. Tests first, in `suppress.test.ts`:
+  - each fails: a second `unsafe` block, an `unsafe fn`, an `unsafe impl`, an `unsafe extern` block,
+    `#[unsafe(no_mangle)]`, a crate-level `expect`, the suppression moved to another function, and a service
+    library root with `deny` instead of `forbid`;
+  - each passes: the allowed function with its `// SAFETY:` comment and `reason = "…"` string, a doc or line
+    comment and a string literal that mention unsafe, an integration test under another package's `tests/` that
+    uses `unsafe` (as `crates/earful/tests/x11_clipboard.rs` does) or has no `forbid`, and a fuzz target without
+    `forbid`;
+  - the check passes on a copy of today's `main`, which has no worker
 
 ## 4. The service
 
