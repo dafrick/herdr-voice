@@ -149,7 +149,7 @@ Every client with the token is trusted alike: it can start dictations, read and 
 way, as a page from it may be given the token, so only the config file sets it (`earful config set` writes the
 file) and the service reads it when it starts; `config.set` refuses it. The `return` sink's text (`event.result`,
 `result.last`) is not sanitised: remove control characters before you type it into a terminal, and join its line
-breaks unless the program there has bracketed paste on, as the `herdr-terminal` sink does.
+breaks into one line even inside a bracketed paste, as the `herdr-terminal` sink does.
 
 ## Privacy
 

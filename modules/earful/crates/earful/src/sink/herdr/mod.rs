@@ -3,8 +3,8 @@
 //!
 //! Delivery: start `hc connect`, `hello {framed: true}`, `terminal.get` for the terminal's size,
 //! `terminal.attach` at exactly that size with no history, read the first paint for the last `CSI ?2004h/l`,
-//! send the sanitised text as one DATA frame (a bracketed paste when the program turned it on, else typed as one
-//! line), confirm with a `terminal.get` round trip, and CLOSE. It never sends FOCUS or RESIZE and never types a
+//! send the sanitised text as one line in one DATA frame (a bracketed paste when the program turned it on, else
+//! typed), confirm with a `terminal.get` round trip, and CLOSE. It never sends FOCUS or RESIZE and never types a
 //! carriage return; it never uses `terminal.send` or `terminal.keys`, which press Enter (ADR 0011, ADR 0012).
 //! Text over 64 KiB, a terminal that is gone and an insert that fails go to the clipboard instead.
 
@@ -150,7 +150,8 @@ impl<C: Connector> HerdrSink<C> {
             .map_err(|_| InsertError::Failed)?;
         }
         // Right before the write, take what else the program printed: it may have just turned bracketed paste
-        // off (a command that reads a line). What it prints after this cannot be seen in time (design 7).
+        // off (a command that reads a line). What it prints after this cannot be seen in time (design 7); since
+        // the text is one line, a wrong guess cannot send a line break.
         loop {
             match conn.next_stream_frame(Instant::now()) {
                 Ok(frame) if frame.channel != channel => {}
@@ -161,18 +162,20 @@ impl<C: Connector> HerdrSink<C> {
                 Err(RecvError::Closed) => return Err(InsertError::Gone),
             }
         }
-        let (payload, mut notes) = if mode.on() {
-            (text::bracket(text), Vec::new())
+        // Always one line, paste or not: a program can take a pasted line break as Enter too (always-join-lines
+        // design 1). The paste mode only picks the wrapper.
+        let (line, joined) = text::join_lines(text);
+        let mut notes = if joined {
+            vec![note(NoteCode::JoinedLines)]
         } else {
-            let (line, joined) = text::join_lines(text);
-            let notes = if joined {
-                vec![note(NoteCode::JoinedLines)]
-            } else {
-                Vec::new()
-            };
-            (line, notes)
+            Vec::new()
         };
-        debug_assert!(!payload.contains('\r'), "a carriage return would submit");
+        debug_assert!(!line.contains(['\r', '\n']), "a line break would submit");
+        let payload = if mode.on() {
+            text::bracket(&line)
+        } else {
+            line
+        };
         conn.send(&Outgoing::Data {
             channel,
             payload: payload.into_bytes(),
@@ -267,7 +270,7 @@ impl<C: Connector> Sink for HerdrSink<C> {
         let Some(address) = opts.target.and_then(address) else {
             return fallback(self.clipboard.as_ref(), text, Reason::TargetGone);
         };
-        if clean.is_empty() {
+        if text::join_lines(&clean).0.is_empty() {
             return delivery(OutcomeCode::Inserted);
         }
         match self.insert(&address, &clean) {

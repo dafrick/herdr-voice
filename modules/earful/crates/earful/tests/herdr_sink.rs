@@ -354,12 +354,15 @@ fn a_fake_agent_gets_one_bracketed_paste_and_no_enter() {
     let size = core.size(&agent);
 
     let text = "Fix the parser\nand add a test\x1b[201~\x1b[31m\x07\r\n";
-    assert_eq!(deliver(&sink, &agent, text), inserted(vec![]));
+    assert_eq!(deliver(&sink, &agent, text), inserted(vec![joined()]));
 
-    let want = "\x1b[200~Fix the parser\nand add a test[201~[31m\n\x1b[201~";
+    let want = "\x1b[200~Fix the parser and add a test[201~[31m\x1b[201~";
     let got = recorded(&out, want.len());
     assert_eq!(String::from_utf8_lossy(&got), want);
-    assert!(!got.contains(&b'\r'), "no carriage return");
+    assert!(
+        !got.contains(&b'\r') && !got.contains(&b'\n'),
+        "no line break"
+    );
     assert_eq!(core.size(&agent), size, "not resized");
     assert!(
         !core.file("agent.bin.winch").exists(),
@@ -392,7 +395,7 @@ fn without_bracketed_paste_the_agent_gets_one_typed_line() {
 }
 
 #[test]
-fn a_shell_with_bracketed_paste_holds_the_lines_without_running_them() {
+fn a_shell_with_bracketed_paste_gets_one_line_it_does_not_run() {
     let Some(core) = Core::start() else { return };
     let Some(bash) = interactive_bash() else {
         return;
@@ -403,14 +406,17 @@ fn a_shell_with_bracketed_paste_holds_the_lines_without_running_them() {
 
     assert_eq!(
         deliver(&sink, &shell, "echo snk-ran-$((6*7))\necho second"),
-        inserted(vec![])
+        inserted(vec![joined()])
     );
     wait_until("the paste shows", || {
         core.screen(&shell).contains("echo second")
     });
     std::thread::sleep(Duration::from_millis(300));
     let screen = core.screen(&shell);
-    assert!(screen.contains("snk$ echo snk-ran-$((6*7))"), "{screen}");
+    assert!(
+        screen.contains("snk$ echo snk-ran-$((6*7)) echo second"),
+        "{screen}"
+    );
     assert!(!screen.contains("snk-ran-42"), "the shell ran it: {screen}");
     assert_eq!(core.size(&shell), size);
 }
@@ -530,8 +536,11 @@ fn a_terminal_on_a_joined_machine_gets_the_paste() {
     let (agent, out) = local.agent(Some("box"), "remote.bin", true);
     assert!(agent.starts_with("box/"), "{agent}");
     let (sink, _) = sink(&local);
-    assert_eq!(deliver(&sink, &agent, "over\nthere"), inserted(vec![]));
-    let want = "\x1b[200~over\nthere\x1b[201~";
+    assert_eq!(
+        deliver(&sink, &agent, "over\nthere"),
+        inserted(vec![joined()])
+    );
+    let want = "\x1b[200~over there\x1b[201~";
     assert_eq!(String::from_utf8_lossy(&recorded(&out, want.len())), want);
     assert!(!local.file("remote.bin.winch").exists());
 }

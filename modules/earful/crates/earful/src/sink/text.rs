@@ -1,5 +1,5 @@
 //! Preparing text for insertion (text-delivery spec): control characters removed, the 64 KiB limit, and line
-//! breaks joined for targets without bracketed paste.
+//! breaks joined into one line for every terminal.
 
 /// The largest text a sink inserts, in bytes of UTF-8; larger text falls back to the clipboard (`too_large`).
 pub const MAX_INSERT_BYTES: usize = 64 * 1024;
@@ -60,12 +60,33 @@ pub fn too_large(text: &str) -> bool {
     text.len() > MAX_INSERT_BYTES
 }
 
-/// Sanitised `text` as one typed line, for a target without bracketed paste, where a typed line break would act
-/// as Enter: each line break becomes a space, and so does each tab (a typed tab would complete in a shell).
-/// Returns the line and whether any line break was joined (note `joined_lines`).
+/// Sanitised `text` as one line, for every terminal delivery, since a line break can act as Enter even inside a
+/// bracketed paste (always-join-lines design 1). Each run of line breaks, with the spaces and tabs next to it,
+/// becomes one space; a run at the start or end is removed; every other tab becomes a space (a typed tab would
+/// complete in a shell). Returns the line and whether two lines were joined (note `joined_lines`).
 pub fn join_lines(text: &str) -> (String, bool) {
-    let joined = text.contains('\n');
-    (text.replace(['\n', '\t'], " "), joined)
+    let blank = |c: char| c == ' ' || c == '\t';
+    let parts: Vec<&str> = text.split('\n').collect();
+    let last = parts.len() - 1;
+    let lines: Vec<&str> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            // Only the blanks next to a line break belong to it.
+            let part = if i > 0 {
+                part.trim_start_matches(blank)
+            } else {
+                part
+            };
+            if i < last {
+                part.trim_end_matches(blank)
+            } else {
+                part
+            }
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    (lines.join(" ").replace('\t', " "), lines.len() > 1)
 }
 
 /// Sanitised `text` as one bracketed paste.
@@ -149,12 +170,43 @@ mod tests {
 
     #[test]
     fn join_lines_replaces_each_break_with_a_space() {
-        assert_eq!(
-            join_lines("one\ntwo\n\nthree"),
-            ("one two  three".into(), true)
-        );
+        assert_eq!(join_lines("one\ntwo"), ("one two".into(), true));
         assert_eq!(join_lines("one\ttwo"), ("one two".into(), false));
         assert_eq!(join_lines("one line"), ("one line".into(), false));
+        assert_eq!(
+            join_lines(" four"),
+            (" four".into(), false),
+            "spaces without a break stay"
+        );
+    }
+
+    #[test]
+    fn join_lines_collapses_runs_of_breaks_and_blank_lines() {
+        assert_eq!(
+            join_lines(&sanitize("one\r\ntwo\n\n\nthree\r\rfour")),
+            ("one two three four".into(), true)
+        );
+        assert_eq!(
+            join_lines("a \n \t\n b"),
+            ("a b".into(), true),
+            "the spaces and tabs around a break are part of it"
+        );
+    }
+
+    #[test]
+    fn join_lines_drops_breaks_at_the_ends_without_a_note() {
+        assert_eq!(join_lines("done\n"), ("done".into(), false));
+        assert_eq!(join_lines(&sanitize("done\r\n")), ("done".into(), false));
+        assert_eq!(join_lines("\n\n start \n"), ("start".into(), false));
+        assert_eq!(join_lines("\n"), (String::new(), false));
+        assert_eq!(join_lines("one\ntwo\n"), ("one two".into(), true));
+    }
+
+    #[test]
+    fn joined_text_holds_nothing_that_acts_as_enter() {
+        let (line, _) = join_lines(&sanitize("a\r\nb\rc\u{2028}d\u{2029}e\u{85}f\x0bg\x0ch\n"));
+        assert_eq!(line, "a b c d efgh", "NEL, VT and FF are dropped");
+        assert!(!line.contains(['\r', '\n']), "{line:?}");
     }
 
     #[test]

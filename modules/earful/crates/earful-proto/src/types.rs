@@ -258,7 +258,7 @@ pub enum Reason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteCode {
-    /// Line breaks were replaced by spaces because the terminal had no bracketed paste.
+    /// Line breaks were replaced by spaces: text is always delivered into a terminal as one line.
     JoinedLines,
     /// The microphone went away during recording; what was captured was delivered.
     MicLost,

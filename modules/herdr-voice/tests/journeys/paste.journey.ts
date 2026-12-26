@@ -1,6 +1,6 @@
 // Journey J1.3 "When it can't paste as is" (add-voice-dictation task 10.3; herdr-app-ui spec "Notifications in
 // the control", text-delivery spec, ADR 0012): the text lands where it should, or the person is told where it went.
-// Paths: pasted with its line breaks, no speech, the pane closed ("Copied to clipboard", then Insert elsewhere),
+// Paths: pasted as one line (always-join-lines), no speech, the pane closed ("Copied to clipboard", then Insert elsewhere),
 // no clipboard either ("Couldn't copy · text kept", then Show), and line breaks joined for a program without
 // bracketed paste.
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
@@ -50,10 +50,9 @@ test.describe("J1.3 When it can't paste as is", () => {
     const terminal = await agentReady(herdr, journey);
     await record(herdr, journey);
     await journey.you("finish", "You speak two sentences, then press Ctrl+Space again", { branch: "pane open" }, () => herdr.key("space", "Control_L"));
-    await journey.outcome("pasted", "Both lines are in the agent's input as one paste, nothing sent, no notification", async () => {
-      await expect(herdr).toShowInMod(mod, "inserted");
-      await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader");
-      await expect(herdr).toShowInTerminal(terminal, "then run the tests");
+    await journey.outcome("pasted", "Both sentences are in the agent's input as one line in one paste, nothing sent; the mic says “Joined into one line”", async () => {
+      await expect(herdr).toShowInMod(mod, "Joined into one line");
+      await expect(herdr).toShowInTerminal(terminal, "> Rename the config loader then run the tests");
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
       await expect(herdr).toShowNoNotes();
     });
@@ -89,10 +88,10 @@ test.describe("J1.3 When it can't paste as is", () => {
       other = await openAgent(herdr);
     });
     await journey.you("click-insert", "You click Insert on the mic's warning", () => clickMic(herdr, "right"));
-    await journey.outcome("inserted-elsewhere", "The text is in the new agent's input, not sent", async () => {
-      await expect(herdr).toShowInTerminal(other, "> Rename the config loader");
+    await journey.outcome("inserted-elsewhere", "The text is in the new agent's input as one line, not sent; the mic says “Joined into one line”", async () => {
+      await expect(herdr).toShowInTerminal(other, "> Rename the config loader then run the tests");
       await expect(herdr).not.toShowInTerminal(other, "sent:");
-      await expect(herdr).toShowInMod(mod, "inserted");
+      await expect(herdr).toShowInMod(mod, "Joined into one line");
     });
   });
 
@@ -155,7 +154,7 @@ test.describe("J1.3 When it can't paste as is", () => {
         await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓", { keep: true });
       });
       await journey.outcome("inserted-focused", "The text is in the focused agent's input, not sent; the button says “Inserted ✓”", async () => {
-        await expect(herdr).toShowInTerminal(other, "> Rename the config loader");
+        await expect(herdr).toShowInTerminal(other, "> Rename the config loader then run the tests");
         await expect(herdr).not.toShowInTerminal(other, "sent:");
         await expect(herdr).toShowInMod(`${mod}/popup`, "Inserted ✓");
         // "Inserted ✓" shows even when the step after the insert failed (review of #60): the footer must be clear.
