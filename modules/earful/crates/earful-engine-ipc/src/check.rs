@@ -1,0 +1,768 @@
+//! The service's check of every reply (design 5: trust runs one way). The worker is the process a hostile model may
+//! control, so the service records what it sent and [`Checker::check`] refuses any reply that does not fit it: one
+//! it did not ask for, out of order, times outside the audio, or more text and segments than speech produces.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::io::Read;
+
+use crate::MessageError;
+use crate::audio::SAMPLE_RATE;
+use crate::frame::{FrameError, Reader, read_frame};
+use crate::message::{FileKey, FromWorker, IPC_VERSION, Role};
+
+/// Characters of text per second of audio: about what fast speech produces. The transcript is a compromised
+/// worker's only way out (design 4), so the bound is tight.
+pub const CHARS_PER_SECOND: u64 = 25;
+/// Characters allowed per job on top of [`CHARS_PER_SECOND`].
+pub const CHARS_PER_JOB: u64 = 64;
+/// Whisper segments per second of audio, and per job on top.
+pub const SEGMENTS_PER_SECOND: u64 = 1;
+pub const SEGMENTS_PER_JOB: u64 = 4;
+
+/// A reply the service refuses. Each is treated as a crash: the worker is killed and the job fails (design 10).
+#[derive(Debug)]
+pub enum Violation {
+    Frame(FrameError),
+    Message(MessageError),
+    /// A reply before `ready`, or a second `ready`.
+    NotReady,
+    AgainReady,
+    /// A worker of another Earful version or IPC version.
+    Version {
+        version: String,
+        ipc: u32,
+    },
+    /// A load reply for no load, or not for the oldest one waiting.
+    UnexpectedLoad,
+    /// A reply for a job the service never began or that has ended.
+    UnknownJob(u64),
+    /// A reply for a job that is not the oldest one running, or for a segment that is not the next one closed.
+    OutOfOrder,
+    /// `done` before every closed segment has its reply, or before `finish`; `cancelled` without a cancel.
+    Early,
+    /// A span or segment time outside the closed segment's audio, or ending before it starts.
+    OutsideAudio,
+    TooMuchText,
+    TooManySegments,
+    /// A control character in the text (Whisper produces none; a terminal would act on them).
+    ControlCharacter,
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Violation::Frame(e) => write!(f, "{e}"),
+            Violation::Message(e) => write!(f, "{e}"),
+            Violation::NotReady => write!(f, "a reply before ready"),
+            Violation::AgainReady => write!(f, "a second ready"),
+            Violation::Version { version, ipc } => {
+                write!(f, "a worker of version {version} (IPC {ipc})")
+            }
+            Violation::UnexpectedLoad => write!(f, "a load reply for no load waiting"),
+            Violation::UnknownJob(job) => write!(f, "a reply for unknown job {job}"),
+            Violation::OutOfOrder => write!(f, "a reply out of order"),
+            Violation::Early => write!(f, "a job ended before its replies"),
+            Violation::OutsideAudio => write!(f, "times outside the audio"),
+            Violation::TooMuchText => write!(f, "more text than the audio can hold"),
+            Violation::TooManySegments => write!(f, "more segments than the audio can hold"),
+            Violation::ControlCharacter => write!(f, "a control character in the text"),
+        }
+    }
+}
+
+impl std::error::Error for Violation {}
+
+/// A use of the checker that does not fit what was sent before: a bug in the service, not the worker.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Misuse(pub &'static str);
+
+#[derive(Debug)]
+struct Closed {
+    seq: u32,
+    start: u64,
+    end: u64,
+}
+
+#[derive(Debug)]
+struct Job {
+    id: u64,
+    /// The next audio frame's sequence number, and each frame's end since the last cut.
+    next_seq: u32,
+    frames: VecDeque<(u32, u64)>,
+    /// Samples sent, and where the audio not cut yet starts.
+    samples: u64,
+    open_start: u64,
+    /// Closed segments without a reply, oldest first.
+    closed: VecDeque<Closed>,
+    /// Samples of the closed segments answered so far, and the text and segments in their replies.
+    answered: u64,
+    chars: u64,
+    segments: u64,
+    finished: bool,
+    cancelled: bool,
+}
+
+/// What the service sent, and the check of the worker's replies against it.
+#[derive(Debug)]
+pub struct Checker {
+    version: String,
+    ready: bool,
+    loads: VecDeque<(Role, FileKey)>,
+    jobs: VecDeque<Job>,
+    last_job: Option<u64>,
+}
+
+impl Checker {
+    /// A checker for a worker that must report Earful `version`.
+    pub fn new(version: &str) -> Self {
+        Checker {
+            version: version.to_owned(),
+            ready: false,
+            loads: VecDeque::new(),
+            jobs: VecDeque::new(),
+            last_job: None,
+        }
+    }
+
+    pub fn sent_load(&mut self, role: Role, file: FileKey) {
+        self.loads.push_back((role, file));
+    }
+
+    /// A new job; ids only grow.
+    pub fn sent_begin(&mut self, job: u64) -> Result<(), Misuse> {
+        if self.last_job.is_some_and(|last| job <= last) {
+            return Err(Misuse("job ids must grow"));
+        }
+        self.last_job = Some(job);
+        self.jobs.push_back(Job {
+            id: job,
+            next_seq: 0,
+            frames: VecDeque::new(),
+            samples: 0,
+            open_start: 0,
+            closed: VecDeque::new(),
+            answered: 0,
+            chars: 0,
+            segments: 0,
+            finished: false,
+            cancelled: false,
+        });
+        Ok(())
+    }
+
+    fn job_mut(&mut self, job: u64) -> Result<&mut Job, Misuse> {
+        self.jobs
+            .iter_mut()
+            .find(|j| j.id == job)
+            .ok_or(Misuse("no such job"))
+    }
+
+    /// An audio frame of `samples` samples.
+    pub fn sent_audio(&mut self, job: u64, seq: u32, samples: usize) -> Result<(), Misuse> {
+        let j = self.job_mut(job)?;
+        if j.finished || seq != j.next_seq {
+            return Err(Misuse("audio out of order or after finish"));
+        }
+        j.next_seq = seq.checked_add(1).ok_or(Misuse("too many audio frames"))?;
+        j.samples += samples as u64;
+        let end = j.samples;
+        j.frames.push_back((seq, end));
+        Ok(())
+    }
+
+    /// A cut after frame `seq`.
+    pub fn sent_cut(&mut self, job: u64, seq: u32) -> Result<(), Misuse> {
+        let j = self.job_mut(job)?;
+        if j.finished {
+            return Err(Misuse("cut after finish"));
+        }
+        let at = j
+            .frames
+            .iter()
+            .position(|&(s, _)| s == seq)
+            .ok_or(Misuse("cut at a frame not sent since the last cut"))?;
+        let end = j.frames[at].1;
+        j.frames.drain(..=at);
+        j.closed.push_back(Closed {
+            seq,
+            start: j.open_start,
+            end,
+        });
+        j.open_start = end;
+        Ok(())
+    }
+
+    /// No more audio: what is not cut yet, if anything, is the last closed segment.
+    pub fn sent_finish(&mut self, job: u64) -> Result<(), Misuse> {
+        let j = self.job_mut(job)?;
+        if j.finished {
+            return Err(Misuse("finish twice"));
+        }
+        if let Some(&(seq, end)) = j.frames.back() {
+            j.frames.clear();
+            j.closed.push_back(Closed {
+                seq,
+                start: j.open_start,
+                end,
+            });
+            j.open_start = end;
+        }
+        j.finished = true;
+        Ok(())
+    }
+
+    pub fn sent_cancel(&mut self, job: u64) -> Result<(), Misuse> {
+        self.job_mut(job)?.cancelled = true;
+        Ok(())
+    }
+
+    /// Whether a job is still waiting for replies.
+    pub fn running(&self, job: u64) -> bool {
+        self.jobs.iter().any(|j| j.id == job)
+    }
+
+    /// Reads one reply frame from `r` and checks it.
+    pub fn read<R: Read>(&mut self, r: &mut R) -> Result<FromWorker, Violation> {
+        let frame = read_frame(r, Reader::Service).map_err(Violation::Frame)?;
+        self.check(&frame.body)
+    }
+
+    /// The reply in a reply frame's `body`, if it fits what was sent.
+    pub fn check(&mut self, body: &[u8]) -> Result<FromWorker, Violation> {
+        let reply = FromWorker::parse(body).map_err(Violation::Message)?;
+        if !self.ready {
+            let FromWorker::Ready(ready) = &reply else {
+                return Err(Violation::NotReady);
+            };
+            if ready.version != self.version || ready.ipc != IPC_VERSION {
+                return Err(Violation::Version {
+                    version: ready.version.clone(),
+                    ipc: ready.ipc,
+                });
+            }
+            self.ready = true;
+            return Ok(reply);
+        }
+        match &reply {
+            FromWorker::Ready(_) => return Err(Violation::AgainReady),
+            FromWorker::Loaded(loaded) => self.load_answered(loaded.role, loaded.file)?,
+            FromWorker::LoadFailed { role, file, .. } => self.load_answered(*role, *file)?,
+            FromWorker::Segment(segment) => {
+                let j = self.front(segment.job)?;
+                let closed = j.closed.front().ok_or(Violation::OutOfOrder)?;
+                if closed.seq != segment.seq {
+                    return Err(Violation::OutOfOrder);
+                }
+                let inside = |start: u64, end: u64| {
+                    closed.start <= start && start <= end && end <= closed.end
+                };
+                if !inside(segment.span.start, segment.span.end)
+                    || !segment.pieces.iter().all(|p| inside(p.start, p.end))
+                {
+                    return Err(Violation::OutsideAudio);
+                }
+                let answered = j.answered + (closed.end - closed.start);
+                let mut chars = j.chars;
+                for p in &segment.pieces {
+                    if p.text.chars().any(char::is_control) {
+                        return Err(Violation::ControlCharacter);
+                    }
+                    chars += p.text.chars().count() as u64;
+                }
+                if chars > CHARS_PER_JOB + (CHARS_PER_SECOND * answered).div_ceil(SAMPLE_RATE) {
+                    return Err(Violation::TooMuchText);
+                }
+                let segments = j.segments + segment.pieces.len() as u64;
+                if segments
+                    > SEGMENTS_PER_JOB + (SEGMENTS_PER_SECOND * answered).div_ceil(SAMPLE_RATE)
+                {
+                    return Err(Violation::TooManySegments);
+                }
+                j.answered = answered;
+                j.chars = chars;
+                j.segments = segments;
+                j.closed.pop_front();
+            }
+            FromWorker::NoSpeech { job, seq } => {
+                let j = self.front(*job)?;
+                let closed = j.closed.front().ok_or(Violation::OutOfOrder)?;
+                if closed.seq != *seq {
+                    return Err(Violation::OutOfOrder);
+                }
+                j.answered += closed.end - closed.start;
+                j.closed.pop_front();
+            }
+            FromWorker::Done { job } => {
+                let j = self.front(*job)?;
+                if !j.finished || !j.closed.is_empty() {
+                    return Err(Violation::Early);
+                }
+                self.jobs.pop_front();
+            }
+            FromWorker::Cancelled { job } => {
+                if !self.front(*job)?.cancelled {
+                    return Err(Violation::Early);
+                }
+                self.jobs.pop_front();
+            }
+            FromWorker::Failed { job, .. } => {
+                self.front(*job)?;
+                self.jobs.pop_front();
+            }
+            FromWorker::Stats(_) => {}
+        }
+        Ok(reply)
+    }
+
+    fn load_answered(&mut self, role: Role, file: FileKey) -> Result<(), Violation> {
+        if self.loads.front() != Some(&(role, file)) {
+            return Err(Violation::UnexpectedLoad);
+        }
+        self.loads.pop_front();
+        Ok(())
+    }
+
+    /// The oldest running job, which must be `job`.
+    fn front(&mut self, job: u64) -> Result<&mut Job, Violation> {
+        if !self.jobs.iter().any(|j| j.id == job) {
+            return Err(Violation::UnknownJob(job));
+        }
+        match self.jobs.front_mut() {
+            Some(j) if j.id == job => Ok(j),
+            _ => Err(Violation::OutOfOrder),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{Kind, encode};
+    use crate::message::*;
+
+    const VERSION: &str = "0.1.1";
+
+    fn key(n: u64) -> FileKey {
+        FileKey {
+            dev: 1,
+            ino: n,
+            size: 3,
+            ctime: 4,
+            ctime_nsec: 5,
+            mtime: 6,
+            mtime_nsec: 7,
+        }
+    }
+
+    fn ready_body(version: &str, ipc: u32) -> Vec<u8> {
+        FromWorker::Ready(Ready {
+            version: version.into(),
+            ipc,
+            devices: vec![],
+            sandbox: Sandbox {
+                confined: vec![Confined::Syscalls],
+                landlock_abi: Some(6),
+            },
+        })
+        .to_body()
+    }
+
+    fn ready() -> Checker {
+        let mut c = Checker::new(VERSION);
+        c.check(&ready_body(VERSION, IPC_VERSION)).unwrap();
+        c
+    }
+
+    /// A job with `seconds` of audio in one frame, finished.
+    fn finished(c: &mut Checker, job: u64, seconds: u64) {
+        c.sent_begin(job).unwrap();
+        c.sent_audio(job, 0, (seconds * SAMPLE_RATE) as usize)
+            .unwrap();
+        c.sent_finish(job).unwrap();
+    }
+
+    fn segment(job: u64, seq: u32, span: (u64, u64), pieces: &[(&str, u64, u64)]) -> Vec<u8> {
+        FromWorker::Segment(Segment {
+            job,
+            seq,
+            span: Span {
+                start: span.0,
+                end: span.1,
+            },
+            pieces: pieces
+                .iter()
+                .map(|&(t, s, e)| Piece {
+                    text: t.into(),
+                    start: s,
+                    end: e,
+                })
+                .collect(),
+        })
+        .to_body()
+    }
+
+    #[test]
+    fn a_whole_job_passes() {
+        let mut c = ready();
+        c.sent_load(Role::Vad, key(1));
+        c.sent_load(Role::Whisper, key(2));
+        let loaded = |role, n| {
+            FromWorker::Loaded(Loaded {
+                role,
+                file: key(n),
+                backend: Backend::Cpu,
+                multilingual: false,
+            })
+            .to_body()
+        };
+        c.check(&loaded(Role::Vad, 1)).unwrap();
+        c.check(&loaded(Role::Whisper, 2)).unwrap();
+        finished(&mut c, 1, 5);
+        c.check(&segment(
+            1,
+            0,
+            (8_000, 72_000),
+            &[(" Hello there.", 8_000, 40_000), (" Bye.", 40_000, 72_000)],
+        ))
+        .unwrap();
+        assert!(c.running(1));
+        c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+        assert!(!c.running(1));
+    }
+
+    #[test]
+    fn nothing_comes_before_ready_and_ready_comes_once() {
+        let mut c = Checker::new(VERSION);
+        assert!(matches!(
+            c.check(&FromWorker::Done { job: 1 }.to_body()),
+            Err(Violation::NotReady)
+        ));
+        let mut c = ready();
+        assert!(matches!(
+            c.check(&ready_body(VERSION, IPC_VERSION)),
+            Err(Violation::AgainReady)
+        ));
+    }
+
+    #[test]
+    fn a_worker_of_another_version_is_refused() {
+        let mut c = Checker::new(VERSION);
+        assert!(matches!(
+            c.check(&ready_body("0.1.0", IPC_VERSION)),
+            Err(Violation::Version { .. })
+        ));
+        let mut c = Checker::new(VERSION);
+        assert!(matches!(
+            c.check(&ready_body(VERSION, IPC_VERSION + 1)),
+            Err(Violation::Version { .. })
+        ));
+    }
+
+    #[test]
+    fn a_load_reply_must_answer_the_oldest_load() {
+        let mut c = ready();
+        let failed = |role, n| {
+            FromWorker::LoadFailed {
+                role,
+                file: key(n),
+                message: "no".into(),
+            }
+            .to_body()
+        };
+        assert!(matches!(
+            c.check(&failed(Role::Whisper, 1)),
+            Err(Violation::UnexpectedLoad)
+        ));
+        c.sent_load(Role::Whisper, key(1));
+        c.sent_load(Role::Whisper, key(2));
+        assert!(matches!(
+            c.check(&failed(Role::Whisper, 2)),
+            Err(Violation::UnexpectedLoad)
+        ));
+        assert!(matches!(
+            c.check(&failed(Role::Vad, 1)),
+            Err(Violation::UnexpectedLoad)
+        ));
+        c.check(&failed(Role::Whisper, 1)).unwrap();
+        c.check(&failed(Role::Whisper, 2)).unwrap();
+    }
+
+    #[test]
+    fn replies_for_unknown_or_ended_jobs_are_refused() {
+        let mut c = ready();
+        assert!(matches!(
+            c.check(&FromWorker::Done { job: 9 }.to_body()),
+            Err(Violation::UnknownJob(9))
+        ));
+        finished(&mut c, 1, 1);
+        c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body())
+            .unwrap();
+        c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+        assert!(matches!(
+            c.check(&FromWorker::Done { job: 1 }.to_body()),
+            Err(Violation::UnknownJob(1))
+        ));
+        assert!(matches!(
+            c.check(
+                &FromWorker::Failed {
+                    job: 1,
+                    message: String::new()
+                }
+                .to_body()
+            ),
+            Err(Violation::UnknownJob(1))
+        ));
+    }
+
+    #[test]
+    fn replies_out_of_order_are_refused() {
+        let mut c = ready();
+        finished(&mut c, 1, 1);
+        finished(&mut c, 2, 1);
+        // Job 2's reply while job 1 runs.
+        assert!(matches!(
+            c.check(&FromWorker::NoSpeech { job: 2, seq: 0 }.to_body()),
+            Err(Violation::OutOfOrder)
+        ));
+        // A segment reply for a frame that closed no segment.
+        assert!(matches!(
+            c.check(&FromWorker::NoSpeech { job: 1, seq: 1 }.to_body()),
+            Err(Violation::OutOfOrder)
+        ));
+        c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body())
+            .unwrap();
+        // A second reply for the same segment.
+        assert!(matches!(
+            c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body()),
+            Err(Violation::OutOfOrder)
+        ));
+    }
+
+    #[test]
+    fn closed_segments_are_answered_in_order() {
+        let mut c = ready();
+        c.sent_begin(1).unwrap();
+        c.sent_audio(1, 0, 16_000).unwrap();
+        c.sent_audio(1, 1, 16_000).unwrap();
+        c.sent_cut(1, 1).unwrap();
+        c.sent_audio(1, 2, 16_000).unwrap();
+        c.sent_finish(1).unwrap();
+        assert!(matches!(
+            c.check(&segment(1, 2, (32_000, 48_000), &[])),
+            Err(Violation::OutOfOrder)
+        ));
+        c.check(&segment(1, 1, (0, 32_000), &[("a", 0, 32_000)]))
+            .unwrap();
+        // The second segment's times start where the cut was.
+        assert!(matches!(
+            c.check(&segment(1, 2, (0, 48_000), &[])),
+            Err(Violation::OutsideAudio)
+        ));
+        c.check(&segment(1, 2, (32_000, 48_000), &[("b", 32_000, 48_000)]))
+            .unwrap();
+        c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+    }
+
+    #[test]
+    fn done_before_the_last_reply_or_before_finish_is_refused() {
+        let mut c = ready();
+        finished(&mut c, 1, 1);
+        assert!(matches!(
+            c.check(&FromWorker::Done { job: 1 }.to_body()),
+            Err(Violation::Early)
+        ));
+        let mut c = ready();
+        c.sent_begin(1).unwrap();
+        c.sent_audio(1, 0, 16_000).unwrap();
+        assert!(matches!(
+            c.check(&FromWorker::Done { job: 1 }.to_body()),
+            Err(Violation::Early)
+        ));
+    }
+
+    #[test]
+    fn a_job_without_audio_is_done_without_a_segment() {
+        let mut c = ready();
+        c.sent_begin(1).unwrap();
+        c.sent_finish(1).unwrap();
+        assert!(matches!(
+            c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body()),
+            Err(Violation::OutOfOrder)
+        ));
+        c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+    }
+
+    #[test]
+    fn cancelled_needs_a_cancel_and_failed_ends_any_job() {
+        let mut c = ready();
+        finished(&mut c, 1, 1);
+        assert!(matches!(
+            c.check(&FromWorker::Cancelled { job: 1 }.to_body()),
+            Err(Violation::Early)
+        ));
+        c.sent_cancel(1).unwrap();
+        c.check(&FromWorker::Cancelled { job: 1 }.to_body())
+            .unwrap();
+        c.sent_begin(2).unwrap();
+        c.check(
+            &FromWorker::Failed {
+                job: 2,
+                message: "unknown mode".into(),
+            }
+            .to_body(),
+        )
+        .unwrap();
+        assert!(!c.running(2));
+    }
+
+    #[test]
+    fn times_outside_the_audio_are_refused() {
+        let audio = SAMPLE_RATE * 2;
+        for (span, pieces) in [
+            ((0, audio + 1), vec![]),
+            ((10, 5), vec![]),
+            ((0, audio), vec![("a", 0, audio + 1)]),
+            ((0, audio), vec![("a", 20, 10)]),
+        ] {
+            let mut c = ready();
+            finished(&mut c, 1, 2);
+            assert!(
+                matches!(
+                    c.check(&segment(1, 0, span, &pieces)),
+                    Err(Violation::OutsideAudio)
+                ),
+                "{span:?} {pieces:?}"
+            );
+        }
+        let mut c = ready();
+        finished(&mut c, 1, 2);
+        c.check(&segment(
+            1,
+            0,
+            (0, audio),
+            &[("a", 0, audio), ("", audio, audio)],
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn text_is_bounded_by_the_audio_at_and_past_the_limit() {
+        for seconds in [1u64, 10, 300] {
+            let max = (CHARS_PER_JOB + CHARS_PER_SECOND * seconds) as usize;
+            let end = seconds * SAMPLE_RATE;
+            let mut c = ready();
+            finished(&mut c, 1, seconds);
+            c.check(&segment(1, 0, (0, end), &[(&"é".repeat(max), 0, end)]))
+                .unwrap();
+            let mut c = ready();
+            finished(&mut c, 1, seconds);
+            assert!(matches!(
+                c.check(&segment(1, 0, (0, end), &[(&"a".repeat(max + 1), 0, end)])),
+                Err(Violation::TooMuchText)
+            ));
+        }
+    }
+
+    #[test]
+    fn text_is_counted_across_a_jobs_segments() {
+        let mut c = ready();
+        c.sent_begin(1).unwrap();
+        c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
+        c.sent_cut(1, 0).unwrap();
+        c.sent_audio(1, 1, SAMPLE_RATE as usize).unwrap();
+        c.sent_finish(1).unwrap();
+        let half = ((CHARS_PER_JOB + 2 * CHARS_PER_SECOND) / 2) as usize;
+        c.check(&segment(
+            1,
+            0,
+            (0, 16_000),
+            &[(&"a".repeat(half + 30), 0, 16_000)],
+        ))
+        .unwrap();
+        assert!(matches!(
+            c.check(&segment(
+                1,
+                1,
+                (16_000, 32_000),
+                &[(&"a".repeat(half), 16_000, 32_000)]
+            )),
+            Err(Violation::TooMuchText)
+        ));
+    }
+
+    #[test]
+    fn segments_are_bounded_by_the_audio_at_and_past_the_limit() {
+        let seconds = 10;
+        let end = seconds * SAMPLE_RATE;
+        let max = (SEGMENTS_PER_JOB + SEGMENTS_PER_SECOND * seconds) as usize;
+        let pieces = |n: usize| vec![("a", 0, end); n];
+        let mut c = ready();
+        finished(&mut c, 1, seconds);
+        c.check(&segment(1, 0, (0, end), &pieces(max))).unwrap();
+        let mut c = ready();
+        finished(&mut c, 1, seconds);
+        assert!(matches!(
+            c.check(&segment(1, 0, (0, end), &pieces(max + 1))),
+            Err(Violation::TooManySegments)
+        ));
+    }
+
+    #[test]
+    fn control_characters_in_the_text_are_refused() {
+        for text in ["\u{1b}[2J", "a\nb", "\r", "\u{7f}", "\u{9b}"] {
+            let mut c = ready();
+            finished(&mut c, 1, 5);
+            assert!(
+                matches!(
+                    c.check(&segment(1, 0, (0, 80_000), &[(text, 0, 80_000)])),
+                    Err(Violation::ControlCharacter)
+                ),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_problem_is_a_violation() {
+        let mut c = ready();
+        let mut bytes = encode(Kind::Reply, &FromWorker::Done { job: 1 }.to_body()).unwrap();
+        bytes.truncate(bytes.len() - 1);
+        assert!(matches!(
+            c.read(&mut &bytes[..]),
+            Err(Violation::Frame(FrameError::Truncated))
+        ));
+        let bytes = encode(Kind::Reply, b"\xff").unwrap();
+        assert!(matches!(
+            c.read(&mut &bytes[..]),
+            Err(Violation::Message(MessageError::NotUtf8))
+        ));
+        let bytes = encode(
+            Kind::Reply,
+            &FromWorker::Stats(Stats {
+                loads: 1,
+                vad_loads: 0,
+                inferences: 0,
+                aborts: 0,
+            })
+            .to_body(),
+        )
+        .unwrap();
+        assert!(c.read(&mut &bytes[..]).is_ok());
+    }
+
+    #[test]
+    fn misuse_by_the_service_is_reported() {
+        let mut c = ready();
+        assert_eq!(c.sent_audio(1, 0, 1), Err(Misuse("no such job")));
+        c.sent_begin(2).unwrap();
+        assert!(c.sent_begin(2).is_err());
+        assert!(c.sent_begin(1).is_err());
+        assert!(c.sent_audio(2, 1, 1).is_err());
+        c.sent_audio(2, 0, 1).unwrap();
+        assert!(c.sent_cut(2, 5).is_err());
+        c.sent_finish(2).unwrap();
+        assert!(c.sent_finish(2).is_err());
+        assert!(c.sent_audio(2, 1, 1).is_err());
+    }
+}

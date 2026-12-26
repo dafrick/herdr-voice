@@ -1,0 +1,594 @@
+//! The control messages and replies (design 5, 6): JSON objects tagged by `type`, read with unknown fields refused.
+//! [`ToWorker::parse`] and [`FromWorker::parse`] check each field's own limits; whether a reply fits what the
+//! service sent is [`crate::Checker`]'s job.
+
+use serde::{Deserialize, Serialize};
+
+use crate::MessageError;
+
+/// The IPC version in `ready`. Worker and service come from one release, so a different one is a broken install.
+pub const IPC_VERSION: u32 = 1;
+
+/// The longest language code.
+pub const MAX_LANGUAGE: usize = 16;
+/// The longest initial or carry-over prompt, in bytes.
+pub const MAX_PROMPT: usize = 4096;
+/// The longest error message in a reply, in bytes.
+pub const MAX_MESSAGE: usize = 1024;
+/// The longest version string, device name or description, in bytes.
+pub const MAX_NAME: usize = 256;
+/// The most devices `ready` may list.
+pub const MAX_DEVICES: usize = 16;
+/// The most inference threads a load may ask for.
+pub const MAX_THREADS: u32 = 256;
+
+/// Which model a load is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Whisper,
+    Vad,
+}
+
+/// A model file's identity, as the service took it from the open file (`file_id_of`): device, inode, size, change
+/// and modification time. The worker's cache is keyed by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileKey {
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    pub ctime: i64,
+    pub ctime_nsec: i64,
+    pub mtime: i64,
+    pub mtime_nsec: i64,
+}
+
+/// How a job is fed (design 6). Only `whole` exists now; the worker answers any other with `failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The whole recording, then `finish`: one closed segment.
+    Whole,
+    /// A mode this build does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Load a model from the open file that comes with this frame, onto `device` (an index into `ready`'s devices) or
+/// the CPU. The same key as the loaded model costs nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Load {
+    pub role: Role,
+    pub file: FileKey,
+    pub device: Option<u32>,
+    pub threads: u32,
+}
+
+/// A new job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Begin {
+    pub job: u64,
+    pub mode: Mode,
+    /// Whisper's language code; `None` detects it.
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    /// Whether the voice activity model finds the speech span first.
+    pub vad: bool,
+}
+
+/// The audio up to and including frame `seq` is one closed segment (design 6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cut {
+    pub job: u64,
+    pub seq: u32,
+    /// The carry-over prompt for the next segment (`add-chunked-transcription`).
+    pub prompt: Option<String>,
+}
+
+/// A control message from the service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToWorker {
+    Load(Load),
+    Begin(Begin),
+    Cut(Cut),
+    /// No more audio: what is not cut yet is the last closed segment.
+    Finish {
+        job: u64,
+    },
+    /// Stop this job at the engine's next step.
+    Cancel {
+        job: u64,
+    },
+    /// Release the models and exit. A struct variant, so an unknown field is refused (serde ignores fields on a
+    /// unit variant of a tagged enum).
+    Shutdown {},
+}
+
+/// A device the GPU worker found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Device {
+    /// The engine's device kind (`vulkan`, `cpu`, ...).
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// What the worker confined (design 4, 17): a list, so another OS fills in its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confined {
+    /// No descriptor but its channel and the standard ones.
+    Descriptors,
+    /// No new privileges.
+    Privileges,
+    /// No core dump and not dumpable.
+    Dumps,
+    /// The system call filter (sockets, keyring, programs, other processes).
+    Syscalls,
+    /// The write filter: no file opened for writing, created, renamed or removed.
+    Writes,
+    /// File reads limited to the models folder (and the GPU driver's files).
+    Reads,
+    /// TCP bind and connect denied by the kernel.
+    Network,
+    /// Signals and abstract sockets limited to the sandbox.
+    Scope,
+}
+
+/// The sandbox the worker achieved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sandbox {
+    pub confined: Vec<Confined>,
+    /// The Landlock ABI applied, or `None` (also when the worker had more than one thread).
+    pub landlock_abi: Option<u32>,
+}
+
+/// Started and confined.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// Earful's version.
+    pub version: String,
+    pub ipc: u32,
+    pub devices: Vec<Device>,
+    pub sandbox: Sandbox,
+}
+
+/// Where a model runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Cpu,
+    Vulkan,
+}
+
+/// A model loaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Loaded {
+    pub role: Role,
+    pub file: FileKey,
+    pub backend: Backend,
+    /// Whether the Whisper model knows more than one language (always false for the voice activity model).
+    pub multilingual: bool,
+}
+
+/// A span of the job's audio, in samples from its first sample, end exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// One of Whisper's segments, its times in samples from the job's first sample. The worker clamps them to the
+/// closed segment's audio; the service refuses any outside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Piece {
+    pub text: String,
+    pub start: u64,
+    pub end: u64,
+}
+
+/// One closed segment's result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub job: u64,
+    /// The closed segment's last audio frame.
+    pub seq: u32,
+    /// The speech the voice activity model found (the whole segment without it).
+    pub span: Span,
+    pub pieces: Vec<Piece>,
+}
+
+/// The counters tests read (test and perf builds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stats {
+    pub loads: u64,
+    pub vad_loads: u64,
+    pub inferences: u64,
+    pub aborts: u64,
+}
+
+/// A reply from the worker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FromWorker {
+    Ready(Ready),
+    Loaded(Loaded),
+    LoadFailed {
+        role: Role,
+        file: FileKey,
+        message: String,
+    },
+    Segment(Segment),
+    NoSpeech {
+        job: u64,
+        seq: u32,
+    },
+    Done {
+        job: u64,
+    },
+    Failed {
+        job: u64,
+        message: String,
+    },
+    Cancelled {
+        job: u64,
+    },
+    Stats(Stats),
+}
+
+fn json<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, MessageError> {
+    let text = std::str::from_utf8(body).map_err(|_| MessageError::NotUtf8)?;
+    serde_json::from_str(text).map_err(|e| MessageError::Malformed(e.to_string()))
+}
+
+fn at_most(value: &str, max: usize, what: &'static str) -> Result<(), MessageError> {
+    if value.len() > max {
+        return Err(MessageError::TooLong(what));
+    }
+    Ok(())
+}
+
+impl ToWorker {
+    /// The message in a control frame's `body`.
+    pub fn parse(body: &[u8]) -> Result<ToWorker, MessageError> {
+        let message: ToWorker = json(body)?;
+        match &message {
+            ToWorker::Load(load) => {
+                if load.threads == 0 || load.threads > MAX_THREADS {
+                    return Err(MessageError::Malformed(format!("{} threads", load.threads)));
+                }
+            }
+            ToWorker::Begin(begin) => {
+                at_most(
+                    begin.language.as_deref().unwrap_or(""),
+                    MAX_LANGUAGE,
+                    "language",
+                )?;
+                at_most(begin.prompt.as_deref().unwrap_or(""), MAX_PROMPT, "prompt")?;
+            }
+            ToWorker::Cut(cut) => {
+                at_most(cut.prompt.as_deref().unwrap_or(""), MAX_PROMPT, "prompt")?
+            }
+            ToWorker::Finish { .. } | ToWorker::Cancel { .. } | ToWorker::Shutdown {} => {}
+        }
+        Ok(message)
+    }
+
+    /// The message as a control frame's body.
+    pub fn to_body(&self) -> Vec<u8> {
+        // Serialising these types cannot fail: no maps with non-string keys, no foreign `Serialize`.
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+}
+
+impl FromWorker {
+    /// The reply in a reply frame's `body`, each field within its own limit.
+    pub fn parse(body: &[u8]) -> Result<FromWorker, MessageError> {
+        let reply: FromWorker = json(body)?;
+        match &reply {
+            FromWorker::Ready(ready) => {
+                at_most(&ready.version, MAX_NAME, "version")?;
+                if ready.devices.len() > MAX_DEVICES {
+                    return Err(MessageError::TooLong("devices"));
+                }
+                for d in &ready.devices {
+                    at_most(&d.kind, MAX_NAME, "device kind")?;
+                    at_most(&d.name, MAX_NAME, "device name")?;
+                    at_most(&d.description, MAX_NAME, "device description")?;
+                }
+            }
+            FromWorker::LoadFailed { message, .. } | FromWorker::Failed { message, .. } => {
+                at_most(message, MAX_MESSAGE, "message")?;
+            }
+            _ => {}
+        }
+        Ok(reply)
+    }
+
+    /// The reply as a reply frame's body.
+    pub fn to_body(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn key() -> FileKey {
+        FileKey {
+            dev: 1,
+            ino: 2,
+            size: 3,
+            ctime: 4,
+            ctime_nsec: 5,
+            mtime: 6,
+            mtime_nsec: 7,
+        }
+    }
+
+    #[test]
+    fn every_control_message_round_trips() {
+        let messages = [
+            ToWorker::Load(Load {
+                role: Role::Whisper,
+                file: key(),
+                device: Some(0),
+                threads: 4,
+            }),
+            ToWorker::Begin(Begin {
+                job: 1,
+                mode: Mode::Whole,
+                language: Some("en".into()),
+                prompt: Some("herdr".into()),
+                vad: true,
+            }),
+            ToWorker::Cut(Cut {
+                job: 1,
+                seq: 3,
+                prompt: None,
+            }),
+            ToWorker::Finish { job: 1 },
+            ToWorker::Cancel { job: 1 },
+            ToWorker::Shutdown {},
+        ];
+        for m in messages {
+            assert_eq!(ToWorker::parse(&m.to_body()).unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn every_reply_round_trips() {
+        let replies = [
+            FromWorker::Ready(Ready {
+                version: "0.1.1".into(),
+                ipc: IPC_VERSION,
+                devices: vec![Device {
+                    kind: "vulkan".into(),
+                    name: "Vulkan0".into(),
+                    description: "GPU".into(),
+                }],
+                sandbox: Sandbox {
+                    confined: vec![Confined::Syscalls, Confined::Reads],
+                    landlock_abi: Some(6),
+                },
+            }),
+            FromWorker::Loaded(Loaded {
+                role: Role::Vad,
+                file: key(),
+                backend: Backend::Cpu,
+                multilingual: false,
+            }),
+            FromWorker::LoadFailed {
+                role: Role::Whisper,
+                file: key(),
+                message: "bad".into(),
+            },
+            FromWorker::Segment(Segment {
+                job: 1,
+                seq: 0,
+                span: Span {
+                    start: 0,
+                    end: 16_000,
+                },
+                pieces: vec![Piece {
+                    text: " Hello.".into(),
+                    start: 0,
+                    end: 8_000,
+                }],
+            }),
+            FromWorker::NoSpeech { job: 1, seq: 0 },
+            FromWorker::Done { job: 1 },
+            FromWorker::Failed {
+                job: 1,
+                message: "x".into(),
+            },
+            FromWorker::Cancelled { job: 1 },
+            FromWorker::Stats(Stats {
+                loads: 1,
+                vad_loads: 1,
+                inferences: 2,
+                aborts: 0,
+            }),
+        ];
+        for r in replies {
+            assert_eq!(FromWorker::parse(&r.to_body()).unwrap(), r);
+        }
+    }
+
+    #[test]
+    fn the_wire_names_are_snake_case_with_a_type_tag() {
+        assert_eq!(
+            String::from_utf8(ToWorker::Finish { job: 2 }.to_body()).unwrap(),
+            r#"{"type":"finish","job":2}"#
+        );
+        assert_eq!(
+            String::from_utf8(FromWorker::NoSpeech { job: 2, seq: 1 }.to_body()).unwrap(),
+            r#"{"type":"no_speech","job":2,"seq":1}"#
+        );
+    }
+
+    #[test]
+    fn unknown_fields_and_types_are_refused() {
+        for body in [
+            r#"{"type":"finish","job":1,"extra":true}"#,
+            r#"{"type":"shutdown","now":true}"#,
+            r#"{"type":"load","role":"whisper","file":{"dev":1,"ino":2,"size":3,"ctime":4,"ctime_nsec":5,"mtime":6,"mtime_nsec":7,"path":"/x"},"device":null,"threads":2}"#,
+            r#"{"type":"explode"}"#,
+            r#"{"job":1}"#,
+            r#"[]"#,
+        ] {
+            assert!(
+                matches!(
+                    ToWorker::parse(body.as_bytes()),
+                    Err(MessageError::Malformed(_))
+                ),
+                "{body}"
+            );
+        }
+        for body in [
+            r#"{"type":"done","job":1,"text":"leak"}"#,
+            r#"{"type":"segment","job":1,"seq":0,"span":{"start":0,"end":1,"x":0},"pieces":[]}"#,
+            r#"{"type":"cancelled","job":-1}"#,
+        ] {
+            assert!(
+                matches!(
+                    FromWorker::parse(body.as_bytes()),
+                    Err(MessageError::Malformed(_))
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_mode_parses_so_the_worker_can_answer_failed() {
+        let body = br#"{"type":"begin","job":1,"mode":"stream","language":null,"prompt":null,"vad":false}"#;
+        assert!(matches!(
+            ToWorker::parse(body),
+            Ok(ToWorker::Begin(Begin {
+                mode: Mode::Unknown,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn broken_utf8_is_refused() {
+        let body = b"{\"type\":\"failed\",\"job\":1,\"message\":\"\xff\"}";
+        assert!(matches!(
+            FromWorker::parse(body),
+            Err(MessageError::NotUtf8)
+        ));
+        assert!(matches!(
+            ToWorker::parse(b"\xc3"),
+            Err(MessageError::NotUtf8)
+        ));
+    }
+
+    #[test]
+    fn fields_are_refused_past_their_limits() {
+        let begin = |language: &str, prompt: &str| {
+            ToWorker::Begin(Begin {
+                job: 1,
+                mode: Mode::Whole,
+                language: Some(language.into()),
+                prompt: Some(prompt.into()),
+                vad: false,
+            })
+            .to_body()
+        };
+        assert!(
+            ToWorker::parse(&begin(&"a".repeat(MAX_LANGUAGE), &"p".repeat(MAX_PROMPT))).is_ok()
+        );
+        assert!(matches!(
+            ToWorker::parse(&begin(&"a".repeat(MAX_LANGUAGE + 1), "")),
+            Err(MessageError::TooLong("language"))
+        ));
+        assert!(matches!(
+            ToWorker::parse(&begin("en", &"p".repeat(MAX_PROMPT + 1))),
+            Err(MessageError::TooLong("prompt"))
+        ));
+        let cut = ToWorker::Cut(Cut {
+            job: 1,
+            seq: 0,
+            prompt: Some("p".repeat(MAX_PROMPT + 1)),
+        });
+        assert!(matches!(
+            ToWorker::parse(&cut.to_body()),
+            Err(MessageError::TooLong("prompt"))
+        ));
+        for threads in [0, MAX_THREADS + 1] {
+            let load = ToWorker::Load(Load {
+                role: Role::Vad,
+                file: key(),
+                device: None,
+                threads,
+            });
+            assert!(matches!(
+                ToWorker::parse(&load.to_body()),
+                Err(MessageError::Malformed(_))
+            ));
+        }
+        let load = ToWorker::Load(Load {
+            role: Role::Vad,
+            file: key(),
+            device: None,
+            threads: MAX_THREADS,
+        });
+        assert!(ToWorker::parse(&load.to_body()).is_ok());
+
+        let failed = |n: usize| {
+            FromWorker::Failed {
+                job: 1,
+                message: "m".repeat(n),
+            }
+            .to_body()
+        };
+        assert!(FromWorker::parse(&failed(MAX_MESSAGE)).is_ok());
+        assert!(matches!(
+            FromWorker::parse(&failed(MAX_MESSAGE + 1)),
+            Err(MessageError::TooLong("message"))
+        ));
+        let ready = |devices: usize, name: usize| {
+            FromWorker::Ready(Ready {
+                version: "0.1.1".into(),
+                ipc: IPC_VERSION,
+                devices: (0..devices)
+                    .map(|_| Device {
+                        kind: "vulkan".into(),
+                        name: "n".repeat(name),
+                        description: String::new(),
+                    })
+                    .collect(),
+                sandbox: Sandbox {
+                    confined: vec![],
+                    landlock_abi: None,
+                },
+            })
+            .to_body()
+        };
+        assert!(FromWorker::parse(&ready(MAX_DEVICES, MAX_NAME)).is_ok());
+        assert!(matches!(
+            FromWorker::parse(&ready(MAX_DEVICES + 1, 1)),
+            Err(MessageError::TooLong("devices"))
+        ));
+        assert!(matches!(
+            FromWorker::parse(&ready(1, MAX_NAME + 1)),
+            Err(MessageError::TooLong("device name"))
+        ));
+    }
+}

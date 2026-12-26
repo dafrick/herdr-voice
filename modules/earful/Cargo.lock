@@ -456,6 +456,15 @@ name = "earful-client"
 version = "0.1.1"
 
 [[package]]
+name = "earful-engine-ipc"
+version = "0.1.1"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "earful-proto"
 version = "0.1.1"
 dependencies = [

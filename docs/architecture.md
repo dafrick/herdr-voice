@@ -216,6 +216,7 @@ herdr-voice/                (the repo)
     crates/earful-proto/    protocol types, schema generation
     crates/earful/          engine, sinks, server, CLI → binary `earful`
     crates/earful-client/   Rust client (for native herdr-app and tests)
+    crates/earful-engine-ipc/  the speech engine worker's protocol and the checks of its replies
     clients/ts/             @earful/client, generated from the schema
     schema/                 earful.openrpc.json (generated, checked in)
     tests/models/           real-model tests and speech fixtures (`add-voice-dictation` design 16)
