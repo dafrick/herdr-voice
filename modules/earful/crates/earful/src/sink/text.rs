@@ -10,10 +10,15 @@ pub const PASTE_START: &str = "\x1b[200~";
 pub const PASTE_END: &str = "\x1b[201~";
 
 /// `text` without control characters other than newline and tab, so it can carry no escape sequence and cannot
-/// end a bracketed paste early. A carriage return (alone or before a newline) and U+2028 and U+2029 become a
-/// newline; every other control character (C0, DEL and C1) and the bidirectional controls (U+202A-U+202E,
-/// U+2066-U+2069) are dropped.
+/// end a bracketed paste early. A carriage return (alone or before a newline), NEL, VT, FF and U+2028 and U+2029
+/// become a newline; every other control character (C0, DEL and C1) and the bidirectional controls
+/// (U+202A-U+202E, U+2066-U+2069) are dropped.
 pub fn sanitize(text: &str) -> String {
+    clean(text, false)
+}
+
+/// [`sanitize`], keeping the bidirectional controls when `keep_bidi`.
+fn clean(text: &str, keep_bidi: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -24,15 +29,17 @@ pub fn sanitize(text: &str) -> String {
                 }
             }
             '\n' | '\t' => out.push(c),
-            // Unicode's line and paragraph separators are line breaks too.
-            '\u{2028}' | '\u{2029}' => out.push('\n'),
+            // Unicode's other line breaks: NEL, VT, FF and the line and paragraph separators. A space where
+            // they were, not words glued together.
+            '\u{85}' | '\u{0b}' | '\u{0c}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
             // Bidirectional marks, embeddings, overrides and isolates (Unicode's Bidi_Control) can make text read
             // differently from what it is.
             '\u{061c}'
             | '\u{200e}'
             | '\u{200f}'
             | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => {}
+            | '\u{2066}'..='\u{2069}'
+                if !keep_bidi => {}
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -89,20 +96,12 @@ pub fn join_lines(text: &str) -> (String, bool) {
     (lines.join(" ").replace('\t', " "), lines.len() > 1)
 }
 
-/// `text`, not sanitised, as one line: what a dictation keeps and every client gets (always-join-lines design
-/// 2). Carriage returns and Unicode's line and paragraph separators count as line breaks, as in [`sanitize`];
-/// other control characters stay for the sinks to remove. Returns the line and whether lines were joined.
+/// `text` as one line, without control characters: what a dictation keeps and every client gets
+/// (always-join-lines design 2). Line breaks are those of [`sanitize`], and control characters go before lines
+/// are joined, so a line that held only one is blank. Bidirectional controls stay for the sinks to remove.
+/// Returns the line and whether lines were joined.
 pub fn one_line(text: &str) -> (String, bool) {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' if chars.peek() == Some(&'\n') => {}
-            '\r' | '\u{2028}' | '\u{2029}' => out.push('\n'),
-            c => out.push(c),
-        }
-    }
-    join_lines(&out)
+    join_lines(&clean(text, true))
 }
 
 /// `text` as the clipboard gets it: sanitised and one line, since a person may paste it into a terminal without
@@ -139,7 +138,7 @@ mod tests {
     fn sanitize_removes_escape_and_other_controls() {
         // ESC (a replacement rule's escape sequence), BEL, NUL, BS, DEL, the C1 CSI and NEL.
         assert_eq!(
-            sanitize("x\x1b[31my\x07\0\x08\x7f\u{9b}2004l\u{85}z"),
+            sanitize("x\x1b[31my\x07\0\x08\x7f\u{9b}2004lz"),
             "x[31my2004lz"
         );
     }
@@ -227,18 +226,38 @@ mod tests {
     #[test]
     fn joined_text_holds_nothing_that_acts_as_enter() {
         let (line, _) = join_lines(&sanitize("a\r\nb\rc\u{2028}d\u{2029}e\u{85}f\x0bg\x0ch\n"));
-        assert_eq!(line, "a b c d efgh", "NEL, VT and FF are dropped");
+        assert_eq!(
+            line, "a b c d e f g h",
+            "NEL, VT and FF are line breaks too"
+        );
         assert!(!line.contains(['\r', '\n']), "{line:?}");
     }
 
     #[test]
-    fn one_line_joins_without_sanitising() {
+    fn one_line_joins_and_drops_control_characters() {
         assert_eq!(
-            one_line("a\r\nb\rc\u{2028}d\u{2029}\n\x1b[31me\n"),
-            ("a b c d \x1b[31me".into(), true),
-            "control characters stay for the sinks"
+            one_line("a\r\nb\rc\u{2028}d\u{2029}\n\x1b[31me\u{85}f\x0bg\x0ch\n"),
+            ("a b c d [31me f g h".into(), true)
         );
         assert_eq!(one_line("one line\r\n"), ("one line".into(), false));
+        assert_eq!(
+            one_line("x\u{202e}y"),
+            ("x\u{202e}y".into(), false),
+            "bidirectional controls stay for the sinks"
+        );
+    }
+
+    #[test]
+    fn a_line_of_only_control_characters_is_blank() {
+        assert_eq!(one_line("a\n\x07\nb"), ("a b".into(), true));
+        assert_eq!(join_lines(&sanitize("a\n\x07\nb")), ("a b".into(), true));
+        assert_eq!(for_clipboard("a\n\x07\x1b\nb"), "a b");
+    }
+
+    #[test]
+    fn sanitize_turns_nel_vt_and_ff_into_line_breaks() {
+        assert_eq!(sanitize("e\u{85}f\x0bg\x0ch"), "e\nf\ng\nh");
+        assert_eq!(for_clipboard("e\u{85}f"), "e f");
     }
 
     #[test]

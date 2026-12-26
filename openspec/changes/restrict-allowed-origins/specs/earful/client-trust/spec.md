@@ -25,8 +25,8 @@ next starts. A `config.set` SHALL keep the `clients` the config file holds when 
 - **THEN** the file still holds the origin
 
 ### Requirement: Clients are told what they must sanitise
-The protocol schema and Earful's README SHALL say that the `return` sink's text is not sanitised (control
-characters are as transcribed and replaced), that a client typing it into a terminal must remove
+The protocol schema and Earful's README SHALL say that the `return` sink's text is not sanitised (bidirectional
+controls are as transcribed and replaced), that a client typing it into a terminal must remove
 them, that every client with the token can read and insert any kept result, and that an allowed origin is fully
 trusted.
 

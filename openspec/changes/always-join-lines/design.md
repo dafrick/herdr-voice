@@ -30,13 +30,17 @@ The owner: "Everything should be joined into one line." A person who pastes the 
 bracketed paste would otherwise submit at the first line break, so the clipboard gets no line break either.
 
 - **At the source.** Right after the replacement rules, the session makes the final text and the original
-  transcript one line (`text::one_line`: carriage returns and U+2028/U+2029 count as breaks, as in `sanitize`;
-  other control characters stay, for the sinks to remove, as before). Every sink, `event.result`, `result.last`
+  transcript one line (`text::one_line`: the line breaks of `sanitize`, which are CR, LF, NEL, VT, FF and
+  U+2028/U+2029; other control characters go before lines are joined, so a line of only a BEL is blank;
+  bidirectional controls stay, for the sinks to remove). NEL, VT and FF were dropped before, which glued words
+  together; as line breaks they become a space. Every sink, `event.result`, `result.last`
   and the kept result get that one line, the `return` sink too. When lines were joined, the session notes
   `joined_lines` on the outcome, whatever the sink, so the person is told the text changed.
 - **At every clipboard write.** The `clipboard` sink, the clipboard fallback, `result.copy` (final or original)
   and `SystemClipboard::set_text` itself use `text::for_clipboard`: sanitised, then joined. So a kept result from
   an older Earful, which may still hold line breaks, is copied as one line too.
+- **When a kept result is read.** `last.json` from Earful 0.1.1 may hold line breaks, so `session::last::read`
+  makes its text and original one line, for `result.last`, `earful last`, Copy and Insert alike.
 - **In the herdr sink.** It still joins (decision 1), for the same reason. For a dictation the text is already one
   line, so the note comes from the session alone; "Insert" and "Insert again" deliver the kept line without a
   second note.

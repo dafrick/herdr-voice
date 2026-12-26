@@ -71,14 +71,18 @@ impl LastStore {
     }
 }
 
-/// Reads `dir/last.json` without a service (`earful last` while none runs).
+/// Reads `dir/last.json` (also without a service, for `earful last`), its text and original as one line.
 pub fn read(dir: &std::path::Path) -> Option<DictationResult> {
     let path = dir.join(LAST_FILE);
     let meta = fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return None;
     }
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    let mut kept: DictationResult = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    // Earful 0.1.1 kept line breaks; every result is one line now (always-join-lines design 2).
+    kept.text = crate::sink::text::one_line(&kept.text).0;
+    kept.raw = crate::sink::text::one_line(&kept.raw).0;
+    Some(kept)
 }
 
 #[cfg(test)]
@@ -131,6 +135,28 @@ mod tests {
         assert_eq!(store.get(), None);
         fs::write(dir.join(LAST_FILE), "not json").unwrap();
         assert_eq!(store.get(), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_multi_line_result_from_an_older_earful_is_read_as_one_line() {
+        // Earful 0.1.1 kept line breaks (always-join-lines design 2).
+        let dir = std::env::temp_dir().join(format!("ses-last-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut old = result("first\nsecond\n");
+        old.raw = "first\r\n\nsecond".into();
+        fs::write(dir.join(LAST_FILE), serde_json::to_vec(&old).unwrap()).unwrap();
+        let kept = LastStore::new(Some(dir.clone())).get().unwrap();
+        assert_eq!(
+            (kept.text.as_str(), kept.raw.as_str()),
+            ("first second", "first second")
+        );
+        let kept = read(&dir).unwrap();
+        assert_eq!(
+            kept.text, "first second",
+            "`earful last` without a service too"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
