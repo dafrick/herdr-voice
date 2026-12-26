@@ -270,9 +270,15 @@ fn at_most(value: &str, max: usize, what: &'static str) -> Result<(), MessageErr
 }
 
 /// [`at_most`], and no control character: the service logs or shows these strings.
+/// Characters that change how a terminal or a log viewer shows the text around them, besides the control characters:
+/// the line and paragraph separators and the bidirectional formatting marks.
+fn reorders(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fn plain(value: &str, max: usize, what: &'static str) -> Result<(), MessageError> {
     at_most(value, max, what)?;
-    if value.chars().any(char::is_control) {
+    if value.chars().any(|c| c.is_control() || reorders(c)) {
         return Err(MessageError::ControlCharacter(what));
     }
     Ok(())
@@ -592,6 +598,21 @@ mod tests {
             FromWorker::parse(&ready("0.1.1", "G\u{9b}PU")),
             Err(MessageError::ControlCharacter("device name"))
         ));
+        for name in [
+            "G\u{2028}PU",
+            "GPU\u{202e}",
+            "\u{2066}GPU",
+            "GPU\u{200f}",
+            "G\u{061c}PU",
+        ] {
+            assert!(
+                matches!(
+                    FromWorker::parse(&ready("0.1.1", name)),
+                    Err(MessageError::ControlCharacter("device name"))
+                ),
+                "{name:?}"
+            );
+        }
         assert!(FromWorker::parse(&ready("0.1.1", "Intel(R) HD Graphics P630 (KBL GT2)")).is_ok());
     }
 

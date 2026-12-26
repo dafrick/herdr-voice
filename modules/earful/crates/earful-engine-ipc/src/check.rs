@@ -54,6 +54,15 @@ pub enum Violation {
     ControlCharacter,
 }
 
+impl Violation {
+    /// Whether this violation counts as a crash of a GPU worker, which moves Earful to the CPU (isolate-speech-engine
+    /// design 9). A reply over the job's text or segment budget does not: a model that repeats itself does that on
+    /// any backend, so the dictation ends without a retry on the CPU and `backend` stays as it is.
+    pub fn is_gpu_crash(&self) -> bool {
+        !matches!(self, Violation::TooMuchText | Violation::TooManySegments)
+    }
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -718,6 +727,44 @@ mod tests {
             )),
             Err(Violation::TooMuchText)
         ));
+    }
+
+    #[test]
+    fn a_reply_over_budget_is_not_a_gpu_crash_but_every_other_violation_is() {
+        let mut c = ready();
+        finished(&mut c, 1, 1);
+        let over = c
+            .check(&segment(
+                1,
+                0,
+                (0, SAMPLE_RATE),
+                &[(&"a".repeat(10_000), 0, SAMPLE_RATE)],
+            ))
+            .unwrap_err();
+        assert!(matches!(over, Violation::TooMuchText) && !over.is_gpu_crash());
+        assert!(!Violation::TooManySegments.is_gpu_crash());
+        let mut c = ready();
+        finished(&mut c, 1, 1);
+        let outside = c
+            .check(&segment(
+                1,
+                0,
+                (0, 2 * SAMPLE_RATE),
+                &[("a", 0, 2 * SAMPLE_RATE)],
+            ))
+            .unwrap_err();
+        assert!(matches!(outside, Violation::OutsideAudio) && outside.is_gpu_crash());
+        for v in [
+            Violation::NotReady,
+            Violation::UnexpectedLoad,
+            Violation::WrongLoaded,
+            Violation::Unasked,
+            Violation::OutOfOrder,
+            Violation::Early,
+            Violation::ControlCharacter,
+        ] {
+            assert!(v.is_gpu_crash(), "{v}");
+        }
     }
 
     #[test]

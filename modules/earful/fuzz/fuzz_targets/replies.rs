@@ -23,20 +23,21 @@ fn key(ino: u64) -> FileKey {
 }
 
 /// What the service sent before the replies, chosen by the input's first byte: always job 1 with two seconds of
-/// audio, cut after the first second, then finished; after a Whisper load (0), also cancelled (1), or after a voice
-/// activity load and a Whisper load (2).
+/// audio, cut after the first second, then finished; after a Whisper load (0), also cancelled (1), after a voice
+/// activity load and a Whisper load (2), or after a Whisper load on GPU 0 (3).
 fn sent(choice: u8) -> Checker {
+    let choice = choice % 4;
     let mut c = Checker::new("0.1.1", false);
-    if choice % 3 == 2 {
+    if choice == 2 {
         c.sent_load(Role::Vad, key(1), None);
     }
-    c.sent_load(Role::Whisper, key(2), None);
+    c.sent_load(Role::Whisper, key(2), (choice == 3).then_some(0));
     c.sent_begin(1).unwrap();
     c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
     c.sent_cut(1, 0).unwrap();
     c.sent_audio(1, 1, SAMPLE_RATE as usize).unwrap();
     c.sent_finish(1).unwrap();
-    if choice % 3 == 1 {
+    if choice == 1 {
         c.sent_cancel(1).unwrap();
     }
     c

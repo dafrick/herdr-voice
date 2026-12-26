@@ -33,7 +33,8 @@ pub enum MessageError {
     Malformed(String),
     /// A field past its limit.
     TooLong(&'static str),
-    /// A control character in a string the service logs or shows.
+    /// A control character, a line or paragraph separator or a bidirectional mark in a string the service logs or
+    /// shows.
     ControlCharacter(&'static str),
 }
 
@@ -44,7 +45,10 @@ impl fmt::Display for MessageError {
             MessageError::Malformed(e) => write!(f, "a malformed message: {e}"),
             MessageError::TooLong(what) => write!(f, "a message whose {what} is too long"),
             MessageError::ControlCharacter(what) => {
-                write!(f, "a message whose {what} holds a control character")
+                write!(
+                    f,
+                    "a message whose {what} holds a control or formatting character"
+                )
             }
         }
     }
