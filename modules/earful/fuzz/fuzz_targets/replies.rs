@@ -1,47 +1,68 @@
 //! The service's reader of the engine worker's replies (`earful_engine_ipc::Checker`, isolate-speech-engine design
-//! 5) on arbitrary bytes, after a fixed set of messages the service sent: it never panics, and what it accepts
+//! 5) on arbitrary bytes, after one of a few sets of messages the service sent: it never panics, and what it accepts
 //! stays within the limits a compromised worker must not pass.
 #![no_main]
 
 use earful_engine_ipc::audio::SAMPLE_RATE;
-use earful_engine_ipc::check::{CHARS_PER_JOB, CHARS_PER_SECOND};
+use earful_engine_ipc::check::{
+    CHARS_PER_JOB, CHARS_PER_SECOND, SEGMENTS_PER_JOB, SEGMENTS_PER_SECOND,
+};
 use earful_engine_ipc::message::{FileKey, Role};
 use earful_engine_ipc::{Checker, FromWorker};
 
-/// What the service sent before the replies: a Whisper load, then job 1 with two seconds of audio cut after the
-/// first second, then finished.
-fn sent() -> Checker {
-    let mut c = Checker::new("0.1.1");
-    let key = FileKey {
+fn key(ino: u64) -> FileKey {
+    FileKey {
         dev: 1,
-        ino: 2,
+        ino,
         size: 3,
         ctime: 4,
         ctime_nsec: 5,
         mtime: 6,
         mtime_nsec: 7,
-    };
-    c.sent_load(Role::Whisper, key);
+    }
+}
+
+/// What the service sent before the replies, chosen by the input's first byte: always job 1 with two seconds of
+/// audio, cut after the first second, then finished; after a Whisper load (0), also cancelled (1), or after a voice
+/// activity load and a Whisper load (2).
+fn sent(choice: u8) -> Checker {
+    let mut c = Checker::new("0.1.1");
+    if choice % 3 == 2 {
+        c.sent_load(Role::Vad, key(1));
+    }
+    c.sent_load(Role::Whisper, key(2));
     c.sent_begin(1).unwrap();
     c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
     c.sent_cut(1, 0).unwrap();
     c.sent_audio(1, 1, SAMPLE_RATE as usize).unwrap();
     c.sent_finish(1).unwrap();
+    if choice % 3 == 1 {
+        c.sent_cancel(1).unwrap();
+    }
     c
 }
 
 libfuzzer_sys::fuzz_target!(|bytes: &[u8]| {
-    let mut checker = sent();
-    let mut input = bytes;
-    let mut chars = 0u64;
+    let Some((&choice, mut input)) = bytes.split_first() else {
+        return;
+    };
+    let mut checker = sent(choice);
+    let (mut chars, mut segments) = (0u64, 0u64);
     while let Ok(reply) = checker.read(&mut input) {
         if let FromWorker::Segment(segment) = reply {
+            // Each closed segment is one second: frame 0 holds 0..1 s, frame 1 holds 1..2 s.
+            assert!(segment.seq <= 1);
+            let start = u64::from(segment.seq) * SAMPLE_RATE;
+            let inside = |s: u64, e: u64| start <= s && s <= e && e <= start + SAMPLE_RATE;
+            assert!(inside(segment.span.start, segment.span.end));
             for p in &segment.pieces {
-                assert!(p.start <= p.end && p.end <= 2 * SAMPLE_RATE);
+                assert!(inside(p.start, p.end));
                 assert!(!p.text.chars().any(char::is_control));
                 chars += p.text.chars().count() as u64;
             }
+            segments += segment.pieces.len() as u64;
         }
     }
     assert!(chars <= CHARS_PER_JOB + 2 * CHARS_PER_SECOND);
+    assert!(segments <= SEGMENTS_PER_JOB + 2 * SEGMENTS_PER_SECOND);
 });

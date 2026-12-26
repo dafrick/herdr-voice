@@ -77,6 +77,7 @@ These capabilities are still in pending changes, so this change is archived afte
 - `earful/backend-choice` (`add-backend-setting`): the setting picks a worker build; no exec of the service.
 - `repo/speech-engine-build` (`switch-to-transcribe-cpp`): the CPU-level proof and `version --json` cover the worker
   builds.
+- `earful/protocol-fuzzing` (already in `openspec/specs/`): the service's reader of worker replies gets a fuzz target.
 
 ## Impact
 
