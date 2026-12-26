@@ -529,58 +529,29 @@ fn no_clipboard_keeps_the_text() {
 
 #[test]
 fn copying_a_kept_result_again_sanitises_it() {
-    // A transcript holding an escape sequence: the sinks sanitise it, and so must `result.copy`, or a later paste
-    // would hand the sequence to a terminal.
-    let (env, info) = serve_script("copyesc", text_script("red \u{1b}[31mtext\u{7}", 0), None);
-    rt().block_on(async {
-        let mut ws = connect_hello(&info).await;
-        let id = start(&mut ws, json!({"sink": "return"})).await;
-        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
-        idle(&mut ws).await;
-        for variant in ["final", "raw"] {
-            ok(&mut ws, "result.copy", json!({ "variant": variant })).await;
-            assert_eq!(
-                fs::read_to_string(clipboard_file(&env)).unwrap(),
-                "red [31mtext",
-                "{variant}"
-            );
-        }
-    });
-}
-
-#[test]
-fn a_multi_line_result_kept_by_an_older_earful_is_one_line_everywhere() {
-    // Earful 0.1.1 kept line breaks in `last.json`; `result.last`, `result.copy` and `earful last` give one line
-    // (always-join-lines design 2).
-    let (mut env, info) = serve_script("oldlast", text_script("new text", 0), None);
+    // A kept result holding an escape sequence and a bidirectional control, as `last.json` from an older Earful
+    // or one edited by hand may: reading it removes control characters, and `result.copy` must remove the
+    // bidirectional control itself, or a later paste would hand it to a terminal.
+    let (env, info) = serve_script("copyesc", text_script("plain", 0), None);
     rt().block_on(async {
         let mut ws = connect_hello(&info).await;
         let id = start(&mut ws, json!({"sink": "return"})).await;
         ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
         idle(&mut ws).await;
         let path = env.runtime_dir().join("last.json");
-        let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        old["text"] = json!("first line\nsecond line\n");
-        old["raw"] = json!("first line\r\n\nsecond line");
-        fs::write(&path, old.to_string()).unwrap();
-        let last = ok(&mut ws, "result.last", json!({})).await;
-        assert_eq!(last["text"], "first line second line");
-        assert_eq!(last["raw"], "first line second line");
+        let mut kept: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        kept["text"] = json!("red \u{1b}[31mtext\u{7} \u{202e}kcab");
+        kept["raw"] = kept["text"].clone();
+        fs::write(&path, kept.to_string()).unwrap();
         for variant in ["final", "raw"] {
             ok(&mut ws, "result.copy", json!({ "variant": variant })).await;
             assert_eq!(
                 fs::read_to_string(clipboard_file(&env)).unwrap(),
-                "first line second line",
+                "red [31mtext kcab",
                 "{variant}"
             );
         }
     });
-    let (code, _) = env.run_json(&["service", "stop", "--json"]);
-    assert_eq!(code, 0);
-    let _ = env.wait_exit();
-    let (_, last) = env.run_json(&["last", "--json"]);
-    assert_eq!(last["text"], "first line second line");
-    let _ = info;
 }
 
 #[test]

@@ -17,7 +17,7 @@ be written down for client authors.
 - When the service writes the config file for a `config.set`, it keeps the `clients` the file holds, so origins
   written by the CLI or by hand are not lost before the next start.
 - Protocol 1.4.1: the schema's descriptions say that `config.set` refuses `clients`, that an allowed origin is
-  fully trusted, and that the `return` sink's text is not sanitised. No type changes.
+  fully trusted, and that the `return` sink's text is not fully sanitised (bidirectional controls stay). No type changes.
 - Earful's README says what every token holder can do (also read and insert any kept result), what an allowed
   origin means, and that `return` clients must sanitise the text themselves.
 

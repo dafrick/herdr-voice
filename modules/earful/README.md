@@ -148,7 +148,7 @@ Every client with the token is trusted alike: it can start dictations, read and 
 (`result.last`, `result.deliver`) and change settings. An origin in `clients.allowed_origins` is trusted the same
 way, as a page from it may be given the token, so only the config file sets it (`earful config set` writes the
 file) and the service reads it when it starts; `config.set` refuses it. The `return` sink's text (`event.result`,
-`result.last`) is one line without control characters, but not otherwise sanitised: remove bidirectional controls
+`result.last`) is one line without control characters, but not fully sanitised: remove bidirectional controls
 before you type or show it, as the `herdr-terminal` sink does.
 
 ## Privacy
