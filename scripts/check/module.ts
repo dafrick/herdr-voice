@@ -9,7 +9,7 @@ import type { Problem } from "../lib/repo.ts";
 /** Documents are not code or build files; links in them are checked by docs-check. */
 function isScanned(file: string): boolean {
   const name = file.split("/").pop() ?? "";
-  return !name.endsWith(".md") && name !== "CODEOWNERS";
+  return !name.endsWith(".md");
 }
 
 /** Paths, relative to the module, that a module publishes: backticked items under "## Published interface". */

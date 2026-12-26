@@ -15,7 +15,8 @@ run it again. When it is green, open a pull request.
 **Pull request checks.** CI runs `just pr-check` in the same environment: every check of `just check` but the
 journeys, or only the light checks when the change is only docs, plans and records; the journeys it selects run in
 six `journey-shard` jobs at once. A pull request cannot merge while it fails,
-while it adds a Proposed ADR, or without a code owner's approval. Typical fixes: generated files out of date
+while it adds a Proposed ADR, or, where it touches a path [`.github/CODEOWNERS`](.github/CODEOWNERS) gives the
+owner, without the owner's approval (ADR 0026). Typical fixes: generated files out of date
 (`just schema-gen`), a spec that does not validate, a recipe without a description. The `journeys` job's summary lists
 the user journeys your change ran, why each ran, and a link to their storyboards.
 
@@ -32,7 +33,9 @@ the user journeys your change ran, why each ran, and a link to their storyboards
    against the Accepted ADRs that apply to the changed files (`just adr-list <path>`), and every finding cites the
    rule it relies on (ADR 0002); new or changed docs are also checked against [Writing docs](#writing-docs).
 4. **Apply.** The pull requests that implement the change tick its tasks (`- [x]`) as they do them; a change may
-   take several. `just check` must pass, the change gets a security review (ADR 0005), and a code owner approves.
+   take several. `just check` must pass, the change gets a security review (ADR 0005) and an independent agent
+   review (by an agent that did not write it) with no open findings, and the owner approves it if it touches a
+   path [`.github/CODEOWNERS`](.github/CODEOWNERS) gives them (ADR 0026).
    The last task is ticked in the archive pull request, together with `openspec archive <change> --yes`, because
    `spec-check` fails a change whose tasks are all ticked but that is not archived.
 5. **Archive.** That pull request of its own ticks the last task and runs `openspec archive <change> --yes`, which
@@ -89,8 +92,9 @@ request of its own, after the release. It may share a pull request only when tha
 its `mods/herdr-voice/mod.json` names. Change the card (`RECIPE.md`, `preview.png`) in `modules/herdr-voice/`; it
 reaches the gallery with the next release.
 
-The owner sets the repository settings releases rely on (the `release` environment and the tag ruleset; agents'
-tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). How anyone checks
+Once the owner has set it up, every publish waits for their approval in the `release` environment (ADR 0026). The
+owner sets the repository settings releases and reviews rely on (the `release` environment, the tag ruleset, the
+`main` ruleset; agents' tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). How anyone checks
 a download, and what the owner does when a bad release ships: [SECURITY.md](SECURITY.md).
 
 ## Development environment
