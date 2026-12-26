@@ -463,12 +463,14 @@ model until the first dictation's `preload`, as today. Idle exit (ADR 0007) send
 after the grace of decision 10.
 
 **GPU fallback** (decided by the owner, 2026-12-26). If the Vulkan worker crashes while loading or running (a
-signal, an exit or a reply that breaks decision 5's rules; a deadline that passes is not a crash, decision 10), the
-service:
+signal, an exit or a reply that breaks decision 5's rules, after its `ready`; a deadline that passes is not a crash,
+decision 10), the service:
 
 - starts a CPU worker for the rest of its life and logs it; `hello`'s `backend` reports `cpu` to later connections;
 - saves `backend = "cpu"` in the config, as a Save of "Run on" in the mod would, so later services start on the CPU
-  too. It stays there until the person changes "Run on" (or `backend`) again; nothing switches it back by itself;
+  too. It stays there until the person changes "Run on" (or `backend`) again; nothing switches it back by itself.
+  Not when `EARFUL_VARIANT` forced the Vulkan build: the config does not decide the build then, so the service
+  leaves it as it is, runs on the CPU for the rest of its life and still sends the note;
 - tells the person: the next outcome it reports after the switch (the retried dictation's, decision 10, or the next
   dictation's when the crash came at a load or while idle) carries a new note, `gpu_fallback`. The mod shows it in
   the control and the popup, in plain words, with how to switch back, along the lines of "The GPU engine crashed, so
@@ -476,6 +478,16 @@ service:
 
 The note is a new `NoteCode` value: a minor protocol change, which older clients ignore (unknown codes are skipped).
 If saving the config fails, the service still runs on the CPU for its life, logs why, and still sends the note.
+
+- **A Vulkan worker that fails before `ready`** (at start, while the driver loads) is the probe failing, not a GPU
+  crash: the service uses a CPU worker for this start and logs why, as today's probe does, and changes neither the
+  config nor any outcome. Every start tries the GPU again, as today.
+- **The note lives in the service's memory.** If the crash came while idle or at a load and the service exits (idle
+  exit, ADR 0007) before its next outcome, the note is lost while `backend = "cpu"` stays. Accepted: such a crash
+  has no dictation to cost, and "Run on" shows CPU, which the person can change.
+- **The mod must not undo the switch.** Its Save sends `backend` only when the person changed "Run on" in the
+  popup, and it refreshes the popup's settings when an outcome carries `gpu_fallback`, so a popup opened before the
+  crash cannot write `gpu` back (task 4.8).
 
 Not chosen: remembering the crash in the runtime folder by Earful version until a reboot. It would switch the GPU
 back on without the person knowing, and hide why dictation got slower.
@@ -678,6 +690,8 @@ change carries `MODIFIED` deltas for them, and it is archived after them (task 9
   build is present.
 - `switch-to-transcribe-cpp`, `repo/speech-engine-build`, "The release proves each variant's CPU level": the
   variants are the worker builds, and `earful version --json` reports each one's CPU features.
+- `add-voice-dictation`, `herdr-voice/herdr-app-ui`: an `ADDED` requirement for the `gpu_fallback` note. It adds
+  to a capability that exists only in that change, so it too waits for that change's archive.
 
 ### 17. macOS and Windows later
 

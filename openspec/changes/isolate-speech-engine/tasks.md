@@ -64,8 +64,8 @@ push-blocking tests (`nightly-performance`).
   stderr flood cut and cleaned
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
-  crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline) `backend = "cpu"` saved in the
-  config and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace; `shutdown` at
+  crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a failure before `ready`) `backend = "cpu"` saved
+  in the config, unless `EARFUL_VARIANT` forced the build, and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace; `shutdown` at
   idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker: each scenario of
   the spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
@@ -83,8 +83,10 @@ push-blocking tests (`nightly-performance`).
 - [ ] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
   Vulkan worker runs only with Landlock (design 4). Tests first
 - [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
-  protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on". Tests
-  first, in Earful and the mod; the crash journey of 6.2 covers it on the GPU path where the script can say so
+  protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on"; the
+  mod's Save sends `backend` only when the person changed it, and its settings refresh on the note. Tests first, in
+  Earful and the mod (a popup opened before the crash, then saved, keeps `cpu`); the crash journey of 6.2 covers it
+  on the GPU path where the script can say so
 
 ## 5. Builds and release
 
