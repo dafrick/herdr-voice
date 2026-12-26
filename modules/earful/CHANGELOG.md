@@ -18,7 +18,7 @@ WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is
 
 - Everything in 0.1.1, with the fixes below.
 - The WebSocket protocol 1.4.1, with its schema (`earful.openrpc.json`, attached to this release). Clients of 1.0 to
-  1.4.0 still work.
+  1.4.0 still work, except that `config.set` on `clients` now returns `invalid_config` (see below).
 - One tarball per architecture, as in 0.1.1: several builds (baseline, Vulkan and, on x86_64, x86-64-v3), of which
   `earful` picks the best one for your CPU and GPU; the `backend` setting (`auto`, `cpu` or `gpu`) overrides that
   choice.
@@ -29,14 +29,14 @@ WebSocket protocol or the `earful` command. The herdr-voice mod for herdr-app is
   (also when the program there has bracketed paste on), on the clipboard (the `clipboard` sink, the fallback and
   Copy), from the `return` sink and in the kept result. Each run of line breaks becomes one space, and line breaks at
   the start and end are dropped. A result kept by Earful 0.1.1 with line breaks is read as one line. The `return`
-  sink's text has no control characters any more.
+  sink's text has its control characters removed, but bidirectional controls stay, so it is not fully sanitised:
+  remove them before you type or show it.
 - Only the config file sets which web origins may talk to Earful, as such an origin is fully trusted. `earful config
   set clients.allowed_origins=...` still works: it writes the config file, and the origins apply when Earful next
   starts. Over the protocol, `config.set` now refuses a change to `clients` (`invalid_config`), and it no longer
   overwrites origins written to the file meanwhile.
 - Protocol 1.4.1: the outcome notes `joined_lines` when lines were joined, and the schema says that an allowed origin
-  is fully trusted and that the `return` sink's text is not fully sanitised (remove bidirectional controls before you
-  type or show it).
+  is fully trusted and that the `return` sink's text is not fully sanitised.
 
 ### Install
 
@@ -51,7 +51,9 @@ Put the tarball and `SHA256SUMS` in one folder, then check the checksum and the 
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice && echo verified
+gh attestation verify earful-*-linux-$(uname -m).tar.gz -R dafrick/herdr-voice \
+  --signer-workflow dafrick/herdr-voice/.github/workflows/earful-release.yml \
+  --source-ref refs/tags/earful-v0.1.2 && echo verified
 ```
 
 ### Platforms
