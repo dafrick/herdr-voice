@@ -48,8 +48,9 @@ bracketed paste would otherwise submit at the first line break, so the clipboard
 ### 3. The protocol
 
 Only descriptions change, inside protocol 1.4.1 (not yet released), which `compat-check` already counts as a
-patch: `joined_lines`, and the `return` sink's text, which is now one line but still not sanitised. No client needs
-to change: the mod shows "Joined into one line" for the note on any delivered outcome.
+patch: `joined_lines`, and the `return` sink's text, which is now one line without control characters but not
+fully sanitised (bidirectional controls stay). No client needs to change: the mod shows "Joined into one line" for
+the note on any delivered outcome.
 
 ### 4. Other changes
 

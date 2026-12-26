@@ -8,7 +8,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
   trusted, so no client of the service can add one. `earful config set clients.allowed_origins=...` still works: it
   writes the config file itself, and the origins apply when Earful next starts. A `config.set` no longer overwrites
   origins written to the file meanwhile.
-- The schema says that the `return` sink's text is not sanitised, and that an allowed origin is fully trusted.
+- The schema says that the `return` sink's text is not fully sanitised (bidirectional controls stay), and that an
+  allowed origin is fully trusted.
 - Dictated text is always one line, so a line break can never act as Enter: in a herdr terminal (also when the
   program has bracketed paste on; the text is still sent as a bracketed paste when the program asked for one), on
   the clipboard (the `clipboard` sink, the fallback and Copy), from the `return` sink and in the kept result. Each

@@ -76,7 +76,7 @@ pub struct HelloResult {
 #[serde(rename_all = "kebab-case")]
 pub enum Sink {
     /// The client gets the text in `event.result` and `result.last` and inserts it itself. The text is one line
-    /// (line breaks joined into spaces) without control characters, but not otherwise sanitised: it may hold
+    /// (line breaks joined into spaces) without control characters, but not fully sanitised: it may hold
     /// bidirectional controls, which a client that types or shows it must remove first.
     Return,
     /// The system clipboard.
