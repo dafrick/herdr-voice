@@ -15,8 +15,9 @@ push-blocking tests (`nightly-performance`).
 
 ## 1. Before the code
 
-- [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock` and
-  `seccompiler`, or of the alternatives the audit prefers; no crate merges on a pending audit (design 2)
+- [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock`,
+  `seccompiler` and `nix` 0.32 without default features (the safe close of step 2), or of the alternatives the audit
+  prefers; no crate merges on a pending audit (design 2)
 - [ ] 1.2 Spike on agentbox and the two-GPU machine, findings written into the design: for Mesa (Intel, NVK, AMD if
   one is at hand) and NVIDIA's driver, the files, folders and devices the loader and driver open during and after
   `devices()` and a first model run, and the thread count after `devices()`; whether a passed file under
@@ -43,7 +44,7 @@ push-blocking tests (`nightly-performance`).
   threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
   GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
   today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
-- [ ] 3.2 Confinement in the order of design 2: `close_range`, `setsid`, death signal and parent check,
+- [ ] 3.2 Confinement in the order of design 2: inherited descriptors closed (`nix`), `setsid`, death signal and parent check,
   no-new-privileges, no core dump, the one-thread check and Landlock by ABI before any driver code, GPU listing, the seccomp filter of
   design 2a for x86_64 and aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`,
   namespaces, signals and limits and scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the clean
@@ -71,8 +72,10 @@ push-blocking tests (`nightly-performance`).
   each scenario of the spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
-  in `libexec/`, `../libexec/earful/` or next to the service. Tests first: the choice over a fake host, as today's
-  tests; `hello`'s `backend` after a GPU crash; each layout
+  in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
+  shader cache folder of design 8 (created per version, other versions' removed, cleared after a GPU crash). Tests
+  first: the choice over a fake host, as today's tests; `hello`'s `backend` after a GPU crash; each layout; the cache
+  folder after a version change and after a crash
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine

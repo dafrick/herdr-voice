@@ -45,8 +45,9 @@ kind, no kernel keyring, no programs or processes of its own, and no signals or 
 
 ### Requirement: File access is confined
 Where the kernel has Landlock, the worker SHALL be unable to read files outside the models folder and, for a GPU
-build, the files the GPU driver needs to start, and unable to open devices other than the GPU's render nodes. A CPU
-worker SHALL be unable to write, create, rename, truncate or delete any file, with or without Landlock.
+build, the files the GPU driver needs to start, and unable to open devices other than the GPU's device nodes (render
+nodes, or NVIDIA's device files). A CPU worker SHALL be unable to write, create, rename, truncate or delete any
+file, with or without Landlock.
 
 #### Scenario: The person's files
 - **GIVEN** a CPU worker that has confined itself on a kernel with Landlock
@@ -62,6 +63,20 @@ worker SHALL be unable to write, create, rename, truncate or delete any file, wi
 - **GIVEN** a confined worker
 - **WHEN** the service hands it a checked model file
 - **THEN** it loads that model
+
+### Requirement: The GPU worker's shader cache
+A GPU worker SHALL write files only in the shader cache folder of its own Earful version. The service SHALL clear
+that folder after any GPU crash, and SHALL remove the folders of other versions.
+
+#### Scenario: The shader cache after a GPU crash
+- **GIVEN** a GPU worker that wrote files to its shader cache folder and then crashed
+- **WHEN** the service starts its next GPU worker
+- **THEN** that worker starts with an empty shader cache folder
+
+#### Scenario: Another version's cache
+- **GIVEN** a shader cache folder left by another Earful version
+- **WHEN** the service starts a GPU worker
+- **THEN** that folder is gone, and the worker cannot read it
 
 ### Requirement: The service is out of the worker's reach
 The service SHALL make itself not dumpable, so that no other process of the same user, its workers included, can
