@@ -125,10 +125,17 @@ Tools: the `landlock` crate (from the Landlock maintainers) and `seccompiler` (f
 projects, pure Rust, x86_64 and aarch64, with argument filters). Both are critical dependencies (ADR 0005), audited
 at tier 3 by ADR 0020 before they merge, in the worker's package only. Steps 2 to 5 use `rustix`, which Earful
 already depends on. No step needs `unsafe` code of Earful's own: the worker's crate is `#![forbid(unsafe_code)]`
-like the service's, since the engine's bindings live in `transcribe-cpp`. One gap, found while preparing the spike: rustix 1.1.6 has
-no `close_range`, and closing a descriptor by its number takes `unsafe` code (`OwnedFd::from_raw_fd`), so step 2
-needs either a maintained crate that offers it safely (a critical dependency, audited by ADR 0020) or rustix adding
-it; the owner decides which.
+like the service's, since the engine's bindings live in `transcribe-cpp`.
+
+Step 2 is the exception to rustix: rustix 1.1.6 has no `close_range`, and closing a descriptor by its number with
+rustix or std takes `unsafe` code (`OwnedFd::from_raw_fd`). The owner chose (2026-12-26) a small, maintained crate
+with a safe close by number: `nix` 0.32 with its default features off (it then brings only `libc`, `bitflags` and
+`cfg-if`, which Earful already has), whose `nix::unistd::close` takes a plain descriptor number. The worker lists
+`/proc/self/fd` (leaving out the listing's own descriptor) and closes every number above 2, which is what
+`close_range(3, ~0)` does, in the single thread that runs at that point. The spike did this with a file, a socket
+pair's end and a datagram socket leaked into it on purpose: only 0 to 2 were left (decision 4a). `nix` is a
+critical dependency in the worker's package only, and waits for its tier-3 audit (ADR 0020), which the owner
+approves, before it merges.
 
 ### 2a. The system call filter
 
@@ -243,21 +250,32 @@ the worker reads nothing from `/sys` or `/proc` for it.
 | What | Access |
 |---|---|
 | The models folder | read files |
-| The Vulkan loader's manifest folders (`/usr/share/vulkan`, `/etc/vulkan`, and those under `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS`) | read files and folders |
+| The Vulkan loader's manifest folders: `/usr/share/vulkan`, `/etc/vulkan`, and `<dir>/vulkan` for each `<dir>` in `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` (never the entries themselves, which can be in the home folder, such as `~/.nix-profile/share` or Flatpak's exports) | read files and folders |
 | The system library folders (`/usr/lib*`, `/lib*`; on NixOS `/nix/store` and `/run/opengl-driver`), since a driver `dlopen`s its own dependencies (libLLVM, libdrm, libstdc++, zlib, expat) from there and not only from the folder its manifest names, and on NixOS each of them is its own store path | read files and folders |
 | `/etc/ld.so.cache`, which `ld.so` reads on every `dlopen` | read files |
-| `/sys/dev/char`, `/sys/bus/pci`, the PCI device folders (`/sys/devices/pci*`) and `/sys/devices/system/cpu` (ggml's CPU topology) | read files and folders |
+| `/sys/dev/char`, `/sys/bus/pci`, the PCI device folders (`/sys/devices/pci*`) and `/sys/devices/system/cpu` (read while the Vulkan driver starts: Mesa's CPU detection) | read files and folders |
 | `/etc/drirc`, `/usr/share/drirc.d` | read files |
 | `/dev/dri` itself, which libdrm lists to find the render nodes | read the folder only |
-| `/dev/dri/renderD*` (never `/dev/dri/card*`), and `/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm` where they exist | read and write files, and `ioctl` on devices (ABI 5) |
-| The shader cache folder, only if decision 8 keeps one | read and write files, make files |
+| `/dev/dri/renderD*` (never `/dev/dri/card*`) | read and write files, and `ioctl` on devices (ABI 5) |
+| NVIDIA's device files where they exist: `/dev/nvidia0` to `/dev/nvidiaN`, `/dev/nvidiactl`, `/dev/nvidia-uvm` (never `/dev/nvidia-modeset`, the display control, nor `/dev/nvidia-caps/`); not tried yet, no NVIDIA driver at hand | read and write files, and `ioctl` on devices (ABI 5) |
+| The shader cache folder of this Earful version, `$XDG_CACHE_HOME/earful/shader-cache/<version>/` (decision 8) | read, write, make and remove files and folders in it, rename within it, truncate (ABI 3) |
 | everything else | nothing |
 
-The rows are the spike's output on agentbox (decision 4a); the FHS rows (`/usr/lib*`, `/lib*`, `/etc/ld.so.cache`,
-the drirc files) are not tried yet, since agentbox runs NixOS. No row needs Landlock's execute right: `dlopen` maps
-libraries with read access alone.
-Read access to system library and `/sys` folders gives a compromised worker nothing of the person's: no home folder,
-no runtime folder.
+The rows are the spike's output on agentbox (decision 4a), except the FHS rows (`/usr/lib*`, `/lib*`,
+`/etc/ld.so.cache`, the drirc files), not tried yet since agentbox runs NixOS, and the NVIDIA row. No row needs
+Landlock's execute right: `dlopen` maps libraries with read access alone.
+
+What the read rows expose: on an FHS system, the library and `/sys` folders hold nothing of the person's (no home
+folder, no runtime folder). On NixOS, `/nix/store` is world-readable and is everyone's software at once; it can also
+hold files a person's configuration put there, such as home-manager's generated dotfiles, and anything put into a
+Nix expression by mistake, secrets included. Narrowing the rule to the driver's closure (the store paths that
+`/run/opengl-driver`, the ICD manifests and the worker's own libraries resolve to, with their dependencies) would
+close that, but needs the worker to walk the libraries' `RUNPATH`s; it is left for later, and until then the Vulkan
+worker on NixOS can read the whole store.
+
+The CPU worker gets no `/sys` row. In the spike only the Vulkan driver's start read `/sys/devices/system/cpu`; a
+confined run on the CPU read none of `/sys`, only `/proc/cpuinfo`, which Landlock refused without harm (the same
+text), so the CPU table stays the models folder alone.
 
 **The models folder rule.** The engine loads a path, and the worker hands it `/proc/self/fd/<n>` of the file the
 service sent (decision 7). That reopens the file, and Landlock checks a reopen against the file's real place, so
@@ -337,9 +355,11 @@ recorded every file call.
   | Quadro M2200, NVK | 7.40 s | 2.93 s | 2.93 s |
 
   Without a cache, every new Vulkan worker (each service start, also after an idle exit, and after every crash)
-  makes its first dictation 1.4 s slower on the Intel GPU and 4.4 s on NVK: far past the 300 ms of decision 8, so
-  that question goes back to the owner. A cache folder of Earful's own also gives a compromised worker a place that
-  later workers read (compiled GPU programs), which a version change and a GPU crash clear.
+  makes its first dictation 1.4 s slower on the Intel GPU and 4.4 s on NVK, far past the 300 ms of decision 8; the
+  owner then chose a cache folder of Earful's own (decision 8).
+- **Inherited descriptors** (step 2): with a file, a socket pair's end and a datagram socket leaked into the spike
+  on purpose (descriptors 3, 4 and 6), listing `/proc/self/fd` and closing every number above 2 with `nix`'s safe
+  `close` left only 0 to 2, and the GPU run that followed worked.
 
 Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
 folders.
@@ -469,12 +489,25 @@ load on the GPU fails, the worker loads on the CPU, as today, and says so in `lo
 config means the service starts a CPU build of the worker (decision 9).
 
 **Shader cache.** Mesa writes compiled GPU programs to `~/.cache/mesa_shader_cache`, NVIDIA's driver to its own
-cache. The worker has no access there. Decided (the owner, 2026-12-25): no cache, `MESA_SHADER_CACHE_DISABLE=true`
-and `__GL_SHADER_DISK_CACHE=0`, so nothing the worker writes outlives it, confirmed by measurement: ggml-vulkan
-compiles its pipelines when a model first runs, after confinement, so the spike (task 1.2) measures the cold
-worker's first Stop to text with and without a cache, not the worker's start, and records the cost here. Only if
-that cost turns out large (more than about 300 ms) does the question come back to the owner, with a folder of
-Earful's own as the alternative, cleared on a version change and after a GPU crash.
+cache. The worker has no access there. ggml-vulkan compiles its pipelines when a model first runs, after
+confinement, and without a cache every new Vulkan worker's first dictation is 1.4 s slower on the Intel GPU and
+4.4 s on NVK (decision 4a). So, decided by the owner on 2026-12-26 (replacing the "no cache" of 2026-12-25): the
+Vulkan worker keeps a shader cache in a folder of Earful's own, `$XDG_CACHE_HOME/earful/shader-cache/<version>/`,
+and nowhere else:
+
+- the service creates the folder before it starts a Vulkan worker and names it to the driver
+  (`MESA_SHADER_CACHE_DIR`, and NVIDIA's `__GL_SHADER_DISK_CACHE_PATH`); the worker's Landlock rule allows that folder
+  alone (decision 4);
+- **cleared on every version change**: the folder is per Earful version, and the service removes every other
+  version's folder when it creates its own, so nothing a worker of another version wrote is read. The version is in
+  the path, not in a file inside the folder, which the worker could rewrite;
+- **cleared after any GPU crash** (decision 9): the service removes the folder before it starts another Vulkan worker,
+  so a compromised worker's files, or a cache that made the driver crash, never reach the next one;
+- the CPU worker has no cache and writes no file (decision 2a).
+
+What it costs: a compromised Vulkan worker can leave compiled GPU programs that later Vulkan workers of the same
+version load, until the next crash or update. Those workers are confined the same way, so it gains nothing beyond
+what the first one had. The owner accepted that for the 1.4 to 4.4 s.
 
 NVIDIA's proprietary driver needs `/dev/nvidia*` and may read more; the spike records what it needs, and if it
 cannot run confined the service uses a CPU build on such a machine, with a warning, rather than run unconfined.
@@ -795,8 +828,11 @@ What this change keeps neutral so that holds:
   (the write filter), and cannot reach the service (not dumpable). Reaching this needs an engine bug reachable from
   audio, or a catalogue model that passes its SHA-256 check. Catalogue models
   only (decision 4); the Vulkan worker is not used.
-- **Read access to system folders for the GPU worker** exposes nothing of the person's, but is wider than the CPU
-  worker's rules.
+- **Read access to system folders for the GPU worker** is wider than the CPU worker's rules. On an FHS system it
+  exposes nothing of the person's; on NixOS it includes the whole `/nix/store`, which can hold files a person's
+  configuration generated (decision 4), until the rule narrows to the driver's closure.
+- **The GPU worker's shader cache** outlives the worker: a compromised one can leave compiled GPU programs for the
+  next workers of the same version, until a crash or an update clears it (decision 8).
 - **The release grows a little** (a fourth binary) but loses two copies of the service; net smaller, measured by
   `binary_bytes`.
 - **A crash during a cancel's grace or past a deadline kills the warm model**; the next dictation reloads it.
@@ -815,8 +851,8 @@ Decided by the owner on 2026-12-25:
   (missing or mismatched worker, missing seccomp); none of them through `dictation.start`'s error (decision 10a).
 - **The CPU retry after a GPU crash** (was question 3): kept, once per dictation; a retry's crash counts toward the
   model's streak; no retry for a cancelled dictation (decision 10).
-- **The GPU shader cache** (was question 5): none (`MESA_SHADER_CACHE_DISABLE`, `__GL_SHADER_DISK_CACHE=0`),
-  confirmed by the spike's measurement of the cold first Stop to text (decision 8).
+- **The GPU shader cache** (was question 5): none, to be confirmed by the spike's measurement. Replaced on
+  2026-12-26 after the spike (below).
 - **The job protocol**: it MUST be able to carry chunked and streaming transcription without a new interface
   (decision 6; ADR 0024).
 
@@ -843,13 +879,13 @@ Decided by the owner on 2026-12-26:
   switch back (the `gpu_fallback` note); it stays on the CPU until the person changes "Run on". A deadline that
   passes is not a crash (decision 9).
 
-No open questions are left for the owner.
+- **The shader cache, after the spike** (decision 4a measured 1.4 s on the Intel GPU and 4.4 s on NVK without
+  one): a cache folder of Earful's own per version, cleared on every version change and after any GPU crash
+  (decision 8).
+- **Closing inherited descriptors** (step 2): a small, maintained crate with a safe close by number, `nix` 0.32
+  without default features (decision 2, tools).
 
-Back to the owner after the spike (decision 4a): the shader cache, since the cold first dictation costs 1.4 s (Intel)
-to 4.4 s (NVK) without one; the alternative is a folder of Earful's own, cleared on a version change and after a GPU
-crash.
-
-Also back to the owner: how step 2 closes inherited descriptors without `unsafe` code of Earful's own (decision 2,
-tools), since rustix has no `close_range`.
+No open questions are left for the owner but one approval: `nix`'s audit (ADR 0020), before the worker that uses it
+merges.
 
 Left to the spike (task 1.2): NVIDIA's proprietary driver, AMD and an FHS distribution, where one is at hand.
