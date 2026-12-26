@@ -318,9 +318,12 @@ descriptor the worker might attach is dropped by the kernel unread; and the work
 control. The service's reader checks every frame's length before reading it, refuses an unknown kind, an oversized
 body, invalid UTF-8, a reply for a job it did not send or out of order, a segment whose times fall outside the audio
 it sent, more text than speech can produce and more segments than that, and a control character in the text
-(Whisper produces none, and the text is typed into a terminal). The text bound is tight on purpose, about
-what fast speech produces (in the order of 25 characters per second of audio plus a small allowance per job, values
-in the code checked against the model tests' transcripts), because the transcript is the only way out of a
+(Whisper produces none, and the text is typed into a terminal) or in any string the service logs or shows (the
+version, device names, error messages); a `loaded` that does not fit its load (a GPU when the load named none, a
+multilingual voice activity model). The text bound is tight on purpose, about
+what fast speech produces (25 characters per second of audio plus 64 per job, and 1 segment per second plus 4; the
+model tests' fixtures run at 8 to 15 characters per second: `speech.wav` 8.4, `en-raven.wav` 12.0,
+`de-erlkoenig.wav` 15.4), because the transcript is the only way out of a
 compromised worker (decision 4). Any violation is treated as a crash: the worker is killed and the job fails
 (decision 10). This reader is a fuzz target next to `hello` and `request` (ADR 0005: inputs from outside have limits
 and are validated; the parser is fuzzed).
@@ -357,7 +360,7 @@ The message list (names illustrative; the code decides the spelling):
 | worker | `done {job}` / `failed {job, message}` / `cancelled {job}` | |
 | service | `cancel {job}` | stop this job at the engine's next step |
 | service | `shutdown` | release the models and exit |
-| worker | `stats {loads, vad_loads, inferences, aborts}` | test and perf builds only: the counters tests read today |
+| worker | `stats {loads, vad_loads, inferences, aborts}` | test and perf builds only: the counters tests read today; from a worker the service did not start for tests or measurements, a violation |
 
 ### 6. Jobs that can grow into chunks and streams
 
@@ -504,7 +507,10 @@ exists, and ADR 0007's "no setup" still holds.
 - **A model that keeps crashing the engine**: a crash while a model file is loading is charged to that file; a crash
   during a job is charged to the job's Whisper model (the voice activity model is small, catalogue-fixed and loaded
   first, so its crashes come at its own load). Only real crashes (a signal or an exit) and protocol violations are
-  charged; a deadline that passes is not (below), since a slow machine is not a broken file. Three charges in a row
+  charged; a deadline that passes is not (below), since a slow machine is not a broken file. Nor is a reply over the
+  text or segment budget: a Whisper repetition loop on a good model can produce one. The service refuses that job
+  like any violation (it kills the worker and ends the dictation with `error_model`, since it cannot tell a loop
+  from a hostile worker), and it counts for the backoff, but it is not charged to the model file. Three charges in a row
   to the same file identity, a retry's crash included, and the service refuses that file before it reaches a worker,
   with `error_model` asking to reinstall the model, until its identity changes. The count lives in the service's
   memory for the service's life, so an idle exit forgets it.

@@ -9,7 +9,7 @@ use std::io::Read;
 use crate::MessageError;
 use crate::audio::SAMPLE_RATE;
 use crate::frame::{FrameError, Reader, read_frame};
-use crate::message::{FileKey, FromWorker, IPC_VERSION, Role};
+use crate::message::{Backend, FileKey, FromWorker, IPC_VERSION, Role};
 
 /// Characters of text per second of audio: about what fast speech produces. The transcript is a compromised
 /// worker's only way out (design 4), so the bound is tight.
@@ -35,6 +35,11 @@ pub enum Violation {
     },
     /// A load reply for no load, or not for the oldest one waiting.
     UnexpectedLoad,
+    /// A `loaded` that does not fit its load: on a GPU when the load named none, or a multilingual voice activity
+    /// model.
+    WrongLoaded,
+    /// `stats` from a worker the service did not start for tests or measurements.
+    Unasked,
     /// A reply for a job the service never began or that has ended.
     UnknownJob(u64),
     /// A reply for a job that is not the oldest one running, or for a segment that is not the next one closed.
@@ -60,6 +65,8 @@ impl fmt::Display for Violation {
                 write!(f, "a worker of version {version} (IPC {ipc})")
             }
             Violation::UnexpectedLoad => write!(f, "a load reply for no load waiting"),
+            Violation::WrongLoaded => write!(f, "a loaded reply that does not fit its load"),
+            Violation::Unasked => write!(f, "stats nobody asked for"),
             Violation::UnknownJob(job) => write!(f, "a reply for unknown job {job}"),
             Violation::OutOfOrder => write!(f, "a reply out of order"),
             Violation::Early => write!(f, "a job ended before its replies"),
@@ -107,17 +114,21 @@ struct Job {
 #[derive(Debug)]
 pub struct Checker {
     version: String,
+    stats: bool,
     ready: bool,
-    loads: VecDeque<(Role, FileKey)>,
+    /// Loads waiting for a reply: role, file and whether a GPU was named.
+    loads: VecDeque<(Role, FileKey, bool)>,
     jobs: VecDeque<Job>,
     last_job: Option<u64>,
 }
 
 impl Checker {
-    /// A checker for a worker that must report Earful `version`.
-    pub fn new(version: &str) -> Self {
+    /// A checker for a worker that must report Earful `version`. Only a worker started for tests or measurements
+    /// sends `stats` (`stats`); from any other it is a violation.
+    pub fn new(version: &str, stats: bool) -> Self {
         Checker {
             version: version.to_owned(),
+            stats,
             ready: false,
             loads: VecDeque::new(),
             jobs: VecDeque::new(),
@@ -125,8 +136,9 @@ impl Checker {
         }
     }
 
-    pub fn sent_load(&mut self, role: Role, file: FileKey) {
-        self.loads.push_back((role, file));
+    /// A load of `file` for `role`, onto `device` (`None`: the CPU).
+    pub fn sent_load(&mut self, role: Role, file: FileKey, device: Option<u32>) {
+        self.loads.push_back((role, file, device.is_some()));
     }
 
     /// A new job; ids only grow.
@@ -246,8 +258,18 @@ impl Checker {
         }
         match &reply {
             FromWorker::Ready(_) => return Err(Violation::AgainReady),
-            FromWorker::Loaded(loaded) => self.load_answered(loaded.role, loaded.file)?,
-            FromWorker::LoadFailed { role, file, .. } => self.load_answered(*role, *file)?,
+            FromWorker::Loaded(loaded) => {
+                let gpu = self.load_answered(loaded.role, loaded.file)?;
+                // A load onto a GPU may fall back to the CPU (design 8); one onto the CPU stays there.
+                if (loaded.backend == Backend::Vulkan && !gpu)
+                    || (loaded.role == Role::Vad && loaded.multilingual)
+                {
+                    return Err(Violation::WrongLoaded);
+                }
+            }
+            FromWorker::LoadFailed { role, file, .. } => {
+                self.load_answered(*role, *file)?;
+            }
             FromWorker::Segment(segment) => {
                 let j = self.front(segment.job)?;
                 let closed = j.closed.front().ok_or(Violation::OutOfOrder)?;
@@ -310,17 +332,24 @@ impl Checker {
                 self.front(*job)?;
                 self.jobs.pop_front();
             }
-            FromWorker::Stats(_) => {}
+            FromWorker::Stats(_) => {
+                if !self.stats {
+                    return Err(Violation::Unasked);
+                }
+            }
         }
         Ok(reply)
     }
 
-    fn load_answered(&mut self, role: Role, file: FileKey) -> Result<(), Violation> {
-        if self.loads.front() != Some(&(role, file)) {
-            return Err(Violation::UnexpectedLoad);
+    /// Takes the oldest load, which must be `role` and `file`; whether it named a GPU.
+    fn load_answered(&mut self, role: Role, file: FileKey) -> Result<bool, Violation> {
+        match self.loads.front() {
+            Some(&(r, f, gpu)) if r == role && f == file => {
+                self.loads.pop_front();
+                Ok(gpu)
+            }
+            _ => Err(Violation::UnexpectedLoad),
         }
-        self.loads.pop_front();
-        Ok(())
     }
 
     /// The oldest running job, which must be `job`.
@@ -369,7 +398,7 @@ mod tests {
     }
 
     fn ready() -> Checker {
-        let mut c = Checker::new(VERSION);
+        let mut c = Checker::new(VERSION, false);
         c.check(&ready_body(VERSION, IPC_VERSION)).unwrap();
         c
     }
@@ -405,8 +434,8 @@ mod tests {
     #[test]
     fn a_whole_job_passes() {
         let mut c = ready();
-        c.sent_load(Role::Vad, key(1));
-        c.sent_load(Role::Whisper, key(2));
+        c.sent_load(Role::Vad, key(1), None);
+        c.sent_load(Role::Whisper, key(2), Some(0));
         let loaded = |role, n| {
             FromWorker::Loaded(Loaded {
                 role,
@@ -433,7 +462,7 @@ mod tests {
 
     #[test]
     fn nothing_comes_before_ready_and_ready_comes_once() {
-        let mut c = Checker::new(VERSION);
+        let mut c = Checker::new(VERSION, false);
         assert!(matches!(
             c.check(&FromWorker::Done { job: 1 }.to_body()),
             Err(Violation::NotReady)
@@ -447,12 +476,12 @@ mod tests {
 
     #[test]
     fn a_worker_of_another_version_is_refused() {
-        let mut c = Checker::new(VERSION);
+        let mut c = Checker::new(VERSION, false);
         assert!(matches!(
             c.check(&ready_body("0.1.0", IPC_VERSION)),
             Err(Violation::Version { .. })
         ));
-        let mut c = Checker::new(VERSION);
+        let mut c = Checker::new(VERSION, false);
         assert!(matches!(
             c.check(&ready_body(VERSION, IPC_VERSION + 1)),
             Err(Violation::Version { .. })
@@ -474,8 +503,8 @@ mod tests {
             c.check(&failed(Role::Whisper, 1)),
             Err(Violation::UnexpectedLoad)
         ));
-        c.sent_load(Role::Whisper, key(1));
-        c.sent_load(Role::Whisper, key(2));
+        c.sent_load(Role::Whisper, key(1), None);
+        c.sent_load(Role::Whisper, key(2), None);
         assert!(matches!(
             c.check(&failed(Role::Whisper, 2)),
             Err(Violation::UnexpectedLoad)
@@ -737,18 +766,63 @@ mod tests {
             c.read(&mut &bytes[..]),
             Err(Violation::Message(MessageError::NotUtf8))
         ));
-        let bytes = encode(
-            Kind::Reply,
-            &FromWorker::Stats(Stats {
-                loads: 1,
-                vad_loads: 0,
-                inferences: 0,
-                aborts: 0,
+        let bytes = encode(Kind::Reply, &FromWorker::Done { job: 9 }.to_body()).unwrap();
+        assert!(matches!(
+            c.read(&mut &bytes[..]),
+            Err(Violation::UnknownJob(9))
+        ));
+    }
+
+    #[test]
+    fn stats_come_only_from_a_worker_started_for_them() {
+        let stats = FromWorker::Stats(Stats {
+            loads: 1,
+            vad_loads: 0,
+            inferences: 0,
+            aborts: 0,
+        })
+        .to_body();
+        let mut c = ready();
+        assert!(matches!(c.check(&stats), Err(Violation::Unasked)));
+        let mut c = Checker::new(VERSION, true);
+        c.check(&ready_body(VERSION, IPC_VERSION)).unwrap();
+        c.check(&stats).unwrap();
+    }
+
+    #[test]
+    fn loaded_must_fit_its_load() {
+        let loaded = |role, backend, multilingual| {
+            FromWorker::Loaded(Loaded {
+                role,
+                file: key(1),
+                backend,
+                multilingual,
             })
-            .to_body(),
-        )
-        .unwrap();
-        assert!(c.read(&mut &bytes[..]).is_ok());
+            .to_body()
+        };
+        // Onto the CPU: never the GPU.
+        let mut c = ready();
+        c.sent_load(Role::Whisper, key(1), None);
+        assert!(matches!(
+            c.check(&loaded(Role::Whisper, Backend::Vulkan, true)),
+            Err(Violation::WrongLoaded)
+        ));
+        // Onto a GPU: the GPU, or the CPU after a failed GPU load.
+        for backend in [Backend::Vulkan, Backend::Cpu] {
+            let mut c = ready();
+            c.sent_load(Role::Whisper, key(1), Some(0));
+            c.check(&loaded(Role::Whisper, backend, true)).unwrap();
+        }
+        // The voice activity model knows no languages.
+        let mut c = ready();
+        c.sent_load(Role::Vad, key(1), None);
+        assert!(matches!(
+            c.check(&loaded(Role::Vad, Backend::Cpu, true)),
+            Err(Violation::WrongLoaded)
+        ));
+        let mut c = ready();
+        c.sent_load(Role::Vad, key(1), None);
+        c.check(&loaded(Role::Vad, Backend::Cpu, false)).unwrap();
     }
 
     #[test]
