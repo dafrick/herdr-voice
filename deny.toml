@@ -1,6 +1,6 @@
 # cargo-deny policy for every module's Cargo workspace (ADR 0005, design 2b); `just deps-check` runs it.
-# Every finding fails the check: settings are deny or off, never warn (ADR 0002). A change here is reviewed by the
-# code owners (.github/CODEOWNERS); an exception for one crate or advisory is an entry with a `reason`.
+# Every finding fails the check: settings are deny or off, never warn (ADR 0002). A change here needs the owner's
+# approval (.github/CODEOWNERS, ADR 0026); an exception for one crate or advisory is an entry with a `reason`.
 
 [graph]
 all-features = true
