@@ -39,9 +39,11 @@ forgotten marker file makes a module silently not count.
 ADR 0003 made the owner the code owner of every file, and required a code owner's review. Agents do most of the
 work, so once that review is enforced every pull request waits for the one person. Most changes do not need them:
 an agent review, the checks and the security review (ADR 0005) catch what the owner would. A few things do,
-because they go out to people under the owner's name or can publish: what gallery installs get, the workflows,
-the releases, and the cargo-vet audits that record the owner as the reviewer (ADR 0020). The owner decided on
-2026-12-26 to approve only those, and to let an agent account approve the rest.
+because they go out to people under the owner's name, can publish, or decide what the checks let through: what
+gallery installs get, the workflows, the releases, the cargo-vet audits that record the owner as the reviewer (ADR
+0020), and the settings of the security tools and hooks. The owner decided on 2026-12-26 to approve only those.
+Everything else merges on passing checks after an independent agent review, which the coordinator's process
+requires; GitHub does not.
 
 ## Options considered
 
@@ -57,8 +59,12 @@ the releases, and the cargo-vet audits that record the owner as the reviewer (AD
 For code owners, we also looked at:
 
 5. **The owner owns every file (ADR 0003)**: the owner sees everything, but every pull request waits for them.
-6. **The owner owns only what goes out under their name; an agent account approves the rest**: the owner's time
-   goes where only they can decide; the rest merges on an agent's review and the checks.
+6. **The owner owns only what goes out under their name; the rest merges on the checks and an agent review**: the
+   owner's time goes where only they can decide; one agent account opens the pull requests, and GitHub asks for no
+   approval outside the owner's paths.
+8. **As 6, but GitHub requires one approval on every pull request**: the agent review would be enforced, but
+   GitHub does not count an author's own review, so it needs a second agent account to approve what the first
+   opens.
 7. **Per-module code owner files, as in ADR 0003, naming the owner only where needed**: ownership now follows
    what a path does (installs, publishes, carries a name), not which module it is in, so most module files would
    be empty, and GitHub reads only one file.
@@ -102,13 +108,22 @@ scopes and spec folders say which module a record belongs to (ADR 0000, ADR 0001
 **Who approves.**
 
 - The owner MUST be the code owner of exactly these, and of nothing else: what gallery installs get; the GitHub
-  settings files, workflows included, and the code owner file itself; and every module's cargo-vet records.
+  settings files, workflows included, and the code owner file itself; every module's cargo-vet records; and the
+  settings of the dependency and secret checks and of the git hooks.
 - There MUST NOT be a default code owner: a path the list above does not name has none.
 - Releases MUST be approved by the owner in the release environment, not through code owners, so that a tag alone
   cannot publish.
 - Code owners MUST be listed only in the one file GitHub reads, not per module.
-- The `main` branch MUST require a pull request with an approving review, and a code owner's review where a path
-  has one. Any account with write access, such as the agent account, MAY give the review for every other path.
+- The `main` branch MUST require a pull request and passing checks, and the code owner's approval where a path has
+  one. GitHub MAY require no other approval.
+- Every pull request MUST get an independent agent review before it merges, as a required step of the
+  coordinator's process rather than a GitHub rule: an agent that did not write the change reads it against the
+  ADRs that apply, and the pull request merges only when that review has no open findings.
+- Where an Accepted record asks for a code owner's review of a change, that means: the owner's approval for a path
+  listed above, and this independent agent review for every other path. In particular, ADR 0002's "a change to the
+  tool's settings, which code owners review" is the owner for the dependency and secret checks and the hooks, and
+  the agent review for the other tools' settings (linters, formatters, the custom checks); ADR 0005's "require
+  review (including code owners)" is the code owner's approval on the owner's paths and the agent review elsewhere.
 
 `docs-check` (ADR 0002) enforces the documents, that no module has its own code owner file and that there is no
 default owner; review keeps the owner's list to what is above.
@@ -123,11 +138,15 @@ default owner; review keeps the owner's list to what is above.
   writes its own code owner file from the rule above, and only links to the root need rewriting.
 - Release tooling must handle one tag pattern per module from the start.
 - Some text is split between root and module documents, and the split must be kept clean.
-- Most pull requests merge on an agent account's review and the checks; the owner sees only the gallery,
-  workflows, supply-chain records and releases. A change to ADRs, specs, lock files or the code merges without
-  them, so the checks and the agent review carry more weight.
-- GitHub does not count a pull request author's own review, so a pull request on the owner's paths must be opened
-  by someone other than the owner, and one on other paths by someone other than the approving agent account.
+- Most pull requests merge on the checks and an agent review; the owner sees only the gallery, workflows, the
+  security tools' settings, supply-chain records and releases. A change to ADRs, specs, lock files or the code
+  merges without them, so the checks and the agent review carry more weight. GitHub does not enforce the agent
+  review: if the coordinator skips it, nothing stops the merge.
+- The workflows are owned, but they run recipes and scripts that are not, so an agent-reviewed change can change
+  what a workflow does, release workflows included. The release environment still holds every publish for the
+  owner, but the owner approves a deployment, not the diff behind it.
+- GitHub does not count a pull request author's own review, so pull requests are opened by the agent account, not
+  with the owner's token; otherwise the owner could not approve a change to their own paths.
 - Until the agent account exists and the settings are applied, nothing changes in practice.
 
 ## Links

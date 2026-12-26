@@ -9,7 +9,7 @@ import type { Problem } from "../lib/repo.ts";
 const docs = ["README.md", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"];
 const codeownersPath = ".github/CODEOWNERS";
 /** Patterns that match every file in the repo. */
-const catchAll = new Set(["*", "**", "/", "/*", "/**"]);
+const catchAll = new Set(["*", "**", "/", "/*", "/**", "**/*", "/**/*"]);
 const linkedDocs = ["README.md", "CONTRIBUTING.md", "AGENTS.md"];
 
 function checkFolder(root: string, dir: string): Problem[] {

@@ -15,8 +15,8 @@ run it again. When it is green, open a pull request.
 **Pull request checks.** CI runs `just pr-check` in the same environment: every check of `just check` but the
 journeys, or only the light checks when the change is only docs, plans and records; the journeys it selects run in
 six `journey-shard` jobs at once. A pull request cannot merge while it fails,
-while it adds a Proposed ADR, or without an approving review, which must be the owner's where
-[`.github/CODEOWNERS`](.github/CODEOWNERS) names them (ADR 0026). Typical fixes: generated files out of date
+while it adds a Proposed ADR, or, where it touches a path [`.github/CODEOWNERS`](.github/CODEOWNERS) gives the
+owner, without the owner's approval (ADR 0026). Typical fixes: generated files out of date
 (`just schema-gen`), a spec that does not validate, a recipe without a description. The `journeys` job's summary lists
 the user journeys your change ran, why each ran, and a link to their storyboards.
 
@@ -33,9 +33,9 @@ the user journeys your change ran, why each ran, and a link to their storyboards
    against the Accepted ADRs that apply to the changed files (`just adr-list <path>`), and every finding cites the
    rule it relies on (ADR 0002); new or changed docs are also checked against [Writing docs](#writing-docs).
 4. **Apply.** The pull requests that implement the change tick its tasks (`- [x]`) as they do them; a change may
-   take several. `just check` must pass, the change gets a security review (ADR 0005), and it is approved: by the
-   owner for the paths [`.github/CODEOWNERS`](.github/CODEOWNERS) gives them, and for the rest by anyone with write
-   access (an agent account, once it exists).
+   take several. `just check` must pass, the change gets a security review (ADR 0005) and an independent agent
+   review (by an agent that did not write it) with no open findings, and the owner approves it if it touches a
+   path [`.github/CODEOWNERS`](.github/CODEOWNERS) gives them (ADR 0026).
    The last task is ticked in the archive pull request, together with `openspec archive <change> --yes`, because
    `spec-check` fails a change whose tasks are all ticked but that is not archived.
 5. **Archive.** That pull request of its own ticks the last task and runs `openspec archive <change> --yes`, which
