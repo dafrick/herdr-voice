@@ -1,7 +1,7 @@
 # 0025. Write Earful in Rust as one program that is both CLI and service, with engine workers beside it
 
-- Status: Proposed
-- Date: 2026-12-25
+- Status: Accepted
+- Date: 2026-12-26
 - Authors: @dafrick
 - Scope: `modules/earful/**`
 - Change: isolate-speech-engine

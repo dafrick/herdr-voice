@@ -1,7 +1,7 @@
 # 0024. Run Earful as one on-demand service per user, with the speech engine in a sandboxed worker
 
-- Status: Proposed
-- Date: 2026-12-25
+- Status: Accepted
+- Date: 2026-12-26
 - Authors: @dafrick
 - Scope: `modules/earful/**`
 - Change: isolate-speech-engine
