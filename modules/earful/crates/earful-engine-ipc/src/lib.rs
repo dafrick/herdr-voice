@@ -14,7 +14,7 @@ use std::fmt;
 
 pub mod audio;
 pub mod check;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "fd"))]
 pub mod fd;
 pub mod frame;
 pub mod message;

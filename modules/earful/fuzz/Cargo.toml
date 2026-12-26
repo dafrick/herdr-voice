@@ -1,5 +1,6 @@
-# Fuzz targets for the protocol parser (harden-dependency-use design 11). Its own workspace, so neither its
-# dependencies nor its targets reach Earful's release, lock file or notices. `just earful-fuzz-run` runs them.
+# Fuzz targets for the protocol parser (harden-dependency-use design 11) and the service's reader of the engine
+# worker's replies (isolate-speech-engine task 2.2). Its own workspace, so neither its dependencies nor its targets
+# reach Earful's release, lock file or notices. `just earful-fuzz-run` runs them.
 [package]
 name = "earful-fuzz"
 version = "0.0.0"
@@ -11,6 +12,7 @@ license = "MIT OR Apache-2.0"
 cargo-fuzz = true
 
 [dependencies]
+earful-engine-ipc = { path = "../crates/earful-engine-ipc", default-features = false }
 earful-proto = { path = "../crates/earful-proto" }
 # Pinned: the imported Google audits (safe-to-run) cover 0.4.7; a newer one needs its own record (ADR 0020).
 libfuzzer-sys = "=0.4.7"
@@ -29,6 +31,13 @@ bench = false
 [[bin]]
 name = "hello"
 path = "fuzz_targets/hello.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "replies"
+path = "fuzz_targets/replies.rs"
 test = false
 doc = false
 bench = false
