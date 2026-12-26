@@ -463,8 +463,10 @@ model until the first dictation's `preload`, as today. Idle exit (ADR 0007) send
 after the grace of decision 10.
 
 **GPU fallback** (decided by the owner, 2026-12-26). If the Vulkan worker crashes while loading or running (a
-signal, an exit or a reply that breaks decision 5's rules, after its `ready`; a deadline that passes is not a crash,
-decision 10), the service:
+signal, an exit or a reply that breaks decision 5's rules, after its `ready`), the service does what follows. Two
+ends of a job are not crashes: a deadline that passes (decision 10), and a reply over the job's text or segment
+budget (decision 5), which a model that repeats itself causes on any backend, so the CPU would not help. Both end
+the dictation with `error_model`, with no retry on the CPU and no change to `backend`. The service:
 
 - starts a CPU worker for the rest of its life and logs it; `hello`'s `backend` reports `cpu` to later connections;
 - saves `backend = "cpu"` in the config, as a Save of "Run on" in the mod would, so later services start on the CPU
@@ -481,7 +483,8 @@ If saving the config fails, the service still runs on the CPU for its life, logs
 
 - **A Vulkan worker that fails before `ready`** (at start, while the driver loads) is the probe failing, not a GPU
   crash: the service uses a CPU worker for this start and logs why, as today's probe does, and changes neither the
-  config nor any outcome. Every start tries the GPU again, as today.
+  config nor any outcome. It does clear the shader cache (decision 8), in case the cache made the driver fail.
+  Every start tries the GPU again, as today.
 - **The note lives in the service's memory.** If the crash came while idle or at a load and the service exits (idle
   exit, ADR 0007) before its next outcome, the note is lost while `backend = "cpu"` stays. Accepted: such a crash
   has no dictation to cost, and "Run on" shows CPU, which the person can change.

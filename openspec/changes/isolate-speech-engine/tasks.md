@@ -64,10 +64,11 @@ push-blocking tests (`nightly-performance`).
   stderr flood cut and cleaned
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
-  crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a failure before `ready`) `backend = "cpu"` saved
-  in the config, unless `EARFUL_VARIANT` forced the build, and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace; `shutdown` at
-  idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker: each scenario of
-  the spec's crash, deadline, backoff and cancel requirements
+  crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
+  segment budget, not a failure before `ready`) `backend = "cpu"` saved in the config, unless `EARFUL_VARIANT`
+  forced the build, and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace;
+  `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker:
+  each scenario of the spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service. Tests first: the choice over a fake host, as today's

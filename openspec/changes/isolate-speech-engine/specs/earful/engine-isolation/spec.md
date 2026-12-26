@@ -140,9 +140,11 @@ connection, and SHALL start a new worker for the next dictation.
   dictation is transcribed and delivered
 
 ### Requirement: A GPU crash moves Earful to the CPU
-When the worker crashes on the GPU, the system SHALL use the CPU from then on, SHALL transcribe that dictation again
-on the CPU once unless it was cancelled, SHALL save `backend = "cpu"` in the config, and SHALL put the note
-`gpu_fallback` on the next outcome it reports. A job that passes its deadline SHALL NOT count as a GPU crash.
+When the worker crashes on the GPU after it reported ready, the system SHALL use the CPU from then on, SHALL
+transcribe that dictation again on the CPU once unless it was cancelled, SHALL save `backend = "cpu"` in the config
+unless `EARFUL_VARIANT` chose the build, and SHALL put the note `gpu_fallback` on the next outcome it reports. A job
+that passes its deadline or exceeds its text or segment budget, and a GPU worker that fails before it is ready,
+SHALL NOT count as a GPU crash.
 
 #### Scenario: A crash on the GPU
 - **GIVEN** a GPU worker that crashes while it transcribes a dictation
@@ -160,6 +162,22 @@ on the CPU once unless it was cancelled, SHALL save `backend = "cpu"` in the con
 - **GIVEN** a GPU worker whose job passes its deadline
 - **WHEN** the dictation ends with `error_model`
 - **THEN** `backend` in the config is unchanged and no outcome carries the note `gpu_fallback`
+
+#### Scenario: Too much text is not a crash
+- **GIVEN** a GPU worker whose replies for a dictation exceed the job's text budget
+- **WHEN** the service stops that worker
+- **THEN** the dictation ends with `error_model`, it is not transcribed again on the CPU, `backend` in the config is
+  unchanged and no outcome carries the note `gpu_fallback`
+
+#### Scenario: A GPU worker that fails to start
+- **GIVEN** a GPU worker that exits before it reports ready
+- **WHEN** the service starts
+- **THEN** it uses a CPU worker, `backend` in the config is unchanged and no outcome carries the note `gpu_fallback`
+
+#### Scenario: A build chosen by `EARFUL_VARIANT`
+- **GIVEN** a service whose GPU build was chosen by `EARFUL_VARIANT`, and a GPU worker that crashes
+- **WHEN** the dictation is finished
+- **THEN** a CPU worker transcribes it with the note `gpu_fallback`, and the config is unchanged
 
 ### Requirement: A job that never answers is ended
 Every model load SHALL have a deadline that grows with the model file's size, and every transcription job a
