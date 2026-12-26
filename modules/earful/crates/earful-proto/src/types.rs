@@ -75,9 +75,9 @@ pub struct HelloResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sink {
-    /// The client gets the text in `event.result` and `result.last` and inserts it itself. The text is as
-    /// transcribed and replaced, not sanitised: it may hold control characters and line breaks, which a client
-    /// that types it into a terminal must remove first.
+    /// The client gets the text in `event.result` and `result.last` and inserts it itself. The text is one line
+    /// (line breaks joined into spaces), but not sanitised: it may hold control characters, which a client that
+    /// types it into a terminal must remove first.
     Return,
     /// The system clipboard.
     Clipboard,

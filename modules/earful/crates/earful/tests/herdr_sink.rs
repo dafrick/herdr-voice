@@ -465,7 +465,7 @@ fn a_terminal_that_is_gone_falls_back_to_the_clipboard() {
             detail: None,
         }
     );
-    assert_eq!(*clipboard.copied.lock().unwrap(), vec!["two\nlines"]);
+    assert_eq!(*clipboard.copied.lock().unwrap(), vec!["two lines"]);
 
     let broken = HerdrSink::new(
         core.connector(),

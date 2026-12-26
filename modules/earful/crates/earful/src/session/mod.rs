@@ -883,9 +883,9 @@ impl Engine {
             CopyVariant::Final => kept.text,
             CopyVariant::Raw => kept.raw,
         };
-        // Sanitised like every other delivery: a replacement rule or a transcript may hold escape sequences,
-        // which a later paste would hand to a terminal.
-        let text = crate::sink::text::sanitize(&text);
+        // Sanitised and one line like every other delivery: a replacement rule or a transcript may hold escape
+        // sequences and line breaks, which a later paste would hand to a terminal.
+        let text = crate::sink::text::for_clipboard(&text);
         let clipboard = Arc::clone(&self.inner.deps.clipboard);
         blocking(move || quiet::guarded("the clipboard", || clipboard.set_text(&text)))
             .await?

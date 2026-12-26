@@ -147,11 +147,14 @@ trait Sink {
 }
 ```
 
+The session joins the final text into one line before any sink gets it, and keeps it so (note `joined_lines`);
+every clipboard write joins lines too, as a paste into a terminal could otherwise submit.
+
 - `return`: the text goes to the client in `event.result` / `earful last`. The client inserts it.
 - `clipboard`: `arboard` (Wayland data-control, or X11 on a display of this machine), then `wl-copy
   --sensitive` if installed. Text is cleared after `clipboard_clear_s` (X11 and `wl-copy`).
 - `herdr-terminal`: `hc connect`, framed `terminal.attach` at the current size, never FOCUS or RESIZE, always one
-  line (line breaks joined into spaces, note `joined_lines`), as a bracketed paste when the terminal's modes, read
+  line (line breaks joined into spaces), as a bracketed paste when the terminal's modes, read
   from this delivery's attach right before the write, have it on, otherwise typed,
   control characters removed; with `send`, a carriage return after the paste, 64 KiB limit. Cargo feature `sink-herdr`, on in release builds.
 

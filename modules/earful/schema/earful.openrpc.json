@@ -1313,7 +1313,7 @@
         "oneOf": [
           {
             "const": "return",
-            "description": "The client gets the text in `event.result` and `result.last` and inserts it itself. The text is as\ntranscribed and replaced, not sanitised: it may hold control characters and line breaks, which a client\nthat types it into a terminal must remove first.",
+            "description": "The client gets the text in `event.result` and `result.last` and inserts it itself. The text is one line\n(line breaks joined into spaces), but not sanitised: it may hold control characters, which a client that\ntypes it into a terminal must remove first.",
             "type": "string"
           },
           {

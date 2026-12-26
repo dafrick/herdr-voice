@@ -80,7 +80,7 @@ pub fn delivery(code: OutcomeCode) -> Delivery {
 /// Text that could not reach its target (`reason`): put it on the clipboard (`fallback_copied`), or keep it
 /// (`kept`) when the clipboard fails too. Nothing is typed anywhere and Enter is not pressed (ADR 0012).
 pub fn fallback(clipboard: &dyn Clipboard, text: &str, reason: Reason) -> Delivery {
-    let (code, detail) = match clipboard.set_text(&text::sanitize(text)) {
+    let (code, detail) = match clipboard.set_text(&text::for_clipboard(text)) {
         Ok(()) => (OutcomeCode::FallbackCopied, None),
         Err(e) => (OutcomeCode::Kept, Some(e.to_string())),
     };
@@ -236,8 +236,8 @@ mod tests {
         }
         assert_eq!(
             clipboard.copied(),
-            vec!["two\nlines"; 3],
-            "line breaks stay on the clipboard"
+            vec!["two lines"; 3],
+            "one line on the clipboard too"
         );
     }
 
@@ -259,7 +259,7 @@ mod tests {
     fn fallback_copies_sanitised_text() {
         let clipboard = FakeClipboard::default();
         fallback(&clipboard, "a\x1b[201~b\r\nc", Reason::TooLarge);
-        assert_eq!(clipboard.copied(), vec!["a[201~b\nc"]);
+        assert_eq!(clipboard.copied(), vec!["a[201~b c"]);
     }
 
     #[test]

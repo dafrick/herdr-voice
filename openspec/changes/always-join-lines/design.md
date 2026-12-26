@@ -21,21 +21,31 @@ The paste mode still decides the wrapper: with bracketed paste on, the line is s
 program still takes the text as a paste and not as keys (a `?` or `/` is not a shortcut). Paste mode detection
 stays as it is, since it now only picks the wrapper.
 
-`joined_lines` is noted when a line break was turned into a space, with paste on or off, so the person is told the
-text changed. Line breaks removed at the ends change nothing visible, so they get no note.
+Line breaks removed at the ends change nothing visible, so they get no note (decision 2 says where the note
+comes from).
 
-### 2. The clipboard keeps line breaks
+### 2. Everything is one line, the clipboard and the kept result too
 
-The `clipboard` sink and the clipboard fallback put text on the clipboard and never type it; the person pastes it
-with their own terminal or app, which is their action, not a dictated Enter. So they keep line breaks, as do the
-kept result and Copy. "Insert" and "Insert again" from the kept result go through `result.deliver` and the herdr
-sink, so they are one line too.
+The owner: "Everything should be joined into one line." A person who pastes the clipboard into a terminal without
+bracketed paste would otherwise submit at the first line break, so the clipboard gets no line break either.
+
+- **At the source.** Right after the replacement rules, the session makes the final text and the original
+  transcript one line (`text::one_line`: carriage returns and U+2028/U+2029 count as breaks, as in `sanitize`;
+  other control characters stay, for the sinks to remove, as before). Every sink, `event.result`, `result.last`
+  and the kept result get that one line, the `return` sink too. When lines were joined, the session notes
+  `joined_lines` on the outcome, whatever the sink, so the person is told the text changed.
+- **At every clipboard write.** The `clipboard` sink, the clipboard fallback, `result.copy` (final or original)
+  and `SystemClipboard::set_text` itself use `text::for_clipboard`: sanitised, then joined. So a kept result from
+  an older Earful, which may still hold line breaks, is copied as one line too.
+- **In the herdr sink.** It still joins (decision 1), for the same reason. For a dictation the text is already one
+  line, so the note comes from the session alone; "Insert" and "Insert again" deliver the kept line without a
+  second note.
 
 ### 3. The protocol
 
-Only the description of `joined_lines` changes, inside protocol 1.4.1 (not yet released), which `compat-check`
-already counts as a patch. No client needs to change: the mod shows "Joined into one line" for the note whatever
-the paste mode.
+Only descriptions change, inside protocol 1.4.1 (not yet released), which `compat-check` already counts as a
+patch: `joined_lines`, and the `return` sink's text, which is now one line but still not sanitised. No client needs
+to change: the mod shows "Joined into one line" for the note on any delivered outcome.
 
 ### 4. Other changes
 
@@ -44,7 +54,7 @@ the paste mode.
 
 ## Risks / Trade-offs
 
-- [A person who wanted line breaks in an agent's input] → They get one line and the note; Copy keeps the line
-  breaks. No setting, by the owner's decision.
+- [A person who wanted line breaks, in an agent's input or on the clipboard] → They get one line and the note. No
+  setting, by the owner's decision; the line breaks are not kept anywhere.
 - [Paste mode read wrong] → Only the wrapper is wrong: a program without paste mode gets the markers typed as
   keys, as before; no line break is sent either way.

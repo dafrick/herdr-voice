@@ -470,6 +470,53 @@ async fn a_sink_that_fails_at_delivery_keeps_the_text_and_says_why() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_kept_result_is_one_line_and_says_so() {
+    // always-join-lines design 2: every path gets one line, the `return` sink and the kept result too.
+    let (_counts, mic) = counting(Duration::ZERO);
+    let (engine, _stop) = engine(
+        mic,
+        vec![ScriptedResult::Text {
+            text: "first line\r\n\nsecond\u{2028}third\n".into(),
+            delay_ms: 0,
+            until: None,
+        }],
+    );
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    engine.finish(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::Returned);
+    let kept = engine.last().expect("the text is kept");
+    assert_eq!(kept.text, "first line second third");
+    assert_eq!(kept.raw, "first line second third");
+    assert!(
+        kept.outcome
+            .notes
+            .iter()
+            .any(|n| n.code == earful_proto::types::NoteCode::JoinedLines),
+        "{:?}",
+        kept.outcome
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_line_result_has_no_joined_note() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let (engine, _stop) = engine(
+        mic,
+        vec![ScriptedResult::Text {
+            text: "just one line\n".into(),
+            delay_ms: 0,
+            until: None,
+        }],
+    );
+    let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+    engine.finish(&id).unwrap();
+    assert_eq!(outcome(&engine).await, OutcomeCode::Returned);
+    let kept = engine.last().expect("the text is kept");
+    assert_eq!(kept.text, "just one line");
+    assert!(kept.outcome.notes.is_empty(), "{:?}", kept.outcome);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_model_is_resolved_once_outside_the_state_lock() {
     let (_counts, mic) = counting(Duration::ZERO);
     let calls = Arc::new(AtomicUsize::new(0));
