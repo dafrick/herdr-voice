@@ -637,13 +637,11 @@ The details here (messages, limits, the system call list, the rules per path, th
 the spec, not in the records (ADR 0000). ADR 0022's "SHOULD move into a worker process" becomes a MUST in ADR 0024;
 that strengthens it and contradicts nothing, so 0022 stays as it is.
 
-**Where the records are until the owner decides.** Today `adr-check` fails on any Proposed record before every
-commit and push, so the records are `adr-0024.md` and `adr-0025.md` in this change's folder, written exactly as they
-will stand in `docs/adrs/` (their relative links resolve from there); each passes `adr-check` there with only the
-`adr.proposed` finding. A separate small pull request lets the git hooks pass Proposed records while CI still
-refuses them; once it merges, both records move to `docs/adrs/` in this pull request, still Proposed (task 0.2),
-and ADR 0007's and 0008's status lines change with them. Task 0.1 sets them to Accepted or Rejected once the owner
-has decided, before this pull request merges.
+**Where the records are until the owner decides.** Both are in `docs/adrs/` as Proposed
+(`0024-service-with-sandboxed-engine-worker.md`, `0025-rust-program-with-engine-workers.md`), and ADR 0007's and
+0008's status lines name them (task 0.2). The git hooks let Proposed records through (`adr-check --allow-proposed`);
+CI does not, so this pull request's `check` fails on `adr.proposed`, and only on that, until the owner decides. Task
+0.1 sets them to Accepted or Rejected, before this pull request merges.
 
 ### 16. What this changes in other pending changes
 

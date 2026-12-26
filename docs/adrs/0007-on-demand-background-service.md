@@ -1,6 +1,6 @@
 # 0007. Run Earful as an on-demand, per-user background process
 
-- Status: Accepted
+- Status: Superseded by [0024](0024-service-with-sandboxed-engine-worker.md)
 - Date: 2026-12-14
 - Authors: @dafrick
 - Scope: `modules/earful/**`
