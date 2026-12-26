@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   Whole-repo context only (ADR 0001); what one module needs is in that module's CONTRIBUTING.md and AGENTS.md.
-  The repo is a modular monolith (ADR 0003): every folder in modules/ is a separately released module. Earful
+  The repo is a modular monolith (ADR 0026): every folder in modules/ is a separately released module. Earful
   (modules/earful/) is a UI-agnostic local dictation service in Rust; herdr-voice (modules/herdr-voice/) is a
   herdr-app mod and Earful's first client; clerical (modules/clerical/) is a general CLI checker. Modules use one
   another only through published interfaces. docs/architecture.md holds

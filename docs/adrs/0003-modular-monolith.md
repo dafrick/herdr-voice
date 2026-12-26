@@ -1,6 +1,6 @@
 # 0003. Keep one repo as a modular monolith
 
-- Status: Accepted
+- Status: Superseded by [0026](0026-modular-monolith.md)
 - Date: 2026-12-14
 - Authors: @dafrick
 - Scope: `**`
