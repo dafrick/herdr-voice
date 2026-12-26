@@ -1,5 +1,5 @@
-# The protocol parser's fuzz targets (harden-dependency-use design 11): weekly, on pull requests that change the
-# parser or the targets, and by hand. A crash fails the run and keeps its input as an artifact; a failed weekly run
+# The protocol parser's fuzz targets (harden-dependency-use design 11) and the engine worker's reply reader
+# (isolate-speech-engine task 2.2): weekly, on pull requests that change a parser or the targets, and by hand. A crash fails the run and keeps its input as an artifact; a failed weekly run
 # opens one issue labelled `fuzz`, or comments on it.
 name: Fuzz
 
@@ -10,6 +10,7 @@ on:
     paths:
       - 'modules/earful/crates/earful/src/jsonrpc.rs'
       - 'modules/earful/crates/earful-proto/**'
+      - 'modules/earful/crates/earful-engine-ipc/**'
       - 'modules/earful/fuzz/**'
       - '.github/workflows/fuzz.yml'
       - 'justfile'
