@@ -31,8 +31,8 @@ descriptor. Rust's runtime keeps no descriptor above standard error before `main
 loader. The worker also links C and C++ libraries (the engine and, in the Vulkan build, the Vulkan loader), whose
 static constructors run before `main`. The argument assumes none of them keeps a descriptor open or starts a
 thread there. Closing a C library's descriptor is not undefined behaviour in Rust, but a later `open` could reuse
-the number, and the library would then use the wrong file. `libc` is already in Earful's lock file and trusted by its publisher, so using it adds nothing to
-audit.
+the number, and the library would then use the wrong file. `libc` is already in Earful's lock file and trusted
+by its publisher, so using it adds nothing to audit.
 
 ## Options considered
 
@@ -54,7 +54,8 @@ than it protects. Every other rule of ADR 0005 holds for the worker.
   the package's only `unsafe_code` suppression and a safety comment saying why it is sound.
 - That call MUST be the worker's first step, before it starts a thread or keeps anything open. Only one check
   MAY come before it: that the worker has a single thread. With a second thread, which only code before `main`
-  can have started, the worker MUST refuse to run without making the call.
+  can have started, or if it cannot tell how many threads it has, the worker MUST refuse to run without making
+  the call.
 - The worker MUST refuse to run if the call fails, or if anything above standard error is still open after it.
 - The library and binary targets of every other Earful package, the service's included, MUST be
   `#![forbid(unsafe_code)]`.
