@@ -12,7 +12,7 @@ push-blocking tests (`nightly-performance`).
   `adr-0025.md` to `docs/adrs/0024-service-with-sandboxed-engine-worker.md` and
   `docs/adrs/0025-rust-program-with-engine-workers.md`, still Proposed, with 0007's and 0008's status lines
   (design 15)
-- [ ] 0.3 The owner accepts ADR 0027 (decided 2026-12-27: the worker closes inherited descriptors with one
+- [x] 0.3 The owner accepts ADR 0027 (decided 2026-12-27: the worker closes inherited descriptors with one
   `close_range` call through `libc`, not `nix`, so its package is `deny(unsafe_code)` with one allowed block),
   which overrides ADR 0005's `forbid(unsafe_code)` rule for the worker's package alone (design 2)
 
