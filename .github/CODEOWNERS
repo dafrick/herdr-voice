@@ -15,3 +15,9 @@
 /deny.toml @dafrick
 /.gitleaks.toml @dafrick
 /lefthook.yml @dafrick
+
+# Which JavaScript packages may run install scripts, the same kind of gate as deny.toml.
+/pnpm-workspace.yaml @dafrick
+
+# The check that enforces the cargo-vet audits and takes their approvers from this file.
+/scripts/check/vet.ts @dafrick

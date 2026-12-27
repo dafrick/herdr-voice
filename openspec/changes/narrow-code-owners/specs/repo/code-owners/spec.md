@@ -1,8 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: The owner is code owner only of what goes out under their name
-`.github/CODEOWNERS` SHALL name the owner only for the gallery folder, `.github/`, every `supply-chain/` folder and
-the settings of the dependency and secret checks and of the git hooks (ADR 0026). It SHALL NOT give every file an owner, and no module SHALL have a `CODEOWNERS` file of its own.
+`.github/CODEOWNERS` SHALL name the owner only for the gallery folder, `.github/`, every `supply-chain/` folder,
+the check that enforces the cargo-vet audits (`scripts/check/vet.ts`), the settings of the dependency and secret
+checks and of the git hooks, and `pnpm-workspace.yaml`, which decides which JavaScript packages may run install
+scripts (ADR 0026). It SHALL NOT give every file an owner, and no module SHALL have a `CODEOWNERS` file of its
+own.
 `just check` SHALL fail on either.
 
 #### Scenario: Default owner
