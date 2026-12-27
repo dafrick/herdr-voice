@@ -41,9 +41,10 @@ work, so once that review is enforced every pull request waits for the one perso
 an agent review, the checks and the security review (ADR 0005) catch what the owner would. A few things do,
 because they go out to people under the owner's name, can publish, or decide what the checks let through: what
 gallery installs get, the workflows, the releases, the cargo-vet audits that record the owner as the reviewer (ADR
-0020) and the check that enforces them, and the settings of the security tools, the hooks and the JavaScript
-package installs. The owner decided on 2026-12-26 to approve only those. Everything else merges on passing checks
-after an independent agent review, which the coordinator's process requires; GitHub does not.
+0020) and the check that enforces them, and the settings of the security tools, the hooks, the JavaScript
+package installs and the Cargo builds. The owner decided on 2026-12-26 to approve only those. Everything else
+merges on passing checks after an independent agent review, which the coordinator's process requires; GitHub does
+not.
 
 ## Options considered
 
@@ -110,8 +111,10 @@ scopes and spec folders say which module a record belongs to (ADR 0000, ADR 0001
 - The owner MUST be the code owner of exactly these, and of nothing else: what gallery installs get; the GitHub
   settings files, workflows included, and the code owner file itself; every module's cargo-vet records and the
   check that enforces them and reads their approvers from the code owner file; the settings of the dependency and
-  secret checks and of the git hooks; and the workspace setting that decides which JavaScript packages may run
-  install scripts.
+  secret checks, the secret scan's ignore file included, and of the git hooks; the settings that decide which
+  registry JavaScript packages come from and which may run install scripts; and the Cargo settings shared by every
+  module, which force the bundled crypto build. A path on this list MAY be one that does not exist yet: owning it
+  gates its creation.
 - There MUST NOT be a default code owner: a path the list above does not name has none.
 - Releases MUST be approved by the owner in the release environment, not through code owners, so that a tag alone
   cannot publish.
@@ -141,9 +144,9 @@ default owner; review keeps the owner's list to what is above.
 - Release tooling must handle one tag pattern per module from the start.
 - Some text is split between root and module documents, and the split must be kept clean.
 - Most pull requests merge on the checks and an agent review; the owner sees only the gallery, workflows, the
-  security tools' settings, supply-chain records and their check, and releases. A change to ADRs, specs, lock
-  files or the rest of the code merges without them, so the checks and the agent review carry more weight. GitHub
-  does not enforce the agent review: if the coordinator skips it, nothing stops the merge.
+  security tools', install and build settings, supply-chain records and their check, and releases. A change to ADRs,
+  specs, lock files or the rest of the code merges without them, so the checks and the agent review carry more
+  weight. GitHub does not enforce the agent review: if the coordinator skips it, nothing stops the merge.
 - The workflows are owned, but they run recipes and scripts that are not, so an agent-reviewed change can change
   what a workflow does, release workflows included. The release environment still holds every publish for the
   owner, but the owner approves a deployment, not the diff behind it.

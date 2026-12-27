@@ -8,8 +8,8 @@
 - [x] 1.2 `docs-check` rules `docs.module-codeowners` and `docs.codeowners-default`; remove `scripts/codeowners.ts`,
   its test, `just codeowners-gen`, `modules/*/CODEOWNERS` and `module-check`'s `CODEOWNERS` exclusion
 - [x] 1.3 `.github/CODEOWNERS`: the owner for `/gallery/`, `/.github/`, `/modules/**/supply-chain/`,
-  `/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/lefthook.yml` and `/pnpm-workspace.yaml` only;
-  `deny.toml`'s header says who approves it
+  `/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/.gitleaksignore`, `/lefthook.yml`,
+  `/pnpm-workspace.yaml`, `/.npmrc` and `/.cargo/config.toml` only; `deny.toml`'s header says who approves it
 - [x] 1.4 ADR 0026 supersedes ADR 0003 and says what "code owners review" in ADR 0002 and ADR 0005 means now;
   `CONTRIBUTING.md`, `docs/architecture.md` and `add-repo-foundation` (design 2f, 3a, 5 and its documents
   requirement) say who approves what
@@ -33,8 +33,8 @@
   independent agent review as a required step before every merge (design 3, 7)
 - [ ] 2.7 Verify: a pull request from the agent account that changes only `modules/earful/crates/` merges on green
   checks; one that changes `.github/`, `gallery/`, a module's `supply-chain/` folder, `scripts/check/vet.ts`,
-  `deny.toml`, `.gitleaks.toml`, `lefthook.yml` or `pnpm-workspace.yaml` waits for the owner; a release tag's
-  `publish` job waits for the owner
+  `deny.toml`, `.gitleaks.toml`, `.gitleaksignore`, `lefthook.yml`, `pnpm-workspace.yaml`, `.npmrc` or
+  `.cargo/config.toml` waits for the owner; a release tag's `publish` job waits for the owner
 
 ## 3. Archive
 
