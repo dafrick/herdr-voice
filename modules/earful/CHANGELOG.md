@@ -2,6 +2,14 @@
 
 One `## <version>` section per release, exactly the version (no date). The section is the release's notes.
 
+## Unreleased
+
+### Changes since 0.1.2
+
+- A model download whose server sends no length and more bytes than the model is always refused. Before, it was
+  sometimes installed, when the bytes after the model's size came in a later read than the model's last bytes. A
+  whole model whose response never ends is installed after the stall window (60 s) instead of at once.
+
 ## 0.1.2
 
 Earful 0.1.2 makes dictated text always arrive as one line, and lets only the config file say which web pages may

@@ -852,8 +852,7 @@ fn one_attempt(
     };
     report(have, false);
     let watchdog = Watchdog::start(agent, fetch.stall_window, have);
-    // Up to the file's size and no further: the SHA-256 check decides whether it is the file, so the end of the
-    // response (the last chunk, trailers, the close) is not waited for.
+    // Up to the file's size and no further into the file; the SHA-256 check decides whether it is the file.
     while have < entry.size_bytes {
         if cancel.load(Ordering::Relaxed) {
             file.flush()?;
@@ -882,6 +881,12 @@ fn one_attempt(
         have += n as u64;
         watchdog.update(have);
         report(have, have == entry.size_bytes);
+    }
+    // Holding the whole file, one more read tells whether the body goes on, however its bytes were split across
+    // reads: a body larger than the model fails. A body that ends there holds the file; so does one whose end
+    // does not come (chunked trailers for ever, a close that never comes) once the watchdog ends the read.
+    if have == entry.size_bytes && matches!(body.read(&mut buf), Ok(n) if n > 0) {
+        return Err(DownloadError::TooLarge);
     }
     drop(watchdog);
     file.sync_all()?;

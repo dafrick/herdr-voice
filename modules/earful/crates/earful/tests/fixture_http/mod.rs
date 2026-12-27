@@ -1,11 +1,11 @@
 //! A local HTTP/1.1 server for model download tests, so no test needs the internet. It serves one body at every
 //! path, honours `Range: bytes=N-` and `If-Range` when asked to, and can cut a response short, slow it down,
-//! ignore ranges, send the wrong part, change the file's ETag, omit `Content-Length`, redirect, or send a chunked
-//! body whose end never comes.
+//! ignore ranges, send the wrong part, change the file's ETag, omit `Content-Length`, redirect, send a chunked
+//! body whose end never comes, or hold the body at a byte until the test lets it go on.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// How the server answers.
@@ -35,6 +35,27 @@ pub struct Behaviour {
     /// Answer with a chunked body: one chunk of this many bytes of the file, the last chunk, and then a trailer
     /// line every so often, for ever, so the response never ends while each read gets a byte in time.
     pub chunked_then_trailers: Option<(usize, Duration)>,
+    /// Stop sending after this many body bytes until the gate opens, then send the rest.
+    pub hold_at: Option<(usize, Gate)>,
+}
+
+/// Holds a response (see [`Behaviour::hold_at`]) until the test opens it.
+#[derive(Debug, Clone, Default)]
+pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    pub fn open(&self) {
+        let (open, wake) = &*self.0;
+        *open.lock().unwrap() = true;
+        wake.notify_all();
+    }
+
+    fn wait(&self) {
+        let (open, wake) = &*self.0;
+        let _open = wake
+            .wait_while(open.lock().unwrap(), |open| !*open)
+            .unwrap();
+    }
 }
 
 /// One request the server saw.
@@ -213,7 +234,15 @@ fn answer(mut stream: TcpStream, behaviour: &Behaviour, log: &Mutex<Vec<Seen>>) 
     let chunk = behaviour.chunk.max(1);
     let mut sent = 0;
     while sent < limit {
-        let end = (sent + chunk).min(limit);
+        let mut end = (sent + chunk).min(limit);
+        if let Some((at, gate)) = &behaviour.hold_at {
+            if sent == *at {
+                let _ = stream.flush();
+                gate.wait();
+            } else if sent < *at {
+                end = end.min(*at);
+            }
+        }
         if stream.write_all(&body[sent..end]).is_err() {
             return;
         }
