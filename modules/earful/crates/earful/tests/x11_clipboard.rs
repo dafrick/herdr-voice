@@ -12,18 +12,25 @@ use std::time::{Duration, Instant};
 #[path = "common/hang.rs"]
 #[expect(dead_code, reason = "this test uses only part of the hang helpers")]
 mod hang;
+/// The watchdog that stops an Xvfb whatever ends the test (#158).
+#[path = "common/reaper.rs"]
+mod reaper;
 
 use earful::sink::{Clipboard, SystemClipboard};
 
-/// An Xvfb on `display` (`None`: a free one it picks); dropped, it is stopped.
+/// An Xvfb on `display` (`None`: a free one it picks); dropped, it is stopped. Its watchdog stops it when the test
+/// process dies with no Drop run (#158).
 struct Xvfb {
     child: Child,
     display: u32,
+    _reaper: reaper::Reaper,
 }
 
 impl Xvfb {
     fn start(display: Option<u32>) -> Xvfb {
+        let reaper = reaper::Reaper::marked(None);
         let mut command = Command::new("Xvfb");
+        command.env(reaper::VAR, reaper.mark().1);
         match display {
             Some(n) => command.arg(format!(":{n}")),
             None => command.args(["-displayfd", "1"]),
@@ -45,7 +52,11 @@ impl Xvfb {
                 line.trim().parse().expect("Xvfb printed no display number")
             }
         };
-        let xvfb = Xvfb { child, display };
+        let xvfb = Xvfb {
+            child,
+            display,
+            _reaper: reaper,
+        };
         xvfb.wait_ready();
         xvfb
     }

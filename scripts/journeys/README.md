@@ -30,8 +30,9 @@ top `index.html`), never committed.
 - `JOURNEY_STEP_TIMING=<file>` (off by default) appends one JSON line per step to `<file>`: how long its body, its
   screenshot (the captures and pauses of `settle`) and the release of held notes took. It is for speeding the
   journeys up; nothing asserts on it. A step that fails writes no line.
-- Journeys run on Linux only, in the dev shell; on macOS and Windows, use the dev container. `just dev-clean`
-  stops sandboxes left behind.
+- Journeys run on Linux only, in the dev shell; on macOS and Windows, use the dev container. Each sandbox has a
+  watchdog that stops it when its worker dies; a run that still leaves a sandbox process fails (`teardown.ts`).
+  `just dev-clean` stops sandboxes left behind.
 
 ## Write one
 

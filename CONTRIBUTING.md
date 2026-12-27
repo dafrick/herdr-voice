@@ -111,8 +111,9 @@ ways in:
 - **On the host**: install Nix with flakes, then `nix develop`, or `direnv allow` once (`.envrc` holds `use flake`).
 
 Recipes that start Earful or herdr-app keep their files under `.dev/` in the working tree (sockets: a short folder
-in `/tmp`), never in your real config or data folders; `just dev-clean` removes them. User journeys need Linux; on
-macOS and Windows, run them in the dev container.
+in `/tmp`), never in your real config or data folders; `just dev-clean` removes them. They fail when they leave a
+process running (`node scripts/dev.ts guard`). User journeys need Linux; on macOS and Windows, run them in the dev
+container.
 
 **Without Nix** (not checked in CI; `nix/shell.nix` is the full list), install:
 

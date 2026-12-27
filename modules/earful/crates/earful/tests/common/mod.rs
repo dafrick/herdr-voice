@@ -16,17 +16,22 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 pub mod hang;
+pub mod reaper;
 
 use hang::{Fakes, HANG};
+use reaper::Reaper;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_earful");
 
-/// A test's own folders. Dropping it stops any service it started and removes them.
+/// A test's own folders. Dropping it stops any service it started and removes them; its watchdog does that too
+/// when the test process dies with no Drop run (#158).
 pub struct TestEnv {
     pub root: PathBuf,
     children: Vec<Child>,
     /// The fakes the test started; killed with it.
     pub fakes: Fakes,
+    /// Kills what [`TestEnv::command`] started and is left, then removes the folders. Last, so it goes last.
+    pub reaper: Reaper,
 }
 
 impl TestEnv {
@@ -39,6 +44,7 @@ impl TestEnv {
         fs::set_permissions(root.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
         TestEnv {
             fakes: Fakes::new(),
+            reaper: Reaper::marked(Some(&root)),
             root,
             children: Vec::new(),
         }
@@ -65,6 +71,7 @@ impl TestEnv {
             .env("XDG_RUNTIME_DIR", self.root.join("run"))
             .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("XDG_DATA_HOME", self.root.join("data"))
+            .env(reaper::VAR, self.reaper.mark().1)
             .stdin(Stdio::null());
         command
     }

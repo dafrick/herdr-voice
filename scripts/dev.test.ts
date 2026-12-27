@@ -4,7 +4,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
-import { devDir, isSandboxDisplay, leftoverSandboxes, ownerFile, prepare, reap, runtimeDir, xdgEnv } from "./dev.ts";
+import { devDir, isSandboxDisplay, leftoverSandboxes, ownerFile, prepare, reap, reapAll, runtimeDir, xdgEnv } from "./dev.ts";
+import { names, processesWhere } from "./lib/leftovers.ts";
 
 test("the XDG folders go under the dev folder, the runtime folder to a short private one", () => {
   const env = xdgEnv("/work/tree/.dev", "/tmp");
@@ -74,7 +75,7 @@ test("a pid counts as a sandbox display only when it is that sandbox's Weston", 
 
 test("reap stops the processes of one sandbox, found by its home or its core session, and nothing else", { skip: process.platform !== "linux" && "Linux only" }, async () => {
   const name = `hvj-test${process.pid}`;
-  const start = (env: Record<string, string>) => spawn("sleep", ["30"], { env: { ...process.env, ...env }, stdio: "ignore" });
+  const start = (env: Record<string, string>) => spawn("sleep", ["infinity"], { env: { ...process.env, ...env }, stdio: "ignore" });
   const window = start({ HERDR_APP_HOME: `/var/tmp/herdr-app-${name}/home` });
   const core = start({ HC_SESSION: `herdr-app-${name}` });
   const other = start({ HC_SESSION: "herdr-app-hvj-someone-else" });
@@ -84,4 +85,73 @@ test("reap stops the processes of one sandbox, found by its home or its core ses
   await Promise.all([exited(window), exited(core)]);
   assert.equal(other.exitCode, null);
   other.kill();
+});
+
+test("reapAll kills what ignores SIGTERM once the grace has passed", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  const name = `hvj-test${process.pid}-stubborn`;
+  // An interactive shell in a terminal ignores SIGTERM too.
+  const stubborn = spawn("sh", ["-c", "trap '' TERM; echo ready; exec sleep infinity"], { env: { ...process.env, HC_SESSION: `herdr-app-${name}` }, stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((r) => stubborn.stdout!.once("data", r));
+  const exited = new Promise((r) => stubborn.once("exit", (_, signal) => r(signal)));
+  assert.equal(await reapAll(`/var/tmp/herdr-app-${name}/home`, name, 200), 0);
+  assert.equal(await exited, "SIGKILL");
+});
+
+const dev = join(import.meta.dirname, "dev.ts");
+const tagged = (tag: string) => processesWhere((environ) => environ.split("\0").includes(`HVT_GUARD_TAG=${tag}`));
+
+/** Runs `guard -- sh -c script` with a tag in the environment the run's processes inherit. */
+function guarded(script: string, tag: string) {
+  return spawnSync("node", [dev, "guard", "--", "sh", "-c", script], { encoding: "utf8", env: { ...process.env, HVT_GUARD_TAG: tag } });
+}
+
+test("a folder is named by a path in it, not by a longer name that starts the same", () => {
+  assert.ok(names("TMPDIR=/tmp/hvr-ab", "/tmp/hvr-ab"));
+  assert.ok(names("--socket /tmp/hvr-ab/run/x.sock", "/tmp/hvr-ab"));
+  assert.ok(names("A=1\0PATH=/tmp/hvr-ab:/bin\0", "/tmp/hvr-ab"));
+  assert.equal(names("TMPDIR=/tmp/hvr-abc", "/tmp/hvr-ab"), false);
+  assert.equal(names("/home/agent/.local/bin/herdr-core serve", "/tmp/hvr-ab"), false);
+});
+
+test("guard passes the command's status through when it leaves nothing running", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  const r = guarded('test -d "$TMPDIR" && exit 3', `clean-${process.pid}`);
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.stderr, "");
+});
+
+test("guard fails a run that leaves a process behind, names it and stops it, and leaves other processes alone", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  const tag = `left-${process.pid}`;
+  // A process of this user that the run did not start, as the person's own herdr-core is: never touched.
+  const theirs = spawn("sleep", ["infinity"], { env: { ...process.env, HVT_GUARD_TAG: tag }, stdio: "ignore" });
+  try {
+    // A daemon in a session of its own, as `hc server start` leaves herdr-core.
+    const r = guarded("setsid sleep infinity </dev/null >/dev/null 2>&1 &", tag);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /leftover process \d+: sleep infinity/);
+    assert.match(r.stderr, /left 1 process running when it ended/);
+    assert.deepEqual(tagged(tag).map((p) => p.pid), [theirs.pid]);
+  } finally {
+    theirs.kill();
+  }
+});
+
+test("guard keeps a failing command's status when it also leaves a process behind", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  const tag = `failed-${process.pid}`;
+  const r = guarded("setsid sleep infinity </dev/null >/dev/null 2>&1 & exit 4", tag);
+  assert.equal(r.status, 4, r.stderr);
+  assert.match(r.stderr, /leftover process/);
+  assert.deepEqual(tagged(tag), []);
+});
+
+test("guard stopped by SIGTERM (CI cancelling a job) stops the command and what it left", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  const tag = `term-${process.pid}`;
+  const g = spawn("node", [dev, "guard", "--", "sh", "-c", "setsid sleep infinity </dev/null >/dev/null 2>&1 & echo ready; exec sleep infinity"], { env: { ...process.env, HVT_GUARD_TAG: tag }, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  g.stderr!.on("data", (d) => (stderr += String(d)));
+  await new Promise((r) => g.stdout!.once("data", r));
+  const status = new Promise<number | null>((r) => g.once("exit", (code) => r(code)));
+  g.kill("SIGTERM");
+  assert.equal(await status, 128 + 15, stderr);
+  assert.match(stderr, /leftover process \d+: sleep infinity/);
+  assert.deepEqual(tagged(tag), []);
 });

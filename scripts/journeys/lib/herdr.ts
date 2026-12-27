@@ -3,13 +3,15 @@
 // window starts. Every use of the sandbox script goes through here, so a change upstream is absorbed in one place.
 //
 // The real herdr on the machine is never touched: each sandbox has its own random name, its own herdr-core session in
-// the runtime folder of scripts/dev.ts, and is always taken down at the end.
-import { execFile } from "node:child_process";
+// the runtime folder of scripts/dev.ts, and is always taken down at the end: by `stop`, or, when the process that
+// started it dies first (a killed worker, Ctrl-C), by its watchdog (`dev.ts watch`, #158).
+import { execFile, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { ownerFile, reap, sandboxPrefix } from "../../dev.ts";
+import { ownerFile, reapAll, sandboxPrefix } from "../../dev.ts";
 import { explainDifference } from "./output.ts";
 import { failuresDir } from "./projects.ts";
 
@@ -274,6 +276,8 @@ export class Herdr {
   /** The environment the window runs with; programs the fixture starts for it (Earful) use it too. */
   readonly env: NodeJS.ProcessEnv;
   private started = false;
+  /** Stops the sandbox if this process dies before `stop` (`dev.ts watch`). */
+  private watchdog: ChildProcess | null = null;
   /** The sandbox's own runtime folder, when it has one (`isolate`). */
   runtime: string | null = null;
   /** The display's scale (`StartOptions.scale`). */
@@ -342,6 +346,7 @@ export class Herdr {
       if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${h.root} exists already; run \`just dev-clean\``);
       throw e;
     }
+    h.watch();
     try {
       await h.install(mods, app, options.shared ?? {}, options.appearance ?? "light");
       if (options.path || options.isolate) h.isolate(options.path);
@@ -349,6 +354,7 @@ export class Herdr {
       options.prepare?.(h);
     } catch (e) {
       rmSync(h.root, { recursive: true, force: true });
+      await h.unwatch();
       throw e;
     }
     h.started = true;
@@ -645,18 +651,45 @@ export class Herdr {
   }
 
   /**
+   * Starts the sandbox's watchdog: `dev.ts watch` in a session of its own, so Ctrl-C does not reach it, reading a
+   * pipe only this process holds. When this process dies before `stop`, the pipe ends and the watchdog stops the
+   * sandbox. It holds no reference, so it never keeps this process alive.
+   */
+  private watch(): void {
+    const dog = spawn(process.execPath, [join(here, "../../dev.ts"), "watch", this.name], { env: { ...this.env }, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    dog.on("error", () => {});
+    dog.stdin?.on("error", () => {});
+    dog.unref();
+    (dog.stdin as unknown as { unref?: () => void } | null)?.unref?.();
+    this.watchdog = dog;
+  }
+
+  /** Ends the watchdog once the sandbox is gone: it finds nothing to stop and exits. */
+  private async unwatch(): Promise<void> {
+    const dog = this.watchdog;
+    this.watchdog = null;
+    if (!dog || dog.exitCode !== null || dog.signalCode !== null) return;
+    const exited = new Promise((r) => dog.once("exit", r));
+    dog.stdin?.end();
+    if ((await Promise.race([exited.then(() => true), sleep(waitMs).then(() => false)])) === false) dog.kill("SIGKILL");
+  }
+
+  /**
    * Stops the window, its core and its display, and deletes the sandbox. Safe to call twice. The script's `down`
    * finds the window by its pid file; a window that died while starting leaves its core client behind, so every
-   * process that still carries this sandbox's home (a unique path) is stopped too.
+   * process that still carries this sandbox's home or core session is stopped too, killed if it ignores SIGTERM.
+   * Fails when one would not stop or the folder would not go.
    */
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
     // `down` can fail to delete the folder while the closing window still writes to it; the folder goes below.
     const down = await this.sandbox(["down"]).then(() => null, (e: Error) => e);
-    for (let i = 0; i < 50 && reap(this.home, this.name) > 0; i++) await sleep(100);
+    const left = await reapAll(this.home, this.name);
     rmSync(this.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (this.runtime) rmSync(this.runtime, { recursive: true, force: true });
+    await this.unwatch();
+    if (left > 0) throw new Error(`${left} process${left === 1 ? "" : "es"} of sandbox ${this.name} would not stop`);
     if (existsSync(this.root)) throw down ?? new Error(`could not delete ${this.root}`);
   }
 }
