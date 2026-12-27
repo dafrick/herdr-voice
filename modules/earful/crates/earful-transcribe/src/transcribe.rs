@@ -104,8 +104,9 @@ impl Stats {
 pub struct Transcribe {
     whisper: Option<(Key, Whisper)>,
     vad: Option<(Key, Detector)>,
-    /// The last load that failed after its file was read, and why.
-    failed: Option<(Role, Key, String)>,
+    /// The last load of each role that failed after its file was read, and why: Whisper's, the voice activity
+    /// model's.
+    failed: [Option<(Key, String)>; 2],
     stats: Arc<Stats>,
 }
 
@@ -156,8 +157,11 @@ impl Transcribe {
                 }
             }
         }
-        if let Some((role, k, message)) = self.failed.take()
-            && role == load.role
+        let slot = match load.role {
+            Role::Whisper => 0,
+            Role::Vad => 1,
+        };
+        if let Some((k, message)) = self.failed[slot].take()
             && k == key
         {
             return Err(message);
@@ -189,7 +193,7 @@ impl Transcribe {
             }
         };
         if let Err(message) = &result {
-            self.failed = Some((load.role, key, message.clone()));
+            self.failed[slot] = Some((key, message.clone()));
         }
         result
     }
@@ -372,6 +376,24 @@ mod tests {
             assert_eq!(Stats::get(&stats.reads), reads + 2);
         }
         assert_eq!(Stats::get(&stats.loads) + Stats::get(&stats.vad_loads), 0);
+    }
+
+    #[test]
+    fn each_role_remembers_its_own_failed_load() {
+        let mut t = Transcribe::new();
+        let stats = t.stats();
+        let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
+        let mut fail = |role| {
+            let (key, fd) = named(exe());
+            t.load(&load_of(role, key), fd).unwrap_err()
+        };
+        // A Whisper load fails, then a voice activity load in between: each is answered again without a read.
+        let whisper = fail(Role::Whisper);
+        let vad = fail(Role::Vad);
+        assert_eq!(Stats::get(&stats.reads), 2);
+        assert_eq!(fail(Role::Whisper), whisper);
+        assert_eq!(fail(Role::Vad), vad);
+        assert_eq!(Stats::get(&stats.reads), 2);
     }
 
     #[test]
