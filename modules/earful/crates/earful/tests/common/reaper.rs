@@ -19,15 +19,27 @@ pub const VAR: &str = "EARFUL_TEST_REAP";
 
 /// Waits for the end of stdin, then kills every process whose environment holds `$1` exactly (the shell itself and
 /// what it runs do not), until none is left, then removes `$2` when given. `/proc` shows zombies with no
-/// environment, so they do not count.
+/// environment, so they do not count. A pid is killed only while it still carries the mark and has the start time
+/// (field 22 of its stat) it had before that check, so a pid reused since the scan is left alone.
 const WATCHDOG: &str = r#"mark=$1
+started() {
+  read -r line 2>/dev/null <"/proc/$1/stat" || return 1
+  set -- ${line##*) }
+  shift 19
+  echo "$1"
+}
 cat >/dev/null
 i=0
 while [ "$i" -lt 600 ]; do
   left=
   for e in $(grep -lzxF -- "$mark" /proc/[0-9]*/environ 2>/dev/null); do
     p=${e#/proc/}
-    kill -KILL "${p%/environ}" 2>/dev/null && left=1
+    p=${p%/environ}
+    s=$(started "$p") &&
+      grep -qzxF -- "$mark" "$e" 2>/dev/null &&
+      [ "$(started "$p")" = "$s" ] &&
+      kill -KILL "$p" 2>/dev/null &&
+      left=1
   done
   [ -z "$left" ] && break
   i=$((i + 1))
@@ -60,6 +72,8 @@ impl Reaper {
     /// A watchdog for the processes that carry `var=value`, a value no other fixture's processes have; `folder`,
     /// when given, is removed after them.
     pub fn new(var: &str, value: &str, folder: Option<&Path>) -> Reaper {
+        // An empty value would mark every process that has `var` set to nothing.
+        debug_assert!(!value.is_empty(), "a watchdog needs a mark");
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", WATCHDOG, "reaper", &format!("{var}={value}")])
