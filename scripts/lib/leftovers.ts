@@ -1,6 +1,7 @@
-// Finds and stops the processes a test run left behind (#158): those whose environment or command line names the
-// run's own temporary folder. Everything a run starts inherits TMPDIR from it, so only the run's processes match;
-// the person's own herdr-core, or a `herdr-core connect` of theirs, never does.
+// Finds and stops the processes a test run left behind (#158): those whose environment names the run's own
+// temporary folder. Everything a run starts inherits TMPDIR from it, and an environment is fixed when a program
+// starts, so only the run's processes match: never the person's own herdr-core or `herdr-core connect`, nor someone
+// else's `ls /tmp/*` or `tail -f` whose command line merely names the folder.
 import { readdirSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 
@@ -9,26 +10,41 @@ export interface Leftover {
   pid: number;
   /** Its command line, with spaces between the arguments. */
   command: string;
+  /** When it started (clock ticks since boot): a later process with the same pid is another one. */
+  start: string;
 }
 
-/** True when `text` names `dir` itself or a path in it (not `/tmp/a-b` for `/tmp/a`). */
-export function names(text: string, dir: string): boolean {
-  for (let i = text.indexOf(dir); i !== -1; i = text.indexOf(dir, i + 1)) {
-    const next = text[i + dir.length];
-    if (next === undefined || next === "/" || next === "\0" || next === ":" || next === " ") return true;
+/**
+ * True when one of the variables in `environ` (NUL-separated) has `dir` as its value, a path in it, or a `:` list
+ * with one of those: what a process the run started inherits. Text inside a value never counts.
+ */
+export function inEnvironment(environ: string, dir: string): boolean {
+  return environ.split("\0").some((entry) => {
+    const eq = entry.indexOf("=");
+    return eq > 0 && entry.slice(eq + 1).split(":").some((v) => v === dir || v.startsWith(`${dir}/`));
+  });
+}
+
+/** The fields of `/proc/<pid>/stat` from the state on (field 3), or null when the process is gone. */
+function stat(pid: number): string[] | null {
+  try {
+    // The name, in brackets, may hold spaces; the fields after it do not.
+    const text = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return text.slice(text.lastIndexOf(")") + 2).split(" ");
+  } catch {
+    return null;
   }
-  return false;
 }
 
 /** The parent of `pid`, or null when it is gone. */
 function parent(pid: number): number | null {
-  try {
-    // The name, in brackets, may hold spaces; the fields after it do not.
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-  } catch {
-    return null;
-  }
+  const fields = stat(pid);
+  return fields ? Number(fields[1]) : null;
+}
+
+/** When `pid` started (field 22 of its stat), or null when it is gone. */
+export function startTime(pid: number): string | null {
+  return stat(pid)?.[19] ?? null;
 }
 
 /** This process and its ancestors: they may carry the folder themselves, and are never leftovers. */
@@ -39,11 +55,12 @@ export function selfAndAncestors(): Set<number> {
 }
 
 /**
- * This user's processes whose environment or command line names `dir` or a path in it, but for `except` (by default
- * this process and its ancestors). Zombies show no environment or command line, so they do not count.
+ * This user's processes whose environment names `dir` or a path in it (`inEnvironment`), but for `except` (by
+ * default this process and its ancestors). The command line never counts: anyone's may name the folder. Zombies show
+ * no environment, so they do not count.
  */
 export function processesUsing(dir: string, except: Set<number> = selfAndAncestors()): Leftover[] {
-  return processesWhere((environ, cmdline) => names(environ, dir) || names(cmdline, dir), except);
+  return processesWhere((environ) => inEnvironment(environ, dir), except);
 }
 
 /** This user's processes, but for `except`, whose environment and command line (NUL-separated) pass `match`. */
@@ -63,9 +80,12 @@ export function processesWhere(match: (environ: string, cmdline: string) => bool
       // Another user's environment is unreadable anyway; the status line says whose it is without a read error.
       const status = readFileSync(`/proc/${p}/status`, "utf8");
       if (Number(/^Uid:\s+(\d+)/m.exec(status)?.[1]) !== uid) continue;
+      const start = startTime(pid);
       const environ = readFileSync(`/proc/${p}/environ`, "utf8");
       const cmdline = readFileSync(`/proc/${p}/cmdline`, "utf8");
-      if (cmdline && match(environ, cmdline)) found.push({ pid, command: cmdline.replace(/\0+$/, "").replaceAll("\0", " ") });
+      // Read again: a pid that was reused while its files were read is another process.
+      if (start === null || startTime(pid) !== start) continue;
+      if (cmdline && match(environ, cmdline)) found.push({ pid, command: cmdline.replace(/\0+$/, "").replaceAll("\0", " "), start });
     } catch {
       // gone meanwhile
     }
@@ -85,6 +105,8 @@ export async function stopAll(find: () => Leftover[], graceMs = 3000, ceilingMs 
     if (left.length === 0 || waited >= ceilingMs) return left;
     const signal = waited < graceMs ? "SIGTERM" : "SIGKILL";
     for (const p of left) {
+      // The pid was found just now; one whose start time differs was reused since, and is not ours.
+      if (startTime(p.pid) !== p.start) continue;
       try {
         process.kill(p.pid, signal);
       } catch {

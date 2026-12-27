@@ -3,9 +3,9 @@
 //   node scripts/dev.ts env -- <command> [args...]   run a command with the XDG folders under $HERDR_VOICE_DEV_DIR,
 //                                                     guarded as below
 //   node scripts/dev.ts guard -- <command> [args...] run a command with a TMPDIR of its own, then fail when any
-//                                                     process that names that folder is left (#158)
+//                                                     process whose environment names that folder is left (#158)
 //   node scripts/dev.ts clean                         stop leftover journey sandboxes and remove those folders
-//   node scripts/dev.ts watch <sandbox>               (the journey fixture's watchdog) wait for the end of stdin,
+//   node scripts/dev.ts watch <sandbox> [runtime]     (the journey fixture's watchdog) wait for the end of stdin,
 //                                                     then stop the sandbox if it is still there
 //
 // Recipes that start Earful or herdr-app run through `env`. XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and
@@ -136,11 +136,12 @@ export async function reapAll(home: string, name: string, graceMs = 3000, ceilin
 }
 
 /**
- * Stops sandbox `name` and removes its folders, as the journey fixture's `stop` does: the script's `down`, then
- * whatever it missed, then the sandbox folder and the sandbox's own runtime folder (`isolate`) in
- * env.XDG_RUNTIME_DIR. Returns how many of its processes would not stop.
+ * Stops sandbox `name` and removes its folders, as the journey fixture's `stop` does: the script's `down` with `env`
+ * (the sandbox's own, so `hc server stop` reaches its core), then whatever it missed, then the sandbox folder and its
+ * own runtime folder (`isolate`): `runtime`, by default `name` in env.XDG_RUNTIME_DIR. Returns how many of its
+ * processes would not stop.
  */
-export async function stopSandbox(root: string, name: string, env: NodeJS.ProcessEnv): Promise<number> {
+export async function stopSandbox(root: string, name: string, env: NodeJS.ProcessEnv, runtime = env.XDG_RUNTIME_DIR && join(env.XDG_RUNTIME_DIR, name)): Promise<number> {
   const dir = join(sandboxBase, `herdr-app-${name}`);
   // The script's `down` kills the pid in xpid; a stale file could name a process that is no longer Weston.
   const xpid = join(dir, "xpid");
@@ -148,7 +149,7 @@ export async function stopSandbox(root: string, name: string, env: NodeJS.Proces
   spawnSync(join(root, "scripts/journeys/sandbox/sandbox"), ["down"], { env: { ...env, HERDR_APP_SANDBOX: name }, encoding: "utf8", timeout: 60_000 });
   const left = await reapAll(join(dir, "home"), name);
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  if (env.XDG_RUNTIME_DIR) rmSync(join(env.XDG_RUNTIME_DIR, name), { recursive: true, force: true });
+  if (runtime) rmSync(runtime, { recursive: true, force: true });
   return left;
 }
 
@@ -156,21 +157,27 @@ export async function stopSandbox(root: string, name: string, env: NodeJS.Proces
  * The journey fixture's watchdog for sandbox `name` (#158): it runs in a session of its own, so Ctrl-C does not
  * reach it, and waits for the end of its stdin, a pipe only the fixture's process holds. That ends when the fixture
  * stops the sandbox or its process dies in any way (a killed worker, a timeout, Ctrl-C); a sandbox still there
- * then is stopped.
+ * then is stopped, with the sandbox's environment, which it was started with, and `runtime`, its own runtime folder
+ * when it has one.
  */
-async function watch(root: string, name: string): Promise<void> {
+async function watch(root: string, name: string, runtime?: string): Promise<void> {
   await new Promise<void>((done) => {
     process.stdin.on("end", done).on("close", done).on("error", () => done());
     process.stdin.resume();
   });
-  if (existsSync(join(sandboxBase, `herdr-app-${name}`))) await stopSandbox(root, name, process.env);
+  if (existsSync(join(sandboxBase, `herdr-app-${name}`))) await stopSandbox(root, name, process.env, runtime ?? "");
 }
+
+/** This script, as the journey fixture starts it for `watch` (scripts/journeys/lib/herdr.ts). */
+const watchScript = import.meta.filename;
 
 /**
  * Runs `command` with a TMPDIR of its own, then fails (exit 1, or the command's own failure) when any process whose
- * environment or command line names that folder is left, and stops those (#158). Everything the command starts
- * inherits TMPDIR (Rust's test folders are in it, and herdr-core keeps it), so this finds only what this run left.
- * Ctrl-C reaches the command from the terminal; SIGTERM and SIGHUP are passed on to it.
+ * environment names that folder is left, and stops those (#158). Everything the command starts inherits TMPDIR
+ * (Rust's test folders are in it, and herdr-core keeps it), and an environment is fixed when a program starts, so
+ * this finds only what this run left; a command line that names the folder (someone's `ls /tmp/*`) never counts.
+ * Sandbox watchdogs (`watch`) of the run that are still stopping their sandbox, as after Ctrl-C, get to finish
+ * first. Ctrl-C reaches the command from the terminal; SIGTERM and SIGHUP are passed on to it.
  */
 export async function guard(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
   const run = mkdtempSync("/tmp/hvr-");
@@ -187,6 +194,8 @@ export async function guard(command: string, args: string[], env: NodeJS.Process
       child.on("exit", (code, signal) => done(code ?? 128 + (signal ? constants.signals[signal] : 0)));
     });
     for (const [signal, handler] of Object.entries(handlers)) process.off(signal, handler);
+    const watchdogs = () => processesUsing(run).filter((p) => p.command.includes(` ${watchScript} watch `));
+    for (let waited = 0; waited < 60_000 && watchdogs().length > 0; waited += 100) await new Promise((r) => setTimeout(r, 100));
     const left = processesUsing(run);
     if (left.length === 0) return status;
     for (const p of left) console.error(`leftover process ${p.pid}: ${p.command}`);
@@ -221,8 +230,8 @@ async function main(argv: string[]): Promise<number> {
     await clean(root);
     return 0;
   }
-  if (argv[0] === "watch" && argv.length === 2) {
-    await watch(root, argv[1]);
+  if (argv[0] === "watch" && (argv.length === 2 || argv.length === 3)) {
+    await watch(root, argv[1], argv[2]);
     return 0;
   }
   if (argv[0] === "env" && argv[1] === "--" && argv.length > 2) {
@@ -231,7 +240,7 @@ async function main(argv: string[]): Promise<number> {
     return guard(argv[2], argv.slice(3), { ...cleanGitEnv(), ...env });
   }
   if (argv[0] === "guard" && argv[1] === "--" && argv.length > 2) return guard(argv[2], argv.slice(3), process.env);
-  console.error("usage: node scripts/dev.ts env -- <command> [args...] | guard -- <command> [args...] | clean | watch <sandbox>");
+  console.error("usage: node scripts/dev.ts env -- <command> [args...] | guard -- <command> [args...] | clean | watch <sandbox> [runtime]");
   return 2;
 }
 

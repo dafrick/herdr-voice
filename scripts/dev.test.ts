@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, wr
 import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
 import { devDir, isSandboxDisplay, leftoverSandboxes, ownerFile, prepare, reap, reapAll, runtimeDir, xdgEnv } from "./dev.ts";
-import { names, processesWhere } from "./lib/leftovers.ts";
+import { inEnvironment, processesWhere, stopAll } from "./lib/leftovers.ts";
 
 test("the XDG folders go under the dev folder, the runtime folder to a short private one", () => {
   const env = xdgEnv("/work/tree/.dev", "/tmp");
@@ -105,12 +105,37 @@ function guarded(script: string, tag: string) {
   return spawnSync("node", [dev, "guard", "--", "sh", "-c", script], { encoding: "utf8", env: { ...process.env, HVT_GUARD_TAG: tag } });
 }
 
-test("a folder is named by a path in it, not by a longer name that starts the same", () => {
-  assert.ok(names("TMPDIR=/tmp/hvr-ab", "/tmp/hvr-ab"));
-  assert.ok(names("--socket /tmp/hvr-ab/run/x.sock", "/tmp/hvr-ab"));
-  assert.ok(names("A=1\0PATH=/tmp/hvr-ab:/bin\0", "/tmp/hvr-ab"));
-  assert.equal(names("TMPDIR=/tmp/hvr-abc", "/tmp/hvr-ab"), false);
-  assert.equal(names("/home/agent/.local/bin/herdr-core serve", "/tmp/hvr-ab"), false);
+test("an environment names a folder by a variable whose value is the folder, a path in it or a list that has one", () => {
+  const env = (...vars: string[]) => `${vars.join("\0")}\0`;
+  assert.ok(inEnvironment(env("TMPDIR=/tmp/hvr-ab"), "/tmp/hvr-ab"));
+  assert.ok(inEnvironment(env("A=1", "XDG_RUNTIME_DIR=/tmp/hvr-ab/snk-hc-1-0/run"), "/tmp/hvr-ab"));
+  assert.ok(inEnvironment(env("PATH=/bin:/tmp/hvr-ab/bin"), "/tmp/hvr-ab"));
+  assert.equal(inEnvironment(env("TMPDIR=/tmp/hvr-abc"), "/tmp/hvr-ab"), false);
+  // Only a whole value counts, never text inside one.
+  assert.equal(inEnvironment(env("NOTE=see /tmp/hvr-ab"), "/tmp/hvr-ab"), false);
+  assert.equal(inEnvironment(env("OLDPWD=/home/x", "_=/usr/bin/ls"), "/tmp/hvr-ab"), false);
+});
+
+test("a process the run did not start survives the guard even when its command line names the run's folder", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  const tag = `bystander-${process.pid}`;
+  // The run prints its folder, waits until the bystander runs, then ends, leaving nothing of its own.
+  const g = spawn("node", [dev, "guard", "--", "sh", "-c", 'echo "$TMPDIR"; read -r _'], { env: { ...process.env, HVT_GUARD_TAG: `${tag}-run` }, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  g.stderr!.on("data", (d) => (stderr += String(d)));
+  const folder = (await new Promise<string>((r) => g.stdout!.once("data", (d) => r(String(d))))).trim();
+  // Another person's `tail -f`, `ls /tmp/*` or `rm -rf /tmp/hvr-*`: the folder in its arguments, not its environment.
+  // `; :` keeps the shell, whose arguments name the folder, from handing its pid to `sleep`.
+  const bystander = spawn("sh", ["-c", "echo ready; sleep infinity; :", `${folder}/file`], { env: { PATH: process.env.PATH, HVT_GUARD_TAG: tag }, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  try {
+    await new Promise((r) => bystander.stdout!.once("data", r));
+    const status = new Promise<number | null>((r) => g.once("exit", (code) => r(code)));
+    g.stdin!.end("go\n");
+    assert.equal(await status, 0, stderr);
+    assert.equal(stderr, "");
+    assert.ok(tagged(tag).some((p) => p.pid === bystander.pid), "the bystander was stopped");
+  } finally {
+    process.kill(-bystander.pid!, "SIGKILL");
+  }
 });
 
 test("guard passes the command's status through when it leaves nothing running", { skip: process.platform !== "linux" && "Linux only" }, () => {
@@ -154,4 +179,26 @@ test("guard stopped by SIGTERM (CI cancelling a job) stops the command and what 
   assert.equal(await status, 128 + 15, stderr);
   assert.match(stderr, /leftover process \d+: sleep infinity/);
   assert.deepEqual(tagged(tag), []);
+});
+
+test("stopAll leaves a pid alone once its start time differs from when it was found: a reused pid is another process", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  const other = spawn("sleep", ["infinity"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => other.once("spawn", r));
+    let rounds = 0;
+    const left = await stopAll(() => (rounds++ < 2 ? [{ pid: other.pid!, command: "sleep infinity", start: "1" }] : []), 0);
+    assert.deepEqual(left, []);
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null);
+  } finally {
+    other.kill("SIGKILL");
+  }
+});
+
+test("guard lets the run's sandbox watchdogs finish stopping their sandbox before it looks for leftovers", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  // A watchdog whose fixture's process died just before the run ended (Ctrl-C): its pipe ends a moment later.
+  // timing: how long the watchdog outlives the run, which the guard must wait for; not a limit
+  const r = guarded(`(sleep 1 | setsid node ${JSON.stringify(dev)} watch hvj-test${process.pid}-nosuch) </dev/null >/dev/null 2>&1 &`, `watch-${process.pid}`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, "");
 });

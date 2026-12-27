@@ -346,7 +346,6 @@ export class Herdr {
       if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${h.root} exists already; run \`just dev-clean\``);
       throw e;
     }
-    h.watch();
     try {
       await h.install(mods, app, options.shared ?? {}, options.appearance ?? "light");
       if (options.path || options.isolate) h.isolate(options.path);
@@ -354,9 +353,11 @@ export class Herdr {
       options.prepare?.(h);
     } catch (e) {
       rmSync(h.root, { recursive: true, force: true });
-      await h.unwatch();
+      if (h.runtime) rmSync(h.runtime, { recursive: true, force: true });
       throw e;
     }
+    // Before anything runs, and after `isolate`, so the watchdog stops the sandbox with its own environment.
+    h.watch();
     h.started = true;
     try {
       await h.sandbox(["up"]);
@@ -656,7 +657,7 @@ export class Herdr {
    * sandbox. It holds no reference, so it never keeps this process alive.
    */
   private watch(): void {
-    const dog = spawn(process.execPath, [join(here, "../../dev.ts"), "watch", this.name], { env: { ...this.env }, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    const dog = spawn(process.execPath, [join(here, "../../dev.ts"), "watch", this.name, ...(this.runtime ? [this.runtime] : [])], { env: { ...this.env }, detached: true, stdio: ["pipe", "ignore", "ignore"] });
     dog.on("error", () => {});
     dog.stdin?.on("error", () => {});
     dog.unref();
