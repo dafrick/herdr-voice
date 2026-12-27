@@ -135,7 +135,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
                 backends: script
                     .gpu_support
                     .then(|| crate::variant::backends_of(true)),
-                catalogue: script.catalogue().map_err(invalid)?,
+                catalogue: crate::transcribe::script::catalogue(&script).map_err(invalid)?,
                 deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
             })
         }

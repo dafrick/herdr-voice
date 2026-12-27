@@ -81,7 +81,7 @@ goes into `byHand` in `scripts/notices.ts` with its real files. `accepted` in [`
 ## Test scripts
 
 A `test-mode` build (ADR 0021) records and transcribes as a JSON test script says. The format is documented on
-`Script` in [`crates/earful/src/transcribe/script.rs`](crates/earful/src/transcribe/script.rs). It is part of the
+`Script` in [`crates/earful-script/src/lib.rs`](crates/earful-script/src/lib.rs). It is part of the
 published interface, so a change that old scripts cannot follow needs a new `version`.
 
 ## Real-model tests

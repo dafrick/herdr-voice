@@ -20,18 +20,8 @@ pub enum Pace {
     Flood,
 }
 
-/// What a file source does after the last sample.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AtEnd {
-    /// Keep delivering silence in real time, as a microphone in a quiet room does.
-    Silence,
-    /// Deliver nothing more, as a device that goes quiet without an error; capture reports it lost after its
-    /// stall time.
-    Stop,
-    /// Report the device as lost, as an unplugged microphone does (note `mic_lost`).
-    Lost,
-}
+/// What a file source does after the last sample: the script's `at_end`.
+pub use earful_script::AtEnd;
 
 /// Audio from samples in memory, usually read from a WAV file.
 #[derive(Debug, Clone)]

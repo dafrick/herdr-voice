@@ -430,6 +430,7 @@ dependencies = [
  "clap",
  "cpal",
  "earful-proto",
+ "earful-script",
  "futures-util",
  "getrandom 0.4.4",
  "hound",
@@ -469,6 +470,14 @@ name = "earful-proto"
 version = "0.1.2"
 dependencies = [
  "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "earful-script"
+version = "0.1.2"
+dependencies = [
  "serde",
  "serde_json",
 ]

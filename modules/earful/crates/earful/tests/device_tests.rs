@@ -74,7 +74,7 @@ async fn service(name: &str, script: Value) -> (ConnectionInfo, Arc<Counts>, std
     let mut deps = earful::session::testmode::scripted(&script, None).unwrap();
     let counts = Arc::new(Counts::default());
     deps.audio = Arc::new(Counted {
-        inner: script.audio_source().unwrap(),
+        inner: earful::transcribe::script::audio_source(&script).unwrap(),
         counts: Arc::clone(&counts),
     });
     let mut options = Options::new(earful::config::defaults());

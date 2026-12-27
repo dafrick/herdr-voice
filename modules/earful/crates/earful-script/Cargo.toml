@@ -1,0 +1,12 @@
+[package]
+name = "earful-script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Test mode's script format (ADR 0021): its types and parsing, plain Rust, shared by the service's test mode and the
+# test-mode engine worker, which must not link the service (isolate-speech-engine design 1, 12).
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
