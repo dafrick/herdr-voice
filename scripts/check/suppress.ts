@@ -1,11 +1,12 @@
 // `just suppress-check`: every exception to a checked rule is an inline suppression with a reason (ADR 0002,
 // design 2c). Rust is checked by clippy's allow_attributes lints; the other tools' markers, rustfmt's skip attribute and
-// the exception lists in deny.toml by this script.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// the exception lists in deny.toml by this script. It also keeps `unsafe` where ADR 0027 allows it: one block in the
+// engine worker, and `#![forbid(unsafe_code)]` on every other library and binary root.
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { repoRoot, walkFiles } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
-import { reportTool } from "../lib/tools.ts";
+import { cargoWorkspaces, reportTool, run } from "../lib/tools.ts";
 import type { ToolProblem } from "../lib/tools.ts";
 import { checkRustSuppressions } from "./rust.ts";
 
@@ -186,11 +187,202 @@ function checkDenyFiles(root: string): Problem[] {
 }
 
 /**
- * Every suppression without a reason: clippy's lints over each Rust workspace, then the other markers. Without
- * `rust` (`--markers-only`, quick-check's text checks) clippy is left out: lint-check runs the same lints.
+ * Rust source with comments and the contents of string, byte string, raw string and character literals blanked
+ * out, newlines kept, so offsets and line numbers still match the source and a search finds only code.
+ */
+export function codeOnly(src: string): string {
+  const out = src.split("");
+  const blank = (from: number, to: number) => {
+    for (let k = from; k < to && k < out.length; k++) if (out[k] !== "\n") out[k] = " ";
+  };
+  const ident = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  const charLit = /'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'\n])'/uy;
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "/" && src[i + 1] === "/") {
+      const end = src.indexOf("\n", i);
+      const stop = end < 0 ? src.length : end;
+      blank(i, stop);
+      i = stop;
+    } else if (c === "/" && src[i + 1] === "*") {
+      let depth = 1;
+      let j = i + 2;
+      while (j < src.length && depth > 0) {
+        if (src[j] === "/" && src[j + 1] === "*") (depth++, (j += 2));
+        else if (src[j] === "*" && src[j + 1] === "/") (depth--, (j += 2));
+        else j++;
+      }
+      blank(i, j);
+      i = j;
+    } else if (c === "r" && /^#*"/.test(src.slice(i + 1, i + 300)) &&
+      (!ident(src[i - 1]) || (/[bc]/.test(src[i - 1]) && !ident(src[i - 2])))) {
+      const hashes = (src.slice(i + 1).match(/^#*/) ?? [""])[0];
+      const close = `"${hashes}`;
+      const start = i + 1 + hashes.length + 1;
+      const end = src.indexOf(close, start);
+      const stop = end < 0 ? src.length : end + close.length;
+      blank(i, stop);
+      i = stop;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
+      blank(i, j + 1);
+      i = j + 1;
+    } else if (c === "'") {
+      charLit.lastIndex = i;
+      const m = charLit.exec(src);
+      if (m) {
+        blank(i, i + m[0].length);
+        i += m[0].length;
+      } else i++; // a lifetime or a label
+    } else i++;
+  }
+  return out.join("");
+}
+
+/** The package whose library and binary targets may hold Earful's one `unsafe` block (ADR 0027). */
+export const workerPackage = "earful-transcribe";
+/** The one function in it that may hold that block. */
+const allowedFunction = "close_inherited_descriptors";
+
+/** Target kinds that are a library or a binary; `test`, `bench`, `example` and `custom-build` are left out. */
+const shippedKinds = new Set(["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro", "bin"]);
+
+interface CargoTarget {
+  kind: string[];
+  src_path: string;
+}
+interface CargoPackage {
+  name: string;
+  targets: CargoTarget[];
+}
+
+const lineAt = (text: string, offset: number) => text.slice(0, offset).split("\n").length;
+
+/** The offset just past the bracket that closes the one at `open` (`[` or `{`), in code-only text. */
+function closing(code: string, open: number): number {
+  const [o, c] = code[open] === "{" ? ["{", "}"] : ["[", "]"];
+  let depth = 0;
+  for (let k = open; k < code.length; k++) {
+    if (code[k] === o) depth++;
+    else if (code[k] === c && --depth === 0) return k + 1;
+  }
+  return code.length;
+}
+
+/** True when a root's code has `#![<level>(… unsafe_code …)]` for one of the levels. */
+function hasCrateLevel(code: string, levels: string[]): boolean {
+  const re = new RegExp(String.raw`#!\s*\[\s*(?:${levels.join("|")})\s*\(([^()\]]*)\)\s*\]`, "g");
+  return [...code.matchAll(re)].some((m) => /\bunsafe_code\b/.test(m[1]));
+}
+
+/**
+ * The worker's files against ADR 0027: at most one `unsafe_code` suppression, an outer `#[expect]` on
+ * `close_inherited_descriptors`, and the `unsafe` keyword only once, as that function's one block, with a `// SAFETY:`
+ * comment above it.
+ */
+export function workerUnsafeProblems(file: string, src: string, state = { allowed: 0 }): Problem[] {
+  const code = codeOnly(src);
+  const problems: Problem[] = [];
+  const add = (offset: number, message: string) =>
+    problems.push({ file, line: lineAt(src, offset), rule: "suppress.unsafe", message });
+  // The allowed function's body: where its one block may be.
+  const bodies: [number, number][] = [];
+  for (const m of code.matchAll(/#(!?)\s*\[/g)) {
+    const open = m.index + m[0].length - 1;
+    const end = closing(code, open);
+    const inner = code.slice(open + 1, end - 1);
+    if (!/\bunsafe_code\b/.test(inner) || !/\b(?:allow|expect|warn)\s*\(/.test(inner)) continue;
+    if (m[1]) {
+      add(m.index, `an unsafe_code suppression at crate or module level; ADR 0027 allows one, on ${allowedFunction} only`);
+      continue;
+    }
+    // Past any other attributes, to the item this one is on.
+    let k = end;
+    for (;;) {
+      const rest = code.slice(k).match(/^\s*#\s*\[/);
+      if (!rest) break;
+      k = closing(code, k + rest[0].length - 1);
+    }
+    const item = code.slice(k).match(/^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|extern)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    if (!item || item[1] !== allowedFunction) {
+      add(m.index, `an unsafe_code suppression on something other than ${allowedFunction}; ADR 0027 allows it there only`);
+      continue;
+    }
+    if (++state.allowed > 1) {
+      add(m.index, "a second unsafe_code suppression; ADR 0027 allows one in the worker");
+      continue;
+    }
+    if (!/^\s*expect\s*\(/.test(inner) || !/\breason\s*=/.test(inner)) {
+      add(m.index, 'write the suppression as #[expect(unsafe_code, reason = "…")] (ADR 0002)');
+    }
+    const brace = code.indexOf("{", k + item[0].length);
+    if (brace >= 0) bodies.push([brace, closing(code, brace)]);
+  }
+  const blocksIn = new Map<number, number>();
+  for (const m of code.matchAll(/\bunsafe\b/g)) {
+    const body = bodies.findIndex(([from, to]) => m.index > from && m.index < to);
+    const n = body < 0 ? 0 : (blocksIn.get(body) ?? 0) + 1;
+    if (body >= 0) blocksIn.set(body, n);
+    if (body < 0 || n > 1 || !/^unsafe\s*\{/.test(code.slice(m.index))) {
+      add(m.index, `\`unsafe\` outside ${allowedFunction}'s one block; ADR 0027 allows no other without a new record`);
+    } else if (!/\/\/\s*SAFETY:/.test(src.slice(bodies[body][0], m.index))) {
+      add(m.index, "the unsafe block needs a // SAFETY: comment above it saying why it is sound");
+    }
+  }
+  return problems;
+}
+
+/**
+ * ADR 0027 over every module's Cargo workspace (not the fuzz workspaces): the library and binary targets `cargo
+ * metadata` lists, not their paths, so a `[[bin]]` or `[lib]` with its own `path` and `src/bin/<name>/main.rs` count.
+ * Every root but the worker's is `#![forbid(unsafe_code)]`; the worker's roots are `deny` and its files, each root's
+ * folder, unit tests included, hold the one block. Integration tests, benches, examples and build scripts are out.
+ */
+export function checkUnsafe(root: string): ToolProblem[] {
+  const real = realpathSync(root);
+  const problems: ToolProblem[] = [];
+  for (const manifest of cargoWorkspaces(root).filter((m) => !m.endsWith("/fuzz/Cargo.toml"))) {
+    const r = run("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path", join(real, manifest)], {
+      cwd: join(real, dirname(manifest)),
+    });
+    if (r.status !== 0) {
+      problems.push({ file: manifest, rule: "suppress.unsafe", message: "cargo metadata failed", output: r.output });
+      continue;
+    }
+    const packages = (JSON.parse(r.stdout) as { packages: CargoPackage[] }).packages;
+    for (const pkg of packages) {
+      const roots = pkg.targets.filter((t) => t.kind.some((k) => shippedKinds.has(k))).map((t) => relative(real, realpathSync(t.src_path)));
+      const isWorker = pkg.name === workerPackage;
+      for (const file of roots) {
+        const code = codeOnly(readFileSync(join(root, file), "utf8"));
+        if (isWorker ? !hasCrateLevel(code, ["deny", "forbid"]) : !hasCrateLevel(code, ["forbid"])) {
+          problems.push({
+            file,
+            rule: "suppress.unsafe",
+            message: isWorker
+              ? "the worker's library and binary roots must be #![deny(unsafe_code)] (ADR 0027)"
+              : "a library or binary root must be #![forbid(unsafe_code)] (ADR 0005, ADR 0027)",
+          });
+        }
+      }
+      if (!isWorker) continue;
+      const files = [...new Set(roots.flatMap((f) => walkFiles(root, dirname(f)).filter((g) => g.endsWith(".rs"))))].sort();
+      const state = { allowed: 0 };
+      for (const file of files) problems.push(...workerUnsafeProblems(file, readFileSync(join(root, file), "utf8"), state));
+    }
+  }
+  return problems;
+}
+
+/**
+ * Every suppression without a reason: clippy's lints over each Rust workspace, then the other markers and ADR 0027's
+ * `unsafe` rules. Without `rust` (`--markers-only`, quick-check's text checks) clippy is left out: lint-check runs the
+ * same lints. The `unsafe` rules need no build, so they run either way.
  */
 export function checkSuppressions(root: string, { rust = true }: { rust?: boolean } = {}): ToolProblem[] {
-  return [...(rust ? checkRustSuppressions(root) : []), ...checkMarkers(root), ...checkDenyFiles(root)];
+  return [...(rust ? checkRustSuppressions(root) : []), ...checkMarkers(root), ...checkDenyFiles(root), ...checkUnsafe(root)];
 }
 
 if (import.meta.main) {

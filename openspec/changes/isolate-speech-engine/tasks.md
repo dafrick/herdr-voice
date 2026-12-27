@@ -97,7 +97,7 @@ push-blocking tests (`nightly-performance`).
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
   driver or a model (design 13). Test first
-- [ ] 3.5 `suppress-check` over the library and binary targets that `cargo metadata` lists (kinds `lib` and `bin`,
+- [x] 3.5 `suppress-check` over the library and binary targets that `cargo metadata` lists (kinds `lib` and `bin`,
   not `test`, `bench`, `example`, `custom-build` or the fuzz workspace), the worker's with their module files and
   the other packages' roots (design 2): it fails when the worker's targets hold
   more than one `unsafe_code` suppression, holds it at crate or module level or on another function than

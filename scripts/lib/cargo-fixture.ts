@@ -20,7 +20,7 @@ name = "demo"
 version = "0.1.0"
 `;
 
-export const lib = "/// Adds one.\npub fn add_one(x: u32) -> u32 {\n    x + 1\n}\n";
+export const lib = "#![forbid(unsafe_code)]\n/// Adds one.\npub fn add_one(x: u32) -> u32 {\n    x + 1\n}\n";
 
 /** A repo tree with `modules/demo` (a Cargo workspace that passes every check) and a module without Cargo. */
 export function goodTree(): string {
