@@ -568,8 +568,12 @@ fixed charge and the bytes of its strings (the prompt of `begin` and `cut`, the 
 while the next records. At most four `load` frames, each with its descriptor, wait at once. Audio and cuts come only
 for the newest job, and the service sends nothing more for a job after its `cancel`. The service's `Checker`
 refuses to send past any of this, counting each frame until its reply comes (a `begin` until its job ends); the
-worker counts each until it has run it or taken it from the reader, never more, so past a cap the service has broken
-the protocol and the worker exits. Memory is then bounded by the caps, whatever the service sends.
+worker counts each until it has run it or taken it from the reader. That is never more, but for a job the worker
+ended early (`failed`, or `cancelled` at its token): the service frees it all at the reply, while the frames it sent
+before reading the reply still wait in the worker. Only the worker's current job ends early, and its late frames all
+come before the next `begin`, so they are at most one job's cap, and the worker's cap on what it holds is one job's
+cap more than the service's. Past a cap the service has broken the protocol and the worker exits. Memory is then
+bounded by the caps, whatever the service sends.
 
 ### 7. Models handed over as open files
 

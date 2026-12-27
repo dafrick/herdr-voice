@@ -9,7 +9,8 @@
 //! [`ToWorker::charge`] until the loop takes it, a `begin` until its job ends. A job past [`MAX_JOB_SAMPLES`], more
 //! held in all than [`MAX_HELD_SAMPLES`], more than [`MAX_LOADS_WAITING`] loads waiting, or audio for any job but
 //! the newest is a protocol break. The service's `Checker` refuses to send past the caps, counting everything until
-//! the reply comes, which is never less than here.
+//! the reply comes. That is never less than here, but for a job the worker ended early: the frames the service sent
+//! for it before reading the reply, at most one job's cap, which the worker's held cap ([`Limits`]) leaves room for.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -56,7 +57,7 @@ impl std::error::Error for Error {}
 pub struct Limits {
     /// The most one job may have.
     pub job: u64,
-    /// The most held at once, over every job the loop has not ended.
+    /// The most held at once, over every job the loop has not ended and the frames it has not taken.
     pub held: u64,
 }
 
@@ -64,7 +65,11 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             job: MAX_JOB_SAMPLES,
-            held: MAX_HELD_SAMPLES,
+            // A job's slack over the service's cap: when the worker ends a job early (`failed`, or `cancelled` at
+            // the token), the `Checker` frees all of it at the reply, but the frames the service sent for it before
+            // reading the reply wait here until the loop drops them. Only the loop's current job ends early, and its
+            // late frames all come before the next `begin`, so they are at most one job's cap.
+            held: MAX_HELD_SAMPLES + MAX_JOB_SAMPLES,
         }
     }
 }
