@@ -178,9 +178,10 @@ and are not covered: today several have no `forbid`, and `crates/earful/tests/x1
 No tool can say "exactly one `unsafe` in this package", so `suppress-check` does (ADR 0002, a script only where no
 tool can). It finds the library and binary targets from `cargo metadata` (targets of kind `lib` and `bin`), not
 from file paths, so a `[[bin]]` with its own `path`, a `src/bin/<name>/main.rs` or a library at another path is
-covered too. It reads each root wherever it is, everything under the root's folder and the file each `#[path]`
-module names. It leaves out the roots of other kinds (`test`, `bench`, `example`, `custom-build`), their folders
-when no library or binary root is in them, other members' folders and the fuzz workspace. It fails:
+covered too. It reads each root wherever it is, every `.rs` file under the root's folder (other targets' roots
+there too, since the library can compile one as a module) and the file each `#[path]` module names. It leaves out
+the folders of other kinds' roots (`test`, `bench`, `example`, `custom-build`) when no library or binary root is in
+them, and the fuzz workspace. It fails:
 
 - if the worker's targets hold more than one `unsafe_code` suppression, or one that is at crate or module level or
   not on `close_inherited_descriptors`;
@@ -191,14 +192,15 @@ when no library or binary root is in them, other members' folders and the fuzz w
   crate's macro, so an exported `macro_rules!` could carry an `unsafe` block into a `forbid` crate;
 - if another package's library or binary root does not start with `#![forbid(unsafe_code)]`, or the worker's with
   `#![deny(unsafe_code)]` (an inner attribute before the first item; one in a nested module does not count);
-- if any package's library or binary code has `include!` (it could bring in a file the check does not read, such
-  as a build script's output), or a `#[path]` module the check cannot follow (inside an inline module, not on
-  `mod name;`, or naming a file with out-of-line modules of its own);
+- if any package's library or binary code has `include!`, or the name `include` at all (`use core::include as
+  inc;` renames it), since it could bring in a file the check does not read, such as a build script's output; or a
+  `#[path]` module, alone or in `cfg_attr`, the check cannot follow (inside an inline module, not on `mod name;`,
+  or naming a file with out-of-line modules of its own);
 - if the worker has a `#[path]` attribute, `macro_rules!` (it could repeat the one block), `include_str!` or
   `include_bytes!` other than `#![doc = include_str!("….md")]`, a build script (it needs none yet), or a
   dependency on a workspace proc-macro package, through any of its own dependencies or other members' normal ones;
-- if the code it reads holds a symlink, or a package has a path dependency or the workspace a `[patch]` path that
-  is not a member, since the check would not read what they point to.
+- if the code it reads holds a symlink or another member's folder, or a package has a path dependency or the
+  workspace a `[patch]` path that is not a member, since the check would not read what they point to.
 
 The check catches `unsafe` code added by mistake or without review. It is not a proof against an author who sets
 out to get past it: a proc macro, a third-party one or a workspace one used outside the worker, can emit `unsafe`
