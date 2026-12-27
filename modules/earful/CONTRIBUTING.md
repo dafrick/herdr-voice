@@ -39,6 +39,9 @@ write such files.
 - **Sinks** block (they run other programs with timeouts), so call them from a blocking thread. The herdr-terminal
   sink's tests start their own herdr-cores with private folders; they need `hc` (in the Linux dev shell) and a bash
   with readline, and skip without them except in CI.
+- **Processes a test starts** stop with it even when it is killed, through a watchdog (`tests/common/reaper.rs`):
+  mark them with a variable they keep (herdr-core keeps the XDG folders, not ours). `just earful-test` fails when
+  a run leaves one behind.
 
 ## Building the speech engine
 

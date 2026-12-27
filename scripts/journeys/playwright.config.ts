@@ -22,6 +22,8 @@ export default defineConfig({
   timeout: 600_000,
   expect: { timeout: waitMs },
   forbidOnly: true,
+  // Fails the run when a path left a sandbox process behind (#158).
+  globalTeardown: join(import.meta.dirname, "teardown.ts"),
   outputDir: join(dev, "journeys/results"),
   reporter: [["list"], [join(import.meta.dirname, "reporter.ts")]],
   projects: journeyProjects(repoRoot).map((p) => ({

@@ -1948,3 +1948,85 @@ fn open_runtime_folder_is_refused() {
     assert_eq!(value["error"]["code"], "runtime_dir_unsafe");
     assert_eq!(mode(&env.runtime_dir()), 0o755);
 }
+
+/// Where an inner test of `a_test_that_dies_with_the_service_running_leaves_nothing_behind` writes its folder and
+/// its mark.
+const INNER_OUT: &str = "EARFUL_TEST_INNER_OUT";
+
+#[test]
+fn a_test_that_dies_with_the_service_running_leaves_nothing_behind() {
+    // #158: a test that fails (a panic, so Drop runs) or is killed (a timeout, Ctrl-C: no Drop) part way, with
+    // `earful serve` and a detached service that `earful service connect` started running, leaves neither behind.
+    for inner in [
+        "fails_with_the_service_running",
+        "is_killed_with_the_service_running",
+    ] {
+        let out = std::env::temp_dir().join(format!("svc-inner-{}-{inner}", std::process::id()));
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", inner])
+            .env(INNER_OUT, &out)
+            .output()
+            .unwrap();
+        assert!(!run.status.success(), "{inner} passed");
+        let written =
+            fs::read_to_string(&out).unwrap_or_else(|e| panic!("{inner} wrote nothing: {e}"));
+        let _ = fs::remove_file(&out);
+        let (root, mark) = written.split_once('\n').unwrap();
+        let gone = hang::wait(|| hang::left_behind(reaper::VAR, mark).is_empty());
+        let left = hang::left_behind(reaper::VAR, mark);
+        for pid in &left {
+            let _ = std::process::Command::new("kill")
+                .arg("-KILL")
+                .arg(pid.to_string())
+                .status();
+        }
+        assert!(gone, "{inner} left {left:?} running");
+        assert!(
+            hang::wait(|| !std::path::Path::new(root).exists()),
+            "{inner} left {root}"
+        );
+    }
+}
+
+/// A test's folders with `earful serve` and a detached service on a second runtime folder running; its folder and
+/// mark written to `INNER_OUT`.
+fn inner_services() -> TestEnv {
+    let mut env = TestEnv::new("inner");
+    env.serve();
+    let second = env.root.join("run2");
+    fs::create_dir_all(&second).unwrap();
+    fs::set_permissions(&second, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = env
+        .command(&["service", "connect", "--json"])
+        .env("XDG_RUNTIME_DIR", &second)
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let out = std::env::var_os(INNER_OUT).expect("run by its outer test");
+    fs::write(
+        out,
+        format!("{}\n{}", env.root.display(), env.reaper.mark().1),
+    )
+    .unwrap();
+    env
+}
+
+#[test]
+#[ignore = "a_test_that_dies_with_the_service_running_leaves_nothing_behind runs it, and expects it to fail"]
+fn fails_with_the_service_running() {
+    let _env = inner_services();
+    panic!("the inner test fails with its services running");
+}
+
+#[test]
+#[ignore = "a_test_that_dies_with_the_service_running_leaves_nothing_behind runs it, and expects it to die"]
+fn is_killed_with_the_service_running() {
+    let _env = inner_services();
+    // As a timeout or Ctrl-C would: no Drop runs.
+    let _ = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(std::process::id().to_string())
+        .status();
+    // timing: only the SIGKILL above ends this; a poll interval, not a limit
+    std::thread::sleep(hang::HANG);
+}

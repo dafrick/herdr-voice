@@ -18,6 +18,10 @@ use std::time::Duration;
 #[path = "common/hang.rs"]
 #[expect(dead_code, reason = "this test uses only part of the hang helpers")]
 mod hang;
+/// The watchdog that stops a core whatever ends the test (#158).
+#[path = "common/reaper.rs"]
+#[expect(dead_code, reason = "this test uses only part of the watchdog")]
+mod reaper;
 
 use earful::sink::herdr::{HcConnector, HerdrSink};
 use earful::sink::{CheckError, Clipboard, ClipboardError, DeliverOptions, Sink};
@@ -115,10 +119,12 @@ fn find_hc() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// An isolated herdr-core, stopped and removed on drop.
+/// An isolated herdr-core, stopped and removed on drop. Its watchdog kills whatever of it is left, and removes its
+/// folder, when the test ends in any way, even one where no Drop runs (#158).
 struct Core {
     root: PathBuf,
     hc: PathBuf,
+    _reaper: reaper::Reaper,
 }
 
 impl Core {
@@ -152,7 +158,12 @@ impl Core {
         }
         std::fs::write(root.join("agent.sh"), AGENT).unwrap();
         std::fs::write(root.join("shell.sh"), SHELL).unwrap();
-        Some(Core { root, hc })
+        let reaper = reaper::Reaper::new("XDG_RUNTIME_DIR", path(&root.join("run")), Some(&root));
+        Some(Core {
+            root,
+            hc,
+            _reaper: reaper,
+        })
     }
 
     /// The socket this core listens on.
@@ -259,7 +270,7 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         let _ = self.hc(&["server", "stop"]);
-        let _ = std::fs::remove_dir_all(&self.root);
+        // The watchdog (dropped after this) kills what is left and removes the folder.
     }
 }
 
@@ -514,8 +525,10 @@ fn unknown_terminals_are_refused_at_start() {
 
 #[test]
 fn a_terminal_on_a_joined_machine_gets_the_paste() {
-    let Some(local) = Core::start() else { return };
+    // The remote first, so the local core goes first at the end: stopped later, it would start the remote's core
+    // again to reconnect (#158).
     let Some(remote) = Core::start() else { return };
+    let Some(local) = Core::start() else { return };
     // The "machine" is the second core, reached through a command that runs hc's shell line in its environment.
     let env: Vec<String> = remote
         .env()
@@ -628,4 +641,73 @@ fn names_are_refused_even_when_a_terminal_has_one() {
         sink.check(Some(&target("reviewer"))),
         Err(CheckError::InvalidTarget)
     );
+}
+
+/// Where an inner test of `a_test_that_dies_with_a_core_running_leaves_nothing_behind` writes its core's folder.
+const INNER_OUT: &str = "EARFUL_TEST_INNER_OUT";
+
+#[test]
+fn a_test_that_dies_with_a_core_running_leaves_nothing_behind() {
+    // #158: a test that fails (a panic, so Drop runs) or is killed (a timeout, Ctrl-C: no Drop) part way, with a
+    // core and a terminal running, leaves no herdr-core and no folder behind.
+    if Core::stopped().is_none() {
+        return;
+    }
+    for inner in ["fails_with_a_core_running", "is_killed_with_a_core_running"] {
+        let out = scratch_base().join(format!("snk-inner-{}-{inner}", std::process::id()));
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", inner])
+            .env(INNER_OUT, &out)
+            .output()
+            .unwrap();
+        assert!(!run.status.success(), "{inner} passed");
+        let written =
+            std::fs::read_to_string(&out).unwrap_or_else(|e| panic!("{inner} wrote nothing: {e}"));
+        let _ = std::fs::remove_file(&out);
+        let root = Path::new(&written);
+        let run = root.join("run");
+        let gone = hang::wait(|| hang::left_behind("XDG_RUNTIME_DIR", path(&run)).is_empty());
+        let left = hang::left_behind("XDG_RUNTIME_DIR", path(&run));
+        for pid in &left {
+            let _ = Command::new("kill")
+                .arg("-KILL")
+                .arg(pid.to_string())
+                .status();
+        }
+        assert!(gone, "{inner} left {left:?} running");
+        assert!(
+            hang::wait(|| !root.exists()),
+            "{inner} left {}",
+            root.display()
+        );
+    }
+}
+
+/// A core with a terminal, its folder written to `INNER_OUT`.
+fn inner_core() -> Core {
+    let core = Core::start().expect("hc, as the outer test found");
+    core.run(None, &["sh", "-c", "echo up; exec sleep infinity"], "up");
+    let out = std::env::var_os(INNER_OUT).expect("run by its outer test");
+    std::fs::write(out, path(&core.root)).unwrap();
+    core
+}
+
+#[test]
+#[ignore = "a_test_that_dies_with_a_core_running_leaves_nothing_behind runs it, and expects it to fail"]
+fn fails_with_a_core_running() {
+    let _core = inner_core();
+    panic!("the inner test fails with its core running");
+}
+
+#[test]
+#[ignore = "a_test_that_dies_with_a_core_running_leaves_nothing_behind runs it, and expects it to die"]
+fn is_killed_with_a_core_running() {
+    let _core = inner_core();
+    // As a timeout or Ctrl-C would: no Drop runs.
+    let _ = Command::new("kill")
+        .arg("-KILL")
+        .arg(std::process::id().to_string())
+        .status();
+    // timing: only the SIGKILL above ends this; a poll interval, not a limit
+    std::thread::sleep(hang::HANG);
 }
