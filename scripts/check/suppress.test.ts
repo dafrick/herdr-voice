@@ -333,7 +333,7 @@ const failsWith = (name: string, setup: () => string, expected: string[]) =>
 failsWith("a #[path] module in the worker, and the file it names", () => earfulTree({
   [`${W}/src/lib.rs`]: workerLib('#[path = "../extra/evil.rs"]\npub mod evil;'),
   [`${W}/extra/evil.rs`]: evilFn,
-}), [`${W}/src/lib.rs:3: suppress.unsafe`, `${W}/extra/evil.rs:4: suppress.unsafe`]);
+}), [`${W}/src/lib.rs:3: suppress.unsafe`]);
 
 failsWith("include! of a file that is not .rs", () => earfulTree({
   [`${W}/src/lib.rs`]: workerLib('include!("evil.inc");'),
@@ -405,6 +405,98 @@ test("unsafe: passes with forbid after a shebang, comments and other inner attri
     [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[dependencies]\nearful-script = { path = "../earful-script" }\n'),
     [`${W}/README.md`]: "Not code: unsafe { }\n",
     [`${W}/tests/sandbox.rs`]: "#[test]\nfn t() {\n    // SAFETY: x.\n    unsafe {}\n}\n",
+  });
+  assert.deepEqual(unsafeFound(root), []);
+});
+
+// The second review of #204: roots and files the walk skipped, and include!/#[path] outside the worker.
+
+const MAC = "#[macro_export]\nmacro_rules! rd {\n    ($e:expr) => {\n        // SAFETY: x.\n        unsafe { core::ptr::read_volatile($e) }\n    };\n}\n";
+const S = "modules/earful/crates/earful";
+
+failsWith("N1: the worker's library root under tests/", () => earfulTree({
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[lib]\npath = "tests/lib.rs"\n'),
+  [`${W}/src/lib.rs`]: null,
+  [`${W}/tests/lib.rs`]: workerLib() + evilFn,
+}), [`${W}/tests/lib.rs:11: suppress.unsafe`, `${W}/tests/lib.rs:14: suppress.unsafe`]);
+
+failsWith("N2: a worker binary root under examples/", () => earfulTree({
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[[bin]]\nname = "w"\npath = "examples/w.rs"\n'),
+  [`${W}/examples/w.rs`]: `#![deny(unsafe_code)]\n${evilFn}fn main() {}\n`,
+}), [`${W}/examples/w.rs:5: suppress.unsafe`]);
+
+failsWith("N3: a worker module folder that holds a stray Cargo.toml", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib("pub mod evil;"),
+  [`${W}/src/evil/Cargo.toml`]: "# not a package\n",
+  [`${W}/src/evil/mod.rs`]: evilFn,
+}), [`${W}/src/evil/mod.rs:4: suppress.unsafe`]);
+
+failsWith("N4: a service module folder that holds a stray Cargo.toml", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}pub mod m;\n`,
+  [`${S}/src/m/Cargo.toml`]: "",
+  [`${S}/src/m/mod.rs`]: MAC,
+}), [`${S}/src/m/mod.rs:5: suppress.unsafe`]);
+
+failsWith("N5: include! in the service", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}include!("m.inc");\n`,
+  [`${S}/src/m.inc`]: MAC,
+}), [`${S}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("N6: a #[path] module in the service that names a file under tests/", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}#[path = "../tests/m.rs"]\nmod m;\n`,
+  [`${S}/tests/m.rs`]: MAC,
+}), [`${S}/tests/m.rs:5: suppress.unsafe`]);
+
+failsWith("N7: a service build script's output brought in with include!", () => earfulTree({
+  [`${S}/Cargo.toml`]: pkg("earful", 'build = "build.rs"\n'),
+  [`${S}/build.rs`]: `${forbid}fn main() {}\n`,
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}include!(concat!(env!("OUT_DIR"), "/m.rs"));\n`,
+}), [`${S}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("N8: the service's library root under examples/", () => earfulTree({
+  [`${S}/Cargo.toml`]: pkg("earful", '\n[lib]\npath = "examples/lib.rs"\n'),
+  [`${S}/src/lib.rs`]: null,
+  [`${S}/examples/lib.rs`]: `//! S.\n${forbid}${MAC}`,
+}), [`${S}/examples/lib.rs:7: suppress.unsafe`]);
+
+failsWith("a #[path] module inside an inline module, or not on a mod item", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}mod a {\n    #[path = "x.rs"]\n    mod x;\n}\n#[path = "x.rs"]\nfn f() {}\n`,
+  [`${S}/src/x.rs`]: "",
+}), [`${S}/src/lib.rs:4: suppress.unsafe`, `${S}/src/lib.rs:7: suppress.unsafe`]);
+
+failsWith("a #[path] module with out-of-line modules of its own", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}#[path = "../extra/m.rs"]\nmod m;\n`,
+  [`${S}/extra/m.rs`]: "mod n;\n",
+}), [`${S}/extra/m.rs:: suppress.unsafe`]);
+
+failsWith("include_str! of code in the worker", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('pub const A: &str = include_str!("a.md");'),
+}), [`${W}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("a worker dev-dependency on a workspace proc-macro package", () => earfulTree({
+  "modules/earful/Cargo.toml": members("crates/pm"),
+  "modules/earful/crates/pm/Cargo.toml": pkg("pm", "\n[lib]\nproc-macro = true\n"),
+  "modules/earful/crates/pm/src/lib.rs": `//! P.\n${forbid}`,
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[dev-dependencies]\npm = { path = "../pm" }\n'),
+}), [`${W}/Cargo.toml:: suppress.unsafe`]);
+
+failsWith("a [patch] path that is not a workspace member", () => earfulTree({
+  "modules/earful/Cargo.toml": members() + 'exclude = ["vendor/serde"]\n\n[patch.crates-io]\nserde = { path = "vendor/serde" }\n',
+  "modules/earful/vendor/serde/Cargo.toml": pkg("serde"),
+  "modules/earful/vendor/serde/src/lib.rs": "",
+}), ["modules/earful/Cargo.toml:: suppress.unsafe"]);
+
+test("unsafe: passes on forbid after docs and cfg_attr, a nested member, a Markdown doc include, the worker's tests and a #[cfg(test)] #[path] module", () => {
+  const root = earfulTree({
+    "modules/earful/Cargo.toml": members("crates/earful/sub"),
+    [`${S}/src/lib.rs`]: `#!/usr/bin/env run-cargo-script\n//! S, not unsafe.\n/*! more */\n#![cfg_attr(docsrs, feature(doc_cfg))]\n#![forbid(\n    unsafe_code,\n    missing_docs,\n)]\npub mod cli;\n/// Shared with the tests.\n#[cfg(test)]\n#[path = "../tests/common/hang.rs"]\npub(crate) mod hang;\n/// No unsafe here.\npub fn f() -> &'static str {\n    include_str!("../tests/models.json")\n}\n`,
+    [`${S}/tests/common/hang.rs`]: "//! Hang.\npub const CEILING: u32 = 1;\n",
+    [`${S}/tests/models.json`]: "{}\n",
+    [`${S}/sub/Cargo.toml`]: pkg("sub"),
+    [`${S}/sub/src/lib.rs`]: `//! Sub.\n${forbid}`,
+    [`${W}/src/lib.rs`]: workerLib().replace("#![deny(unsafe_code)]", '#![doc = include_str!("../README.md")]\n#![deny(unsafe_code)]'),
+    [`${W}/README.md`]: "Worker.\n",
+    [`${W}/tests/t.rs`]: "#[test]\nfn t() {\n    // SAFETY: x\n    unsafe { std::env::set_var(\"A\", \"1\") };\n}\n",
   });
   assert.deepEqual(unsafeFound(root), []);
 });
