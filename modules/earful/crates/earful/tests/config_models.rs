@@ -910,6 +910,49 @@ async fn a_body_larger_than_the_model_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stream_that_goes_on_after_the_model_is_refused() {
+    // A body without a length that holds the model's bytes, pauses, and then goes on: the read that reaches the
+    // model's size ends exactly there, so only reading on past it shows the body is larger. The pause lasts until
+    // the service has reported holding the whole model.
+    let served = body(64 * 1024);
+    let size = 32 * 1024;
+    let gate = fixture_http::Gate::default();
+    let fixture = fixture_http::serve(Behaviour {
+        body: served.clone(),
+        chunk: 8 * 1024,
+        no_length: true,
+        hold_at: Some((size, gate.clone())),
+        ..Behaviour::default()
+    });
+    let model = entry("base", &fixture.base, &served[..size]);
+    let svc = start("oversized-held", vec![model], "base").await;
+    let mut ws = subscribed(&svc, json!(["models"])).await;
+    call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
+    let mut last = Value::Null;
+    loop {
+        let Some(msg) = recv(&mut ws).await else {
+            panic!("no final model event; last {last}");
+        };
+        if msg["method"] != "event.models" || msg["params"]["id"] != "base" {
+            continue;
+        }
+        last = msg["params"].clone();
+        if last["received_bytes"] == size as u64 || last["state"] != "downloading" {
+            break;
+        }
+    }
+    gate.open();
+    let events = progress_until_done(&mut ws, "base").await;
+    let last = &events.last().unwrap().1;
+    assert_eq!(last["state"], "failed", "{last}");
+    assert_eq!(
+        last["detail"], "the server sent more data than the model's size",
+        "{last}"
+    );
+    assert_eq!(svc.model_files(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn redirects_are_followed_only_to_allowed_hosts_over_https() {
     let served = body(16 * 1024);
     // A relative redirect on the same (allowed, test-only) origin is followed.
@@ -1786,15 +1829,20 @@ async fn a_body_whose_end_never_comes_is_cut_by_the_watchdog() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_download_ends_once_the_whole_file_is_in_without_waiting_for_the_response_to_end() {
-    // The whole file in one chunk, then trailers for ever: the file is complete and its SHA-256 matches, so the
-    // install does not wait for the rest of the response.
+async fn a_whole_file_whose_response_never_ends_is_installed_once_the_watchdog_ends_it() {
+    // The whole file in one chunk, then trailers for ever: whether more of the body comes is never known, so the
+    // read after the file is ended by the watchdog, and the file, whose SHA-256 matches, is installed.
     let served = body(64 * 1024);
     let fixture = fixture_http::serve(Behaviour {
         body: served.clone(),
         chunked_then_trailers: Some((served.len(), Duration::from_millis(100))),
         ..Behaviour::default()
     });
+    let fetch = Fetch {
+        // timing: the watchdog under test ends the read after the file; its window is the behaviour checked
+        stall_window: Duration::from_millis(500),
+        ..test_fetch()
+    };
     let svc = start_fetching(
         "whole-then-trailers",
         Catalogue::new(vec![
@@ -1802,21 +1850,16 @@ async fn a_download_ends_once_the_whole_file_is_in_without_waiting_for_the_respo
             entry("base", &fixture.base, &served),
         ]),
         "tiny",
-        test_fetch(),
+        fetch,
     )
     .await;
     let mut ws = subscribed(&svc, json!(["models"])).await;
-    let started = Instant::now();
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
     let events = tokio::time::timeout(hang::HANG, progress_until_done(&mut ws, "base"))
         .await
         .expect("the install waited for the end of the response");
     assert_eq!(events.last().unwrap().1["state"], "installed");
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "{:?}",
-        started.elapsed()
-    );
+    assert_eq!(fixture.seen().len(), 1, "one attempt");
 }
 
 #[tokio::test(flavor = "multi_thread")]
