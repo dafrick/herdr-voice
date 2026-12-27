@@ -3,13 +3,69 @@
 One `## <version>` section per release, written in the pull request that sets `version` in `mod/mod.json`. The
 release notes are that section; a release without it is refused (CONTRIBUTING, "Releases").
 
-## Unreleased
+## 0.1.7
 
-- Hardening from a security review. Setup's Earful download takes only the exact release tarball `earful.lock.json`
-  pins (no other path on GitHub, no `..` in it), as HTTPS, and at most 200 MB. A relative `XDG_DATA_HOME` or
-  `XDG_CONFIG_HOME` is ignored, as the XDG spec says and Earful does, so the mod installs Earful where Earful
-  looks. The mod no longer reads `HERDR_JOURNEY_SANDBOX`: its test hooks are off in the released mod, and no
-  environment variable turns them on.
+A release of herdr-voice that installs Earful 0.1.2, so dictated text always arrives as one line, and that tightens
+how the mod installs Earful.
+
+### Changes since 0.1.6
+
+- Setup installs Earful 0.1.2. Dictated text now always arrives as one line, so a line break in it can never act as
+  Enter and send a half-finished prompt. That holds when it is pasted into a terminal, copied to the clipboard and
+  kept for later. Each run of line breaks becomes one space; when lines were joined, the mic says "Joined into one
+  line".
+- With Earful 0.1.2, only Earful's config file says which web pages may talk to Earful, as such a page is fully
+  trusted. No program can add one over Earful's connection any more; `earful config set
+  clients.allowed_origins=...` still works and applies when Earful next starts.
+- If setup installed an older Earful for you, setup and the settings say "Earful 0.1.2 is available" and offer
+  "Update Earful". Dictation keeps working with the older Earful until you update. An `earful` on your PATH (one you
+  installed with Nix, for example) is yours to update; the mod uses it as it is.
+- Hardening from a security review:
+  - Setup downloads Earful only from the exact release address `earful.lock.json` pins (no other path on GitHub,
+    no `..` in it), only over HTTPS, and at most 200 MB, then checks it against the pinned checksum as before.
+  - A relative `XDG_DATA_HOME` or `XDG_CONFIG_HOME` is ignored, as the XDG spec says and Earful does, so the mod
+    installs Earful and its settings where Earful looks for them.
+  - The mod's test-only switch is gone from the released mod: it no longer reads `HERDR_JOURNEY_SANDBOX`, and no
+    environment variable turns its test hooks on.
+
+### What you need
+
+- herdr-app 0.1.21 (the version this release was tested with) or newer, from https://herdr.dev/download.
+- Earful, the local dictation service: setup installs 0.1.2 for you and checks the download against a pinned
+  checksum first. If you already have a fitting `earful` on your PATH, it uses that; one-line text and allowed
+  origins only from the config file need 0.1.2.
+- Linux only (x86_64 and aarch64), glibc 2.35 or newer (Ubuntu 22.04 or newer, for example), with ALSA
+  (`libasound.so.2`). macOS and Windows are not supported yet.
+
+### Install
+
+```sh
+curl -fsSL https://github.com/dafrick/herdr-voice/releases/download/herdr-voice-v0.1.7/install.sh | sh
+```
+
+Or by hand:
+
+```sh
+mkdir -p ~/.config/herdr-app/mods
+unzip herdr-voice-*.zip -d ~/.config/herdr-app/mods/herdr-voice
+herdr-app check ~/.config/herdr-app/mods/herdr-voice
+```
+
+Then open the palette and run "Voice: setup". Another Herdr home,
+NixOS and uninstalling: [Install](https://github.com/dafrick/herdr-voice/blob/herdr-voice-v0.1.7/README.md#install)
+in the README.
+
+### Verify your download
+
+Put the zip and `SHA256SUMS` in one folder, then check the checksum and the build provenance.
+`gh attestation verify` needs gh 2.49 or newer; it prints nothing and exits 0 when the file is verified:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify herdr-voice-*.zip -R dafrick/herdr-voice \
+  --signer-workflow dafrick/herdr-voice/.github/workflows/herdr-voice-release.yml \
+  --source-ref refs/tags/herdr-voice-v0.1.7 && echo verified
+```
 
 ## 0.1.6
 
