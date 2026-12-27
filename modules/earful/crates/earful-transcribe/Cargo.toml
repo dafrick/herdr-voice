@@ -7,7 +7,7 @@ publish.workspace = true
 
 # The speech engine worker (isolate-speech-engine design 1; ADR 0024, 0025): a process of its own that the service
 # starts, with the channel of `earful-engine-ipc` on its stdin. It holds the engine so the service does not. No
-# sandbox yet (task 3.2), and no GPU build yet (design 8, 9).
+# Landlock or system call filter yet (task 3.2), and no GPU build yet (design 8, 9).
 
 [[bin]]
 name = "earful-transcribe"
@@ -24,6 +24,11 @@ earful-script = { version = "0.1.2", path = "../earful-script", optional = true 
 # The speech engine (ADR 0022): transcribe.cpp, audited at 0.6.0 (supply-chain/reviews/speech.md), so pinned exactly,
 # as in the service until it drops it (task 4.4). Default features off: the default `metal` is for macOS.
 transcribe-cpp = { version = "=0.6.0", default-features = false }
+# The one close of inherited descriptors by number (`close_range`, ADR 0027, design 2); trusted by its publisher.
+libc = "0.2.191"
+# The other confinement steps: the session, the parent-death signal, no new privileges, no core dump, the
+# descriptor listing (design 2). Already the service's.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process", "thread"] }
 
 # The worker against the test script, through its real binary (task 3.1a). Empty without `test-mode`
 # (`#![cfg(feature = "test-mode")]`), as Earful's test-mode targets are.
