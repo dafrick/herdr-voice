@@ -121,6 +121,18 @@ criteria = "safe-to-deploy"
 version = "1.2.1"
 notes = "AI-agent audit. #![deny(unsafe_code)]. A blanket trait over Any and a macro generating is/downcast/downcast_ref/downcast_mut through std's Any. No I/O, no build.rs."
 
+[[audits.enumflags2]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.7.12"
+notes = "AI-agent audit (not a human attestation; human review pending). Read all of src (1.6k lines): bit-flag sets over a #[repr(uN)] enum; the unsafe is from_bits_unchecked, called only on values masked to ALL_BITS or built from variants, and transmute_copy of a single valid bit in iter() and exactly_one(); RUSTSEC-2023-0035 (make_bitflags!) is fixed since 0.7.7. No build.rs, no I/O; serde and std off. Review: reviews/sandbox.md."
+
+[[audits.enumflags2_derive]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.7.12"
+notes = "AI-agent audit (not a human attestation; human review pending). Read src/lib.rs (355 lines): the #[bitflags] attribute macro; rejects non-unit, generic and signed-repr enums and checks every value has exactly one bit (literal at expansion, const assertion otherwise) before its unsafe impl RawBitFlags. Token transformation only: no file, network, process or environment access. Review: reviews/sandbox.md."
+
 [[audits.error-code]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
@@ -180,6 +192,12 @@ who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "0.4.1"
 notes = 'AI-agent audit. Read src/lib.rs in full (195 lines; no build.rs). The #[jni_to_union] attribute macro turns a struct whose fields carry #[jni_added("x.y")] into one repr(C) struct per JNI version, with later fields replaced by *mut c_void padding, plus a repr(C) union of them. Uses only syn/quote; no file, network, process or environment access, and it emits no unsafe itself. crates.io package identical to upstream tag v0.4.1-macros (64d77b7).'
+
+[[audits.landlock]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.4.8"
+notes = "AI-agent audit (not a human attestation; human review pending). Read all of src (7.3k lines with tests); no build.rs. Unsafe: the three Landlock syscalls through libc::syscall with a 48-byte ruleset_attr (fields above the running ABI are zeroed, so older kernels accept it), prctl(NO_NEW_PRIVS), open(O_PATH|O_CLOEXEC) and fstat for PathFd, OwnedFd::from_raw_fd on fresh descriptors; all sound. Erratum::current() is unsound on kernels reporting errata 0.4.8 does not know, agentbox included (upstream #151, fix #153 unreleased): the worker must not call it. Conditions: reviews/sandbox.md section 6. Review: reviews/sandbox.md."
 
 [[audits.libloading]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
@@ -276,6 +294,12 @@ who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
 criteria = "safe-to-deploy"
 version = "1.2.3"
 notes = "AI-agent audit. Proc macro, forbids unsafe, no I/O; generated impls contain no unsafe. Review: reviews/build-time.md."
+
+[[audits.seccompiler]]
+who = "agentbox agent <agent@agentbox>"
+criteria = "safe-to-deploy"
+version = "0.5.0"
+notes = "AI-agent audit (not a human attestation; human review pending). Read all of src as built without the json feature (1.9k lines); no build.rs. Unsafe: prctl(NO_NEW_PRIVS) and seccomp(SET_MODE_FILTER) on a borrowed sock_fprog, sound. Checked the BPF jump arithmetic of every comparison and of the rule and syscall chains. Its arch check does not catch x32 calls (upstream rust-vmm#93), so the worker adds its own x32 check; int arguments are compared as Dword. Conditions: reviews/sandbox.md section 6. Review: reviews/sandbox.md."
 
 [[audits.sha1]]
 who = "@dafrick <8029749+dafrick@users.noreply.github.com>"
