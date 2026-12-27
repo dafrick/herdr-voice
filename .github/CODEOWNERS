@@ -8,8 +8,8 @@
 # Workflows, which can publish, and this file.
 /.github/ @dafrick
 
-# cargo-vet audits, which carry the owner's name (ADR 0020).
-**/supply-chain/ @dafrick
+# cargo-vet audits, which carry the owner's name (ADR 0020), in every module (not the OpenSpec specs of that name).
+/modules/**/supply-chain/ @dafrick
 
 # The settings of the dependency and secret checks and of the git hooks, which decide what the checks let through.
 /deny.toml @dafrick

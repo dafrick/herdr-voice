@@ -11,12 +11,12 @@ requests; GitHub requires no other approval. On 2026-12-27, accepting ADR 0026, 
 ## Decisions
 
 1. **Paths, not modules.** The owner's paths are what installs (`gallery/`), what can publish (`.github/`), what
-   carries their name (`**/supply-chain/`, in any module, and `scripts/check/vet.ts`, which enforces those audits
-   and takes their approvers from `.github/CODEOWNERS`) and what decides what the checks let through
-   (`deny.toml`, `.gitleaks.toml`, `lefthook.yml`, and `pnpm-workspace.yaml`, which decides which JavaScript
-   packages may run install scripts). None is a module's own concern, and the supply-chain folders
-   already sit in several modules, so the per-module `CODEOWNERS` files and their generator go instead of being
-   emptied. A split-out repo writes its own `.github/CODEOWNERS` from ADR 0026.
+   carries their name (`/modules/**/supply-chain/`, in any module but not the OpenSpec specs of that name, and
+   `scripts/check/vet.ts`, which enforces those audits and takes their approvers from `.github/CODEOWNERS`) and
+   what decides what the checks let through (`deny.toml`, `.gitleaks.toml`, `lefthook.yml`, and
+   `pnpm-workspace.yaml`, which decides which JavaScript packages may run install scripts). None is a module's own
+   concern, and the supply-chain folders already sit in several modules, so the per-module `CODEOWNERS` files and
+   their generator go instead of being emptied. A split-out repo writes its own `.github/CODEOWNERS` from ADR 0026.
 2. **No default owner, no required approval elsewhere.** A path without a line has no code owner. The `main`
    ruleset has 0 required approvals and "Require review from Code Owners" on: a pull request that touches an owned
    path waits for the owner, and every other one merges on passing checks. A catch-all line without an owner (`*`

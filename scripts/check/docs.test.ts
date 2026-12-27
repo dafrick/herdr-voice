@@ -22,7 +22,7 @@ function goodTree(): string {
     "docs/adrs/0000-x.md": "",
     "openspec/config.yaml": "",
     "modules/example/CLAUDE.md": "@AGENTS.md\n",
-    ".github/CODEOWNERS": "# Only what the owner approves.\n/.github/ @owner\n**/supply-chain/ @owner\n",
+    ".github/CODEOWNERS": "# Only what the owner approves.\n/.github/ @owner\n/modules/**/supply-chain/ @owner\n",
   });
   return root;
 }
