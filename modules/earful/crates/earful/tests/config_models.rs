@@ -925,7 +925,12 @@ async fn a_stream_that_goes_on_after_the_model_is_refused() {
         ..Behaviour::default()
     });
     let model = entry("base", &fixture.base, &served[..size]);
-    let svc = start("oversized-held", vec![model], "base").await;
+    // The held read must not time out before the gate opens, or the model would install as if the bug were back.
+    let fetch = Fetch {
+        timeout: hang::HANG,
+        ..test_fetch()
+    };
+    let svc = start_fetching("oversized-held", Catalogue::new(vec![model]), "base", fetch).await;
     let mut ws = subscribed(&svc, json!(["models"])).await;
     call(&mut ws, 2, "models.install", json!({"id": "base"})).await;
     let mut last = Value::Null;
