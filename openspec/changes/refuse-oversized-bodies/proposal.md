@@ -12,9 +12,11 @@ than the catalogue's size must always be refused.
 
 - Once an attempt holds the whole file, it reads once more: any byte of the body after the file fails the install
   with "the server sent more data than the model's size", and the partial file is deleted.
-- A body whose end never comes after the whole file (chunked trailers for ever, a close that never comes) is
-  installed when the stall window ends that read, no longer at once. A server that sends a length, as Hugging Face
-  does, is not affected: that read ends at once.
+- A body whose end never comes after the whole file is installed once that read ends, no longer at once: a response
+  that goes silent is ended by the read timeout (30 s), one that keeps sending trailers by the stall watchdog (up to
+  about two minutes). A server that sends a length, as Hugging Face does, is not affected: that read ends at once.
+- Extra bytes that come only after that read has ended are not seen, and the file is installed. That is harmless:
+  the installed bytes are exactly the model's size and match its SHA-256.
 
 ## Capabilities
 
@@ -25,7 +27,7 @@ None.
 ### Modified Capabilities
 
 - `earful/download-control`: a body larger than the model fails however it is split; a whole file whose response
-  never ends is installed after the stall window.
+  never ends is installed once the read times out or the watchdog ends it.
 
 ## Impact
 
