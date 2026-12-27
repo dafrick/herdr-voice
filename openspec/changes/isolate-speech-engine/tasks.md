@@ -83,10 +83,11 @@ push-blocking tests (`nightly-performance`).
   aarch64 (sockets, `sendmsg`, keyring, exec and process creation, `clone3` `ENOSYS`, namespaces, signals and limits and
   scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the
   clean environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
-  and 3, with a descriptor leaked into the worker on purpose
-  Done so far: the steps before Landlock, at the start of `main`: the one-thread check, `close_inherited_descriptors`
-  and the `/proc/self/fd` check, `setsid`, the death signal and parent check (`--service-pid`), no-new-privileges,
-  no core dump, and a refusal when the environment is not empty (design 3), each with its test
+  and 3, with a descriptor leaked into the worker on purpose.
+  - Done so far: the steps before Landlock, at the start of `main`: the one-thread check,
+    `close_inherited_descriptors` and the `/proc/self/fd` check, `setsid`, the death signal and parent check
+    (`--service-pid`), no-new-privileges, no core dump, and a refusal when the environment is not empty (design 3),
+    each with its test
 - [ ] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
   6), met before the worker merges, each with its test first where it can have one:
   - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
