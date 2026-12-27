@@ -22,9 +22,9 @@ how the mod installs Earful.
   installed with Nix, for example) is yours to update; the mod uses it as it is.
 - Hardening from a security review:
   - Setup downloads Earful only from the exact release address `earful.lock.json` pins (no other path on GitHub,
-    no `..` in it), only over HTTPS, and at most 200 MB, then checks it against the pinned checksum as before.
+    no `..` in it), only over HTTPS, and at most 200 MiB, then checks it against the pinned checksum as before.
   - A relative `XDG_DATA_HOME` or `XDG_CONFIG_HOME` is ignored, as the XDG spec says and Earful does, so the mod
-    installs Earful and its settings where Earful looks for them.
+    installs Earful, and uninstall finds Earful's settings, where Earful looks for them.
   - The mod's test-only switch is gone from the released mod: it no longer reads `HERDR_JOURNEY_SANDBOX`, and no
     environment variable turns its test hooks on.
 
