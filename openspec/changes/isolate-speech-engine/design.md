@@ -31,7 +31,7 @@ pending specs; this version answers each of them.
 So seccomp filters with `SECCOMP_FILTER_FLAG_TSYNC` (3.17) and `close_range` (5.9) are always there. Landlock ABI 1
 (5.13) is built into that kernel but may be missing from the active security modules on some distributions;
 network rules need ABI 4 (6.7), device `ioctl` rules ABI 5 (6.10), and signal and abstract-socket scoping ABI 6
-(6.12).
+(6.12). ABI 7 (6.15) adds only audit-log flags, which the worker does not use.
 
 ## Goals / Non-Goals
 
@@ -230,7 +230,13 @@ A deny list with argument checks. Every worker gets:
   `pivot_root`, `chroot`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`, `finit_module`,
   `delete_module`, `personality`, `seccomp`, `prctl` with `PR_SET_DUMPABLE` set to 1.
 - **No path truncation:** `truncate` refused everywhere (Landlock covers it only from ABI 3).
-- **A call with another architecture's numbers** (32-bit calls on x86_64) kills the process.
+- **A call with another architecture's numbers** kills the process. seccompiler's own check of the `arch` field
+  catches only i386 calls (`int 0x80`, `AUDIT_ARCH_I386`) on x86_64. x32 calls carry `AUDIT_ARCH_X86_64` too and
+  differ only by `__X32_SYSCALL_BIT` (0x40000000) in the call number, which seccompiler never checks, so with a deny
+  list they would pass every rule (`modules/earful/supply-chain/reviews/sandbox.md`, F-S1). On x86_64 the worker
+  therefore installs a short hand-written program of its own before any other filter: the same `arch` check, then a
+  kill when the call number is 0x40000000 or more, as libseccomp does (condition S1 of that audit). A test runs the
+  program over a `seccomp_data` with an x32 `socket` number and expects the kill. aarch64 has no such mode.
 
 The CPU worker also gets the **write filter**, whether or not Landlock is there, since it writes no file at all:
 
@@ -373,15 +379,23 @@ no-new-privileges and the write filter are on. The policy:
 A test-only switch makes the worker apply at most a given ABI, so the tests cover the old-kernel paths on a new
 kernel (decision 12).
 
+**Later, on ABI 8 and above: all threads at once.** Landlock ABI 8 adds `LANDLOCK_RESTRICT_SELF_TSYNC`
+(`all_threads()` in the `landlock` crate), which restricts every thread of the process in one call, as seccomp's
+`TSYNC` does. With it, step 6 would no longer depend on the worker having one thread, so a driver or a library that
+starts a thread before step 6 would not cost the Vulkan worker its Landlock. This change does not use it: agentbox
+reports ABI 7, the one-thread check holds on every driver tried (decision 4a), and ABI 7 and below still need the
+check. A later change may use it where the kernel has it, keeping the one-thread rule below ABI 8.
+
 ### 4a. What the spike found (task 1.2, agentbox, 2026-12-26)
 
 A throwaway program in the shape of the worker (not merged) ran transcribe-cpp 0.6.0's Vulkan build with the rules
 above and the filter of decision 2a, with `landlock` 0.4.8 and `seccompiler` 0.5.0, on agentbox: NixOS, kernel
-6.18 (Landlock ABI 6 active), an Intel HD Graphics P630 (Mesa ANV 26.1.8) and a Quadro M2200 (Mesa NVK). Strace
+6.18.63 (Landlock ABI 7, errata mask 15; an earlier version of this section said ABI 6, corrected by the
+audit in `modules/earful/supply-chain/reviews/sandbox.md`), an Intel HD Graphics P630 (Mesa ANV 26.1.8) and a Quadro M2200 (Mesa NVK). Strace
 recorded every file call.
 
 - **The GPU runs confined, on both drivers.** `devices()` lists both GPUs inside the Landlock domain, the model loads
-  through `/proc/self/fd/<n>`, and `base.en` and `tiny.en` give the same text as unconfined, at ABI 6 and capped at
+  through `/proc/self/fd/<n>`, and `base.en` and `tiny.en` give the same text as unconfined, at the kernel's ABI and capped at
   1, 3, 4 and 5. The self-test's checks refuse as planned: reading `/etc/passwd`, creating a file, TCP and Unix
   sockets, spawning `/bin/sh`, `kill` of the parent, `/dev/tty`.
 - **The models-folder rule is needed.** Without it the reopen through `/proc/self/fd/<n>` is refused and the load
