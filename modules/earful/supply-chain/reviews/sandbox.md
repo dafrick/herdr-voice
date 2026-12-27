@@ -2,8 +2,8 @@
 
 - **Covers:** landlock 0.4.8, seccompiler 0.5.0, and landlock's two dependencies that nothing in Earful had vetted: enumflags2 0.7.12 and enumflags2_derive 0.7.12. Their other dependencies (libc 0.2.191, thiserror 2.0.21, proc-macro2, quote, syn, unicode-ident) are already covered.
 - **For:** the engine worker of `isolate-speech-engine` (task 1.1; design 2, 2a, 4), which confines itself with Landlock and a seccomp filter before it reads a model or any audio. Both crates are critical dependencies (ADR 0005) and are used in the worker's package only.
-- **Records:** `audits.toml`: `audits.landlock` 0.4.8, `audits.seccompiler` 0.5.0, `audits.enumflags2` 0.7.12 and `audits.enumflags2_derive` 0.7.12, all `safe-to-deploy` and all **pending human review**.
-- **Report:** an AI agent's audit, dated 2026-12-27. It is not a person's attestation; the decision at the end says what the owner decided.
+- **Records:** `audits.toml`: `audits.landlock` 0.4.8, `audits.seccompiler` 0.5.0, `audits.enumflags2` 0.7.12 and `audits.enumflags2_derive` 0.7.12, all `safe-to-deploy`, approved by @dafrick on 2026-12-27.
+- **Report:** an AI agent's audit, dated 2026-12-27. It is not a person's attestation; the decision at the end records the owner's approval.
 - **Re-review by:** 2027-06-27 (governance included, even if no version changes), and on any trigger in the [procedure](../README.md#when-to-come-back).
 - **Withheld:** one seccompiler finding that is not yet reported upstream is summarised without its details (F-S5).
 
@@ -252,8 +252,9 @@ Top reasons: a long-used crate (181M downloads) whose unsafe code keeps a clear 
 
 ## Decision
 
-- **Status:** Pending: the owner's review.
-- **By:** —
-- **Date:** —
-- **Conditions:** —
-- **Comments:** —
+- **Status:** Approved: landlock 0.4.8 and seccompiler 0.5.0 with conditions, enumflags2 and enumflags2_derive 0.7.12
+  as they are.
+- **By:** @dafrick
+- **Date:** 2026-12-27
+- **Conditions:** L1 to L3 and S1 to S4 of section 6, carried as worker tasks; the follow-ups of section 7 as issues.
+- **Comments:** Approved on the review page as recommended.
