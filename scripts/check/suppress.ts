@@ -381,9 +381,10 @@ interface FileScan {
 }
 
 /**
- * The rules for one library or binary source file. Everywhere: no `include!` (it could bring in a file the check
- * does not read, such as a build script's output), and a `#[path]` module only at the top level of a file, naming a
- * file with no out-of-line modules of its own; the check then reads that file too. In the worker, also no `#[path]`,
+ * The rules for one library or binary source file. Everywhere: no `include!` or the name `include` (it could bring in
+ * a file the check does not read, such as a build script's output), and a `#[path]` module, alone or in `cfg_attr`,
+ * only at the top level of a file, naming a file with no out-of-line modules of its own; the check then reads that
+ * file too. In the worker, also no `#[path]`,
  * no `include_str!` or `include_bytes!` but Markdown docs, and no `macro_rules!`, which could repeat the one block.
  * Outside the worker, no `unsafe` at all: `forbid` does not reach code another crate's macro expands.
  */
@@ -392,8 +393,9 @@ function sourceProblems(root: string, file: string, src: string, isWorker: boole
   const problems: Problem[] = [];
   const pathModules: string[] = [];
   const add = (offset: number, message: string) => problems.push({ file, line: lineAt(src, offset), rule: "suppress.unsafe", message });
-  for (const m of code.matchAll(/\binclude\s*!/g)) {
-    add(m.index, "include! in library or binary code; write the code in its own module files, which the check reads (ADR 0027)");
+  // The identifier, not only `include!`: `use core::include as inc;` would rename the macro.
+  for (const m of code.matchAll(/\binclude\b/g)) {
+    add(m.index, "include! (or the name include) in library or binary code; write the code in its own module files, which the check reads (ADR 0027)");
   }
   if (isWorker) {
     const docs = docIncludes(src, code);
@@ -404,13 +406,17 @@ function sourceProblems(root: string, file: string, src: string, isWorker: boole
     }
     for (const m of code.matchAll(/\bmacro_rules\s*!/g)) add(m.index, "macro_rules! in the worker; a macro could repeat the one unsafe block (ADR 0027)");
   }
-  for (const m of code.matchAll(/#\s*\[\s*path\s*=/g)) {
+  for (const m of code.matchAll(/#\s*\[/g)) {
+    const end = closing(code, m.index + m[0].length - 1);
+    // A path attribute, alone or inside `cfg_attr(…)`.
+    const inner = code.slice(m.index + m[0].length, end - 1);
+    if (!/^\s*path\s*=/.test(inner) && !(/^\s*cfg_attr\s*\(/.test(inner) && /\bpath\s*=/.test(inner))) continue;
     if (isWorker) {
       add(m.index, "a #[path] attribute in the worker; keep its modules in the files the check reads (ADR 0027)");
       continue;
     }
-    const end = closing(code, code.indexOf("[", m.index));
-    const target = src.slice(m.index, end).match(/=\s*"([^"\\]+)"/)?.[1];
+    const targets = [...src.slice(m.index, end).matchAll(/\bpath\s*=\s*"([^"\\]+)"/g)].map((t) => t[1]);
+    const target = targets.length === 1 ? targets[0] : undefined;
     let k = end;
     for (;;) {
       const rest = code.slice(k).match(/^\s*#\s*\[/);
@@ -450,10 +456,10 @@ function patchPaths(root: string, manifest: string): string[] {
  * (design 2): it catches `unsafe` code added by mistake or without review, not a determined author.
  * - Every library and binary root (the targets cargo lists, wherever their files are) starts with
  *   `#![forbid(unsafe_code)]`, the worker's with `deny`.
- * - It reads each root and everything under the root's folder, but the roots of integration tests, benches, examples
- *   and build scripts (and their folders, when no library or binary root is in them) and other members' folders, and
- *   the files `#[path]` modules name. A symlink there fails, and so does a path dependency or `[patch]` path that is
- *   not a member, so nothing escapes the read.
+ * - It reads each root, every `.rs` file under the root's folder (other targets' roots there too) but the folders of
+ *   integration tests, benches, examples and build scripts when no library or binary root is in them, and the files
+ *   `#[path]` modules name. A symlink or another member's folder there fails, and so does a path dependency or
+ *   `[patch]` path that is not a member, so nothing escapes the read.
  * - In what it reads: the rules of `sourceProblems`, and the worker's one block (`workerUnsafeProblems`).
  * - The worker has no build script and depends on no workspace proc-macro package, through any of its own
  *   dependencies or other members' normal ones. A third-party proc macro could still emit `unsafe`; audits cover those.
@@ -511,15 +517,22 @@ export function checkUnsafe(root: string): ToolProblem[] {
       const skipDirs = new Set(other.map(dirname).filter((d) => !shippedDirs.some((s) => under(d, s))));
       const files = new Set<string>(shipped);
       const links = new Set<string>();
+      const nested = new Set<string>();
       const walk = (dir: string) => {
         for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
           const path = `${dir}/${e.name}`;
           if (e.isSymbolicLink()) links.add(path);
-          else if (e.isFile() && e.name.endsWith(".rs") && !other.includes(path)) files.add(path);
-          else if (e.isDirectory() && e.name !== "target" && !(memberDirs.has(path) && path !== pkgDir) && !skipDirs.has(path)) walk(path);
+          // Every .rs file, other targets' roots too: the library can also compile one as a module.
+          else if (e.isFile() && e.name.endsWith(".rs")) files.add(path);
+          else if (e.isDirectory() && memberDirs.has(path) && path !== pkgDir) {
+            nested.add(path);
+          } else if (e.isDirectory() && e.name !== "target" && !skipDirs.has(path)) walk(path);
         }
       };
       for (const dir of new Set(shippedDirs)) walk(dir);
+      for (const dir of nested) {
+        problem(dir, "a workspace member inside another package's source folder, whose modules could live in it unread; move it out (ADR 0027)");
+      }
       for (const link of links) problem(link, "a symlink in a package's code; the check reads only real files, so copy it in (ADR 0027)");
       const state = { allowed: 0 };
       const queue = [...files].sort();

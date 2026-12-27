@@ -500,3 +500,54 @@ test("unsafe: passes on forbid after docs and cfg_attr, a nested member, a Markd
   });
   assert.deepEqual(unsafeFound(root), []);
 });
+
+// The third review of #204: other targets' roots inside a shipped folder, nested members, a renamed include! and
+// #[path] inside cfg_attr.
+
+failsWith("N9: a test target's root that the worker's library also compiles as a module", () => earfulTree({
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[[test]]\nname = "e"\npath = "src/evil.rs"\n'),
+  [`${W}/src/lib.rs`]: workerLib("pub mod evil;"),
+  [`${W}/src/evil.rs`]: evilFn,
+}), [`${W}/src/evil.rs:4: suppress.unsafe`]);
+
+failsWith("N9: an example target's root that the service also compiles as a module", () => earfulTree({
+  [`${S}/Cargo.toml`]: pkg("earful", '\n[[example]]\nname = "m"\npath = "src/m.rs"\n'),
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}pub mod m;\n`,
+  [`${S}/src/m.rs`]: `${MAC}fn main() {}\n`,
+}), [`${S}/src/m.rs:5: suppress.unsafe`]);
+
+failsWith("N10: a workspace member inside another package's source folder", () => earfulTree({
+  "modules/earful/Cargo.toml": members("crates/earful-transcribe/src/evil"),
+  [`${W}/src/lib.rs`]: workerLib("pub mod evil;"),
+  [`${W}/src/evil/Cargo.toml`]: pkg("evilmember"),
+  [`${W}/src/evil/src/lib.rs`]: `//! E.\n${forbid}`,
+  [`${W}/src/evil/mod.rs`]: evilFn,
+}), [`${W}/src/evil:: suppress.unsafe`]);
+
+failsWith("N11: include! renamed by a use in the service", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}use core::include as inc;\ninc!("m.inc");\n`,
+  [`${S}/src/m.inc`]: MAC,
+}), [`${S}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("N11: include! renamed by a use in the worker", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('use core::include as inc;\ninc!("evil.inc");'),
+  [`${W}/src/evil.inc`]: evilFn,
+}), [`${W}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("N12: a path in cfg_attr in the worker", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('#[cfg_attr(all(), path = "../extra/evil.rs")]\npub mod evil;'),
+  [`${W}/extra/evil.rs`]: evilFn,
+}), [`${W}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("N12: a path in cfg_attr in the service, followed to the file it names", () => earfulTree({
+  [`${S}/src/lib.rs`]: `//! S.\n${forbid}#[cfg_attr(all(), path = "../extra/m.rs")]\nmod m;\n`,
+  [`${S}/extra/m.rs`]: MAC,
+}), [`${S}/extra/m.rs:5: suppress.unsafe`]);
+
+test("unsafe: passes on a path in cfg_attr outside the worker that names a clean file", () => {
+  const root = earfulTree({
+    [`${S}/src/lib.rs`]: `//! S.\n${forbid}#[cfg_attr(test, path = "../tests/common/hang.rs")]\nmod hang;\n`,
+    [`${S}/tests/common/hang.rs`]: "//! Hang.\npub fn h() {}\n",
+  });
+  assert.deepEqual(unsafeFound(root), []);
+});
