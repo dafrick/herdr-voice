@@ -36,7 +36,12 @@ pub fn threads_in(tasks: &Path) -> io::Result<usize> {
 /// That this process runs one thread, from `/proc/self/task`; an error when it runs more or the folder cannot be
 /// listed.
 pub fn one_thread() -> Result<(), String> {
-    match threads_in(Path::new("/proc/self/task")) {
+    one_thread_of(threads_in(Path::new("/proc/self/task")))
+}
+
+/// [`one_thread`]'s verdict on a count of threads, or on the error from counting them.
+fn one_thread_of(count: io::Result<usize>) -> Result<(), String> {
+    match count {
         Ok(1) => Ok(()),
         Ok(n) => Err(format!(
             "it runs {n} threads before it confines itself, so code before main started one"
@@ -52,27 +57,30 @@ pub fn open_above_stderr() -> io::Result<Vec<i32>> {
     let listing = File::open("/proc/self/fd")?;
     let own = listing.as_raw_fd();
     let mut dir = rustix::fs::Dir::new(listing)?;
-    let mut open = Vec::new();
+    let mut names = Vec::new();
     while let Some(entry) = dir.read() {
-        let entry = entry?;
-        let Some(fd) = entry
-            .file_name()
-            .to_str()
-            .ok()
-            .and_then(|name| name.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        if fd > 2 && fd != own {
-            open.push(fd);
-        }
+        names.push(entry?.file_name().to_string_lossy().into_owned());
     }
-    Ok(open)
+    Ok(above_stderr(&names, own))
+}
+
+/// The descriptors above stderr in a listing of a descriptor folder's names, but `own`, the listing's.
+fn above_stderr(names: &[String], own: i32) -> Vec<i32> {
+    names
+        .iter()
+        .filter_map(|name| name.parse::<i32>().ok())
+        .filter(|&fd| fd > 2 && fd != own)
+        .collect()
 }
 
 /// That nothing above stderr is open.
 pub fn nothing_above_stderr() -> Result<(), String> {
-    match open_above_stderr() {
+    nothing_in(open_above_stderr())
+}
+
+/// [`nothing_above_stderr`]'s verdict on a listing, or on the error from listing.
+fn nothing_in(open: io::Result<Vec<i32>>) -> Result<(), String> {
+    match open {
         Ok(open) if open.is_empty() => Ok(()),
         Ok(open) => Err(format!(
             "descriptors {open:?} are still open after closing every one above stderr"
@@ -122,9 +130,11 @@ pub fn no_core_dumps() -> Result<(), String> {
         .map_err(|e| format!("it cannot make itself not dumpable: {e}"))
 }
 
-/// That its environment is empty (design 3): no `TRANSCRIBE_*`, `LD_*`, `HOME` or D-Bus variable can reach the engine,
-/// however the service was started. The worker cannot clear its environment itself without `unsafe` code, so it
-/// refuses instead. The CPU builds get no variables at all; the Vulkan build's few (the loader's) come with it.
+/// That its environment is empty (design 3). The service clears it (`env_clear()`); the worker cannot clear it itself
+/// without `unsafe` code, so it refuses to run if the service did not. That keeps the variables read later, such as
+/// `TRANSCRIBE_*`, `HOME` and D-Bus's, from the engine. It is only a tripwire for `LD_PRELOAD` and `LD_LIBRARY_PATH`:
+/// the dynamic loader acts on those before `main`, so only the service's `env_clear()` protects against them. The CPU
+/// builds get no variables at all; the Vulkan build's few (the loader's) come with it.
 pub fn clean_environment() -> Result<(), String> {
     let names: Vec<String> = std::env::vars_os()
         .map(|(name, _)| name.to_string_lossy().into_owned())
@@ -141,22 +151,41 @@ pub fn clean_environment() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
 
     #[test]
-    fn a_second_thread_refuses() {
-        let (stop, wait) = mpsc::channel::<()>();
-        let thread = std::thread::spawn(move || wait.recv());
-        let refused = one_thread().unwrap_err();
-        assert!(refused.contains("threads"), "{refused}");
-        stop.send(()).unwrap();
-        thread.join().unwrap().unwrap();
+    fn one_thread_passes_and_more_or_an_error_refuses() {
+        assert_eq!(one_thread_of(Ok(1)), Ok(()));
+        let refused = one_thread_of(Ok(2)).unwrap_err();
+        assert!(refused.contains("2 threads"), "{refused}");
+        let refused =
+            one_thread_of(Err(io::Error::from(io::ErrorKind::PermissionDenied))).unwrap_err();
+        assert!(refused.contains("cannot list"), "{refused}");
     }
 
     #[test]
-    fn a_task_folder_it_cannot_list_refuses() {
+    fn threads_are_counted_and_a_folder_it_cannot_list_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("earful-task-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for task in ["100", "101", "102"] {
+            std::fs::create_dir_all(dir.join(task)).unwrap();
+        }
+        let counted = threads_in(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(counted.unwrap(), 3);
         assert!(threads_in(Path::new("/nonexistent/task")).is_err());
-        assert!(threads_in(Path::new("/proc/self/task")).unwrap() >= 1);
+    }
+
+    #[test]
+    fn the_listing_leaves_out_stdio_its_own_descriptor_and_the_dot_entries() {
+        let names: Vec<String> = [".", "..", "0", "1", "2", "3", "7", "12"]
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        assert_eq!(above_stderr(&names, 3), [7, 12]);
+        assert_eq!(nothing_in(Ok(vec![])), Ok(()));
+        let refused = nothing_in(Ok(vec![7, 12])).unwrap_err();
+        assert!(refused.contains("[7, 12]"), "{refused}");
+        assert!(nothing_in(Err(io::Error::from(io::ErrorKind::NotFound))).is_err());
     }
 
     #[test]
@@ -164,6 +193,5 @@ mod tests {
         let file = File::open("/proc/self/exe").unwrap();
         let open = open_above_stderr().unwrap();
         assert!(open.contains(&file.as_raw_fd()), "{open:?}");
-        assert!(nothing_above_stderr().is_err());
     }
 }

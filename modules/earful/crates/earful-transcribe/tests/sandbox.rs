@@ -1,63 +1,22 @@
 //! The worker's first steps (task 3.2, isolate-speech-engine design 2 and 3), seen from outside through its real
-//! binary: inherited descriptors closed, a session of its own, tied to the service, no new privileges, no core dump
-//! and not dumpable, and a clean environment. Each test waits for the worker's `ready`, sent after those steps.
+//! binary: a session of its own, tied to the service, no new privileges, no core dump and not dumpable, and a clean
+//! environment. Each test waits for the worker's `ready`, sent after those steps. Inherited descriptors are tested in
+//! `descriptors.rs`, alone in its process.
 #![cfg(feature = "test-mode")]
 
+mod common;
+
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
+use common::{Reaped, Script, WORKER, ready, script, shutdown};
+use earful_engine_ipc::FromWorker;
+use earful_engine_ipc::ToWorker;
 use earful_engine_ipc::frame::{Kind, write_frame};
-use earful_engine_ipc::{Checker, FromWorker, ToWorker};
-
-const WORKER: &str = env!("CARGO_BIN_EXE_earful-transcribe");
-
-/// A test script in a folder of its own, removed when the test ends.
-struct Script {
-    dir: PathBuf,
-    file: PathBuf,
-}
-
-impl Drop for Script {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn script(name: &str) -> Script {
-    let dir = std::env::temp_dir().join(format!("earful-sandbox-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("script.json");
-    std::fs::write(
-        &file,
-        r#"{"version": 1, "transcripts": [{"result": "text", "text": "hello"}]}"#,
-    )
-    .unwrap();
-    Script { dir, file }
-}
-
-/// A child killed and reaped if a test fails before it exits.
-struct Reaped(Child);
-
-impl Drop for Reaped {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn ready(socket: &mut UnixStream) -> FromWorker {
-    Checker::new(env!("CARGO_PKG_VERSION"), false)
-        .read(socket)
-        .unwrap()
-}
-
-fn shutdown(socket: &mut UnixStream) {
-    write_frame(socket, Kind::Control, &ToWorker::Shutdown {}.to_body()).unwrap();
-}
+use rustix::process::{Pid, Signal, WaitOptions, set_child_subreaper, waitpid};
 
 /// The worker started directly by this test process, with the clean environment of design 3.
 fn start(script: &Script) -> (Reaped, UnixStream) {
@@ -80,43 +39,6 @@ fn start(script: &Script) -> (Reaped, UnixStream) {
 
 fn proc_file(pid: u32, name: &str) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/{name}")).unwrap()
-}
-
-#[test]
-fn descriptors_leaked_into_the_worker_are_closed() {
-    let file = script("leak");
-    let (mut socket, theirs) = UnixStream::pair().unwrap();
-    // Two sockets' ends, each with its other end here: once every copy of one is closed, a read here sees the end of
-    // the stream, and while one is open it would block. The shell leaks them into the worker without close-on-exec
-    // as descriptors 7 and 8, with a file as 5, and execs it, so the worker's parent is this process.
-    let (mut first, first_leaked) = UnixStream::pair().unwrap();
-    let (mut second, second_leaked) = UnixStream::pair().unwrap();
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(r#"exec 5<"$0" 7>&1 8>&2 >/dev/null 2>/dev/null; exec /usr/bin/env -i "$0" --service-pid "$1" --test-script "$2""#)
-        .arg(WORKER)
-        .arg(std::process::id().to_string())
-        .arg(&file.file)
-        .env_clear()
-        .stdin(Stdio::from(OwnedFd::from(theirs)))
-        .stdout(Stdio::from(OwnedFd::from(first_leaked)))
-        .stderr(Stdio::from(OwnedFd::from(second_leaked)))
-        .spawn()
-        .unwrap();
-    let mut child = Reaped(child);
-    assert!(matches!(ready(&mut socket), FromWorker::Ready(_)));
-
-    for (n, peer) in [(7, &mut first), (8, &mut second)] {
-        peer.set_nonblocking(true).unwrap();
-        let mut buf = [0u8; 16];
-        match peer.read(&mut buf) {
-            Ok(0) => {}
-            other => panic!("descriptor {n} is still open in the worker: {other:?}"),
-        }
-    }
-
-    shutdown(&mut socket);
-    assert!(child.0.wait().unwrap().success());
 }
 
 #[test]
@@ -157,35 +79,44 @@ fn the_worker_has_a_session_of_its_own_no_new_privileges_and_no_core_dump() {
 
 #[test]
 fn the_worker_dies_with_the_service() {
+    // This test process becomes the subreaper, so once the shell is gone the worker is its child and it can wait for
+    // the worker's end: killed by the death signal, or, if the signal did not come, exited after `shutdown`. It fails
+    // either way rather than hang.
+    set_child_subreaper(Pid::from_raw(i32::try_from(std::process::id()).unwrap())).unwrap();
     let file = script("parent");
     let (mut socket, theirs) = UnixStream::pair().unwrap();
-    let (mut stderr, stderr_writer) = std::io::pipe().unwrap();
-    // The shell stands in for the service: it starts the worker with its own pid and waits. Once the worker is ready,
-    // the shell is killed; the worker gets the death signal, and its stderr, the pipe's last open end, closes.
+    let (pid_out, pid_writer) = std::io::pipe().unwrap();
+    // The shell stands in for the service: it starts the worker with its own pid, prints the worker's, and waits.
     let shell = Command::new("/bin/sh")
         .arg("-c")
-        .arg(r#"exec 3<&0; /usr/bin/env -i "$0" --service-pid $$ --test-script "$1" 0<&3 3<&- & exec 3<&-; wait"#)
+        .arg(r#"exec 3<&0; /usr/bin/env -i "$0" --service-pid $$ --test-script "$1" 0<&3 3<&- >/dev/null & echo $!; exec 3<&- >/dev/null; wait"#)
         .arg(WORKER)
         .arg(&file.file)
         .env_clear()
         .stdin(Stdio::from(OwnedFd::from(theirs)))
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(stderr_writer))
+        .stdout(Stdio::from(pid_writer))
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let mut shell = Reaped(shell);
+    let mut line = String::new();
+    BufReader::new(pid_out).read_line(&mut line).unwrap();
+    let worker = Pid::from_raw(line.trim().parse().unwrap()).unwrap();
     assert!(matches!(ready(&mut socket), FromWorker::Ready(_)));
 
+    // The kernel sends the death signal while the shell exits, before it can be reaped: once `wait` returns, the
+    // worker's `SIGKILL` is pending, and it never gets to act on the `shutdown`.
     shell.0.kill().unwrap();
     shell.0.wait().unwrap();
-    let mut rest = Vec::new();
-    stderr.read_to_end(&mut rest).unwrap();
-    let mut buf = [0u8; 16];
+    let _ = write_frame(&mut socket, Kind::Control, &ToWorker::Shutdown {}.to_body());
+    let (_, status) = waitpid(Some(worker), WaitOptions::empty())
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        socket.read(&mut buf).unwrap(),
-        0,
-        "the worker still holds its channel"
-    );
+        status.terminating_signal(),
+        Some(Signal::KILL.as_raw()),
+        "the worker outlived the service: {status:?}"
+    )
 }
 
 /// The worker's exit code and stderr when it refuses to start.
