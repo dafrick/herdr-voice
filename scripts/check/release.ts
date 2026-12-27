@@ -1,8 +1,8 @@
 // `just release-features-check`: release builds of Earful leave out test mode (ADR 0021, add-voice-dictation task
 // 9.0). Test mode replaces the microphone and Whisper with a script, so a release build that had it would accept a
 // test script. `cargo tree` resolves the `earful` package with each feature set a release builds (the defaults, and
-// the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature or
-// `hound` (its WAV reader) is in it.
+// the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature,
+// `hound` (its WAV reader) or `earful-script` (the script's format) is in it.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { repoRoot } from "../lib/repo.ts";
@@ -14,8 +14,9 @@ import type { ToolProblem } from "../lib/tools.ts";
  * it here; the check only sees the sets listed. */
 export const releaseFeatureSets: string[][] = [[], ["vulkan"]];
 
-/** What must not be in a release build: the feature itself, and the crate only it pulls in. */
-const testOnly = [/ feature "test-mode"/, /^hound v/];
+/** What must not be in a release build: the feature itself, and the crates only it pulls in (the WAV reader and the
+ * test script's format). */
+const testOnly = [/ feature "test-mode"/, /^hound v/, /^earful-script v/];
 
 /** The lines of `cargo tree --prefix none` output that show test mode. */
 export function testOnlyLines(tree: string): string[] {

@@ -388,16 +388,16 @@ check. A later change may use it where the kernel has it, keeping the one-thread
 
 ### 4a. What the spike found (task 1.2, agentbox, 2026-12-26)
 
-A throwaway program in the shape of the worker (not merged) ran transcribe-cpp 0.6.0's Vulkan build with the rules
-above and the filter of decision 2a, with `landlock` 0.4.8 and `seccompiler` 0.5.0, on agentbox: NixOS, kernel
-6.18.63 (Landlock ABI 7, errata mask 15; an earlier version of this section said ABI 6, corrected by the
-audit in `modules/earful/supply-chain/reviews/sandbox.md`), an Intel HD Graphics P630 (Mesa ANV 26.1.8) and a Quadro M2200 (Mesa NVK). Strace
-recorded every file call.
+A throwaway program in the shape of the worker (not merged) ran transcribe-cpp 0.6.0's Vulkan build with the rules above
+and the filter of decision 2a, with `landlock` 0.4.8 and `seccompiler` 0.5.0, on agentbox: NixOS, kernel 6.18.63
+(Landlock ABI 7, errata mask 15; an earlier version of this section said ABI 6, corrected by the audit in
+`modules/earful/supply-chain/reviews/sandbox.md`), an Intel HD Graphics P630 (Mesa ANV 26.1.8) and a Quadro M2200 (Mesa
+NVK). Strace recorded every file call.
 
 - **The GPU runs confined, on both drivers.** `devices()` lists both GPUs inside the Landlock domain, the model loads
-  through `/proc/self/fd/<n>`, and `base.en` and `tiny.en` give the same text as unconfined, at the kernel's ABI and capped at
-  1, 3, 4 and 5. The self-test's checks refuse as planned: reading `/etc/passwd`, creating a file, TCP and Unix
-  sockets, spawning `/bin/sh`, `kill` of the parent, `/dev/tty`.
+  through `/proc/self/fd/<n>`, and `base.en` and `tiny.en` give the same text as unconfined, at the kernel's ABI and
+  capped at 1, 3, 4 and 5. The self-test's checks refuse as planned: reading `/etc/passwd`, creating a file, TCP and
+  Unix sockets, spawning `/bin/sh`, `kill` of the parent, `/dev/tty`.
 - **The models-folder rule is needed.** Without it the reopen through `/proc/self/fd/<n>` is refused and the load
   fails, so with 0.6.0's path load the rule stays (decision 4; task 1.3 asks upstream for more).
 - **One thread throughout set-up.** The worker has one thread before and after `devices()` on both drivers; ggml

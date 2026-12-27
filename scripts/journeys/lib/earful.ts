@@ -1,7 +1,7 @@
 // Earful in test mode for journeys (ADR 0021, add-voice-dictation design 16): the real service, built from this
 // commit with the `test-mode` feature (`just earful-test-mode-build`), started with a test script per path, so the
 // microphone and the model are scripted and everything else is real. The script format is Earful's published
-// interface, documented on `Script` in modules/earful/crates/earful/src/transcribe/script.rs.
+// interface, documented on `Script` in modules/earful/crates/earful-script/src/lib.rs.
 //
 // It runs in the window's environment (the sandbox's XDG folders and PATH, scripts/journeys/lib/herdr.ts) with the
 // sandbox core's HC_SESSION, so the mod's `earful service connect` finds it and its herdr-terminal sink pastes into
@@ -40,7 +40,7 @@ export function scriptPath(root: string): string {
   return join(root, "earful", "script.json");
 }
 
-/** A model of a script's own catalogue (`ScriptModel` in Earful's script.rs). */
+/** A model of a script's own catalogue (`ScriptModel` in Earful's earful-script crate). */
 export interface ScriptModel {
   id: string;
   url: string;
