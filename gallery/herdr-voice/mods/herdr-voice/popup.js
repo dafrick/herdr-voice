@@ -12,7 +12,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { WebSocket } from "websocket";
 import { appHome, checking, closeOverlay, exec, focused, keys, layout, nextCommand, openOverlay, props, readTextFile, setShared, settings, shared, theme, writeTextFile } from "herdr";
-import { Reconnects, connectEarful, dataHome, helloTime, journeySandbox, loadSettings, reconnectAfterDrop, resolveEarful, restartService, serviceHas, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
+import { Reconnects, connectEarful, dataHome, helloTime, loadSettings, reconnectAfterDrop, resolveEarful, restartService, serviceHas, serviceState, setupMessage, unreachableDetail, withReconnect } from "./lib/earful.js";
+import { JOURNEY } from "./lib/journey.js";
 import { EarfulUpdate, lockPath, parseLock, stopService, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
 import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
@@ -157,12 +158,9 @@ export class Popup {
     // Setup answers keys (Enter, S, arrows), so the dialog takes the keyboard.
     this.handle.focus();
     cx.timer.after(300, () => this.handle.focus());
-    // The popup also opens through `mod.open`, which passes no props, so here the journey sandbox's variable
-    // alone turns recording on; it only records words and holds nothing.
-    cx.spawn(async (cx) => {
-      this.journey = await journeySandbox(exec);
-      cx.notify();
-    });
+    // The popup also opens through `mod.open`, which passes no props, so here the journeys' copy of the mod alone
+    // turns recording on (lib/journey.js); it only records words and holds nothing.
+    this.journey = JOURNEY;
     // Setup's hold on the toggle key lasts while the popup runs (lib/leader.js, PRACTICE_MS).
     cx.timer.every(HEARTBEAT_MS, () => {
       this.setupFlow?.renewHold();
@@ -1056,7 +1054,7 @@ export class Popup {
   async readLock() {
     try {
       const text = await readTextFile(lockPath(appHome()));
-      return text === null ? null : parseLock(text, { loopback: await journeySandbox(exec) });
+      return text === null ? null : parseLock(text);
     } catch {
       return null;
     }
