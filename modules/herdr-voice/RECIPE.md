@@ -111,7 +111,7 @@ and dark.
     runs) and `earful service stop` (setup, before it swaps in a new Earful);
   - `sh -c` to read `XDG_DATA_HOME` and `XDG_CONFIG_HOME` from the environment (a relative value is ignored, as the
     XDG spec says), and `uname -m`;
-  - to install Earful in setup: `curl` (HTTPS only, at most 200 MB, exactly the pinned release's tarball URL in
+  - to install Earful in setup: `curl` (HTTPS only, at most 200 MiB, exactly the pinned release's tarball URL in
     `earful.lock.json`, from this project's GitHub release), `sha256sum` (the download must match the pinned checksum or nothing is installed),
     `tar`, `mktemp`, `mkdir`, `mv`, `ln`, `rm` and `diff`.
   It writes under `~/.local/share/earful/` (the install) and edits the person's `keys.json` (setup's key step and the
