@@ -60,14 +60,15 @@ impl Worker {
 
     /// One whole job of `samples` silent samples.
     fn job(&mut self, job: u64, samples: usize) {
-        self.checker.sent_begin(job).unwrap();
-        self.control(ToWorker::Begin(Begin {
+        let begin = Begin {
             job,
             mode: Mode::Whole,
             language: None,
             prompt: None,
             vad: true,
-        }));
+        };
+        self.checker.sent_begin(&begin).unwrap();
+        self.control(ToWorker::Begin(begin));
         self.checker.sent_audio(job, 0, samples).unwrap();
         let audio = Audio {
             job,
@@ -121,7 +122,7 @@ fn the_scripted_worker_transcribes_through_the_channel() {
         mtime: 0,
         mtime_nsec: 0,
     };
-    w.checker.sent_load(Role::Whisper, key, None);
+    w.checker.sent_load(Role::Whisper, key, None).unwrap();
     let load = ToWorker::Load(Load {
         role: Role::Whisper,
         file: key,

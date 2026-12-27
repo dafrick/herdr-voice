@@ -19,6 +19,12 @@ pub const MAX_JOB_SAMPLES: u64 = 31 * 60 * SAMPLE_RATE;
 /// the next records (design 6). The service counts a closed segment held until its reply comes, the worker until it
 /// has run, so a service within this cap never pushes the worker past it.
 pub const MAX_HELD_SAMPLES: u64 = 2 * MAX_JOB_SAMPLES;
+/// Samples charged for each control frame, on top of the bytes of its strings (one sample each), so that control
+/// frames count against the caps above too: see [`ToWorker::charge`](crate::ToWorker::charge).
+pub const CONTROL_CHARGE: u64 = 64;
+/// The most `load` frames, each with a descriptor, that wait for their reply at once. Past it the service has broken
+/// the protocol.
+pub const MAX_LOADS_WAITING: usize = 4;
 
 /// One audio frame.
 #[derive(Debug, Clone, PartialEq, Eq)]

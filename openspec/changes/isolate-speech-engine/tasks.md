@@ -54,13 +54,15 @@ push-blocking tests (`nightly-performance`).
 ## 3. The worker
 
 - [x] 3.1a `crates/earful-transcribe`, the channel and the job loop: the channel on stdin, `ready`, `load` with a
-  passed file, `begin`, audio, `cut`, `finish`, `cancel` on a reader thread that always reads, `shutdown`, the audio
-  caps and the `begin` rule of design 6 (in the worker and the service's `Checker`), behind an engine interface;
+  passed file, `begin`, audio, `cut`, `finish`, `cancel` on a reader thread that always reads, `shutdown`, the caps
+  on audio, control frames and waiting loads and the `begin` rule of design 6 (in the worker and the service's
+  `Checker`), behind an engine interface;
   the test script's results as the test-mode engine (the core of 3.3); a build without the engine fails each load
   and job with a message that says so (design 1, 5, 6, 11). Tests first: replies checked by the service's
   `Checker`; a whole job and cuts answered in order with the job's times; a cancel of a running job from the reader
   thread, one between frames and one behind the next job's audio; shutdown cancels a running job; a `mode` it does
-  not know refused; a service that breaks the protocol or a cap stops it; the real binary with a test script
+  not know refused; a service that breaks the protocol or a cap stops it, at once while the engine runs (audio for
+  no job or an older one, a long prompt, many cancels, too many loads); the real binary with a test script
 - [ ] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads; the engine code
   moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule, GPU choice, prompt) left in
   the service (design 1, 7). Tests first: a whole job gives the same segments as today's worker thread on the speech

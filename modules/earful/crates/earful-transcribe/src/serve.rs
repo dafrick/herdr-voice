@@ -4,21 +4,25 @@
 //! the order they began. Each closed segment (a `cut`, or `finish` for the audio not cut yet) is run as it closes and
 //! answered in order; `finish` ends the job with `done`.
 //!
-//! Memory is bounded by the audio caps of design 6, not by the socket: every audio frame is charged its samples and
-//! [`FRAME_CHARGE`] from the moment the reader reads it until the loop has run or dropped it. A job past
-//! [`MAX_JOB_SAMPLES`] or more held in all than [`MAX_HELD_SAMPLES`] is a protocol break. The service's `Checker`
-//! refuses to send past either, counting a closed segment until its reply comes, which is never less than here.
+//! Memory is bounded by the caps of design 6, not by the socket. Every audio frame is charged its samples and
+//! [`FRAME_CHARGE`] from the moment the reader reads it until the loop has run or dropped it; every control frame its
+//! [`ToWorker::charge`] until the loop takes it, a `begin` until its job ends. A job past [`MAX_JOB_SAMPLES`], more
+//! held in all than [`MAX_HELD_SAMPLES`], more than [`MAX_LOADS_WAITING`] loads waiting, or audio for any job but
+//! the newest is a protocol break. The service's `Checker` refuses to send past the caps, counting everything until
+//! the reply comes, which is never less than here.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-pub use earful_engine_ipc::audio::{FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES};
+pub use earful_engine_ipc::audio::{
+    CONTROL_CHARGE, FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES, MAX_LOADS_WAITING,
+};
 use earful_engine_ipc::fd::{Channel, Incoming, ReceiveError};
 use earful_engine_ipc::frame::{FrameError, Kind, write_frame};
 use earful_engine_ipc::message::{Begin, MAX_MESSAGE, Mode, Piece, Ready, Segment, Span};
@@ -70,8 +74,9 @@ impl Default for Limits {
 struct Shared {
     /// The cancel token of each job the reader has seen begin and the loop has not ended.
     cancels: Mutex<HashMap<u64, Arc<Cancel>>>,
-    /// Charged samples read and not yet run or dropped.
+    /// Charged samples read and not yet run, dropped or taken, and the loads read and not yet taken.
     held: AtomicU64,
+    loads: AtomicUsize,
     /// Set when the reader has read its last frame: a job cancelled then ends without a reply.
     stopping: AtomicBool,
 }
@@ -92,13 +97,14 @@ impl Shared {
 
 /// What the reader thread hands the loop.
 enum Inbound {
-    Message(ToWorker, Option<OwnedFd>),
+    /// A control frame, its descriptor and its charge.
+    Message(ToWorker, Option<OwnedFd>, u64),
     /// An audio frame and its charge.
     Audio(Audio, u64),
     /// The channel ended cleanly between frames.
     Closed,
     Failed(ReceiveError),
-    /// Audio past a cap.
+    /// A frame past a cap, or audio for a job that is not the newest.
     Broken(String),
 }
 
@@ -140,44 +146,82 @@ pub fn serve_with<E: Engine + ?Sized>(
     .run(&rx)
 }
 
-/// The reader thread: every frame to the loop, each `cancel` to its job's token first, and each audio frame
-/// charged against the caps.
+/// What a `begin` holds while its job runs: its charge less the `finish` and `cancel` it covers, which are charged
+/// when they come.
+fn begin_held(message: &ToWorker) -> u64 {
+    message.charge() - 2 * CONTROL_CHARGE
+}
+
+/// The reader thread: every frame to the loop, each `cancel` to its job's token first, and each frame charged
+/// against the caps.
 fn read(mut channel: Channel<OwnedFd>, shared: &Shared, limits: Limits, tx: &Sender<Inbound>) {
-    // The newest job and its charged samples: only it may get audio (design 6).
+    // The newest job and its charge, as the service counts it: only it may get audio and cuts (design 6).
     let mut newest: Option<(u64, u64)> = None;
+    let charge = |job: Option<u64>, per_job: u64, held: u64, newest: &mut Option<(u64, u64)>| {
+        let all = shared.held.fetch_add(held, Ordering::SeqCst) + held;
+        if let Some(job) = job {
+            match newest {
+                Some((id, charged)) if *id == job => {
+                    *charged += per_job;
+                    if *charged > limits.job {
+                        return Err(format!("more than a job may have, in job {job}"));
+                    }
+                }
+                _ => return Err(format!("a frame for job {job}, which is not the newest")),
+            }
+        }
+        if all > limits.held {
+            return Err("more than the worker holds".into());
+        }
+        Ok(held)
+    };
     loop {
         let inbound = match channel.receive() {
             Ok(Incoming::Control(message, fd)) => {
-                match &message {
+                let charged = match &message {
                     ToWorker::Begin(begin) => {
                         lock(&shared.cancels).insert(begin.job, Arc::new(Cancel::new()));
                         newest = Some((begin.job, 0));
+                        charge(
+                            Some(begin.job),
+                            message.charge(),
+                            begin_held(&message),
+                            &mut newest,
+                        )
                     }
                     ToWorker::Cancel { job } => {
                         if let Some(cancel) = lock(&shared.cancels).get(job) {
                             cancel.cancel();
                         }
+                        charge(None, 0, message.charge(), &mut newest)
                     }
-                    _ => {}
-                }
-                Inbound::Message(message, fd)
-            }
-            Ok(Incoming::Audio(audio)) => {
-                let charge = audio.samples.len() as u64 + FRAME_CHARGE;
-                let held = shared.held.fetch_add(charge, Ordering::SeqCst) + charge;
-                match &mut newest {
-                    Some((job, charged)) if *job == audio.job => {
-                        *charged += charge;
-                        if *charged > limits.job {
-                            Inbound::Broken(format!("more audio than a job may have, in job {job}"))
-                        } else if held > limits.held {
-                            Inbound::Broken("more audio than the worker holds".into())
+                    ToWorker::Cut(cut) => charge(
+                        Some(cut.job),
+                        message.charge(),
+                        message.charge(),
+                        &mut newest,
+                    ),
+                    ToWorker::Load(_) => {
+                        if shared.loads.fetch_add(1, Ordering::SeqCst) >= MAX_LOADS_WAITING {
+                            Err("more loads waiting than the worker holds".into())
                         } else {
-                            Inbound::Audio(audio, charge)
+                            Ok(0)
                         }
                     }
-                    // Audio for another job: the loop drops it or stops, and releases its charge.
-                    _ => Inbound::Audio(audio, charge),
+                    ToWorker::Finish { .. } | ToWorker::Shutdown {} => {
+                        charge(None, 0, message.charge(), &mut newest)
+                    }
+                };
+                match charged {
+                    Ok(charged) => Inbound::Message(message, fd, charged),
+                    Err(e) => Inbound::Broken(e),
+                }
+            }
+            Ok(Incoming::Audio(audio)) => {
+                let held = audio.samples.len() as u64 + FRAME_CHARGE;
+                match charge(Some(audio.job), held, held, &mut newest) {
+                    Ok(held) => Inbound::Audio(audio, held),
+                    Err(e) => Inbound::Broken(e),
                 }
             }
             Err(ReceiveError::Frame(FrameError::Closed)) => Inbound::Closed,
@@ -188,7 +232,7 @@ fn read(mut channel: Channel<OwnedFd>, shared: &Shared, limits: Limits, tx: &Sen
             Inbound::Closed
                 | Inbound::Failed(_)
                 | Inbound::Broken(_)
-                | Inbound::Message(ToWorker::Shutdown {}, _)
+                | Inbound::Message(ToWorker::Shutdown {}, _, _)
         );
         if last {
             shared.stop();
@@ -227,6 +271,8 @@ struct Frame {
 /// The job being fed.
 struct Job {
     begin: Begin,
+    /// What its begin holds until the job ends.
+    charge: u64,
     cancel: Arc<Cancel>,
     next_seq: u32,
     /// The audio not cut yet, the job's sample where it starts, and its frames.
@@ -261,61 +307,80 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                 Inbound::Failed(e) => return Err(Error::Receive(e)),
                 Inbound::Broken(e) => return Err(Error::Protocol(e)),
                 Inbound::Audio(audio, charge) => self.audio(audio, charge)?,
-                Inbound::Message(ToWorker::Shutdown {}, _) => return Ok(()),
-                Inbound::Message(ToWorker::Load(load), fd) => {
-                    // The channel guarantees one descriptor with each load.
-                    let fd = fd.ok_or_else(|| protocol("a load without its file"))?;
-                    let reply = match self.engine.load(&load, fd) {
-                        Ok(loaded) => FromWorker::Loaded(loaded),
-                        Err(message) => FromWorker::LoadFailed {
-                            role: load.role,
-                            file: load.file,
-                            message: clean(&message),
-                        },
-                    };
-                    self.out.send(&reply)?;
-                }
-                Inbound::Message(ToWorker::Begin(begin), _) => self.begin(begin)?,
-                Inbound::Message(ToWorker::Cut(cut), _) => {
-                    if let Some(job) = self.feeding(cut.job)? {
-                        let at = job
-                            .frames
-                            .iter()
-                            .position(|f| f.seq == cut.seq)
-                            .ok_or_else(|| {
-                                protocol("a cut at a frame not sent since the last cut")
-                            })?;
-                        self.close(at)?;
-                    }
-                }
-                Inbound::Message(ToWorker::Finish { job }, _) => {
-                    if let Some(job) = self.feeding(job)? {
-                        if let Some(last) = job.frames.len().checked_sub(1) {
-                            self.close(last)?;
-                        }
-                        if let Some(job) = self.job.as_ref().filter(|j| !j.ended) {
-                            let id = job.begin.job;
-                            self.end(Some(FromWorker::Done { job: id }))?;
-                        }
-                    }
-                }
-                Inbound::Message(ToWorker::Cancel { job }, _) => {
-                    // A cancel for a job that has ended or never began changes nothing.
-                    if self
-                        .job
-                        .as_ref()
-                        .is_some_and(|j| j.begin.job == job && !j.ended)
-                    {
-                        self.end(Some(FromWorker::Cancelled { job }))?;
-                    }
-                }
+                Inbound::Message(ToWorker::Shutdown {}, _, _) => return Ok(()),
+                Inbound::Message(message, fd, charge) => self.message(message, fd, charge)?,
             }
         }
     }
 
+    /// A control frame, which the loop now holds: its charge is released, but for a `begin`'s.
+    fn message(
+        &mut self,
+        message: ToWorker,
+        fd: Option<OwnedFd>,
+        charge: u64,
+    ) -> Result<(), Error> {
+        if matches!(message, ToWorker::Load(_)) {
+            self.shared.loads.fetch_sub(1, Ordering::SeqCst);
+        }
+        if !matches!(message, ToWorker::Begin(_)) {
+            self.shared.release(charge);
+        }
+        match message {
+            // Handled by the loop.
+            ToWorker::Shutdown {} => {}
+            ToWorker::Load(load) => {
+                // The channel guarantees one descriptor with each load.
+                let fd = fd.ok_or_else(|| protocol("a load without its file"))?;
+                let reply = match self.engine.load(&load, fd) {
+                    Ok(loaded) => FromWorker::Loaded(loaded),
+                    Err(message) => FromWorker::LoadFailed {
+                        role: load.role,
+                        file: load.file,
+                        message: clean(&message),
+                    },
+                };
+                self.out.send(&reply)?;
+            }
+            ToWorker::Begin(begin) => self.begin(begin, charge)?,
+            ToWorker::Cut(cut) => {
+                if let Some(job) = self.feeding(cut.job)? {
+                    let at = job
+                        .frames
+                        .iter()
+                        .position(|f| f.seq == cut.seq)
+                        .ok_or_else(|| protocol("a cut at a frame not sent since the last cut"))?;
+                    self.close(at)?;
+                }
+            }
+            ToWorker::Finish { job } => {
+                if let Some(job) = self.feeding(job)? {
+                    if let Some(last) = job.frames.len().checked_sub(1) {
+                        self.close(last)?;
+                    }
+                    if let Some(job) = self.job.as_ref().filter(|j| !j.ended) {
+                        let id = job.begin.job;
+                        self.end(Some(FromWorker::Done { job: id }))?;
+                    }
+                }
+            }
+            ToWorker::Cancel { job } => {
+                // A cancel for a job that has ended or never began changes nothing.
+                if self
+                    .job
+                    .as_ref()
+                    .is_some_and(|j| j.begin.job == job && !j.ended)
+                {
+                    self.end(Some(FromWorker::Cancelled { job }))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A new job: only once the one before it got `finish` or `cancel` (or ended with `failed`), as design 6 and
     /// the service's `Checker` say.
-    fn begin(&mut self, begin: Begin) -> Result<(), Error> {
+    fn begin(&mut self, begin: Begin, charge: u64) -> Result<(), Error> {
         if self.job.as_ref().is_some_and(|j| !j.ended) {
             return Err(protocol(
                 "a job began before the last one got finish or cancel",
@@ -333,6 +398,7 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
         let mode = begin.mode;
         self.job = Some(Job {
             begin,
+            charge,
             cancel,
             next_seq: 0,
             open: Vec::new(),
@@ -447,12 +513,13 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
         }
     }
 
-    /// Ends the job, freeing its audio, with `reply` if there is one.
+    /// Ends the job, freeing its audio and its begin's charge, with `reply` if there is one.
     fn end(&mut self, reply: Option<FromWorker>) -> Result<(), Error> {
         if let Some(job) = self.job.as_mut() {
             job.ended = true;
             job.open = Vec::new();
-            let charge: u64 = job.frames.drain(..).map(|f| f.charge).sum();
+            let charge: u64 = job.frames.drain(..).map(|f| f.charge).sum::<u64>()
+                + std::mem::take(&mut job.charge);
             self.shared.release(charge);
             lock(&self.shared.cancels).remove(&job.begin.job);
         }
