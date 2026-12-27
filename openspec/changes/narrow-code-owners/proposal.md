@@ -11,7 +11,7 @@ publish, and to let everything else merge on passing checks after an independent
 ## What Changes
 
 - `.github/CODEOWNERS` names the owner only for `/gallery/` (what gallery installs get), `/.github/` (workflows can
-  publish; this file included), `**/supply-chain/` (cargo-vet audits carry the owner's name, ADR 0020) and
+  publish; this file included), `/modules/**/supply-chain/` (cargo-vet audits carry the owner's name, ADR 0020) and
   `/scripts/check/vet.ts` (the check that enforces them and takes their approvers from `.github/CODEOWNERS`), and
   the security tools', hooks' and JavaScript installs' settings (`/deny.toml`, `/.gitleaks.toml`, `/lefthook.yml`,
   `/pnpm-workspace.yaml`, which decides which packages may run install scripts). There is no default owner; every
@@ -30,9 +30,9 @@ publish, and to let everything else merge on passing checks after an independent
 
 ### New Capabilities
 
-- `repo/code-owners`: the owner is code owner only of the gallery folder, `.github/`, the supply-chain records and
-  their check, and the security tools', hooks' and JavaScript installs' settings; there is no default owner and no
-  module code owner file.
+- `repo/code-owners`: the owner is code owner only of the gallery folder, `.github/`, the modules' supply-chain
+  records and their check, and the security tools', hooks' and JavaScript installs' settings; there is no default
+  owner and no module code owner file.
 
 ### Modified Capabilities
 
