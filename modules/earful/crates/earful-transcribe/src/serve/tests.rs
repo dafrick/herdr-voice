@@ -1,0 +1,536 @@
+use super::*;
+use std::collections::VecDeque;
+use std::fs::File;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use earful_engine_ipc::fd::send_load;
+use earful_engine_ipc::frame::{Kind, write_frame};
+use earful_engine_ipc::message::*;
+use earful_engine_ipc::{Audio, Checker, FromWorker, ToWorker};
+
+use crate::{Cancel, Engine, Outcome, RunError};
+
+const VERSION: &str = "9.9.9";
+
+/// What the fake engine does on each run, in order.
+enum Step {
+    Return(Result<Outcome, RunError>),
+    /// Tells the test it started, then runs until the job is cancelled.
+    UntilCancelled(mpsc::Sender<()>),
+}
+
+#[derive(Default)]
+struct Fake {
+    steps: VecDeque<Step>,
+    /// The audio of each run, and the inode of each loaded file.
+    runs: Vec<Vec<i16>>,
+    loads: Vec<u64>,
+    fail_loads: bool,
+}
+
+impl Engine for Fake {
+    fn load(&mut self, load: &Load, file: OwnedFd) -> Result<Loaded, String> {
+        self.loads.push(File::from(file).metadata().unwrap().ino());
+        if self.fail_loads {
+            return Err("no such model".into());
+        }
+        Ok(Loaded {
+            role: load.role,
+            file: load.file,
+            backend: Backend::Cpu,
+            multilingual: load.role == Role::Whisper,
+        })
+    }
+
+    fn run(&mut self, _job: &Begin, audio: &[i16], cancel: &Cancel) -> Result<Outcome, RunError> {
+        self.runs.push(audio.to_vec());
+        match self.steps.pop_front() {
+            Some(Step::Return(r)) => r,
+            Some(Step::UntilCancelled(started)) => {
+                started.send(()).unwrap();
+                cancel.wait();
+                Err(RunError::Cancelled)
+            }
+            None => Ok(Outcome::NoSpeech),
+        }
+    }
+}
+
+fn ready() -> Ready {
+    Ready {
+        version: VERSION.into(),
+        ipc: IPC_VERSION,
+        devices: vec![],
+        sandbox: Sandbox {
+            confined: vec![],
+            landlock_abi: None,
+        },
+    }
+}
+
+fn speech(text: &str, start: u64, end: u64) -> Step {
+    Step::Return(Ok(Outcome::Speech {
+        span: Span { start, end },
+        pieces: vec![Piece {
+            text: text.into(),
+            start,
+            end,
+        }],
+    }))
+}
+
+/// The service's end: what it sends goes through the checker, as the service's will.
+struct Service {
+    socket: UnixStream,
+    checker: Checker,
+    worker: Option<JoinHandle<(Result<(), Error>, Fake)>>,
+}
+
+impl Service {
+    fn start(fake: Fake) -> Service {
+        let (socket, theirs) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut fake = fake;
+            let result = serve(OwnedFd::from(theirs), &mut fake, ready());
+            (result, fake)
+        });
+        let mut s = Service {
+            socket,
+            checker: Checker::new(VERSION, false),
+            worker: Some(worker),
+        };
+        assert!(matches!(s.reply(), FromWorker::Ready(r) if r == ready()));
+        s
+    }
+
+    fn reply(&mut self) -> FromWorker {
+        self.checker.read(&mut self.socket).unwrap()
+    }
+
+    fn send(&mut self, message: ToWorker) {
+        match &message {
+            ToWorker::Begin(b) => self.checker.sent_begin(b.job).unwrap(),
+            ToWorker::Cut(c) => self.checker.sent_cut(c.job, c.seq).unwrap(),
+            ToWorker::Finish { job } => self.checker.sent_finish(*job).unwrap(),
+            ToWorker::Cancel { job } => self.checker.sent_cancel(*job).unwrap(),
+            _ => {}
+        }
+        write_frame(&mut self.socket, Kind::Control, &message.to_body()).unwrap();
+    }
+
+    fn begin(&mut self, job: u64) {
+        self.begin_mode(job, Mode::Whole);
+    }
+
+    fn begin_mode(&mut self, job: u64, mode: Mode) {
+        self.send(ToWorker::Begin(Begin {
+            job,
+            mode,
+            language: None,
+            prompt: None,
+            vad: true,
+        }));
+    }
+
+    fn audio(&mut self, job: u64, seq: u32, samples: Vec<i16>) {
+        self.checker.sent_audio(job, seq, samples.len()).unwrap();
+        let body = Audio { job, seq, samples }.encode().unwrap();
+        write_frame(&mut self.socket, Kind::Audio, &body).unwrap();
+    }
+
+    fn load(&mut self, role: Role, file: &File) {
+        let key = key(file.metadata().unwrap().ino());
+        self.checker.sent_load(role, key, None);
+        let load = ToWorker::Load(Load {
+            role,
+            file: key,
+            device: None,
+            threads: 2,
+        });
+        send_load(&self.socket, &load, file.as_fd()).unwrap();
+    }
+
+    /// Sends `shutdown` and returns how the worker ended and what its engine saw.
+    fn shutdown(mut self) -> (Result<(), Error>, Fake) {
+        self.send(ToWorker::Shutdown {});
+        self.end()
+    }
+
+    fn end(mut self) -> (Result<(), Error>, Fake) {
+        self.worker.take().unwrap().join().unwrap()
+    }
+}
+
+fn key(ino: u64) -> FileKey {
+    FileKey {
+        dev: 1,
+        ino,
+        size: 2,
+        ctime: 3,
+        ctime_nsec: 4,
+        mtime: 5,
+        mtime_nsec: 6,
+    }
+}
+
+fn model_file() -> File {
+    File::open(std::env::current_exe().unwrap()).unwrap()
+}
+
+#[test]
+fn ready_comes_first_and_shutdown_ends_the_worker() {
+    let (result, fake) = Service::start(Fake::default()).shutdown();
+    result.unwrap();
+    assert!(fake.runs.is_empty());
+}
+
+#[test]
+fn a_closed_channel_ends_the_worker() {
+    let s = Service::start(Fake::default());
+    s.socket.shutdown(std::net::Shutdown::Both).unwrap();
+    s.end().0.unwrap();
+}
+
+#[test]
+fn a_load_gets_the_very_file_the_service_sent() {
+    let mut s = Service::start(Fake::default());
+    let file = model_file();
+    s.load(Role::Whisper, &file);
+    let FromWorker::Loaded(loaded) = s.reply() else {
+        panic!("not loaded")
+    };
+    assert_eq!(loaded.file.ino, file.metadata().unwrap().ino());
+    let (_, fake) = s.shutdown();
+    assert_eq!(fake.loads, [file.metadata().unwrap().ino()]);
+}
+
+#[test]
+fn a_failed_load_says_why() {
+    let mut s = Service::start(Fake {
+        fail_loads: true,
+        ..Fake::default()
+    });
+    s.load(Role::Vad, &model_file());
+    assert!(matches!(
+        s.reply(),
+        FromWorker::LoadFailed { role: Role::Vad, message, .. } if message == "no such model"
+    ));
+    s.shutdown().0.unwrap();
+}
+
+#[test]
+fn a_whole_job_is_one_segment_of_all_its_audio_then_done() {
+    let mut s = Service::start(Fake {
+        steps: [speech("hello world", 2, 5)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![1, 2, 3]);
+    s.audio(1, 1, vec![4, 5, 6, 7]);
+    s.send(ToWorker::Finish { job: 1 });
+    let FromWorker::Segment(segment) = s.reply() else {
+        panic!("not a segment")
+    };
+    assert_eq!((segment.job, segment.seq), (1, 1));
+    assert_eq!(segment.span, Span { start: 2, end: 5 });
+    assert_eq!(segment.pieces[0].text, "hello world");
+    assert_eq!(s.reply(), FromWorker::Done { job: 1 });
+    let (_, fake) = s.shutdown();
+    assert_eq!(fake.runs, [vec![1, 2, 3, 4, 5, 6, 7]]);
+}
+
+#[test]
+fn each_cut_is_answered_in_order_with_the_jobs_times() {
+    let mut s = Service::start(Fake {
+        steps: [
+            speech("one", 0, 2),
+            Step::Return(Ok(Outcome::NoSpeech)),
+            speech("three", 1, 3),
+        ]
+        .into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![1, 1]);
+    s.audio(1, 1, vec![2, 2]);
+    s.audio(1, 2, vec![3, 3, 3]);
+    // A cut at an earlier frame leaves the later ones open.
+    s.send(ToWorker::Cut(Cut {
+        job: 1,
+        seq: 0,
+        prompt: None,
+    }));
+    s.send(ToWorker::Cut(Cut {
+        job: 1,
+        seq: 1,
+        prompt: None,
+    }));
+    s.send(ToWorker::Finish { job: 1 });
+    let FromWorker::Segment(first) = s.reply() else {
+        panic!("not a segment")
+    };
+    assert_eq!((first.seq, first.span), (0, Span { start: 0, end: 2 }));
+    assert_eq!(s.reply(), FromWorker::NoSpeech { job: 1, seq: 1 });
+    let FromWorker::Segment(last) = s.reply() else {
+        panic!("not a segment")
+    };
+    // The last segment starts at sample 4 of the job.
+    assert_eq!((last.seq, last.span), (2, Span { start: 5, end: 7 }));
+    assert_eq!((last.pieces[0].start, last.pieces[0].end), (5, 7));
+    assert_eq!(s.reply(), FromWorker::Done { job: 1 });
+    let (_, fake) = s.shutdown();
+    assert_eq!(fake.runs, [vec![1, 1], vec![2, 2], vec![3, 3, 3]]);
+}
+
+#[test]
+fn times_outside_the_segment_are_clamped_to_it() {
+    let mut s = Service::start(Fake {
+        steps: [speech("over", 1, 99)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 4]);
+    s.send(ToWorker::Finish { job: 1 });
+    let FromWorker::Segment(segment) = s.reply() else {
+        panic!("not a segment")
+    };
+    assert_eq!(segment.span, Span { start: 1, end: 4 });
+    assert_eq!((segment.pieces[0].start, segment.pieces[0].end), (1, 4));
+    assert_eq!(s.reply(), FromWorker::Done { job: 1 });
+    s.shutdown().0.unwrap();
+}
+
+#[test]
+fn a_finish_without_audio_is_done_at_once() {
+    let mut s = Service::start(Fake::default());
+    s.begin(1);
+    s.send(ToWorker::Finish { job: 1 });
+    assert_eq!(s.reply(), FromWorker::Done { job: 1 });
+    assert!(s.shutdown().1.runs.is_empty());
+}
+
+#[test]
+fn a_failed_segment_ends_its_job_and_the_next_job_runs() {
+    let mut s = Service::start(Fake {
+        steps: [
+            Step::Return(Err(RunError::Failed(
+                "model\u{1b}[31m crashed\u{202e}".into(),
+            ))),
+            speech("next", 0, 1),
+        ]
+        .into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 2]);
+    s.send(ToWorker::Cut(Cut {
+        job: 1,
+        seq: 0,
+        prompt: None,
+    }));
+    // The message is cleaned of control and reordering characters, as the service shows it.
+    assert_eq!(
+        s.reply(),
+        FromWorker::Failed {
+            job: 1,
+            message: "model [31m crashed ".into()
+        }
+    );
+    // What the service still sends for the ended job is dropped.
+    write_frame(
+        &mut s.socket,
+        Kind::Audio,
+        &Audio {
+            job: 1,
+            seq: 1,
+            samples: vec![0],
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    write_frame(
+        &mut s.socket,
+        Kind::Control,
+        &ToWorker::Finish { job: 1 }.to_body(),
+    )
+    .unwrap();
+    s.begin(2);
+    s.audio(2, 0, vec![0; 2]);
+    s.send(ToWorker::Finish { job: 2 });
+    assert!(matches!(s.reply(), FromWorker::Segment(seg) if seg.job == 2));
+    assert_eq!(s.reply(), FromWorker::Done { job: 2 });
+    assert_eq!(s.shutdown().1.runs.len(), 2);
+}
+
+#[test]
+fn a_mode_it_does_not_know_is_refused() {
+    let mut s = Service::start(Fake::default());
+    s.begin_mode(1, Mode::Unknown);
+    assert!(
+        matches!(s.reply(), FromWorker::Failed { job: 1, message } if message.contains("mode"))
+    );
+    write_frame(
+        &mut s.socket,
+        Kind::Audio,
+        &Audio {
+            job: 1,
+            seq: 0,
+            samples: vec![0],
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(s.shutdown().1.runs.is_empty());
+}
+
+#[test]
+fn a_cancel_stops_a_running_job_from_the_reader_thread() {
+    let (started, running) = mpsc::channel();
+    let mut s = Service::start(Fake {
+        steps: [Step::UntilCancelled(started), speech("after", 0, 1)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 2]);
+    s.send(ToWorker::Finish { job: 1 });
+    running.recv().unwrap();
+    // The engine holds the job loop; only the reader thread can see this.
+    s.send(ToWorker::Cancel { job: 1 });
+    assert_eq!(s.reply(), FromWorker::Cancelled { job: 1 });
+    s.begin(2);
+    s.audio(2, 0, vec![0; 2]);
+    s.send(ToWorker::Finish { job: 2 });
+    assert!(matches!(s.reply(), FromWorker::Segment(seg) if seg.job == 2));
+    assert_eq!(s.reply(), FromWorker::Done { job: 2 });
+    s.shutdown().0.unwrap();
+}
+
+#[test]
+fn a_cancel_between_frames_ends_the_job_without_a_run() {
+    let mut s = Service::start(Fake::default());
+    s.begin(1);
+    s.audio(1, 0, vec![0; 2]);
+    s.send(ToWorker::Cancel { job: 1 });
+    assert_eq!(s.reply(), FromWorker::Cancelled { job: 1 });
+    // A cancel for a job that has ended, and its finish, change nothing.
+    write_frame(
+        &mut s.socket,
+        Kind::Control,
+        &ToWorker::Cancel { job: 1 }.to_body(),
+    )
+    .unwrap();
+    write_frame(
+        &mut s.socket,
+        Kind::Control,
+        &ToWorker::Finish { job: 1 }.to_body(),
+    )
+    .unwrap();
+    assert!(s.shutdown().1.runs.is_empty());
+}
+
+/// A way to break the protocol, by name.
+type Case<'a> = (&'a str, &'a dyn Fn(&mut Service));
+
+#[test]
+fn a_service_that_breaks_the_protocol_stops_the_worker() {
+    let audio_for_no_job = |s: &mut Service| {
+        write_frame(
+            &mut s.socket,
+            Kind::Audio,
+            &Audio {
+                job: 7,
+                seq: 0,
+                samples: vec![0],
+            }
+            .encode()
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let audio_out_of_order = |s: &mut Service| {
+        s.begin(1);
+        write_frame(
+            &mut s.socket,
+            Kind::Audio,
+            &Audio {
+                job: 1,
+                seq: 1,
+                samples: vec![0],
+            }
+            .encode()
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let ids_that_do_not_grow = |s: &mut Service| {
+        s.begin(3);
+        s.send(ToWorker::Finish { job: 3 });
+        assert_eq!(s.reply(), FromWorker::Done { job: 3 });
+        write_frame(
+            &mut s.socket,
+            Kind::Control,
+            &ToWorker::Begin(Begin {
+                job: 3,
+                mode: Mode::Whole,
+                language: None,
+                prompt: None,
+                vad: false,
+            })
+            .to_body(),
+        )
+        .unwrap();
+    };
+    let begin_before_the_last_job_ended = |s: &mut Service| {
+        s.begin(1);
+        write_frame(
+            &mut s.socket,
+            Kind::Control,
+            &ToWorker::Begin(Begin {
+                job: 2,
+                mode: Mode::Whole,
+                language: None,
+                prompt: None,
+                vad: false,
+            })
+            .to_body(),
+        )
+        .unwrap();
+    };
+    let cut_at_a_frame_not_sent = |s: &mut Service| {
+        s.begin(1);
+        write_frame(
+            &mut s.socket,
+            Kind::Control,
+            &ToWorker::Cut(Cut {
+                job: 1,
+                seq: 4,
+                prompt: None,
+            })
+            .to_body(),
+        )
+        .unwrap();
+    };
+    let not_json = |s: &mut Service| write_frame(&mut s.socket, Kind::Control, b"{nope").unwrap();
+    let cases: [Case; 6] = [
+        ("audio for no job", &audio_for_no_job),
+        ("audio out of order", &audio_out_of_order),
+        ("ids that do not grow", &ids_that_do_not_grow),
+        (
+            "begin before the last job ended",
+            &begin_before_the_last_job_ended,
+        ),
+        ("cut at a frame not sent", &cut_at_a_frame_not_sent),
+        ("not JSON", &not_json),
+    ];
+    for (name, case) in cases {
+        let mut s = Service::start(Fake::default());
+        case(&mut s);
+        assert!(s.end().0.is_err(), "{name}");
+    }
+}
