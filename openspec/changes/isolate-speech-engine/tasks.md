@@ -75,7 +75,8 @@ push-blocking tests (`nightly-performance`).
 - [ ] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
   6), met before the worker merges, each with its test first where it can have one:
   - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
-    not know, agentbox's included), enforced by `disallowed-methods` in the worker's `clippy.toml`;
+    not know, agentbox's included), enforced by `disallowed-methods` in the worker's `clippy.toml`; lifted by a
+    delta audit of the `landlock` release that carries the fix (upstream #153);
   - L2: Landlock is reported from the returned `RestrictionStatus` (`ruleset` and `effective_abi`), never from
     `restrict_self()` returning `Ok`; "Landlock filesystem rules" (design 4) means `ruleset` is `FullyEnforced` or
     `PartiallyEnforced` with filesystem access handled;

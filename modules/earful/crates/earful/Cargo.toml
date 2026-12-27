@@ -18,7 +18,7 @@ sink-herdr = []
 vulkan = ["transcribe-cpp/vulkan"]
 # Earful's test mode (ADR 0021, design 16): audio from a WAV file or silence and scripted transcription. Never in
 # release builds.
-test-mode = ["dep:hound"]
+test-mode = ["dep:hound", "dep:earful-script"]
 
 [dependencies]
 # Pinned: the X11 reconnect in sink/clipboard.rs relies on arboard 3.7.0's private owner count (harden-dependency-use
@@ -29,7 +29,7 @@ arboard = { version = "=3.7.0", default-features = false, features = ["wayland-d
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"
 earful-proto = { version = "0.1.2", path = "../earful-proto" }
-earful-script = { version = "0.1.2", path = "../earful-script" }
+earful-script = { version = "0.1.2", path = "../earful-script", optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
 hound = { version = "=3.5.1", optional = true }
@@ -76,6 +76,7 @@ name = "perf"
 path = "../../tests/perf/main.rs"
 
 [dev-dependencies]
+earful-script = { version = "0.1.2", path = "../earful-script" }
 hound = "=3.5.1"
 # A paused clock for tests whose every wait is on tokio time (nightly-performance design 3).
 tokio = { version = "1.54.2", features = ["test-util"] }

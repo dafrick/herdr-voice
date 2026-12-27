@@ -40,10 +40,10 @@ test("fails when cargo tree cannot resolve a feature set", () => {
   assert.deepEqual(rules(checkRelease(root, opts)), ["release.tree"]);
 });
 
-test("finds the feature and the WAV reader in tree output", () => {
-  const tree = 'earful v0.0.0 (/x)\nearful feature "default" (command-line)\nearful feature "test-mode" (command-line)\nhound v3.5.1\nhound feature "default"\nserde v1.0.0\n';
-  assert.deepEqual(testOnlyLines(tree), ['earful feature "test-mode" (command-line)', "hound v3.5.1"]);
-  assert.deepEqual(testOnlyLines("serde v1.0.0\nshound v1.0.0\n"), []);
+test("finds the feature, the WAV reader and the test script's crate in tree output", () => {
+  const tree = 'earful v0.0.0 (/x)\nearful feature "default" (command-line)\nearful feature "test-mode" (command-line)\nhound v3.5.1\nhound feature "default"\nearful-script v0.1.2 (/x/crates/earful-script)\nserde v1.0.0\n';
+  assert.deepEqual(testOnlyLines(tree), ['earful feature "test-mode" (command-line)', "hound v3.5.1", "earful-script v0.1.2 (/x/crates/earful-script)"]);
+  assert.deepEqual(testOnlyLines("serde v1.0.0\nshound v1.0.0\nmy-earful-script v1.0.0\n"), []);
 });
 
 // A module whose version is not 0.0.0 needs release notes: its change log's `## <version>` section.
