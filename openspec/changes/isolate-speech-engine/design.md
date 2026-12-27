@@ -93,7 +93,7 @@ Steps, in order:
 1. **Started clean.** The service starts it from one long-lived thread of its own (decision 10), with
    `env_clear()` and the allowlist of decision 3, stdin as its end of
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
-   folder `/`, and the service's pid as an argument.
+   folder `/`, and the service's pid as an argument (`--service-pid <pid>`, first on its command line).
 2. **No inherited descriptors.** Its first act, after checking that it has one thread, is one
    `close_range(3, u32::MAX, 0)` call: every descriptor above stderr goes, whatever leaked into the service from C
    libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins, the keyring, D-Bus). The sandbox self-test
@@ -315,6 +315,11 @@ why (the worker's start failed with the loader's message). The re-exec of `serve
 until that change is archived, and a later clean-up removes it with its spec. The CPU builds get no variables at
 all.
 
+The worker checks this too, after the steps of decision 2 that come before Landlock: it cannot clear its own
+environment without `unsafe` code (`std::env::remove_var`), so it refuses to run, naming the variables, when its
+environment holds any its build does not take. For the CPU builds that is any variable at all; the Vulkan build
+will take the list above.
+
 The thread count comes from the service in the `load` message (today's rule, half the CPUs the service may use), so
 the worker reads nothing from `/sys` or `/proc` for it.
 
@@ -451,6 +456,11 @@ NVK). Strace recorded every file call.
   on purpose (descriptors 3, 4 and 6), listing `/proc/self/fd` and closing every number above 2 left only 0 to 2,
   and the GPU run that followed worked. The spike closed them one by one with `nix`'s `close`; the worker does it
   with one `close_range` (decision 2).
+- **At `main`'s entry, for each worker build** (task 1.2, 2026-12-28, transcribe-cpp 0.6.0, on the worker of task
+  3.2): stopped at `main` in gdb 17.2, with only standard streams passed, the CPU build (release and debug profiles)
+  and the test-mode build each had descriptors 0 to 2 open and nothing above, and one thread in `/proc/<pid>/task`.
+  So no static constructor of transcribe.cpp or ggml keeps a descriptor or starts a thread. The v3 and Vulkan
+  builds do not exist yet (decision 9); each is checked the same way when it does.
 
 Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
 folders.

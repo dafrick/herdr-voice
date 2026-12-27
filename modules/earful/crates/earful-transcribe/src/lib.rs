@@ -1,4 +1,8 @@
 #![deny(unsafe_code)]
+#![deny(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block
+)]
 //! The speech engine worker, `earful-transcribe` (isolate-speech-engine design 1, 5, 6, 11; ADR 0024): the process
 //! the service starts to run the speech engine, so a bug the engine reaches stays in this process.
 //!
@@ -7,13 +11,15 @@
 //! - [`transcribe`]: the engine, Whisper and Silero VAD through transcribe.cpp ([`whisper`], [`vad`]), with its model
 //!   cache;
 //! - [`cancel`]: the token a running job checks;
+//! - [`sandbox`]: the safe steps of the worker's confinement (design 2, 3), which the binary runs first;
 //! - `script` (feature `test-mode`): the test script's results in place of the engine.
 //!
-//! The package is `deny(unsafe_code)`, not `forbid`, by ADR 0027: the sandbox (task 3.2) adds its one `unsafe` call.
-//! This version has none.
+//! The package is `deny(unsafe_code)`, not `forbid`, by ADR 0027: its one `unsafe` call, the close of inherited
+//! descriptors, is in the binary. The library has none.
 
 pub mod cancel;
 pub mod engine;
+pub mod sandbox;
 #[cfg(feature = "test-mode")]
 pub mod script;
 pub mod serve;

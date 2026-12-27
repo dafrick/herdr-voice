@@ -34,6 +34,8 @@ impl Worker {
     fn start(script: &Path) -> Worker {
         let (socket, theirs) = UnixStream::pair().unwrap();
         let child = Command::new(WORKER)
+            .arg("--service-pid")
+            .arg(std::process::id().to_string())
             .arg("--test-script")
             .arg(script)
             .env_clear()
@@ -184,9 +186,13 @@ fn a_cancel_ends_a_held_transcription() {
 
 #[test]
 fn the_worker_refuses_a_script_it_cannot_read_and_unknown_arguments() {
+    let pid = std::process::id().to_string();
     let status = |args: &[&str]| {
         Command::new(WORKER)
+            .arg("--service-pid")
+            .arg(&pid)
             .args(args)
+            .env_clear()
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .status()

@@ -490,6 +490,8 @@ version = "0.1.2"
 dependencies = [
  "earful-engine-ipc",
  "earful-script",
+ "libc",
+ "rustix",
  "transcribe-cpp",
 ]
 
