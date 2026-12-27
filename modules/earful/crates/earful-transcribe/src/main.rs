@@ -61,7 +61,8 @@ fn usage(message: impl Into<String>) -> Refusal {
     }
 }
 
-/// The engine the command line asks for: a test-mode build takes `--test-script <file>`, a release build nothing.
+/// The engine the command line asks for: a test-mode build takes `--test-script <file>`, a release build nothing and
+/// runs transcribe.cpp.
 #[cfg(feature = "test-mode")]
 fn engine(args: &[std::ffi::OsString]) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
     let [flag, file] = args else {
@@ -88,5 +89,5 @@ fn engine(args: &[std::ffi::OsString]) -> Result<Box<dyn earful_transcribe::Engi
     if let Some(arg) = args.first() {
         return Err(usage(format!("unknown argument {}", arg.to_string_lossy())));
     }
-    Ok(Box::new(earful_transcribe::engine::Unavailable))
+    Ok(Box::new(earful_transcribe::Transcribe::new()))
 }

@@ -9,6 +9,8 @@ use std::time::Duration;
 pub struct Cancel {
     cancelled: Mutex<bool>,
     changed: Condvar,
+    /// The engine's token, which transcribe.cpp polls between encoder and decoder steps.
+    engine: transcribe_cpp::CancelToken,
 }
 
 impl Cancel {
@@ -16,13 +18,19 @@ impl Cancel {
         Self::default()
     }
 
-    /// Cancels the job, waking every wait.
+    /// Cancels the job, waking every wait and stopping the engine at its next step.
     pub fn cancel(&self) {
+        self.engine.cancel();
         *self
             .cancelled
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = true;
         self.changed.notify_all();
+    }
+
+    /// The engine's token, to set on the session that runs the job.
+    pub fn engine(&self) -> &transcribe_cpp::CancelToken {
+        &self.engine
     }
 
     pub fn is_cancelled(&self) -> bool {
