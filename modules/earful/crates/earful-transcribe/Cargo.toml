@@ -1,0 +1,28 @@
+[package]
+name = "earful-transcribe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The speech engine worker (isolate-speech-engine design 1; ADR 0024, 0025): a process of its own that the service
+# starts, with the channel of `earful-engine-ipc` on its stdin. It holds the engine so the service does not. This
+# first version has the channel and the job loop only: no engine yet (task 3.1b) and no sandbox yet (task 3.2).
+
+[[bin]]
+name = "earful-transcribe"
+path = "src/main.rs"
+
+[features]
+# The test-mode worker (ADR 0021, design 12): the test script's results behind the real channel, in place of the
+# engine. Never in release builds.
+test-mode = ["dep:earful-script"]
+
+[dependencies]
+earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
+earful-script = { version = "0.1.2", path = "../earful-script", optional = true }
+
+# The worker against the test script, through its real binary (task 3.1a). Empty without `test-mode`
+# (`#![cfg(feature = "test-mode")]`), as Earful's test-mode targets are.
+[[test]]
+name = "worker"

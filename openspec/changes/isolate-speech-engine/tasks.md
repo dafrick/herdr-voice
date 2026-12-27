@@ -53,11 +53,17 @@ push-blocking tests (`nightly-performance`).
 
 ## 3. The worker
 
-- [ ] 3.1 `crates/earful-transcribe`: the channel on stdin, `ready`, `load` with a passed file, `begin`, audio,
-  `cut`, `finish`, `cancel` on a reader thread, `shutdown`; the cache keyed by role, file identity, device and
-  threads; the engine code moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule,
-  GPU choice, prompt) left in the service (design 1, 5–7, 11). Tests first: a whole job gives the same segments as
-  today's worker thread on the speech fixtures; a cancel between encoder steps; a `mode` it does not know refused
+- [x] 3.1a `crates/earful-transcribe`, the channel and the job loop: the channel on stdin, `ready`, `load` with a
+  passed file, `begin`, audio, `cut`, `finish`, `cancel` on a reader thread, `shutdown`, behind an engine interface;
+  the test script's results as the test-mode engine (the core of 3.3); a build without the engine fails each load
+  and job with a message that says so (design 1, 5, 6, 11). Tests first: replies checked by the service's
+  `Checker`; a whole job and cuts answered in order with the job's times; a cancel of a running job from the reader
+  thread and one between frames; a `mode` it does not know refused; a service that breaks the protocol stops it;
+  the real binary with a test script
+- [ ] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads; the engine code
+  moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule, GPU choice, prompt) left in
+  the service (design 1, 7). Tests first: a whole job gives the same segments as today's worker thread on the speech
+  fixtures; a cancel between encoder steps
 - [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped before the
   close; a folder it cannot list or more than one thread refuses to run), then inherited descriptors closed with one
   `close_range(3, u32::MAX, 0)` through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block,

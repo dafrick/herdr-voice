@@ -483,6 +483,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "earful-transcribe"
+version = "0.1.2"
+dependencies = [
+ "earful-engine-ipc",
+ "earful-script",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
