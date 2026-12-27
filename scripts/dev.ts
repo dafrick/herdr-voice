@@ -195,7 +195,8 @@ export async function guard(command: string, args: string[], env: NodeJS.Process
     });
     for (const [signal, handler] of Object.entries(handlers)) process.off(signal, handler);
     const watchdogs = () => processesUsing(run).filter((p) => p.command.includes(` ${watchScript} watch `));
-    for (let waited = 0; waited < 60_000 && watchdogs().length > 0; waited += 100) await new Promise((r) => setTimeout(r, 100));
+    // Up to longer than a watchdog's stop can take (`down` gets 60 s, reapAll 10 s), so a slow one is not cut short.
+    for (let waited = 0; waited < 120_000 && watchdogs().length > 0; waited += 100) await new Promise((r) => setTimeout(r, 100));
     const left = processesUsing(run);
     if (left.length === 0) return status;
     for (const p of left) console.error(`leftover process ${p.pid}: ${p.command}`);

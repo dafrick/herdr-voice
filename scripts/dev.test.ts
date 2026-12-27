@@ -195,10 +195,35 @@ test("stopAll leaves a pid alone once its start time differs from when it was fo
   }
 });
 
-test("guard lets the run's sandbox watchdogs finish stopping their sandbox before it looks for leftovers", { skip: process.platform !== "linux" && "Linux only" }, () => {
-  // A watchdog whose fixture's process died just before the run ended (Ctrl-C): its pipe ends a moment later.
-  // timing: how long the watchdog outlives the run, which the guard must wait for; not a limit
-  const r = guarded(`(sleep 1 | setsid node ${JSON.stringify(dev)} watch hvj-test${process.pid}-nosuch) </dev/null >/dev/null 2>&1 &`, `watch-${process.pid}`);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stderr, "");
+test("guard lets the run's sandbox watchdogs finish stopping their sandbox before it looks for leftovers", { skip: process.platform !== "linux" && "Linux only" }, async () => {
+  // The run prints its folder and its pid, then ends when told. A watchdog of the run (its TMPDIR) outlives it, as
+  // after Ctrl-C, until this test closes the watchdog's pipe; only then may the guard look for leftovers.
+  const g = spawn("node", [dev, "guard", "--", "sh", "-c", 'echo "$TMPDIR $$"; read -r _'], { stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  g.stderr!.on("data", (d) => (stderr += String(d)));
+  const [folder, pid] = (await new Promise<string>((r) => g.stdout!.once("data", (d) => r(String(d))))).trim().split(" ");
+  const watchdog = spawn("node", [dev, "watch", `hvj-test${process.pid}-nosuch`], { env: { ...process.env, TMPDIR: folder }, stdio: ["pipe", "ignore", "ignore"], detached: true });
+  const status = new Promise<number | null>((r) => g.once("exit", (code) => r(code)));
+  try {
+    // The watchdog runs `dev.ts watch` before the run ends, as a fixture's always does.
+    await until(() => processesWhere((_, cmdline) => cmdline.includes(`${dev}\0watch\0`)).some((p) => p.pid === watchdog.pid));
+    g.stdin!.end("go\n");
+    await until(() => !existsSync(`/proc/${pid}`));
+    // The run has ended and the watchdog still runs: the guard must be waiting, not done.
+    assert.equal(g.exitCode, null, stderr);
+    watchdog.stdin!.end();
+    assert.equal(await status, 0, stderr);
+    assert.equal(stderr, "");
+  } finally {
+    watchdog.kill("SIGKILL");
+  }
 });
+
+/** Waits until `done` holds, polling, and fails after about a minute, the hang ceiling, if it never does. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; !done(); i++) {
+    if (i === 6000) throw new Error("timed out waiting for a state");
+    // timing: a poll interval while waiting for a state, not a limit
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
