@@ -2,7 +2,7 @@
 // Do not edit; run `just mod-protocol-gen`.
 
 /** The protocol version of the schema these tables come from. `hello` asks for `NEEDED_PROTOCOL` (earful.js). */
-export const PROTOCOL_VERSION = "1.4.0";
+export const PROTOCOL_VERSION = "1.4.1";
 
 /** Every method, with the names of its params and which of them are required. */
 export const METHODS = {

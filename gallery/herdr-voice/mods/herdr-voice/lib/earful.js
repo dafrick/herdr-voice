@@ -15,7 +15,7 @@ export const NEEDED_PROTOCOL = "1.0.0";
 /** Who the mod says it is in `hello`; Earful shows it to other clients as the owner of a dictation. */
 export const CLIENT_NAME = "herdr-voice";
 /** `version` in mod.json; a test keeps the two equal (a mod cannot read its own mod.json cheaply). */
-export const MOD_VERSION = "0.1.6";
+export const MOD_VERSION = "0.1.7";
 
 /** The events the mic follows; the popup follows only `state`. */
 export const TOPICS = [TOPIC.state, TOPIC.level, TOPIC.result];
@@ -232,14 +232,29 @@ async function version(exec, bin) {
   }
 }
 
-/** `$XDG_DATA_HOME` (or `~/.local/share`), read through `sh`, since a mod cannot read its environment. */
-export async function dataHome(exec) {
+/**
+ * An XDG base folder: `$<name>` when it is an absolute path, else `$HOME/<fallback>`; null when neither is. The
+ * XDG spec says to ignore a relative value, and Earful does (its paths.rs), so the mod finds the same folders.
+ * Read through `sh`, since a mod cannot read its environment; `sh` gets no value from the mod.
+ */
+async function xdgHome(exec, name, fallback) {
+  const script = `case "\${${name}:-}" in /*) printf %s "$${name}" ;; *) case "\${HOME:-}" in /*) printf %s "$HOME/${fallback}" ;; esac ;; esac`;
   try {
-    const r = await exec("sh", ["-c", 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"'], { timeout: 5_000 });
-    return r.code === 0 && r.stdout ? r.stdout : null;
+    const r = await exec("sh", ["-c", script], { timeout: 5_000 });
+    return r.code === 0 && r.stdout.startsWith("/") ? r.stdout : null;
   } catch {
     return null;
   }
+}
+
+/** `$XDG_DATA_HOME`, or `~/.local/share` (`xdgHome`). */
+export function dataHome(exec) {
+  return xdgHome(exec, "XDG_DATA_HOME", ".local/share");
+}
+
+/** `$XDG_CONFIG_HOME`, or `~/.config` (`xdgHome`). */
+export function configHome(exec) {
+  return xdgHome(exec, "XDG_CONFIG_HOME", ".config");
 }
 
 /** Where the mod's own install puts Earful: `$XDG_DATA_HOME/earful/bin/current/earful` (design 10). */
@@ -464,17 +479,4 @@ export function protocolMessage(kind, serviceProtocol) {
   return kind === ERROR.protocol_too_old
     ? `Earful${theirs} is too old · needs protocol ${NEEDED_PROTOCOL}`
     : `Earful${theirs} is newer than herdr-voice · update the mod`;
-}
-
-/**
- * Whether this window runs in a journey sandbox: the journey fixture sets HERDR_JOURNEY_SANDBOX=1 for it (ADR
- * 0021). Journey mode needs this as well as the layout's `journey` prop, so neither alone changes the mod.
- */
-export async function journeySandbox(exec) {
-  try {
-    const r = await exec("sh", ["-c", 'printf %s "${HERDR_JOURNEY_SANDBOX:-}"'], { timeout: 5_000 });
-    return r.code === 0 && r.stdout === "1";
-  } catch {
-    return false;
-  }
 }

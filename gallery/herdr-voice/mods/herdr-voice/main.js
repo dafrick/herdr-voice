@@ -39,7 +39,8 @@ import {
   window as appWindow,
 } from "herdr";
 import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
-import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, journeySandbox, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
+import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
+import { JOURNEY } from "./lib/journey.js";
 import { pinnedVersion } from "./lib/install.js";
 import { ERROR, EVENT, SINK, STATE } from "./lib/known.js";
 import { HEARTBEAT_MS, Leader, POPUP_OPEN_KEY, PRACTICE_SESSION_KEY, copyAnswers, copyId, openPopupId, practiceHold } from "./lib/leader.js";
@@ -126,12 +127,7 @@ class Mic {
       this.leader.beat();
       if (this.notice && this.showNotice(cx)) cx.notify();
     });
-    if (props()?.journey === true) {
-      cx.spawn(async (cx) => {
-        this.journey = await journeySandbox(exec);
-        cx.notify();
-      });
-    }
+    this.journey = props()?.journey === true && JOURNEY;
     // Find Earful once (two short `earful version` runs), so the setup badge shows before the first press.
     cx.spawn(async (cx) => {
       await this.resolve();
@@ -1205,7 +1201,9 @@ class Listener {
   init(_props, cx) {
     const p = props() ?? {};
     this.overlay = p.overlay;
-    this.journey = p.journey === true;
+    // Only the journeys' copy of the mod (lib/journey.js) turns journey mode on here, never a layout's prop: in a
+    // journey it was on whatever the prop said, and in the released mod nothing a person's files hold changes it.
+    this.journey = JOURNEY;
     /** The layout said "Not here" to that it answers for, or null: the listener until setup has ended. */
     this.layout = typeof p.layout === "string" ? p.layout : null;
     this.off = false;
@@ -1220,7 +1218,6 @@ class Listener {
     });
     // In a journey sandbox it says that it runs, as it is an overlay of the mod (tests/journeys/helpers.ts).
     cx.spawn(async () => {
-      this.journey = this.journey || (await journeySandbox(exec));
       if (this.journey && !this.off) setShared(LISTENER_KEY, { shown: ["listening"] });
     });
     cx.spawn(async (cx) => {
