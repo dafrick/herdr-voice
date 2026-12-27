@@ -570,8 +570,8 @@ As built (PR 1e, 2026-12-16):
   7. The independent agent review stays a required step of the coordinator's process, not a GitHub rule: an agent
      that did not write the change reviews it, and the coordinator merges only when it has no open findings.
   8. Check: a pull request from the agent account that changes only module code merges on green checks; one that
-     changes `.github/`, `gallery/`, a `supply-chain/` folder, `deny.toml`, `.gitleaks.toml` or `lefthook.yml`
-     waits for the owner.
+     changes `.github/`, `gallery/`, a `supply-chain/` folder, `scripts/check/vet.ts`, `deny.toml`,
+     `.gitleaks.toml`, `lefthook.yml` or `pnpm-workspace.yaml` waits for the owner.
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;

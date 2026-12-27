@@ -94,8 +94,9 @@ reaches the gallery with the next release.
 
 Once the owner has set it up, every publish waits for their approval in the `release` environment (ADR 0026). The
 owner sets the repository settings releases and reviews rely on (the `release` environment, the tag ruleset, the
-`main` ruleset; agents' tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md` (decision 5). How anyone checks
-a download, and what the owner does when a bad release ships: [SECURITY.md](SECURITY.md).
+`main` ruleset; agents' tokens cannot); they are listed in `openspec/changes/add-repo-foundation/design.md`
+(decision 5). How anyone checks a download, and what the owner does when a bad release ships:
+[SECURITY.md](SECURITY.md).
 
 ## Development environment
 

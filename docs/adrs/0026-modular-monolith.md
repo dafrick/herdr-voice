@@ -1,6 +1,6 @@
 # 0026. Keep one repo as a modular monolith
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-26
 - Authors: @dafrick
 - Scope: `**`
@@ -41,9 +41,9 @@ work, so once that review is enforced every pull request waits for the one perso
 an agent review, the checks and the security review (ADR 0005) catch what the owner would. A few things do,
 because they go out to people under the owner's name, can publish, or decide what the checks let through: what
 gallery installs get, the workflows, the releases, the cargo-vet audits that record the owner as the reviewer (ADR
-0020), and the settings of the security tools and hooks. The owner decided on 2026-12-26 to approve only those.
-Everything else merges on passing checks after an independent agent review, which the coordinator's process
-requires; GitHub does not.
+0020) and the check that enforces them, and the settings of the security tools, the hooks and the JavaScript
+package installs. The owner decided on 2026-12-26 to approve only those. Everything else merges on passing checks
+after an independent agent review, which the coordinator's process requires; GitHub does not.
 
 ## Options considered
 
@@ -62,12 +62,12 @@ For code owners, we also looked at:
 6. **The owner owns only what goes out under their name; the rest merges on the checks and an agent review**: the
    owner's time goes where only they can decide; one agent account opens the pull requests, and GitHub asks for no
    approval outside the owner's paths.
-8. **As 6, but GitHub requires one approval on every pull request**: the agent review would be enforced, but
-   GitHub does not count an author's own review, so it needs a second agent account to approve what the first
-   opens.
 7. **Per-module code owner files, as in ADR 0003, naming the owner only where needed**: ownership now follows
    what a path does (installs, publishes, carries a name), not which module it is in, so most module files would
    be empty, and GitHub reads only one file.
+8. **As 6, but GitHub requires one approval on every pull request**: the agent review would be enforced, but
+   GitHub does not count an author's own review, so it needs a second agent account to approve what the first
+   opens.
 
 ## Decision
 
@@ -108,8 +108,10 @@ scopes and spec folders say which module a record belongs to (ADR 0000, ADR 0001
 **Who approves.**
 
 - The owner MUST be the code owner of exactly these, and of nothing else: what gallery installs get; the GitHub
-  settings files, workflows included, and the code owner file itself; every module's cargo-vet records; and the
-  settings of the dependency and secret checks and of the git hooks.
+  settings files, workflows included, and the code owner file itself; every module's cargo-vet records and the
+  check that enforces them and reads their approvers from the code owner file; the settings of the dependency and
+  secret checks and of the git hooks; and the workspace setting that decides which JavaScript packages may run
+  install scripts.
 - There MUST NOT be a default code owner: a path the list above does not name has none.
 - Releases MUST be approved by the owner in the release environment, not through code owners, so that a tag alone
   cannot publish.
@@ -139,9 +141,9 @@ default owner; review keeps the owner's list to what is above.
 - Release tooling must handle one tag pattern per module from the start.
 - Some text is split between root and module documents, and the split must be kept clean.
 - Most pull requests merge on the checks and an agent review; the owner sees only the gallery, workflows, the
-  security tools' settings, supply-chain records and releases. A change to ADRs, specs, lock files or the code
-  merges without them, so the checks and the agent review carry more weight. GitHub does not enforce the agent
-  review: if the coordinator skips it, nothing stops the merge.
+  security tools' settings, supply-chain records and their check, and releases. A change to ADRs, specs, lock
+  files or the rest of the code merges without them, so the checks and the agent review carry more weight. GitHub
+  does not enforce the agent review: if the coordinator skips it, nothing stops the merge.
 - The workflows are owned, but they run recipes and scripts that are not, so an agent-reviewed change can change
   what a workflow does, release workflows included. The release environment still holds every publish for the
   owner, but the owner approves a deployment, not the diff behind it.

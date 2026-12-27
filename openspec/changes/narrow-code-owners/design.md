@@ -5,13 +5,16 @@
 ADR 0026 sets the rule (restating ADR 0003). The repository settings are applied by hand by the owner; agents'
 tokens cannot change them. The owner's decisions of 2026-12-26: the owner approves the gallery folder, `.github/`,
 the supply-chain records, the security tools' and hooks' settings, and releases; one agent account opens the pull
-requests; GitHub requires no other approval.
+requests; GitHub requires no other approval. On 2026-12-27, accepting ADR 0026, the owner added the cargo-vet check
+(`scripts/check/vet.ts`) and `pnpm-workspace.yaml`.
 
 ## Decisions
 
 1. **Paths, not modules.** The owner's paths are what installs (`gallery/`), what can publish (`.github/`), what
-   carries their name (`**/supply-chain/`, in any module) and what decides what the checks let through
-   (`deny.toml`, `.gitleaks.toml`, `lefthook.yml`). None is a module's own concern, and the supply-chain folders
+   carries their name (`**/supply-chain/`, in any module, and `scripts/check/vet.ts`, which enforces those audits
+   and takes their approvers from `.github/CODEOWNERS`) and what decides what the checks let through
+   (`deny.toml`, `.gitleaks.toml`, `lefthook.yml`, and `pnpm-workspace.yaml`, which decides which JavaScript
+   packages may run install scripts). None is a module's own concern, and the supply-chain folders
    already sit in several modules, so the per-module `CODEOWNERS` files and their generator go instead of being
    emptied. A split-out repo writes its own `.github/CODEOWNERS` from ADR 0026.
 2. **No default owner, no required approval elsewhere.** A path without a line has no code owner. The `main`
