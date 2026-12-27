@@ -7,7 +7,7 @@ use earful_engine_ipc::audio::SAMPLE_RATE;
 use earful_engine_ipc::check::{
     CHARS_PER_JOB, CHARS_PER_SECOND, SEGMENTS_PER_JOB, SEGMENTS_PER_SECOND,
 };
-use earful_engine_ipc::message::{FileKey, Role};
+use earful_engine_ipc::message::{Begin, Cut, FileKey, Mode, Role};
 use earful_engine_ipc::{Checker, FromWorker};
 
 fn key(ino: u64) -> FileKey {
@@ -29,12 +29,25 @@ fn sent(choice: u8) -> Checker {
     let choice = choice % 4;
     let mut c = Checker::new("0.1.1", false);
     if choice == 2 {
-        c.sent_load(Role::Vad, key(1), None);
+        c.sent_load(Role::Vad, key(1), None).unwrap();
     }
-    c.sent_load(Role::Whisper, key(2), (choice == 3).then_some(0));
-    c.sent_begin(1).unwrap();
+    c.sent_load(Role::Whisper, key(2), (choice == 3).then_some(0))
+        .unwrap();
+    c.sent_begin(&Begin {
+        job: 1,
+        mode: Mode::Whole,
+        language: None,
+        prompt: None,
+        vad: true,
+    })
+    .unwrap();
     c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
-    c.sent_cut(1, 0).unwrap();
+    c.sent_cut(&Cut {
+        job: 1,
+        seq: 0,
+        prompt: None,
+    })
+    .unwrap();
     c.sent_audio(1, 1, SAMPLE_RATE as usize).unwrap();
     c.sent_finish(1).unwrap();
     if choice == 1 {

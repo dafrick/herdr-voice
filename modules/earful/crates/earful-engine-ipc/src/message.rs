@@ -117,6 +117,24 @@ pub enum ToWorker {
     Shutdown {},
 }
 
+impl ToWorker {
+    /// What the frame is charged against the audio caps ([`MAX_JOB_SAMPLES`](crate::audio::MAX_JOB_SAMPLES),
+    /// [`MAX_HELD_SAMPLES`](crate::audio::MAX_HELD_SAMPLES)): [`CONTROL_CHARGE`](crate::audio::CONTROL_CHARGE) and
+    /// the bytes of its strings. A `begin` is charged for its job's `finish` and `cancel` too, so that a job at its
+    /// cap can still end. `load` is counted instead ([`MAX_LOADS_WAITING`](crate::audio::MAX_LOADS_WAITING)), and
+    /// `shutdown` ends the worker.
+    pub fn charge(&self) -> u64 {
+        use crate::audio::CONTROL_CHARGE;
+        let bytes = |s: &Option<String>| s.as_ref().map_or(0, |s| s.len() as u64);
+        match self {
+            ToWorker::Begin(b) => 3 * CONTROL_CHARGE + bytes(&b.prompt) + bytes(&b.language),
+            ToWorker::Cut(c) => CONTROL_CHARGE + bytes(&c.prompt),
+            ToWorker::Finish { .. } | ToWorker::Cancel { .. } => CONTROL_CHARGE,
+            ToWorker::Load(_) | ToWorker::Shutdown {} => 0,
+        }
+    }
+}
+
 /// A device the GPU worker found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

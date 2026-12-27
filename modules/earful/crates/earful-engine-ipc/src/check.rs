@@ -7,9 +7,11 @@ use std::fmt;
 use std::io::Read;
 
 use crate::MessageError;
-use crate::audio::{FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES, SAMPLE_RATE};
+use crate::audio::{
+    FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES, MAX_LOADS_WAITING, SAMPLE_RATE,
+};
 use crate::frame::{FrameError, Reader, read_frame};
-use crate::message::{Backend, FileKey, FromWorker, IPC_VERSION, Role};
+use crate::message::{Backend, Begin, Cut, FileKey, FromWorker, IPC_VERSION, Role, ToWorker};
 
 /// Characters of text per second of audio: about what fast speech produces. The transcript is a compromised
 /// worker's only way out (design 4), so the bound is tight.
@@ -98,7 +100,7 @@ struct Closed {
     seq: u32,
     start: u64,
     end: u64,
-    /// The charged samples of its frames ([`FRAME_CHARGE`]), freed by its reply.
+    /// The charged samples of its frames ([`FRAME_CHARGE`]) and its cut, freed by its reply.
     charge: u64,
 }
 
@@ -108,7 +110,7 @@ struct Job {
     /// The next audio frame's sequence number, and each frame's end and charge since the last cut.
     next_seq: u32,
     frames: VecDeque<(u32, u64, u64)>,
-    /// Charged samples sent, and those whose closed segment has its reply.
+    /// Charged samples sent (its begin, audio and cuts), and those whose closed segment has its reply.
     charged: u64,
     freed: u64,
     /// Samples sent, and where the audio not cut yet starts.
@@ -151,13 +153,30 @@ impl Checker {
     }
 
     /// A load of `file` for `role`, onto `device` (`None`: the CPU).
-    pub fn sent_load(&mut self, role: Role, file: FileKey, device: Option<u32>) {
+    /// At most [`MAX_LOADS_WAITING`] wait for their reply.
+    pub fn sent_load(
+        &mut self,
+        role: Role,
+        file: FileKey,
+        device: Option<u32>,
+    ) -> Result<(), Misuse> {
+        if self.loads.len() >= MAX_LOADS_WAITING {
+            return Err(Misuse("more loads waiting than the worker holds"));
+        }
         self.loads.push_back((role, file, device.is_some()));
+        Ok(())
+    }
+
+    fn held(&self) -> u64 {
+        self.jobs.iter().map(|j| j.charged - j.freed).sum()
     }
 
     /// A new job; ids only grow, and a job begins only after the one before it got `finish` or `cancel`
-    /// (isolate-speech-engine design 6), though that one may still wait for its replies.
-    pub fn sent_begin(&mut self, job: u64) -> Result<(), Misuse> {
+    /// (isolate-speech-engine design 6), though that one may still wait for its replies. Its charge
+    /// ([`ToWorker::charge`]) counts until the job ends.
+    pub fn sent_begin(&mut self, begin: &Begin) -> Result<(), Misuse> {
+        let job = begin.job;
+        let charge = ToWorker::Begin(begin.clone()).charge();
         if self.last_job.is_some_and(|last| job <= last) {
             return Err(Misuse("job ids must grow"));
         }
@@ -170,12 +189,15 @@ impl Checker {
                 "a job began before the last one got finish or cancel",
             ));
         }
+        if self.held() + charge > MAX_HELD_SAMPLES {
+            return Err(Misuse("more than the worker holds"));
+        }
         self.last_job = Some(job);
         self.jobs.push_back(Job {
             id: job,
             next_seq: 0,
             frames: VecDeque::new(),
-            charged: 0,
+            charged: charge,
             freed: 0,
             samples: 0,
             open_start: 0,
@@ -199,17 +221,12 @@ impl Checker {
     /// An audio frame of `samples` samples, within [`MAX_JOB_SAMPLES`] for its job and [`MAX_HELD_SAMPLES`] in all.
     pub fn sent_audio(&mut self, job: u64, seq: u32, samples: usize) -> Result<(), Misuse> {
         let charge = samples as u64 + FRAME_CHARGE;
-        let held: u64 = self.jobs.iter().map(|j| j.charged - j.freed).sum();
+        let held = self.held();
         let j = self.job_mut(job)?;
-        if j.finished || seq != j.next_seq {
-            return Err(Misuse("audio out of order or after finish"));
+        if j.finished || j.cancelled || seq != j.next_seq {
+            return Err(Misuse("audio out of order or after finish or cancel"));
         }
-        if j.charged + charge > MAX_JOB_SAMPLES {
-            return Err(Misuse("more audio than a job may have"));
-        }
-        if held + charge > MAX_HELD_SAMPLES {
-            return Err(Misuse("more audio than the worker holds"));
-        }
+        within(j, held, charge)?;
         j.next_seq = seq.checked_add(1).ok_or(Misuse("too many audio frames"))?;
         j.charged += charge;
         j.samples += samples as u64;
@@ -218,19 +235,24 @@ impl Checker {
         Ok(())
     }
 
-    /// A cut after frame `seq`.
-    pub fn sent_cut(&mut self, job: u64, seq: u32) -> Result<(), Misuse> {
+    /// A cut after frame `seq`. Its charge ([`ToWorker::charge`]) counts until its segment's reply.
+    pub fn sent_cut(&mut self, cut: &Cut) -> Result<(), Misuse> {
+        let (job, seq) = (cut.job, cut.seq);
+        let cut_charge = ToWorker::Cut(cut.clone()).charge();
+        let held = self.held();
         let j = self.job_mut(job)?;
-        if j.finished {
-            return Err(Misuse("cut after finish"));
+        if j.finished || j.cancelled {
+            return Err(Misuse("cut after finish or cancel"));
         }
         let at = j
             .frames
             .iter()
             .position(|&(s, _, _)| s == seq)
             .ok_or(Misuse("cut at a frame not sent since the last cut"))?;
+        within(j, held, cut_charge)?;
+        j.charged += cut_charge;
         let end = j.frames[at].1;
-        let charge = j.frames.drain(..=at).map(|f| f.2).sum();
+        let charge = cut_charge + j.frames.drain(..=at).map(|f| f.2).sum::<u64>();
         j.closed.push_back(Closed {
             seq,
             start: j.open_start,
@@ -241,11 +263,11 @@ impl Checker {
         Ok(())
     }
 
-    /// No more audio: what is not cut yet, if anything, is the last closed segment.
+    /// No more audio: what is not cut yet, if anything, is the last closed segment. Its charge came with the begin.
     pub fn sent_finish(&mut self, job: u64) -> Result<(), Misuse> {
         let j = self.job_mut(job)?;
-        if j.finished {
-            return Err(Misuse("finish twice"));
+        if j.finished || j.cancelled {
+            return Err(Misuse("finish twice or after cancel"));
         }
         if let Some(&(seq, end, _)) = j.frames.back() {
             let charge = j.frames.drain(..).map(|f| f.2).sum();
@@ -261,8 +283,13 @@ impl Checker {
         Ok(())
     }
 
+    /// At most one per job; its charge came with the begin.
     pub fn sent_cancel(&mut self, job: u64) -> Result<(), Misuse> {
-        self.job_mut(job)?.cancelled = true;
+        let j = self.job_mut(job)?;
+        if j.cancelled {
+            return Err(Misuse("cancel twice"));
+        }
+        j.cancelled = true;
         Ok(())
     }
 
@@ -403,6 +430,17 @@ impl Checker {
     }
 }
 
+/// Whether `charge` more fits [`MAX_JOB_SAMPLES`] for job `j` and [`MAX_HELD_SAMPLES`] on top of `held`.
+fn within(j: &Job, held: u64, charge: u64) -> Result<(), Misuse> {
+    if j.charged + charge > MAX_JOB_SAMPLES {
+        return Err(Misuse("more than a job may have"));
+    }
+    if held + charge > MAX_HELD_SAMPLES {
+        return Err(Misuse("more than the worker holds"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,6 +474,24 @@ mod tests {
         .to_body()
     }
 
+    fn begin(job: u64) -> Begin {
+        Begin {
+            job,
+            mode: Mode::Whole,
+            language: None,
+            prompt: None,
+            vad: false,
+        }
+    }
+
+    fn cut(job: u64, seq: u32) -> Cut {
+        Cut {
+            job,
+            seq,
+            prompt: None,
+        }
+    }
+
     fn ready() -> Checker {
         let mut c = Checker::new(VERSION, false);
         c.check(&ready_body(VERSION, IPC_VERSION)).unwrap();
@@ -444,7 +500,7 @@ mod tests {
 
     /// A job with `seconds` of audio in one frame, finished.
     fn finished(c: &mut Checker, job: u64, seconds: u64) {
-        c.sent_begin(job).unwrap();
+        c.sent_begin(&begin(job)).unwrap();
         c.sent_audio(job, 0, (seconds * SAMPLE_RATE) as usize)
             .unwrap();
         c.sent_finish(job).unwrap();
@@ -473,8 +529,8 @@ mod tests {
     #[test]
     fn a_whole_job_passes() {
         let mut c = ready();
-        c.sent_load(Role::Vad, key(1), None);
-        c.sent_load(Role::Whisper, key(2), Some(0));
+        c.sent_load(Role::Vad, key(1), None).unwrap();
+        c.sent_load(Role::Whisper, key(2), Some(0)).unwrap();
         let loaded = |role, n| {
             FromWorker::Loaded(Loaded {
                 role,
@@ -542,8 +598,8 @@ mod tests {
             c.check(&failed(Role::Whisper, 1)),
             Err(Violation::UnexpectedLoad)
         ));
-        c.sent_load(Role::Whisper, key(1), None);
-        c.sent_load(Role::Whisper, key(2), None);
+        c.sent_load(Role::Whisper, key(1), None).unwrap();
+        c.sent_load(Role::Whisper, key(2), None).unwrap();
         assert!(matches!(
             c.check(&failed(Role::Whisper, 2)),
             Err(Violation::UnexpectedLoad)
@@ -610,10 +666,10 @@ mod tests {
     #[test]
     fn closed_segments_are_answered_in_order() {
         let mut c = ready();
-        c.sent_begin(1).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
         c.sent_audio(1, 0, 16_000).unwrap();
         c.sent_audio(1, 1, 16_000).unwrap();
-        c.sent_cut(1, 1).unwrap();
+        c.sent_cut(&cut(1, 1)).unwrap();
         c.sent_audio(1, 2, 16_000).unwrap();
         c.sent_finish(1).unwrap();
         assert!(matches!(
@@ -641,7 +697,7 @@ mod tests {
             Err(Violation::Early)
         ));
         let mut c = ready();
-        c.sent_begin(1).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
         c.sent_audio(1, 0, 16_000).unwrap();
         assert!(matches!(
             c.check(&FromWorker::Done { job: 1 }.to_body()),
@@ -652,7 +708,7 @@ mod tests {
     #[test]
     fn a_job_without_audio_is_done_without_a_segment() {
         let mut c = ready();
-        c.sent_begin(1).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
         c.sent_finish(1).unwrap();
         assert!(matches!(
             c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body()),
@@ -672,7 +728,7 @@ mod tests {
         c.sent_cancel(1).unwrap();
         c.check(&FromWorker::Cancelled { job: 1 }.to_body())
             .unwrap();
-        c.sent_begin(2).unwrap();
+        c.sent_begin(&begin(2)).unwrap();
         c.check(
             &FromWorker::Failed {
                 job: 2,
@@ -735,9 +791,9 @@ mod tests {
     #[test]
     fn text_is_counted_across_a_jobs_segments() {
         let mut c = ready();
-        c.sent_begin(1).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
         c.sent_audio(1, 0, SAMPLE_RATE as usize).unwrap();
-        c.sent_cut(1, 0).unwrap();
+        c.sent_cut(&cut(1, 0)).unwrap();
         c.sent_audio(1, 1, SAMPLE_RATE as usize).unwrap();
         c.sent_finish(1).unwrap();
         let half = ((CHARS_PER_JOB + 2 * CHARS_PER_SECOND) / 2) as usize;
@@ -879,7 +935,7 @@ mod tests {
         };
         // Onto the CPU: never the GPU.
         let mut c = ready();
-        c.sent_load(Role::Whisper, key(1), None);
+        c.sent_load(Role::Whisper, key(1), None).unwrap();
         assert!(matches!(
             c.check(&loaded(Role::Whisper, Backend::Vulkan, true)),
             Err(Violation::WrongLoaded)
@@ -887,54 +943,63 @@ mod tests {
         // Onto a GPU: the GPU, or the CPU after a failed GPU load.
         for backend in [Backend::Vulkan, Backend::Cpu] {
             let mut c = ready();
-            c.sent_load(Role::Whisper, key(1), Some(0));
+            c.sent_load(Role::Whisper, key(1), Some(0)).unwrap();
             c.check(&loaded(Role::Whisper, backend, true)).unwrap();
         }
         // The voice activity model knows no languages.
         let mut c = ready();
-        c.sent_load(Role::Vad, key(1), None);
+        c.sent_load(Role::Vad, key(1), None).unwrap();
         assert!(matches!(
             c.check(&loaded(Role::Vad, Backend::Cpu, true)),
             Err(Violation::WrongLoaded)
         ));
         let mut c = ready();
-        c.sent_load(Role::Vad, key(1), None);
+        c.sent_load(Role::Vad, key(1), None).unwrap();
         c.check(&loaded(Role::Vad, Backend::Cpu, false)).unwrap();
     }
 
     #[test]
     fn a_job_begins_only_after_the_last_one_got_finish_or_cancel() {
         let mut c = ready();
-        c.sent_begin(1).unwrap();
-        assert!(c.sent_begin(2).is_err());
+        c.sent_begin(&begin(1)).unwrap();
+        assert!(c.sent_begin(&begin(2)).is_err());
         c.sent_cancel(1).unwrap();
         // Job 1 still waits for its reply; job 2 may be fed meanwhile.
-        c.sent_begin(2).unwrap();
+        c.sent_begin(&begin(2)).unwrap();
         c.sent_finish(2).unwrap();
-        c.sent_begin(3).unwrap();
+        c.sent_begin(&begin(3)).unwrap();
     }
 
     #[test]
     fn audio_is_capped_per_job_and_in_all_the_worker_holds() {
         use crate::audio::{FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES};
         assert_eq!(MAX_HELD_SAMPLES, 2 * MAX_JOB_SAMPLES);
-        let full = (MAX_JOB_SAMPLES - FRAME_CHARGE) as usize;
+        let begun = ToWorker::Begin(begin(1)).charge();
+        let full = (MAX_JOB_SAMPLES - begun - FRAME_CHARGE) as usize;
         let mut c = ready();
-        c.sent_begin(1).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
         c.sent_audio(1, 0, full).unwrap();
         // Each frame charges `FRAME_CHARGE` on top of its samples, so even an empty one counts.
         assert!(c.sent_audio(1, 1, 0).is_err(), "past the job's cap");
         c.sent_finish(1).unwrap();
-        c.sent_begin(2).unwrap();
+        c.sent_begin(&begin(2)).unwrap();
         c.sent_audio(2, 0, full).unwrap();
         c.sent_finish(2).unwrap();
-        c.sent_begin(3).unwrap();
-        assert!(c.sent_audio(3, 0, 0).is_err(), "past what the worker holds");
+        assert!(
+            c.sent_begin(&begin(3)).is_err(),
+            "past what the worker holds"
+        );
         // A reply frees what its segment held.
         c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body())
             .unwrap();
-        c.sent_audio(3, 0, 0).unwrap();
+        c.sent_begin(&begin(3)).unwrap();
+        assert!(
+            c.sent_audio(3, 0, full).is_err(),
+            "past what the worker holds"
+        );
         c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+        c.sent_audio(3, 0, full - begun as usize - FRAME_CHARGE as usize)
+            .unwrap();
         // A job's end frees the rest.
         c.check(
             &FromWorker::Failed {
@@ -944,19 +1009,100 @@ mod tests {
             .to_body(),
         )
         .unwrap();
-        c.sent_audio(3, 1, full - FRAME_CHARGE as usize).unwrap();
+        c.sent_audio(3, 1, begun as usize).unwrap();
+    }
+
+    #[test]
+    fn nothing_but_a_reply_comes_for_a_job_after_its_cancel() {
+        let mut c = ready();
+        c.sent_begin(&begin(1)).unwrap();
+        c.sent_audio(1, 0, 10).unwrap();
+        c.sent_cancel(1).unwrap();
+        c.sent_begin(&begin(2)).unwrap();
+        assert!(c.sent_audio(1, 1, 10).is_err());
+        assert!(c.sent_cut(&cut(1, 0)).is_err());
+        assert!(c.sent_finish(1).is_err());
+        c.check(&FromWorker::Cancelled { job: 1 }.to_body())
+            .unwrap();
+    }
+
+    #[test]
+    fn control_frames_are_charged_like_audio() {
+        use crate::audio::{CONTROL_CHARGE, FRAME_CHARGE, MAX_JOB_SAMPLES};
+        let prompt = || Some("x".repeat(100));
+        let begin = |job| Begin {
+            language: Some("en".into()),
+            prompt: prompt(),
+            ..begin(job)
+        };
+        let cut = |job, seq| Cut {
+            prompt: prompt(),
+            ..cut(job, seq)
+        };
+        // A begin is charged for its strings and for its job's finish and cancel too.
+        let begun = ToWorker::Begin(begin(1)).charge();
+        assert_eq!(begun, 3 * CONTROL_CHARGE + 102);
+        let cuts = ToWorker::Cut(cut(1, 0)).charge();
+        assert_eq!(cuts, CONTROL_CHARGE + 100);
+        let mut c = ready();
+        c.sent_begin(&begin(1)).unwrap();
+        let full = MAX_JOB_SAMPLES - begun - cuts - FRAME_CHARGE;
+        c.sent_audio(1, 0, full as usize).unwrap();
+        c.sent_cut(&cut(1, 0)).unwrap();
+        assert!(c.sent_audio(1, 1, 0).is_err(), "past the job's cap");
+        // A job at its cap can still end.
+        c.sent_finish(1).unwrap();
+        c.sent_cancel(1).unwrap();
+        assert!(c.sent_cancel(1).is_err(), "a second cancel");
+        // The segment's reply frees its audio and its cut; job 1 holds its begin until it ends.
+        c.check(&FromWorker::NoSpeech { job: 1, seq: 0 }.to_body())
+            .unwrap();
+        c.sent_begin(&begin(2)).unwrap();
+        c.sent_audio(2, 0, (MAX_JOB_SAMPLES - begun - FRAME_CHARGE) as usize)
+            .unwrap();
+        c.sent_finish(2).unwrap();
+        c.sent_begin(&begin(3)).unwrap();
+        // What is left in all: the cap less two jobs' begins. Leave one sample less than a cut needs.
+        let room = MAX_JOB_SAMPLES - 2 * begun;
+        c.sent_audio(3, 0, (room - FRAME_CHARGE - cuts + 1) as usize)
+            .unwrap();
+        assert!(
+            c.sent_cut(&cut(3, 0)).is_err(),
+            "past what the worker holds"
+        );
+        c.check(&FromWorker::Cancelled { job: 1 }.to_body())
+            .unwrap();
+        c.sent_cut(&cut(3, 0)).unwrap();
+    }
+
+    #[test]
+    fn at_most_a_few_loads_wait() {
+        use crate::audio::MAX_LOADS_WAITING;
+        let mut c = ready();
+        for n in 0..MAX_LOADS_WAITING as u64 {
+            c.sent_load(Role::Vad, key(n), None).unwrap();
+        }
+        assert!(c.sent_load(Role::Vad, key(99), None).is_err());
+        let loaded = FromWorker::Loaded(Loaded {
+            role: Role::Vad,
+            file: key(0),
+            backend: Backend::Cpu,
+            multilingual: false,
+        });
+        c.check(&loaded.to_body()).unwrap();
+        c.sent_load(Role::Vad, key(99), None).unwrap();
     }
 
     #[test]
     fn misuse_by_the_service_is_reported() {
         let mut c = ready();
         assert_eq!(c.sent_audio(1, 0, 1), Err(Misuse("no such job")));
-        c.sent_begin(2).unwrap();
-        assert!(c.sent_begin(2).is_err());
-        assert!(c.sent_begin(1).is_err());
+        c.sent_begin(&begin(2)).unwrap();
+        assert!(c.sent_begin(&begin(2)).is_err());
+        assert!(c.sent_begin(&begin(1)).is_err());
         assert!(c.sent_audio(2, 1, 1).is_err());
         c.sent_audio(2, 0, 1).unwrap();
-        assert!(c.sent_cut(2, 5).is_err());
+        assert!(c.sent_cut(&cut(2, 5)).is_err());
         c.sent_finish(2).unwrap();
         assert!(c.sent_finish(2).is_err());
         assert!(c.sent_audio(2, 1, 1).is_err());

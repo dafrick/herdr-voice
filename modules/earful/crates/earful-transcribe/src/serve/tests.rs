@@ -8,8 +8,9 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use earful_engine_ipc::audio::CONTROL_CHARGE;
 use earful_engine_ipc::fd::send_load;
-use earful_engine_ipc::frame::{Kind, write_frame};
+use earful_engine_ipc::frame::{FrameError, Kind, Reader, read_frame, write_frame};
 use earful_engine_ipc::message::*;
 use earful_engine_ipc::{Audio, Checker, FromWorker, ToWorker};
 
@@ -125,8 +126,8 @@ impl Service {
 
     fn send(&mut self, message: ToWorker) {
         match &message {
-            ToWorker::Begin(b) => self.checker.sent_begin(b.job).unwrap(),
-            ToWorker::Cut(c) => self.checker.sent_cut(c.job, c.seq).unwrap(),
+            ToWorker::Begin(b) => self.checker.sent_begin(b).unwrap(),
+            ToWorker::Cut(c) => self.checker.sent_cut(c).unwrap(),
             ToWorker::Finish { job } => self.checker.sent_finish(*job).unwrap(),
             ToWorker::Cancel { job } => self.checker.sent_cancel(*job).unwrap(),
             _ => {}
@@ -156,7 +157,7 @@ impl Service {
 
     fn load(&mut self, role: Role, file: &File) {
         let key = key(file.metadata().unwrap().ino());
-        self.checker.sent_load(role, key, None);
+        self.checker.sent_load(role, key, None).unwrap();
         let load = ToWorker::Load(Load {
             role,
             file: key,
@@ -170,6 +171,23 @@ impl Service {
     fn shutdown(mut self) -> (Result<(), Error>, Fake) {
         self.send(ToWorker::Shutdown {});
         self.end()
+    }
+
+    /// Writes a frame as it is, past the checker: the service breaking the protocol.
+    fn raw(&mut self, kind: Kind, body: &[u8]) {
+        write_frame(&mut self.socket, kind, body).unwrap();
+    }
+
+    /// Reads what the worker still sends until it closes the channel; a worker that kept going fails the read at
+    /// [`HANG`] instead.
+    fn closes(&mut self) {
+        loop {
+            match read_frame(&mut self.socket, Reader::Service) {
+                Ok(_) => {}
+                Err(FrameError::Closed) => return,
+                Err(e) => panic!("the worker did not stop: {e}"),
+            }
+        }
     }
 
     fn end(mut self) -> (Result<(), Error>, Fake) {
@@ -607,8 +625,9 @@ fn a_closed_channel_cancels_the_running_job() {
 
 #[test]
 fn audio_past_a_jobs_cap_stops_the_worker() {
+    // A begin is charged for its own frame and its job's finish and cancel.
     let limits = Limits {
-        job: 2 * (100 + FRAME_CHARGE),
+        job: 3 * CONTROL_CHARGE + 2 * (100 + FRAME_CHARGE),
         held: u64::MAX,
     };
     let mut s = Service::start_with(Fake::default(), limits);
@@ -633,9 +652,10 @@ fn audio_past_a_jobs_cap_stops_the_worker() {
 
 #[test]
 fn audio_past_what_the_worker_holds_stops_it_and_answers_free_it() {
+    // The worker holds a begin's own charge until its job ends.
     let limits = Limits {
         job: u64::MAX,
-        held: 3 * (100 + FRAME_CHARGE),
+        held: 2 * CONTROL_CHARGE + 3 * (100 + FRAME_CHARGE),
     };
     let (started, running) = mpsc::channel();
     let mut s = Service::start_with(
@@ -677,4 +697,132 @@ fn audio_past_what_the_worker_holds_stops_it_and_answers_free_it() {
     )
     .unwrap();
     assert!(matches!(s.end().0, Err(Error::Protocol(_))));
+}
+
+/// Job 1 holding the engine, with `held` as the cap on what the worker holds.
+fn busy(held: u64) -> Service {
+    let (started, running) = mpsc::channel();
+    let limits = Limits {
+        job: u64::MAX,
+        held,
+    };
+    let mut s = Service::start_with(
+        Fake {
+            steps: [Step::UntilCancelled(started)].into(),
+            ..Fake::default()
+        },
+        limits,
+    );
+    s.begin(1);
+    s.audio(1, 0, vec![0; 100]);
+    s.send(ToWorker::Finish { job: 1 });
+    running.recv().unwrap();
+    s
+}
+
+fn audio_body(job: u64, seq: u32, samples: usize) -> Vec<u8> {
+    Audio {
+        job,
+        seq,
+        samples: vec![0; samples],
+    }
+    .encode()
+    .unwrap()
+}
+
+#[test]
+fn audio_for_no_job_or_an_older_one_stops_the_worker_at_once() {
+    let older = |s: &mut Service| {
+        s.begin(2);
+        s.raw(Kind::Audio, &audio_body(1, 1, 100));
+    };
+    let before_any_begin = |s: &mut Service| s.raw(Kind::Audio, &audio_body(7, 0, 100));
+    let cases: [Case; 2] = [("an older job", &older), ("no job", &before_any_begin)];
+    for (name, case) in cases {
+        // The engine still runs job 1: only the reader can stop the worker.
+        let mut s = busy(u64::MAX);
+        case(&mut s);
+        s.closes();
+        assert!(matches!(s.end().0, Err(Error::Protocol(_))), "{name}");
+    }
+    let mut s = Service::start(Fake::default());
+    before_any_begin(&mut s);
+    s.closes();
+    assert!(matches!(s.end().0, Err(Error::Protocol(_))));
+}
+
+#[test]
+fn control_frames_count_against_what_the_worker_holds() {
+    // Room for job 1's begin and audio, and `room` for job 2: its begin with 50 bytes of strings and two cancels.
+    let room = 2 * CONTROL_CHARGE + 50;
+    let held = CONTROL_CHARGE + (100 + FRAME_CHARGE) + CONTROL_CHARGE + room;
+    let over = room as usize + 1;
+    let begin = |prompt: usize| {
+        ToWorker::Begin(Begin {
+            job: 2,
+            mode: Mode::Whole,
+            language: None,
+            prompt: Some("x".repeat(prompt)),
+            vad: false,
+        })
+    };
+    let fits = |s: &mut Service| {
+        s.send(begin(50));
+        s.send(ToWorker::Cancel { job: 2 });
+        s.send(ToWorker::Cancel { job: 1 });
+        assert_eq!(s.reply(), FromWorker::Cancelled { job: 1 });
+        assert_eq!(s.reply(), FromWorker::Cancelled { job: 2 });
+    };
+    let long_prompt = |s: &mut Service| s.raw(Kind::Control, &begin(over).to_body());
+    let many_cancels = |s: &mut Service| {
+        s.send(begin(0));
+        for _ in 0..3 {
+            s.raw(Kind::Control, &ToWorker::Cancel { job: 99 }.to_body());
+        }
+    };
+    let cut_prompt = |s: &mut Service| {
+        s.send(begin(0));
+        s.audio(2, 0, vec![]);
+        let cut = ToWorker::Cut(Cut {
+            job: 2,
+            seq: 0,
+            prompt: Some("x".repeat(over)),
+        });
+        s.raw(Kind::Control, &cut.to_body());
+    };
+    let mut s = busy(held);
+    fits(&mut s);
+    s.shutdown().0.unwrap();
+    let cases: [Case; 3] = [
+        ("a long prompt", &long_prompt),
+        ("many cancels", &many_cancels),
+        ("a cut's prompt", &cut_prompt),
+    ];
+    for (name, case) in cases {
+        let mut s = busy(held);
+        case(&mut s);
+        s.closes();
+        assert!(matches!(s.end().0, Err(Error::Protocol(_))), "{name}");
+    }
+}
+
+#[test]
+fn only_a_few_loads_wait() {
+    use earful_engine_ipc::audio::MAX_LOADS_WAITING;
+    let mut s = busy(u64::MAX);
+    let file = model_file();
+    let load = ToWorker::Load(Load {
+        role: Role::Vad,
+        file: key(1),
+        device: None,
+        threads: 1,
+    });
+    for _ in 0..=MAX_LOADS_WAITING {
+        send_load(&s.socket, &load, file.as_fd()).unwrap();
+    }
+    s.closes();
+    let (result, fake) = s.end();
+    assert!(matches!(result, Err(Error::Protocol(_))));
+    // The loads read before the one too many still ran; none after it.
+    assert!(fake.loads.len() <= MAX_LOADS_WAITING);
 }

@@ -560,11 +560,16 @@ begin a job otherwise, and the worker treats such a `begin` as a protocol break.
 
 **The worker always reads.** Its reader thread never waits for the job loop, so a `cancel` reaches a running job
 however much of the next job's audio comes first (decision 11), and the service's writes never wait on a busy
-engine. Memory is bounded instead by two audio caps, counted in samples with a fixed charge per frame so that empty
-frames count too: a job holds at most the longest recording (`limit_s` at most 30 minutes) and a minute more, and the
-worker holds at most twice that in all, one job running while the next records. The service's `Checker` refuses to
-send past either, counting a closed segment until its reply comes; the worker counts it until it has run, never
-more, so past either cap the service has broken the protocol and the worker exits.
+engine. Memory is bounded instead by caps on everything the worker reads and has not yet dealt with, counted in
+samples. An audio frame is charged its samples and a fixed charge, so that empty frames count too; a control frame a
+fixed charge and the bytes of its strings (the prompt of `begin` and `cut`, the language), and a `begin` also the
+`finish` and `cancel` of its job, so a job at its cap can still end. A job holds at most the longest recording
+(`limit_s` at most 30 minutes) and a minute more, and the worker holds at most twice that in all, one job running
+while the next records. At most four `load` frames, each with its descriptor, wait at once. Audio and cuts come only
+for the newest job, and the service sends nothing more for a job after its `cancel`. The service's `Checker`
+refuses to send past any of this, counting each frame until its reply comes (a `begin` until its job ends); the
+worker counts each until it has run it or taken it from the reader, never more, so past a cap the service has broken
+the protocol and the worker exits. Memory is then bounded by the caps, whatever the service sends.
 
 ### 7. Models handed over as open files
 
