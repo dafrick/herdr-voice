@@ -68,6 +68,7 @@ jobs:
               - 'modules/earful/crates/earful/src/transcribe/**'
               - 'modules/earful/crates/earful-transcribe/**'
               - 'modules/earful/crates/earful-engine-ipc/**'
+              - 'modules/earful/crates/earful-script/**'
               - 'modules/earful/crates/earful/src/models/**'
               - 'modules/earful/crates/earful/src/audio/convert.rs'
               - 'modules/earful/crates/earful/src/audio/resample.rs'
