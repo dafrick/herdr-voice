@@ -80,12 +80,24 @@ impl Worker {
     }
 }
 
-fn script(name: &str, json: &str) -> PathBuf {
+/// A test script in a folder of its own, removed when the test ends, passed or not.
+struct ScriptFile {
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl Drop for ScriptFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn script(name: &str, json: &str) -> ScriptFile {
     let dir = std::env::temp_dir().join(format!("earful-transcribe-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("script.json");
     std::fs::write(&file, json).unwrap();
-    file
+    ScriptFile { dir, file }
 }
 
 #[test]
@@ -98,7 +110,7 @@ fn the_scripted_worker_transcribes_through_the_channel() {
             {"result": "error", "detail": "model crashed"}
         ]}"#,
     );
-    let mut w = Worker::start(&file);
+    let mut w = Worker::start(&file.file);
     let model = File::open(WORKER).unwrap();
     let key = FileKey {
         dev: model.metadata().unwrap().dev(),
@@ -151,7 +163,6 @@ fn the_scripted_worker_transcribes_through_the_channel() {
 
     w.control(ToWorker::Shutdown {});
     assert!(w.child.wait().unwrap().success());
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 #[test]
@@ -159,16 +170,15 @@ fn a_cancel_ends_a_held_transcription() {
     // The gate never opens: only the cancel can end the job.
     let file = script(
         "held",
-        r#"{"version": 1, "transcripts": [{"result": "text", "text": "held", "until": "never"}]}"#,
+        r#"{"version": 1, "transcripts": [{"result": "text", "text": "held", "until": "/nonexistent/earful-gate"}]}"#,
     );
-    let mut w = Worker::start(&file);
+    let mut w = Worker::start(&file.file);
     w.job(1, 160);
     w.checker.sent_cancel(1).unwrap();
     w.control(ToWorker::Cancel { job: 1 });
     assert_eq!(w.reply(), FromWorker::Cancelled { job: 1 });
     w.control(ToWorker::Shutdown {});
     assert!(w.child.wait().unwrap().success());
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 #[test]

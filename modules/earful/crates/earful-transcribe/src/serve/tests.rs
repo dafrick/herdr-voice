@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use earful_engine_ipc::fd::send_load;
 use earful_engine_ipc::frame::{Kind, write_frame};
@@ -15,6 +16,11 @@ use earful_engine_ipc::{Audio, Checker, FromWorker, ToWorker};
 use crate::{Cancel, Engine, Outcome, RunError};
 
 const VERSION: &str = "9.9.9";
+
+/// The longest a test waits for the worker: a worker that stopped reading makes the service's writes fail past it
+/// instead of hanging the test.
+// timing: the hang ceiling itself, not a limit on what a test waits for.
+const HANG: Duration = Duration::from_secs(60);
 
 /// What the fake engine does on each run, in order.
 enum Step {
@@ -92,10 +98,16 @@ struct Service {
 
 impl Service {
     fn start(fake: Fake) -> Service {
+        Service::start_with(fake, Limits::default())
+    }
+
+    fn start_with(fake: Fake, limits: Limits) -> Service {
         let (socket, theirs) = UnixStream::pair().unwrap();
+        socket.set_write_timeout(Some(HANG)).unwrap();
+        socket.set_read_timeout(Some(HANG)).unwrap();
         let worker = std::thread::spawn(move || {
             let mut fake = fake;
-            let result = serve(OwnedFd::from(theirs), &mut fake, ready());
+            let result = serve_with(OwnedFd::from(theirs), &mut fake, ready(), limits);
             (result, fake)
         });
         let mut s = Service {
@@ -533,4 +545,136 @@ fn a_service_that_breaks_the_protocol_stops_the_worker() {
         case(&mut s);
         assert!(s.end().0.is_err(), "{name}");
     }
+}
+
+#[test]
+fn a_cancel_is_read_while_the_next_jobs_audio_streams_in() {
+    // Job 1 holds the engine while the service records job 2: the worker keeps reading, so the service's writes
+    // never wait and the cancel reaches job 1.
+    let (started, running) = mpsc::channel();
+    let mut s = Service::start(Fake {
+        steps: [Step::UntilCancelled(started)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 160]);
+    s.send(ToWorker::Finish { job: 1 });
+    running.recv().unwrap();
+    s.begin(2);
+    // 60 s of audio in 100 ms frames, far more than the socket's buffer.
+    for seq in 0..600 {
+        s.audio(2, seq, vec![1; 1_600]);
+    }
+    s.send(ToWorker::Cancel { job: 1 });
+    assert_eq!(s.reply(), FromWorker::Cancelled { job: 1 });
+    s.send(ToWorker::Finish { job: 2 });
+    assert_eq!(s.reply(), FromWorker::NoSpeech { job: 2, seq: 599 });
+    assert_eq!(s.reply(), FromWorker::Done { job: 2 });
+    let (result, fake) = s.shutdown();
+    result.unwrap();
+    assert_eq!(fake.runs[1].len(), 600 * 1_600);
+}
+
+#[test]
+fn a_shutdown_cancels_the_running_job() {
+    let (started, running) = mpsc::channel();
+    let mut s = Service::start(Fake {
+        steps: [Step::UntilCancelled(started)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 160]);
+    s.send(ToWorker::Finish { job: 1 });
+    running.recv().unwrap();
+    // Without the cancel, the fake engine would hold the worker forever.
+    s.shutdown().0.unwrap();
+}
+
+#[test]
+fn a_closed_channel_cancels_the_running_job() {
+    let (started, running) = mpsc::channel();
+    let mut s = Service::start(Fake {
+        steps: [Step::UntilCancelled(started)].into(),
+        ..Fake::default()
+    });
+    s.begin(1);
+    s.audio(1, 0, vec![0; 160]);
+    s.send(ToWorker::Finish { job: 1 });
+    running.recv().unwrap();
+    s.socket.shutdown(std::net::Shutdown::Both).unwrap();
+    s.end().0.unwrap();
+}
+
+#[test]
+fn audio_past_a_jobs_cap_stops_the_worker() {
+    let limits = Limits {
+        job: 2 * (100 + FRAME_CHARGE),
+        held: u64::MAX,
+    };
+    let mut s = Service::start_with(Fake::default(), limits);
+    s.begin(1);
+    s.audio(1, 0, vec![0; 100]);
+    s.audio(1, 1, vec![0; 100]);
+    // An empty frame still counts.
+    write_frame(
+        &mut s.socket,
+        Kind::Audio,
+        &Audio {
+            job: 1,
+            seq: 2,
+            samples: vec![],
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(s.end().0, Err(Error::Protocol(_))));
+}
+
+#[test]
+fn audio_past_what_the_worker_holds_stops_it_and_answers_free_it() {
+    let limits = Limits {
+        job: u64::MAX,
+        held: 3 * (100 + FRAME_CHARGE),
+    };
+    let (started, running) = mpsc::channel();
+    let mut s = Service::start_with(
+        Fake {
+            steps: [
+                Step::Return(Ok(Outcome::NoSpeech)),
+                Step::UntilCancelled(started),
+            ]
+            .into(),
+            ..Fake::default()
+        },
+        limits,
+    );
+    // A job that has run holds nothing.
+    s.begin(1);
+    s.audio(1, 0, vec![0; 100]);
+    s.audio(1, 1, vec![0; 100]);
+    s.send(ToWorker::Finish { job: 1 });
+    assert_eq!(s.reply(), FromWorker::NoSpeech { job: 1, seq: 1 });
+    assert_eq!(s.reply(), FromWorker::Done { job: 1 });
+    // Job 2 runs and holds its audio while job 3 records past the cap.
+    s.begin(2);
+    s.audio(2, 0, vec![0; 100]);
+    s.audio(2, 1, vec![0; 100]);
+    s.send(ToWorker::Finish { job: 2 });
+    running.recv().unwrap();
+    s.begin(3);
+    s.audio(3, 0, vec![0; 100]);
+    write_frame(
+        &mut s.socket,
+        Kind::Audio,
+        &Audio {
+            job: 3,
+            seq: 1,
+            samples: vec![0; 100],
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(s.end().0, Err(Error::Protocol(_))));
 }

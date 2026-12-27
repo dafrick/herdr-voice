@@ -1,7 +1,8 @@
 // `just release-features-check`: release builds of Earful leave out test mode (ADR 0021, add-voice-dictation task
 // 9.0). Test mode replaces the microphone and Whisper with a script, so a release build that had it would accept a
-// test script. `cargo tree` resolves the `earful` package with each feature set a release builds (the defaults, and
-// the defaults with `vulkan`), over normal and build dependencies only, and fails when the `test-mode` feature,
+// test script. `cargo tree` resolves each package a release ships (the service, `earful`, with the defaults and the
+// defaults with `vulkan`; the engine worker, `earful-transcribe`, with its defaults until its builds are set in
+// isolate-speech-engine task 5.1), over normal and build dependencies only, and fails when the `test-mode` feature,
 // `hound` (its WAV reader) or `earful-script` (the script's format) is in it.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +14,12 @@ import type { ToolProblem } from "../lib/tools.ts";
 /** The feature sets release builds use, on top of the defaults. A release that turns on another feature set must add
  * it here; the check only sees the sets listed. */
 export const releaseFeatureSets: string[][] = [[], ["vulkan"]];
+
+/** The packages a release ships, each with the feature sets its release builds use. */
+export const releasePackages: { pkg: string; featureSets: string[][] }[] = [
+  { pkg: "earful", featureSets: releaseFeatureSets },
+  { pkg: "earful-transcribe", featureSets: [[]] },
+];
 
 /** What must not be in a release build: the feature itself, and the crates only it pulls in (the WAV reader and the
  * test script's format). */
@@ -55,10 +62,19 @@ export function checkRelease(root: string, opts: ReleaseOptions = {}): ToolProbl
           {
             file: manifest,
             rule: "release.test-mode",
-            message: `a release build (${name} features) includes test mode: ${lines.join("; ")}; keep test-mode out of default and release features`,
+            message: `a release build of ${pkg} (${name} features) includes test mode: ${lines.join("; ")}; keep test-mode out of default and release features`,
           },
         ];
   });
+}
+
+/** Problems for every package of `packages` in the workspace `manifest`. */
+export function checkReleasePackages(
+  root: string,
+  manifest = "modules/earful/Cargo.toml",
+  packages = releasePackages,
+): ToolProblem[] {
+  return packages.flatMap(({ pkg, featureSets }) => checkRelease(root, { manifest, pkg, featureSets }));
 }
 
 /** A module whose version is not 0.0.0 must have its release notes: a non-empty `## <version>` section in
@@ -74,4 +90,4 @@ export function checkChangelogs(root: string): ToolProblem[] {
   });
 }
 
-if (import.meta.main) reportTool("release-features-check", [...checkRelease(repoRoot), ...checkChangelogs(repoRoot)]);
+if (import.meta.main) reportTool("release-features-check", [...checkReleasePackages(repoRoot), ...checkChangelogs(repoRoot)]);

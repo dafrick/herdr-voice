@@ -9,6 +9,16 @@ pub const SAMPLE_RATE: u64 = 16_000;
 pub const AUDIO_HEADER: usize = 12;
 /// The most samples one frame holds.
 pub const MAX_SAMPLES: usize = (MAX_AUDIO - AUDIO_HEADER) / 2;
+/// Samples charged for each audio frame on top of its own, for what holding a frame costs, so that empty frames
+/// count too. The caps below count charged samples.
+pub const FRAME_CHARGE: u64 = 64;
+/// The most audio one job may have, charged: the longest recording (`limit_s` is at most 30 minutes) and a minute
+/// more. Past it the service has broken the protocol (isolate-speech-engine design 6).
+pub const MAX_JOB_SAMPLES: u64 = 31 * 60 * SAMPLE_RATE;
+/// The most audio the worker holds at once, charged, over every job it has not ended: one job transcribing while
+/// the next records (design 6). The service counts a closed segment held until its reply comes, the worker until it
+/// has run, so a service within this cap never pushes the worker past it.
+pub const MAX_HELD_SAMPLES: u64 = 2 * MAX_JOB_SAMPLES;
 
 /// One audio frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
