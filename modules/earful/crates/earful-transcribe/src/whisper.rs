@@ -116,6 +116,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_decoding_settings_are_todays() {
+        // The service's `ParamsCache::get` until it drops its copy (task 4.4); its no-speech thresholds are tied to
+        // these by the model tests.
+        let options = run_options(Some("de"), Some("LibriVox."));
+        assert_eq!(options.language.as_deref(), Some("de"));
+        assert_eq!(options.timestamps, TimestampKind::Segment);
+        assert_eq!(
+            options.family,
+            Some(RunExtension::Whisper(WhisperRunOptions {
+                initial_prompt: Some("LibriVox.".into()),
+                condition_on_prev_tokens: Some(false),
+                no_speech_thold: Some(0.6),
+                logprob_thold: Some(-1.0),
+                seed: Some(1),
+                ..WhisperRunOptions::default()
+            }))
+        );
+    }
+
+    #[test]
     fn the_same_audio_decodes_the_same_way() {
         // The temperature fallback samples; seed 0 would draw a new seed on every run.
         let Some(RunExtension::Whisper(w)) = run_options(Some("en"), None).family else {
