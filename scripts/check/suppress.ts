@@ -2,7 +2,7 @@
 // design 2c). Rust is checked by clippy's allow_attributes lints; the other tools' markers, rustfmt's skip attribute and
 // the exception lists in deny.toml by this script. It also keeps `unsafe` where ADR 0027 allows it: one block in the
 // engine worker, and `#![forbid(unsafe_code)]` on every other library and binary root.
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { repoRoot, walkFiles } from "../lib/repo.ts";
 import type { Problem } from "../lib/repo.ts";
@@ -253,9 +253,16 @@ interface CargoTarget {
   kind: string[];
   src_path: string;
 }
+interface CargoDependency {
+  name: string;
+  kind: string | null;
+  path?: string;
+}
 interface CargoPackage {
   name: string;
+  manifest_path: string;
   targets: CargoTarget[];
+  dependencies: CargoDependency[];
 }
 
 const lineAt = (text: string, offset: number) => text.slice(0, offset).split("\n").length;
@@ -271,10 +278,27 @@ function closing(code: string, open: number): number {
   return code.length;
 }
 
-/** True when a root's code has `#![<level>(… unsafe_code …)]` for one of the levels. */
+/**
+ * The inner attributes at the head of a root's code-only text: after an optional shebang, comments and doc comments,
+ * before the first item. Only these apply to the whole crate.
+ */
+function headAttributes(code: string): string[] {
+  let k = 0;
+  if (code.startsWith("#!") && !/^#!\s*\[/.test(code)) k = code.includes("\n") ? code.indexOf("\n") : code.length;
+  const out: string[] = [];
+  for (;;) {
+    const m = code.slice(k).match(/^\s*#!\s*\[/);
+    if (!m) return out;
+    const open = k + m[0].length - 1;
+    k = closing(code, open);
+    out.push(code.slice(open + 1, k - 1));
+  }
+}
+
+/** True when the head of a root's code has `#![<level>(… unsafe_code …)]` for one of the levels. */
 function hasCrateLevel(code: string, levels: string[]): boolean {
-  const re = new RegExp(String.raw`#!\s*\[\s*(?:${levels.join("|")})\s*\(([^()\]]*)\)\s*\]`, "g");
-  return [...code.matchAll(re)].some((m) => /\bunsafe_code\b/.test(m[1]));
+  const re = new RegExp(String.raw`^\s*(?:${levels.join("|")})\s*\(([^()]*)\)\s*$`);
+  return headAttributes(code).some((a) => /\bunsafe_code\b/.test(re.exec(a)?.[1] ?? ""));
 }
 
 /**
@@ -334,15 +358,64 @@ export function workerUnsafeProblems(file: string, src: string, state = { allowe
   return problems;
 }
 
+/** Folders of a package that hold other targets than its library and binaries, or build output. */
+const otherTargetDirs = new Set(["tests", "benches", "examples"]);
+
 /**
- * ADR 0027 over every module's Cargo workspace (not the fuzz workspaces): the library and binary targets `cargo
- * metadata` lists, not their paths, so a `[[bin]]` or `[lib]` with its own `path` and `src/bin/<name>/main.rs` count.
- * Every root but the worker's is `#![forbid(unsafe_code)]`; the worker's roots are `deny` and its files, each root's
- * folder, unit tests included, hold the one block. Integration tests, benches, examples and build scripts are out.
+ * Every file and symlink under a package's folder (relative to `root`), leaving out build output, the folders of
+ * integration tests, benches and examples, and nested folders that are packages of their own (each is checked as
+ * a member, or refused as a path dependency that is not one).
+ */
+function packageFiles(root: string, dir: string): { files: string[]; links: string[] } {
+  const files: string[] = [];
+  const links: string[] = [];
+  const walk = (rel: string, top: boolean) => {
+    for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const path = `${rel}/${e.name}`;
+      if (e.isSymbolicLink()) links.push(path);
+      else if (e.isFile()) files.push(path);
+      else if (e.isDirectory() && !["target", ".git", "node_modules"].includes(e.name) && !(top && otherTargetDirs.has(e.name)) &&
+        !existsSync(join(root, path, "Cargo.toml"))) walk(path, false);
+    }
+  };
+  walk(dir, true);
+  return { files: files.sort(), links: links.sort() };
+}
+
+/**
+ * The worker's rules that keep its code in the files the check reads, and its one block one: no `#[path]`, no
+ * `include!`, `include_str!` or `include_bytes!`, and no `macro_rules!`, which could repeat the block.
+ */
+function workerSourceProblems(file: string, src: string): Problem[] {
+  const code = codeOnly(src);
+  const found: Problem[] = [];
+  const rules: [RegExp, string][] = [
+    [/#\s*\[\s*path\s*=/g, "a #[path] attribute in the worker; keep its modules in the files the check reads (ADR 0027)"],
+    [/\binclude(?:_str|_bytes)?\s*!/g, "include!, include_str! or include_bytes! in the worker; write the code in its own files (ADR 0027)"],
+    [/\bmacro_rules\s*!/g, "macro_rules! in the worker; a macro could repeat the one unsafe block (ADR 0027)"],
+  ];
+  for (const [re, message] of rules) {
+    for (const m of code.matchAll(re)) found.push({ file, line: lineAt(src, m.index), rule: "suppress.unsafe", message });
+  }
+  return found;
+}
+
+/**
+ * ADR 0027 over every module's Cargo workspace (not the fuzz workspaces), from `cargo metadata`:
+ * - every library and binary root (the targets cargo lists, so a `[[bin]]` or `[lib]` with its own `path` and
+ *   `src/bin/<name>/main.rs` count) but the worker's starts with `#![forbid(unsafe_code)]`; the worker's with `deny`;
+ * - no package's files (each package folder but its integration tests, benches, examples and build script) hold the
+ *   `unsafe` keyword, but for the worker's one block: `forbid` does not reach code expanded from another crate's
+ *   macro, so an exported macro could carry it;
+ * - no symlinks in a package, and no path dependency outside the workspace's members, so every file is read;
+ * - the worker has no build script (its output could be included), no `#[path]`, `include!` or `macro_rules!`, and
+ *   depends on no workspace proc-macro package, directly or through other members. A third-party proc macro could
+ *   still emit `unsafe`; the dependency audits cover those (design 2).
  */
 export function checkUnsafe(root: string): ToolProblem[] {
   const real = realpathSync(root);
   const problems: ToolProblem[] = [];
+  const problem = (file: string, message: string) => problems.push({ file, rule: "suppress.unsafe", message });
   for (const manifest of cargoWorkspaces(root).filter((m) => !m.endsWith("/fuzz/Cargo.toml"))) {
     const r = run("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path", join(real, manifest)], {
       cwd: join(real, dirname(manifest)),
@@ -352,25 +425,68 @@ export function checkUnsafe(root: string): ToolProblem[] {
       continue;
     }
     const packages = (JSON.parse(r.stdout) as { packages: CargoPackage[] }).packages;
+    const rel = (abs: string) => relative(real, realpathSync(abs));
+    const dirOf = (p: CargoPackage) => dirname(rel(p.manifest_path));
+    const memberDirs = new Set(packages.map(dirOf));
+    const byName = new Map(packages.map((p) => [p.name, p]));
     for (const pkg of packages) {
-      const roots = pkg.targets.filter((t) => t.kind.some((k) => shippedKinds.has(k))).map((t) => relative(real, realpathSync(t.src_path)));
       const isWorker = pkg.name === workerPackage;
+      const pkgManifest = rel(pkg.manifest_path);
+      for (const dep of pkg.dependencies) {
+        if (dep.path && !memberDirs.has(rel(dep.path))) {
+          problem(pkgManifest, `path dependency ${dep.name} is not a member of the workspace, so the check cannot read it; make it a member`);
+        }
+      }
+      const roots = pkg.targets.filter((t) => t.kind.some((k) => shippedKinds.has(k))).map((t) => rel(t.src_path));
+      const buildScripts = pkg.targets.filter((t) => t.kind.includes("custom-build")).map((t) => rel(t.src_path));
       for (const file of roots) {
         const code = codeOnly(readFileSync(join(root, file), "utf8"));
         if (isWorker ? !hasCrateLevel(code, ["deny", "forbid"]) : !hasCrateLevel(code, ["forbid"])) {
-          problems.push({
-            file,
-            rule: "suppress.unsafe",
-            message: isWorker
-              ? "the worker's library and binary roots must be #![deny(unsafe_code)] (ADR 0027)"
-              : "a library or binary root must be #![forbid(unsafe_code)] (ADR 0005, ADR 0027)",
-          });
+          problem(file, isWorker
+            ? "the worker's library and binary roots must start with #![deny(unsafe_code)] (ADR 0027)"
+            : "a library or binary root must start with #![forbid(unsafe_code)] (ADR 0005, ADR 0027)");
         }
       }
-      if (!isWorker) continue;
-      const files = [...new Set(roots.flatMap((f) => walkFiles(root, dirname(f)).filter((g) => g.endsWith(".rs"))))].sort();
+      const { files, links } = packageFiles(root, dirOf(pkg));
+      for (const link of links) problem(link, "a symlink in a package; the check reads only real files, so copy it in (ADR 0027)");
+      const sources = files.filter((f) => f.endsWith(".rs") && !buildScripts.includes(f));
+      if (!isWorker) {
+        for (const file of sources) {
+          const src = readFileSync(join(root, file), "utf8");
+          for (const m of codeOnly(src).matchAll(/\bunsafe\b/g)) {
+            problems.push({
+              file,
+              line: lineAt(src, m.index),
+              rule: "suppress.unsafe",
+              message: `\`unsafe\` outside the worker; ADR 0027 allows one block, in ${workerPackage}, and forbid does not reach code another crate's macro expands`,
+            });
+          }
+        }
+        continue;
+      }
+      const buildRs = join(dirOf(pkg), "build.rs");
+      for (const file of new Set([...buildScripts, ...(existsSync(join(root, buildRs)) ? [buildRs] : [])])) {
+        problem(file, "a build script in the worker; it needs none yet, and its output could add code the check does not read (ADR 0027)");
+      }
+      // The members the worker's library and binaries link, directly or through other members.
+      const seen = new Set<string>();
+      const queue = [pkg];
+      while (queue.length > 0) {
+        for (const dep of queue.pop()!.dependencies.filter((d) => d.kind === null)) {
+          const member = byName.get(dep.name);
+          if (!member || seen.has(member.name)) continue;
+          seen.add(member.name);
+          queue.push(member);
+          if (member.targets.some((t) => t.kind.includes("proc-macro"))) {
+            problem(pkgManifest, `the worker depends on the proc-macro package ${member.name}; a proc macro could emit unsafe code the check cannot see (ADR 0027)`);
+          }
+        }
+      }
       const state = { allowed: 0 };
-      for (const file of files) problems.push(...workerUnsafeProblems(file, readFileSync(join(root, file), "utf8"), state));
+      for (const file of sources) {
+        const src = readFileSync(join(root, file), "utf8");
+        problems.push(...workerSourceProblems(file, src), ...workerUnsafeProblems(file, src, state));
+      }
     }
   }
   return problems;

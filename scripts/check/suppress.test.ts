@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkMarkers, checkSuppressions, checkUnsafe, denyEntriesWithoutReason } from "./suppress.ts";
 import { repoRoot } from "../lib/repo.ts";
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { makeTree, writeTree } from "../lib/fixture.ts";
 import { goodTree, lib } from "../lib/cargo-fixture.ts";
 
@@ -313,3 +315,96 @@ fails("a [lib] at its own path without forbid", {
   "modules/earful/crates/earful-script/src/lib.rs": null,
   "modules/earful/crates/earful-script/lib/root.rs": "//! Moved.\n",
 }, ["modules/earful/crates/earful-script/lib/root.rs:: suppress.unsafe"]);
+
+// The review of #204: ways around the rules above that compile and pass clippy.
+
+const W = "modules/earful/crates/earful-transcribe";
+const evilFn = '#[expect(unsafe_code, reason = "x")]\npub fn evil() -> u8 {\n    // SAFETY: x.\n    unsafe { core::ptr::read_volatile(&1u8) }\n}\n';
+const members = (...more: string[]) =>
+  `[workspace]\nresolver = "3"\nmembers = ${JSON.stringify(["crates/earful", "crates/earful-script", "crates/earful-transcribe", ...more])}\n`;
+
+/** Fails when any expected problem is missing; other problems the same code causes may come with them. */
+const failsWith = (name: string, setup: () => string, expected: string[]) =>
+  test(`unsafe: fails on ${name}`, () => {
+    const got = unsafeFound(setup());
+    for (const e of expected) assert.ok(got.includes(e), `${e} not in ${JSON.stringify(got)}`);
+  });
+
+failsWith("a #[path] module in the worker, and the file it names", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('#[path = "../extra/evil.rs"]\npub mod evil;'),
+  [`${W}/extra/evil.rs`]: evilFn,
+}), [`${W}/src/lib.rs:3: suppress.unsafe`, `${W}/extra/evil.rs:4: suppress.unsafe`]);
+
+failsWith("include! of a file that is not .rs", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('include!("evil.inc");'),
+  [`${W}/src/evil.inc`]: evilFn,
+}), [`${W}/src/lib.rs:3: suppress.unsafe`]);
+
+failsWith("include_str! and include_bytes!", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib('pub const A: &str = include_str!("a.txt");', 'pub const B: &[u8] = include_bytes ! ("a.txt");\n'),
+}), [`${W}/src/lib.rs:3: suppress.unsafe`, `${W}/src/lib.rs:11: suppress.unsafe`]);
+
+failsWith("a symlink in the worker's package", () => {
+  const root = earfulTree({ [`${W}/src/lib.rs`]: workerLib("pub mod evil;"), [`${W}/extra/evil.rs`]: "//! Linked.\n" });
+  symlinkSync("../extra/evil.rs", join(root, W, "src/evil.rs"));
+  return root;
+}, [`${W}/src/evil.rs:: suppress.unsafe`]);
+
+failsWith("a build script in the worker", () => earfulTree({
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", 'build = "build.rs"\n'),
+  [`${W}/build.rs`]: `${forbid}fn main() {}\n`,
+}), [`${W}/build.rs:: suppress.unsafe`]);
+
+failsWith("a build.rs that cargo finds without build = …", () => earfulTree({
+  [`${W}/build.rs`]: `${forbid}fn main() {}\n`,
+}), [`${W}/build.rs:: suppress.unsafe`]);
+
+failsWith("forbid only in a nested module, and the unsafe block it lets through", () => earfulTree({
+  "modules/earful/crates/earful/src/lib.rs":
+    "//! S.\nmod m {\n    #![forbid(unsafe_code)]\n}\npub fn evil() -> u8 {\n    // SAFETY: x.\n    unsafe { core::ptr::read_volatile(&1u8) }\n}\n",
+}), ["modules/earful/crates/earful/src/lib.rs:: suppress.unsafe", "modules/earful/crates/earful/src/lib.rs:7: suppress.unsafe"]);
+
+failsWith("forbid only in a macro's body", () => earfulTree({
+  "modules/earful/crates/earful/src/lib.rs": "//! S.\nmacro_rules! f { () => { #![forbid(unsafe_code)] } }\n",
+}), ["modules/earful/crates/earful/src/lib.rs:: suppress.unsafe"]);
+
+failsWith("macro_rules! in the allowed function", () => earfulTree({
+  [`${W}/src/lib.rs`]: workerLib().replace(
+    "    // SAFETY: the worker's",
+    "    macro_rules! u {\n        ($e:expr) => {\n            $e\n        };\n    }\n    // SAFETY: the worker's",
+  ),
+}), [`${W}/src/lib.rs:8: suppress.unsafe`]);
+
+failsWith("an exported macro that carries unsafe in a forbid crate", () => earfulTree({
+  "modules/earful/crates/earful/src/lib.rs":
+    `//! S.\n${forbid}#[macro_export]\nmacro_rules! rd {\n    ($e:expr) => {\n        // SAFETY: x.\n        unsafe { core::ptr::read_volatile($e) }\n    };\n}\n`,
+}), ["modules/earful/crates/earful/src/lib.rs:7: suppress.unsafe"]);
+
+failsWith("unsafe in another package's module file", () => earfulTree({
+  "modules/earful/crates/earful/src/cli.rs": "//! C.\npub fn f() {\n    unsafe {}\n}\n",
+}), ["modules/earful/crates/earful/src/cli.rs:3: suppress.unsafe"]);
+
+failsWith("a worker dependency on a workspace proc-macro package, even through another member", () => earfulTree({
+  "modules/earful/Cargo.toml": members("crates/pm"),
+  "modules/earful/crates/pm/Cargo.toml": pkg("pm", "\n[lib]\nproc-macro = true\n"),
+  "modules/earful/crates/pm/src/lib.rs": `//! P.\n${forbid}`,
+  "modules/earful/crates/earful-script/Cargo.toml": pkg("earful-script", '\n[dependencies]\npm = { path = "../pm" }\n'),
+  [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[dependencies]\nearful-script = { path = "../earful-script" }\n'),
+}), [`${W}/Cargo.toml:: suppress.unsafe`]);
+
+failsWith("a path dependency that is not a workspace member", () => earfulTree({
+  "modules/earful/Cargo.toml": members() + 'exclude = ["crates/evil"]\n',
+  "modules/earful/crates/evil/Cargo.toml": pkg("evil"),
+  "modules/earful/crates/evil/src/lib.rs": "pub fn f() {\n    unsafe {}\n}\n",
+  "modules/earful/crates/earful/Cargo.toml": pkg("earful", '\n[dependencies]\nevil = { path = "../evil" }\n'),
+}), ["modules/earful/crates/earful/Cargo.toml:: suppress.unsafe"]);
+
+test("unsafe: passes with forbid after a shebang, comments and other inner attributes, and member path dependencies", () => {
+  const root = earfulTree({
+    "modules/earful/crates/earful/src/main.rs": `#!/usr/bin/env run-cargo-script\n//! Doc.\n/* note */\n#![doc = "x"]\n#![forbid(clippy::unwrap_used, unsafe_code)]\nfn main() {}\n`,
+    [`${W}/Cargo.toml`]: pkg("earful-transcribe", '\n[dependencies]\nearful-script = { path = "../earful-script" }\n'),
+    [`${W}/README.md`]: "Not code: unsafe { }\n",
+    [`${W}/tests/sandbox.rs`]: "#[test]\nfn t() {\n    // SAFETY: x.\n    unsafe {}\n}\n",
+  });
+  assert.deepEqual(unsafeFound(root), []);
+});
