@@ -13,9 +13,12 @@ publish, and to let everything else merge on passing checks after an independent
 - `.github/CODEOWNERS` names the owner only for `/gallery/` (what gallery installs get), `/.github/` (workflows can
   publish; this file included), `/modules/**/supply-chain/` (cargo-vet audits carry the owner's name, ADR 0020) and
   `/scripts/check/vet.ts` (the check that enforces them and takes their approvers from `.github/CODEOWNERS`), and
-  the security tools', hooks' and JavaScript installs' settings (`/deny.toml`, `/.gitleaks.toml`, `/lefthook.yml`,
-  `/pnpm-workspace.yaml`, which decides which packages may run install scripts). There is no default owner; every
-  other path merges on the checks after the coordinator's independent agent review.
+  the security tools', hooks', JavaScript installs' and Cargo builds' settings (`/deny.toml`, `/.gitleaks.toml`,
+  `/.gitleaksignore`, which gitleaks reads on its own, `/lefthook.yml`, `/pnpm-workspace.yaml`, which decides which
+  packages may run install scripts, `/.npmrc`, the registry and install scripts, and `/.cargo/config.toml`, which
+  forces the bundled crypto build). `/.gitleaksignore` and `/.npmrc` do not exist yet; owning them gates their
+  creation. There is no default owner; every other path merges on the checks after the coordinator's independent
+  agent review.
 - Releases are approved by the owner in the `release` environment, not through code owners.
 - The module `CODEOWNERS` files, the generated section of `.github/CODEOWNERS`, `just codeowners-gen` and its
   script go: the owner's paths are kinds of path, not modules, and GitHub reads one file.
@@ -31,8 +34,8 @@ publish, and to let everything else merge on passing checks after an independent
 ### New Capabilities
 
 - `repo/code-owners`: the owner is code owner only of the gallery folder, `.github/`, the modules' supply-chain
-  records and their check, and the security tools', hooks' and JavaScript installs' settings; there is no default
-  owner and no module code owner file.
+  records and their check, and the security tools', hooks', JavaScript installs' and Cargo builds' settings; there
+  is no default owner and no module code owner file.
 
 ### Modified Capabilities
 

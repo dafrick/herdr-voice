@@ -21,3 +21,12 @@
 
 # The check that enforces the cargo-vet audits and takes their approvers from this file.
 /scripts/check/vet.ts @dafrick
+
+# gitleaks reads this file on its own, so one new file could silence the secret scan.
+/.gitleaksignore @dafrick
+
+# npm and pnpm settings: the registry and whether install scripts run.
+/.npmrc @dafrick
+
+# Cargo settings for every module, among them the bundled crypto build that releases rely on.
+/.cargo/config.toml @dafrick

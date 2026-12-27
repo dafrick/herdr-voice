@@ -2,7 +2,8 @@
 
 ### Requirement: The owner is code owner only of what goes out under their name
 `.github/CODEOWNERS` SHALL name the owner only for `/gallery/`, `/.github/`, `/modules/**/supply-chain/`,
-`/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/lefthook.yml` and `/pnpm-workspace.yaml` (ADR 0026).
+`/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/.gitleaksignore`, `/lefthook.yml`,
+`/pnpm-workspace.yaml`, `/.npmrc` and `/.cargo/config.toml` (ADR 0026).
 It SHALL NOT give every file an owner, and no module SHALL have a `CODEOWNERS` file of its own. `just check`
 SHALL fail on either.
 

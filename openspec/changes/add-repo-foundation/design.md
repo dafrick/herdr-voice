@@ -183,10 +183,10 @@ created in task 1.4, as rules in `CONTRIBUTING.md` with a pointer from `AGENTS.m
   through their published paths (`modules/earful/schema/`, `modules/earful/clients/ts/`), listed in Earful's
   `CONTRIBUTING.md` as its interface.
 - Code owners: `.github/CODEOWNERS` only, naming the owner for `/gallery/`, `/.github/`,
-  `/modules/**/supply-chain/`, `/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/lefthook.yml` and
-  `/pnpm-workspace.yaml`, with no default owner (ADR 0026, `narrow-code-owners`, which removed the module
-  `CODEOWNERS` files and `just codeowners-gen`). `docs-check` fails on a module `CODEOWNERS` and on a default
-  owner.
+  `/modules/**/supply-chain/`, `/scripts/check/vet.ts`, `/deny.toml`, `/.gitleaks.toml`, `/.gitleaksignore`,
+  `/lefthook.yml`, `/pnpm-workspace.yaml`, `/.npmrc` and `/.cargo/config.toml`, with no default owner (ADR 0026,
+  `narrow-code-owners`, which removed the module `CODEOWNERS` files and `just codeowners-gen`). `docs-check` fails
+  on a module `CODEOWNERS` and on a default owner.
 - `module-check` reads a module's published paths from the backticked items under "Published interface" in its
   `CONTRIBUTING.md`. It scans every file in a module except Markdown documents, and fails on a symbolic link in a
   module that points into another module outside its published paths.
@@ -541,10 +541,10 @@ As built (PR 1e, 2026-12-16):
   the pack and its smoke test, the mod's zip and both publish checks without `--publish` (only this architecture
   is expected). Publishing needs `--publish` and a tag; nothing else in the repo can create a release.
 - **Owner checklist** (repository settings the agents' tokens cannot change). The owner approves only the gallery
-  folder, `.github/`, the modules' supply-chain records and their check, the security tools', hooks' and
-  JavaScript installs' settings, and releases (ADR 0026, `narrow-code-owners`). One agent account opens the pull
-  requests; GitHub asks for no other approval, and the coordinator's process requires an independent agent review
-  before every merge. Items 5 to 8 apply once that account exists.
+  folder, `.github/`, the modules' supply-chain records and their check, the security tools', hooks', JavaScript
+  installs' and Cargo builds' settings, and releases (ADR 0026, `narrow-code-owners`). One agent account opens the
+  pull requests; GitHub asks for no other approval, and the coordinator's process requires an independent agent
+  review before every merge. Items 5 to 8 apply once that account exists.
   1. Environment `release` (Settings → Environments): the owner as required reviewer, "Prevent self-review" off
      (the owner may approve a run they started), "Allow administrators to bypass configured protection rules" off,
      no wait timer; "Deployment branches and tags": "Selected branches and tags", with two tag rules, `earful-v*`
@@ -573,7 +573,8 @@ As built (PR 1e, 2026-12-16):
      that did not write the change reviews it, and the coordinator merges only when it has no open findings.
   8. Check: a pull request from the agent account that changes only module code merges on green checks; one that
      changes `.github/`, `gallery/`, a module's `supply-chain/` folder, `scripts/check/vet.ts`, `deny.toml`,
-     `.gitleaks.toml`, `lefthook.yml` or `pnpm-workspace.yaml` waits for the owner.
+     `.gitleaks.toml`, `.gitleaksignore`, `lefthook.yml`, `pnpm-workspace.yaml`, `.npmrc` or `.cargo/config.toml`
+     waits for the owner.
 - **Third-party notices** (task 4.5, PR 1f): `modules/earful/THIRD-PARTY-NOTICES`, committed and packed into
   every tarball; `earful-release-pack` refuses notices that `notices-check` finds stale. `scripts/notices.ts`
   writes it (`just notices-gen`) from pinned sources only, so a commit gives one file: cargo-about 0.9 (nixpkgs;

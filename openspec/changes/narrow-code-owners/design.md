@@ -6,17 +6,21 @@ ADR 0026 sets the rule (restating ADR 0003). The repository settings are applied
 tokens cannot change them. The owner's decisions of 2026-12-26: the owner approves the gallery folder, `.github/`,
 the supply-chain records, the security tools' and hooks' settings, and releases; one agent account opens the pull
 requests; GitHub requires no other approval. On 2026-12-27, accepting ADR 0026, the owner added the cargo-vet check
-(`scripts/check/vet.ts`) and `pnpm-workspace.yaml`.
+(`scripts/check/vet.ts`) and `pnpm-workspace.yaml`; after the review of #174 the same day they added
+`.gitleaksignore`, `.npmrc` and `.cargo/config.toml`.
 
 ## Decisions
 
 1. **Paths, not modules.** The owner's paths are what installs (`gallery/`), what can publish (`.github/`), what
    carries their name (`/modules/**/supply-chain/`, in any module but not the OpenSpec specs of that name, and
-   `scripts/check/vet.ts`, which enforces those audits and takes their approvers from `.github/CODEOWNERS`) and
-   what decides what the checks let through (`deny.toml`, `.gitleaks.toml`, `lefthook.yml`, and
-   `pnpm-workspace.yaml`, which decides which JavaScript packages may run install scripts). None is a module's own
-   concern, and the supply-chain folders already sit in several modules, so the per-module `CODEOWNERS` files and
-   their generator go instead of being emptied. A split-out repo writes its own `.github/CODEOWNERS` from ADR 0026.
+   `scripts/check/vet.ts`, which enforces those audits and takes their approvers from `.github/CODEOWNERS`) and what
+   decides what the checks and builds let through (`deny.toml`, `.gitleaks.toml`, `.gitleaksignore`, which gitleaks
+   reads on its own, so one new file could silence the secret scan, `lefthook.yml`, `pnpm-workspace.yaml` and
+   `.npmrc`, which decide which JavaScript packages may run install scripts and where they come from, and
+   `.cargo/config.toml`, which forces the bundled crypto build). A path that does not exist yet is owned on purpose:
+   owning it gates its creation. None is a module's own concern, and the supply-chain folders already sit in several
+   modules, so the per-module `CODEOWNERS` files and their generator go instead of being emptied. A split-out repo
+   writes its own `.github/CODEOWNERS` from ADR 0026.
 2. **No default owner, no required approval elsewhere.** A path without a line has no code owner. The `main`
    ruleset has 0 required approvals and "Require review from Code Owners" on: a pull request that touches an owned
    path waits for the owner, and every other one merges on passing checks. A catch-all line without an owner (`*`
