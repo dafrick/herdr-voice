@@ -1,7 +1,7 @@
 // release-features-check: cargo tree over a fixture crate whose release features do or do not turn on test-mode.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkChangelogs, checkRelease, testOnlyLines } from "./release.ts";
+import { checkChangelogs, checkRelease, checkReleasePackages, releasePackages, testOnlyLines } from "./release.ts";
 import { makeTree, writeTree } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 
@@ -38,6 +38,20 @@ test("fails when a release feature pulls test-mode in", () => {
 test("fails when cargo tree cannot resolve a feature set", () => {
   const root = treeWith("test-mode = []\n");
   assert.deepEqual(rules(checkRelease(root, opts)), ["release.tree"]);
+});
+
+test("checks the engine worker's package as well as the service's", () => {
+  assert.deepEqual(
+    releasePackages.map((p) => p.pkg),
+    ["earful", "earful-transcribe"],
+  );
+  // Each package with its own feature sets: a problem in any of them is reported, naming the package.
+  const root = treeWith('default = ["test-mode"]\nvulkan = []\ntest-mode = []\n');
+  const problems = checkReleasePackages(root, "modules/demo/Cargo.toml", [{ pkg: "demo", featureSets: [[]] }]);
+  assert.deepEqual(rules(problems), ["release.test-mode"]);
+  assert.match(problems[0].message, /of demo/);
+  const clean = treeWith('default = []\nvulkan = []\ntest-mode = []\n');
+  assert.deepEqual(checkReleasePackages(clean, "modules/demo/Cargo.toml", [{ pkg: "demo", featureSets: [[], ["vulkan"]] }]), []);
 });
 
 test("finds the feature, the WAV reader and the test script's crate in tree output", () => {

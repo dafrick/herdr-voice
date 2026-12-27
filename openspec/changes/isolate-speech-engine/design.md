@@ -542,8 +542,7 @@ incrementally, not a call that takes a whole recording:
   recording and a `cut` at each pause it chose. The worker transcribes each closed segment at once and replies
   `segment` for it, in order; the service joins the texts. The carry-over prompt (that change's design 2) is a
   field of `cut`, since the service holds the joined text. Memory stays bounded: the worker drops a segment's
-  audio once it has replied, and the bounded writer channel and a cap of closed segments waiting push back on the
-  service.
+  audio once it has run, and the audio caps below hold for chunks as for whole recordings.
 - **A streaming model** (Nemotron, the non-goal of `switch-to-transcribe-cpp`): `mode: stream` maps onto
   transcribe.cpp's `Session::stream` (begin, feed, finalize), with `segment` replies as the engine commits text.
 - **A live voice activity stream** for pauses and stopping on silence (`add-dictation-pause`,
@@ -555,7 +554,17 @@ What this change builds is only `whole`. The others are listed so the message sh
 id on every message, sequence numbers on audio, `cut` separate from `finish`, results per segment. Partial
 hypotheses are not needed, since live text is not a goal. The worker refuses any mode it does not know with
 `failed`. Jobs run one at a time, in the order they began, which is what a queue of dictations
-(`add-send-immediately`) needs.
+(`add-send-immediately`) needs. A job begins only after the one before it got `finish` or `cancel` (or ended with
+`failed`): one job is fed at a time, while earlier ones may still wait to run. The service's `Checker` refuses to
+begin a job otherwise, and the worker treats such a `begin` as a protocol break.
+
+**The worker always reads.** Its reader thread never waits for the job loop, so a `cancel` reaches a running job
+however much of the next job's audio comes first (decision 11), and the service's writes never wait on a busy
+engine. Memory is bounded instead by two audio caps, counted in samples with a fixed charge per frame so that empty
+frames count too: a job holds at most the longest recording (`limit_s` at most 30 minutes) and a minute more, and the
+worker holds at most twice that in all, one job running while the next records. The service's `Checker` refuses to
+send past either, counting a closed segment until its reply comes; the worker counts it until it has run, never
+more, so past either cap the service has broken the protocol and the worker exits.
 
 ### 7. Models handed over as open files
 

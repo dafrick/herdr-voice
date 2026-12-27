@@ -1,27 +1,30 @@
 //! The job loop (design 5, 6, 11). A reader thread reads the channel and hands each frame to the loop, which runs
-//! the engine; a `cancel` sets its job's [`Cancel`] on the reader thread itself, so it reaches a running engine at
-//! once. Jobs run one at a time, in the order they began. Each closed segment (a `cut`, or `finish` for the audio
-//! not cut yet) is run as it closes and answered in order; `finish` ends the job with `done`.
+//! the engine. The reader never stops reading: a `cancel` sets its job's [`Cancel`] on the reader thread itself, so
+//! it reaches a running engine at once, however much of the next job's audio comes first. Jobs run one at a time, in
+//! the order they began. Each closed segment (a `cut`, or `finish` for the audio not cut yet) is run as it closes and
+//! answered in order; `finish` ends the job with `done`.
+//!
+//! Memory is bounded by the audio caps of design 6, not by the socket: every audio frame is charged its samples and
+//! [`FRAME_CHARGE`] from the moment the reader reads it until the loop has run or dropped it. A job past
+//! [`MAX_JOB_SAMPLES`] or more held in all than [`MAX_HELD_SAMPLES`] is a protocol break. The service's `Checker`
+//! refuses to send past either, counting a closed segment until its reply comes, which is never less than here.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
+pub use earful_engine_ipc::audio::{FRAME_CHARGE, MAX_HELD_SAMPLES, MAX_JOB_SAMPLES};
 use earful_engine_ipc::fd::{Channel, Incoming, ReceiveError};
 use earful_engine_ipc::frame::{FrameError, Kind, write_frame};
 use earful_engine_ipc::message::{Begin, MAX_MESSAGE, Mode, Piece, Ready, Segment, Span};
 use earful_engine_ipc::{Audio, FromWorker, ToWorker};
 
 use crate::{Cancel, Engine, Outcome, RunError};
-
-/// Frames the reader thread holds for the loop. Audio frames are at most 1 MiB, so this bounds the worker's queue
-/// to a few MiB and pushes back on the service, whose writes then wait (design 5). A `cancel` still reaches a
-/// running job while the queue has room; past that the service's deadline kills the worker (design 10).
-const QUEUE: usize = 4;
 
 /// Why the worker stopped other than by `shutdown` or a closed channel: the service broke the protocol, which is a
 /// bug in the service, so the worker exits (design 5).
@@ -44,16 +47,59 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The cancel token of each job the reader has seen begin and the loop has not ended.
-type Cancels = Arc<Mutex<HashMap<u64, Arc<Cancel>>>>;
+/// The audio caps, in charged samples; tests set smaller ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most one job may have.
+    pub job: u64,
+    /// The most held at once, over every job the loop has not ended.
+    pub held: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            job: MAX_JOB_SAMPLES,
+            held: MAX_HELD_SAMPLES,
+        }
+    }
+}
+
+/// What the reader thread and the loop share.
+#[derive(Default)]
+struct Shared {
+    /// The cancel token of each job the reader has seen begin and the loop has not ended.
+    cancels: Mutex<HashMap<u64, Arc<Cancel>>>,
+    /// Charged samples read and not yet run or dropped.
+    held: AtomicU64,
+    /// Set when the reader has read its last frame: a job cancelled then ends without a reply.
+    stopping: AtomicBool,
+}
+
+impl Shared {
+    fn release(&self, charge: u64) {
+        self.held.fetch_sub(charge, Ordering::SeqCst);
+    }
+
+    /// The reader's last frame: cancel every job, so a running engine stops at its next step.
+    fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        for cancel in lock(&self.cancels).values() {
+            cancel.cancel();
+        }
+    }
+}
 
 /// What the reader thread hands the loop.
 enum Inbound {
     Message(ToWorker, Option<OwnedFd>),
-    Audio(Audio),
+    /// An audio frame and its charge.
+    Audio(Audio, u64),
     /// The channel ended cleanly between frames.
     Closed,
     Failed(ReceiveError),
+    /// Audio past a cap.
+    Broken(String),
 }
 
 /// Sends `ready`, then serves jobs on `socket` until `shutdown` or the end of the channel.
@@ -62,39 +108,53 @@ pub fn serve<E: Engine + ?Sized>(
     engine: &mut E,
     ready: Ready,
 ) -> Result<(), Error> {
+    serve_with(socket, engine, ready, Limits::default())
+}
+
+/// [`serve`] with other caps.
+pub fn serve_with<E: Engine + ?Sized>(
+    socket: OwnedFd,
+    engine: &mut E,
+    ready: Ready,
+    limits: Limits,
+) -> Result<(), Error> {
     let writer = UnixStream::from(socket.try_clone().map_err(Error::Write)?);
     let mut out = Replies(writer);
     out.send(&FromWorker::Ready(ready))?;
-    let cancels = Cancels::default();
-    let (tx, rx) = sync_channel(QUEUE);
+    let shared = Arc::new(Shared::default());
+    let (tx, rx) = channel();
     std::thread::Builder::new()
         .name("earful-transcribe-reader".into())
         .spawn({
-            let cancels = Arc::clone(&cancels);
-            move || read(Channel::new(socket), &cancels, &tx)
+            let shared = Arc::clone(&shared);
+            move || read(Channel::new(socket), &shared, limits, &tx)
         })
         .map_err(Error::Write)?;
     Loop {
         engine,
         out,
-        cancels,
+        shared,
         job: None,
         last_job: None,
     }
     .run(&rx)
 }
 
-/// The reader thread: every frame to the loop, and each `cancel` to its job's token first.
-fn read(mut channel: Channel<OwnedFd>, cancels: &Cancels, tx: &SyncSender<Inbound>) {
+/// The reader thread: every frame to the loop, each `cancel` to its job's token first, and each audio frame
+/// charged against the caps.
+fn read(mut channel: Channel<OwnedFd>, shared: &Shared, limits: Limits, tx: &Sender<Inbound>) {
+    // The newest job and its charged samples: only it may get audio (design 6).
+    let mut newest: Option<(u64, u64)> = None;
     loop {
         let inbound = match channel.receive() {
             Ok(Incoming::Control(message, fd)) => {
                 match &message {
                     ToWorker::Begin(begin) => {
-                        lock(cancels).insert(begin.job, Arc::new(Cancel::new()));
+                        lock(&shared.cancels).insert(begin.job, Arc::new(Cancel::new()));
+                        newest = Some((begin.job, 0));
                     }
                     ToWorker::Cancel { job } => {
-                        if let Some(cancel) = lock(cancels).get(job) {
+                        if let Some(cancel) = lock(&shared.cancels).get(job) {
                             cancel.cancel();
                         }
                     }
@@ -102,14 +162,37 @@ fn read(mut channel: Channel<OwnedFd>, cancels: &Cancels, tx: &SyncSender<Inboun
                 }
                 Inbound::Message(message, fd)
             }
-            Ok(Incoming::Audio(audio)) => Inbound::Audio(audio),
+            Ok(Incoming::Audio(audio)) => {
+                let charge = audio.samples.len() as u64 + FRAME_CHARGE;
+                let held = shared.held.fetch_add(charge, Ordering::SeqCst) + charge;
+                match &mut newest {
+                    Some((job, charged)) if *job == audio.job => {
+                        *charged += charge;
+                        if *charged > limits.job {
+                            Inbound::Broken(format!("more audio than a job may have, in job {job}"))
+                        } else if held > limits.held {
+                            Inbound::Broken("more audio than the worker holds".into())
+                        } else {
+                            Inbound::Audio(audio, charge)
+                        }
+                    }
+                    // Audio for another job: the loop drops it or stops, and releases its charge.
+                    _ => Inbound::Audio(audio, charge),
+                }
+            }
             Err(ReceiveError::Frame(FrameError::Closed)) => Inbound::Closed,
             Err(e) => Inbound::Failed(e),
         };
         let last = matches!(
             inbound,
-            Inbound::Closed | Inbound::Failed(_) | Inbound::Message(ToWorker::Shutdown {}, _)
+            Inbound::Closed
+                | Inbound::Failed(_)
+                | Inbound::Broken(_)
+                | Inbound::Message(ToWorker::Shutdown {}, _)
         );
+        if last {
+            shared.stop();
+        }
         // The loop has stopped when the send fails; so does the reader.
         if tx.send(inbound).is_err() || last {
             return;
@@ -134,15 +217,22 @@ impl Replies {
     }
 }
 
+/// An audio frame not cut yet: its sequence number, where it ends in the open audio, and its charge.
+struct Frame {
+    seq: u32,
+    end: usize,
+    charge: u64,
+}
+
 /// The job being fed.
 struct Job {
     begin: Begin,
     cancel: Arc<Cancel>,
     next_seq: u32,
-    /// The audio not cut yet, the job's sample where it starts, and where each of its frames ends in it.
+    /// The audio not cut yet, the job's sample where it starts, and its frames.
     open: Vec<i16>,
     open_start: u64,
-    frames: Vec<(u32, usize)>,
+    frames: Vec<Frame>,
     /// Ended with `done`, `failed` or `cancelled`: what the service still sends for it is dropped.
     ended: bool,
 }
@@ -150,7 +240,7 @@ struct Job {
 struct Loop<'a, E: Engine + ?Sized> {
     engine: &'a mut E,
     out: Replies,
-    cancels: Cancels,
+    shared: Arc<Shared>,
     job: Option<Job>,
     last_job: Option<u64>,
 }
@@ -162,14 +252,15 @@ fn protocol(what: impl Into<String>) -> Error {
 impl<E: Engine + ?Sized> Loop<'_, E> {
     fn run(mut self, rx: &Receiver<Inbound>) -> Result<(), Error> {
         loop {
-            // The reader ends only after `Closed`, `Failed` or `shutdown`, so a closed queue is the same end.
+            // The reader ends only after its last frame, so a closed queue is the same end.
             let Ok(inbound) = rx.recv() else {
                 return Ok(());
             };
             match inbound {
                 Inbound::Closed => return Ok(()),
                 Inbound::Failed(e) => return Err(Error::Receive(e)),
-                Inbound::Audio(audio) => self.audio(audio)?,
+                Inbound::Broken(e) => return Err(Error::Protocol(e)),
+                Inbound::Audio(audio, charge) => self.audio(audio, charge)?,
                 Inbound::Message(ToWorker::Shutdown {}, _) => return Ok(()),
                 Inbound::Message(ToWorker::Load(load), fd) => {
                     // The channel guarantees one descriptor with each load.
@@ -190,7 +281,7 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                         let at = job
                             .frames
                             .iter()
-                            .position(|&(seq, _)| seq == cut.seq)
+                            .position(|f| f.seq == cut.seq)
                             .ok_or_else(|| {
                                 protocol("a cut at a frame not sent since the last cut")
                             })?;
@@ -204,7 +295,7 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                         }
                         if let Some(job) = self.job.as_ref().filter(|j| !j.ended) {
                             let id = job.begin.job;
-                            self.end(FromWorker::Done { job: id })?;
+                            self.end(Some(FromWorker::Done { job: id }))?;
                         }
                     }
                 }
@@ -215,22 +306,26 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                         .as_ref()
                         .is_some_and(|j| j.begin.job == job && !j.ended)
                     {
-                        self.end(FromWorker::Cancelled { job })?;
+                        self.end(Some(FromWorker::Cancelled { job }))?;
                     }
                 }
             }
         }
     }
 
+    /// A new job: only once the one before it got `finish` or `cancel` (or ended with `failed`), as design 6 and
+    /// the service's `Checker` say.
     fn begin(&mut self, begin: Begin) -> Result<(), Error> {
         if self.job.as_ref().is_some_and(|j| !j.ended) {
-            return Err(protocol("a job began before the last one ended"));
+            return Err(protocol(
+                "a job began before the last one got finish or cancel",
+            ));
         }
         if self.last_job.is_some_and(|last| begin.job <= last) {
             return Err(protocol("job ids must grow"));
         }
         self.last_job = Some(begin.job);
-        let cancel = lock(&self.cancels)
+        let cancel = lock(&self.shared.cancels)
             .get(&begin.job)
             .cloned()
             .unwrap_or_default();
@@ -246,17 +341,22 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
             ended: false,
         });
         if mode != Mode::Whole {
-            self.end(FromWorker::Failed {
+            self.end(Some(FromWorker::Failed {
                 job: id,
                 message: "a job mode this worker does not know".into(),
-            })?;
+            }))?;
         }
         Ok(())
     }
 
-    fn audio(&mut self, audio: Audio) -> Result<(), Error> {
-        let Some(job) = self.feeding(audio.job)? else {
-            return Ok(());
+    fn audio(&mut self, audio: Audio, charge: u64) -> Result<(), Error> {
+        let job = match self.feeding(audio.job) {
+            Ok(Some(job)) => job,
+            Ok(None) => {
+                self.shared.release(charge);
+                return Ok(());
+            }
+            Err(e) => return Err(e),
         };
         if audio.seq != job.next_seq {
             return Err(protocol("audio out of order"));
@@ -266,7 +366,11 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
             .checked_add(1)
             .ok_or_else(|| protocol("too many audio frames"))?;
         job.open.extend_from_slice(&audio.samples);
-        job.frames.push((audio.seq, job.open.len()));
+        job.frames.push(Frame {
+            seq: audio.seq,
+            end: job.open.len(),
+            charge,
+        });
         Ok(())
     }
 
@@ -284,11 +388,15 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
         let Some(job) = self.job.as_mut() else {
             return Ok(());
         };
-        let (seq, end) = job.frames[at];
-        let audio: Vec<i16> = job.open.drain(..end).collect();
-        job.frames.drain(..=at);
+        let Frame { seq, end, .. } = job.frames[at];
+        let audio: Vec<i16> = if at + 1 == job.frames.len() {
+            std::mem::take(&mut job.open)
+        } else {
+            job.open.drain(..end).collect()
+        };
+        let charge: u64 = job.frames.drain(..=at).map(|f| f.charge).sum();
         for frame in &mut job.frames {
-            frame.1 -= end;
+            frame.end -= end;
         }
         let start = job.open_start;
         job.open_start += end as u64;
@@ -298,10 +406,12 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
         } else {
             self.engine.run(&job.begin, &audio, &job.cancel)
         };
+        let len = audio.len() as u64;
+        drop(audio);
+        self.shared.release(charge);
         match result {
             Ok(Outcome::Speech { span, pieces }) => {
                 let place = |s: u64, e: u64| {
-                    let len = audio.len() as u64;
                     let (s, e) = (s.min(len), e.min(len));
                     (start + s, start + e.max(s))
                 };
@@ -325,23 +435,31 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                 }))
             }
             Ok(Outcome::NoSpeech) => self.out.send(&FromWorker::NoSpeech { job: id, seq }),
-            Err(RunError::Failed(message)) => self.end(FromWorker::Failed {
+            Err(RunError::Failed(message)) => self.end(Some(FromWorker::Failed {
                 job: id,
                 message: clean(&message),
-            }),
-            Err(RunError::Cancelled) => self.end(FromWorker::Cancelled { job: id }),
+            })),
+            // Cancelled because the reader stopped: no cancel to answer, and the loop ends next.
+            Err(RunError::Cancelled) if self.shared.stopping.load(Ordering::SeqCst) => {
+                self.end(None)
+            }
+            Err(RunError::Cancelled) => self.end(Some(FromWorker::Cancelled { job: id })),
         }
     }
 
-    /// Ends the job with `reply`.
-    fn end(&mut self, reply: FromWorker) -> Result<(), Error> {
+    /// Ends the job, freeing its audio, with `reply` if there is one.
+    fn end(&mut self, reply: Option<FromWorker>) -> Result<(), Error> {
         if let Some(job) = self.job.as_mut() {
             job.ended = true;
             job.open = Vec::new();
-            job.frames.clear();
-            lock(&self.cancels).remove(&job.begin.job);
+            let charge: u64 = job.frames.drain(..).map(|f| f.charge).sum();
+            self.shared.release(charge);
+            lock(&self.shared.cancels).remove(&job.begin.job);
         }
-        self.out.send(&reply)
+        match reply {
+            Some(reply) => self.out.send(&reply),
+            None => Ok(()),
+        }
     }
 }
 
