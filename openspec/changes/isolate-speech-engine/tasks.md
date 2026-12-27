@@ -63,10 +63,11 @@ push-blocking tests (`nightly-performance`).
   thread, one between frames and one behind the next job's audio; shutdown cancels a running job; a `mode` it does
   not know refused; a service that breaks the protocol or a cap stops it, at once while the engine runs (audio for
   no job or an older one, a long prompt, many cancels, too many loads); the real binary with a test script
-- [ ] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads; the engine code
+- [x] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads; the engine code
   moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule, GPU choice, prompt) left in
   the service (design 1, 7). Tests first: a whole job gives the same segments as today's worker thread on the speech
-  fixtures; a cancel between encoder steps
+  fixtures; a cancel between encoder steps. The service keeps its own copy until it uses the worker (4.1) and drops
+  `transcribe-cpp` (4.4); a load onto a GPU lands on the CPU until the Vulkan worker build (design 8, 9)
 - [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped before the
   close; a folder it cannot list or more than one thread refuses to run), then inherited descriptors closed with one
   `close_range(3, u32::MAX, 0)` through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block,

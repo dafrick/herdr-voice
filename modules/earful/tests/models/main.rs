@@ -26,3 +26,4 @@ mod service;
     reason = "the service tests use only some of the shared helpers"
 )]
 mod svc_common;
+mod worker;

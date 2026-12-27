@@ -1,0 +1,6 @@
+# The worker's own lints (Clippy reads the nearest clippy.toml, so this one replaces the workspace's for this package
+# and repeats its rule). transcribe.cpp's log can hold fragments of the transcript, which nothing may log
+# (speech-transcription spec): it stays off (`transcribe::quiet_logging`), never routed anywhere.
+disallowed-methods = [
+    { path = "transcribe_cpp::init_logging", reason = "library lines may hold transcript text; use transcribe::quiet_logging" },
+]

@@ -429,8 +429,10 @@ dependencies = [
  "arboard",
  "clap",
  "cpal",
+ "earful-engine-ipc",
  "earful-proto",
  "earful-script",
+ "earful-transcribe",
  "futures-util",
  "getrandom 0.4.4",
  "hound",
@@ -488,6 +490,7 @@ version = "0.1.2"
 dependencies = [
  "earful-engine-ipc",
  "earful-script",
+ "transcribe-cpp",
 ]
 
 [[package]]
