@@ -37,11 +37,19 @@ struct Fake {
     runs: Vec<Vec<i16>>,
     loads: Vec<u64>,
     fail_loads: bool,
+    /// Keeps no audio of its runs, for tests that send a lot.
+    forget_audio: bool,
+    /// The first load tells the test it started, then waits for the gate.
+    load_gate: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
 }
 
 impl Engine for Fake {
     fn load(&mut self, load: &Load, file: OwnedFd) -> Result<Loaded, String> {
         self.loads.push(File::from(file).metadata().unwrap().ino());
+        if let Some((started, gate)) = self.load_gate.take() {
+            started.send(()).unwrap();
+            gate.recv().unwrap();
+        }
         if self.fail_loads {
             return Err("no such model".into());
         }
@@ -54,7 +62,11 @@ impl Engine for Fake {
     }
 
     fn run(&mut self, _job: &Begin, audio: &[i16], cancel: &Cancel) -> Result<Outcome, RunError> {
-        self.runs.push(audio.to_vec());
+        self.runs.push(if self.forget_audio {
+            Vec::new()
+        } else {
+            audio.to_vec()
+        });
         match self.steps.pop_front() {
             Some(Step::Return(r)) => r,
             Some(Step::UntilCancelled(started)) => {
@@ -825,4 +837,56 @@ fn only_a_few_loads_wait() {
     assert!(matches!(result, Err(Error::Protocol(_))));
     // The loads read before the one too many still ran; none after it.
     assert!(fake.loads.len() <= MAX_LOADS_WAITING);
+}
+
+#[test]
+fn a_job_ended_early_leaves_room_for_the_frames_the_service_sent_before_it_knew() {
+    use earful_engine_ipc::audio::MAX_SAMPLES;
+    let (started, loading) = mpsc::channel();
+    let (open, gate) = mpsc::channel();
+    let mut s = Service::start(Fake {
+        steps: [Step::Return(Err(RunError::Failed("no".into())))].into(),
+        forget_audio: true,
+        load_gate: Some((started, gate)),
+        ..Fake::default()
+    });
+    // Sends job's next frames of the most samples while the service's `Checker` allows them; how many it sent.
+    let fill = |s: &mut Service, job: u64, from: u32| {
+        let mut seq = from;
+        while s.checker.sent_audio(job, seq, MAX_SAMPLES).is_ok() {
+            s.raw(Kind::Audio, &audio_body(job, seq, MAX_SAMPLES));
+            seq += 1;
+        }
+        seq - from
+    };
+    // Job 1 fails at its first cut, and the loop then waits in a load: the service has not read the failure yet
+    // and goes on recording job 1, frames the worker holds until the load ends.
+    s.begin(1);
+    s.audio(1, 0, vec![0; 10]);
+    s.send(ToWorker::Cut(Cut {
+        job: 1,
+        seq: 0,
+        prompt: None,
+    }));
+    s.load(Role::Vad, &model_file());
+    loading.recv().unwrap();
+    let late = fill(&mut s, 1, 1);
+    assert!(late > 50, "{late}");
+    // The failure frees job 1 in the `Checker`, which then lets two more jobs' audio come.
+    assert!(matches!(s.reply(), FromWorker::Failed { job: 1, .. }));
+    s.begin(2);
+    let second = fill(&mut s, 2, 0);
+    s.send(ToWorker::Finish { job: 2 });
+    s.begin(3);
+    let third = fill(&mut s, 3, 0);
+    assert!(second > 50 && third > 0, "{second} {third}");
+    // The worker read all of it without breaking.
+    open.send(()).unwrap();
+    assert!(matches!(s.reply(), FromWorker::Loaded(_)));
+    assert!(matches!(s.reply(), FromWorker::NoSpeech { job: 2, .. }));
+    assert_eq!(s.reply(), FromWorker::Done { job: 2 });
+    s.send(ToWorker::Finish { job: 3 });
+    assert!(matches!(s.reply(), FromWorker::NoSpeech { job: 3, .. }));
+    assert_eq!(s.reply(), FromWorker::Done { job: 3 });
+    s.shutdown().0.unwrap();
 }

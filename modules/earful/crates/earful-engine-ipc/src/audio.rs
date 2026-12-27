@@ -17,7 +17,8 @@ pub const FRAME_CHARGE: u64 = 64;
 pub const MAX_JOB_SAMPLES: u64 = 31 * 60 * SAMPLE_RATE;
 /// The most audio the worker holds at once, charged, over every job it has not ended: one job transcribing while
 /// the next records (design 6). The service counts a closed segment held until its reply comes, the worker until it
-/// has run, so a service within this cap never pushes the worker past it.
+/// has run. The worker allows one job's cap more, for the frames of a job it ended early that the service sent before
+/// reading the reply, so a service within this cap never pushes the worker past its own.
 pub const MAX_HELD_SAMPLES: u64 = 2 * MAX_JOB_SAMPLES;
 /// Samples charged for each control frame, on top of the bytes of its strings (one sample each), so that control
 /// frames count against the caps above too: see [`ToWorker::charge`](crate::ToWorker::charge).
