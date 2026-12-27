@@ -18,16 +18,25 @@ push-blocking tests (`nightly-performance`).
 
 ## 1. Before the code
 
-- [ ] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock` and
+- [x] 1.1 Audits (ADR 0020, tier 3; supply-chain pull request with the owner's approval) of `landlock` and
   `seccompiler`, or of the alternatives the audit prefers; no crate merges on a pending audit. Step 2 needs no new
-  crate: `libc` is already locked and trusted by its publisher (design 2)
+  crate: `libc` is already locked and trusted by its publisher (design 2). Done: `landlock` 0.4.8 and `seccompiler`
+  0.5.0, approved by the owner on 2026-12-27 with conditions L1–L3 and S1–S4 (#193,
+  `modules/earful/supply-chain/reviews/sandbox.md` section 6), which task 3.2a carries
 - [ ] 1.2 Spike on agentbox and the two-GPU machine, findings written into the design: for Mesa (Intel, NVK, AMD if
   one is at hand) and NVIDIA's driver, the files, folders and devices the loader and driver open during and after
   `devices()` and a first model run, and the thread count after `devices()`; whether a passed file under
   `/proc/self/fd` loads under Landlock without the models-folder rule; the cold first Stop to text with and without
   a shader cache; for each worker build (CPU and Vulkan), that nothing above descriptor 2 is open and only one
   thread runs at `main`'s entry when the service passes no descriptor, so no C or C++ static constructor keeps one
-  (design 2, 4, 8)
+  (design 2, 4, 8). Done on agentbox, which is the two-GPU machine (Intel P630 on Mesa ANV and Quadro M2200 on
+  NVK), and written into design 4a (#178): the files and devices, the thread count, the `/proc/self/fd` load, the
+  cold first run. Still open:
+  - NVIDIA's proprietary driver: the M2200 runs NVK on agentbox, and switching it to NVIDIA's driver is a system
+    change; AMD and an FHS distribution: none at hand. Until then the NVIDIA rows of design 4 stay marked untried;
+  - nothing above descriptor 2 and one thread at `main`'s entry, for each worker build: this needs the worker
+    builds of 3.1, so it is checked on them (stopped at `main` in a debugger, `/proc/<pid>/fd` and
+    `/proc/<pid>/task` listed) and recorded in design 4a in the pull request of 3.2
 - [ ] 1.3 Ask upstream (transcribe.cpp) for a load from a buffer, a reader or a descriptor, if 0.6.0's path load is
   all there is; with one, the worker needs neither the models-folder rule nor `/proc` (design 4)
 
@@ -63,6 +72,26 @@ push-blocking tests (`nightly-performance`).
   scheduling by pid, `TIOCSTI` on the low 32 bits, io_uring, path truncation; the write filter in CPU workers), the
   clean environment of design 3. Tests first: the sandbox self-test of design 12, at the kernel's ABI and capped at 0, 1
   and 3, with a descriptor leaked into the worker on purpose
+- [ ] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
+  6), met before the worker merges, each with its test first where it can have one:
+  - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
+    not know, agentbox's included), enforced by `disallowed-methods` in the worker's `clippy.toml`;
+  - L2: Landlock is reported from the returned `RestrictionStatus` (`ruleset` and `effective_abi`), never from
+    `restrict_self()` returning `Ok`; "Landlock filesystem rules" (design 4) means `ruleset` is `FullyEnforced` or
+    `PartiallyEnforced` with filesystem access handled;
+  - L3: the required rules (the models folder; the render nodes in the Vulkan build) are built with `PathFd::new`
+    and their errors handled; `path_beneath_rules()` only for optional rows, since it drops a path it cannot open;
+  - S1: on x86_64, before any other filter, the hand-written x32 guard of design 2a (the `arch` check, then a kill
+    for a call number with `__X32_SYSCALL_BIT` set). Test: the program run over a `seccomp_data` with an x32
+    `socket` number kills;
+  - S2: every condition on an argument the kernel reads as 32 bits uses `Dword`: the pids (`kill`, `tgkill`,
+    `prlimit64`, `sched_*`, `migrate_pages`), `setpriority`'s and `ioprio_set`'s `which` and `who`, `openat`'s
+    flags, `prctl`'s option, `ioctl`'s request, `clone`'s flags. Test: upper bits set on each such argument, the
+    rule still holds;
+  - S3: each rules `BTreeMap` built with `entry().or_default().extend(…)`, never `collect()`. Test: every call on
+    the deny list appears in the compiled program;
+  - S4: seccompiler's `json` feature stays off; `landlock = "=0.4.8"` and `seccompiler = "=0.5.0"` pinned, and
+    any version or crates.io owner change, or an advisory, means a re-audit
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
