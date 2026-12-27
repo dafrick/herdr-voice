@@ -63,7 +63,9 @@ push-blocking tests (`nightly-performance`).
   thread, one between frames and one behind the next job's audio; shutdown cancels a running job; a `mode` it does
   not know refused; a service that breaks the protocol or a cap stops it, at once while the engine runs (audio for
   no job or an older one, a long prompt, many cancels, too many loads); the real binary with a test script
-- [x] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads; the engine code
+- [x] 3.1b The engine in the worker: the cache keyed by role, file identity, device and threads (the voice activity
+  model by file alone, on one thread); the passed file checked against `load`'s identity, as a regular file, before
+  and after the engine reads it; a failed load answered once more without a second read; the engine code
   moved from `transcribe/whisper.rs` and `vad.rs`, policy (energy gate, per-segment rule, GPU choice, prompt) left in
   the service (design 1, 7). Tests first: a whole job gives the same segments as today's worker thread on the speech
   fixtures; a cancel between encoder steps. The service keeps its own copy until it uses the worker (4.1) and drops

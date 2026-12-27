@@ -106,13 +106,25 @@ impl Worker {
         self.reply()
     }
 
-    /// One whole job of `audio` with the voice activity model; its replies up to `done` or the end of the job.
+    /// One whole job of `audio` with the voice activity model, in `language`; its replies up to `done` or the end
+    /// of the job.
     fn job(&mut self, job: u64, mode: Mode, language: &str, audio: &[i16]) -> Vec<FromWorker> {
+        self.job_with(job, mode, Some(language), None, audio)
+    }
+
+    fn job_with(
+        &mut self,
+        job: u64,
+        mode: Mode,
+        language: Option<&str>,
+        prompt: Option<String>,
+        audio: &[i16],
+    ) -> Vec<FromWorker> {
         self.send(ToWorker::Begin(Begin {
             job,
             mode,
-            language: Some(language.into()),
-            prompt: None,
+            language: language.map(str::to_owned),
+            prompt,
             vad: true,
         }));
         for (seq, chunk) in audio.chunks(MAX_SAMPLES).enumerate() {
@@ -174,10 +186,16 @@ fn a_whole_job_gives_the_same_segments_as_todays_transcriber() {
         panic!("Whisper did not load");
     };
     assert!(loaded.multilingual, "tiny knows many languages");
-    for (job, (fixture_name, language)) in [
-        ("speech.wav", "en"),
-        ("en-raven.wav", "en"),
-        ("de-erlkoenig.wav", "de"),
+    // The service's span finder, to compare the worker's span with.
+    let mut detector = earful::transcribe::vad::Detector::load(&vad).unwrap();
+    let vocabulary = vec!["LibriVox".to_owned(), "Erlkönig".to_owned()];
+    for (job, (fixture_name, language, vocabulary)) in [
+        ("speech.wav", Some("en"), vec![]),
+        ("en-raven.wav", Some("en"), vec![]),
+        ("de-erlkoenig.wav", Some("de"), vec![]),
+        // The language detected, and the vocabulary as the initial prompt.
+        ("speech.wav", None, vocabulary.clone()),
+        ("de-erlkoenig.wav", None, vocabulary),
     ]
     .into_iter()
     .enumerate()
@@ -188,8 +206,9 @@ fn a_whole_job_gives_the_same_segments_as_todays_transcriber() {
             .iter()
             .map(|&s| f32::from(s) / f32::from(i16::MAX))
             .collect();
-        let mut r = request(&tiny, floats);
-        r.language = Language::Code(language.into());
+        let mut r = request(&tiny, floats.clone());
+        r.language = language.map_or(Language::Auto, |l| Language::Code(l.into()));
+        r.vocabulary = vocabulary.clone();
         let Transcript::Text(_) = today.transcribe(r).unwrap() else {
             panic!("{fixture_name}: no speech today");
         };
@@ -198,10 +217,20 @@ fn a_whole_job_gives_the_same_segments_as_todays_transcriber() {
             .into_iter()
             .map(|d| (d.segment.text, d.segment.start as u64, d.segment.end as u64))
             .collect();
-        let replies = w.job(job as u64 + 1, Mode::Whole, language, &audio);
+        let prompt = earful::transcribe::initial_prompt(&vocabulary);
+        let replies = w.job_with(job as u64 + 1, Mode::Whole, language, prompt, &audio);
         let [FromWorker::Segment(segment), FromWorker::Done { .. }] = replies.as_slice() else {
             panic!("{fixture_name}: {replies:?}");
         };
+        let span = detector
+            .speech_span(&floats, || false)
+            .unwrap()
+            .expect("speech");
+        assert_eq!(
+            (segment.span.start, segment.span.end),
+            (span.start as u64, span.end as u64),
+            "{fixture_name}: the speech span"
+        );
         // Today's times are from the start of the speech span; the worker's from the job's first sample, clamped
         // to its audio.
         let len = audio.len() as u64;
@@ -215,8 +244,8 @@ fn a_whole_job_gives_the_same_segments_as_todays_transcriber() {
             .iter()
             .map(|p| (p.text.clone(), p.start, p.end))
             .collect();
-        assert_eq!(got, expected, "{fixture_name}");
-        eprintln!("{fixture_name}: {got:?}");
+        assert_eq!(got, expected, "{fixture_name}, {language:?}");
+        eprintln!("{fixture_name}, {language:?}: {got:?}");
     }
     assert!(
         w.job(9, Mode::Whole, "en", &samples(&fixture("speech.wav")))
@@ -258,7 +287,13 @@ fn a_load_with_the_key_that_is_loaded_costs_nothing() {
         (Stats::get(&stats.loads), Stats::get(&stats.vad_loads)),
         (1, 1)
     );
-    // Another thread count, or another device, is another key: the model loads again.
+    // The voice activity model runs on one thread on the CPU whatever the load says: no new key.
+    let vad_file = file(&vad);
+    let mut vad_load = load(Role::Vad, &vad_file, 4);
+    vad_load.device = Some(0);
+    engine.load(&vad_load, file(&vad).into()).unwrap();
+    assert_eq!(Stats::get(&stats.vad_loads), 1);
+    // Another thread count, or another device, is another key for Whisper: the model loads again.
     engine
         .load(&load(Role::Whisper, &tiny_file, 2), file(&tiny).into())
         .unwrap();
@@ -332,4 +367,13 @@ fn a_cancel_stops_whisper_between_encoder_steps() {
         Err(RunError::Cancelled)
     );
     assert_eq!(Stats::get(&stats.inferences), 2);
+}
+
+#[test]
+fn the_worker_and_the_service_skip_silence_with_the_same_thresholds() {
+    // Each has its copy until the service drops its engine (task 4.4).
+    use earful::transcribe::silence;
+    use earful_transcribe::whisper;
+    assert_eq!(whisper::NO_SPEECH_THRESHOLD, silence::NO_SPEECH_THRESHOLD);
+    assert_eq!(whisper::LOGPROB_THRESHOLD, silence::LOGPROB_THRESHOLD);
 }

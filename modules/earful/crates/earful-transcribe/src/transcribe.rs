@@ -1,9 +1,13 @@
 //! The worker's speech engine (isolate-speech-engine design 1, 7): Whisper and Silero VAD through transcribe.cpp,
 //! with the model cache. It keeps one Whisper model and one voice activity model across jobs, each keyed by its file's
-//! identity, device and thread count; a `load` with the key that is loaded costs nothing, another key drops the old
-//! model first, so two never share memory.
+//! identity, device and thread count (the voice activity model by its file alone: it always runs on the CPU with one
+//! thread); a `load` with the key that is loaded costs nothing, another key drops the old model first, so two never
+//! share memory. A load whose file fails is answered once more with the same message without reading it again, as
+//! the service's worker thread did, since the service loads at the start of a dictation and again before `begin`.
 
+use std::fs::{File, Metadata};
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -31,17 +35,58 @@ struct Key {
 
 impl Key {
     fn of(load: &Load) -> Self {
-        Key {
-            file: load.file,
-            device: load.device,
-            threads: load.threads,
+        match load.role {
+            Role::Whisper => Key {
+                file: load.file,
+                device: load.device,
+                threads: load.threads,
+            },
+            Role::Vad => Key {
+                file: load.file,
+                device: None,
+                threads: VAD_THREADS,
+            },
         }
     }
 }
 
-/// Counts for tests: models loaded, Whisper runs started, and runs a cancel stopped inside the engine.
+/// The voice activity model's threads, whatever `load` says: it is small (about 1 ms per second of audio on one
+/// core), and so the service's worker thread ran it.
+const VAD_THREADS: u32 = 1;
+
+/// A file's identity as `load` names it (`OpenModel` in the service).
+pub fn key_of(m: &Metadata) -> FileKey {
+    FileKey {
+        dev: m.dev(),
+        ino: m.ino(),
+        size: m.size(),
+        ctime: m.ctime(),
+        ctime_nsec: m.ctime_nsec(),
+        mtime: m.mtime(),
+        mtime_nsec: m.mtime_nsec(),
+    }
+}
+
+/// Whether `file` is a regular file with the identity `load` names; checked before the engine reads it, and again
+/// after, so the model in memory is the file the service checked, at the size it checked.
+fn is_named(file: &File, load: &Load) -> Result<(), String> {
+    let m = file
+        .metadata()
+        .map_err(|e| format!("cannot read the file's identity: {e}"))?;
+    if !m.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    if key_of(&m) != load.file {
+        return Err("not the file the load names, or it changed".into());
+    }
+    Ok(())
+}
+
+/// Counts for tests: files the engine read, models loaded, Whisper runs started, and runs a cancel stopped inside
+/// the engine.
 #[derive(Debug, Default)]
 pub struct Stats {
+    pub reads: AtomicU64,
     pub loads: AtomicU64,
     pub vad_loads: AtomicU64,
     pub inferences: AtomicU64,
@@ -59,6 +104,8 @@ impl Stats {
 pub struct Transcribe {
     whisper: Option<(Key, Whisper)>,
     vad: Option<(Key, Detector)>,
+    /// The last load that failed after its file was read, and why.
+    failed: Option<(Role, Key, String)>,
     stats: Arc<Stats>,
 }
 
@@ -75,50 +122,90 @@ impl Transcribe {
 }
 
 /// How the engine reads the open file the service sent: its descriptor's path.
-fn source(file: &OwnedFd) -> String {
+fn source(file: &File) -> String {
     format!("/proc/self/fd/{}", file.as_raw_fd())
 }
 
-fn threads(load: &Load) -> i32 {
-    i32::try_from(load.threads).unwrap_or(i32::MAX).max(1)
+/// A model `read` from the open file of `load`, checked to be that file before and after the read.
+fn read<T>(
+    load: &Load,
+    file: &File,
+    read: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    is_named(file, load)?;
+    let model = read(&source(file))?;
+    is_named(file, load).map_err(|e| format!("the file changed while it was loaded ({e})"))?;
+    Ok(model)
 }
 
-impl Engine for Transcribe {
-    fn load(&mut self, load: &Load, file: OwnedFd) -> Result<Loaded, String> {
+impl Transcribe {
+    /// The model for `load`, from the cache or read from `file`; a failure after the read is remembered once.
+    fn load_model(&mut self, load: &Load, file: OwnedFd) -> Result<bool, String> {
         let key = Key::of(load);
-        let loaded = |multilingual| Loaded {
-            role: load.role,
-            file: load.file,
-            // This build has no GPU: a load onto one lands on the CPU, as after a failed GPU load (design 8).
-            backend: Backend::Cpu,
-            multilingual,
-        };
         match load.role {
             Role::Whisper => {
                 if let Some((k, w)) = &self.whisper
                     && *k == key
                 {
-                    return Ok(loaded(w.multilingual));
+                    return Ok(w.multilingual);
                 }
-                // Drop the old model first, so two never share memory.
-                self.whisper = None;
-                let whisper = Whisper::load(&source(&file), threads(load))?;
-                self.stats.loads.fetch_add(1, Ordering::SeqCst);
-                let multilingual = whisper.multilingual;
-                self.whisper = Some((key, whisper));
-                Ok(loaded(multilingual))
             }
             Role::Vad => {
                 if self.vad.as_ref().is_some_and(|(k, _)| *k == key) {
-                    return Ok(loaded(false));
+                    return Ok(false);
                 }
-                self.vad = None;
-                let detector = Detector::load(&source(&file), threads(load))?;
-                self.stats.vad_loads.fetch_add(1, Ordering::SeqCst);
-                self.vad = Some((key, detector));
-                Ok(loaded(false))
             }
         }
+        if let Some((role, k, message)) = self.failed.take()
+            && role == load.role
+            && k == key
+        {
+            return Err(message);
+        }
+        let file = File::from(file);
+        // Checked before the old model goes: a wrong file leaves the cache as it was.
+        is_named(&file, load)?;
+        let threads = i32::try_from(key.threads).unwrap_or(i32::MAX).max(1);
+        // Drop the old model first, so two never share memory.
+        let result = match load.role {
+            Role::Whisper => {
+                self.whisper = None;
+                self.stats.reads.fetch_add(1, Ordering::SeqCst);
+                read(load, &file, |source| Whisper::load(source, threads)).map(|whisper| {
+                    self.stats.loads.fetch_add(1, Ordering::SeqCst);
+                    let multilingual = whisper.multilingual;
+                    self.whisper = Some((key, whisper));
+                    multilingual
+                })
+            }
+            Role::Vad => {
+                self.vad = None;
+                self.stats.reads.fetch_add(1, Ordering::SeqCst);
+                read(load, &file, |source| Detector::load(source, threads)).map(|detector| {
+                    self.stats.vad_loads.fetch_add(1, Ordering::SeqCst);
+                    self.vad = Some((key, detector));
+                    false
+                })
+            }
+        };
+        if let Err(message) = &result {
+            self.failed = Some((load.role, key, message.clone()));
+        }
+        result
+    }
+}
+
+impl Engine for Transcribe {
+    fn load(&mut self, load: &Load, file: OwnedFd) -> Result<Loaded, String> {
+        // The descriptor closes when the load ends.
+        let multilingual = self.load_model(load, file)?;
+        Ok(Loaded {
+            role: load.role,
+            file: load.file,
+            // This build has no GPU: a load onto one lands on the CPU, as after a failed GPU load (design 8).
+            backend: Backend::Cpu,
+            multilingual,
+        })
     }
 
     fn run(&mut self, job: &Begin, audio: &[i16], cancel: &Cancel) -> Result<Outcome, RunError> {
@@ -231,16 +318,59 @@ mod tests {
         }
     }
 
+    /// `file` and its identity, as the service names it in `load`.
+    fn named(file: File) -> (FileKey, OwnedFd) {
+        let key = key_of(&file.metadata().unwrap());
+        (key, OwnedFd::from(file))
+    }
+
+    fn load_of(role: Role, file: FileKey) -> Load {
+        Load { file, ..load(role) }
+    }
+
     #[test]
-    fn a_file_that_is_not_a_model_fails_to_load_and_the_next_load_tries_again() {
+    fn a_load_is_refused_unless_its_descriptor_is_the_file_it_names() {
         let mut t = Transcribe::new();
+        let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
         for role in [Role::Whisper, Role::Vad] {
-            for _ in 0..2 {
-                let message = t.load(&load(role), not_a_model()).unwrap_err();
-                assert!(!message.is_empty());
-            }
+            // Another file's identity, or the same file at another size.
+            let message = t.load(&load(role), not_a_model()).unwrap_err();
+            assert!(message.contains("not the file"), "{message}");
+            let (mut key, fd) = named(exe());
+            key.size += 1;
+            let message = t.load(&load_of(role, key), fd).unwrap_err();
+            assert!(message.contains("not the file"), "{message}");
+            // Not a regular file: a device would block or never end.
+            let (key, fd) = named(File::open("/dev/null").unwrap());
+            let message = t.load(&load_of(role, key), fd).unwrap_err();
+            assert!(message.contains("not a regular file"), "{message}");
         }
+        assert_eq!(
+            Stats::get(&t.stats().reads),
+            0,
+            "the engine read none of them"
+        );
+    }
+
+    #[test]
+    fn a_failed_load_is_reported_once_more_for_the_same_file_without_reading_it_again() {
+        let mut t = Transcribe::new();
         let stats = t.stats();
+        let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
+        for role in [Role::Whisper, Role::Vad] {
+            let reads = Stats::get(&stats.reads);
+            let (key, fd) = named(exe());
+            let first = t.load(&load_of(role, key), fd).unwrap_err();
+            assert!(!first.is_empty());
+            // The preload failed; the load before `begin` gets the same answer without a second read.
+            let (key, fd) = named(exe());
+            assert_eq!(t.load(&load_of(role, key), fd).unwrap_err(), first);
+            assert_eq!(Stats::get(&stats.reads), reads + 1);
+            // Then the next load tries again (the file may have been replaced).
+            let (key, fd) = named(exe());
+            assert!(t.load(&load_of(role, key), fd).is_err());
+            assert_eq!(Stats::get(&stats.reads), reads + 2);
+        }
         assert_eq!(Stats::get(&stats.loads) + Stats::get(&stats.vad_loads), 0);
     }
 
