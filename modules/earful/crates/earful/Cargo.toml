@@ -29,6 +29,7 @@ arboard = { version = "=3.7.0", default-features = false, features = ["wayland-d
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "=0.18.2"
 earful-proto = { version = "0.1.2", path = "../earful-proto" }
+earful-script = { version = "0.1.2", path = "../earful-script" }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.4"
 hound = { version = "=3.5.1", optional = true }

@@ -48,7 +48,7 @@ push-blocking tests (`nightly-performance`).
   for the audio, a descriptor on another frame, two descriptors, a truncated control message
 - [x] 2.2 A fuzz target for the service's reader of worker replies, with a seed corpus, next to `hello` and
   `request`
-- [ ] 2.3 `crates/earful-script`: the test script's types moved out of `transcribe/script.rs`, so the service's test
+- [x] 2.3 `crates/earful-script`: the test script's types moved out of `transcribe/script.rs`, so the service's test
   mode and the test-mode worker share them (design 1, 12). Test first: today's scripts still parse
 
 ## 3. The worker

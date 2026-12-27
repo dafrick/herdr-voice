@@ -12,7 +12,7 @@ use super::{Deps, ModelFiles};
 use crate::events::ClientConnection;
 use crate::server::Traffic;
 use crate::sink::{Clipboard, ClipboardError, Sinks, SystemClipboard};
-use crate::transcribe::{Script, ScriptClipboard};
+use crate::transcribe::{Script, ScriptClipboard, script};
 
 /// A clipboard that replaces a file's content at each copy (0600), so tests and journeys can read it.
 #[derive(Debug)]
@@ -56,8 +56,8 @@ pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, S
         ScriptClipboard::Unavailable => Arc::new(NoClipboard),
     };
     Ok(Deps {
-        audio: Arc::from(script.audio_source()?),
-        transcriber: Arc::new(script.transcriber()),
+        audio: Arc::from(script::audio_source(script)?),
+        transcriber: Arc::new(script::transcriber(script)),
         sinks: Arc::new(Sinks::new(Arc::clone(&clipboard))),
         clipboard,
         model: if script.models.is_some() {
