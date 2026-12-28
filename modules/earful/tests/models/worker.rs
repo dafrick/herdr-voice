@@ -300,7 +300,7 @@ fn a_load_with_the_key_that_is_loaded_costs_nothing() {
     let mut on_gpu = load(Role::Whisper, &tiny_file, 2);
     on_gpu.device = Some(0);
     let loaded = engine.load(&on_gpu, file(&tiny).into()).unwrap();
-    // This build has no GPU: the model lands on the CPU, as after a failed GPU load.
+    // This engine lists no device: the model lands on the CPU, as after a failed GPU load.
     assert_eq!(loaded.backend, earful_engine_ipc::message::Backend::Cpu);
     assert_eq!(Stats::get(&stats.loads), 3);
 }
