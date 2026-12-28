@@ -141,7 +141,9 @@ rustPlatform.buildRustPackage {
   ];
 
   # The CPU worker beside the Vulkan one: the same flags and environment as the build above, without its features,
-  # in its own target folder.
+  # in its own target folder. Its bytes differ from the CPU package's worker (5,968,064 against 6,012,880 bytes at
+  # 0.1.2) though both are CPU builds at the same level: that one is built with `earful` in one run, so the crates they
+  # share get both packages' features, and this one alone. Each package lists its own bytes, so neither need match.
   postBuild = lib.optionalString vulkan ''
     (
       cd modules/earful
