@@ -151,6 +151,23 @@ test("install: links, absolute paths and .. in the archive are refused before un
   assert.equal(archiveProblem(listing), null);
 });
 
+test("install: a tarball with the speech engine worker builds and their hash list in libexec/ unpacks as it is", async () => {
+  const workers = [
+    listing,
+    "-rwxr-xr-x 0/0   9000000 2026-12-16 00:00 earful-0.2.0-linux-x86_64/libexec/earful-transcribe",
+    "-rwxr-xr-x 0/0   9000000 2026-12-16 00:00 earful-0.2.0-linux-x86_64/libexec/earful-transcribe-v3",
+    "-rwxr-xr-x 0/0  40000000 2026-12-16 00:00 earful-0.2.0-linux-x86_64/libexec/earful-transcribe-vulkan",
+    "-rw-r--r-- 0/0       300 2026-12-16 00:00 earful-0.2.0-linux-x86_64/libexec/earful-transcribe.sha256",
+  ].join("\n");
+  assert.equal(archiveProblem(workers), null);
+  const { exec, calls } = machine((cmd, args) => (cmd === "tar" && args[0] === "-tvzf" ? { stdout: workers } : undefined));
+  await installEarful({ exec, lock, dataHome: "/d" });
+  // The whole folder is unpacked and moved, libexec/ with it: nothing picks files out of it.
+  const unpack = calls.find((c) => c[0] === "tar" && c[1] === "-xzf");
+  assert.ok(unpack && !unpack.some((a) => a.includes("libexec")), "tar unpacks everything");
+  assert.ok(calls.some((c) => c[0] === "mv" && c[2] === `${work}/earful`), "the unpacked folder is moved whole");
+});
+
 test("install: a missing shared library is named, with what to install", async () => {
   const { exec, calls } = machine((cmd) =>
     cmd.endsWith("/earful")

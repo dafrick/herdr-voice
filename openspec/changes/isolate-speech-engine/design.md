@@ -573,6 +573,25 @@ start and sandbox lines.
 only its own Earful version: worker and service always come from the same release folder (decision 9), and a
 mismatch means a broken install (decision 10a).
 
+**Pinned builds** (decided by the owner, 2026-12-28). A version is only what the worker says, so the service also
+checks the bytes: it refuses a worker build whose SHA-256 is not the one of the exact build it was released with.
+The hashes are a list in sha256sum's form beside the worker builds, `earful-transcribe.sha256` in the folder they
+are found in (`libexec/` in the tarball, `$out/libexec/earful/` in the Nix package), written when the tarball is
+packed or the package installed, after every build exists, so the release workflow's separate build jobs need no
+change. Whoever can replace the list can replace `earful` next to it, which is the same trust: the list adds no
+key and no rule on owners or modes. The service, before its first worker start:
+
+- opens each worker build it may use once, following links to the real file, hashes what it opened and keeps it
+  open; every start of that build runs the opened file (`/proc/self/fd/<n>`), so the file that ran is the one
+  hashed, even if the path changes later;
+- treats as a broken install, for every build and with the file named (decision 10a): a `libexec` layout without
+  the list or with one it cannot read, a listed build that is missing, a hash that differs, and a worker build in
+  the folder that the list does not name. `earful version --json` reports it and exits with an error, so the mod's
+  install check refuses such a release with a message to reinstall (task 4.5); a dictation ends with
+  `error_internal`;
+- has no list to check in the development and `cargo install` layout (the worker next to `earful`): it runs the
+  worker there, and `earful version --json` says the worker is not pinned.
+
 The message list (names illustrative; the code decides the spelling):
 
 | From | Message | Meaning |

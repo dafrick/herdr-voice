@@ -52,12 +52,79 @@ export function variantPath(variant: Variant): string {
   return variant === "baseline" ? "earful" : `libexec/earful-${variant}`;
 }
 
+/**
+ * Where a variant's speech engine worker sits in the tarball (isolate-speech-engine design 9): the baseline is
+ * `libexec/earful-transcribe`, the others carry the variant's name.
+ */
+export function workerPath(variant: Variant): string {
+  return variant === "baseline" ? "libexec/earful-transcribe" : `libexec/earful-transcribe-${variant}`;
+}
+
+/**
+ * The SHA-256 of each worker build in the tarball, written at pack time next to them in sha256sum's form, so the
+ * service can refuse a worker that is not the one it was released with (isolate-speech-engine task 5.1).
+ */
+export const workerHashesPath = "libexec/earful-transcribe.sha256";
+
+/** The worker builds' hash list, in sha256sum's form, sorted by file name. */
+export function workerHashList(entries: { name: string; sha256: string }[]): string {
+  return [...entries].sort((a, b) => a.name.localeCompare(b.name)).map((e) => `${e.sha256}  ${e.name}\n`).join("");
+}
+
+/** Reads a worker hash list: file name to SHA-256. Throws on a line that is not `<64 hex>  earful-transcribe[-x]`. */
+export function parseWorkerHashes(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  text.split("\n").forEach((line, i) => {
+    if (line === "") return;
+    const m = /^([0-9a-f]{64})  (\S+)$/.exec(line);
+    if (!m) throw new Error(`${workerHashesPath}, line ${i + 1}: not "<sha256>  <file>"`);
+    if (!/^earful-transcribe(-[a-z0-9]+)?$/.test(m[2])) throw new Error(`${workerHashesPath}, line ${i + 1}: ${m[2]} is not a worker build`);
+    if (out.has(m[2])) throw new Error(`${workerHashesPath}: ${m[2]} is listed twice`);
+    out.set(m[2], m[1]);
+  });
+  return out;
+}
+
+/** Why the worker builds found (file name to SHA-256) are not exactly the listed ones. */
+export function workerHashProblems(listed: Map<string, string>, found: Map<string, string>): string[] {
+  const out: string[] = [];
+  for (const [name, sha] of listed) {
+    const got = found.get(name);
+    if (got === undefined) out.push(`${name} is listed but missing`);
+    else if (got !== sha) out.push(`${name} does not match its listed SHA-256`);
+  }
+  for (const name of found.keys()) if (!listed.has(name)) out.push(`${name} is not listed in ${workerHashesPath}`);
+  return out;
+}
+
+/** The arguments of a worker build's report-only run (isolate-speech-engine task 3.4): confine, report, exit. */
+export function workerReportArgs(variant: Variant, servicePid: number, models: string, shaderCache: string): string[] {
+  const args = ["--service-pid", String(servicePid), "--models", models];
+  if (variant === "vulkan") args.push("--shader-cache", shaderCache);
+  return [...args, "--report"];
+}
+
+/** Why a worker's report is not the one `ready` line of this release's version. */
+export function reportProblems(stdout: string, version: string): string[] {
+  const lines = stdout.split("\n").filter((l) => l !== "");
+  if (lines.length !== 1) return [`its report is not one line: ${JSON.stringify(stdout)}`];
+  let ready: { type?: unknown; version?: unknown };
+  try {
+    ready = JSON.parse(lines[0]) as typeof ready;
+  } catch {
+    return [`its report is not a ready: ${lines[0]}`];
+  }
+  if (ready?.type !== "ready") return [`its report is not a ready: ${lines[0]}`];
+  if (ready.version !== version) return [`it reports version ${String(ready.version)}, not ${version}`];
+  return [];
+}
+
 /** The documents next to the binaries in every tarball: Earful's licence, the third-party notices (task 4.5), the README. */
 export const tarballDocs = ["LICENSE", "THIRD-PARTY-NOTICES", "README.md"];
 
 /** Every file of this arch's tarball, below its top folder, sorted. */
 export function tarballFiles(arch: Arch): string[] {
-  return [...tarballDocs, ...archVariants(arch).map(variantPath)].sort();
+  return [...tarballDocs, ...archVariants(arch).flatMap((v) => [variantPath(v), workerPath(v)]), workerHashesPath].sort();
 }
 
 /** This machine's architecture, as releases name it. */
@@ -429,19 +496,30 @@ export function variantFeatures(variant: Variant): string[] {
   return variant === "vulkan" ? ["vulkan"] : [];
 }
 
-/** The cargo-zigbuild arguments of a variant's build. */
+/** The packages a variant's build makes, each its binary of the same name: the service and its engine worker. */
+export const releaseBinaries = ["earful", "earful-transcribe"] as const;
+
+/** A variant's features for each package it builds, as cargo takes them for several packages: `<package>/<feature>`. */
+function packageFeatures(variant: Variant): string[] {
+  return releaseBinaries.flatMap((pkg) => variantFeatures(variant).map((f) => `${pkg}/${f}`));
+}
+
+/** The cargo-zigbuild arguments of a variant's build: the service and the worker, in one run. */
 export function buildArgs(arch: Arch, variant: Variant): string[] {
-  const args = ["zigbuild", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--bin", "earful"];
+  const args = ["zigbuild", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml"];
+  for (const pkg of releaseBinaries) args.push("-p", pkg, "--bin", pkg);
   args.push("--target", `${arch}-unknown-linux-gnu.${glibc}`);
-  const features = variantFeatures(variant);
+  const features = packageFeatures(variant);
   if (features.length) args.push("--features", features.join(","));
   return args;
 }
 
 /** The `cargo tree` arguments that list what a variant's build compiles and runs, build scripts' dependencies included. */
 export function treeArgs(arch: Arch, variant: Variant): string[] {
-  const args = ["tree", "--locked", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "-e", "normal,build", "--prefix", "none", "--target", `${arch}-unknown-linux-gnu`];
-  const features = variantFeatures(variant);
+  const args = ["tree", "--locked", "--manifest-path", "modules/earful/Cargo.toml"];
+  for (const pkg of releaseBinaries) args.push("-p", pkg);
+  args.push("-e", "normal,build", "--prefix", "none", "--target", `${arch}-unknown-linux-gnu`);
+  const features = packageFeatures(variant);
   if (features.length) args.push("--features", features.join(","));
   return args;
 }
@@ -463,14 +541,19 @@ function must(r: RunResult, what: string): RunResult {
 
 // ---- ELF checks -------------------------------------------------------------------------------------------------
 
+/** Which of a variant's binaries: the service, `earful`, or its speech engine worker, `earful-transcribe`. */
+export type Binary = "service" | "worker";
+
 /**
  * What a release binary may need from the system (ADR 0023): glibc (libc, libm and the loader; since glibc 2.34 the
- * rest is in libc), libasound, and libvulkan for the Vulkan variant. Not libgcc_s or a C++ runtime: zig links
- * those statically.
+ * rest is in libc), libasound for the service, and libvulkan for the Vulkan variant. Not libgcc_s or a C++ runtime:
+ * zig links those statically. The worker never opens the microphone, so it may not need libasound
+ * (isolate-speech-engine design 9).
  */
-export function allowedLibraries(arch: Arch, variant: Variant): Set<string> {
+export function allowedLibraries(arch: Arch, variant: Variant, binary: Binary = "service"): Set<string> {
   const loader = arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1";
-  const libs = ["libc.so.6", "libm.so.6", loader, "libasound.so.2"];
+  const libs = ["libc.so.6", "libm.so.6", loader];
+  if (binary === "service") libs.push("libasound.so.2");
   if (variant === "vulkan") libs.push("libvulkan.so.1");
   return new Set(libs);
 }
@@ -506,13 +589,14 @@ function newer(a: string, b: string): boolean {
 }
 
 /** What is wrong with a release binary for `arch` and `variant`: libraries, loader, RUNPATH, glibc symbols. */
-export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string[] {
+export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant, binary: Binary = "service"): string[] {
   const out: string[] = [];
   const machine = arch === "x86_64" ? "Advanced Micro Devices X86-64" : "AArch64";
   if (info.machine !== machine) out.push(`is built for ${info.machine ?? "an unknown machine"}, not ${machine}`);
   if (info.stack === undefined || info.stack.includes("E")) out.push(`its stack is ${info.stack === undefined ? "not marked" : "executable"} (GNU_STACK ${info.stack ?? "missing"})`);
-  const allowed = allowedLibraries(arch, variant);
-  for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0023: only glibc and libasound.so.2${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
+  const allowed = allowedLibraries(arch, variant, binary);
+  const may = binary === "service" ? "glibc and libasound.so.2" : "glibc";
+  for (const lib of info.needed) if (!allowed.has(lib)) out.push(`needs ${lib}, which is not allowed (ADR 0023: only ${may}${variant === "vulkan" ? ", and libvulkan.so.1 here" : ""})`);
   const loader = arch === "x86_64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
   if (info.interpreter !== loader) out.push(`its interpreter is ${info.interpreter ?? "missing"}, not ${loader}`);
   for (const p of info.runpath) out.push(`has a RUNPATH or RPATH (${p}); release binaries use the system's library paths`);
@@ -521,10 +605,10 @@ export function elfProblems(info: ElfInfo, arch: Arch, variant: Variant): string
 }
 
 /** Fails unless `file` is a valid release binary for `arch` and `variant`. */
-export function elfCheck(file: string, arch: Arch, variant: Variant): void {
+export function elfCheck(file: string, arch: Arch, variant: Variant, binary: Binary = "service"): void {
   const r = must(run("readelf", ["-W", "-h", "-d", "-l", "-V", file], { cwd: "/" }), `readelf ${file}`);
   const info = parseReadelf(r.stdout);
-  const problems = elfProblems(info, arch, variant);
+  const problems = elfProblems(info, arch, variant, binary);
   if (problems.length) fail(`${file}:\n  ${problems.join("\n  ")}`);
   const newest = info.glibcVersions.reduce((a, b) => (newer(b, a) ? b : a), "0");
   console.log(`release: ${file}: ok (needs ${info.needed.join(", ")}; newest glibc symbol ${newest})`);
@@ -534,6 +618,7 @@ export function elfCheck(file: string, arch: Arch, variant: Variant): void {
 
 const dist = (root: string, module: string) => join(root, "dist", module);
 const builtBinary = (root: string, arch: Arch, variant: Variant) => join(dist(root, "earful"), "build", arch, variant, "earful");
+const builtWorker = (root: string, arch: Arch, variant: Variant) => join(dist(root, "earful"), "build", arch, variant, "earful-transcribe");
 
 /** No release may ship these crates (switch-to-transcribe-cpp design 15, ADR 0022): any package named
  * `whisper-rs` or `whisper-rs-<something>` (`whisper-rs-sys`, a renamed fork), or one whose `links` key is
@@ -592,7 +677,7 @@ export function earfulBuild(root: string, variant: Variant, runner: CommandRunne
   const targetDir = join(root, "target", "earful-release", `${arch}-${variant}`);
   console.log(`release: building Earful ${earfulVersion(root)} ${variant} for ${arch} (glibc ${glibc})`);
   // Test mode must not be in it (ADR 0021): the same check as `release-features-check`, for this variant's features.
-  const testMode = checkRelease(root, { featureSets: [variantFeatures(variant)] });
+  const testMode = releaseBinaries.flatMap((pkg) => checkRelease(root, { pkg, featureSets: [variantFeatures(variant)] }));
   if (testMode.length) fail(testMode.map(formatProblem).join("\n"));
   const cargoHome = process.env.CARGO_HOME || join(process.env.HOME ?? "/", ".cargo");
   const configs = foreignCargoConfigs(root, cargoHome);
@@ -612,6 +697,9 @@ export function earfulBuild(root: string, variant: Variant, runner: CommandRunne
   instructionScan(buildDir, arch, variant);
   copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
   elfCheck(out, arch, variant);
+  const worker = builtWorker(root, arch, variant);
+  copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful-transcribe"), worker);
+  elfCheck(worker, arch, variant, "worker");
 }
 
 /** The commit time, so archives are the same for the same commit. */
@@ -645,7 +733,16 @@ export function earfulPack(root: string): void {
     const dest = join(stage, top, variantPath(variant));
     copyFileSync(src, dest);
     chmodSync(dest, 0o755);
+    const worker = builtWorker(root, arch, variant);
+    if (!existsSync(worker)) fail(`${worker} is missing; run \`just earful-release-build ${variant}\` first`);
+    elfCheck(worker, arch, variant, "worker");
+    const workerDest = join(stage, top, workerPath(variant));
+    copyFileSync(worker, workerDest);
+    chmodSync(workerDest, 0o755);
   }
+  const hashes = archVariants(arch).map((v) => ({ name: basename(workerPath(v)), sha256: sha256(join(stage, top, workerPath(v))) }));
+  writeFileSync(join(stage, top, workerHashesPath), workerHashList(hashes));
+  chmodSync(join(stage, top, workerHashesPath), 0o644);
   copyFileSync(join(root, "LICENSE"), join(stage, top, "LICENSE"));
   copyFileSync(join(root, noticesPath), join(stage, top, "THIRD-PARTY-NOTICES"));
   copyFileSync(join(root, "modules/earful/README.md"), join(stage, top, "README.md"));
@@ -659,7 +756,8 @@ export function earfulPack(root: string): void {
   smokeTest(tarball, arch, version);
 }
 
-type Runner = (exe: string, args: string[], env?: Record<string, string>) => RunResult;
+/** Runs a release binary; with `exact`, in `env` alone (the worker refuses any variable it was not given). */
+type Runner = (exe: string, args: string[], env?: Record<string, string>, exact?: boolean) => RunResult;
 
 /**
  * How to start the release binaries here. On a regular distribution (CI's Ubuntu 22.04) they run as they are.
@@ -669,7 +767,7 @@ type Runner = (exe: string, args: string[], env?: Record<string, string>) => Run
  * that way, /proc/self/exe is the loader, so `serve` does not hand over to another build.
  */
 function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; direct: boolean } {
-  const direct: Runner = (exe, args, env) => run(exe, args, { cwd, env });
+  const direct: Runner = (exe, args, env, exact) => run(exe, args, { cwd, env, exactEnv: exact });
   const r = direct(probe, ["version", "--json"]);
   if (!(r.status === 127 && /libasound/.test(r.output))) return { run: direct, direct: true };
   if (process.env.CI) fail(`this runner has no libasound.so.2, which every target system has:\n${r.output}`);
@@ -681,7 +779,7 @@ function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; dire
   const loader = join(glibcDir, arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1");
   const path = [glibcDir, alsa, libdir("vulkan")].join(":");
   console.log(`release: smoke: note: this host has no usable libasound.so.2 (NixOS?); running the binaries with the dev shell's alsa-lib through ${loader}`);
-  return { run: (exe, args, env) => run(loader, ["--library-path", path, exe, ...args], { cwd, env }), direct: false };
+  return { run: (exe, args, env, exact) => run(loader, ["--library-path", path, exe, ...args], { cwd, env, exactEnv: exact }), direct: false };
 }
 
 /** Unpacks a tarball and runs its entry point and the variants this machine can run (task 4.3, 4.4). */
@@ -714,6 +812,30 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     else versionOf("vulkan");
     const why = vk.status === 0 ? "found a Vulkan device" : noLoader ? "no Vulkan loader here" : `no Vulkan device (exit ${vk.status})`;
     console.log(`release: smoke: Vulkan probe: ${why}; \`earful serve\` ${vk.status === 0 ? "would run earful-vulkan" : "stays on the CPU"}`);
+    // The worker builds: exactly the listed ones, each its listed hash, and each reports, confined, this version.
+    const found = new Map(readdirSync(join(top, "libexec")).filter((f) => /^earful-transcribe(-[a-z0-9]+)?$/.test(f)).map((f) => [f, sha256(join(top, "libexec", f))]));
+    const hashProblems = workerHashProblems(parseWorkerHashes(readFileSync(join(top, workerHashesPath), "utf8")), found);
+    if (hashProblems.length) fail(`the tarball's worker builds: ${hashProblems.join("; ")}`);
+    console.log(`release: smoke: ${workerHashesPath}: ${[...found.keys()].sort().join(", ")} match`);
+    const models = join(dir, "models");
+    const cache = join(dir, "shader-cache");
+    mkdirSync(models, { mode: 0o700 });
+    mkdirSync(cache, { mode: 0o700 });
+    const report = (variant: Variant) => {
+      const exe = workerPath(variant);
+      // As the service starts it: in an empty environment (design 3).
+      const r = must(host.run(join(top, exe), workerReportArgs(variant, process.pid, models, cache), {}, true), `${exe} --report`);
+      const problems = reportProblems(r.stdout, version);
+      if (problems.length) fail(`${exe}: ${problems.join("; ")}`);
+      console.log(`release: smoke: ${exe} --report: ${r.stdout.trim()}`);
+    };
+    report("baseline");
+    if (arch === "x86_64") {
+      if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) report("v3");
+      else console.log("release: smoke: this CPU has no AVX2, so earful-transcribe-v3 was not run");
+    }
+    if (noLoader) console.log("release: smoke: no Vulkan loader here, so earful-transcribe-vulkan was not run");
+    else report("vulkan");
     must(host.run(join(top, "earful"), ["serve", "--help"]), "earful serve --help (through the variant choice)");
     console.log(`release: smoke: earful serve --help: ok${host.direct ? "" : " (without the hand-over, run through the loader)"}`);
   } finally {
