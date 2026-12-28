@@ -376,3 +376,242 @@ fn the_write_filter_refuses_every_way_to_change_a_file() {
     assert_eq!(verdict(&vulkan, &call(libc::SYS_truncate, &[])), EPERM);
     assert_eq!(verdict(&vulkan, &call(libc::SYS_socket, &[])), EPERM);
 }
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn the_x32_guard_starts_at_the_x32_bit_exactly() {
+    // 0x40000000 is x32's `read`: the first x32 number. One below is no x32 call, and goes on to the next program.
+    assert_eq!(
+        run(&x32_guard(), &call(i64::from(X32_SYSCALL_BIT), &[])),
+        KILL
+    );
+    assert_eq!(
+        run(&x32_guard(), &call(i64::from(X32_SYSCALL_BIT) - 1, &[])),
+        ALLOW
+    );
+    assert_eq!(run(&x32_guard(), &call(i64::from(u32::MAX), &[])), KILL);
+}
+
+/// Design 2a's deny list, by name: dropping or adding a call there and here, together, is the review.
+const DESIGN_2A: &[&str] = &[
+    // No sockets of any kind.
+    "socket",
+    "socketpair",
+    "connect",
+    "bind",
+    "listen",
+    "accept",
+    "accept4",
+    "sendto",
+    "sendmsg",
+    "sendmmsg",
+    // No kernel keyring.
+    "add_key",
+    "request_key",
+    "keyctl",
+    // No programs and no new processes.
+    "execve",
+    "execveat",
+    "clone",
+    // No reach into other processes.
+    "ptrace",
+    "process_vm_readv",
+    "process_vm_writev",
+    "process_madvise",
+    "process_mrelease",
+    "pidfd_open",
+    "pidfd_getfd",
+    "pidfd_send_signal",
+    "tkill",
+    "rt_sigqueueinfo",
+    "rt_tgsigqueueinfo",
+    "kill",
+    "tgkill",
+    // No limits or scheduling of other processes.
+    "prlimit64",
+    "sched_setaffinity",
+    "sched_setscheduler",
+    "sched_setparam",
+    "sched_setattr",
+    "migrate_pages",
+    "setpriority",
+    "ioprio_set",
+    // No terminal tricks (and, with the write filter, no inode flags).
+    "ioctl",
+    // No way past the filter or out of the namespace.
+    "io_uring_setup",
+    "io_uring_enter",
+    "io_uring_register",
+    "unshare",
+    "setns",
+    "mount",
+    "umount2",
+    "open_tree",
+    "open_tree_attr",
+    "move_mount",
+    "fsopen",
+    "fsconfig",
+    "fsmount",
+    "fspick",
+    "mount_setattr",
+    "pivot_root",
+    "chroot",
+    "bpf",
+    "perf_event_open",
+    "userfaultfd",
+    "kexec_load",
+    "kexec_file_load",
+    "init_module",
+    "finit_module",
+    "delete_module",
+    "personality",
+    "seccomp",
+    "lsm_set_self_attr",
+    "prctl",
+    // No path truncation.
+    "truncate",
+];
+#[cfg(target_arch = "x86_64")]
+const DESIGN_2A_X86_64: &[&str] = &["fork", "vfork"];
+#[cfg(not(target_arch = "x86_64"))]
+const DESIGN_2A_X86_64: &[&str] = &[];
+/// The write filter of design 2a.
+const WRITE_FILTER: &[&str] = &[
+    "openat",
+    "renameat",
+    "renameat2",
+    "linkat",
+    "symlinkat",
+    "unlinkat",
+    "mkdirat",
+    "mknodat",
+    "fchmod",
+    "fchmodat",
+    "fchmodat2",
+    "fchown",
+    "fchownat",
+    "utimensat",
+    "setxattr",
+    "lsetxattr",
+    "fsetxattr",
+    "setxattrat",
+    "removexattr",
+    "lremovexattr",
+    "fremovexattr",
+    "removexattrat",
+    "file_setattr",
+];
+#[cfg(target_arch = "x86_64")]
+const WRITE_FILTER_X86_64: &[&str] = &[
+    "open",
+    "creat",
+    "rename",
+    "link",
+    "symlink",
+    "unlink",
+    "rmdir",
+    "mkdir",
+    "mknod",
+    "chmod",
+    "chown",
+    "lchown",
+    "utime",
+    "utimes",
+    "futimesat",
+];
+#[cfg(not(target_arch = "x86_64"))]
+const WRITE_FILTER_X86_64: &[&str] = &[];
+
+fn names(list: &[&str]) -> std::collections::BTreeSet<String> {
+    list.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn the_deny_list_is_design_2a() {
+    let listed = |writes| -> std::collections::BTreeSet<String> {
+        deny_list(OWN, writes)
+            .iter()
+            .map(|d| d.name.to_string())
+            .collect()
+    };
+    let mut expected = names(DESIGN_2A);
+    expected.extend(names(DESIGN_2A_X86_64));
+    assert_eq!(listed(Writes::Allowed), expected);
+    expected.extend(names(WRITE_FILTER));
+    expected.extend(names(WRITE_FILTER_X86_64));
+    assert_eq!(listed(Writes::Refused), expected);
+    // Each name once: a second entry would be a second list of rules, merged only by the map.
+    assert_eq!(deny_list(OWN, Writes::Refused).len(), expected.len());
+}
+
+/// `FS_IOC_SETFLAGS` (`_IOW('f', 2, long)`) and `FS_IOC_FSSETXATTR` (`_IOW('X', 32, struct fsxattr)`).
+const FS_IOC_SETFLAGS: u64 = 0x4008_6602;
+const FS_IOC_FSSETXATTR: u64 = 0x401c_5820;
+
+#[test]
+fn the_newer_calls_that_change_a_file_are_refused() {
+    let vulkan = programs(OWN, Writes::Allowed).unwrap();
+    let mut calls = vec![
+        ("setxattrat", 463, vec![]),
+        ("removexattrat", 466, vec![]),
+        ("file_setattr", 469, vec![]),
+        (
+            "ioctl FS_IOC_SETFLAGS",
+            libc::SYS_ioctl,
+            vec![3, FS_IOC_SETFLAGS],
+        ),
+        (
+            "ioctl FS_IOC_SETFLAGS, upper bits",
+            libc::SYS_ioctl,
+            vec![3, FS_IOC_SETFLAGS | UPPER],
+        ),
+        (
+            "ioctl FS_IOC_FSSETXATTR",
+            libc::SYS_ioctl,
+            vec![3, FS_IOC_FSSETXATTR],
+        ),
+    ];
+    if cfg!(target_arch = "x86_64") {
+        calls.push(("utime", 132, vec![]));
+    }
+    for (name, nr, args) in calls {
+        assert_eq!(on(nr, &args), EPERM, "{name}");
+        // Only the write filter refuses them: the Vulkan build will write its shader cache.
+        assert_eq!(
+            verdict(&vulkan, &call(nr, &args)),
+            ALLOW,
+            "{name} without the write filter"
+        );
+    }
+}
+
+#[test]
+fn the_newer_calls_that_reach_out_are_refused_and_the_harmless_ones_allowed() {
+    for (name, nr) in [
+        ("process_madvise", 440),
+        ("process_mrelease", 448),
+        ("lsm_set_self_attr", 460),
+        ("open_tree_attr", 467),
+    ] {
+        assert_eq!(on(nr, &[]), EPERM, "{name}");
+    }
+    // Reads, its own memory, its own futexes and Landlock (which the worker applies before the filter).
+    for (name, nr) in [
+        ("faccessat2", 439),
+        ("epoll_pwait2", 441),
+        ("landlock_restrict_self", 446),
+        ("memfd_secret", 447),
+        ("futex_waitv", 449),
+        ("cachestat", 451),
+        ("futex_wait", 455),
+        ("statmount", 457),
+        ("listmount", 458),
+        ("lsm_get_self_attr", 459),
+        ("mseal", 462),
+        ("getxattrat", 464),
+        ("listxattrat", 465),
+        ("file_getattr", 468),
+    ] {
+        assert_eq!(on(nr, &[]), ALLOW, "{name}");
+    }
+}

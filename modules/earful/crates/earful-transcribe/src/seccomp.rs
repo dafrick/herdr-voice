@@ -27,8 +27,25 @@ pub const AUDIT_ARCH_X86_64: u32 = 62 | 0x8000_0000 | 0x4000_0000;
 /// x32 calls carry `AUDIT_ARCH_X86_64` too and differ only by this bit in the call number.
 pub const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
-/// `fchmodat2`, the same number on both targets; not in libc for aarch64 yet.
+/// Calls libc 0.2.191 does not have for both targets yet, from the kernel's generic table (the same numbers on
+/// x86_64 and aarch64): `process_madvise` and `process_mrelease` (5.10, 5.15) act on another process through a pidfd,
+/// `lsm_set_self_attr` (6.8) changes the worker's own security labels, `fchmodat2` (6.6), `setxattrat` and
+/// `removexattrat` (6.13) and `file_setattr` (6.17) change a file, `open_tree_attr` (6.15) is the new mount API.
+const SYS_PROCESS_MADVISE: i64 = 440;
+const SYS_PROCESS_MRELEASE: i64 = 448;
 const SYS_FCHMODAT2: i64 = 452;
+const SYS_LSM_SET_SELF_ATTR: i64 = 460;
+const SYS_SETXATTRAT: i64 = 463;
+const SYS_REMOVEXATTRAT: i64 = 466;
+const SYS_OPEN_TREE_ATTR: i64 = 467;
+const SYS_FILE_SETATTR: i64 = 469;
+/// x86_64's `utime`, older than `utimes`.
+#[cfg(target_arch = "x86_64")]
+const SYS_UTIME: i64 = 132;
+/// `ioctl` requests that change a file's inode flags on a descriptor opened only to read, as `file_setattr` does by
+/// path: `FS_IOC_SETFLAGS` (`_IOW('f', 2, long)`) and `FS_IOC_FSSETXATTR` (`_IOW('X', 32, struct fsxattr)`).
+const FS_IOC_SETFLAGS: u64 = 0x4008_6602;
+const FS_IOC_FSSETXATTR: u64 = 0x401c_5820;
 /// `setpriority`'s `PRIO_PROCESS` and `ioprio_set`'s `IOPRIO_WHO_PROCESS`.
 const PRIO_PROCESS: u64 = 0;
 const IOPRIO_WHO_PROCESS: u64 = 1;
@@ -125,6 +142,8 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
         always("tkill", libc::SYS_tkill),
         always("rt_sigqueueinfo", libc::SYS_rt_sigqueueinfo),
         always("rt_tgsigqueueinfo", libc::SYS_rt_tgsigqueueinfo),
+        always("process_madvise", SYS_PROCESS_MADVISE),
+        always("process_mrelease", SYS_PROCESS_MRELEASE),
         when(
             "kill",
             libc::SYS_kill,
@@ -178,15 +197,9 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
                 other_pid(1, own),
             ],
         ),
-        // No terminal tricks, on the request's low 32 bits as the kernel reads it.
-        when(
-            "ioctl",
-            libc::SYS_ioctl,
-            vec![
-                rule(vec![dword(1, SeccompCmpOp::Eq, libc::TIOCSTI)]),
-                rule(vec![dword(1, SeccompCmpOp::Eq, libc::TIOCLINUX)]),
-            ],
-        ),
+        // No terminal tricks, on the request's low 32 bits as the kernel reads it; with the write filter, no inode
+        // flags either.
+        when("ioctl", libc::SYS_ioctl, ioctl_rules(writes)),
         // No way past the filter or out of the namespace.
         always("io_uring_setup", libc::SYS_io_uring_setup),
         always("io_uring_enter", libc::SYS_io_uring_enter),
@@ -196,6 +209,7 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
         always("mount", libc::SYS_mount),
         always("umount2", libc::SYS_umount2),
         always("open_tree", libc::SYS_open_tree),
+        always("open_tree_attr", SYS_OPEN_TREE_ATTR),
         always("move_mount", libc::SYS_move_mount),
         always("fsopen", libc::SYS_fsopen),
         always("fsconfig", libc::SYS_fsconfig),
@@ -213,6 +227,7 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
         always("finit_module", libc::SYS_finit_module),
         always("delete_module", libc::SYS_delete_module),
         always("personality", libc::SYS_personality),
+        always("lsm_set_self_attr", SYS_LSM_SET_SELF_ATTR),
         always("seccomp", libc::SYS_seccomp),
         when(
             "prctl",
@@ -267,6 +282,9 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
             always("removexattr", libc::SYS_removexattr),
             always("lremovexattr", libc::SYS_lremovexattr),
             always("fremovexattr", libc::SYS_fremovexattr),
+            always("setxattrat", SYS_SETXATTRAT),
+            always("removexattrat", SYS_REMOVEXATTRAT),
+            always("file_setattr", SYS_FILE_SETATTR),
         ]);
         #[cfg(target_arch = "x86_64")]
         {
@@ -285,10 +303,23 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
                 always("lchown", libc::SYS_lchown),
                 always("utimes", libc::SYS_utimes),
                 always("futimesat", libc::SYS_futimesat),
+                always("utime", SYS_UTIME),
             ]);
         }
     }
     list
+}
+
+/// `ioctl`'s rules: the terminal requests, and with the write filter the inode flag requests.
+fn ioctl_rules(writes: Writes) -> Vec<SeccompRule> {
+    let mut requests = vec![libc::TIOCSTI, libc::TIOCLINUX];
+    if writes == Writes::Refused {
+        requests.extend([FS_IOC_SETFLAGS, FS_IOC_FSSETXATTR]);
+    }
+    requests
+        .into_iter()
+        .map(|request| rule(vec![dword(1, SeccompCmpOp::Eq, request)]))
+        .collect()
 }
 
 /// The calls that get `ENOSYS`: `clone3` (its flags are in a struct), and with the write filter `openat2` (so are its
