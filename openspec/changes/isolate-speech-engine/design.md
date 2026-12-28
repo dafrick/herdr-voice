@@ -93,7 +93,8 @@ Steps, in order:
 1. **Started clean.** The service starts it from one long-lived thread of its own (decision 10), with
    `env_clear()` and the allowlist of decision 3, stdin as its end of
    the socket pair (decision 5), stdout to `/dev/null`, stderr to a pipe the service reads (decision 5), the working
-   folder `/`, and the service's pid as an argument (`--service-pid <pid>`, first on its command line).
+   folder `/`, the service's pid as an argument (`--service-pid <pid>`, first on its command line), and the models
+   folder of decision 4 (`--models <folder>`, next), since its environment cannot carry `XDG_DATA_HOME`.
 2. **No inherited descriptors.** Its first act, after checking that it has one thread, is one
    `close_range(3, u32::MAX, 0)` call: every descriptor above stderr goes, whatever leaked into the service from C
    libraries without `O_CLOEXEC` (ALSA and its PipeWire or Pulse plugins, the keyring, D-Bus). The sandbox self-test
@@ -412,7 +413,24 @@ no-new-privileges and the write filter are on. The policy:
   first such model finds the rule in place.
 
 A test-only switch makes the worker apply at most a given ABI, so the tests cover the old-kernel paths on a new
-kernel (decision 12).
+kernel (decision 12). It is `--landlock-abi <n>` after `--models`, in test-mode builds only.
+
+How the worker applies it (task 3.2, and the audit's conditions L1 to L3 in `supply-chain/reviews/sandbox.md`):
+
+- It asks for the rights of the newest ABI `landlock` 0.4.8 knows (10), best effort, so the kernel's own ABI is
+  what applies. The rights above 7 (UDP, connecting to a Unix socket by path) only refuse more, and the CPU worker
+  needs none of them. TCP rules are asked for only from ABI 4 and scopes from ABI 6 (decision 4a).
+- `ready` reports what the kernel's answer (`RestrictionStatus`) says took effect, never that `restrict_self()`
+  returned `Ok`: no ABI and no Landlock entries when the ruleset is not enforced; otherwise the lower of the ABI
+  asked for and the kernel's, with `reads` from ABI 1, `network` from 4 and `scope` from 6. "Landlock filesystem
+  rules" above means `reads` is there.
+- The models folder's rule is built from a descriptor the worker opens itself (`PathFd::new`), and a folder it
+  cannot open refuses to run, on every kernel, so a needed rule is never left out without a word.
+  `path_beneath_rules()`, which drops a path it cannot open, is only for optional rows (the Vulkan build's).
+- `landlock::Erratum::current()` is never called: it is unsound in 0.4.8 on kernels that report an erratum it
+  does not know, agentbox's included. The worker's `clippy.toml` bans it until a delta audit of the release that
+  carries the fix (upstream #153).
+- The test-mode worker also reads its test script's folder (the script and its gates), with the same kind of rule.
 
 **Later, on ABI 8 and above: all threads at once.** Landlock ABI 8 adds `LANDLOCK_RESTRICT_SELF_TSYNC`
 (`all_threads()` in the `landlock` crate), which restricts every thread of the process in one call, as seccomp's

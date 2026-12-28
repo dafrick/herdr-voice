@@ -1,7 +1,7 @@
 //! The worker's first steps (task 3.2, isolate-speech-engine design 2 and 3), seen from outside through its real
 //! binary: a session of its own, tied to the service, no new privileges, no core dump and not dumpable, and a clean
-//! environment. Each test waits for the worker's `ready`, sent after those steps. Inherited descriptors are tested in
-//! `descriptors.rs`, alone in its process.
+//! environment, Landlock by ABI and the system call filter. Each test waits for the worker's `ready`, sent after those
+//! steps. Inherited descriptors are tested in `descriptors.rs`, alone in its process.
 #![cfg(feature = "test-mode")]
 
 mod common;
@@ -25,6 +25,8 @@ fn start(script: &Script) -> (Reaped, UnixStream) {
     let child = Command::new(WORKER)
         .arg("--service-pid")
         .arg(std::process::id().to_string())
+        .arg("--models")
+        .arg(&script.dir)
         .arg("--test-script")
         .arg(&script.file)
         .env_clear()
@@ -90,9 +92,10 @@ fn the_worker_dies_with_the_service() {
     // The shell stands in for the service: it starts the worker with its own pid, prints the worker's, and waits.
     let shell = Command::new("/bin/sh")
         .arg("-c")
-        .arg(r#"exec 3<&0; /usr/bin/env -i "$0" --service-pid $$ --test-script "$1" 0<&3 3<&- >/dev/null & echo $!; exec 3<&- >/dev/null; wait"#)
+        .arg(r#"exec 3<&0; /usr/bin/env -i "$0" --service-pid $$ --models "$2" --test-script "$1" 0<&3 3<&- >/dev/null & echo $!; exec 3<&- >/dev/null; wait"#)
         .arg(WORKER)
         .arg(&file.file)
+        .arg(&file.dir)
         .env_clear()
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::from(pid_writer))
@@ -140,8 +143,19 @@ fn refusal(args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String) {
 fn a_worker_started_by_another_process_refuses_to_run() {
     let file = script("not-parent");
     let script = file.file.to_str().unwrap();
+    let models = file.dir.to_str().unwrap();
     // pid 1 is never this test.
-    let (code, stderr) = refusal(&["--service-pid", "1", "--test-script", script], &[]);
+    let (code, stderr) = refusal(
+        &[
+            "--service-pid",
+            "1",
+            "--models",
+            models,
+            "--test-script",
+            script,
+        ],
+        &[],
+    );
     assert_eq!(code, Some(1));
     assert!(stderr.contains("not the service"), "{stderr}");
 }
@@ -150,6 +164,7 @@ fn a_worker_started_by_another_process_refuses_to_run() {
 fn a_worker_with_environment_variables_refuses_to_run() {
     let file = script("env");
     let script = file.file.to_str().unwrap();
+    let models = file.dir.to_str().unwrap();
     let pid = std::process::id().to_string();
     for var in [
         "TRANSCRIBE_DUMP_DIR",
@@ -158,7 +173,14 @@ fn a_worker_with_environment_variables_refuses_to_run() {
         "HOME",
     ] {
         let (code, stderr) = refusal(
-            &["--service-pid", &pid, "--test-script", script],
+            &[
+                "--service-pid",
+                &pid,
+                "--models",
+                models,
+                "--test-script",
+                script,
+            ],
             &[(var, "")],
         );
         assert_eq!(code, Some(1), "{var}");
@@ -178,12 +200,65 @@ fn the_service_pid_is_required() {
     assert_eq!(refusal(&["--service-pid"], &[]).0, Some(2));
 }
 
-/// The self-test's lines (`<name>: ok` or `<name>: errno <n>`), by name.
-fn self_test() -> std::collections::HashMap<String, String> {
+#[test]
+fn the_models_folder_is_required_and_must_open() {
+    let file = script("no-models");
+    let script = file.file.to_str().unwrap();
+    let pid = std::process::id().to_string();
+    assert_eq!(
+        refusal(&["--service-pid", &pid, "--test-script", script], &[]).0,
+        Some(2)
+    );
+    // A rule the worker needs is never skipped (condition L3): a models folder it cannot open refuses to run, also
+    // where the kernel has no Landlock.
+    for cap in ["0", "1"] {
+        let (code, stderr) = refusal(
+            &[
+                "--service-pid",
+                &pid,
+                "--models",
+                "/nonexistent/earful-models",
+                "--landlock-abi",
+                cap,
+                "--test-script",
+                script,
+            ],
+            &[],
+        );
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(stderr.contains("/nonexistent/earful-models"), "{stderr}");
+    }
+}
+
+/// Whether the running kernel has Landlock, from its list of security modules.
+fn kernel_has_landlock() -> bool {
+    std::fs::read_to_string("/sys/kernel/security/lsm")
+        .expect("the list of security modules, to know whether Landlock is there")
+        .trim()
+        .split(',')
+        .any(|module| module == "landlock")
+}
+
+/// The ABI caps the tests run at (design 12): the kernel's (`None`), and 0, 1 and 3.
+const CAPS: [Option<u32>; 4] = [None, Some(0), Some(1), Some(3)];
+
+fn cap_args(cap: Option<u32>) -> Vec<String> {
+    cap.map(|cap| vec!["--landlock-abi".into(), cap.to_string()])
+        .unwrap_or_default()
+}
+
+/// The self-test's lines (`<name>: ok` or `<name>: errno <n>`), by name, with Landlock at most at `cap`, and a models
+/// folder holding the file it reads.
+fn self_test(cap: Option<u32>) -> std::collections::HashMap<String, String> {
+    let models = script("self-test");
+    std::fs::write(models.dir.join("self-test-model"), "a model").unwrap();
     let (_socket, theirs) = UnixStream::pair().unwrap();
     let out = Command::new(WORKER)
         .arg("--service-pid")
         .arg(std::process::id().to_string())
+        .arg("--models")
+        .arg(&models.dir)
+        .args(cap_args(cap))
         .arg("--self-test")
         .env_clear()
         .stdin(Stdio::from(OwnedFd::from(theirs)))
@@ -203,8 +278,16 @@ fn self_test() -> std::collections::HashMap<String, String> {
 
 #[test]
 fn the_filter_refuses_what_the_worker_must_not_do_and_allows_the_rest() {
-    let results = self_test();
+    for cap in CAPS {
+        the_self_test_at(cap);
+    }
+}
+
+fn the_self_test_at(cap: Option<u32>) {
+    let results = self_test(cap);
     let eperm = format!("errno {}", libc::EPERM);
+    let eacces = format!("errno {}", libc::EACCES);
+    let landlock = kernel_has_landlock() && cap != Some(0);
     for refused in [
         "tcp socket",
         "udp socket",
@@ -222,31 +305,52 @@ fn the_filter_refuses_what_the_worker_must_not_do_and_allows_the_rest() {
         "set the service's limits",
         "make itself dumpable",
     ] {
-        assert_eq!(results.get(refused), Some(&eperm), "{refused}: {results:?}");
+        assert_eq!(
+            results.get(refused),
+            Some(&eperm),
+            "{refused} at {cap:?}: {results:?}"
+        );
     }
-    // No controlling terminal (setsid), so no /dev/tty.
+    // Landlock: no read outside the models folder, and not even a listing of it (design 4).
+    for read in ["read a file outside its folders", "list the models folder"] {
+        let expected = if landlock { eacces.as_str() } else { "ok" };
+        assert_eq!(
+            results.get(read).map(String::as_str),
+            Some(expected),
+            "{read} at {cap:?}: {results:?}"
+        );
+    }
+    // No controlling terminal (setsid), so no /dev/tty; with Landlock, refused before that.
+    let tty = if landlock { libc::EACCES } else { libc::ENXIO };
     assert_eq!(
         results.get("open /dev/tty"),
-        Some(&format!("errno {}", libc::ENXIO)),
-        "{results:?}"
+        Some(&format!("errno {tty}")),
+        "at {cap:?}: {results:?}"
     );
-    for allowed in ["signal itself", "read a file", "start a thread"] {
+    for allowed in [
+        "signal itself",
+        "read a file in the models folder",
+        "start a thread",
+    ] {
         assert_eq!(
             results.get(allowed).map(String::as_str),
             Some("ok"),
-            "{allowed}: {results:?}"
+            "{allowed} at {cap:?}: {results:?}"
         );
     }
-    assert_eq!(results.len(), 19, "{results:?}");
+    assert_eq!(results.len(), 21, "{results:?}");
 }
 
-#[test]
-fn ready_reports_the_filter() {
+/// The worker's `ready` with Landlock at most at `cap`.
+fn ready_at(cap: Option<u32>) -> earful_engine_ipc::message::Ready {
     let file = script("ready");
     let (mut socket, theirs) = UnixStream::pair().unwrap();
     let child = Command::new(WORKER)
         .arg("--service-pid")
         .arg(std::process::id().to_string())
+        .arg("--models")
+        .arg(&file.dir)
+        .args(cap_args(cap))
         .arg("--test-script")
         .arg(&file.file)
         .env_clear()
@@ -258,9 +362,47 @@ fn ready_reports_the_filter() {
     let FromWorker::Ready(ready) = ready(&mut socket) else {
         panic!("not ready")
     };
-    for confined in [Confined::Syscalls, Confined::Writes] {
-        assert!(ready.sandbox.confined.contains(&confined), "{ready:?}");
-    }
     shutdown(&mut socket);
     assert!(child.0.wait().unwrap().success());
+    ready
+}
+
+#[test]
+fn ready_reports_the_filter_and_the_landlock_that_took_effect() {
+    let kernel = ready_at(None);
+    for confined in [Confined::Syscalls, Confined::Writes] {
+        assert!(kernel.sandbox.confined.contains(&confined), "{kernel:?}");
+    }
+    let landlock = |ready: &earful_engine_ipc::message::Ready| {
+        let rules = [Confined::Reads, Confined::Network, Confined::Scope]
+            .into_iter()
+            .filter(|c| ready.sandbox.confined.contains(c))
+            .collect::<Vec<_>>();
+        (ready.sandbox.landlock_abi, rules)
+    };
+    if !kernel_has_landlock() {
+        for cap in CAPS {
+            assert_eq!(landlock(&ready_at(cap)), (None, vec![]), "at {cap:?}");
+        }
+        return;
+    }
+    // The kernel's ABI, as the worker got it; what each ABI brings (design 4): file rules from 1, TCP from 4, scopes
+    // from 6.
+    let (Some(abi), _) = landlock(&kernel) else {
+        panic!("no Landlock on a kernel that has it: {kernel:?}")
+    };
+    let expected = |abi: u32| {
+        let mut rules = vec![Confined::Reads];
+        if abi >= 4 {
+            rules.push(Confined::Network);
+        }
+        if abi >= 6 {
+            rules.push(Confined::Scope);
+        }
+        (Some(abi), rules)
+    };
+    assert_eq!(landlock(&kernel), expected(abi));
+    assert_eq!(landlock(&ready_at(Some(0))), (None, vec![]));
+    assert_eq!(landlock(&ready_at(Some(1))), expected(1));
+    assert_eq!(landlock(&ready_at(Some(3))), expected(abi.min(3)));
 }

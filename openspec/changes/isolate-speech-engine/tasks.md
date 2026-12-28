@@ -89,7 +89,10 @@ push-blocking tests (`nightly-performance`).
     (`--service-pid`), no-new-privileges, no core dump, and a refusal when the environment is not empty (design 3),
     each with its test; then, last, the seccomp filter of design 2a with the write filter (the CPU builds), its
     program checked call by call by a BPF interpreter in the tests, a test-mode `--self-test` (design 12) that tries
-    the forbidden calls a safe API can make, and the real engine run under it in `just model-test`
+    the forbidden calls a safe API can make, and the real engine run under it in `just model-test`; then Landlock
+    for the CPU build (the models folder, from `--models`), between the clean environment and the filter, reported
+    in `ready` from what took effect, with the self-test at the kernel's ABI and capped at 0, 1 and 3. Left: the GPU
+    listing and the Vulkan build's rules (the shader cache, the render nodes), which come with that build
 - [ ] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
   6), met before the worker merges, each with its test first where it can have one:
   - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
@@ -111,7 +114,8 @@ push-blocking tests (`nightly-performance`).
     the deny list appears in the compiled program;
   - S4: seccompiler's `json` feature stays off; `landlock = "=0.4.8"` and `seccompiler = "=0.5.0"` pinned, and
     any version or crates.io owner change, or an advisory, means a re-audit
-  - Done: S1 to S4 for `seccompiler` (S4's `landlock` pin comes with Landlock), with the system call filter of 3.2
+  - Done: S1 to S4 for `seccompiler`, with the system call filter of 3.2; L1 to L3 and S4's `landlock` pin, with
+    Landlock for the CPU build. Left: L3's render node rule, with the Vulkan build
 - [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
 - [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a

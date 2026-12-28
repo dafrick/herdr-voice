@@ -1,5 +1,6 @@
-//! The real engine through the real worker binary, confined: its system call filter on, the models handed over as
-//! open files (task 3.2, design 2a). Runs in `just model-test`, with `EARFUL_MODEL_TEST=1` and the models it fetched to
+//! The real engine through the real worker binary, confined: Landlock on where the kernel has it, with the models'
+//! folder as the one it may read, and its system call filter on, the models handed over as open files (task 3.2,
+//! design 2a, 4). Runs in `just model-test`, with `EARFUL_MODEL_TEST=1` and the models it fetched to
 //! `$XDG_CACHE_HOME/earful-test-models`; skipped otherwise.
 #![cfg(not(feature = "test-mode"))]
 
@@ -123,6 +124,8 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
     let child = Command::new(WORKER)
         .arg("--service-pid")
         .arg(std::process::id().to_string())
+        .arg("--models")
+        .arg(tiny.parent().unwrap())
         .env_clear()
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::null())
@@ -138,6 +141,18 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
     };
     assert!(
         ready.sandbox.confined.contains(&Confined::Syscalls),
+        "{ready:?}"
+    );
+    // With Landlock, the engine reads the model through `/proc/self/fd/<n>`, which the kernel checks against the
+    // file's real place: the models folder (design 4).
+    let landlock = std::fs::read_to_string("/sys/kernel/security/lsm")
+        .unwrap()
+        .trim()
+        .split(',')
+        .any(|module| module == "landlock");
+    assert_eq!(
+        ready.sandbox.confined.contains(&Confined::Reads),
+        landlock,
         "{ready:?}"
     );
     assert!(matches!(w.load(Role::Vad, &vad, 1), FromWorker::Loaded(_)));

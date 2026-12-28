@@ -11,7 +11,7 @@
 //! 7. [`clean_environment`]: nothing from the service's environment.
 //!
 //! Each returns why it failed, and the worker then refuses to run (design 4: these are required everywhere). Landlock
-//! and the system call filter come later (task 3.2).
+//! (`landlock_rules`) and the system call filter (`seccomp`) come after them.
 
 use std::fs::File;
 use std::io;
