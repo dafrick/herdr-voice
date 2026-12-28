@@ -213,6 +213,32 @@ fn the_worker_refuses_a_script_it_cannot_read_and_unknown_arguments() {
         Some(1)
     );
     assert_eq!(status(&["--models", models, "--colour"]), Some(2));
+    // A missing script in a folder that exists reaches the script loader.
+    let missing = std::env::temp_dir().join(format!("earful-missing-{}.json", std::process::id()));
+    let out = Command::new(WORKER)
+        .arg("--service-pid")
+        .arg(&pid)
+        .args(["--models", models, "--test-script"])
+        .arg(&missing)
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{}: No such file", missing.display())),
+        "{stderr}"
+    );
+    // Its folder is one the worker may read under Landlock, so it must be a folder of its own: never relative, never
+    // the root.
+    for script in ["script.json", "tests/script.json", "/script.json"] {
+        assert_eq!(
+            status(&["--models", models, "--test-script", script]),
+            Some(2),
+            "{script}"
+        );
+    }
     assert_eq!(
         status(&["--models", models]),
         Some(2),

@@ -142,9 +142,10 @@ push-blocking tests (`nightly-performance`).
 - [ ] 4.1 The worker client behind `Transcriber`: start from one long-lived supervisor thread with the service's
   pid, `setsid` in the worker, `ready` and version check, preload, jobs, results checked as untrusted, reader and
   writer threads with bounded channels and a write timeout, the worker's stderr through a bounded, sanitised pipe,
-  the open model file sent and checked unchanged after the load (design 2, 5, 7). Tests first with the test-mode
-  worker: model loaded once across dictations; a version mismatch refused; an oversized reply stops the worker; the
-  stderr flood cut and cleaned
+  the open model file sent and checked unchanged after the load (design 2, 5, 7), and the models folder as `--models`,
+  created before the first start (also when no model is downloaded yet), since the worker refuses to run without it.
+  Tests first with the test-mode worker: model loaded once across dictations; a version mismatch refused; an oversized
+  reply stops the worker; the stderr flood cut and cleaned
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
@@ -168,7 +169,10 @@ push-blocking tests (`nightly-performance`).
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
 - [ ] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
-  Vulkan worker runs only with Landlock (design 4). Tests first
+  Vulkan worker runs only with Landlock (design 4): "with Landlock" is `reads` in `ready`. Every model the service
+  passes must resolve beneath the models folder (a file there that links elsewhere fails the load under Landlock,
+  which checks the reopen through `/proc/self/fd/<n>` against the real file), and the folder must exist before the
+  first start. Tests first
 - [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
   protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on"; the
   mod's Save sends `backend` only when the person changed it, and its settings refresh on the note. Tests first, in
