@@ -203,14 +203,41 @@ fn a_hang_answers_nothing_until_it_is_killed() {
     assert!(matches!(w.reply(), Ok(FromWorker::Loaded(_))));
     w.job();
     w.stderr_until("test fault: hang at run");
-    // It hangs: neither a cancel nor `shutdown` gets it out, so it is still running once both are sent. Only
-    // the kill the service would send ends it.
+    // It hangs: neither a cancel nor `shutdown` gets it out. Only the kill the service would send ends it, and
+    // then the channel holds nothing: no `cancelled`, no result, and it did not exit on its own.
     w.checker.sent_cancel(1).unwrap();
     w.control(ToWorker::Cancel { job: 1 });
     w.control(ToWorker::Shutdown {});
-    assert_eq!(w.child.0.try_wait().unwrap(), None);
+    killed_with_nothing_said(w);
+}
+
+/// Kills a worker that should be hanging, and checks that it was: killed by this signal, not exited, and nothing
+/// on its channel.
+fn killed_with_nothing_said(mut w: Worker) {
     w.child.0.kill().unwrap();
-    assert_eq!(w.exit().signal(), Some(libc::SIGKILL));
+    let status = w.child.0.wait().unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
+    let reply = w.reply();
+    // The end of the channel, or a reset when frames sent to it were still unread: no frame either way.
+    let ended = match &reply {
+        Err(Violation::Frame(FrameError::Closed)) => true,
+        Err(Violation::Frame(FrameError::Io(e))) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        _ => false,
+    };
+    assert!(ended, "a frame from a worker that hangs: {reply:?}");
+}
+
+#[test]
+fn a_worker_can_ignore_shutdown_while_idle() {
+    let f = folder(
+        "idle-shutdown",
+        r#"{"faults": [{"at": "shutdown", "fault": "hang"}]}"#,
+    );
+    let mut w = Worker::start(&f);
+    w.ready();
+    w.control(ToWorker::Shutdown {});
+    w.stderr_until("test fault: hang at shutdown");
+    killed_with_nothing_said(w);
 }
 
 #[test]
@@ -259,7 +286,13 @@ fn a_stderr_flood_and_escape_sequences_then_it_goes_on() {
     assert!(w.exit().success());
     let all = reader.join().unwrap();
     assert!(all.len() > 4 << 20, "{} bytes", all.len());
-    assert!(all.contains(&0x1b), "an escape sequence");
+    for byte in [0x1b, 0x9b, 0x00] {
+        assert!(all.contains(&byte), "byte {byte:#04x}");
+    }
+    assert!(
+        String::from_utf8(all).is_err(),
+        "bytes that are not UTF-8, as a C library can write"
+    );
 }
 
 #[test]

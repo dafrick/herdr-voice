@@ -83,7 +83,7 @@ impl Faults {
             }
             Fault::StderrEscapes => {
                 let _ = std::io::stderr().write_all(
-                    b"\x1b[2J\x1b[31mred\x1b[0m \x1b]0;a title\x07 \x08\r\x7f\xc2\x9b31m\n",
+                    b"\x1b[2J\x1b[31mred\x1b[0m \x1b]0;a title\x07 \x08\r\x7f\xc2\x9b31m \x9b31m \x00\n",
                 );
             }
         }
@@ -107,6 +107,7 @@ fn step_name(step: WorkerStep) -> &'static str {
         WorkerStep::Start => "start",
         WorkerStep::Load => "load",
         WorkerStep::Run => "run",
+        WorkerStep::Shutdown => "shutdown",
     }
 }
 
@@ -151,6 +152,10 @@ impl Engine for Scripted {
             // The script says nothing of languages; a scripted Whisper model knows them all.
             multilingual: load.role == Role::Whisper,
         })
+    }
+
+    fn shutdown(&mut self) {
+        self.faults.at(WorkerStep::Shutdown);
     }
 
     fn run(&mut self, _job: &Begin, audio: &[i16], cancel: &Cancel) -> Result<Outcome, RunError> {

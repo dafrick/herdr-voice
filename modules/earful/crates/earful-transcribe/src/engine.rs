@@ -37,4 +37,8 @@ pub trait Engine {
 
     /// Runs one closed segment of `job`: `audio` is its 16 kHz samples.
     fn run(&mut self, job: &Begin, audio: &[i16], cancel: &Cancel) -> Result<Outcome, RunError>;
+
+    /// Called at a `shutdown` while no job runs, just before the loop ends. Nothing to do for a real engine; the
+    /// test-mode one can ignore the `shutdown` there on cue (design 12).
+    fn shutdown(&mut self) {}
 }
