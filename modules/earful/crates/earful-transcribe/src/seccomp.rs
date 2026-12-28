@@ -63,7 +63,10 @@ const CLONE_NEW: [u64; 7] = [
     libc::CLONE_NEWNET as u64,
 ];
 
-/// Whether the worker gets the write filter of design 2a: the CPU builds do, the Vulkan build will not.
+/// Whether the worker gets the content half of the write filter of design 2a (opening to write, creating, removing,
+/// renaming, linking): the CPU builds do; the Vulkan build, which writes render nodes and its shader cache, does not,
+/// and has Landlock for that instead. The metadata half (mode, owner, times, attributes, inode flags), which Landlock
+/// cannot stand in for, is in every build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writes {
     Refused,
@@ -105,7 +108,8 @@ fn flag_set(arg: u8, flag: u64) -> SeccompRule {
     rule(vec![dword(arg, SeccompCmpOp::MaskedEq(flag), flag)])
 }
 
-/// The deny list of design 2a for a worker whose pid is `own`, with the write filter when `writes` is refused.
+/// The deny list of design 2a for a worker whose pid is `own`: with the write filter's metadata half always, and its
+/// content half when `writes` is refused.
 pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
     let always = |name, nr| Denied {
         name,
@@ -197,9 +201,8 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
                 other_pid(1, own),
             ],
         ),
-        // No terminal tricks, on the request's low 32 bits as the kernel reads it; with the write filter, no inode
-        // flags either.
-        when("ioctl", libc::SYS_ioctl, ioctl_rules(writes)),
+        // No terminal tricks and no inode flags, on the request's low 32 bits as the kernel reads it.
+        when("ioctl", libc::SYS_ioctl, ioctl_rules()),
         // No way past the filter or out of the namespace.
         always("io_uring_setup", libc::SYS_io_uring_setup),
         always("io_uring_enter", libc::SYS_io_uring_enter),
@@ -270,21 +273,6 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
             always("unlinkat", libc::SYS_unlinkat),
             always("mkdirat", libc::SYS_mkdirat),
             always("mknodat", libc::SYS_mknodat),
-            always("fchmod", libc::SYS_fchmod),
-            always("fchmodat", libc::SYS_fchmodat),
-            always("fchmodat2", SYS_FCHMODAT2),
-            always("fchown", libc::SYS_fchown),
-            always("fchownat", libc::SYS_fchownat),
-            always("utimensat", libc::SYS_utimensat),
-            always("setxattr", libc::SYS_setxattr),
-            always("lsetxattr", libc::SYS_lsetxattr),
-            always("fsetxattr", libc::SYS_fsetxattr),
-            always("removexattr", libc::SYS_removexattr),
-            always("lremovexattr", libc::SYS_lremovexattr),
-            always("fremovexattr", libc::SYS_fremovexattr),
-            always("setxattrat", SYS_SETXATTRAT),
-            always("removexattrat", SYS_REMOVEXATTRAT),
-            always("file_setattr", SYS_FILE_SETATTR),
         ]);
         #[cfg(target_arch = "x86_64")]
         {
@@ -298,31 +286,55 @@ pub fn deny_list(own: u32, writes: Writes) -> Vec<Denied> {
                 always("rmdir", libc::SYS_rmdir),
                 always("mkdir", libc::SYS_mkdir),
                 always("mknod", libc::SYS_mknod),
-                always("chmod", libc::SYS_chmod),
-                always("chown", libc::SYS_chown),
-                always("lchown", libc::SYS_lchown),
-                always("utimes", libc::SYS_utimes),
-                always("futimesat", libc::SYS_futimesat),
-                always("utime", SYS_UTIME),
             ]);
         }
     }
+
+    // The metadata half, in every build: a file's mode, owner, times and attributes. Landlock has no right for
+    // these (up to ABI 7 at least), so in the Vulkan build, which has no content half, they stay refused here.
+    list.extend([
+        always("fchmod", libc::SYS_fchmod),
+        always("fchmodat", libc::SYS_fchmodat),
+        always("fchmodat2", SYS_FCHMODAT2),
+        always("fchown", libc::SYS_fchown),
+        always("fchownat", libc::SYS_fchownat),
+        always("utimensat", libc::SYS_utimensat),
+        always("setxattr", libc::SYS_setxattr),
+        always("lsetxattr", libc::SYS_lsetxattr),
+        always("fsetxattr", libc::SYS_fsetxattr),
+        always("removexattr", libc::SYS_removexattr),
+        always("lremovexattr", libc::SYS_lremovexattr),
+        always("fremovexattr", libc::SYS_fremovexattr),
+        always("setxattrat", SYS_SETXATTRAT),
+        always("removexattrat", SYS_REMOVEXATTRAT),
+        always("file_setattr", SYS_FILE_SETATTR),
+    ]);
+    #[cfg(target_arch = "x86_64")]
+    list.extend([
+        always("chmod", libc::SYS_chmod),
+        always("chown", libc::SYS_chown),
+        always("lchown", libc::SYS_lchown),
+        always("utimes", libc::SYS_utimes),
+        always("futimesat", libc::SYS_futimesat),
+        always("utime", SYS_UTIME),
+    ]);
     list
 }
 
-/// `ioctl`'s rules: the terminal requests, and with the write filter the inode flag requests.
-fn ioctl_rules(writes: Writes) -> Vec<SeccompRule> {
-    let mut requests = vec![libc::TIOCSTI, libc::TIOCLINUX];
-    if writes == Writes::Refused {
-        requests.extend([FS_IOC_SETFLAGS, FS_IOC_FSSETXATTR]);
-    }
-    requests
-        .into_iter()
-        .map(|request| rule(vec![dword(1, SeccompCmpOp::Eq, request)]))
-        .collect()
+/// `ioctl`'s rules: the terminal requests and the inode flag requests (the metadata half, every build).
+fn ioctl_rules() -> Vec<SeccompRule> {
+    [
+        libc::TIOCSTI,
+        libc::TIOCLINUX,
+        FS_IOC_SETFLAGS,
+        FS_IOC_FSSETXATTR,
+    ]
+    .into_iter()
+    .map(|request| rule(vec![dword(1, SeccompCmpOp::Eq, request)]))
+    .collect()
 }
 
-/// The calls that get `ENOSYS`: `clone3` (its flags are in a struct), and with the write filter `openat2` (so are its
+/// The calls that get `ENOSYS`: `clone3` (its flags are in a struct), and with the content half `openat2` (so are its
 /// open flags).
 pub fn not_implemented(writes: Writes) -> Vec<(&'static str, i64)> {
     let mut list = vec![("clone3", libc::SYS_clone3)];

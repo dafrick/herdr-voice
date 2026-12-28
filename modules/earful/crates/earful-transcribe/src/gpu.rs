@@ -157,7 +157,8 @@ pub fn rows(seen: &Seen, cache: &Path) -> Result<Vec<Row>, String> {
         ("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
         ("XDG_CONFIG_DIRS", "/etc/xdg"),
     ] {
-        let dirs = if seen.var(name).is_some() {
+        // Unset or empty: the loader's defaults, as the loader does.
+        let dirs = if seen.var(name).is_some_and(|v| !v.is_empty()) {
             seen.paths(name)
         } else {
             default.split(':').map(PathBuf::from).collect()
@@ -285,10 +286,15 @@ mod tests {
         }
         assert!(row(&rows, "/home/me/.nix-profile/share").is_none());
         assert!(rows.iter().all(|r| r.path.is_absolute()), "{rows:#?}");
-        // Without the variables, the loader's defaults.
-        let rows = rows_for(&[]);
-        assert!(row(&rows, "/usr/local/share/vulkan").is_some());
-        assert!(row(&rows, "/etc/xdg/vulkan").is_some());
+        // Without the variables, or with them empty, the loader's defaults.
+        for env in [
+            &[][..],
+            &[("XDG_DATA_DIRS", ""), ("XDG_CONFIG_DIRS", "")][..],
+        ] {
+            let rows = rows_for(env);
+            assert!(row(&rows, "/usr/local/share/vulkan").is_some(), "{env:?}");
+            assert!(row(&rows, "/etc/xdg/vulkan").is_some(), "{env:?}");
+        }
     }
 
     fn rows_for(env: &[(&str, &str)]) -> Vec<Row> {

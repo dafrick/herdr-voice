@@ -259,16 +259,27 @@ A deny list with argument checks. Every worker gets:
   kill when the call number is 0x40000000 or more, as libseccomp does (condition S1 of that audit). A test runs the
   program over a `seccomp_data` with an x32 `socket` number and expects the kill. aarch64 has no such mode.
 
-The CPU worker also gets the **write filter**, whether or not Landlock is there, since it writes no file at all:
+The worker also gets the **write filter**, in two halves. Its **metadata half** is in every build, the Vulkan one
+included:
+
+- `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`, `lchown`, `fchownat`, `utime`, `utimensat`,
+  `utimes`, `futimesat`, `setxattr`, `lsetxattr`, `fsetxattr`, `setxattrat`, `removexattr`, `lremovexattr`,
+  `fremovexattr`, `removexattrat` and `file_setattr` refused;
+- `ioctl` with `FS_IOC_SETFLAGS` or `FS_IOC_FSSETXATTR` refused, which change a file's inode flags through a
+  descriptor opened only to read, as `file_setattr` does by path.
+
+Landlock cannot stand in for this half: no ABI up to 7 has a right for a file's mode, owner, times, extended
+attributes or flags, so a process under a ruleset that allows no path at all can still `chmod`, `utime` and
+`setxattr` any file its user owns. Neither GPU driver needs these calls: under `strace -f`, the confined Vulkan
+worker made none of them on agentbox's Intel P630 (ANV) and Quadro M2200 (NVK), with an empty shader cache and with
+a warm one (task 4.3, 2026-12-28).
+
+Its **content half** is in the CPU builds only, whether or not Landlock is there, since they write no file at all:
 
 - `open` and `openat` with `O_WRONLY`, `O_RDWR`, `O_CREAT` or `O_TRUNC` refused; `creat` refused; `openat2`
   returns `ENOSYS` (its flags are in a struct the filter cannot read), so the C library falls back to `openat`;
 - `rename`, `renameat`, `renameat2`, `link`, `linkat`, `symlink`, `symlinkat`, `unlink`, `unlinkat`, `rmdir`,
-  `mkdir`, `mkdirat`, `mknod`, `mknodat`, `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`,
-  `lchown`, `fchownat`, `utime`, `utimensat`, `utimes`, `futimesat`, `setxattr`, `lsetxattr`, `fsetxattr`,
-  `setxattrat`, `removexattr`, `lremovexattr`, `fremovexattr`, `removexattrat` and `file_setattr` refused;
-- `ioctl` with `FS_IOC_SETFLAGS` or `FS_IOC_FSSETXATTR` refused, which change a file's inode flags through a
-  descriptor opened only to read, as `file_setattr` does by path.
+  `mkdir`, `mkdirat`, `mknod` and `mknodat` refused.
 
 The list is checked against the kernel's system call table on each change of it, and was last against 6.18's
 (numbers up to 469): every call added since 5.10 that reaches another process, a file or the mounts is on it. The
@@ -278,8 +289,10 @@ others are reads (`faccessat2`, `getxattrat`, `listxattrat`, `file_getattr`, `st
 applies before the filter, and `quotactl_fd`, which changes nothing without a capability. A test names the list, so
 the code and this section change together.
 
-The Vulkan worker needs to open render nodes read-write, so it cannot have the write filter; it runs only with
-Landlock filesystem rules, and the service uses a CPU build where they are missing (decision 4).
+The Vulkan worker needs to open render nodes read-write and to create, write and remove files in its shader cache,
+so it cannot have the content half; Landlock covers those calls instead. It runs only with Landlock filesystem
+rules, and the service uses a CPU build where they are missing (decision 4). `ready` reports `writes` only for the
+content half, so the Vulkan build leaves it out.
 
 A deny list, not an allowlist: ggml, its thread pool and the GPU drivers make many calls (`ioctl` on the render
 node, `mmap`, `futex`, `clone` for threads) that change with each driver and library version. An allowlist would
@@ -319,7 +332,10 @@ settings of decision 8.
 
 The `VK_*_FILES` variables can make the loader load any driver library the person names. That is within the threat
 model: it is the person's own environment, and the threat this change answers is a hostile model file, not the
-person. They are passed so drivers installed outside the standard folders still work.
+person. They are passed so a driver manifest outside the standard folders is found. Confined, only the manifest
+gets a read rule (decision 4): the driver library it names must be under the library folders of decision 4
+(`/usr/lib*`, `/lib*`, `/nix/store`, `/run/opengl-driver`), and a driver installed elsewhere, such as in the home
+folder, does not load in the worker; the service then uses a CPU build.
 
 So no `TRANSCRIBE_*` variable can reach the engine however the service was started, and no `LD_PRELOAD`,
 `LD_LIBRARY_PATH`, `HOME`, `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`. Without `LD_LIBRARY_PATH`, a machine
@@ -351,7 +367,8 @@ the worker reads nothing from `/sys` or `/proc` for it.
 | What | Access |
 |---|---|
 | The models folder | read files |
-| The Vulkan loader's manifest folders: `/usr/share/vulkan`, `/etc/vulkan`, and `<dir>/vulkan` for each `<dir>` in `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` (never the entries themselves, which can be in the home folder, such as `~/.nix-profile/share` or Flatpak's exports) | read files and folders |
+| The Vulkan loader's manifest folders: `/usr/share/vulkan`, `/etc/vulkan`, and `<dir>/vulkan` for each `<dir>` in `XDG_DATA_DIRS` and `XDG_CONFIG_DIRS` (never the entries themselves, which can be in the home folder, such as `~/.nix-profile/share` or Flatpak's exports); unset or empty, the loader's defaults (`/usr/local/share:/usr/share`, `/etc/xdg`) | read files and folders |
+| Each absolute entry of `VK_DRIVER_FILES`, `VK_ICD_FILENAMES` and `VK_ADD_DRIVER_FILES`, file or folder, as given (decision 3). A folder entry such as `VK_DRIVER_FILES=/home/me` lets the worker read all of it; these come from the service's own environment, and whoever can set that can already `LD_PRELOAD` the service, so this is within decision 3's threat model, as is a `<dir>/vulkan` the person made a link | read files and folders |
 | The system library folders (`/usr/lib*`, `/lib*`; on NixOS `/nix/store` and `/run/opengl-driver`), since a driver `dlopen`s its own dependencies (libLLVM, libdrm, libstdc++, zlib, expat) from there and not only from the folder its manifest names, and on NixOS each of them is its own store path | read files and folders |
 | `/etc/ld.so.cache`, which `ld.so` reads on every `dlopen` | read files |
 | `/sys/dev/char`, `/sys/bus/pci`, the PCI device folders (`/sys/devices/pci*`) and `/sys/devices/system/cpu` (read while the Vulkan driver starts: Mesa's CPU detection) | read files and folders |

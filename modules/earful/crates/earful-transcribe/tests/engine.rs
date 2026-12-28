@@ -202,7 +202,8 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
         eprintln!("skipped: no GPU render node in /dev/dri");
         return;
     }
-    let cache = std::env::temp_dir().join(format!("earful-shader-cache-{}", std::process::id()));
+    let cache =
+        Folder(std::env::temp_dir().join(format!("earful-shader-cache-{}", std::process::id())));
     let (socket, theirs) = UnixStream::pair().unwrap();
     let mut command = Command::new(WORKER);
     command
@@ -212,8 +213,8 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
         .arg(tiny.parent().unwrap())
         .env_clear();
     if vulkan {
-        std::fs::create_dir_all(&cache).unwrap();
-        vulkan_environment(&mut command, &cache);
+        std::fs::create_dir_all(&cache.0).unwrap();
+        vulkan_environment(&mut command, &cache.0);
     }
     let child = command
         .stdin(Stdio::from(OwnedFd::from(theirs)))
@@ -288,9 +289,16 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
     assert!(w.child.wait().unwrap().success());
     if vulkan {
         // The driver kept its compiled programs in the folder it was given, the one it may write (design 8).
-        let written = walk(&cache);
-        std::fs::remove_dir_all(&cache).unwrap();
-        assert!(written > 0, "nothing in the shader cache");
+        assert!(walk(&cache.0) > 0, "nothing in the shader cache");
+    }
+}
+
+/// A folder removed when the test ends, failed or not.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

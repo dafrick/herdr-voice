@@ -157,9 +157,11 @@ pub fn apply(
             .add_rule(PathBeneath::new(folder, AccessFs::ReadFile))
             .map_err(refused)?;
     }
+    // A right newer than the ABI (a render node's `IoctlDev` before ABI 5) is not handled there, so the kernel
+    // does not restrict it either; the crate refuses a rule that names it.
     for (fd, access) in opened {
         created = created
-            .add_rule(PathBeneath::new(fd, access))
+            .add_rule(PathBeneath::new(fd, access & wanted.fs))
             .map_err(refused)?;
     }
     let status = created.restrict_self().map_err(refused)?;
@@ -332,6 +334,25 @@ mod tests {
             ),
             Ok(Achieved::default())
         );
+    }
+
+    #[test]
+    fn a_row_with_rights_newer_than_the_abi_applies_with_what_the_abi_has() {
+        // A render node's `IoctlDev` is ABI 5's: on an older kernel the row gives what that ABI handles.
+        let node = Row {
+            path: std::env::temp_dir(),
+            access: AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::IoctlDev,
+            required: true,
+        };
+        for cap in [1, 3, 4] {
+            let node = node.clone();
+            let achieved = std::thread::spawn(move || {
+                apply(&std::env::temp_dir(), &[], &[node], Some(cap), Ok(1))
+            })
+            .join()
+            .unwrap();
+            assert!(achieved.is_ok(), "ABI {cap}: {achieved:?}");
+        }
     }
 
     #[test]
