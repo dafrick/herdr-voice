@@ -1459,3 +1459,29 @@ fn a_test_mode_build_reports_the_scripts_earful_version_or_a_fixed_default() {
         assert_eq!(reply["result"]["service_version"], "0.1.0");
     });
 }
+
+#[test]
+fn a_dictation_runs_in_the_worker_and_a_crash_there_ends_only_that_one() {
+    // The scripted results come from the test-mode worker (isolate-speech-engine design 12), which aborts at its
+    // first job until the file exists; the next dictation gets a new worker.
+    let script = json!({"version": 1, "transcripts": [{"result": "text", "text": "after the crash"}],
+        "worker": {"faults": [{"at": "run", "fault": "abort", "unless": "crashed-once"}]}});
+    let (env, info) = serve_script("crash", script, None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws).await;
+        assert_eq!(outcome["code"], "error_model", "{outcome}");
+        let detail = outcome["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("the speech engine stopped"), "{detail}");
+        fs::write(env.root.join("crashed-once"), "").unwrap();
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        assert_eq!(idle(&mut ws).await["code"], "returned");
+        assert_eq!(
+            ok(&mut ws, "result.last", json!({})).await["text"],
+            "after the crash"
+        );
+    });
+}

@@ -16,6 +16,7 @@ pub use prompt::initial_prompt;
 pub use script::{Script, ScriptClipboard, ScriptedTranscriber};
 #[cfg(any(test, feature = "test-mode"))]
 pub use whisper::TestOptions;
+pub(crate) use whisper::threads;
 pub use whisper::{WhisperTranscriber, known_language, quiet_logging};
 
 /// The language to transcribe.

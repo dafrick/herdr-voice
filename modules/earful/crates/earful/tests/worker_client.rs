@@ -15,7 +15,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use earful::transcribe::{CancelToken, CheckedFile};
-use earful::worker::{GRACE, SegmentResult, Spawn, Supervisor, Worker, WorkerError, stderr};
+use earful::transcribe::{Language, Request, TranscribeError, Transcriber, Transcript, Vad};
+use earful::worker::{
+    GRACE, Policy, SegmentResult, Setup, Spawn, Supervisor, Worker, WorkerError, WorkerTranscriber,
+    stderr,
+};
 use earful_engine_ipc::message::{Begin, Mode, Role};
 use earful_engine_ipc::{FrameError, Violation};
 
@@ -340,4 +344,165 @@ fn a_job_over_the_limit_is_refused_before_anything_is_sent() {
     let (status, killed) = w.shutdown();
     assert!(status.unwrap().success());
     assert!(!killed);
+}
+
+#[test]
+fn a_worker_that_was_asked_to_leave_takes_no_more_requests() {
+    let f = folder("leaving", "{}");
+    let mut w = start(&f);
+    w.request_shutdown().unwrap();
+    let error = w.run(begin(), &[0; 160], &CancelToken::new()).unwrap_err();
+    assert!(matches!(error, WorkerError::Misuse(_)), "{error:?}");
+    let error = w.load(Role::Whisper, &model(&f), None, 1).unwrap_err();
+    assert!(matches!(error, WorkerError::Misuse(_)), "{error:?}");
+    let (status, killed) = w.shutdown();
+    assert!(status.unwrap().success());
+    assert!(!killed);
+}
+
+/// The service's transcriber over the test-mode worker of `f`'s script.
+fn transcriber(f: &Folder, policy: Policy) -> WorkerTranscriber {
+    WorkerTranscriber::new(Setup {
+        binary: Ok(binary()),
+        models: f.0.join("models"),
+        args: vec!["--test-script".into(), f.0.join("script.json").into()],
+        version: env!("CARGO_PKG_VERSION").into(),
+        policy,
+    })
+    .unwrap()
+}
+
+/// A second of bursts of tone with pauses: sound, as the energy gate hears it (steady tone is not).
+fn tone() -> Vec<f32> {
+    (0..16_000)
+        .map(|i| {
+            if (i / 2400) % 2 == 1 {
+                0.2 * (i as f32 * 0.09).sin()
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+fn request(f: &Folder, audio: Vec<f32>) -> Request {
+    Request {
+        model: CheckedFile::unchecked(f.0.join("model.bin")),
+        audio,
+        language: Language::Auto,
+        vocabulary: vec![],
+        vad: Vad::Off,
+        cancel: CancelToken::new(),
+    }
+}
+
+fn text(result: Result<Transcript, TranscribeError>) -> String {
+    match result {
+        Ok(Transcript::Text(text)) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_model_is_loaded_once_across_dictations() {
+    let f = folder("once", "{}");
+    let t = transcriber(&f, Policy::Engine);
+    // The preload at a dictation's start sends it; the dictations after find it in the same worker.
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    for _ in 0..3 {
+        assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    }
+    assert_eq!((t.starts(), t.loads()), (1, 1));
+}
+
+#[test]
+fn silence_never_reaches_the_worker() {
+    let f = folder("gate", "{}");
+    let t = transcriber(&f, Policy::Engine);
+    assert_eq!(
+        t.transcribe(request(&f, vec![0.0; 16_000])),
+        Ok(Transcript::NoSpeech)
+    );
+    assert_eq!(t.starts(), 0, "the energy gate decided before any worker");
+}
+
+#[test]
+fn a_missing_voice_activity_model_is_a_load_error() {
+    let f = folder("novad", "{}");
+    let t = transcriber(&f, Policy::Engine);
+    let mut r = request(&f, tone());
+    r.vad = Vad::File(CheckedFile::unchecked(f.0.join("ggml-silero.bin")));
+    let error = t.transcribe(r).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .ends_with("the voice activity model is not installed; install a model to add it"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_unknown_language_is_refused_before_the_job() {
+    let f = folder("language", "{}");
+    let t = transcriber(&f, Policy::Engine);
+    let mut r = request(&f, tone());
+    r.language = Language::Code("xx".into());
+    assert_eq!(
+        t.transcribe(r),
+        Err(TranscribeError::Inference("unknown language \"xx\"".into()))
+    );
+}
+
+#[test]
+fn the_scripted_worker_gives_the_scripts_results_and_a_crash_starts_another() {
+    let f = folder(
+        "scripted",
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "crashed-once"}]}"#,
+    );
+    let t = transcriber(&f, Policy::Scripted);
+    // Test mode loads no model and keeps no energy gate: silence still gets the script's text.
+    let error = t.transcribe(request(&f, vec![0.0; 160])).unwrap_err();
+    assert!(
+        error.to_string().contains("the speech engine stopped"),
+        "{error}"
+    );
+    std::fs::write(f.0.join("crashed-once"), "").unwrap();
+    assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "hello");
+    assert_eq!(text(t.transcribe(request(&f, vec![]))), "hello");
+    assert_eq!((t.starts(), t.loads()), (2, 0));
+}
+
+#[test]
+fn a_cancel_reaches_a_job_in_the_worker() {
+    let f = folder("held", "{}");
+    std::fs::remove_file(f.0.join("open")).unwrap();
+    let t = std::sync::Arc::new(transcriber(&f, Policy::Scripted));
+    let r = request(&f, vec![0.0; 160]);
+    let token = r.cancel.clone();
+    let job = std::thread::spawn({
+        let t = std::sync::Arc::clone(&t);
+        move || t.transcribe(r)
+    });
+    token.cancel();
+    assert_eq!(job.join().unwrap(), Err(TranscribeError::Cancelled));
+}
+
+#[test]
+fn a_missing_worker_fails_each_request_with_its_name() {
+    let f = folder("missing", "{}");
+    let t = WorkerTranscriber::new(Setup {
+        binary: Err("earful-transcribe is missing (looked for /x)".into()),
+        models: f.0.join("models"),
+        args: vec![],
+        version: env!("CARGO_PKG_VERSION").into(),
+        policy: Policy::Scripted,
+    })
+    .unwrap();
+    assert_eq!(
+        t.transcribe(request(&f, tone())),
+        Err(TranscribeError::Inference(
+            "the speech engine could not start: earful-transcribe is missing (looked for /x)"
+                .into()
+        ))
+    );
 }

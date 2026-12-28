@@ -750,7 +750,7 @@ fn device_for<D>(cpu_only: bool, gpu: impl FnOnce() -> Option<D>) -> Option<D> {
 
 /// Threads for inference: half the CPUs this process may use ([`threads_for`]). `available_parallelism` counts
 /// those the affinity mask and the cgroup quota allow.
-fn threads() -> i32 {
+pub(crate) fn threads() -> i32 {
     threads_from(std::thread::available_parallelism().ok().map(|n| n.get()))
 }
 

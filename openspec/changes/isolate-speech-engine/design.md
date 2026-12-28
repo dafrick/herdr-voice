@@ -690,7 +690,8 @@ and `earful` refuses a worker that did not come with it (decision 5).
    `earful-transcribe-vulkan` when built with Vulkan) and any FHS-style install;
 3. the same folder as itself: development builds (Cargo's `target/<profile>/`) and `cargo install`.
 
-Test builds may name a worker binary through `Options`; release builds cannot.
+Test builds may name a worker binary through `Options`; release builds cannot. For a test-mode service started as
+its own process, that is `EARFUL_TEST_WORKER`, which only test-mode builds read.
 
 **`cargo install`.** Installing the `earful` package alone installs no worker; `earful` then reports the missing
 worker in `earful version --json` and refuses to transcribe (decision 10a). Earful's README says to install
@@ -876,7 +877,8 @@ Test-first, as every change here:
 - **Tests across packages.** `CARGO_BIN_EXE_*` exists only for a package's own binaries, and `cargo test -p earful`
   does not build another package's binary. The `just` recipes that run Earful's tests (`test`, `model-test`,
   `perf-run`, `journey-run`) build `earful-transcribe` (with `test-mode` where they need it) first; the tests find
-  it in Cargo's target folder through `Options`, and fail with its name when it is missing.
+  it in Cargo's target folder through `Options` (`EARFUL_TEST_WORKER` for a test-mode service in its own process),
+  and fail with its name when it is missing.
 - **Model tests** (`just model-test`): the existing suite, through the worker. Same words, the same no-speech
   baseline, CPU and (by hand, release-blocking as today) the two-GPU machine.
 - **The crash journey**: the person dictates, the scripted worker aborts while transcribing, the mic shows the

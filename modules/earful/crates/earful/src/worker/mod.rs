@@ -7,11 +7,18 @@
 //! - [`Worker`]: one running worker: its `ready` and version check, loads with the model's open file, jobs, cancel
 //!   and `shutdown`, with a reader and a writer thread and bounded channels between them and the caller, and a write
 //!   timeout (design 5);
-//! - [`stderr`]: the worker's stderr, cut, rate-limited and cleaned before it is logged.
+//! - [`stderr`]: the worker's stderr, cut, rate-limited and cleaned before it is logged;
+//! - [`transcriber`]: the service's [`Transcriber`](crate::transcribe::Transcriber) over it, and [`locate`]: where
+//!   the worker is.
 //!
-//! Crashes, deadlines, restarts and the choice of build come later (tasks 4.2, 4.3); this is what they build on.
+//! Crashes, deadlines, backoff and the choice of build come later (tasks 4.2, 4.3); this is what they build on.
 
+mod locate;
 pub mod stderr;
+pub mod transcriber;
+
+pub use locate::{WORKER, locate};
+pub use transcriber::{Policy, Setup, WorkerTranscriber};
 
 use std::ffi::OsString;
 use std::io;
@@ -90,12 +97,14 @@ pub struct Spawn {
 }
 
 /// Why a worker could not do what was asked. After [`WorkerError::Start`], [`WorkerError::Violation`],
-/// [`WorkerError::Write`], [`WorkerError::Changed`] and [`WorkerError::Misuse`] (but a job refused before anything
-/// of it was sent) the worker was killed and is no longer usable; after the others it still is.
+/// [`WorkerError::Write`], [`WorkerError::Changed`] and [`WorkerError::Misuse`] (but a job refused before any of it
+/// was sent, and a request after `shutdown`) the worker was killed and is no longer usable; after the others it
+/// still is.
 #[derive(Debug)]
 pub enum WorkerError {
     /// A request the protocol does not allow: a bug in the service, not the worker, so task 4.2 does not count it as
-    /// a crash. A job too long for the worker is refused with it before any of it is sent, and the worker stays.
+    /// a crash. A job too long for the worker is refused with it before any of it is sent, and the worker stays; a
+    /// request after [`Worker::request_shutdown`] is refused with it too.
     Misuse(&'static str),
     /// It could not be started.
     Start(io::Error),
@@ -275,6 +284,20 @@ impl Worker {
         self.child.id()
     }
 
+    /// Whether it was killed after a failure, and so is no longer usable.
+    pub fn killed(&self) -> bool {
+        self.killed
+    }
+
+    /// A request after `shutdown` is a misuse; the worker is leaving anyway, so it is not killed for it.
+    fn not_leaving(&self) -> Result<(), WorkerError> {
+        if self.shutdown_sent {
+            Err(WorkerError::Misuse("a request after shutdown"))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Kills the worker and waits for it, then returns `error`.
     fn fail(&mut self, error: WorkerError) -> WorkerError {
         self.killed = true;
@@ -345,6 +368,7 @@ impl Worker {
         device: Option<u32>,
         threads: u32,
     ) -> Result<Loaded, WorkerError> {
+        self.not_leaving()?;
         let file = key(model.id());
         let fd = model.try_clone_fd().map_err(WorkerError::Write)?;
         let sent = self.checker().sent_load(role, file, device);
@@ -375,6 +399,7 @@ impl Worker {
         samples: &[i16],
         cancel: &CancelToken,
     ) -> Result<Vec<SegmentResult>, WorkerError> {
+        self.not_leaving()?;
         let job = self.next_job;
         begin.job = job;
         // The whole job is checked before any of it is sent, so a refusal leaves nothing half sent.

@@ -136,7 +136,13 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
                     .gpu_support
                     .then(|| crate::variant::backends_of(true)),
                 catalogue: crate::transcribe::script::catalogue(&script).map_err(invalid)?,
-                deps: crate::session::testmode::scripted(&script, runtime_dir).map_err(invalid)?,
+                deps: crate::session::testmode::scripted_worker(
+                    &script,
+                    runtime_dir,
+                    crate::session::testmode::worker(file, paths.models_dir.clone())
+                        .map_err(invalid)?,
+                )
+                .map_err(invalid)?,
             })
         }
     }

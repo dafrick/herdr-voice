@@ -155,9 +155,17 @@ push-blocking tests (`nightly-performance`).
     `Checker`, a cancel only while its job runs, a job checked whole before any of it is sent, `shutdown` with the
     kill after the grace, the worker killed after a misuse or a model changed during its load, reader and writer
     threads with bounded channels and a write timeout, stderr cut to 512 bytes, 20 lines a second and cleaned), tested
-    in `tests/worker_client.rs` with each fault cue of 3.3. Left for this task: the `Transcriber` over it (the energy
-    gate and prompt stay in the service), finding the worker (design 9) or the one `Options` names, and switching
-    `serve` and test mode to it; "model loaded once across dictations" is tested there
+    in `tests/worker_client.rs` with each fault cue of 3.3.
+  - The `Transcriber` over it is `worker::WorkerTranscriber`: one thread owns the worker, starts it at the first
+    preload or request and again after it died, sends a model only to a worker that does not hold it, and keeps the
+    policy (energy gate, voice activity file, language rule, prompt, no-speech rule) in the service; test mode uses it
+    with the scripted worker and no policy (`Policy::Scripted`). The worker is found as design 9 says
+    (`worker::locate`); a test-mode build takes another from `EARFUL_TEST_WORKER`, which the service tests set to
+    `target/test-worker/`. Tested in `tests/worker_client.rs` (the model loaded once across dictations, silence never
+    reaching the worker, a crash starting another) and `tests/sessions.rs` (a crash ends only its dictation)
+  - Left for this task: the release `serve` still runs the in-process engine. Its switch needs the worker in the
+    release tarball and the Nix package (5.1, 5.2) and the choice of the v3 and Vulkan workers (4.3); switched before
+    them, a release would find no worker, and a GPU build would run on the CPU
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
@@ -211,10 +219,13 @@ push-blocking tests (`nightly-performance`).
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)
-- [ ] 5.3 The `just` recipes that run Earful's tests build `earful-transcribe` first (with `test-mode` where needed),
+- [x] 5.3 The `just` recipes that run Earful's tests build `earful-transcribe` first (with `test-mode` where needed),
   and the tests find it through `Options` (design 12)
-  - `just earful-test` builds the test-mode worker into `target/test-worker/` first (`earful-test-worker-build`),
-    where `tests/worker_client.rs` finds it; `Options` and the journey recipes follow with the switch in 4.1
+  - `just earful-test` builds the test-mode worker into `target/test-worker/` first (`earful-test-worker-build`);
+    `tests/worker_client.rs` finds it there, and the service tests pass it to the test-mode service through
+    `EARFUL_TEST_WORKER`. `earful-test-mode-build` (`journey-run`, `journey-check`) puts it next to the journeys'
+    `earful`, and the journeys' release tarball has it in `libexec/`. `model-test` and `perf-run` build it when their
+    tests go through the worker (6.1, 6.3)
 
 ## 6. Tests across the boundary
 
