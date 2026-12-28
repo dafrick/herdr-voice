@@ -484,7 +484,10 @@ function releaseTree(tag?: string, log: string | null = changelog): string {
     "dist/earful/earful-0.1.0-linux-x86_64.tar.gz": "x86",
     "dist/earful/earful-0.1.0-linux-aarch64.tar.gz": "arm",
   });
-  const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8", env: cleanGitEnv() });
+  // The fixture ignores the machine's git config: a system config with `tag.gpgsign = true` turns `git tag <name>`
+  // into an annotated, signed tag that needs a message, and the tag is never made.
+  const env = { ...cleanGitEnv(), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const git = (...a: string[]) => spawnSync("git", a, { cwd: root, encoding: "utf8", env });
   git("init", "-q");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
   if (tag) git("tag", tag);
