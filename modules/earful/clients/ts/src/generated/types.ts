@@ -609,7 +609,7 @@ export interface Note {
 /**
  * Something worth knowing about a dictation that did not change its outcome.
  */
-export type NoteCode = "joined_lines" | "mic_lost" | "device_fallback" | "unconfirmed";
+export type NoteCode = "joined_lines" | "mic_lost" | "device_fallback" | "unconfirmed" | "gpu_fallback";
 
 /**
  * How the last dictation ended. Holds no text.

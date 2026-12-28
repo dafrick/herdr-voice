@@ -190,6 +190,14 @@ push-blocking tests (`nightly-performance`).
     slowly but steadily never trips it, and the job deadline must start before the audio is sent;
     `WorkerError::Misuse` is a service bug and is not counted as a crash
   - The worker starts with `env_clear()`; the Vulkan worker's variables of design 3 come with `Spawn::env` (4.3)
+  - The GPU crash to CPU, done with 4.8: a crash after `ready` of the Vulkan worker that passed the probe (a signal,
+    an exit, a violation `is_gpu_crash` counts, a broken write; not a deadline, which only clears the shader cache,
+    nor a reply over the budget), while idle, at a load or in a job, moves the service to the CPU worker for its
+    life; the dictation it happened in is transcribed once more there unless it was cancelled, and that retry's
+    crash counts like any other; the service saves `backend = "cpu"` through `Transcriber::on_gpu_fallback`
+    (the server's `config::Store::set`, so the file and `config.get` say it; a failed save is logged and the CPU
+    stays), not when `EARFUL_VARIANT` chose the build (`Builds::forced`); `Transcriber::take_gpu_fallback` puts
+    `gpu_fallback` on the next outcome, whatever its code
   - Part 1 (this PR's split): deadlines on `worker::clock` (the real clock, or `FakeClock` in tests, whose
     `wait_deadlines` is the event that a deadline was set), each for its stage: `ready` 30 s, a load 30 s plus
     250 ms a MiB, a job from before its audio is sent, its audio's length times 3 (`tiny`, `base`), 6 (`small`), 10
@@ -237,9 +245,9 @@ push-blocking tests (`nightly-performance`).
     changes and before and after a model outside the catalogue, and at any start whose marker names no catalogue
     model; `hello`'s `backend` from the transcriber, and "whisper runs on the GPU" logged once a load lands there. Tested with the test-mode worker,
     whose script can now list GPUs in `ready` and answers `vulkan` for a load onto one
-  - Left for part 3: the GPU crash to CPU (with 4.2's part 2, after 4.8's note value); the release `serve`
-    starting the worker (`choice` and `builds` called from `serve`), which waits for 5.1 and 5.2 to install the
-    worker builds; and the CPU features each build was built for (design 13)
+  - Left for part 3: the release `serve` starting the worker (`choice` and `builds` called from `serve`), which
+    waits for 5.1 and 5.2 to install the worker builds, and the CPU features each build was built for (design 13).
+    The GPU crash to CPU is done (4.2, 4.8)
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
@@ -262,11 +270,19 @@ push-blocking tests (`nightly-performance`).
   - Any GGUF model needs `reads` too (design 4), catalogue or not. Today `CheckedFile::open` refuses every GGUF
     file on every system, which is stricter. The change that lets Earful load GGUF files must turn that refusal
     into "only in a worker with `reads`" (the GGUF magic, not the catalogue, decides), with its test
-- [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
+- [x] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
   protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on"; the
   mod's Save sends `backend` only when the person changed it, and its settings refresh on the note. Tests first, in
   Earful and the mod (a popup opened before the crash, then saved, keeps `cpu`); the crash journey of 6.2 covers it
   on the GPU path where the script can say so
+  - Done: `NoteCode::GpuFallback` in protocol 1.5.0 (`compat-check`: a minor). The mod's control says "GPU crashed ·
+    now on CPU" with Settings on a delivered or no-speech outcome that carries it; the popup says under the last
+    result "The GPU engine crashed, so Earful now runs on the CPU. You can switch back under Run on.", reads the
+    settings again when an outcome with the note arrives (keeping a "Run on" the person picked and has not saved),
+    and its Save sends `backend` only when "Run on" differs from the settings Earful returned. Test mode's script
+    has a `gpu_worker` (the test worker plays it with `--test-gpu`), which a test-mode `serve` tries first as a
+    release would, so the settings journey's "The GPU engine crashes" paths run it, with the popup closed and
+    open
 
 ## 5. Builds and release
 

@@ -375,6 +375,17 @@ impl Server {
             Arc::new(move || live.get()),
             handle.stopping(),
         );
+        // The GPU fallback saves `backend = "cpu"`, as a Save of "Run on" would (isolate-speech-engine design 9).
+        let saving = store.clone();
+        engine.on_gpu_fallback(Arc::new(move || {
+            match saving.set_backend_cpu() {
+                Ok(_) => eprintln!("earful: info: saved backend = \"cpu\" after the GPU crash"),
+                Err(e) => eprintln!(
+                    "earful: warning: cannot save backend = \"cpu\" after the GPU crash ({e}); Earful still runs \
+                     on the CPU until it stops"
+                ),
+            }
+        }));
         let shared = Shared {
             hub,
             handle,
@@ -1339,6 +1350,48 @@ mod tests {
         assert_eq!(said(&server), "vulkan");
         *transcriber.0.lock().unwrap() = Some(Backend::Cpu);
         assert_eq!(said(&server), "cpu");
+    }
+
+    /// A transcriber that keeps the GPU fallback hook the server gives it, for the test to call.
+    #[derive(Default)]
+    struct KeepsHook(std::sync::Mutex<Option<crate::transcribe::FallbackHook>>);
+
+    impl crate::transcribe::Transcriber for KeepsHook {
+        fn preload(&self, _: &crate::transcribe::CheckedFile) {}
+        fn transcribe(
+            &self,
+            _: crate::transcribe::Request,
+        ) -> Result<crate::transcribe::Transcript, crate::transcribe::TranscribeError> {
+            Ok(crate::transcribe::Transcript::NoSpeech)
+        }
+        fn on_gpu_fallback(&self, hook: crate::transcribe::FallbackHook) {
+            *self.0.lock().unwrap() = Some(hook);
+        }
+    }
+
+    /// The GPU fallback saves `backend = "cpu"` as a Save of "Run on" would: in the file and in the service's config,
+    /// which `config.get` then returns (isolate-speech-engine design 9).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_gpu_fallback_saves_backend_cpu() {
+        let dir = crate::scratch::Scratch::new("server-gpu-fallback");
+        let file = dir.join("config.toml");
+        let transcriber = Arc::new(KeepsHook::default());
+        let mut options = Options::new(config::defaults());
+        options.config_file = Some(file.clone());
+        options.engine.transcriber = transcriber.clone();
+        let server = Server::bind(options).await.unwrap();
+        let hook = transcriber
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("the server gave a hook");
+        let changed = server.shared.config.watch();
+        hook();
+        assert!(changed.has_changed().unwrap());
+        assert_eq!(server.shared.config.get(), config::load(&file).unwrap());
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("backend = \"cpu\""), "{saved}");
     }
 
     /// A state event that goes out late (a busy machine, here 100 ms between taking the state and sending it)

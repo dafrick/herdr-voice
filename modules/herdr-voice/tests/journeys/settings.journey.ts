@@ -381,6 +381,95 @@ test.describe("J1.6 Settings and the mic", () => {
     });
   });
 
+  // isolate-speech-engine design 9, task 4.8: the GPU engine crashes during a dictation; Earful transcribes it again on
+  // the CPU, saves "Run on" = CPU, and says so.
+  const crashingGpu = (gate?: string) => ({
+    devices: [{ kind: "vulkan", name: "Vulkan0", description: "Scripted GPU" }],
+    faults: [{ at: "run" as const, fault: "abort" as const }],
+    ...(gate ? { start_until: gate } : {}),
+  });
+
+  test("The GPU engine crashes", async ({ herdr, journey, earful }) => {
+    await earful.start({
+      gpu_support: true,
+      gpu_worker: crashingGpu(),
+      audio: { source: "wav", path: earful.writeTone(120), device: "Built-in Microphone" },
+      transcripts: [{ result: "text", text: "Said on the CPU", delay_ms: 300 }],
+      clipboard: { to: "file", path: "clipboard.txt" },
+    });
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("dictate-gpu-crash", "You press Ctrl+Space, speak, and press it again; the GPU engine crashes", { branch: "GPU crash" }, async () => {
+      await herdr.key("space", "Control_L");
+      // Kept: the end of this step must not release the note the crash brings meanwhile.
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await herdr.key("space", "Control_L");
+    });
+    await journey.outcome("gpu-crashed", "The text still arrives, transcribed again on the CPU; the mic says “GPU crashed · now on CPU”, with Settings", async () => {
+      await savedAs(herdr, earful, "backend", "cpu");
+      await expect(herdr).toShowInTerminal(terminal, "> Said on the CPU");
+      await expect(herdr).toShowInMod(mod, "GPU crashed · now on CPU");
+      await expect(herdr).toShowInMod(mod, "Settings");
+    });
+    await journey.you("open-settings-after-crash", "You open the settings", () => openSettings(herdr));
+    await journey.outcome("note-after-crash", "Under the last result: the GPU engine crashed, Earful now runs on the CPU, and how to switch back", async () => {
+      await expect(herdr).toShowInMod(popup, "The GPU engine crashed, so Earful now runs on the CPU. You can switch back under Run on.");
+    });
+    await journey.you("scroll-to-run-on", "You scroll down to “Run on”", async () => {
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+    });
+    await journey.check("run-on-cpu-after-crash", "“Run on” says CPU, saved for the next starts too", async () => {
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+      await expect(herdr).toShowInMod(popup, "Now on the CPU");
+    });
+  });
+
+  test("The GPU engine crashes while the settings are open", async ({ herdr, journey, earful }) => {
+    // The popup was opened before the crash, showing Automatic: it reads the settings again, so a Save from it
+    // cannot put the GPU back.
+    await earful.start({
+      gpu_support: true,
+      gpu_worker: crashingGpu("gpu-starts"),
+      audio: { source: "wav", path: earful.writeTone(120), device: "Built-in Microphone" },
+      transcripts: [{ result: "text", text: "Said on the CPU", delay_ms: 300 }],
+      clipboard: { to: "file", path: "clipboard.txt" },
+    });
+    const terminal = await agentReady(herdr, journey);
+    await journey.you("dictate-then-settings", "You dictate, and open the settings while it transcribes", { branch: "GPU crash, settings open" }, async () => {
+      await herdr.key("space", "Control_L");
+      // Kept: the end of this step must not release the note the crash brings meanwhile.
+      await expect(herdr).toShowInMod(mod, "recording", { keep: true });
+      await herdr.key("space", "Control_L");
+      await openSettings(herdr);
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 5);
+    });
+    await journey.check("run-on-automatic-before-crash", "“Run on” says Automatic", async () => {
+      await expect(herdr).toShowInMod(popup, "run-on:Automatic");
+    });
+    await journey.service("gpu-crashes-settings-open", "The GPU engine starts, and crashes", () => earful.release("gpu-starts"));
+    await journey.outcome("settings-follow-crash", "The text arrives; the mic says “GPU crashed · now on CPU”, and the open settings now say CPU", async () => {
+      await savedAs(herdr, earful, "backend", "cpu");
+      await expect(herdr).toShowInTerminal(terminal, "> Said on the CPU");
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+      await expect(herdr).toShowInMod(mod, "GPU crashed · now on CPU");
+    });
+    await journey.you("scroll-up-after-crash", "You scroll up to the last result", async () => {
+      for (let i = 0; i < 10; i++) await herdr.click(LIMIT_FIELD[0], 465, 4);
+    });
+    await journey.check("note-in-open-settings", "Under it: the GPU engine crashed, Earful now runs on the CPU, and how to switch back", async () => {
+      await expect(herdr).toShowInMod(popup, "The GPU engine crashed, so Earful now runs on the CPU. You can switch back under Run on.");
+    });
+    await journey.you("save-after-crash", "You change the recording limit to 90 and press Enter", async () => {
+      await typeLimit(herdr, "90");
+      await herdr.key("Return");
+      await expect(herdr).toShowInMod(popup, "Saved ✓", { keep: true });
+    });
+    await journey.outcome("saved-keeps-cpu", "90 seconds is saved, and “Run on” stays CPU: the Save did not put the GPU back", async () => {
+      await savedAs(herdr, earful, "limit_s", 90);
+      await savedAs(herdr, earful, "backend", "cpu");
+      await expect(herdr).toShowInMod(popup, "run-on:CPU");
+    });
+  });
+
   test("Run on without GPU support", async ({ herdr, journey, earful }) => {
     // Review of #132: an Earful built without GPU support (Nix, development) offers no choice that can't work.
     await start(earful, "Unused");

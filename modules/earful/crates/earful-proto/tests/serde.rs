@@ -78,7 +78,13 @@ fn every_outcome_note_and_reason_name() {
         "error_internal"
     ]);
     round_trip::<Vec<OutcomeCode>>(codes);
-    round_trip::<Vec<NoteCode>>(json!(["joined_lines", "mic_lost", "device_fallback"]));
+    round_trip::<Vec<NoteCode>>(json!([
+        "joined_lines",
+        "mic_lost",
+        "device_fallback",
+        "unconfirmed",
+        "gpu_fallback"
+    ]));
     round_trip::<Vec<Reason>>(json!([
         "target_gone",
         "insert_failed",

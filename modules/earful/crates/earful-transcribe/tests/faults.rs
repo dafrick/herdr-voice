@@ -61,6 +61,11 @@ struct Worker {
 
 impl Worker {
     fn start(folder: &Folder) -> Worker {
+        Worker::start_with(folder, &[])
+    }
+
+    /// [`Worker::start`] with `more` arguments after the script.
+    fn start_with(folder: &Folder, more: &[&str]) -> Worker {
         let (socket, theirs) = UnixStream::pair().unwrap();
         let mut child = Command::new(WORKER)
             .arg("--service-pid")
@@ -69,6 +74,7 @@ impl Worker {
             .arg(&folder.0)
             .arg("--test-script")
             .arg(folder.0.join("script.json"))
+            .args(more)
             .env_clear()
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
@@ -366,4 +372,37 @@ fn a_script_can_list_gpus_and_a_load_onto_one_says_vulkan() {
     assert_eq!(loaded.backend, earful_engine_ipc::message::Backend::Vulkan);
     w.control(ToWorker::Shutdown {});
     assert!(w.exit().success());
+}
+
+/// `--test-gpu` plays the script's `gpu_worker` instead of its `worker`, so one script gives a test-mode service both
+/// its GPU and its CPU worker (task 4.8's journey).
+#[test]
+fn with_test_gpu_the_worker_plays_the_scripts_gpu_worker() {
+    let f = folder("test-gpu", "{}");
+    let script = std::fs::read_to_string(f.0.join("script.json")).unwrap();
+    let gpu = r#", "gpu_worker": {"devices": [{"kind": "vulkan", "name": "Vulkan0", "description": "Scripted GPU"}]}}"#;
+    std::fs::write(
+        f.0.join("script.json"),
+        format!("{}{gpu}", script.trim_end().strip_suffix('}').unwrap()),
+    )
+    .unwrap();
+    let mut w = Worker::start_with(&f, &["--test-gpu"]);
+    let Ok(FromWorker::Ready(ready)) = w.reply() else {
+        panic!("no ready");
+    };
+    assert_eq!(ready.devices.len(), 1, "the GPU worker's devices");
+    w.control(ToWorker::Shutdown {});
+    assert!(w.exit().success());
+    // Without it, the plain worker, which lists none.
+    let mut w = Worker::start(&f);
+    let Ok(FromWorker::Ready(ready)) = w.reply() else {
+        panic!("no ready");
+    };
+    assert!(ready.devices.is_empty());
+    w.control(ToWorker::Shutdown {});
+    assert!(w.exit().success());
+    // A script without a GPU worker is refused with the flag.
+    let plain = folder("test-gpu-none", "{}");
+    let w = Worker::start_with(&plain, &["--test-gpu"]);
+    assert!(!w.exit().success());
 }

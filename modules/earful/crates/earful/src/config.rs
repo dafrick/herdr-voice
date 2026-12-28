@@ -537,6 +537,15 @@ impl Store {
         &self.inner.catalogue
     }
 
+    /// Saves `backend = "cpu"`, as a Save of "Run on" would: after the GPU speech engine crashed
+    /// (isolate-speech-engine design 9).
+    pub fn set_backend_cpu(&self) -> Result<Config, ConfigError> {
+        self.set(ConfigPatch {
+            backend: Some(BackendChoice::Cpu),
+            ..ConfigPatch::default()
+        })
+    }
+
     /// Applies `patch`, validates the result, writes it and then publishes it. Nothing changes when the result
     /// is not valid or cannot be written. Whether a dictation is active is the caller's check.
     ///

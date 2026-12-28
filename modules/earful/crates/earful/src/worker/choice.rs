@@ -37,6 +37,8 @@ pub struct Plan {
     /// Whether a Vulkan probe that fails is worth a warning: a GPU was asked for (`backend = gpu`, or
     /// `EARFUL_VARIANT=vulkan`).
     pub gpu_asked: bool,
+    /// Whether `EARFUL_VARIANT` chose the build, so a GPU crash saves no `backend` (design 9).
+    pub forced: bool,
 }
 
 /// The fastest CPU build on `host`.
@@ -58,6 +60,7 @@ pub fn plan(host: &impl Host, forced: Option<Variant>, setting: BackendChoice) -
         why,
         warn,
         gpu_asked,
+        forced: forced.is_some(),
     };
     match forced {
         Some(v) if !host.has(v) => plan(
@@ -153,6 +156,7 @@ pub fn builds(
         gpu,
         cpu,
         gpu_asked: plan.gpu_asked,
+        forced: plan.forced,
     };
     (builds, note)
 }
@@ -180,6 +184,7 @@ mod tests {
             why: "",
             warn: false,
             gpu_asked: false,
+            forced: false,
         };
         let env = |name: &str| (name == "VK_ICD_FILENAMES").then(|| OsString::from("/icd.json"));
         let (b, note) = builds(
@@ -307,5 +312,8 @@ mod tests {
         );
         assert_eq!(tried(missing), (None, Variant::Baseline));
         assert!(missing.warn);
+        // A GPU crash then leaves `backend` alone (design 9); the setting's own choice does not.
+        assert!(plan(&all(true), Some(Variant::Vulkan), BackendChoice::Auto).forced);
+        assert!(!plan(&all(true), None, BackendChoice::Gpu).forced);
     }
 }

@@ -293,6 +293,16 @@ fn the_worker_faults_parse_with_their_gates_beside_the_script() {
     );
     assert_eq!(s.worker.faults.len(), 7);
     assert_eq!(parse(r#"{"version": 1}"#).worker, ScriptWorker::default());
+    // The GPU worker's gates are beside the script too.
+    let gpu = parse(
+        r#"{"version": 1, "gpu_worker": {"start_until": "gpu-go",
+            "faults": [{"at": "run", "fault": "abort", "unless": "fixed"}]}}"#,
+    )
+    .gpu_worker
+    .unwrap();
+    assert_eq!(gpu.start_until, Some(Path::new("/x/gpu-go").into()));
+    assert_eq!(gpu.faults[0].unless, Some(Path::new("/x/fixed").into()));
+    assert_eq!(parse(r#"{"version": 1}"#).gpu_worker, None);
     assert!(
         Script::parse(
             r#"{"version": 1, "worker": {"faults": [{"at": "never", "fault": "abort"}]}}"#,

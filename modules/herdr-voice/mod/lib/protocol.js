@@ -2,7 +2,7 @@
 // Do not edit; run `just mod-protocol-gen`.
 
 /** The protocol version of the schema these tables come from. `hello` asks for `NEEDED_PROTOCOL` (earful.js). */
-export const PROTOCOL_VERSION = "1.4.1";
+export const PROTOCOL_VERSION = "1.5.0";
 
 /** Every method, with the names of its params and which of them are required. */
 export const METHODS = {
@@ -60,7 +60,7 @@ export const ENUMS = {
   ErrorCode: ["protocol_too_old","protocol_too_new","busy","session_not_found","target_not_found","sink_unavailable","error_model","no_result","clipboard_unavailable","model_not_found","invalid_config"],
   ModelProgressState: ["downloading","verifying","installed","failed","cancelled"],
   Need: ["model"],
-  NoteCode: ["joined_lines","mic_lost","device_fallback","unconfirmed"],
+  NoteCode: ["joined_lines","mic_lost","device_fallback","unconfirmed","gpu_fallback"],
   OutcomeCode: ["inserted","returned","copied","fallback_copied","kept","no_speech","cancelled","error_no_mic","error_mic","error_model","error_internal"],
   Reason: ["target_gone","insert_failed","too_large","clipboard_unavailable"],
   SessionState: ["starting","recording","transcribing","delivering"],

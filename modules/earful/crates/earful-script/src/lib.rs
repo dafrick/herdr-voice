@@ -108,6 +108,11 @@ pub struct Script {
     /// service's tests can see a crash, a hang, a broken reply or a slow start. The service itself ignores it.
     #[serde(default)]
     pub worker: ScriptWorker,
+    /// The GPU worker of a test-mode service, when there is one: a worker started with `--test-gpu` plays it
+    /// instead of `worker`, which then plays the CPU one (isolate-speech-engine task 4.8). Give it `devices`, so
+    /// its `ready` passes the probe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_worker: Option<ScriptWorker>,
 }
 
 /// The test-mode worker's cues (`worker`).
@@ -360,14 +365,15 @@ impl Script {
         {
             *gate = base.join(&*gate);
         }
-        let worker = &mut script.worker;
-        for gate in worker
-            .start_until
-            .iter_mut()
-            .chain(worker.faults.iter_mut().filter_map(|f| f.unless.as_mut()))
-            .filter(|gate| gate.is_relative())
-        {
-            *gate = base.join(&*gate);
+        for worker in std::iter::once(&mut script.worker).chain(script.gpu_worker.as_mut()) {
+            for gate in worker
+                .start_until
+                .iter_mut()
+                .chain(worker.faults.iter_mut().filter_map(|f| f.unless.as_mut()))
+                .filter(|gate| gate.is_relative())
+            {
+                *gate = base.join(&*gate);
+            }
         }
         for result in &mut script.transcripts {
             if let ScriptedResult::Text {

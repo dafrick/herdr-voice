@@ -473,6 +473,11 @@ impl Engine {
         self.inner.deps.sinks.available()
     }
 
+    /// Gives the transcriber what to call at the GPU fallback ([`Transcriber::on_gpu_fallback`]).
+    pub fn on_gpu_fallback(&self, hook: crate::transcribe::FallbackHook) {
+        self.inner.deps.transcriber.on_gpu_fallback(hook);
+    }
+
     /// What the transcriber says the Whisper model runs on, if it knows ([`Transcriber::backend`]).
     pub fn backend(&self) -> Option<earful_proto::types::Backend> {
         self.inner.deps.transcriber.backend()

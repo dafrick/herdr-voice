@@ -1187,7 +1187,8 @@ fn a_gpu_crash_clears_the_cache() {
     t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
     assert!(hang::wait(|| t.loads() == 1));
     std::fs::write(cache.folder().join("program"), "compiled").unwrap();
-    assert!(t.transcribe(request(&f, tone())).is_err());
+    // The dictation is retried on the CPU (design 9), so it does not fail.
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
     assert!(!cache.folder().join("program").exists());
     assert_eq!(cache.model(), None);
 }
@@ -1440,4 +1441,148 @@ fn a_first_start_for_the_voice_activity_model_keeps_no_other_catalogue_models_pr
     assert!(!cache.folder().join("program").exists());
     assert_eq!(cache.model().as_deref(), Some("other.bin"));
     assert_eq!(t.starts(), 2);
+}
+
+// The GPU fallback (design 9, 10; task 4.8): one GPU crash moves the service to the CPU for its life, retries that
+// dictation there once, asks for `backend = "cpu"` to be saved unless `EARFUL_VARIANT` chose the build, and leaves a
+// `gpu_fallback` note for the next outcome. A deadline is not a crash for this.
+
+/// Counts the calls of a transcriber's fallback hook.
+fn hooked(t: &WorkerTranscriber) -> Arc<std::sync::atomic::AtomicU32> {
+    let saved = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = Arc::clone(&saved);
+    t.on_gpu_fallback(Arc::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    saved
+}
+
+fn calls(saved: &std::sync::atomic::AtomicU32) -> u32 {
+    saved.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_gpu_crash_in_a_dictation_retries_it_on_the_cpu_for_good() {
+    let f = folder("gpu-fallback", "{}");
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "run", "fault": "abort"}]}"#);
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    assert!(!t.take_gpu_fallback());
+    assert!(
+        text(t.transcribe(request(&f, tone()))).contains("hello"),
+        "the CPU worker's text"
+    );
+    let line = line_with(&rx, "GPU speech engine crashed");
+    assert!(line.starts_with("earful: warning: "), "{line}");
+    assert_eq!(t.starts(), 2, "the GPU worker, then the CPU one");
+    assert_eq!(calls(&saved), 1, "backend = cpu is saved");
+    assert_eq!(t.on(), Backend::Cpu);
+    // The note, once: for the outcome of this dictation.
+    assert!(t.take_gpu_fallback());
+    assert!(!t.take_gpu_fallback());
+    // For the rest of the service's life: a new worker is a CPU one, and nothing more is saved.
+    signal(t.last_pid().unwrap(), rustix::process::Signal::KILL);
+    until_ended(t.last_pid().unwrap());
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!(t.starts(), 3);
+    assert_eq!(calls(&saved), 1);
+    assert!(!t.take_gpu_fallback());
+}
+
+#[test]
+fn a_build_earful_variant_chose_runs_on_the_cpu_without_saving_but_still_notes_it() {
+    let f = folder("gpu-forced", "{}");
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "run", "fault": "abort"}]}"#);
+    let (mut setup, _rx) = setup(&f, Policy::Engine, Arc::new(RealClock::new()));
+    let mut args: Vec<std::ffi::OsString> = vec!["--test-script".into()];
+    args.push(f.0.join("gpu.json").into());
+    if let Ok(builds) = &mut setup.builds {
+        builds.gpu = Some(Build::new(binary(), args));
+        builds.forced = true;
+    }
+    let t = WorkerTranscriber::new(setup).unwrap();
+    let saved = hooked(&t);
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!(calls(&saved), 0, "the config does not decide the build");
+    assert!(t.take_gpu_fallback());
+}
+
+#[test]
+fn a_gpu_crash_at_a_load_moves_to_the_cpu_and_the_next_dictation_carries_the_note() {
+    let f = folder("gpu-load-crash", "{}");
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "load", "fault": "abort"}]}"#);
+    let (t, _rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| calls(&saved) == 1));
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert!(t.take_gpu_fallback());
+    assert_eq!(t.starts(), 2);
+}
+
+#[test]
+fn a_cpu_crash_is_no_gpu_fallback() {
+    let f = folder(
+        "cpu-crash",
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "fixed"}]}"#,
+    );
+    let t = transcriber(&f, Policy::Engine);
+    let saved = hooked(&t);
+    assert!(
+        t.transcribe(request(&f, tone())).is_err(),
+        "no retry on the same build"
+    );
+    assert_eq!(t.starts(), 1);
+    assert_eq!(calls(&saved), 0);
+    assert!(!t.take_gpu_fallback());
+}
+
+#[test]
+fn the_retry_on_the_cpu_runs_once_and_its_crash_counts() {
+    let f = folder(
+        "gpu-and-cpu-crash",
+        r#"{"faults": [{"at": "run", "fault": "abort"}]}"#,
+    );
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "run", "fault": "abort"}]}"#);
+    let (t, _rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    let error = t.transcribe(request(&f, tone())).unwrap_err();
+    assert!(error.to_string().contains("stopped"), "{error}");
+    assert_eq!(t.starts(), 2, "one retry");
+    assert_eq!(calls(&saved), 1);
+    assert!(
+        t.take_gpu_fallback(),
+        "the note goes with the failed outcome too"
+    );
+}
+
+#[test]
+fn a_gpu_worker_past_its_deadline_is_no_gpu_fallback() {
+    let f = folder("gpu-slow", "{}");
+    with_gpu(
+        &f,
+        GPU,
+        r#"{"faults": [{"at": "run", "fault": "hang", "unless": "fixed"}]}"#,
+    );
+    let clock = Arc::new(FakeClock::new());
+    let (t, rx, _) = gpu_transcriber_on(
+        &f,
+        &[],
+        Policy::Engine,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
+    let saved = hooked(&t);
+    let job = in_thread(&t, request(&f, tone()));
+    until(&rx, "test fault: hang at run");
+    // `ready`'s, the load's and the job's deadlines.
+    deadlines(&clock, 3);
+    clock.advance(job_within(16_000 * 60, Path::new("model.bin")));
+    let error = joined(job).unwrap_err();
+    assert!(error.to_string().contains("took too long"), "{error}");
+    assert_eq!(t.starts(), 1, "no retry on the CPU");
+    assert_eq!(calls(&saved), 0);
+    assert!(!t.take_gpu_fallback());
+    // The GPU is still the worker.
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
 }

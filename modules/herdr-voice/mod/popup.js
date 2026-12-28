@@ -16,7 +16,7 @@ import { Reconnects, connectEarful, dataHome, helloTime, loadSettings, reconnect
 import { JOURNEY } from "./lib/journey.js";
 import { EarfulUpdate, lockPath, parseLock, stopService, updateOffer } from "./lib/install.js";
 import { CONNECTION_CLOSED } from "./lib/rpc.js";
-import { ERROR, EVENT, OUTCOME, REASON, TOPIC } from "./lib/known.js";
+import { ERROR, EVENT, NOTE, OUTCOME, REASON, TOPIC } from "./lib/known.js";
 import { NOTICE, PlacementError, micIn, placeMic } from "./lib/placement.js";
 import { insertAgain } from "./lib/result.js";
 import { COACH, coachAt } from "./lib/practice.js";
@@ -27,7 +27,7 @@ import { HEARTBEAT_MS, POPUP_OPEN_KEY, PRACTICE_KEY, PRACTICE_MS, popupLease, po
 import { KeyError, keyChoices, keyErrorText, keyLabel, writeToggleKey } from "./lib/keys.js";
 import { footerLines } from "./lib/footer.js";
 import { downloadFailure } from "./lib/practice.js";
-import { BACKEND_CHOICES, NO_GPU_SUPPORT, gpuSupport, FLASH_MS, FOOTER_MS, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
+import { BACKEND_CHOICES, GPU_FALLBACK, NO_GPU_SUPPORT, afterGpuFallback, backendToSave, fellBack, gpuSupport, FLASH_MS, FOOTER_MS, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, limitError, languageName, modelChoices, questionLines, rulesToText, saveErrorText, textToRules, textToVocabulary, unsavedChanges, withClear } from "./lib/settings.js";
 
 /** In journeys the popup records the words it shows here, for `expect(herdr).toShowInMod("herdr-voice/popup", ...)`. */
 const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
@@ -46,6 +46,13 @@ const UNCONFIRMED = {
 
 /** Why the last result was not inserted, for the popup (ADR 0012: the reason is shown on request). */
 export function outcomeNote(outcome) {
+  const gpu = (outcome?.notes ?? []).some((n) => n.code === NOTE.gpu_fallback) ? GPU_FALLBACK : null;
+  const other = deliveryNote(outcome);
+  return other && gpu ? `${other}. ${gpu}` : (other ?? gpu);
+}
+
+/** Why the last result was not inserted, if it was not. */
+function deliveryNote(outcome) {
   const why = {
     [REASON.target_gone]: "its pane had closed",
     [REASON.insert_failed]: "the paste failed",
@@ -116,6 +123,8 @@ export class Popup {
     this.backends = null;
     /** After a Save that changed `backend`: "restarting" while Earful restarts, "pending" while it waits to. */
     this.backendStep = null;
+    /** The outcome whose `gpu_fallback` note the popup has acted on (afterGpuFallback). */
+    this.fallbackSeen = null;
     /** The protocol the connected Earful reported in `hello`. */
     this.protocol = null;
     this.languageCode = "auto";
@@ -925,6 +934,11 @@ export class Popup {
           cx.spawn(async (cx) => {
             client.on(EVENT["event.state"], (state) => {
               this.sessions = state?.sessions ?? [];
+              // Earful moved to the CPU and saved it: the settings shown are read again (task 4.8).
+              if (fellBack(state?.last_outcome, this.fallbackSeen)) {
+                this.fallbackSeen = state.last_outcome.id;
+                cx.spawn(async (cx) => this.afterGpuFallback(client, cx));
+              }
               cx.notify();
             });
             client.on(EVENT["event.models"], (progress) => {
@@ -972,6 +986,8 @@ export class Popup {
         throw e;
       });
       this.sessions = state?.sessions ?? [];
+      // Settings read now already hold what an earlier GPU fallback saved.
+      this.fallbackSeen = state?.last_outcome?.id ?? null;
       this.result = result;
       this.devices = devices;
       this.models = models;
@@ -1158,6 +1174,25 @@ export class Popup {
     }
   }
 
+  /**
+   * After an outcome with `gpu_fallback`: Earful runs on the CPU and saved `backend = "cpu"`, so the popup reads the
+   * settings again and shows it, keeping a "Run on" the person picked and has not saved, and the last result with
+   * its note (isolate-speech-engine design 9).
+   */
+  async afterGpuFallback(client, cx) {
+    try {
+      const [fresh, result] = await Promise.all([client.call("config.get", {}), client.call("result.last", {}).catch(() => this.result)]);
+      const next = afterGpuFallback({ config: this.config, choice: this.backendChoice, fresh });
+      this.config = next.config;
+      this.backendChoice = next.choice;
+      this.running = "cpu";
+      if (result) this.result = result;
+    } catch (e) {
+      console.error(`herdr-voice: couldn't read the settings after the GPU fallback: ${e?.message ?? e}`);
+    }
+    cx.notify();
+  }
+
   setConfig(config) {
     this.config = config;
     this.device = config.device;
@@ -1240,8 +1275,9 @@ export class Popup {
     };
     if (Number.isFinite(limit) && limit > 0) patch.limit_s = Math.round(limit);
     if (this.clearShown()) patch.clipboard_clear_s = this.clearS;
-    if (this.backendChoosable()) patch.backend = this.backendChoice;
-    const backendBefore = this.backendChoosable() ? this.config?.backend : undefined;
+    const backend = backendToSave({ choosable: this.backendChoosable(), choice: this.backendChoice, config: this.config });
+    if (backend !== undefined) patch.backend = backend;
+    const backendBefore = backend !== undefined ? this.config?.backend : undefined;
     let saved = false;
     try {
       // A connection that closed under Save is made again, and Save runs again only if it was never sent: one sent

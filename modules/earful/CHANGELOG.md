@@ -6,6 +6,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ### Changes since 0.1.2
 
+- The WebSocket protocol is 1.5.0: a new note, `gpu_fallback`, says the GPU speech engine crashed, so Earful runs on
+  the CPU and saved `backend = "cpu"`. Clients of 1.0 to 1.4 still work; they skip a note they do not know. This
+  release does not send it yet: it comes with the separate speech engine process.
 - A model download whose server sends no length and more bytes than the model is always refused. Before, it was
   sometimes installed, when the bytes after the model's size came in a later read than the model's last bytes. A
   whole model whose response never ends is installed once the read times out or the stall watchdog ends it (up to

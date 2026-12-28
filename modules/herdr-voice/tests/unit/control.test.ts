@@ -74,6 +74,19 @@ test("outcomes: none on success or cancel; the fallbacks say where the text went
   assert.equal(out("something_new").text, "Dictation failed");
 });
 
+test("after the GPU engine crashed, the control says Earful runs on the CPU and opens the settings", () => {
+  // isolate-speech-engine design 9: the retried dictation was delivered; the note wins over the others, once.
+  for (const code of ["inserted", "returned", "copied"]) {
+    const f = outcomeForm({ id: "d-1", code, notes: [{ code: "joined_lines" }, { code: "gpu_fallback" }], at: "" }, "");
+    assert.deepEqual([f.kind, f.level, f.text, f.action.label, f.action.command, f.delivered], ["note", "warning", "GPU crashed · now on CPU", "Settings", "settings", true]);
+  }
+  // A dictation that failed on the CPU too says so first; the popup still explains the switch.
+  const failed = outcomeForm({ id: "d-1", code: "error_model", notes: [{ code: "gpu_fallback" }], at: "" }, "");
+  assert.equal(failed.text, "Couldn't transcribe");
+  const quiet = outcomeForm({ id: "d-1", code: "no_speech", notes: [{ code: "gpu_fallback" }], at: "" }, "");
+  assert.deepEqual([quiet.text, quiet.action.command], ["GPU crashed · now on CPU", "settings"]);
+});
+
 test("a microphone lost before any speech says so, not that nothing was heard (rc.1 UX trial)", () => {
   const lost = outcomeForm({ id: "d-1", code: "no_speech", notes: [{ code: "mic_lost" }], at: "" });
   assert.deepEqual([lost.kind, lost.text, lost.level, lost.action], ["note", "Lost the microphone", "warning", { label: "Choose microphone", command: "microphone" }]);

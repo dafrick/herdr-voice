@@ -18,8 +18,16 @@ use crate::transcribe::{Script, ScriptClipboard, script};
 /// target folder holds the build without `test-mode` there after a plain `cargo test`.
 pub const WORKER_VAR: &str = "EARFUL_TEST_WORKER";
 
-/// The scripted worker for `file`: the binary [`WORKER_VAR`] names, else the one next to this executable.
-pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::Setup, String> {
+/// The scripted worker for `file`: the binary [`WORKER_VAR`] names, else the one next to this executable. With
+/// `gpu` (the script has a `gpu_worker`), that binary also plays the Vulkan build (`--test-gpu`), chosen as a
+/// release would choose it: `backend` (the config's `setting`) and `EARFUL_VARIANT`, with no v3 build
+/// (isolate-speech-engine design 9, task 4.8).
+pub fn worker(
+    file: &std::path::Path,
+    models: PathBuf,
+    gpu: bool,
+    setting: earful_proto::types::BackendChoice,
+) -> Result<crate::worker::Setup, String> {
     let file = std::fs::canonicalize(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let binary = match std::env::var_os(WORKER_VAR) {
         Some(path) => Ok(PathBuf::from(path)),
@@ -27,12 +35,26 @@ pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::
             .map_err(|e| format!("cannot find this executable: {e}"))
             .and_then(|exe| crate::worker::locate(&exe)),
     };
+    let forced = std::env::var(crate::variant::OVERRIDE_ENV)
+        .ok()
+        .and_then(|v| crate::variant::Variant::parse(&v));
+    let plan = crate::worker::choice::plan(&TestHost { gpu }, forced, setting);
     Ok(crate::worker::Setup {
         builds: binary.map(|binary| {
-            crate::worker::Builds::cpu_only(crate::worker::Build::new(
-                binary,
-                vec!["--test-script".into(), file.into()],
-            ))
+            let script = |more: &[&str]| {
+                let mut args: Vec<std::ffi::OsString> =
+                    vec!["--test-script".into(), file.clone().into()];
+                args.extend(more.iter().map(Into::into));
+                args
+            };
+            crate::worker::Builds {
+                gpu: plan
+                    .gpu
+                    .map(|_| crate::worker::Build::new(binary.clone(), script(&["--test-gpu"]))),
+                cpu: crate::worker::Build::new(binary, script(&[])),
+                gpu_asked: plan.gpu_asked,
+                forced: plan.forced,
+            }
         }),
         models,
         version: env!("CARGO_PKG_VERSION").into(),
@@ -40,6 +62,24 @@ pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::
         clock: Arc::new(crate::worker::clock::RealClock::new()),
         log: Arc::new(|line: &str| eprintln!("{line}")),
     })
+}
+
+/// A test-mode install: the baseline build, and the Vulkan one when the script has a `gpu_worker`.
+struct TestHost {
+    gpu: bool,
+}
+
+impl crate::worker::choice::Host for TestHost {
+    fn has(&self, variant: crate::variant::Variant) -> bool {
+        match variant {
+            crate::variant::Variant::Baseline => true,
+            crate::variant::Variant::V3 => false,
+            crate::variant::Variant::Vulkan => self.gpu,
+        }
+    }
+    fn cpu_v3(&self) -> bool {
+        false
+    }
 }
 
 /// A clipboard that replaces a file's content at each copy (0600), so tests and journeys can read it.

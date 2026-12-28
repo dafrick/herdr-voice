@@ -1485,3 +1485,54 @@ fn a_dictation_runs_in_the_worker_and_a_crash_there_ends_only_that_one() {
         );
     });
 }
+
+#[test]
+fn a_gpu_crash_retries_the_dictation_on_the_cpu_saves_backend_cpu_and_notes_it() {
+    // Test mode's GPU worker (`gpu_worker`) crashes at its first job (isolate-speech-engine design 9, task 4.8): the
+    // dictation is transcribed again by the CPU worker, `backend = "cpu"` is saved, and its outcome carries
+    // `gpu_fallback`, once.
+    let gpu = json!({"devices": [{"kind": "vulkan", "name": "Vulkan0", "description": "Scripted GPU"}],
+        "faults": [{"at": "run", "fault": "abort"}]});
+    let script = json!({"version": 1, "gpu_support": true,
+        "transcripts": [{"result": "text", "text": "on the cpu"}], "gpu_worker": gpu});
+    let (mut env, info) = serve_script("gpu-fallback", script.clone(), None);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        assert_eq!(
+            ok(&mut ws, "config.get", json!({})).await["backend"],
+            "auto"
+        );
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws).await;
+        assert_eq!(outcome["code"], "returned", "{outcome}");
+        assert_eq!(outcome["notes"], json!([{"code": "gpu_fallback"}]));
+        assert_eq!(
+            ok(&mut ws, "result.last", json!({})).await["text"],
+            "on the cpu"
+        );
+        assert_eq!(ok(&mut ws, "config.get", json!({})).await["backend"], "cpu");
+        // The next dictation runs on the CPU and says nothing more.
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws).await;
+        assert_eq!(outcome["code"], "returned", "{outcome}");
+        assert_eq!(outcome["notes"], json!([]));
+    });
+    let saved = fs::read_to_string(env.root.join("config/earful/config.toml")).unwrap();
+    assert!(saved.contains("backend = \"cpu\""), "{saved}");
+    // A later service starts on the CPU: its GPU worker, which would crash again, is never tried.
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(env.wait_exit(), Some(0));
+    let file = env.root.join("ses-script.json");
+    let info = env.serve_with(&["--test-script", file.to_str().unwrap()]);
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws).await;
+        assert_eq!(outcome["code"], "returned", "{outcome}");
+        assert_eq!(outcome["notes"], json!([]));
+    });
+}
