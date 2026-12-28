@@ -8,6 +8,10 @@
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 
+/// The hang ceiling: a regression that would leave a wait hanging fails there instead.
+#[path = "common/hang.rs"]
+#[expect(dead_code, reason = "this test uses only part of the hang helpers")]
+mod hang;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -18,7 +22,7 @@ use earful::transcribe::{CancelToken, CheckedFile};
 use earful::transcribe::{Language, Request, TranscribeError, Transcriber, Transcript, Vad};
 use earful::worker::clock::{Clock, FakeClock, RealClock};
 use earful::worker::{
-    GRACE, Lines, Policy, READY_WITHIN, SegmentResult, Setup, Spawn, Supervisor, Worker,
+    GRACE, Lines, Policy, READY_WITHIN, SegmentResult, Setup, Spawn, Stage, Supervisor, Worker,
     WorkerError, WorkerTranscriber, backoff, job_within, load_within, stderr,
 };
 use earful_engine_ipc::message::{Begin, Mode, Role};
@@ -110,14 +114,26 @@ fn begin() -> Begin {
     }
 }
 
-/// Waits for a stderr line that holds `text`.
+/// Waits for a stderr (or log) line that holds `text`, up to the hang ceiling.
 fn until(rx: &mpsc::Receiver<String>, text: &str) {
     loop {
-        let line = rx.recv().expect("stderr ended");
-        if line.contains(text) {
-            return;
+        match rx.recv_timeout(hang::HANG) {
+            Ok(line) if line.contains(text) => return,
+            Ok(_) => {}
+            Err(e) => panic!("no line with {text:?}: {e}"),
         }
     }
+}
+
+/// What the thread `handle` returns, up to the hang ceiling.
+fn joined<T: Send + 'static>(handle: std::thread::JoinHandle<T>) -> T {
+    hang::within("the call", move || handle.join().unwrap())
+}
+
+/// Waits until `count` deadlines in all were set on `clock`, up to the hang ceiling.
+fn deadlines(clock: &Arc<FakeClock>, count: u64) {
+    let clock = Arc::clone(clock);
+    hang::within("the deadline", move || clock.wait_deadlines(count));
 }
 
 fn ended(error: &WorkerError) -> bool {
@@ -172,7 +188,12 @@ fn a_model_loads_with_its_open_file_and_a_job_gets_its_text() {
     }
     for _ in 0..2 {
         let results = w
-            .run(begin(), &[0; 1600], &CancelToken::new(), job_within(0, 0))
+            .run(
+                begin(),
+                &[0; 1600],
+                &CancelToken::new(),
+                job_within(0, Path::new("ggml-base.bin")),
+            )
             .unwrap();
         let [SegmentResult::Speech(segment)] = &results[..] else {
             panic!("{results:?}")
@@ -190,14 +211,24 @@ fn a_cancel_ends_a_held_job() {
     let cancel = CancelToken::new();
     cancel.cancel();
     assert!(matches!(
-        w.run(begin(), &[0; 160], &cancel, job_within(0, 0)),
+        w.run(
+            begin(),
+            &[0; 160],
+            &cancel,
+            job_within(0, Path::new("ggml-base.bin"))
+        ),
         Err(WorkerError::Cancelled)
     ));
     // The worker is still usable.
     std::fs::write(f.0.join("open"), "").unwrap();
     assert!(
-        w.run(begin(), &[0; 160], &CancelToken::new(), job_within(0, 0))
-            .is_ok()
+        w.run(
+            begin(),
+            &[0; 160],
+            &CancelToken::new(),
+            job_within(0, Path::new("ggml-base.bin"))
+        )
+        .is_ok()
     );
 }
 
@@ -210,7 +241,12 @@ fn a_crash_or_an_early_exit_ends_the_worker() {
         let f = folder(name, cue);
         let mut w = start(&f);
         let error = w
-            .run(begin(), &[0; 160], &CancelToken::new(), job_within(0, 0))
+            .run(
+                begin(),
+                &[0; 160],
+                &CancelToken::new(),
+                job_within(0, Path::new("ggml-base.bin")),
+            )
             .unwrap_err();
         assert!(ended(&error), "{name}: {error:?}");
     }
@@ -315,7 +351,7 @@ fn a_slow_start_is_waited_for() {
         std::fs::write(gate, "").unwrap();
     });
     let w = Worker::start(&Supervisor::new().unwrap(), s).unwrap();
-    opener.join().unwrap();
+    joined(opener);
     assert!(w.shutdown().0.unwrap().success());
 }
 
@@ -337,7 +373,12 @@ fn a_model_written_to_while_it_loads_is_refused_and_ends_the_worker() {
     ));
     // It parsed bytes nobody checked, so it is gone: the next request finds no worker.
     let error = w
-        .run(begin(), &[0; 160], &CancelToken::new(), job_within(0, 0))
+        .run(
+            begin(),
+            &[0; 160],
+            &CancelToken::new(),
+            job_within(0, Path::new("ggml-base.bin")),
+        )
         .unwrap_err();
     assert!(
         matches!(error, WorkerError::Write(_) | WorkerError::Violation(_)),
@@ -353,12 +394,22 @@ fn a_job_over_the_limit_is_refused_before_anything_is_sent() {
     let mut w = start(&f);
     let samples = vec![0i16; earful_engine_ipc::audio::MAX_JOB_SAMPLES as usize];
     let error = w
-        .run(begin(), &samples, &CancelToken::new(), job_within(0, 0))
+        .run(
+            begin(),
+            &samples,
+            &CancelToken::new(),
+            job_within(0, Path::new("ggml-base.bin")),
+        )
         .unwrap_err();
     assert!(matches!(error, WorkerError::Misuse(_)), "{error:?}");
     // Nothing of it reached the worker, which still runs a job.
     let results = w
-        .run(begin(), &[0; 160], &CancelToken::new(), job_within(0, 0))
+        .run(
+            begin(),
+            &[0; 160],
+            &CancelToken::new(),
+            job_within(0, Path::new("ggml-base.bin")),
+        )
         .unwrap();
     assert_eq!(results.len(), 1);
     let (status, killed) = w.shutdown();
@@ -372,7 +423,12 @@ fn a_worker_that_was_asked_to_leave_takes_no_more_requests() {
     let mut w = start(&f);
     w.request_shutdown().unwrap();
     let error = w
-        .run(begin(), &[0; 160], &CancelToken::new(), job_within(0, 0))
+        .run(
+            begin(),
+            &[0; 160],
+            &CancelToken::new(),
+            job_within(0, Path::new("ggml-base.bin")),
+        )
         .unwrap_err();
     assert!(matches!(error, WorkerError::Misuse(_)), "{error:?}");
     let error = w
@@ -398,7 +454,7 @@ fn setup(f: &Folder, policy: Policy, clock: Arc<dyn Clock>) -> (Setup, mpsc::Rec
         version: env!("CARGO_PKG_VERSION").into(),
         policy,
         clock,
-        stderr: lines,
+        log: lines,
     };
     (setup, rx)
 }
@@ -435,18 +491,21 @@ fn in_thread(
 fn until_ended(pid: u32) {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
     let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
-    waitid(
-        WaitId::Pid(pid),
-        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-    )
-    .unwrap();
+    hang::within("the worker's exit", move || {
+        waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )
+        .unwrap()
+    });
 }
 
 /// Waits until process `pid` is gone, reaped by its parent.
 fn until_gone(pid: u32) {
-    while Path::new(&format!("/proc/{pid}")).exists() {
-        std::thread::yield_now();
-    }
+    assert!(
+        hang::wait(|| !Path::new(&format!("/proc/{pid}")).exists()),
+        "worker {pid} is still there"
+    );
 }
 
 fn signal(pid: u32, signal: rustix::process::Signal) {
@@ -569,7 +628,7 @@ fn a_cancel_reaches_a_job_in_the_worker() {
     let job = in_thread(&t, r);
     until(&rx, "test fault: stderr_escapes at run");
     token.cancel();
-    assert_eq!(job.join().unwrap(), Err(TranscribeError::Cancelled));
+    assert_eq!(joined(job), Err(TranscribeError::Cancelled));
     // The worker answered the cancel, so it was not killed: the next job runs in it.
     std::fs::write(f.0.join("open"), "").unwrap();
     assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "hello");
@@ -636,22 +695,28 @@ fn a_worker_that_never_gets_ready_is_killed_at_its_deadline() {
     let clock = Arc::new(FakeClock::new());
     let (started, rx) = start_on(&f, &clock);
     until(&rx, "test fault: hang at start");
-    clock.wait_deadlines(1);
+    deadlines(&clock, 1);
     clock.advance(READY_WITHIN);
-    let error = started.join().unwrap().err().unwrap();
-    assert!(matches!(error, WorkerError::TimedOut("ready")), "{error:?}");
+    let error = joined(started).err().unwrap();
+    assert!(
+        matches!(error, WorkerError::TimedOut(Stage::Start)),
+        "{error:?}"
+    );
 }
 
 #[test]
 fn a_load_or_a_job_past_its_deadline_kills_the_worker() {
-    for (step, within) in [("load", load_within(10)), ("run", job_within(160, 10))] {
+    for (step, within) in [
+        ("load", load_within(10)),
+        ("run", job_within(160, Path::new("ggml-base.bin"))),
+    ] {
         let f = folder(
             step,
             &format!(r#"{{"faults": [{{"at": "{step}", "fault": "hang"}}]}}"#),
         );
         let clock = Arc::new(FakeClock::new());
         let (started, rx) = start_on(&f, &clock);
-        let mut w = started.join().unwrap().unwrap();
+        let mut w = joined(started).unwrap();
         let model = model(&f);
         let job = std::thread::spawn(move || {
             let error = if step == "load" {
@@ -663,10 +728,14 @@ fn a_load_or_a_job_past_its_deadline_kills_the_worker() {
         });
         until(&rx, &format!("test fault: hang at {step}"));
         // `ready`'s deadline, then this request's.
-        clock.wait_deadlines(2);
+        deadlines(&clock, 2);
         clock.advance(within);
-        let (error, killed) = job.join().unwrap();
-        let what = if step == "load" { "load" } else { "job" };
+        let (error, killed) = joined(job);
+        let what = if step == "load" {
+            Stage::Load
+        } else {
+            Stage::Job
+        };
         assert!(
             matches!(error, Some(WorkerError::TimedOut(w)) if w == what),
             "{step}: {error:?}"
@@ -694,16 +763,16 @@ fn a_job_ends_at_its_deadline_however_slowly_the_worker_reads() {
     signal(w.pid(), rustix::process::Signal::STOP);
     // Far more than the socket holds: the writer is stuck in `write(2)`.
     let samples = vec![0i16; 16 * earful_engine_ipc::audio::MAX_SAMPLES];
-    let within = job_within(samples.len(), 10);
+    let within = job_within(samples.len(), Path::new("ggml-base.bin"));
     let job = std::thread::spawn(move || {
         let error = w.run(begin(), &samples, &CancelToken::new(), within).err();
         (error, w.killed())
     });
-    clock.wait_deadlines(2);
+    deadlines(&clock, 2);
     clock.advance(within);
-    let (error, killed) = job.join().unwrap();
+    let (error, killed) = joined(job);
     assert!(
-        matches!(error, Some(WorkerError::TimedOut("job"))),
+        matches!(error, Some(WorkerError::TimedOut(Stage::Job))),
         "{error:?}"
     );
     assert!(killed);
@@ -723,9 +792,9 @@ fn a_cancel_ends_the_dictation_at_once_and_a_worker_that_ignores_it_is_killed_af
     let pid = t.last_pid().unwrap();
     token.cancel();
     // At once: the fake clock has not moved.
-    assert_eq!(job.join().unwrap(), Err(TranscribeError::Cancelled));
+    assert_eq!(joined(job), Err(TranscribeError::Cancelled));
     // `ready`'s deadline, the job's, and the grace after the cancel.
-    clock.wait_deadlines(3);
+    deadlines(&clock, 3);
     clock.advance(GRACE);
     until_gone(pid);
     std::fs::write(f.0.join("go-on"), "").unwrap();
@@ -734,16 +803,138 @@ fn a_cancel_ends_the_dictation_at_once_and_a_worker_that_ignores_it_is_killed_af
 }
 
 #[test]
-fn a_worker_that_died_while_idle_is_replaced_before_the_next_dictation() {
+fn a_worker_that_died_while_idle_is_replaced_and_sent_the_model_again() {
     let f = folder("idle-death", "{}");
-    let t = transcriber(&f, Policy::Scripted);
-    assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "hello");
+    let (setup, rx) = setup(&f, Policy::Engine, Arc::new(RealClock::new()));
+    let t = WorkerTranscriber::new(setup).unwrap();
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
     let pid = t.last_pid().unwrap();
     signal(pid, rustix::process::Signal::KILL);
     until_ended(pid);
-    // Not failed by the dead worker: a new one takes it.
+    // Not failed by the dead worker: a new one takes it, and is sent the model the dead one held.
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!((t.starts(), t.loads()), (2, 2));
+    until(&rx, "stopped while idle (signal: 9");
+}
+
+#[test]
+fn a_preload_replaces_a_worker_that_died_while_idle() {
+    let f = folder("idle-preload", "{}");
+    let t = transcriber(&f, Policy::Engine);
+    let model = CheckedFile::unchecked(f.0.join("model.bin"));
+    t.preload(&model);
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    let pid = t.last_pid().unwrap();
+    signal(pid, rustix::process::Signal::KILL);
+    until_ended(pid);
+    t.preload(&model);
+    // The preload ran before this request, in order: the new worker holds the model already.
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!((t.starts(), t.loads()), (2, 2));
+}
+
+#[test]
+fn an_idle_death_counts_as_a_crash_in_a_row() {
+    let f = folder(
+        "idle-in-a-row",
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "fixed"}]}"#,
+    );
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    let (t, clock, rx) = on_fake_clock(&f, Policy::Scripted);
     assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "hello");
-    assert_eq!(t.starts(), 2);
+    std::fs::remove_file(f.0.join("fixed")).unwrap();
+    let pid = t.last_pid().unwrap();
+    signal(pid, rustix::process::Signal::KILL);
+    until_ended(pid);
+    // The idle death, then a crash: two in a row, so the next start waits.
+    let error = joined(in_thread(&t, request(&f, vec![0.0; 160]))).unwrap_err();
+    assert!(error.to_string().contains("stopped"), "{error}");
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    let job = in_thread(&t, request(&f, vec![0.0; 160]));
+    until(&rx, "starts again in 1 s");
+    clock.advance(backoff(2));
+    assert_eq!(text(joined(job)), "hello");
+}
+
+#[test]
+fn a_finished_job_resets_the_backoff_and_the_models_charges() {
+    let f = folder(
+        "reset",
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "fixed"}]}"#,
+    );
+    let (t, clock, _) = on_fake_clock(&f, Policy::Engine);
+    let crash = |n: u32| {
+        let error = joined(in_thread(&t, request(&f, tone()))).unwrap_err();
+        assert!(
+            error.to_string().contains("the speech engine stopped"),
+            "{n}: {error}"
+        );
+    };
+    // Two crashes in a row back off; the test moves the clock past it.
+    crash(1);
+    crash(2);
+    clock.advance(backoff(2));
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    assert!(text(joined(in_thread(&t, request(&f, tone())))).contains("hello"));
+    std::fs::remove_file(f.0.join("fixed")).unwrap();
+    // The finished job reset both: one crash does not back off (the clock stands still), and two more charges
+    // are not yet three.
+    crash(3);
+    crash(4);
+    clock.advance(backoff(2));
+    crash(5);
+    // The third crash ran in the worker of the finished job.
+    assert_eq!(t.starts(), 5, "the model was never refused");
+}
+
+#[test]
+fn a_cancel_does_not_extend_a_sooner_job_deadline() {
+    let f = folder(
+        "cancel-late",
+        r#"{"faults": [{"at": "run", "fault": "hang"}]}"#,
+    );
+    let (t, clock, rx) = on_fake_clock(&f, Policy::Scripted);
+    let r = request(&f, vec![0.0; 160]);
+    let token = r.cancel.clone();
+    let job = in_thread(&t, r);
+    until(&rx, "test fault: hang at run");
+    let pid = t.last_pid().unwrap();
+    // `ready`'s deadline and the job's; the scripted job's is far past the grace.
+    deadlines(&clock, 2);
+    let left = GRACE / 5;
+    clock.advance(earful::worker::SCRIPTED_WITHIN - left);
+    token.cancel();
+    assert_eq!(joined(job), Err(TranscribeError::Cancelled));
+    // The grace after the cancel is set, and ends after the job's deadline, which still holds.
+    deadlines(&clock, 3);
+    clock.advance(left);
+    until_gone(pid);
+}
+
+#[test]
+fn a_dictation_cancelled_during_the_backoff_starts_no_worker() {
+    let f = folder(
+        "cancel-backoff",
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "fixed"}]}"#,
+    );
+    let (t, clock, rx) = on_fake_clock(&f, Policy::Scripted);
+    for _ in 0..2 {
+        assert!(joined(in_thread(&t, request(&f, vec![0.0; 160]))).is_err());
+    }
+    let r = request(&f, vec![0.0; 160]);
+    let token = r.cancel.clone();
+    let job = in_thread(&t, r);
+    until(&rx, "starts again in 1 s");
+    token.cancel();
+    assert_eq!(joined(job), Err(TranscribeError::Cancelled));
+    // The owner let the cancelled one go without waiting out the backoff (the clock stands still): the next
+    // dictation waits for it in its turn.
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    let job = in_thread(&t, request(&f, vec![0.0; 160]));
+    until(&rx, "starts again in 1 s");
+    clock.advance(backoff(2));
+    assert_eq!(text(joined(job)), "hello");
+    assert_eq!(t.starts(), 3, "none for the cancelled one");
 }
 
 #[test]
@@ -787,12 +978,12 @@ fn jobs_past_their_deadline_count_for_the_backoff_but_never_refuse_the_model() {
         clock.advance(backoff(slow - 1));
         let job = in_thread(&t, request(&f, tone()));
         until(&rx, "test fault: hang at run");
-        clock.advance(job_within(16_000, 10));
-        let error = job.join().unwrap().unwrap_err();
+        clock.advance(job_within(16_000, &f.0.join("model.bin")));
+        let error = joined(job).unwrap_err();
         assert!(
             error
                 .to_string()
-                .contains("the speech engine took too long"),
+                .contains("the speech engine took too long to transcribe"),
             "{slow}: {error}"
         );
     }
@@ -815,8 +1006,8 @@ fn stopping_asks_the_worker_to_leave_and_kills_it_after_the_grace() {
     let stop = std::thread::spawn(move || drop(Arc::into_inner(t)));
     until(&rx, "test fault: hang at shutdown");
     // The grace after `shutdown`.
-    clock.wait_deadlines(set + 1);
+    deadlines(&clock, set + 1);
     clock.advance(GRACE);
-    stop.join().unwrap();
+    joined(stop);
     until_gone(pid);
 }

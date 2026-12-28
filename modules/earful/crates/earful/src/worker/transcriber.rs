@@ -15,7 +15,7 @@
 //! changes. A misuse of the protocol is the service's bug and is none of these.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -28,8 +28,8 @@ use super::{
     GRACE, POLL, READY_WITHIN, SegmentResult, Spawn, Supervisor, Worker, WorkerError, key,
 };
 use crate::transcribe::{
-    CheckedFile, Language, Request, TranscribeError, Transcriber, Transcript, Vad, initial_prompt,
-    known_language, silence, vad,
+    CancelToken, CheckedFile, Language, Request, TranscribeError, Transcriber, Transcript, Vad,
+    initial_prompt, known_language, silence, vad,
 };
 
 /// What runs between the request and the worker.
@@ -43,7 +43,7 @@ pub enum Policy {
     Scripted,
 }
 
-/// Where the worker's stderr lines go, cleaned: the service's log, or a test.
+/// Where the worker's stderr lines, cleaned, and the owner's own warnings go: the service's log, or a test.
 pub type Lines = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// How to start the worker.
@@ -60,8 +60,8 @@ pub struct Setup {
     pub policy: Policy,
     /// The clock the deadlines and the backoff run on.
     pub clock: Arc<dyn Clock>,
-    /// Where each worker's stderr goes.
-    pub stderr: Lines,
+    /// Where each worker's stderr, and what the owner logs, goes.
+    pub log: Lines,
 }
 
 /// How often the worker was started and how many models it was sent, and the last one's pid.
@@ -86,24 +86,31 @@ pub fn load_within(bytes: u64) -> Duration {
 }
 
 /// The deadline of a job, from before its audio is sent: the audio's length times a slow real-time factor that
-/// grows with the Whisper model's size (`base`, then `small`, `turbo`, the large models; sized for the baseline
-/// build on two threads), at least 30 s.
-pub fn job_within(samples: usize, model_bytes: u64) -> Duration {
-    let mib = model_bytes >> 20;
-    let factor = match mib {
-        0..=200 => 3,
-        201..=1024 => 6,
-        1025..=2048 => 10,
-        _ => 15,
-    };
+/// grows with the Whisper model (sized for the baseline build on two threads), at least 30 s.
+pub fn job_within(samples: usize, model: &Path) -> Duration {
     let audio = Duration::from_millis(samples as u64 / 16);
-    (audio * factor).max(Duration::from_secs(30))
+    (audio * factor(model)).max(Duration::from_secs(30))
+}
+
+/// The real-time factor of a job on `model`, by its family: the catalogue names its files `ggml-<id>.bin`, and a
+/// quantized file keeps its family's name (`ggml-large-v3-q5_0.bin`), whose layers and so whose speed it shares,
+/// where its size would put it a tier lower. The catalogue carries no parameter count, so the name is what there
+/// is; a file of another name gets the largest factor.
+fn factor(model: &Path) -> u32 {
+    let name = model.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let id = name.strip_prefix("ggml-").unwrap_or("");
+    match id.split(['.', '-']).next().unwrap_or("") {
+        "tiny" | "base" => 3,
+        "small" => 6,
+        "medium" => 10,
+        _ => 15,
+    }
 }
 
 /// The test-mode worker's deadlines for `ready` and a job: its script's gates hold either for up to two minutes
 /// (`start_until`, a transcript's `until`), so they are past that.
 #[cfg(any(test, feature = "test-mode"))]
-const SCRIPTED_WITHIN: Duration = Duration::from_secs(180);
+pub const SCRIPTED_WITHIN: Duration = Duration::from_secs(180);
 
 /// How long a start waits after `crashes` crashes in a row: nothing after one, then 1 s, 2 s, 4 s, up to 30 s.
 pub fn backoff(crashes: u32) -> Duration {
@@ -120,7 +127,6 @@ const CHARGES: u32 = 3;
 pub struct WorkerTranscriber {
     jobs: Sender<Job>,
     counts: Arc<Counts>,
-    clock: Arc<dyn Clock>,
 }
 
 impl WorkerTranscriber {
@@ -129,7 +135,6 @@ impl WorkerTranscriber {
     pub fn new(setup: Setup) -> std::io::Result<WorkerTranscriber> {
         let supervisor = Supervisor::new()?;
         let counts = Arc::new(Counts::default());
-        let clock = Arc::clone(&setup.clock);
         let (jobs, queue) = mpsc::channel();
         let mut owner = Owner {
             setup,
@@ -144,11 +149,7 @@ impl WorkerTranscriber {
         std::thread::Builder::new()
             .name("earful-worker-owner".into())
             .spawn(move || owner.serve(&queue))?;
-        Ok(WorkerTranscriber {
-            jobs,
-            counts,
-            clock,
-        })
+        Ok(WorkerTranscriber { jobs, counts })
     }
 
     /// How many workers were started.
@@ -199,15 +200,10 @@ impl Drop for WorkerTranscriber {
     /// signal.
     fn drop(&mut self) {
         let (done, stopped) = mpsc::channel();
-        if self.jobs.send(Job::Stop(done)).is_err() {
-            return;
-        }
-        let until = self.clock.now() + GRACE;
-        loop {
-            match stopped.recv_timeout(POLL) {
-                Err(RecvTimeoutError::Timeout) if self.clock.now() < until => {}
-                _ => return,
-            }
+        if self.jobs.send(Job::Stop(done)).is_ok() {
+            // On the machine's clock, whatever the deadlines run on: a test's fake clock that never moves on cannot
+            // hold its end up.
+            let _ = stopped.recv_timeout(GRACE);
         }
     }
 }
@@ -271,7 +267,8 @@ impl Owner {
             match job {
                 Job::Preload(model) => {
                     if self.setup.policy == Policy::Engine {
-                        let _ = self.whisper(&model, None);
+                        self.reap_if_exited();
+                        let _ = self.whisper(&model, None, None);
                     }
                 }
                 Job::Run(request, reply) => {
@@ -292,19 +289,31 @@ impl Owner {
         self.setup.clock.now()
     }
 
-    /// The running worker. A worker that exited while idle is replaced first; a new one starts after the backoff,
-    /// which a request waits out until `until` (its own deadline) and a preload (`None`) does not wait for.
-    fn worker(&mut self, until: Option<Duration>) -> Result<&mut Worker, TranscribeError> {
-        if let Some(worker) = self.worker.as_mut()
-            && worker.exited()
-        {
-            eprintln!(
-                "earful: warning: the speech engine stopped while idle; it starts again for the next dictation"
-            );
-            self.worker = None;
-            self.loaded.clear();
-            self.crashed(None, true);
-        }
+    fn log(&self, line: &str) {
+        (self.setup.log)(line);
+    }
+
+    /// Before a request or a preload trusts what the worker holds: a worker that exited while idle is a crash
+    /// (design 10), and is forgotten with what it held, so the next start sends the models again.
+    fn reap_if_exited(&mut self) {
+        let Some(status) = self.worker.as_mut().and_then(Worker::exit_status) else {
+            return;
+        };
+        self.log(&format!(
+            "earful: warning: the speech engine stopped while idle ({status}); a new one starts when needed"
+        ));
+        self.worker = None;
+        self.loaded.clear();
+        self.crashed(None, true);
+    }
+
+    /// The running worker, or a new one after the backoff, which a request waits out until `until` (the deadline
+    /// of the stage it is at) unless its `cancel` is set, and a preload (`None`) does not wait for.
+    fn worker(
+        &mut self,
+        until: Option<Duration>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<&mut Worker, TranscribeError> {
         if self.worker.is_none() {
             if let Some(at) = self.retry_at
                 && self.now() < at
@@ -314,16 +323,27 @@ impl Owner {
                         "the speech engine keeps stopping".into(),
                     ));
                 }
+                self.log(&format!(
+                    "earful: warning: the speech engine stopped {} times in a row; it starts again in {} s",
+                    self.crashes,
+                    backoff(self.crashes).as_secs()
+                ));
                 while self.now() < at {
+                    if cancel.is_some_and(CancelToken::is_cancelled) {
+                        return Err(TranscribeError::Cancelled);
+                    }
                     std::thread::sleep(POLL);
                 }
+            }
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                return Err(TranscribeError::Cancelled);
             }
             let binary = self
                 .setup
                 .binary
                 .clone()
                 .map_err(|why| start_failed(&why))?;
-            let lines = Arc::clone(&self.setup.stderr);
+            let lines = Arc::clone(&self.setup.log);
             let spawn = Spawn {
                 binary,
                 models: self.setup.models.clone(),
@@ -378,7 +398,14 @@ impl Owner {
         match error {
             // A reply over the text or segment budget is not the file's fault (a repetition loop on a good model).
             WorkerError::Violation(v) => self.crashed(file, v.is_gpu_crash()),
-            WorkerError::Write(_) => self.crashed(file, true),
+            // A write past its timeout is a hang, not a crash: the worker stopped reading (design 5).
+            WorkerError::Write(e) => self.crashed(
+                file,
+                !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ),
+            ),
             WorkerError::TimedOut(_) => self.crashed(None, false),
             // The service's own bug, a file changed under the load, a start that could not happen, or the engine's
             // own answer: none is a crash.
@@ -403,6 +430,7 @@ impl Owner {
         model: &CheckedFile,
         threads: u32,
         until: Option<Duration>,
+        cancel: Option<&CancelToken>,
     ) -> Result<(bool, FileKey), TranscribeError> {
         // The open file that was checked: the engine reads it, not whatever is at the path by then (design 7).
         let opened = model.open()?;
@@ -425,9 +453,8 @@ impl Owner {
         if let Some(&(_, multilingual)) = self.loaded.iter().find(|(h, _)| *h == held) {
             return Ok((multilingual, file));
         }
-        let loaded = self
-            .worker(until)?
-            .load(role, &opened, None, threads, load_within(file.size));
+        let worker = self.worker(until, cancel)?;
+        let loaded = worker.load(role, &opened, None, threads, load_within(file.size));
         if let Err(e) = &loaded {
             self.failed(e, Some(file));
         }
@@ -456,15 +483,17 @@ impl Owner {
         &mut self,
         model: &CheckedFile,
         until: Option<Duration>,
+        cancel: Option<&CancelToken>,
     ) -> Result<(bool, FileKey), TranscribeError> {
         let threads = u32::try_from(crate::transcribe::threads()).unwrap_or(1);
-        self.load(Role::Whisper, model, threads, until)
+        self.load(Role::Whisper, model, threads, until, cancel)
     }
 
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
         if request.cancel.is_cancelled() {
             return Err(TranscribeError::Cancelled);
         }
+        self.reap_if_exited();
         match self.setup.policy {
             Policy::Engine => self.engine(request),
             #[cfg(any(test, feature = "test-mode"))]
@@ -487,9 +516,12 @@ impl Owner {
             .map(|&s| crate::audio::convert::to_i16(s))
             .collect();
         let until = self.now() + within;
-        let ran = self
-            .worker(Some(until))?
-            .run(begin, &samples, &request.cancel, within);
+        let worker = self.worker(Some(until), Some(&request.cancel))?;
+        // A cancel that came while the worker started or loaded: nothing is sent.
+        if request.cancel.is_cancelled() {
+            return Err(TranscribeError::Cancelled);
+        }
+        let ran = worker.run(begin, &samples, &request.cancel, within);
         match &ran {
             Ok(_) => {
                 // A job that finishes resets the backoff and its model's charges.
@@ -515,19 +547,22 @@ impl Owner {
         let vad = match &request.vad {
             Vad::Off => false,
             Vad::File(file) => {
-                self.voice_activity(file)?;
+                self.voice_activity(file, &request.cancel)?;
                 true
             }
             #[cfg(any(test, feature = "test-mode"))]
             Vad::Own => {
-                self.voice_activity(&CheckedFile::unchecked(vad::model_path(
-                    &request.model.path,
-                )))?;
+                self.voice_activity(
+                    &CheckedFile::unchecked(vad::model_path(&request.model.path)),
+                    &request.cancel,
+                )?;
                 true
             }
         };
-        let until = self.now() + job_within(request.audio.len(), 0);
-        let (multilingual, whisper) = self.whisper(&request.model, Some(until))?;
+        // The backoff before the start waits at most the stage's deadline: here, the shortest a job may have.
+        let until = self.now() + job_within(0, &request.model.path);
+        let (multilingual, whisper) =
+            self.whisper(&request.model, Some(until), Some(&request.cancel))?;
         // An English-only model always transcribes English (speech-transcription spec, "Language").
         let language = match (&request.language, multilingual) {
             (_, false) => Some("en".to_owned()),
@@ -546,7 +581,7 @@ impl Owner {
             prompt: initial_prompt(&request.vocabulary),
             vad,
         };
-        let within = job_within(request.audio.len(), whisper.size);
+        let within = job_within(request.audio.len(), &request.model.path);
         let results = self.job(begin, &request.audio, request, within, Some(whisper))?;
         // The per-segment rule measures each segment against the sound threshold of the whole recording.
         let threshold = silence::sound_threshold(&request.audio);
@@ -572,7 +607,11 @@ impl Owner {
     }
 
     /// The voice activity model, sent unless held; a missing file is a load error, as before the worker.
-    fn voice_activity(&mut self, file: &CheckedFile) -> Result<(), TranscribeError> {
+    fn voice_activity(
+        &mut self,
+        file: &CheckedFile,
+        cancel: &CancelToken,
+    ) -> Result<(), TranscribeError> {
         if vad::check_file(&file.path) == vad::VadFile::Missing {
             return Err(TranscribeError::Load {
                 model: file.path.clone(),
@@ -581,7 +620,8 @@ impl Owner {
             });
         }
         let until = self.now() + load_within(0);
-        self.load(Role::Vad, file, 1, Some(until)).map(drop)
+        self.load(Role::Vad, file, 1, Some(until), Some(cancel))
+            .map(drop)
     }
 
     #[cfg(any(test, feature = "test-mode"))]
@@ -637,7 +677,7 @@ mod tests {
                 version: String::new(),
                 policy: Policy::Engine,
                 clock,
-                stderr: Arc::new(|_: &str| {}),
+                log: Arc::new(|_: &str| {}),
             },
             supervisor: Supervisor::new().unwrap(),
             counts: Arc::new(Counts::default()),
@@ -662,6 +702,24 @@ mod tests {
     }
 
     #[test]
+    fn a_jobs_factor_follows_the_model_family_not_the_file_size() {
+        let of = |name: &str| factor(Path::new("/models").join(name).as_path());
+        assert_eq!((of("ggml-tiny.en.bin"), of("ggml-base.bin")), (3, 3));
+        assert_eq!(of("ggml-small.en.bin"), 6);
+        assert_eq!(of("ggml-medium.bin"), 10);
+        // A quantized large model is as slow per layer as its family, whatever its size.
+        assert_eq!(of("ggml-large-v3-turbo.bin"), 15);
+        assert_eq!(of("ggml-large-v3-q5_0.bin"), 15);
+        // A file of any other name gets the safe, largest factor.
+        assert_eq!((of("model.bin"), of("ggml-.bin"), of("")), (15, 15, 15));
+        assert_eq!(
+            job_within(16_000 * 60, Path::new("ggml-base.bin")),
+            backoff(7) * 6,
+            "a minute of audio on base: three minutes"
+        );
+    }
+
+    #[test]
     fn starts_back_off_after_two_crashes_in_a_row_up_to_half_a_minute() {
         let waits: Vec<u64> = (0..10).map(|n| backoff(n).as_secs()).collect();
         assert_eq!(waits, [0, 0, 1, 2, 4, 8, 16, 30, 30, 30]);
@@ -675,20 +733,24 @@ mod tests {
         o.failed(&WorkerError::Changed, Some(f));
         o.failed(&WorkerError::LoadFailed("not a model".into()), Some(f));
         assert_eq!((o.crashes, o.charges.of(f)), (0, 0), "none is a crash");
-        o.failed(&WorkerError::TimedOut("job"), Some(f));
+        o.failed(&WorkerError::TimedOut(crate::worker::Stage::Job), Some(f));
         o.failed(&WorkerError::Violation(Violation::TooMuchText), Some(f));
         o.failed(&WorkerError::Violation(Violation::TooManySegments), Some(f));
+        // A write past its timeout: the worker stopped reading, a hang.
+        for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
+            o.failed(&WorkerError::Write(kind.into()), Some(f));
+        }
         assert_eq!(
             (o.crashes, o.charges.of(f)),
-            (3, 0),
+            (5, 0),
             "they count for the backoff only"
         );
         o.failed(&WorkerError::Violation(Violation::NotReady), Some(f));
         o.failed(
-            &WorkerError::Write(std::io::Error::other("broken pipe")),
+            &WorkerError::Write(std::io::ErrorKind::BrokenPipe.into()),
             Some(f),
         );
-        assert_eq!((o.crashes, o.charges.of(f)), (5, 2));
+        assert_eq!((o.crashes, o.charges.of(f)), (7, 2));
         assert_eq!(o.charges.of(file(2)), 0, "only that file");
     }
 
@@ -704,12 +766,12 @@ mod tests {
             "the speech engine keeps stopping".into(),
         ));
         let until = clock.now() + wait / 2;
-        assert_eq!(o.worker(Some(until)).map(drop), keeps);
-        assert_eq!(o.worker(None).map(drop), keeps);
+        assert_eq!(o.worker(Some(until), None).map(drop), keeps);
+        assert_eq!(o.worker(None, None).map(drop), keeps);
         // Past the backoff the start is tried (and fails here, for want of a worker binary).
         clock.advance(wait);
         assert_eq!(
-            o.worker(None).map(drop),
+            o.worker(None, None).map(drop),
             Err(start_failed("no worker in these tests"))
         );
     }

@@ -183,16 +183,22 @@ push-blocking tests (`nightly-performance`).
     `WorkerError::Misuse` is a service bug and is not counted as a crash
   - The worker starts with `env_clear()` and no allowlist yet; the Vulkan worker needs design 3's variables (4.3)
   - Part 1 (this PR's split): deadlines on `worker::clock` (the real clock, or `FakeClock` in tests, whose
-    `wait_deadlines` is the event that a deadline was set): `ready` 30 s, a load 30 s plus 250 ms a MiB, a job from
-    before its audio is sent, its audio's length times 3 (up to 200 MiB of model), 6 (1 GiB), 10 (2 GiB) or 15, at
-    least 30 s; the test-mode worker's `ready` and jobs 180 s, past its gates' two minutes. A cancel ends the request
-    at once, and the worker has the grace to answer it before the kill. A worker that exited while idle is replaced
-    before the next request. The backoff (1 s after the second crash in a row, doubling to 30 s; a finished job
-    resets it), which a dictation does not wait for past its deadline ("keeps stopping") and a preload never waits
-    for. Charges per file identity in memory: crashes and protocol violations of a load to that file, of a job to
-    its Whisper model; not deadlines, replies over the text or segment budget, misuse, a changed file or the
-    engine's own failure; three in a row refuse the file until it changes. `shutdown` at stop, when the transcriber
-    is dropped, and the kill after the grace. Tested in `tests/worker_client.rs` and the transcriber's unit tests
+    `wait_deadlines` is the event that a deadline was set), each for its stage: `ready` 30 s, a load 30 s plus
+    250 ms a MiB, a job from before its audio is sent, its audio's length times 3 (`tiny`, `base`), 6 (`small`), 10
+    (`medium`) or 15 (the large models, and any file not named `ggml-<id>.bin`: the catalogue carries no parameter
+    count, and a quantized file keeps its family's name), at least 30 s; the test-mode worker's `ready` and jobs
+    180 s, past its gates' two minutes. Their details: "the speech engine took too long to start", "… to load the
+    model", "… to transcribe". A cancel ends the request at once, and the worker has the grace to answer it (never
+    past the job's own deadline) before the kill; a request cancelled meanwhile waits out no backoff and starts and
+    loads nothing. A worker that exited while idle is a crash, logged with its exit status, and is replaced, and
+    sent the models again, before the next request or preload. The backoff (1 s after the second crash in a row,
+    doubling to 30 s; a finished job resets it, and the log says how long it waits), which a dictation does not
+    wait for past its stage's deadline ("keeps stopping") and a preload never waits for. Charges per file identity
+    in memory: crashes, protocol violations and writes that broke of a load to that file, of a job to its Whisper
+    model; not deadlines, writes past their timeout (a hang), replies over the text or segment budget, misuse, a
+    changed file or the engine's own failure; three in a row refuse the file until it changes, and a finished job
+    clears its model's. `shutdown` at stop, when the transcriber is dropped, and the kill after the grace. Tested in
+    `tests/worker_client.rs`, every wait under the hang ceiling, and the transcriber's unit tests
   - Left for part 2: the GPU crash to CPU (retry once, `backend = "cpu"` saved unless `EARFUL_VARIANT`, the
     `gpu_fallback` note), which needs the Vulkan worker (4.3) and the note's value (4.8); the release `serve` on the
     worker (4.1's note); service-level tests of the spec's scenarios once the service's clock can be faked

@@ -21,8 +21,11 @@ pub mod stderr;
 pub mod transcriber;
 
 pub use locate::{WORKER, locate};
+#[cfg(any(test, feature = "test-mode"))]
+pub use transcriber::SCRIPTED_WITHIN;
 pub use transcriber::{Lines, Policy, Setup, WorkerTranscriber, backoff, job_within, load_within};
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -33,7 +36,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use earful_engine_ipc::audio::MAX_SAMPLES;
+use earful_engine_ipc::audio::{MAX_JOB_SAMPLES, MAX_SAMPLES};
 use earful_engine_ipc::fd::send_load;
 use earful_engine_ipc::frame::{Kind, Reader, read_frame, write_frame};
 use earful_engine_ipc::message::{Begin, FileKey, Load, Loaded, Ready, Role};
@@ -46,8 +49,19 @@ use clock::Clock;
 /// killed (design 10's grace).
 pub const GRACE: Duration = Duration::from_secs(5);
 
-/// How many replies, or frames to write, wait between a thread and the caller.
+/// How many replies, or frames to write, wait between a thread and the caller. More than the frames of the
+/// longest job, so a job is queued whole without waiting and only `next`, with the job's deadline, waits for the
+/// worker to read it; `send_by` waits for room only with jobs queued back to back.
 const QUEUE: usize = 64;
+const _: () = assert!(QUEUE > (MAX_JOB_SAMPLES as usize).div_ceil(MAX_SAMPLES) + 2);
+
+/// A write's error, its kind kept: a timeout is a hang, a broken pipe a crash (design 10).
+fn io_error(e: earful_engine_ipc::frame::FrameError) -> io::Error {
+    match e {
+        earful_engine_ipc::frame::FrameError::Io(e) => e,
+        e => io::Error::other(e.to_string()),
+    }
+}
 
 /// How often a caller waiting for a reply, a queue or an exit looks at its job's cancel token and its deadline.
 const POLL: Duration = Duration::from_millis(10);
@@ -135,8 +149,46 @@ pub enum WorkerError {
     Failed(String),
     /// The job was cancelled. When the worker did not answer the cancel within the grace, it was killed.
     Cancelled,
-    /// No answer before the deadline: `ready`, a load or a job (design 10). The worker was killed.
-    TimedOut(&'static str),
+    /// No answer before the deadline of `ready`, a load or a job (design 10). The worker was killed.
+    TimedOut(Stage),
+}
+
+/// What the worker was doing when it took too long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Start,
+    Load,
+    Job,
+    Stop,
+}
+
+impl std::fmt::Display for Stage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Stage::Start => "to start",
+            Stage::Load => "to load the model",
+            Stage::Job => "to transcribe",
+            Stage::Stop => "to stop",
+        })
+    }
+}
+
+/// How long one request waits for its replies, kept over the calls for them: its deadline, its cancel token and
+/// job, and whether `cancel` was sent.
+struct Wait<'a> {
+    cancel: Option<(&'a CancelToken, u64)>,
+    deadline: Duration,
+    cancelled: bool,
+}
+
+impl Wait<'_> {
+    fn until(deadline: Duration) -> Self {
+        Wait {
+            cancel: None,
+            deadline,
+            cancelled: false,
+        }
+    }
 }
 
 impl std::fmt::Display for WorkerError {
@@ -149,7 +201,7 @@ impl std::fmt::Display for WorkerError {
             WorkerError::Changed => f.write_str("the model file changed while it was loading"),
             WorkerError::LoadFailed(m) | WorkerError::Failed(m) => f.write_str(m),
             WorkerError::Cancelled => f.write_str("cancelled"),
-            WorkerError::TimedOut(what) => write!(f, "the speech engine took too long ({what})"),
+            WorkerError::TimedOut(stage) => write!(f, "the speech engine took too long {stage}"),
         }
     }
 }
@@ -180,6 +232,8 @@ pub struct Worker {
     ready: Ready,
     checker: Arc<Mutex<Checker>>,
     events: Receiver<Event>,
+    /// Events `send_by` took while it waited for room in the queue, for `next`.
+    early: VecDeque<Event>,
     out: Option<SyncSender<Out>>,
     grace: Duration,
     clock: Arc<dyn Clock>,
@@ -220,6 +274,7 @@ impl Worker {
             ready: placeholder_ready(),
             checker,
             events,
+            early: VecDeque::new(),
             out: None,
             grace: spawn.grace,
             clock: Arc::clone(&spawn.clock),
@@ -233,7 +288,7 @@ impl Worker {
             Err(e) => return Err(worker.fail(WorkerError::Start(e))),
         }
         let deadline = worker.clock.deadline(spawn.ready_within);
-        match worker.next(None, deadline, "ready")? {
+        match worker.next(&mut Wait::until(deadline), Stage::Start)? {
             FromWorker::Ready(ready) => worker.ready = ready,
             _ => return Err(worker.fail(WorkerError::Violation(Violation::NotReady))),
         }
@@ -277,11 +332,12 @@ impl Worker {
                     let written = match frame {
                         Out::Message(message) => {
                             write_frame(&mut socket, Kind::Control, &message.to_body())
-                                .map_err(|e| io::Error::other(e.to_string()))
+                                .map_err(io_error)
                         }
                         Out::Load(load, file) => send_load(&socket, &load, file.as_fd()),
-                        Out::Audio(body) => write_frame(&mut socket, Kind::Audio, &body)
-                            .map_err(|e| io::Error::other(e.to_string())),
+                        Out::Audio(body) => {
+                            write_frame(&mut socket, Kind::Audio, &body).map_err(io_error)
+                        }
                     };
                     if let Err(e) = written {
                         // Never wait on the queue: the reader may have filled it while the caller was sending, and
@@ -309,9 +365,9 @@ impl Worker {
         self.killed
     }
 
-    /// Whether it has exited by itself, as a worker that crashed while idle has; it is then reaped.
-    pub fn exited(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(Some(_)))
+    /// How it exited by itself, if it has, as a worker that crashed while idle has; it is then reaped.
+    pub fn exit_status(&mut self) -> Option<ExitStatus> {
+        self.child.try_wait().ok().flatten()
     }
 
     /// A request after `shutdown` is a misuse; the worker is leaving anyway, so it is not killed for it.
@@ -341,7 +397,7 @@ impl Worker {
         &mut self,
         mut frame: Out,
         deadline: Duration,
-        what: &'static str,
+        stage: Stage,
     ) -> Result<(), WorkerError> {
         loop {
             let Some(out) = self.out.as_ref() else {
@@ -353,18 +409,21 @@ impl Worker {
                 Err(mpsc::TrySendError::Full(back)) => frame = back,
             }
             if self.clock.now() >= deadline {
-                return Err(self.fail(WorkerError::TimedOut(what)));
+                return Err(self.fail(WorkerError::TimedOut(stage)));
             }
-            // A write that failed meanwhile says why, rather than the writer's end.
-            if let Ok(Event::WriteFailed(e)) = self.events.try_recv() {
-                return Err(self.fail(WorkerError::Write(e)));
+            // A write that failed meanwhile says why, rather than the writer's end; a reply waits for `next`.
+            match self.events.try_recv() {
+                Ok(Event::WriteFailed(e)) => return Err(self.fail(WorkerError::Write(e))),
+                Ok(event) => self.early.push_back(event),
+                Err(_) => {}
             }
             std::thread::sleep(POLL);
         }
     }
 
     fn writer_ended(&mut self) -> WorkerError {
-        self.fail(WorkerError::Write(io::Error::other(
+        self.fail(WorkerError::Write(io::Error::new(
+            io::ErrorKind::BrokenPipe,
             "the writer thread has ended",
         )))
     }
@@ -372,55 +431,54 @@ impl Worker {
     /// Queues `frame` with no deadline of its own: `shutdown`, whose wait is the grace.
     fn send(&mut self, frame: Out) -> Result<(), WorkerError> {
         let deadline = self.clock.now() + self.grace;
-        self.send_by(frame, deadline, "shutdown")
+        self.send_by(frame, deadline, Stage::Stop)
     }
 
-    /// The next reply, by `deadline` on the clock (else the worker is killed, `what` saying for what); while it
-    /// waits, a set `cancel` sends `cancel` for `job` once, and the worker then has the grace to answer it, past
-    /// which it is killed and the job counts as cancelled (design 10, 11).
-    fn next(
-        &mut self,
-        mut cancel: Option<(&CancelToken, u64)>,
-        mut deadline: Duration,
-        what: &'static str,
-    ) -> Result<FromWorker, WorkerError> {
-        let mut cancelled = false;
+    /// The next reply, by `wait`'s deadline on the clock (else the worker is killed for taking too long at
+    /// `stage`). While it waits, a set cancel token sends `cancel` for its job once, and the worker then has the
+    /// grace to answer it (never past the job's own deadline), else it is killed and the job counts as cancelled
+    /// (design 10, 11). `wait` is the job's, kept over the calls for its replies.
+    fn next(&mut self, wait: &mut Wait<'_>, stage: Stage) -> Result<FromWorker, WorkerError> {
         loop {
-            let event = match self.events.recv_timeout(POLL) {
-                Ok(event) => event,
-                Err(RecvTimeoutError::Timeout) => {
-                    if self.clock.now() >= deadline {
-                        let error = if cancelled {
-                            WorkerError::Cancelled
-                        } else {
-                            WorkerError::TimedOut(what)
-                        };
-                        return Err(self.fail(error));
-                    }
-                    if let Some((token, job)) = cancel
-                        && token.is_cancelled()
-                    {
-                        cancel = None;
-                        match cancel_running(&self.checker, job) {
-                            Ok(true) => {
-                                cancelled = true;
-                                deadline = self.clock.deadline(self.grace);
-                                self.send_by(
-                                    Out::Message(ToWorker::Cancel { job }),
-                                    deadline,
-                                    what,
-                                )?;
-                            }
-                            // It ended meanwhile: its last reply is in the queue.
-                            Ok(false) => {}
-                            Err(e) => return Err(self.fail(WorkerError::Misuse(e.0))),
+            let event = match self.early.pop_front() {
+                Some(event) => event,
+                None => match self.events.recv_timeout(POLL) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if self.clock.now() >= wait.deadline {
+                            let error = if wait.cancelled {
+                                WorkerError::Cancelled
+                            } else {
+                                WorkerError::TimedOut(stage)
+                            };
+                            return Err(self.fail(error));
                         }
+                        if let Some((token, job)) = wait.cancel
+                            && token.is_cancelled()
+                        {
+                            wait.cancel = None;
+                            match cancel_running(&self.checker, job) {
+                                Ok(true) => {
+                                    wait.cancelled = true;
+                                    wait.deadline =
+                                        wait.deadline.min(self.clock.deadline(self.grace));
+                                    self.send_by(
+                                        Out::Message(ToWorker::Cancel { job }),
+                                        wait.deadline,
+                                        stage,
+                                    )?;
+                                }
+                                // It ended meanwhile: its last reply is in the queue.
+                                Ok(false) => {}
+                                Err(e) => return Err(self.fail(WorkerError::Misuse(e.0))),
+                            }
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(self.fail(WorkerError::Violation(Violation::NotReady)));
-                }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(self.fail(WorkerError::Violation(Violation::NotReady)));
+                    }
+                },
             };
             return match event {
                 Event::Reply(Ok(reply)) => Ok(reply),
@@ -454,8 +512,8 @@ impl Worker {
             device,
             threads,
         });
-        self.send_by(Out::Load(load, fd), deadline, "load")?;
-        let reply = self.next(None, deadline, "load")?;
+        self.send_by(Out::Load(load, fd), deadline, Stage::Load)?;
+        let reply = self.next(&mut Wait::until(deadline), Stage::Load)?;
         match reply {
             FromWorker::Loaded(loaded) if model.unchanged() => Ok(loaded),
             FromWorker::Loaded(_) => Err(self.fail(WorkerError::Changed)),
@@ -485,7 +543,7 @@ impl Worker {
         self.next_job += 1;
         let sent = self.checker().sent_begin(&begin);
         self.misuse(sent)?;
-        self.send_by(Out::Message(ToWorker::Begin(begin)), deadline, "job")?;
+        self.send_by(Out::Message(ToWorker::Begin(begin)), deadline, Stage::Job)?;
         for (seq, chunk) in samples.chunks(MAX_SAMPLES).enumerate() {
             let seq = u32::try_from(seq).unwrap_or(u32::MAX);
             let sent = self.checker().sent_audio(job, seq, chunk.len());
@@ -497,14 +555,19 @@ impl Worker {
             }
             .encode()
             .map_err(|e| WorkerError::Write(io::Error::other(e.to_string())))?;
-            self.send_by(Out::Audio(body), deadline, "job")?;
+            self.send_by(Out::Audio(body), deadline, Stage::Job)?;
         }
         let sent = self.checker().sent_finish(job);
         self.misuse(sent)?;
-        self.send_by(Out::Message(ToWorker::Finish { job }), deadline, "job")?;
+        self.send_by(Out::Message(ToWorker::Finish { job }), deadline, Stage::Job)?;
         let mut results = Vec::new();
+        let mut wait = Wait {
+            cancel: Some((cancel, job)),
+            deadline,
+            cancelled: false,
+        };
         loop {
-            match self.next(Some((cancel, job)), deadline, "job")? {
+            match self.next(&mut wait, Stage::Job)? {
                 FromWorker::Segment(segment) => results.push(SegmentResult::Speech(segment)),
                 FromWorker::NoSpeech { seq, .. } => results.push(SegmentResult::NoSpeech { seq }),
                 FromWorker::Done { .. } => return Ok(results),
@@ -577,7 +640,7 @@ fn cancel_running(
 /// Whether a whole job of `samples` samples fits what one job may have (`MAX_JOB_SAMPLES`), charged as the
 /// `Checker` charges it: the `begin` and each audio frame.
 fn fits(begin: &Begin, samples: usize) -> bool {
-    use earful_engine_ipc::audio::{FRAME_CHARGE, MAX_JOB_SAMPLES};
+    use earful_engine_ipc::audio::FRAME_CHARGE;
     let frames = samples.div_ceil(MAX_SAMPLES) as u64;
     let charge = ToWorker::Begin(begin.clone()).charge() + samples as u64 + frames * FRAME_CHARGE;
     charge <= MAX_JOB_SAMPLES
