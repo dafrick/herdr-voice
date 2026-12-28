@@ -7,9 +7,12 @@
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use earful::transcribe::{CancelToken, CheckedFile};
 use earful::worker::{GRACE, SegmentResult, Spawn, Supervisor, Worker, WorkerError, stderr};
@@ -29,18 +32,11 @@ fn binary() -> PathBuf {
 }
 
 /// A folder of the test's own with a script, a model file and the models folder, removed when the test ends.
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Folder(Scratch);
 
 fn folder(name: &str, worker: &str) -> Folder {
-    let dir = std::env::temp_dir().join(format!("earful-client-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new(&format!("earful-client-{name}"));
+    let dir = scratch.to_path_buf();
     std::fs::write(
         dir.join("script.json"),
         format!(
@@ -51,7 +47,7 @@ fn folder(name: &str, worker: &str) -> Folder {
     std::fs::write(dir.join("model.bin"), b"lmgg model").unwrap();
     // The gate of the transcript: open unless a test holds the job.
     std::fs::write(dir.join("open"), "").unwrap();
-    Folder(dir)
+    Folder(scratch)
 }
 
 /// Lines the worker's stderr gave, cleaned, and a channel that sees each as it comes.
@@ -139,7 +135,7 @@ fn a_worker_starts_into_a_models_folder_it_creates_and_reports_its_version() {
     assert_eq!(w.ready().version, env!("CARGO_PKG_VERSION"));
     let (status, killed) = w.shutdown();
     assert!(status.unwrap().success());
-    assert!(!killed);
+    assert!(!killed, "it exited by itself");
 }
 
 #[test]
@@ -277,12 +273,15 @@ fn a_worker_that_ignores_shutdown_is_killed_after_the_grace() {
         r#"{"faults": [{"at": "shutdown", "fault": "hang"}]}"#,
     );
     let (sink, _, rx) = lines();
-    let mut s = spawn(&f, env!("CARGO_PKG_VERSION"), sink);
-    // timing: it never exits by itself, so any grace ends in the kill; a short one only makes the test quicker.
-    s.grace = Duration::from_millis(100);
-    let w = Worker::start(&Supervisor::new().unwrap(), s).unwrap();
-    let (status, killed) = w.shutdown();
+    let mut w = Worker::start(
+        &Supervisor::new().unwrap(),
+        spawn(&f, env!("CARGO_PKG_VERSION"), sink),
+    )
+    .unwrap();
+    w.request_shutdown().unwrap();
+    // It has read `shutdown` and hangs: only now does the grace start.
     until(&rx, "test fault: hang at shutdown");
+    let (status, killed) = w.shutdown();
     assert!(killed);
     assert_eq!(status.unwrap().signal(), Some(9), "SIGKILL");
 }
@@ -303,7 +302,7 @@ fn a_slow_start_is_waited_for() {
 }
 
 #[test]
-fn a_model_written_to_while_it_loads_is_refused() {
+fn a_model_written_to_while_it_loads_is_refused_and_ends_the_worker() {
     let f = folder("changed", "{}");
     let mut w = start(&f);
     let model = model(&f);
@@ -318,4 +317,27 @@ fn a_model_written_to_while_it_loads_is_refused() {
         w.load(Role::Whisper, &model, None, 1),
         Err(WorkerError::Changed)
     ));
+    // It parsed bytes nobody checked, so it is gone: the next request finds no worker.
+    let error = w.run(begin(), &[0; 160], &CancelToken::new()).unwrap_err();
+    assert!(
+        matches!(error, WorkerError::Write(_) | WorkerError::Violation(_)),
+        "{error:?}"
+    );
+    let (_, killed) = w.shutdown();
+    assert!(killed);
+}
+
+#[test]
+fn a_job_over_the_limit_is_refused_before_anything_is_sent() {
+    let f = folder("too-long", "{}");
+    let mut w = start(&f);
+    let samples = vec![0i16; earful_engine_ipc::audio::MAX_JOB_SAMPLES as usize];
+    let error = w.run(begin(), &samples, &CancelToken::new()).unwrap_err();
+    assert!(matches!(error, WorkerError::Misuse(_)), "{error:?}");
+    // Nothing of it reached the worker, which still runs a job.
+    let results = w.run(begin(), &[0; 160], &CancelToken::new()).unwrap();
+    assert_eq!(results.len(), 1);
+    let (status, killed) = w.shutdown();
+    assert!(status.unwrap().success());
+    assert!(!killed);
 }

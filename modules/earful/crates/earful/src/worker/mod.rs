@@ -89,17 +89,22 @@ pub struct Spawn {
     pub stderr: stderr::Sink,
 }
 
-/// Why a worker could not do what was asked. After [`WorkerError::Start`], [`WorkerError::Violation`] and
-/// [`WorkerError::Write`] the worker was killed and is no longer usable; after the others it still is.
+/// Why a worker could not do what was asked. After [`WorkerError::Start`], [`WorkerError::Violation`],
+/// [`WorkerError::Write`], [`WorkerError::Changed`] and [`WorkerError::Misuse`] (but a job refused before anything
+/// of it was sent) the worker was killed and is no longer usable; after the others it still is.
 #[derive(Debug)]
 pub enum WorkerError {
+    /// A request the protocol does not allow: a bug in the service, not the worker, so task 4.2 does not count it as
+    /// a crash. A job too long for the worker is refused with it before any of it is sent, and the worker stays.
+    Misuse(&'static str),
     /// It could not be started.
     Start(io::Error),
     /// A reply broke the protocol (design 5), including a worker of another version and the end of the channel.
     Violation(Violation),
     /// A frame could not be written in time, or at all.
     Write(io::Error),
-    /// The model file changed while the worker loaded it (design 7).
+    /// The model file changed while the worker loaded it (design 7). The worker parsed bytes nobody checked, so it
+    /// was killed.
     Changed,
     /// The worker could not load the model: its message.
     LoadFailed(String),
@@ -113,6 +118,7 @@ impl std::fmt::Display for WorkerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WorkerError::Start(e) => write!(f, "the speech engine could not start: {e}"),
+            WorkerError::Misuse(m) => write!(f, "the service misused the speech engine: {m}"),
             WorkerError::Violation(v) => write!(f, "the speech engine stopped: {v}"),
             WorkerError::Write(e) => write!(f, "the speech engine stopped: {e}"),
             WorkerError::Changed => f.write_str("the model file changed while it was loading"),
@@ -151,6 +157,10 @@ pub struct Worker {
     out: Option<SyncSender<Out>>,
     grace: Duration,
     next_job: u64,
+    /// Whether it was killed ([`Worker::fail`]).
+    killed: bool,
+    /// Whether `shutdown` was sent.
+    shutdown_sent: bool,
     _supervisor: Supervisor,
 }
 
@@ -173,10 +183,7 @@ impl Worker {
             .stderr(Stdio::piped());
         let mut child = supervisor.spawn(command).map_err(WorkerError::Start)?;
         if let Some(err) = child.stderr.take() {
-            let sink = spawn.stderr;
-            let _ = std::thread::Builder::new()
-                .name("earful-worker-stderr".into())
-                .spawn(move || stderr::forward(err, sink));
+            stderr::spawn(err, spawn.stderr);
         }
         let checker = Arc::new(Mutex::new(Checker::new(&spawn.version, spawn.stats)));
         let (events_tx, events) = mpsc::sync_channel(QUEUE);
@@ -189,6 +196,8 @@ impl Worker {
             out: None,
             grace: spawn.grace,
             next_job: 1,
+            killed: false,
+            shutdown_sent: false,
             _supervisor: supervisor.clone(),
         };
         match started {
@@ -246,7 +255,9 @@ impl Worker {
                             .map_err(|e| io::Error::other(e.to_string())),
                     };
                     if let Err(e) = written {
-                        let _ = events.send(Event::WriteFailed(e));
+                        // Never wait on the queue: the reader may have filled it while the caller was sending, and
+                        // the caller learns of the end anyway, as its next frame finds no writer.
+                        let _ = events.try_send(Event::WriteFailed(e));
                         return;
                     }
                 }
@@ -266,6 +277,7 @@ impl Worker {
 
     /// Kills the worker and waits for it, then returns `error`.
     fn fail(&mut self, error: WorkerError) -> WorkerError {
+        self.killed = true;
         let _ = self.child.kill();
         let _ = self.child.wait();
         error
@@ -297,10 +309,12 @@ impl Worker {
                             && token.is_cancelled()
                         {
                             cancel = None;
-                            self.checker()
-                                .sent_cancel(job)
-                                .map_err(|e| WorkerError::Write(io::Error::other(e.0)))?;
-                            self.send(Out::Message(ToWorker::Cancel { job }))?;
+                            match cancel_running(&self.checker, job) {
+                                Ok(true) => self.send(Out::Message(ToWorker::Cancel { job }))?,
+                                // It ended meanwhile: its last reply is in the queue.
+                                Ok(false) => {}
+                                Err(e) => return Err(self.fail(WorkerError::Misuse(e.0))),
+                            }
                         }
                         continue;
                     }
@@ -333,9 +347,10 @@ impl Worker {
     ) -> Result<Loaded, WorkerError> {
         let file = key(model.id());
         let fd = model.try_clone_fd().map_err(WorkerError::Write)?;
-        self.checker()
-            .sent_load(role, file, device)
-            .map_err(|e| WorkerError::Write(io::Error::other(e.0)))?;
+        let sent = self.checker().sent_load(role, file, device);
+        if let Err(e) = sent {
+            return Err(self.fail(WorkerError::Misuse(e.0)));
+        }
         let load = ToWorker::Load(Load {
             role,
             file,
@@ -346,7 +361,7 @@ impl Worker {
         let reply = self.next(None)?;
         match reply {
             FromWorker::Loaded(loaded) if model.unchanged() => Ok(loaded),
-            FromWorker::Loaded(_) => Err(WorkerError::Changed),
+            FromWorker::Loaded(_) => Err(self.fail(WorkerError::Changed)),
             FromWorker::LoadFailed { message, .. } => Err(WorkerError::LoadFailed(message)),
             _ => Err(self.fail(WorkerError::Violation(Violation::UnexpectedLoad))),
         }
@@ -361,17 +376,19 @@ impl Worker {
         cancel: &CancelToken,
     ) -> Result<Vec<SegmentResult>, WorkerError> {
         let job = self.next_job;
-        self.next_job += 1;
         begin.job = job;
-        let misuse =
-            |e: earful_engine_ipc::check::Misuse| WorkerError::Write(io::Error::other(e.0));
-        self.checker().sent_begin(&begin).map_err(misuse)?;
+        // The whole job is checked before any of it is sent, so a refusal leaves nothing half sent.
+        if !fits(&begin, samples.len()) {
+            return Err(WorkerError::Misuse("more than a job may have"));
+        }
+        self.next_job += 1;
+        let sent = self.checker().sent_begin(&begin);
+        self.misuse(sent)?;
         self.send(Out::Message(ToWorker::Begin(begin)))?;
         for (seq, chunk) in samples.chunks(MAX_SAMPLES).enumerate() {
             let seq = u32::try_from(seq).unwrap_or(u32::MAX);
-            self.checker()
-                .sent_audio(job, seq, chunk.len())
-                .map_err(misuse)?;
+            let sent = self.checker().sent_audio(job, seq, chunk.len());
+            self.misuse(sent)?;
             let body = Audio {
                 job,
                 seq,
@@ -381,7 +398,8 @@ impl Worker {
             .map_err(|e| WorkerError::Write(io::Error::other(e.to_string())))?;
             self.send(Out::Audio(body))?;
         }
-        self.checker().sent_finish(job).map_err(misuse)?;
+        let sent = self.checker().sent_finish(job);
+        self.misuse(sent)?;
         self.send(Out::Message(ToWorker::Finish { job }))?;
         let mut results = Vec::new();
         loop {
@@ -397,21 +415,39 @@ impl Worker {
         }
     }
 
-    /// Sends `shutdown` and waits for the worker to exit, at most the grace; then kills it (design 10). Its exit
-    /// status, and whether it had to be killed.
+    /// A refused request: the worker is killed, as after any bug of the service's in the protocol.
+    fn misuse(
+        &mut self,
+        sent: Result<(), earful_engine_ipc::check::Misuse>,
+    ) -> Result<(), WorkerError> {
+        sent.map_err(|e| self.fail(WorkerError::Misuse(e.0)))
+    }
+
+    /// Sends `shutdown`, once; [`Worker::shutdown`] then waits for the exit.
+    pub fn request_shutdown(&mut self) -> Result<(), WorkerError> {
+        if !self.shutdown_sent {
+            self.shutdown_sent = true;
+            self.send(Out::Message(ToWorker::Shutdown {}))?;
+        }
+        Ok(())
+    }
+
+    /// Sends `shutdown` unless [`Worker::request_shutdown`] did, and waits for the worker to exit, at most the grace
+    /// from now; then kills it (design 10). Its exit status, and whether it was killed (also earlier, by a failure).
     pub fn shutdown(mut self) -> (io::Result<ExitStatus>, bool) {
-        let _ = self.send(Out::Message(ToWorker::Shutdown {}));
+        let _ = self.request_shutdown();
         self.out = None;
         let deadline = Instant::now() + self.grace;
         loop {
             match self.child.try_wait() {
-                Ok(Some(status)) => return (Ok(status), false),
+                Ok(Some(status)) => return (Ok(status), self.killed),
                 Ok(None) if Instant::now() < deadline => std::thread::sleep(CANCEL_POLL),
                 Ok(None) => {
+                    self.killed = true;
                     let _ = self.child.kill();
                     return (self.child.wait(), true);
                 }
-                Err(e) => return (Err(e), false),
+                Err(e) => return (Err(e), self.killed),
             }
         }
     }
@@ -422,6 +458,28 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Marks `job` cancelled if it is still running, under one lock with the reader's check of its replies: a job whose
+/// last reply was checked meanwhile gets no `cancel`, which the checker would refuse.
+fn cancel_running(
+    checker: &Mutex<Checker>,
+    job: u64,
+) -> Result<bool, earful_engine_ipc::check::Misuse> {
+    let mut checker = checker.lock().unwrap_or_else(|e| e.into_inner());
+    if !checker.running(job) {
+        return Ok(false);
+    }
+    checker.sent_cancel(job).map(|()| true)
+}
+
+/// Whether a whole job of `samples` samples fits what one job may have (`MAX_JOB_SAMPLES`), charged as the
+/// `Checker` charges it: the `begin` and each audio frame.
+fn fits(begin: &Begin, samples: usize) -> bool {
+    use earful_engine_ipc::audio::{FRAME_CHARGE, MAX_JOB_SAMPLES};
+    let frames = samples.div_ceil(MAX_SAMPLES) as u64;
+    let charge = ToWorker::Begin(begin.clone()).charge() + samples as u64 + frames * FRAME_CHARGE;
+    charge <= MAX_JOB_SAMPLES
 }
 
 /// The protocol's file key for a file identity.
@@ -448,5 +506,118 @@ fn placeholder_ready() -> Ready {
             confined: vec![],
             landlock_abi: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // timing: the hang ceiling itself, not a limit on what a test waits for.
+    const HANG: Duration = Duration::from_secs(60);
+    use earful_engine_ipc::message::{Mode, Sandbox, Stats};
+
+    const VERSION: &str = "1.2.3";
+
+    fn ready() -> FromWorker {
+        FromWorker::Ready(Ready {
+            version: VERSION.into(),
+            ipc: earful_engine_ipc::message::IPC_VERSION,
+            devices: vec![],
+            sandbox: Sandbox {
+                confined: vec![],
+                landlock_abi: None,
+            },
+        })
+    }
+
+    fn begin(job: u64) -> Begin {
+        Begin {
+            job,
+            mode: Mode::Whole,
+            language: None,
+            prompt: None,
+            vad: false,
+        }
+    }
+
+    #[test]
+    fn a_cancel_that_crosses_done_is_not_sent() {
+        let checker = Mutex::new(Checker::new(VERSION, false));
+        {
+            let mut c = checker.lock().unwrap();
+            c.check(&ready().to_body()).unwrap();
+            c.sent_begin(&begin(1)).unwrap();
+            c.sent_finish(1).unwrap();
+            c.sent_begin(&begin(2)).unwrap();
+            c.sent_finish(2).unwrap();
+            // Job 1's `done` is checked before the cancel is looked at.
+            c.check(&FromWorker::Done { job: 1 }.to_body()).unwrap();
+        }
+        assert_eq!(cancel_running(&checker, 1), Ok(false));
+        // A job still running is cancelled once, and its `cancelled` is then accepted.
+        assert_eq!(cancel_running(&checker, 2), Ok(true));
+        assert!(
+            checker
+                .lock()
+                .unwrap()
+                .check(&FromWorker::Cancelled { job: 2 }.to_body())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_job_fits_only_with_its_charges() {
+        use earful_engine_ipc::audio::MAX_JOB_SAMPLES;
+        assert!(fits(&begin(1), 16_000));
+        assert!(!fits(&begin(1), MAX_JOB_SAMPLES as usize));
+        // What `fits` allows, the checker takes frame by frame.
+        let most = MAX_JOB_SAMPLES as usize - 1024 * 1024;
+        assert!(fits(&begin(1), most));
+        let mut c = Checker::new(VERSION, false);
+        c.check(&ready().to_body()).unwrap();
+        c.sent_begin(&begin(1)).unwrap();
+        let mut left = most;
+        let mut seq = 0;
+        while left > 0 {
+            let n = left.min(MAX_SAMPLES);
+            c.sent_audio(1, seq, n).unwrap();
+            left -= n;
+            seq += 1;
+        }
+    }
+
+    #[test]
+    fn a_writer_that_fails_while_replies_flood_in_never_blocks() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let checker = Arc::new(Mutex::new(Checker::new(VERSION, true)));
+        // A queue that is full: nobody takes from it, as when replies flood in while the caller is still sending.
+        let (events, _queue) = mpsc::sync_channel(0);
+        // timing: the write timeout; any value ends the same way, a short one only makes the test quicker.
+        let out = Worker::threads(&ours, &checker, events, Duration::from_millis(20)).unwrap();
+        let mut replies = vec![ready()];
+        replies.extend((0..100).map(|_| {
+            FromWorker::Stats(Stats {
+                loads: 0,
+                vad_loads: 0,
+                inferences: 0,
+                aborts: 0,
+            })
+        }));
+        for reply in replies {
+            write_frame(&mut theirs, Kind::Reply, &reply.to_body()).unwrap();
+        }
+        // The worker never reads; the caller sends audio until the writer is gone.
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let frame = vec![0u8; 1 << 16];
+            while out.send(Out::Audio(frame.clone())).is_ok() {}
+            let _ = done.send(());
+        });
+        assert!(
+            ended.recv_timeout(HANG).is_ok(),
+            "the caller blocked for good"
+        );
+        drop(theirs);
     }
 }

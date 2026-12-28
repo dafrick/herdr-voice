@@ -152,11 +152,12 @@ push-blocking tests (`nightly-performance`).
   reply stops the worker; the stderr flood cut and cleaned
   - The client itself is in `earful::worker` (supervisor thread, `env_clear()`, `--service-pid`, `--models` created
     first, `ready` and version check, loads with the open file and the unchanged check, whole jobs through the
-    `Checker`, cancel, `shutdown` with the kill after the grace, reader and writer threads with bounded channels and a
-    write timeout, stderr cut to 512 bytes, 20 lines a second and cleaned), tested in `tests/worker_client.rs` with
-    each fault cue of 3.3. Left for this task: the `Transcriber` over it (the energy gate and prompt stay in the
-    service), finding the worker (design 9) or the one `Options` names, and switching `serve` and test mode to it;
-    "model loaded once across dictations" is tested there
+    `Checker`, a cancel only while its job runs, a job checked whole before any of it is sent, `shutdown` with the
+    kill after the grace, the worker killed after a misuse or a model changed during its load, reader and writer
+    threads with bounded channels and a write timeout, stderr cut to 512 bytes, 20 lines a second and cleaned), tested
+    in `tests/worker_client.rs` with each fault cue of 3.3. Left for this task: the `Transcriber` over it (the energy
+    gate and prompt stay in the service), finding the worker (design 9) or the one `Options` names, and switching
+    `serve` and test mode to it; "model loaded once across dictations" is tested there
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
@@ -166,6 +167,12 @@ push-blocking tests (`nightly-performance`).
   (its script's `worker` cues of 3.3: `hang` at `shutdown` for the stop grace while idle, `hang` at `run` during a
   job; `start_until` gives up after 120 s, so a slow start past that needs `hang` at `start`): each scenario of the
   spec's crash, deadline, backoff and cancel requirements
+  - What `earful::worker` (4.1) leaves to this task: after a `cancel` it waits for the reply with no limit, where a
+    cancel not answered within the grace must end in the kill; `ready`, `load` and a job's replies are waited for
+    with no limit too (the deadlines above); the write timeout restarts with each `write(2)`, so a worker that reads
+    slowly but steadily never trips it, and the job deadline must start before the audio is sent;
+    `WorkerError::Misuse` is a service bug and is not counted as a crash
+  - The worker starts with `env_clear()` and no allowlist yet; the Vulkan worker needs design 3's variables (4.3)
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
