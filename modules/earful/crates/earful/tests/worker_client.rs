@@ -1071,7 +1071,17 @@ fn gpu_transcriber(
     f: &Folder,
     gpu_args: &[&str],
 ) -> (Arc<WorkerTranscriber>, mpsc::Receiver<String>, ShaderCache) {
-    let (mut setup, rx) = setup(f, Policy::Engine, Arc::new(RealClock::new()));
+    gpu_transcriber_on(f, gpu_args, Policy::Engine, Arc::new(RealClock::new()))
+}
+
+/// [`gpu_transcriber`] with `policy`'s deadlines on `clock`.
+fn gpu_transcriber_on(
+    f: &Folder,
+    gpu_args: &[&str],
+    policy: Policy,
+    clock: Arc<dyn Clock>,
+) -> (Arc<WorkerTranscriber>, mpsc::Receiver<String>, ShaderCache) {
+    let (mut setup, rx) = setup(f, policy, clock);
     let cache = ShaderCache::new(&f.0.join("cache"), env!("CARGO_PKG_VERSION")).unwrap();
     let mut args: Vec<std::ffi::OsString> = gpu_args.iter().map(Into::into).collect();
     args.extend(["--test-script".into(), f.0.join("gpu.json").into()]);
@@ -1291,4 +1301,143 @@ fn a_model_outside_the_models_folder_is_refused_before_the_worker() {
         assert!(message.contains("not in the models folder"), "{message}");
     }
     assert_eq!(t.starts(), 0);
+}
+
+// Review of #228: a cache whose marker names no catalogue model is cleared before any worker uses it, whatever the
+// start is for; a GPU worker killed at a deadline clears it too.
+
+#[test]
+fn a_first_start_for_the_voice_activity_model_clears_what_a_persons_model_left() {
+    let f = folder("gpu-vad-first", "{}");
+    with_gpu(&f, GPU, "{}");
+    std::fs::write(f.0.join("theirs.bin"), b"lmgg model").unwrap();
+    std::fs::write(f.0.join("ggml-silero.bin"), b"lmgg model").unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    t.preload(&CheckedFile::unchecked(f.0.join("theirs.bin")).from_person());
+    assert!(hang::wait(|| t.loads() == 1));
+    // What that model's worker left, then the service stops.
+    std::fs::write(cache.folder().join("program"), "for theirs.bin").unwrap();
+    drop(t);
+    // The next service's first request loads the voice activity model first, with a catalogue model.
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    let mut r = request(&f, tone());
+    r.vad = Vad::File(CheckedFile::unchecked(f.0.join("ggml-silero.bin")));
+    assert_eq!(text(t.transcribe(r)), "on the gpu");
+    assert!(
+        !cache.folder().join("program").exists(),
+        "cleared before it"
+    );
+    assert_eq!(cache.model().as_deref(), Some("model.bin"));
+}
+
+#[test]
+fn a_stop_between_clearing_the_marker_and_the_folder_leaves_nothing_trusted() {
+    let f = folder("gpu-half-cleared", "{}");
+    with_gpu(&f, GPU, "{}");
+    std::fs::write(f.0.join("ggml-silero.bin"), b"lmgg model").unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| t.loads() == 1));
+    drop(t);
+    // As `clear` leaves it when the service stops after removing the marker: the folder and its programs.
+    std::fs::write(cache.folder().join("program"), "left").unwrap();
+    std::fs::remove_file(
+        f.0.join("cache/earful/shader-cache")
+            .join(format!("{}.model", env!("CARGO_PKG_VERSION"))),
+    )
+    .unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    let mut r = request(&f, tone());
+    r.vad = Vad::File(CheckedFile::unchecked(f.0.join("ggml-silero.bin")));
+    assert_eq!(text(t.transcribe(r)), "on the gpu");
+    assert!(!cache.folder().join("program").exists());
+}
+
+#[test]
+fn a_gpu_worker_killed_at_a_deadline_clears_the_cache_for_the_next() {
+    let f = folder("gpu-deadline", "{}");
+    with_gpu(
+        &f,
+        GPU,
+        r#"{"faults": [{"at": "run", "fault": "hang", "unless": "fixed"}]}"#,
+    );
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    let clock = Arc::new(FakeClock::new());
+    let (t, rx, cache) = gpu_transcriber_on(
+        &f,
+        &[],
+        Policy::Engine,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    std::fs::write(cache.folder().join("program"), "compiled").unwrap();
+    std::fs::remove_file(f.0.join("fixed")).unwrap();
+    let job = in_thread(&t, request(&f, tone()));
+    until(&rx, "test fault: hang at run");
+    // `ready`'s, the load's and the first job's deadlines, then this job's.
+    deadlines(&clock, 4);
+    clock.advance(job_within(16_000 * 60, Path::new("model.bin")));
+    assert!(joined(job).is_err());
+    assert!(
+        !cache.folder().join("program").exists(),
+        "a hang is not trusted"
+    );
+    assert_eq!(cache.model(), None);
+    // The first request after the kill: a new GPU worker, on a cleared cache.
+    std::fs::write(f.0.join("fixed"), "").unwrap();
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    assert_eq!(t.starts(), 2);
+    assert_eq!(cache.model().as_deref(), Some("model.bin"));
+}
+
+#[test]
+fn the_gpu_is_logged_only_once_a_model_runs_on_it() {
+    let f = folder("gpu-log", "{}");
+    with_gpu(&f, GPU, "{}");
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    // A catalogue model marked for the CPU: the GPU worker runs it on the CPU, and says nothing of the GPU.
+    let mut r = request(&f, tone());
+    r.model = CheckedFile::unchecked(f.0.join("model.bin")).with_cpu_only(true);
+    assert_eq!(text(t.transcribe(r)), "on the gpu");
+    assert_eq!(t.on(), Backend::Cpu);
+    let before: Vec<String> = rx.try_iter().collect();
+    assert!(
+        before.iter().all(|l| !l.contains("runs on the GPU")),
+        "{before:?}"
+    );
+    // The next model lands on the GPU, and that is logged.
+    std::fs::write(f.0.join("other.bin"), b"lmgg model").unwrap();
+    let mut r = request(&f, tone());
+    r.model = CheckedFile::unchecked(f.0.join("other.bin"));
+    assert_eq!(text(t.transcribe(r)), "on the gpu");
+    assert_eq!(t.on(), Backend::Vulkan);
+    let lines: Vec<String> = rx.try_iter().collect();
+    let gpu: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains("runs on the GPU"))
+        .collect();
+    assert_eq!(gpu.len(), 1, "{lines:?}");
+}
+
+#[test]
+fn a_first_start_for_the_voice_activity_model_keeps_no_other_catalogue_models_programs() {
+    let f = folder("gpu-vad-other", "{}");
+    with_gpu(&f, GPU, "{}");
+    std::fs::write(f.0.join("other.bin"), b"lmgg model").unwrap();
+    std::fs::write(f.0.join("ggml-silero.bin"), b"lmgg model").unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| t.loads() == 1));
+    std::fs::write(cache.folder().join("program"), "for model.bin").unwrap();
+    drop(t);
+    // The start for the voice activity model keeps model.bin's folder, which is not fresh: other.bin then gets a
+    // worker of its own, on a cleared one.
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    let mut r = request(&f, tone());
+    r.model = CheckedFile::unchecked(f.0.join("other.bin"));
+    r.vad = Vad::File(CheckedFile::unchecked(f.0.join("ggml-silero.bin")));
+    assert_eq!(text(t.transcribe(r)), "on the gpu");
+    assert!(!cache.folder().join("program").exists());
+    assert_eq!(cache.model().as_deref(), Some("other.bin"));
+    assert_eq!(t.starts(), 2);
 }

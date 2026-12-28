@@ -671,15 +671,20 @@ and nowhere else:
 - **cleared on every version change**: the folder is per Earful version, and the service removes every other
   version's folder when it creates its own, so nothing a worker of another version wrote is read. The version is in
   the path, not in a file inside the folder, which the worker could rewrite;
-- **cleared after any GPU crash** (decision 9), and after a Vulkan worker that fails before `ready`: the service
+- **cleared after any GPU crash** (decision 9), after a Vulkan worker killed at a deadline (not a crash for the
+  move to the CPU, but a worker that hangs on purpose keeps nothing), and after a Vulkan worker that fails before
+  `ready`: the service
   removes the folder before it starts another Vulkan worker, so a compromised worker's files, or a cache that made
   the driver crash, never reach the next one;
 - **cleared when the Whisper model changes, and before a model outside the catalogue loads**: only workers that ran
   the same catalogue model share a cache, so a model from the person, which may be hostile (decision 4), never
   leaves programs for a catalogue model's worker, nor finds any. The service keeps the model's catalogue file name
   beside the folder, in `shader-cache/<version>.model` where no worker can write (empty after a model outside the
-  catalogue); before it sends another Whisper model to a Vulkan worker whose cache is not fresh, it stops that
-  worker and starts one with a cleared cache;
+  catalogue). A folder whose marker names no catalogue model (missing, empty, unreadable: a model outside the
+  catalogue, or a stop half way through a clear) is cleared before any Vulkan worker uses it, whatever that start
+  is for. A marker that cannot be written clears the folder, and the next start clears it again. Before it sends
+  another Whisper model to a Vulkan worker, it stops that worker and starts one with a cleared cache, unless that
+  worker's start cleared or created the folder and has had no Whisper model yet;
 - **capped on the service's side**: before it starts a Vulkan worker the service adds up the folder's size and
   entries, and clears it if it is over 64 MiB (the spike's cache for `base.en` was 2.6 MiB) or over 10,000 entries,
   or if it cannot be measured (a file it cannot read), so a worker cannot fill the disk or make the count slow

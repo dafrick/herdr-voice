@@ -233,8 +233,9 @@ push-blocking tests (`nightly-performance`).
     each layout from the folder the baseline was found in (`locate::installed`), the transcriber starting the Vulkan
     worker first with its `ready` as the probe (Landlock's `reads` and a GPU, else the CPU worker for the rest of
     the service's life, logged, a warning when a GPU was asked for), Whisper loaded onto that device, the cache
-    cleared after a failure before `ready`, after a GPU crash, when the Whisper model changes and before and after
-    a model outside the catalogue; `hello`'s `backend` from the transcriber. Tested with the test-mode worker,
+    cleared after a failure before `ready`, after a GPU crash or a kill at a deadline, when the Whisper model
+    changes and before and after a model outside the catalogue, and at any start whose marker names no catalogue
+    model; `hello`'s `backend` from the transcriber, and "whisper runs on the GPU" logged once a load lands there. Tested with the test-mode worker,
     whose script can now list GPUs in `ready` and answers `vulkan` for a load onto one
   - Left for part 3: the GPU crash to CPU (with 4.2's part 2, after 4.8's note value); the release `serve`
     starting the worker (`choice` and `builds` called from `serve`), which waits for 5.1 and 5.2 to install the
@@ -258,6 +259,9 @@ push-blocking tests (`nightly-performance`).
     release build makes yet) is refused with a load error in a worker without `reads`; a worker without `reads`
     logs once per service that catalogue models still run; a model that does not resolve beneath the models folder
     is refused before any worker starts. The Vulkan worker without `reads` gives way to the CPU worker (4.3)
+  - Any GGUF model needs `reads` too (design 4), catalogue or not. Today `CheckedFile::open` refuses every GGUF
+    file on every system, which is stricter. The change that lets Earful load GGUF files must turn that refusal
+    into "only in a worker with `reads`" (the GGUF magic, not the catalogue, decides), with its test
 - [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
   protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on"; the
   mod's Save sends `backend` only when the person changed it, and its settings refresh on the note. Tests first, in
@@ -273,7 +277,10 @@ push-blocking tests (`nightly-performance`).
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
     release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
     `locate` refuses a candidate, or its folder, that is group- or world-writable or owned by anyone but the user or
-    root (tests first, one per case), or the install docs say the tarball is unpacked into a private folder
+    root (tests first, one per case), or the install docs say the tarball is unpacked into a private folder.
+    The same goes for the `-v3` and `-vulkan` builds `locate::installed` takes beside it (from 4.3's part 2),
+    which today are any regular file there, through links: a link, a group- or world-writable file, or one owned
+    by anyone but the user or root is refused. Root, since a Nix store path's files are root's, mode 0555
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)
