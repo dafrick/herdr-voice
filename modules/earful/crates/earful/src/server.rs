@@ -210,6 +210,7 @@ impl Handle {
 
 struct Shared {
     hub: Hub,
+    /// What `hello` answers; its `backend` is the build's, which [`Shared::hello`] replaces with the transcriber's.
     handle: Handle,
     engine: Engine,
     hello: HelloResult,
@@ -228,6 +229,17 @@ struct Shared {
     hello_timeout: Duration,
     /// [`Options::traffic`].
     traffic: Option<Arc<dyn Traffic>>,
+}
+
+impl Shared {
+    /// What `hello` answers now.
+    fn hello(&self) -> HelloResult {
+        let mut hello = self.hello.clone();
+        if let Some(backend) = self.engine.backend() {
+            hello.backend = backend;
+        }
+        hello
+    }
 }
 
 /// A bound server, ready to run.
@@ -393,9 +405,9 @@ impl Server {
         })
     }
 
-    /// The Whisper backend `hello` reports.
+    /// The Whisper backend `hello` reports: the transcriber's when it knows it, else the build's.
     pub fn backend(&self) -> Backend {
-        self.shared.hello.backend
+        self.shared.hello().backend
     }
 
     /// What `connection.json` holds for this server.
@@ -808,7 +820,7 @@ fn hello(text: &str, shared: &Shared) -> Result<(Value, Value, String), HelloFai
     }
     negotiate(&shared.hello.protocol, &params.protocol)
         .map_err(|error| HelloFailure::Reply(Box::new(Response::err(id.clone(), error))))?;
-    let result = serde_json::to_value(&shared.hello).map_err(|_| HelloFailure::Close)?;
+    let result = serde_json::to_value(shared.hello()).map_err(|_| HelloFailure::Close)?;
     Ok((
         id,
         result,
@@ -1285,6 +1297,48 @@ mod tests {
             let mut sent = self.0.lock().unwrap();
             sent.push((event.to_owned(), std::time::Instant::now()));
         }
+    }
+
+    /// A transcriber that says what it runs on, as the worker's does once its GPU worker passed the probe.
+    struct OnBackend(std::sync::Mutex<Option<Backend>>);
+
+    impl crate::transcribe::Transcriber for OnBackend {
+        fn preload(&self, _: &crate::transcribe::CheckedFile) {}
+        fn transcribe(
+            &self,
+            _: crate::transcribe::Request,
+        ) -> Result<crate::transcribe::Transcript, crate::transcribe::TranscribeError> {
+            Ok(crate::transcribe::Transcript::NoSpeech)
+        }
+        fn backend(&self) -> Option<Backend> {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    /// `hello`'s `backend` is the transcriber's when it knows it (isolate-speech-engine task 4.3), so a later
+    /// connection hears of a change; else the build's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hello_reports_the_backend_the_transcriber_runs_on() {
+        let transcriber = Arc::new(OnBackend(std::sync::Mutex::new(None)));
+        let mut options = Options::new(config::defaults());
+        options.backend = Backend::Cpu;
+        options.engine.transcriber = transcriber.clone();
+        let server = Server::bind(options).await.unwrap();
+        assert_eq!(server.backend(), Backend::Cpu);
+        let said = |server: &Server| {
+            let token = server.shared.token.clone();
+            let text = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {
+                "token": token, "protocol": "1.0", "client": {"name": "test", "version": "0"}}})
+            .to_string();
+            let (_, result, _) = hello(&text, &server.shared).ok().unwrap();
+            result["backend"].clone()
+        };
+        assert_eq!(said(&server), "cpu");
+        *transcriber.0.lock().unwrap() = Some(Backend::Vulkan);
+        assert_eq!(server.backend(), Backend::Vulkan);
+        assert_eq!(said(&server), "vulkan");
+        *transcriber.0.lock().unwrap() = Some(Backend::Cpu);
+        assert_eq!(said(&server), "cpu");
     }
 
     /// A state event that goes out late (a busy machine, here 100 ms between taking the state and sending it)

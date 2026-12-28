@@ -28,9 +28,13 @@ pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::
             .and_then(|exe| crate::worker::locate(&exe)),
     };
     Ok(crate::worker::Setup {
-        binary,
+        builds: binary.map(|binary| {
+            crate::worker::Builds::cpu_only(crate::worker::Build::new(
+                binary,
+                vec!["--test-script".into(), file.into()],
+            ))
+        }),
         models,
-        args: vec!["--test-script".into(), file.into()],
         version: env!("CARGO_PKG_VERSION").into(),
         policy: crate::worker::Policy::Scripted,
         clock: Arc::new(crate::worker::clock::RealClock::new()),

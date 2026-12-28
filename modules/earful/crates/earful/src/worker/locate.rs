@@ -1,10 +1,57 @@
 //! Where the service finds its worker (isolate-speech-engine design 9): relative to its own executable, never through
-//! `PATH` or a variable. Test builds may name another ([`Setup`](super::Setup)'s `binary`).
+//! `PATH` or a variable, with the v3 and Vulkan builds from the same folder ([`installed`]). Test builds may name others
+//! ([`Setup`](super::Setup)'s `start`).
 
 use std::path::{Path, PathBuf};
 
-/// The worker's file name. Only the baseline build for now; choosing the v3 or Vulkan build is task 4.3.
+use crate::variant::Variant;
+
+/// The baseline worker's file name; the others add their variant's name ([`file_name`]).
 pub const WORKER: &str = "earful-transcribe";
+
+/// The file of each worker build: `earful-transcribe`, `earful-transcribe-v3` (x86_64 only) and
+/// `earful-transcribe-vulkan` (design 9).
+pub fn file_name(variant: Variant) -> &'static str {
+    match variant {
+        Variant::Baseline => WORKER,
+        Variant::V3 => "earful-transcribe-v3",
+        Variant::Vulkan => "earful-transcribe-vulkan",
+    }
+}
+
+/// The worker builds found in one folder: the baseline always, the others if that folder has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    baseline: PathBuf,
+    v3: Option<PathBuf>,
+    vulkan: Option<PathBuf>,
+}
+
+impl Installed {
+    /// The file of `variant`, if this install has it.
+    pub fn path(&self, variant: Variant) -> Option<&Path> {
+        match variant {
+            Variant::Baseline => Some(&self.baseline),
+            Variant::V3 => self.v3.as_deref(),
+            Variant::Vulkan => self.vulkan.as_deref(),
+        }
+    }
+}
+
+/// The worker builds for the service at `exe`: the folder [`locate`] finds the baseline in, and the v3 and Vulkan
+/// builds there, never from another layout, so a stray build of another install is not mixed in.
+pub fn installed(exe: &Path) -> Result<Installed, String> {
+    let baseline = locate(exe)?;
+    let beside = |variant| {
+        let path = baseline.with_file_name(file_name(variant));
+        path.is_file().then_some(path)
+    };
+    Ok(Installed {
+        v3: beside(Variant::V3),
+        vulkan: beside(Variant::Vulkan),
+        baseline,
+    })
+}
 
 /// The places a worker is looked for, in order, for the service at `exe`: `libexec/` next to it (the release
 /// tarball), `../libexec/earful/` (the Nix package and FHS installs), and its own folder (Cargo's `target/<profile>/`
@@ -61,6 +108,42 @@ mod tests {
         let cargo = Scratch::new("earful-locate-cargo");
         let found = place(&cargo, "earful-transcribe");
         assert_eq!(locate(&cargo.join("earful")), Ok(found));
+    }
+
+    #[test]
+    fn the_other_builds_come_from_the_folder_the_baseline_was_found_in() {
+        // The release tarball has all three; a stray Vulkan build in the service's own folder is not taken.
+        let tarball = Scratch::new("earful-locate-builds");
+        let baseline = place(&tarball, "libexec/earful-transcribe");
+        let v3 = place(&tarball, "libexec/earful-transcribe-v3");
+        let vulkan = place(&tarball, "libexec/earful-transcribe-vulkan");
+        place(&tarball, "earful-transcribe-vulkan");
+        let found = installed(&tarball.join("earful")).unwrap();
+        assert_eq!(found.path(Variant::Baseline), Some(baseline.as_path()));
+        assert_eq!(found.path(Variant::V3), Some(v3.as_path()));
+        assert_eq!(found.path(Variant::Vulkan), Some(vulkan.as_path()));
+        // The Nix package without Vulkan: the baseline only.
+        let nix = Scratch::new("earful-locate-builds-nix");
+        place(&nix, "libexec/earful/earful-transcribe");
+        place(&nix, "bin/earful");
+        let found = installed(&nix.join("bin/earful")).unwrap();
+        assert!(found.path(Variant::Baseline).is_some());
+        assert_eq!(
+            (found.path(Variant::V3), found.path(Variant::Vulkan)),
+            (None, None)
+        );
+        // Without a baseline nothing is taken, whatever else is there.
+        let odd = Scratch::new("earful-locate-builds-odd");
+        place(&odd, "libexec/earful-transcribe-vulkan");
+        let error = installed(&odd.join("earful")).unwrap_err();
+        assert!(error.starts_with("earful-transcribe is missing"), "{error}");
+    }
+
+    #[test]
+    fn each_build_has_its_file_name() {
+        assert_eq!(file_name(Variant::Baseline), "earful-transcribe");
+        assert_eq!(file_name(Variant::V3), "earful-transcribe-v3");
+        assert_eq!(file_name(Variant::Vulkan), "earful-transcribe-vulkan");
     }
 
     #[test]

@@ -21,12 +21,14 @@ use std::sync::{Arc, Mutex};
 use earful::transcribe::{CancelToken, CheckedFile};
 use earful::transcribe::{Language, Request, TranscribeError, Transcriber, Transcript, Vad};
 use earful::worker::clock::{Clock, FakeClock, RealClock};
+use earful::worker::vulkan::ShaderCache;
 use earful::worker::{
-    GRACE, Lines, Policy, READY_WITHIN, SegmentResult, Setup, Spawn, Stage, Supervisor, Worker,
-    WorkerError, WorkerTranscriber, backoff, job_within, load_within, stderr,
+    Build, Builds, GRACE, Lines, Policy, READY_WITHIN, SegmentResult, Setup, Spawn, Stage,
+    Supervisor, Worker, WorkerError, WorkerTranscriber, backoff, job_within, load_within, stderr,
 };
 use earful_engine_ipc::message::{Begin, Mode, Role};
 use earful_engine_ipc::{FrameError, Violation};
+use earful_proto::types::Backend;
 
 /// The test-mode worker binary, or a failure that says how to build it.
 fn binary() -> PathBuf {
@@ -449,9 +451,12 @@ fn setup(f: &Folder, policy: Policy, clock: Arc<dyn Clock>) -> (Setup, mpsc::Rec
         let _ = tx.lock().unwrap().send(line.to_string());
     });
     let setup = Setup {
-        binary: Ok(binary()),
-        models: f.0.join("models"),
-        args: vec!["--test-script".into(), f.0.join("script.json").into()],
+        builds: Ok(Builds::cpu_only(Build::new(
+            binary(),
+            vec!["--test-script".into(), f.0.join("script.json").into()],
+        ))),
+        // The test's folder, which holds its model: every model must be beneath the models folder (task 4.7).
+        models: f.0.to_path_buf(),
         version: env!("CARGO_PKG_VERSION").into(),
         policy,
         clock,
@@ -641,7 +646,7 @@ fn a_missing_worker_fails_each_request_with_its_name() {
     let f = folder("missing", "{}");
     let (setup, _) = setup(&f, Policy::Scripted, Arc::new(RealClock::new()));
     let t = WorkerTranscriber::new(Setup {
-        binary: Err("earful-transcribe is missing (looked for /x)".into()),
+        builds: Err("earful-transcribe is missing (looked for /x)".into()),
         ..setup
     })
     .unwrap();
@@ -1039,4 +1044,251 @@ fn stopping_asks_the_worker_to_leave_and_kills_it_after_the_grace() {
     clock.advance(GRACE);
     joined(stop);
     until_gone(pid);
+}
+
+// The Vulkan build and its probe (task 4.3, design 8, 9), played by the test-mode worker: a second script whose
+// `ready` lists a GPU, and whose loads onto it answer `vulkan`. Its text tells which worker ran.
+
+/// A scripted GPU worker, as `ready` lists it.
+const GPU: &str = r#"[{"kind": "vulkan", "name": "Vulkan0", "description": "Scripted GPU"}]"#;
+
+/// `f` with a second script, `gpu.json`, for the GPU worker: `devices` in its `ready`, `worker` its other cues.
+fn with_gpu(f: &Folder, devices: &str, worker: &str) {
+    let worker = worker.trim_start_matches('{').trim_end_matches('}');
+    let comma = if worker.trim().is_empty() { "" } else { "," };
+    std::fs::write(
+        f.0.join("gpu.json"),
+        format!(
+            r#"{{"version": 1, "transcripts": [{{"result": "text", "text": "on the gpu"}}], "worker": {{"devices": {devices}{comma}{worker}}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// A transcriber over `f`'s two workers: the GPU one (with `gpu_args` before its script) tried first, its shader
+/// cache under `f`; the CPU one's script says `hello`.
+fn gpu_transcriber(
+    f: &Folder,
+    gpu_args: &[&str],
+) -> (Arc<WorkerTranscriber>, mpsc::Receiver<String>, ShaderCache) {
+    let (mut setup, rx) = setup(f, Policy::Engine, Arc::new(RealClock::new()));
+    let cache = ShaderCache::new(&f.0.join("cache"), env!("CARGO_PKG_VERSION")).unwrap();
+    let mut args: Vec<std::ffi::OsString> = gpu_args.iter().map(Into::into).collect();
+    args.extend(["--test-script".into(), f.0.join("gpu.json").into()]);
+    let mut gpu = Build::new(binary(), args);
+    gpu.cache = Some(cache.clone());
+    if let Ok(builds) = &mut setup.builds {
+        builds.gpu = Some(gpu);
+    }
+    (Arc::new(WorkerTranscriber::new(setup).unwrap()), rx, cache)
+}
+
+/// Waits for a log line that holds `text`, and returns it.
+fn line_with(rx: &mpsc::Receiver<String>, text: &str) -> String {
+    loop {
+        match rx.recv_timeout(hang::HANG) {
+            Ok(line) if line.contains(text) => return line,
+            Ok(_) => {}
+            Err(e) => panic!("no line with {text:?}: {e}"),
+        }
+    }
+}
+
+#[test]
+fn a_gpu_worker_whose_ready_has_landlock_and_a_gpu_stays_the_worker() {
+    let f = folder("gpu-kept", "{}");
+    with_gpu(&f, GPU, "{}");
+    let (t, rx, cache) = gpu_transcriber(&f, &[]);
+    assert_eq!(t.on(), Backend::Cpu, "nothing started yet");
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    line_with(&rx, "whisper runs on the GPU (Scripted GPU)");
+    // The model went onto the device: the scripted load answers `vulkan` only for a load that names one.
+    assert_eq!(t.on(), Backend::Vulkan);
+    assert_eq!(t.starts(), 1);
+    assert!(cache.folder().is_dir(), "the cache folder was made first");
+    assert_eq!(cache.model().as_deref(), Some("model.bin"));
+}
+
+#[test]
+fn a_gpu_worker_without_landlock_or_a_gpu_gives_way_to_the_cpu_worker() {
+    for (devices, args, why) in [
+        (GPU, &["--landlock-abi", "0"][..], "runs only with Landlock"),
+        (
+            r#"[{"kind": "vulkan", "name": "Vulkan0", "description": "llvmpipe (LLVM 19)"}]"#,
+            &[][..],
+            "lists no GPU",
+        ),
+        ("[]", &[][..], "lists no GPU"),
+    ] {
+        let f = folder("gpu-probe", "{}");
+        with_gpu(&f, devices, "{}");
+        let (t, rx, _) = gpu_transcriber(&f, args);
+        assert!(
+            text(t.transcribe(request(&f, tone()))).contains("hello"),
+            "{why}"
+        );
+        let line = line_with(&rx, why);
+        assert!(line.contains("running on the CPU"), "{line}");
+        assert_eq!(t.on(), Backend::Cpu);
+        // For the rest of this service's life: a later start goes straight to the CPU worker.
+        assert_eq!(t.starts(), 2, "the probe and the CPU worker");
+        signal(t.last_pid().unwrap(), rustix::process::Signal::KILL);
+        until_ended(t.last_pid().unwrap());
+        assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+        assert_eq!(t.starts(), 3);
+    }
+}
+
+#[test]
+fn a_gpu_worker_that_fails_before_ready_clears_the_cache_and_the_cpu_worker_runs() {
+    let f = folder("gpu-fails", "{}");
+    with_gpu(
+        &f,
+        GPU,
+        r#"{"faults": [{"at": "start", "fault": "abort"}]}"#,
+    );
+    let (t, rx, cache) = gpu_transcriber(&f, &[]);
+    cache.prepare(false).unwrap();
+    // The cache is this model's, so only the failure clears it.
+    cache.set_model(Some("model.bin")).unwrap();
+    std::fs::write(cache.folder().join("program"), "compiled").unwrap();
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    let line = line_with(&rx, "running on the CPU");
+    assert!(
+        line.starts_with("earful: info: "),
+        "auto asked for no GPU: {line}"
+    );
+    assert!(
+        !cache.folder().join("program").exists(),
+        "the cache was cleared"
+    );
+    assert_eq!(t.on(), Backend::Cpu);
+}
+
+#[test]
+fn a_gpu_crash_clears_the_cache() {
+    let f = folder("gpu-crash", "{}");
+    with_gpu(
+        &f,
+        GPU,
+        r#"{"faults": [{"at": "run", "fault": "abort", "unless": "crashed"}]}"#,
+    );
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| t.loads() == 1));
+    std::fs::write(cache.folder().join("program"), "compiled").unwrap();
+    assert!(t.transcribe(request(&f, tone())).is_err());
+    assert!(!cache.folder().join("program").exists());
+    assert_eq!(cache.model(), None);
+}
+
+#[test]
+fn another_whisper_model_on_the_gpu_starts_a_worker_with_a_cleared_cache() {
+    let f = folder("gpu-models", "{}");
+    with_gpu(&f, GPU, "{}");
+    std::fs::write(f.0.join("other.bin"), b"lmgg model").unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    let model = CheckedFile::unchecked(f.0.join("model.bin"));
+    t.preload(&model);
+    assert!(hang::wait(|| t.loads() == 1));
+    std::fs::write(cache.folder().join("program"), "for model.bin").unwrap();
+    // The same model again: the same worker and cache.
+    t.preload(&model);
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    assert_eq!(t.starts(), 1);
+    assert!(cache.folder().join("program").exists());
+    // Another one: a new worker, and nothing of the first model's programs.
+    t.preload(&CheckedFile::unchecked(f.0.join("other.bin")));
+    assert!(hang::wait(|| t.loads() == 2));
+    assert_eq!(t.starts(), 2);
+    assert!(!cache.folder().join("program").exists());
+    assert_eq!(cache.model().as_deref(), Some("other.bin"));
+}
+
+#[test]
+fn a_model_from_outside_the_catalogue_never_shares_the_gpu_cache() {
+    let f = folder("gpu-person", "{}");
+    with_gpu(&f, GPU, "{}");
+    std::fs::write(f.0.join("theirs.bin"), b"lmgg model").unwrap();
+    let (t, _rx, cache) = gpu_transcriber(&f, &[]);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| t.loads() == 1));
+    std::fs::write(cache.folder().join("program"), "for model.bin").unwrap();
+    t.preload(&CheckedFile::unchecked(f.0.join("theirs.bin")).from_person());
+    assert!(hang::wait(|| t.loads() == 2));
+    assert!(
+        !cache.folder().join("program").exists(),
+        "cleared before it"
+    );
+    assert_eq!(
+        cache.model(),
+        None,
+        "and matches no catalogue model after it"
+    );
+    std::fs::write(cache.folder().join("program"), "for theirs.bin").unwrap();
+    // Back to the catalogue model: cleared again.
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| t.loads() == 3));
+    assert!(!cache.folder().join("program").exists());
+    assert_eq!(t.starts(), 3);
+}
+
+#[test]
+fn without_landlock_catalogue_models_run_with_a_warning_and_the_persons_are_refused() {
+    let f = folder("no-landlock", "{}");
+    std::fs::write(f.0.join("theirs.bin"), b"lmgg model").unwrap();
+    let (mut setup, rx) = setup(&f, Policy::Engine, Arc::new(RealClock::new()));
+    if let Ok(builds) = &mut setup.builds {
+        builds
+            .cpu
+            .args
+            .splice(0..0, ["--landlock-abi".into(), "0".into()]);
+    }
+    let t = WorkerTranscriber::new(setup).unwrap();
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    let line = line_with(&rx, "not confined");
+    assert!(line.starts_with("earful: warning: "), "{line}");
+    let mut theirs = request(&f, tone());
+    theirs.model = CheckedFile::unchecked(f.0.join("theirs.bin")).from_person();
+    let refused = t.transcribe(theirs);
+    let Err(TranscribeError::Load { message, .. }) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(message.contains("Landlock"), "{message}");
+    // The warning comes once per service, not for each worker it starts.
+    signal(t.last_pid().unwrap(), rustix::process::Signal::KILL);
+    until_ended(t.last_pid().unwrap());
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!(t.starts(), 2);
+    assert!(rx.try_iter().all(|l| !l.contains("not confined")));
+}
+
+#[test]
+fn with_landlock_a_persons_model_loads() {
+    let f = folder("landlock-person", "{}");
+    std::fs::write(f.0.join("theirs.bin"), b"lmgg model").unwrap();
+    let t = transcriber(&f, Policy::Engine);
+    let mut theirs = request(&f, tone());
+    theirs.model = CheckedFile::unchecked(f.0.join("theirs.bin")).from_person();
+    assert!(text(t.transcribe(theirs)).contains("hello"));
+}
+
+#[test]
+fn a_model_outside_the_models_folder_is_refused_before_the_worker() {
+    let f = folder("outside", "{}");
+    let elsewhere = Scratch::new("earful-client-elsewhere");
+    std::fs::write(elsewhere.join("model.bin"), b"lmgg model").unwrap();
+    // A link in the models folder to a file elsewhere resolves outside it too.
+    std::os::unix::fs::symlink(elsewhere.join("model.bin"), f.0.join("linked.bin")).unwrap();
+    let t = transcriber(&f, Policy::Engine);
+    for path in [elsewhere.join("model.bin"), f.0.join("linked.bin")] {
+        let mut r = request(&f, tone());
+        r.model = CheckedFile::unchecked(&path);
+        let refused = t.transcribe(r);
+        let Err(TranscribeError::Load { message, .. }) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(message.contains("not in the models folder"), "{message}");
+    }
+    assert_eq!(t.starts(), 0);
 }

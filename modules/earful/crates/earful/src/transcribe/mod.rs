@@ -146,6 +146,10 @@ pub struct CheckedFile {
     checked: Option<FileId>,
     /// Whether the model always loads on the CPU, as its catalogue entry says (add-large-v3-turbo design 4).
     cpu_only: bool,
+    /// Whether the person supplied it, rather than Earful's catalogue: such a model loads only in a worker with
+    /// Landlock's file rules (isolate-speech-engine design 4, task 4.7). Nothing makes one in release builds yet; the
+    /// change that brings the first such model finds the rule in place.
+    from_person: bool,
 }
 
 impl CheckedFile {
@@ -156,6 +160,7 @@ impl CheckedFile {
             path: path.into(),
             checked: Some(checked),
             cpu_only: false,
+            from_person: false,
         }
     }
 
@@ -170,6 +175,18 @@ impl CheckedFile {
         self.cpu_only
     }
 
+    /// Whether the model is one of Earful's catalogue (not one the person supplied).
+    pub fn is_catalogue(&self) -> bool {
+        !self.from_person
+    }
+
+    /// The same file, as one the person supplied. Test and test-mode builds only, until such models exist.
+    #[cfg(any(test, feature = "test-mode"))]
+    pub fn from_person(mut self) -> CheckedFile {
+        self.from_person = true;
+        self
+    }
+
     /// `path` with no check: for files a caller names itself (tests, model tests), never for the models folder.
     /// Test and test-mode builds only.
     #[cfg(any(test, feature = "test-mode"))]
@@ -178,6 +195,7 @@ impl CheckedFile {
             path: path.into(),
             checked: None,
             cpu_only: false,
+            from_person: false,
         }
     }
 
@@ -308,6 +326,12 @@ pub trait Transcriber: Send + Sync {
     /// Transcribes one recording. Blocks until done: call it from a blocking thread. Requests run one at a time,
     /// in order.
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError>;
+
+    /// What the Whisper model runs on, when the transcriber knows better than the build: the worker's, once its
+    /// GPU worker passed the probe or gave way to the CPU one (isolate-speech-engine task 4.3). `hello` reports it.
+    fn backend(&self) -> Option<earful_proto::types::Backend> {
+        None
+    }
 }
 
 #[cfg(test)]

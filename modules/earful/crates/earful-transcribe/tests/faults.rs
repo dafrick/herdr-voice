@@ -328,3 +328,42 @@ fn a_fault_is_skipped_once_its_file_exists() {
     w.control(ToWorker::Shutdown {});
     assert!(w.exit().success());
 }
+
+#[test]
+fn a_script_can_list_gpus_and_a_load_onto_one_says_vulkan() {
+    let f = folder(
+        "devices",
+        r#"{"devices": [{"kind": "vulkan", "name": "Vulkan0", "description": "Scripted GPU"}]}"#,
+    );
+    let mut w = Worker::start(&f);
+    let Ok(FromWorker::Ready(ready)) = w.reply() else {
+        panic!("no ready");
+    };
+    assert_eq!(ready.devices.len(), 1);
+    assert_eq!(ready.devices[0].description, "Scripted GPU");
+    // The checker now knows device 0, so a load may name it.
+    let model = File::open(WORKER).unwrap();
+    let key = FileKey {
+        dev: model.metadata().unwrap().dev(),
+        ino: model.metadata().unwrap().ino(),
+        size: 1,
+        ctime: 0,
+        ctime_nsec: 0,
+        mtime: 0,
+        mtime_nsec: 0,
+    };
+    w.checker.sent_load(Role::Whisper, key, Some(0)).unwrap();
+    let load = ToWorker::Load(Load {
+        role: Role::Whisper,
+        file: key,
+        device: Some(0),
+        threads: 1,
+    });
+    send_load(&w.socket, &load, model.as_fd()).unwrap();
+    let Ok(FromWorker::Loaded(loaded)) = w.reply() else {
+        panic!("not loaded");
+    };
+    assert_eq!(loaded.backend, earful_engine_ipc::message::Backend::Vulkan);
+    w.control(ToWorker::Shutdown {});
+    assert!(w.exit().success());
+}

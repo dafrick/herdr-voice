@@ -121,6 +121,19 @@ pub struct ScriptWorker {
     /// Its faults, each at its step, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faults: Vec<WorkerFault>,
+    /// The devices its `ready` lists, as a Vulkan worker's would, so the service's tests can play a GPU worker; a
+    /// load onto one answers `vulkan`. None by default, as a CPU worker's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<ScriptGpu>,
+}
+
+/// One device of [`ScriptWorker::devices`], as `ready` carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptGpu {
+    pub kind: String,
+    pub name: String,
+    pub description: String,
 }
 
 /// One fault of the test-mode worker. It writes `earful-transcribe: test fault: <fault> at <step>` to stderr first,

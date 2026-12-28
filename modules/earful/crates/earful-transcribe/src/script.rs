@@ -148,7 +148,12 @@ impl Engine for Scripted {
         Ok(Loaded {
             role: load.role,
             file: load.file,
-            backend: Backend::Cpu,
+            // A load onto a device its script listed (the checker refuses any other) plays a GPU load.
+            backend: if load.device.is_some() {
+                Backend::Vulkan
+            } else {
+                Backend::Cpu
+            },
             // The script says nothing of languages; a scripted Whisper model knows them all.
             multilingual: load.role == Role::Whisper,
         })

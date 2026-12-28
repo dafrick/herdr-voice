@@ -58,12 +58,26 @@ pub fn cache_home() -> Option<PathBuf> {
     absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
 }
 
+/// Where the shader cache's notes go: the service's log, or a test.
+pub type Log = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 /// The shader cache folders, `<cache home>/earful/shader-cache/<version>/` (design 8). The version is in the path,
-/// never in a file inside the folder, which the worker could rewrite.
-#[derive(Debug, Clone)]
+/// never in a file inside the folder, which the worker could rewrite; so is the Whisper model the folder's programs
+/// were compiled for, in `<version>.model` beside it.
+#[derive(Clone)]
 pub struct ShaderCache {
     root: PathBuf,
     version: String,
+    log: Option<Log>,
+}
+
+impl std::fmt::Debug for ShaderCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShaderCache")
+            .field("root", &self.root)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ShaderCache {
@@ -78,12 +92,45 @@ impl ShaderCache {
         Ok(ShaderCache {
             root: cache_home.join("earful").join("shader-cache"),
             version: version.to_owned(),
+            log: None,
         })
+    }
+
+    /// The same folders, with what [`prepare`](Self::prepare) replaces logged to `log`.
+    pub fn logging_to(mut self, log: Log) -> ShaderCache {
+        self.log = Some(log);
+        self
     }
 
     /// This version's folder.
     pub fn folder(&self) -> PathBuf {
         self.root.join(&self.version)
+    }
+
+    /// The file beside the folder that names the Whisper model its programs belong to.
+    fn marker(&self) -> PathBuf {
+        self.root.join(format!("{}.model", self.version))
+    }
+
+    /// The catalogue model (its file name) the folder's programs were compiled for; `None` for a folder that matches
+    /// none: new, cleared, or used by a model from outside the catalogue.
+    pub fn model(&self) -> Option<String> {
+        std::fs::read_to_string(self.marker())
+            .ok()
+            .filter(|name| !name.is_empty())
+    }
+
+    /// Records that a worker loads `model` (a catalogue model's file name; `None` for a model from outside the
+    /// catalogue, whose programs no other model may share).
+    pub fn set_model(&self, model: Option<&str>) -> io::Result<()> {
+        std::fs::write(self.marker(), model.unwrap_or(""))
+    }
+
+    /// Removes the folder and what it was for: after a GPU crash or a Vulkan worker that failed before `ready`, so
+    /// the next one finds nothing.
+    pub fn clear(&self) -> io::Result<()> {
+        remove(&self.marker())?;
+        remove(&self.folder())
     }
 
     /// Before a Vulkan worker starts: makes `earful/` and `shader-cache/` real folders (a link there is replaced,
@@ -92,13 +139,19 @@ impl ShaderCache {
     /// holds more than [`CACHE_CAP`] bytes or [`CACHE_FILES`] entries, or when it cannot be measured, and creates it,
     /// mode 0700. Its path.
     pub fn prepare(&self, clear: bool) -> io::Result<PathBuf> {
+        let log = |line: &str| {
+            if let Some(log) = &self.log {
+                log(line);
+            }
+        };
         if let Some(earful) = self.root.parent() {
-            real_folder(earful)?;
+            real_folder(earful, &log)?;
         }
-        real_folder(&self.root)?;
+        real_folder(&self.root, &log)?;
+        let marker = format!("{}.model", self.version);
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
-            if entry.file_name() != self.version.as_str() {
+            if entry.file_name() != self.version.as_str() && entry.file_name() != marker.as_str() {
                 remove(&entry.path())?;
             }
         }
@@ -106,7 +159,7 @@ impl ShaderCache {
         let over = |(bytes, entries): (u64, u64)| bytes > CACHE_CAP || entries > CACHE_FILES;
         // A tree it cannot measure (too deep for a path, unreadable) is cleared, so it cannot stop every later start.
         if clear || measure(&folder).is_none_or(over) {
-            remove(&folder)?;
+            self.clear()?;
         }
         match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
             Ok(()) => {}
@@ -140,11 +193,23 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 /// `path` as a folder of its own: made mode 0700 if missing, and a link or anything else there removed first (the
-/// link itself, never what it points at).
-fn real_folder(path: &Path) -> io::Result<()> {
+/// link itself, never what it points at), which is logged: only the person or another of their programs can have put
+/// it there.
+fn real_folder(path: &Path, log: &dyn Fn(&str)) -> io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => return Ok(()),
-        Ok(_) => remove(path)?,
+        Ok(meta) => {
+            let what = if meta.file_type().is_symlink() {
+                "was a link"
+            } else {
+                "was not a folder"
+            };
+            log(&format!(
+                "earful: warning: {} {what}; it is replaced by a folder of Earful's own for the GPU shader cache",
+                path.display()
+            ));
+            remove(path)?;
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
@@ -184,6 +249,7 @@ fn measure(path: &Path) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn the_worker_gets_the_loaders_variables_and_the_cache_and_nothing_else() {
@@ -358,6 +424,66 @@ mod tests {
         std::fs::File::create(folder.join("one more")).unwrap();
         cache.prepare(false).unwrap();
         assert!(!folder.join("0").exists(), "cleared past it");
+    }
+
+    #[test]
+    fn the_folder_remembers_its_whisper_model_beside_it_until_it_is_cleared() {
+        let home = Scratch::new("earful-shader-cache");
+        let cache = ShaderCache::new(&home, "1.0.0").unwrap();
+        cache.prepare(false).unwrap();
+        assert_eq!(
+            cache.model(),
+            None,
+            "a new folder holds no model's programs"
+        );
+        cache.set_model(Some("ggml-base.bin")).unwrap();
+        // Beside the folder, where the worker cannot write, and kept by the next start of this version.
+        assert!(home.join("earful/shader-cache/1.0.0.model").is_file());
+        cache.prepare(false).unwrap();
+        assert_eq!(cache.model().as_deref(), Some("ggml-base.bin"));
+        // A model from outside the catalogue leaves the folder matching none.
+        cache.set_model(None).unwrap();
+        assert_eq!(cache.model(), None);
+        cache.set_model(Some("ggml-base.bin")).unwrap();
+        cache.prepare(true).unwrap();
+        assert_eq!(cache.model(), None, "cleared with the folder");
+        cache.set_model(Some("ggml-base.bin")).unwrap();
+        cache.clear().unwrap();
+        assert!(!cache.folder().exists() && cache.model().is_none());
+        // Another version's marker goes with its folder.
+        std::fs::write(
+            home.join("earful/shader-cache/0.9.0.model"),
+            "ggml-tiny.bin",
+        )
+        .unwrap();
+        cache.prepare(false).unwrap();
+        assert!(!home.join("earful/shader-cache/0.9.0.model").exists());
+    }
+
+    #[test]
+    fn replacing_a_link_at_earful_is_logged() {
+        let home = Scratch::new("earful-shader-cache");
+        let theirs = home.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, home.join("earful")).unwrap();
+        let logged = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&logged);
+        let cache = ShaderCache::new(&home, "1.0.0")
+            .unwrap()
+            .logging_to(Arc::new(move |line: &str| {
+                seen.lock().unwrap().push(line.into())
+            }));
+        cache.prepare(false).unwrap();
+        let lines = logged.lock().unwrap().clone();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("earful: warning: ") && lines[0].contains("was a link"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains(&home.join("earful").display().to_string()));
+        // A real folder is not news.
+        cache.prepare(false).unwrap();
+        assert_eq!(logged.lock().unwrap().len(), 1);
     }
 
     #[test]
