@@ -840,7 +840,12 @@ Test-first, as every change here:
   `earful-script` (decision 1), so it does not link the service. The script can make it crash with `abort()` at a
   given step (start, load, run), hang, exit, send a malformed or oversized reply, write a flood or escape sequences
   to stderr, or start slowly. Test mode (journeys, ADR 0021) then runs through the worker too, so every journey
-  crosses the process boundary.
+  crosses the process boundary. The script's `worker` holds these cues: `start_until`, a gate before `ready`, and
+  `faults`, each with its step (`start`, `load`, `run`), its fault (`abort`, `hang`, `exit`, `malformed_reply`,
+  `oversized_reply`, `stderr_flood`, `stderr_escapes`) and an optional `unless` file that skips it once it exists,
+  so a test lets the next worker through. Each writes a line to stderr when it is reached, so tests wait for that
+  and never for time. The test script must be an absolute path whose folder, through `..` and links, is not the
+  root, since the worker may read that folder.
 - **Session tests** (service side, with the test-mode worker, on the fake clock: no timing on push,
   `nightly-performance`): a crash during transcription ends that dictation with `error_model` and the next
   dictation succeeds with a new worker; a second connection's session is untouched; a job past its deadline is
@@ -882,14 +887,14 @@ Test-first, as every change here:
 
 `earful version --json` gains `worker`: for each worker build found, its version, the CPU features it was built for,
 and, for the CPU build the service would choose, the sandbox it gets on this kernel: the Landlock ABI (or none),
-seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the service: it
-runs that CPU worker in a report-only mode, which confines itself, prints its report and exits, in milliseconds,
-without loading a driver or a model. The report-only mode exits before it reads its stdin, so it can never serve a
-job. The other builds report their version and CPU features the same way, without confining themselves (and so also
-without reading stdin); the Vulkan build reports `unavailable` when it cannot start (no Vulkan loader). Whether the
-GPU worker runs confined on this machine is a `serve` log line, since only starting the driver shows it. When no
-worker build is found, or one reports another version, `version --json` says so and exits with an error (decision
-10a).
+seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the service: it runs
+that CPU worker in a report-only mode (`--report`, after `--models`), which confines itself, prints its report (the
+`ready` it would send, as one line on stdout) and exits, in milliseconds, without loading a driver or a model. The
+report-only mode exits before it reads its stdin, so it can never serve a job. The other builds report their version and
+CPU features the same way, without confining themselves (and so also without reading stdin); the Vulkan build reports
+`unavailable` when it cannot start (no Vulkan loader). Whether the GPU worker runs confined on this machine is a `serve`
+log line, since only starting the driver shows it. When no worker build is found, or one reports another version,
+`version --json` says so and exits with an error (decision 10a).
 
 Not in the protocol: no client needs it to work, and the protocol stays unchanged; a field in `hello` can follow
 if a UI wants to show it.

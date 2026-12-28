@@ -103,6 +103,70 @@ pub struct Script {
     /// models folder, as without a script; without it, any selected model counts.
     #[serde(default)]
     pub models: Option<Vec<ScriptModel>>,
+    /// What the test-mode speech engine worker does wrong, and when (isolate-speech-engine design 12), so the
+    /// service's tests can see a crash, a hang, a broken reply or a slow start. The service itself ignores it.
+    #[serde(default)]
+    pub worker: ScriptWorker,
+}
+
+/// The test-mode worker's cues (`worker`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptWorker {
+    /// A gate: the worker sends `ready` only once this file exists (relative to the script's folder; at most
+    /// [`GATE_MAX`]), a slow start on cue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_until: Option<PathBuf>,
+    /// Its faults, each at its step, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<WorkerFault>,
+}
+
+/// One fault of the test-mode worker. It writes `earful-transcribe: test fault: <fault> at <step>` to stderr first,
+/// so a test knows it was reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerFault {
+    /// When.
+    pub at: WorkerStep,
+    /// What.
+    pub fault: Fault,
+    /// Skipped once this file exists (relative to the script's folder), so a test lets the next worker through
+    /// after the first one failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless: Option<PathBuf>,
+}
+
+/// Where a worker fault happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerStep {
+    /// Once confined, before `ready`.
+    Start,
+    /// At each `load`, before the answer.
+    Load,
+    /// At each transcription, before its result.
+    Run,
+}
+
+/// What a worker fault does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fault {
+    /// A crash: `abort()`, so `SIGABRT`.
+    Abort,
+    /// Never goes on, and answers nothing, not even a cancel or `shutdown`.
+    Hang,
+    /// Exits with status 0 there, without a word.
+    Exit,
+    /// A reply frame whose body is not a message; then goes on.
+    MalformedReply,
+    /// A reply frame header longer than a reply may be; then goes on.
+    OversizedReply,
+    /// 4 MiB of text on stderr; then goes on.
+    StderrFlood,
+    /// Terminal escape sequences and control characters on stderr; then goes on.
+    StderrEscapes,
 }
 
 /// One input device of a script's `devices`.
@@ -275,6 +339,15 @@ impl Script {
         }
         if let Some(gate) = &mut script.open_until
             && gate.is_relative()
+        {
+            *gate = base.join(&*gate);
+        }
+        let worker = &mut script.worker;
+        for gate in worker
+            .start_until
+            .iter_mut()
+            .chain(worker.faults.iter_mut().filter_map(|f| f.unless.as_mut()))
+            .filter(|gate| gate.is_relative())
         {
             *gate = base.join(&*gate);
         }

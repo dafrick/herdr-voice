@@ -237,3 +237,46 @@ fn a_gate_waits_for_its_file_or_a_cancel() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_worker_faults_parse_with_their_gates_beside_the_script() {
+    let s = parse(
+        r#"{
+          "version": 1,
+          "worker": {
+            "start_until": "go",
+            "faults": [
+              { "at": "start", "fault": "stderr_flood" },
+              { "at": "load", "fault": "abort", "unless": "recovered" },
+              { "at": "run", "fault": "hang" },
+              { "at": "run", "fault": "exit", "unless": "/abs/done" },
+              { "at": "start", "fault": "malformed_reply" },
+              { "at": "start", "fault": "oversized_reply" },
+              { "at": "load", "fault": "stderr_escapes" }
+            ]
+          }
+        }"#,
+    );
+    assert_eq!(s.worker.start_until, Some(Path::new("/x/go").into()));
+    assert_eq!(
+        s.worker.faults[1],
+        WorkerFault {
+            at: WorkerStep::Load,
+            fault: Fault::Abort,
+            unless: Some(Path::new("/x/recovered").into()),
+        }
+    );
+    assert_eq!(
+        s.worker.faults[3].unless,
+        Some(Path::new("/abs/done").into())
+    );
+    assert_eq!(s.worker.faults.len(), 7);
+    assert_eq!(parse(r#"{"version": 1}"#).worker, ScriptWorker::default());
+    assert!(
+        Script::parse(
+            r#"{"version": 1, "worker": {"faults": [{"at": "never", "fault": "abort"}]}}"#,
+            Path::new("/x")
+        )
+        .is_err()
+    );
+}
