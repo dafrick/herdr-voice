@@ -2,9 +2,9 @@
 // regression issue per metric, the GitHub numbers in it, the missing-run issue and the morning watch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "./lib/fixture.ts";
 import { lastNight, machineOf, nightOf, readMachines, reportGate, reportGithub, reportMissing, reportNoisy, reportOwnerNight, reportRefused, tokenWarning, watch } from "./perf-report.ts";
 import type { Machine } from "./perf-report.ts";
 import { readReferenceBlock } from "./perf.ts";
@@ -236,7 +236,7 @@ test("the last night is the last window that has ended, in UTC, dated by the day
 
 test("the watch opens the missing-run issue only when no ingest run came for the machine's night", () => {
   const now = new Date("2026-12-21T08:00:00Z");
-  const dir = mkdtempSync(join(tmpdir(), "perf-watch-"));
+  const dir = makeTree({});
   const run = (runs: FakeGitHub["runs"], machines = [machine]) => {
     const f = new FakeGitHub();
     f.runs = runs;
@@ -253,11 +253,10 @@ test("the watch opens the missing-run issue only when no ingest run came for the
   // A machine that has not started yet is not watched.
   assert.equal(run([], [{ ...machine, since: undefined }]).issues.length, 0);
   assert.equal(run([], [{ ...machine, since: "2026-12-22" }]).issues.length, 0);
-  rmSync(dir, { recursive: true });
 });
 
 test("machines.json is read strictly", () => {
-  const dir = mkdtempSync(join(tmpdir(), "perf-machines-"));
+  const dir = makeTree({});
   const file = join(dir, "machines.json");
   const write = (machines: unknown) => writeFileSync(file, JSON.stringify({ about: "", machines }));
   write([machine]);
@@ -270,7 +269,6 @@ test("machines.json is read strictly", () => {
   }
   write([{ ...machine, timezone: "Etc/UTC" }]);
   assert.throws(() => readMachines(file), /timezone/);
-  rmSync(dir, { recursive: true });
 });
 
 test("a marker counts only in comments by the workflow's bot or the owner, so an outsider cannot silence a report", () => {
@@ -314,12 +312,11 @@ test("one date rule: a night is the UTC day its window starts, also across midni
   assert.equal(nightOf(late, new Date("2026-12-21T08:00:00Z")), "2026-12-20");
   assert.equal(nightOf(machine, new Date("2026-12-21T02:40:00Z")), "2026-12-21");
   // The night's ingest run comes after midnight, dated as the job dated it: the watch finds it.
-  const dir = mkdtempSync(join(tmpdir(), "perf-watch-"));
+  const dir = makeTree({});
   const f = new FakeGitHub();
   f.runs = [{ id: 1, created: "2026-12-21T00:55:00Z", night: { source: "owner-1", night: nightOf(late, new Date("2026-12-20T23:40:00Z")) } }];
   watch(f.gh, repo, "dafrick", [late], new Date("2026-12-21T08:00:00Z"), dir);
   assert.equal(f.issues.length, 0);
-  rmSync(dir, { recursive: true });
 });
 
 test("the issue lists only the gate machine's nights on its CPU model, and an unreadable block freezes no number", () => {

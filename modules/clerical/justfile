@@ -5,7 +5,11 @@
 clerical-build:
     cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml
 
-# Run clerical's tests
+# From the repo root, a test run that leaves a process running or anything in its TMPDIR fails (the repo's `dev.ts guard`,
+# #158, #219); this folder alone has no such guard.
+clerical_guard := if path_exists(justfile_directory() / "scripts/dev.ts") == "true" { "node " + quote(justfile_directory() / "scripts/dev.ts") + " guard --" } else { "" }
+
+# Run clerical's tests; a run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
 clerical-test:
-    cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml
+    {{clerical_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml

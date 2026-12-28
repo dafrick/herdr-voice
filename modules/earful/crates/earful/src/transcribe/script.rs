@@ -218,8 +218,7 @@ mod tests {
 
     #[test]
     fn a_wav_microphone_can_have_a_name() {
-        let dir = std::env::temp_dir().join(format!("earful-script-named-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("earful-script-named");
         let wav = dir.join("tone.wav");
         let spec = hound::WavSpec {
             channels: 1,
@@ -239,7 +238,6 @@ mod tests {
         .unwrap();
         let listed = audio_source(&s).unwrap().devices().unwrap();
         assert_eq!(listed[0].name, "USB Mic");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -307,8 +305,7 @@ mod tests {
 
     #[test]
     fn a_gate_holds_the_result_until_its_file_exists() {
-        let dir = std::env::temp_dir().join(format!("earful-gate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("earful-gate");
         let s = Script::parse(
             r#"{"version": 1, "open_until": "opened", "transcripts": [{"result": "text", "text": "held", "until": "release"}]}"#,
             &dir,
@@ -332,7 +329,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         token.cancel();
         assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

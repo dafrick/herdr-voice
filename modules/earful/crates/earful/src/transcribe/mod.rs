@@ -308,14 +308,31 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    /// A file named `name` in a folder of its own, holding `bytes`.
-    fn file(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("checked-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A model file in a folder of its own, removed with it (#219).
+    struct ModelFile {
+        path: PathBuf,
+        _dir: crate::scratch::Scratch,
+    }
+
+    impl std::ops::Deref for ModelFile {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl AsRef<Path> for ModelFile {
+        fn as_ref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    /// A file holding `bytes` in a folder of its own named after `name`.
+    fn file(name: &str, bytes: &[u8]) -> ModelFile {
+        let dir = crate::scratch::Scratch::new(&format!("checked-{name}"));
         let path = dir.join("model.bin");
         std::fs::write(&path, bytes).unwrap();
-        path
+        ModelFile { path, _dir: dir }
     }
 
     fn checked(path: &Path) -> CheckedFile {
@@ -366,9 +383,8 @@ mod tests {
         // A failed read never lets the file through to the engine's own open.
         let missing = CheckedFile::unchecked("/nonexistent/model.bin");
         assert!(refusal(&missing).contains("does not exist"));
-        let dir = std::env::temp_dir().join(format!("checked-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(refusal(&CheckedFile::unchecked(&dir)).contains("cannot read"));
+        let dir = crate::scratch::Scratch::new("checked-dir");
+        assert!(refusal(&CheckedFile::unchecked(dir.to_path_buf())).contains("cannot read"));
     }
 
     #[test]

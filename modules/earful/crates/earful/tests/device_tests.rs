@@ -10,11 +10,11 @@
 )]
 mod common;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use common::scratch::Scratch;
 use common::*;
 use earful::audio::{AudioError, AudioSource, DeviceChoice, FrameSink, OpenInput};
 use earful::runtime::ConnectionInfo;
@@ -65,12 +65,10 @@ impl AudioSource for Counted {
     }
 }
 
-/// A service in process whose microphones are `script`'s, counted.
-async fn service(name: &str, script: Value) -> (ConnectionInfo, Arc<Counts>, std::path::PathBuf) {
-    let root = std::env::temp_dir().join(format!("dev-tests-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let script = Script::parse(&script.to_string(), Path::new(&root)).unwrap();
+/// A service in process whose microphones are `script`'s, counted; its folder goes with the last value (#219).
+async fn service(name: &str, script: Value) -> (ConnectionInfo, Arc<Counts>, Scratch) {
+    let root = Scratch::new(&format!("dev-tests-{name}"));
+    let script = Script::parse(&script.to_string(), &root).unwrap();
     let mut deps = earful::session::testmode::scripted(&script, None).unwrap();
     let counts = Arc::new(Counts::default());
     deps.audio = Arc::new(Counted {

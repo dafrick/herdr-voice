@@ -22,6 +22,9 @@ mod hang;
 #[path = "common/reaper.rs"]
 #[expect(dead_code, reason = "this test uses only part of the watchdog")]
 mod reaper;
+/// A test's own folder in TMPDIR, removed when dropped (#219).
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use earful::sink::herdr::{HcConnector, HerdrSink};
 use earful::sink::{CheckError, Clipboard, ClipboardError, DeliverOptions, Sink};
@@ -654,7 +657,8 @@ fn a_test_that_dies_with_a_core_running_leaves_nothing_behind() {
         return;
     }
     for inner in ["fails_with_a_core_running", "is_killed_with_a_core_running"] {
-        let out = scratch_base().join(format!("snk-inner-{}-{inner}", std::process::id()));
+        let dir = scratch::Scratch::new(&format!("snk-inner-{inner}"));
+        let out = dir.join("out");
         let run = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", inner])
             .env(INNER_OUT, &out)
@@ -663,7 +667,6 @@ fn a_test_that_dies_with_a_core_running_leaves_nothing_behind() {
         assert!(!run.status.success(), "{inner} passed");
         let written =
             std::fs::read_to_string(&out).unwrap_or_else(|e| panic!("{inner} wrote nothing: {e}"));
-        let _ = std::fs::remove_file(&out);
         let root = Path::new(&written);
         let run = root.join("run");
         let gone = hang::wait(|| hang::left_behind("XDG_RUNTIME_DIR", path(&run)).is_empty());

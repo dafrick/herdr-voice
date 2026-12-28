@@ -810,8 +810,7 @@ mod tests {
 
     #[test]
     fn a_release_folder_with_a_vulkan_build_has_gpu_support() {
-        let root = std::env::temp_dir().join(format!("earful-gpu-support-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch::Scratch::new("earful-gpu-support");
         std::fs::create_dir_all(root.join("libexec")).unwrap();
         // A folder without a Vulkan build: development builds, Nix.
         assert!(!release_has_vulkan(&root));
@@ -820,7 +819,6 @@ mod tests {
         // The entry point, and a CPU build it handed over to in `libexec/`.
         assert!(release_has_vulkan(&root));
         assert!(release_has_vulkan(&root.join("libexec")));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -902,12 +900,8 @@ mod tests {
             path
         }
 
-        fn dir(name: &str) -> PathBuf {
-            let dir =
-                std::env::temp_dir().join(format!("earful-variant-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            dir
+        fn dir(name: &str) -> crate::scratch::Scratch {
+            crate::scratch::Scratch::new(&format!("earful-variant-{name}"))
         }
 
         #[test]

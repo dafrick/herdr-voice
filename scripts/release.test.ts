@@ -121,7 +121,7 @@ test("a build fails when aws-lc-sys found a system AWS-LC or transcribe-cpp-sys 
 
 /** A target `build` folder holding aws-lc-sys's and transcribe-cpp-sys's build script runs, in one of cargo's layouts. */
 function buildFolder(layout: "flat" | "nested", aws: string | null, engine: string | null): string {
-  const build = mkdtempSync(join(tmpdir(), "release-build-"));
+  const build = makeTree({});
   const unit = (crate: string, hash: string, output: string, extra?: (out: string) => void) => {
     const dir = layout === "flat" ? join(build, `${crate}-${hash}`) : join(build, crate, hash);
     const out = join(dir, "out");
@@ -258,7 +258,7 @@ test("AVX's vptest on ymm registers is not AVX2", () => {
 /** An object file assembled from `asm` in a new directory; `undefined` without an x86_64 assembler. */
 function assembled(asm: string): string | undefined {
   if (process.arch !== "x64") return undefined;
-  const dir = mkdtempSync(join(tmpdir(), "scan-"));
+  const dir = makeTree({});
   writeFileSync(join(dir, "a.s"), `.text\n${asm}\n`);
   const r = spawnSync("as", ["-o", join(dir, "a.o"), join(dir, "a.s")], { encoding: "utf8" });
   return r.status === 0 ? join(dir, "a.o") : undefined;
@@ -281,7 +281,7 @@ test("the real scan (objdump) of an object file sees its VEX instructions, and f
   assert.deepEqual(instructionProblems("x86_64", "v3", [{ lib: withAvx2, ...b }]), []);
   assert.match(instructionProblems("x86_64", "baseline", [{ lib: withAvx2, ...b }]).join(), /holds 2 VEX/);
   // A file objdump cannot read, or one with no code, fails instead of passing as "no AVX".
-  const junk = join(mkdtempSync(join(tmpdir(), "scan-")), "junk.a");
+  const junk = join(makeTree({}), "junk.a");
   writeFileSync(junk, "not an archive");
   assert.throws(() => scanLibrary(junk), ReleaseFailure);
   const empty = assembled("");
@@ -663,7 +663,7 @@ test("dryRun runs the gate before anything else and stops on it", async () => {
 });
 
 test("binary_bytes is the size of the built x86_64 baseline, refused when it is missing or carries debug info", () => {
-  const root = mkdtempSync(join(tmpdir(), "release-size-"));
+  const root = makeTree({});
   const file = join(root, "dist/earful/build/x86_64/baseline/earful");
   const sections = (debug: boolean) => () => `Section Headers:\n  [ 1] .text PROGBITS\n  [ 2] .symtab SYMTAB\n${debug ? "  [ 3] .debug_info PROGBITS\n" : ""}`;
   assert.throws(() => binaryBytes(root, sections(false)), (e: unknown) => e instanceof ReleaseFailure && /dist\/earful\/build\/x86_64\/baseline\/earful is missing; build it with `just earful-release-build baseline`/.test(e.message));
@@ -671,11 +671,10 @@ test("binary_bytes is the size of the built x86_64 baseline, refused when it is 
   writeFileSync(file, Buffer.alloc(4096));
   assert.throws(() => binaryBytes(root, sections(true)), (e: unknown) => e instanceof ReleaseFailure && /carries debug info \(\.debug_info\), so it is not a release build/.test(e.message));
   assert.deepEqual(JSON.parse(binaryBytes(root, sections(false))), { metric: "binary_bytes", value: 4096, unit: "bytes" });
-  rmSync(root, { recursive: true });
 });
 
 test("binary_bytes refuses readelf output with no section table, and compressed debug sections", () => {
-  const root = mkdtempSync(join(tmpdir(), "release-size-"));
+  const root = makeTree({});
   const file = join(root, "dist/earful/build/x86_64/baseline/earful");
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, Buffer.alloc(512));
@@ -683,21 +682,19 @@ test("binary_bytes refuses readelf output with no section table, and compressed 
   assert.throws(() => binaryBytes(root, () => ""), (e: unknown) => e instanceof ReleaseFailure && /readelf found no section table/.test(e.message));
   const zdebug = "Section Headers:\n  [ 1] .text PROGBITS\n  [ 2] .zdebug_info PROGBITS\n";
   assert.throws(() => binaryBytes(root, () => zdebug), (e: unknown) => e instanceof ReleaseFailure && /carries debug info \(\.zdebug_info\)/.test(e.message));
-  rmSync(root, { recursive: true });
 });
 
 test("binary_bytes accepts the section table of a real release-profile build", () => {
   // `readelf -W -S` of Earful built with `cargo build --release` (no debug info; the symbol table kept).
   const real = readFileSync(new URL("./fixtures/readelf-sections-release.txt", import.meta.url), "utf8");
   assert.match(real, /\.symtab/);
-  const root = mkdtempSync(join(tmpdir(), "release-size-"));
+  const root = makeTree({});
   const file = join(root, "dist/earful/build/x86_64/baseline/earful");
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, Buffer.alloc(1024));
   assert.equal(JSON.parse(binaryBytes(root, () => real)).value, 1024);
   // The same table with a debug section added is refused.
   assert.throws(() => binaryBytes(root, () => real.replace("  [ 1] .interp ", "  [ 1] .debug_info ")), ReleaseFailure);
-  rmSync(root, { recursive: true });
 });
 
 test("a mod is released only with its journey hooks turned off", () => {

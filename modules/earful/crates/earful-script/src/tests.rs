@@ -208,10 +208,34 @@ fn devices_are_checked() {
     );
 }
 
+/// A test's own folder in TMPDIR, removed when dropped, also when the test fails (#219).
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn load_reads_relative_to_the_files_folder() {
-    let dir = std::env::temp_dir().join(format!("earful-script-load-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::new("earful-script-load");
     let file = dir.join("script.json");
     std::fs::write(&file, r#"{"version": 1, "open_until": "opened"}"#).unwrap();
     let s = Script::load(&file).unwrap();
@@ -221,13 +245,11 @@ fn load_reads_relative_to_the_files_folder() {
             .unwrap_err()
             .contains("missing.json")
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_gate_waits_for_its_file_or_a_cancel() {
-    let dir = std::env::temp_dir().join(format!("earful-script-gate-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::new("earful-script-gate");
     let gate = dir.join("open");
     std::fs::write(&gate, "").unwrap();
     assert!(wait_for_gate(&gate, || false), "an open gate passes");
@@ -235,7 +257,6 @@ fn a_gate_waits_for_its_file_or_a_cancel() {
         !wait_for_gate(&dir.join("shut"), || true),
         "a cancel ends the wait"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

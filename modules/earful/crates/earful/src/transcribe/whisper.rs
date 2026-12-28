@@ -997,39 +997,39 @@ mod tests {
 
     #[test]
     fn corrupt_model_fails() {
-        let path =
-            std::env::temp_dir().join(format!("eng-corrupt-unit-{}.bin", std::process::id()));
+        let dir = crate::scratch::Scratch::new("eng-corrupt-unit");
+        let path = dir.join("model.bin");
         std::fs::write(&path, [0u8; 1024]).unwrap();
         let w = WhisperTranscriber::new().unwrap();
         let result = w.transcribe(gate_only(&path, speechlike()));
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(result, Err(TranscribeError::Load { .. })),
             "{result:?}"
         );
     }
 
-    /// A file checked, then rewritten at the same size: what is on disk is no longer what was hashed.
-    fn checked_then_rewritten(name: &str) -> (PathBuf, CheckedFile) {
-        let path = std::env::temp_dir().join(format!("{name}-{}.bin", std::process::id()));
+    /// A file checked, then rewritten at the same size: what is on disk is no longer what was hashed. The file's
+    /// folder goes with the first value (#219).
+    fn checked_then_rewritten(name: &str) -> (crate::scratch::Scratch, PathBuf, CheckedFile) {
+        let dir = crate::scratch::Scratch::new(name);
+        let path = dir.join("model.bin");
         std::fs::write(&path, [1u8; 64]).unwrap();
         let checked = CheckedFile::new(&path, super::super::file_id(&path).unwrap());
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&path, [2u8; 64]).unwrap();
-        (path, checked)
+        (dir, path, checked)
     }
 
     #[test]
     fn a_model_changed_since_its_check_is_never_loaded() {
         // harden-dependency-use design 3: neither the preload nor the request parses a file that is not the one
         // whose hash matched.
-        let (path, checked) = checked_then_rewritten("changed-model");
+        let (_dir, path, checked) = checked_then_rewritten("changed-model");
         let w = WhisperTranscriber::new().unwrap();
         w.preload(&checked);
         let mut r = gate_only(&path, speechlike());
         r.model = checked;
         let err = w.transcribe(r).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
         let TranscribeError::Load { model, message } = &err else {
             panic!("{err:?}")
         };
@@ -1043,12 +1043,11 @@ mod tests {
 
     #[test]
     fn a_voice_activity_model_changed_since_its_check_is_never_loaded() {
-        let (path, checked) = checked_then_rewritten("changed-vad");
+        let (_dir, _, checked) = checked_then_rewritten("changed-vad");
         let w = WhisperTranscriber::new().unwrap();
         let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
         r.vad = Vad::File(checked);
         let err = w.transcribe(r).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { message, .. } if message.contains("changed since it was checked")),
             "{err:?}"
@@ -1056,24 +1055,24 @@ mod tests {
         assert_eq!(w.vad_loads(), 0, "the changed file was parsed");
     }
 
-    /// A file that starts like a GGUF model, under a `.bin` name.
-    fn gguf_file(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("{name}-{}.bin", std::process::id()));
+    /// A file that starts like a GGUF model, under a `.bin` name; its folder goes with the first value (#219).
+    fn gguf_file(name: &str) -> (crate::scratch::Scratch, PathBuf) {
+        let dir = crate::scratch::Scratch::new(name);
+        let path = dir.join("model.bin");
         let mut bytes = b"GGUF".to_vec();
         bytes.extend_from_slice(&[3, 0, 0, 0]);
         bytes.resize(1024, 0);
         std::fs::write(&path, bytes).unwrap();
-        path
+        (dir, path)
     }
 
     #[test]
     fn a_gguf_model_is_never_loaded() {
         // switch-to-transcribe-cpp design 5: a GGUF file never reaches the engine, whatever its name.
-        let path = gguf_file("gguf-model");
+        let (_dir, path) = gguf_file("gguf-model");
         let w = WhisperTranscriber::new().unwrap();
         w.preload(&CheckedFile::unchecked(&path));
         let err = w.transcribe(gate_only(&path, speechlike())).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model, message } if *model == path && message.contains("GGUF")),
             "{err:?}"
@@ -1083,12 +1082,11 @@ mod tests {
 
     #[test]
     fn a_gguf_voice_activity_model_is_never_loaded() {
-        let path = gguf_file("gguf-vad");
+        let (_dir, path) = gguf_file("gguf-vad");
         let w = WhisperTranscriber::new().unwrap();
         let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
         r.vad = Vad::File(CheckedFile::unchecked(path.clone()));
         let err = w.transcribe(r).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model, message } if *model == path && message.contains("GGUF")),
             "{err:?}"
@@ -1098,12 +1096,11 @@ mod tests {
 
     #[test]
     fn corrupt_vad_model_fails() {
-        let path =
-            std::env::temp_dir().join(format!("vad-corrupt-unit-{}.bin", std::process::id()));
+        let dir = crate::scratch::Scratch::new("vad-corrupt-unit");
+        let path = dir.join("vad.bin");
         std::fs::write(&path, [0u8; 1024]).unwrap();
         let w = WhisperTranscriber::with_vad_model(path.clone()).unwrap();
         let result = w.transcribe(request(Path::new("/nonexistent/model.bin"), speechlike()));
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&result, Err(TranscribeError::Load { model, .. }) if *model == path),
             "{result:?}"
@@ -1113,8 +1110,7 @@ mod tests {
 
     #[test]
     fn a_damaged_vad_model_is_reported_until_it_is_replaced() {
-        let dir = std::env::temp_dir().join(format!("vad-unit-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("vad-unit-dir");
         let model = dir.join("ggml-none.bin");
         let vad_path = vad::model_path(&model);
         let w = WhisperTranscriber::new().unwrap();
@@ -1135,7 +1131,6 @@ mod tests {
         // model goes on to Whisper, which is missing).
         std::fs::remove_file(&vad_path).unwrap();
         let err = w.transcribe(gate_only(&model, speechlike())).unwrap_err();
-        std::fs::remove_dir(&dir).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model: m, .. } if *m == model),
             "{err:?}"
@@ -1150,13 +1145,13 @@ mod tests {
     #[test]
     fn the_request_names_the_vad_model() {
         // The session passes `Models::vad_path()`; it wins over the transcriber's own.
-        let path = std::env::temp_dir().join(format!("vad-unit-req-{}.bin", std::process::id()));
+        let dir = crate::scratch::Scratch::new("vad-unit-req");
+        let path = dir.join("vad.bin");
         std::fs::write(&path, [0u8; 10]).unwrap();
         let w = WhisperTranscriber::with_vad_model("/nonexistent/vad.bin".into()).unwrap();
         let mut r = request(Path::new("/nonexistent/model.bin"), speechlike());
         r.vad = Vad::File(CheckedFile::unchecked(path.clone()));
         let err = w.transcribe(r).unwrap_err();
-        std::fs::remove_file(&path).unwrap();
         assert!(
             matches!(&err, TranscribeError::Load { model, .. } if *model == path),
             "{err:?}"

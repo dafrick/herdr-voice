@@ -2,9 +2,9 @@
 // read with a fake gh, and the summary.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "./lib/fixture.ts";
 import { cpuModel, lastCommit, nightFrom, readWindow, skipsTonight, summary } from "./perf.ts";
 import type { Assessment, Metric, Night } from "./perf.ts";
 
@@ -64,7 +64,7 @@ function fakeGh(runs: { id: number; branch: string; created: string; night?: Par
 }
 
 test("the window holds only main's nights of the 90 days artifacts are kept, from the same source and CPU model", () => {
-  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const dir = makeTree({});
   const { gh, calls } = fakeGh([
     { id: 1, branch: "main", created: "2026-12-20", night: { night: "2026-12-20" } },
     { id: 2, branch: "feature", created: "2026-12-19", night: { night: "2026-12-19", metrics: { exit_ms: 1 } } },
@@ -85,37 +85,33 @@ test("the window holds only main's nights of the 90 days artifacts are kept, fro
   assert.ok(!downloaded.includes("2") && !downloaded.includes("3") && !downloaded.includes("11"), String(downloaded));
   assert.equal(lastCommit(window), info.commit);
   assert.equal(lastCommit([]), undefined);
-  rmSync(dir, { recursive: true });
 });
 
 test("the window reads every page of runs, so the oldest nights of the 90 days stay in", () => {
-  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const dir = makeTree({});
   // 150 runs, several a day, within the 90 days; only the oldest has a night.
   const at = (i: number) => new Date(Date.UTC(2026, 11, 20) - Math.floor(i / 2) * 86_400_000).toISOString().slice(0, 10);
   const runs = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, branch: "main", created: at(i), ...(i === 149 ? { night: { night: at(i) } } : {}) }));
   const { gh, calls } = fakeGh(runs);
   assert.deepEqual(readWindow(gh, "o/r", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir).map((n) => n.night), [at(149)]);
   assert.ok(calls.some((c) => /[?&]page=2/.test(c[1] ?? "")), "page 2 was listed");
-  rmSync(dir, { recursive: true });
 });
 
 test("the window keeps one night per date, the newest run's", () => {
-  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const dir = makeTree({});
   const { gh } = fakeGh([
     { id: 2, branch: "main", created: "2026-12-20", night: { night: "2026-12-20", metrics: { exit_ms: 30 } } },
     { id: 1, branch: "main", created: "2026-12-19", night: { night: "2026-12-20", metrics: { exit_ms: 10 } } },
   ]);
   const window = readWindow(gh, "o/r", { source: "github", cpu_model: info.cpu_model, today: "2026-12-21" }, dir);
   assert.deepEqual(window.map((n) => n.metrics.exit_ms), [30]);
-  rmSync(dir, { recursive: true });
 });
 
 test("the owner's window comes from perf-ingest.yml's runs", () => {
-  const dir = mkdtempSync(join(tmpdir(), "perf-window-"));
+  const dir = makeTree({});
   const owner = { source: "owner-1", cpu_model: info.cpu_model };
   const { gh } = fakeGh([{ id: 1, branch: "main", created: "2026-12-20", night: { night: "2026-12-20", ...owner }, event: "workflow_dispatch" }], "perf-ingest.yml");
   assert.deepEqual(readWindow(gh, "o/r", { ...owner, today: "2026-12-21" }, dir, "perf-ingest.yml").map((n) => n.night), ["2026-12-20"]);
-  rmSync(dir, { recursive: true });
 });
 
 test("the summary is one table, with the CPU model in a code span stripped of backticks and newlines", () => {

@@ -1,9 +1,9 @@
 // The mod's protocol table generator (scripts/protocol.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "../../../scripts/lib/fixture.ts";
 import { compare, defaultOut, defaultSchema, generate } from "./protocol.ts";
 
 test("the committed table matches the schema", () => {
@@ -13,7 +13,7 @@ test("the committed table matches the schema", () => {
 test("a changed schema makes the table stale, naming the line", () => {
   const schema = JSON.parse(readFileSync(defaultSchema, "utf8"));
   schema.info.version = "9.9.9";
-  const dir = mkdtempSync(join(tmpdir(), "mod-protocol-"));
+  const dir = makeTree({});
   const out = join(dir, "protocol.js");
   writeFileSync(out, readFileSync(defaultOut, "utf8"));
   const problems = compare(generate(JSON.stringify(schema)), out, dir);

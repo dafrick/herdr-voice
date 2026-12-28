@@ -340,10 +340,10 @@ fn missing_and_corrupt_models_fail_to_load() {
         w.transcribe(request(&missing, speech.clone())),
         Err(TranscribeError::Load { .. })
     ));
-    let corrupt = std::env::temp_dir().join(format!("eng-corrupt-{}.bin", std::process::id()));
+    let dir = crate::svc_common::scratch::Scratch::new("eng-corrupt");
+    let corrupt = dir.join("model.bin");
     std::fs::write(&corrupt, b"not a model").unwrap();
     let result = w.transcribe(request(&corrupt, speech));
-    std::fs::remove_file(&corrupt).unwrap();
     assert!(
         matches!(result, Err(TranscribeError::Load { .. })),
         "{result:?}"

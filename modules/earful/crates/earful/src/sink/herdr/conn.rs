@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn the_config_can_name_the_socket() {
-        let dir = std::env::temp_dir().join(format!("snk-sockcfg-{}", std::process::id()));
+        let dir = crate::scratch::Scratch::new("snk-sockcfg");
         std::fs::create_dir_all(dir.join("herdr-core")).unwrap();
         std::fs::write(
             dir.join("herdr-core/config.toml"),
@@ -492,7 +492,6 @@ mod tests {
         .unwrap();
         let config = dir.to_str().unwrap();
         let got = socket(&[("XDG_CONFIG_HOME", config), ("XDG_RUNTIME_DIR", "/run/me")]);
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(got, PathBuf::from("/elsewhere/core.sock"));
     }
 

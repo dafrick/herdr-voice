@@ -569,11 +569,8 @@ mod tests {
     use super::*;
     use earful_proto::types::{ClientsPatch, Rule};
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cfg-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::scratch::Scratch {
+        crate::scratch::Scratch::new(&format!("cfg-{name}"))
     }
 
     fn field_of(config: &Config) -> String {
@@ -603,7 +600,6 @@ mod tests {
         )
         .unwrap();
         let config = load(&path).unwrap();
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(config.idle_exit_s, 5);
         assert_eq!(
             config.clients.allowed_origins,
@@ -618,7 +614,6 @@ mod tests {
         let path = dir.join("config.toml");
         fs::write(&path, "limit_s = 0\n").unwrap();
         let err = load(&path).unwrap_err();
-        fs::remove_dir_all(&dir).unwrap();
         let ConfigError::Invalid(err) = err else {
             panic!("{err}")
         };
@@ -731,7 +726,6 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        fs::remove_dir_all(&dir).unwrap();
         let mut c = defaults();
         c.backend = BackendChoice::Unknown;
         assert_eq!(field_of(&c), "backend");
@@ -752,7 +746,6 @@ mod tests {
                 .contains("backend = \"gpu\"")
         );
         assert_eq!(load(&path).unwrap(), config);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -771,7 +764,6 @@ mod tests {
                 other => panic!("{text}: {other:?}"),
             }
         }
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -794,7 +786,6 @@ mod tests {
                 .contains("clipboard_clear_s = 0")
         );
         assert_eq!(load(&path).unwrap(), config);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -831,7 +822,6 @@ mod tests {
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
         assert_eq!(load(&path).unwrap().limit_s, 60);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -906,6 +896,5 @@ mod tests {
         let on_disk = load(&path).unwrap();
         assert_eq!(on_disk.limit_s, 90);
         assert!(on_disk.clients.allowed_origins.is_empty());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }
