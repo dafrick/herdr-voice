@@ -6,8 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 # The speech engine worker (isolate-speech-engine design 1; ADR 0024, 0025): a process of its own that the service
-# starts, with the channel of `earful-engine-ipc` on its stdin. It holds the engine so the service does not. No GPU
-# build yet (design 8, 9).
+# starts, with the channel of `earful-engine-ipc` on its stdin. It holds the engine so the service does not. The
+# `vulkan` feature makes the GPU build (design 8, 9).
 
 [[bin]]
 name = "earful-transcribe"
@@ -18,6 +18,9 @@ path = "src/main.rs"
 # engine. Never in release builds.
 # `rustix/net`: the self-test's `sendmsg`.
 test-mode = ["dep:earful-script", "rustix/net"]
+# The Vulkan build (design 8, 9): transcribe.cpp's Vulkan backend, linking libvulkan.so.1, the loader's environment
+# (design 3), its Landlock rows (design 4) and no write filter (design 2a). The default build is the CPU one.
+vulkan = ["transcribe-cpp/vulkan"]
 
 [dependencies]
 earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }

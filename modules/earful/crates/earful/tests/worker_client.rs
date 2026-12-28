@@ -80,6 +80,7 @@ fn spawn(folder: &Folder, version: &str, stderr: stderr::Sink) -> Spawn {
         binary: binary(),
         models: folder.0.join("models"),
         args: vec!["--test-script".into(), folder.0.join("script.json").into()],
+        env: vec![],
         version: version.into(),
         stats: true,
         grace: GRACE,
@@ -828,9 +829,37 @@ fn a_preload_replaces_a_worker_that_died_while_idle() {
     signal(pid, rustix::process::Signal::KILL);
     until_ended(pid);
     t.preload(&model);
-    // The preload ran before this request, in order: the new worker holds the model already.
+    // The preload itself replaced the worker and sent the model, before any request.
+    assert!(hang::wait(|| t.loads() == 2), "the preload sent no model");
+    assert_eq!(t.starts(), 2);
     assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
     assert_eq!((t.starts(), t.loads()), (2, 2));
+}
+
+#[test]
+fn a_dictation_cancelled_while_its_worker_starts_sends_it_nothing() {
+    let dir = Scratch::new("earful-client-cancel-start");
+    std::fs::write(
+        dir.join("script.json"),
+        r#"{"version": 1, "transcripts": [{"result": "text", "text": "first"}, {"result": "text", "text": "second"}], "worker": {"start_until": "go"}}"#,
+    )
+    .unwrap();
+    let f = Folder(dir);
+    let (setup, rx) = setup(&f, Policy::Scripted, Arc::new(RealClock::new()));
+    let t = Arc::new(WorkerTranscriber::new(setup).unwrap());
+    let r = request(&f, vec![0.0; 160]);
+    let token = r.cancel.clone();
+    let job = in_thread(&t, r);
+    until(&rx, "test start: waiting for");
+    token.cancel();
+    assert_eq!(joined(job), Err(TranscribeError::Cancelled));
+    std::fs::write(f.0.join("go"), "").unwrap();
+    // The cancelled one's job never reached the worker, so the next one gets the script's first result.
+    assert_eq!(
+        text(joined(in_thread(&t, request(&f, vec![0.0; 160])))),
+        "first"
+    );
+    assert_eq!(t.starts(), 1);
 }
 
 #[test]

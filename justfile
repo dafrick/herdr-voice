@@ -27,12 +27,13 @@ journey-run *journeys: earful-test-mode-build
     pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts run "$@"
 
-# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/ and the confined engine worker's real-engine test
+# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, then run modules/earful/tests/models/ and the confined engine worker's real-engine test, CPU and Vulkan builds (the Vulkan one on each GPU, skipped without a render node)
 [group('dev')]
 model-test:
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features test-mode --test models
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --test engine
+    EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --features vulkan --test engine
 
 # Measure Earful's nightly performance metrics (nightly-performance design 5): fetch the checksummed models unless the night is skipped, build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json and night.json; on GitHub, skip a commit the last night measured
 [group('dev')]

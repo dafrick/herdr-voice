@@ -15,27 +15,45 @@ pub const LOGPROB_THRESHOLD: f32 = -1.0;
 /// The temperature fallback's sampler seed (any value but 0, which is random).
 const SAMPLER_SEED: u32 = 1;
 
-/// How a Whisper model is loaded: on the CPU, and read into memory, never mapped, so nothing written to the file
-/// after the service's check reaches the engine (design 4). The Vulkan build loads onto the GPU the service names
-/// (design 8); this build has none.
-pub fn model_options() -> ModelOptions {
+/// How a Whisper model is loaded: on `device` (the Vulkan build's GPU the service named, design 8) or the CPU, and
+/// read into memory, never mapped, so nothing written to the file after the service's check reaches the engine
+/// (design 4).
+pub fn model_options(device: Option<&transcribe_cpp::Device>) -> ModelOptions {
     ModelOptions {
-        backend: Backend::Cpu,
+        backend: if device.is_some() {
+            Backend::Vulkan
+        } else {
+            Backend::Cpu
+        },
+        device: device.cloned(),
         no_mmap: true,
         ..ModelOptions::default()
     }
 }
 
-/// A loaded Whisper model and its session.
+/// A loaded Whisper model and its session, and whether it runs on the GPU.
 pub struct Whisper {
     pub session: Session,
     pub multilingual: bool,
+    pub on_gpu: bool,
 }
 
 impl Whisper {
-    /// Loads the model the engine reads at `source` (the open file the service sent) with `threads` threads.
-    pub fn load(source: &str, threads: i32) -> Result<Self, String> {
-        let model = Model::load_with(source, &model_options()).map_err(|e| e.to_string())?;
+    /// Loads the model the engine reads at `source` (the open file the service sent) with `threads` threads, onto
+    /// `device` if given; a load there that fails loads on the CPU instead, as before the worker (design 8).
+    pub fn load(
+        source: &str,
+        threads: i32,
+        device: Option<&transcribe_cpp::Device>,
+    ) -> Result<Self, String> {
+        let (model, on_gpu) = match device {
+            Some(device) => match Model::load_with(source, &model_options(Some(device))) {
+                Ok(model) => (Ok(model), true),
+                Err(_) => (Model::load_with(source, &model_options(None)), false),
+            },
+            None => (Model::load_with(source, &model_options(None)), false),
+        };
+        let model = model.map_err(|e| e.to_string())?;
         let multilingual = model
             .capabilities()
             .map_err(|e| e.to_string())?
@@ -51,6 +69,7 @@ impl Whisper {
         Ok(Self {
             session,
             multilingual,
+            on_gpu,
         })
     }
 }
@@ -162,7 +181,8 @@ mod tests {
     #[test]
     fn every_model_is_read_into_memory() {
         // Nothing written to a model file after the service's check reaches the engine (design 4).
-        assert!(model_options().no_mmap);
+        assert!(model_options(None).no_mmap);
+        assert_eq!(model_options(None).backend, Backend::Cpu);
         assert!(crate::vad::model_options().no_mmap);
         assert_eq!(crate::vad::model_options().backend, Backend::Cpu);
     }

@@ -16,23 +16,51 @@ use std::process::ExitCode;
 use std::io::Write;
 
 use earful_engine_ipc::FromWorker;
-use earful_engine_ipc::message::{Confined, IPC_VERSION, Ready, Sandbox};
+use earful_engine_ipc::message::{Confined, Device, IPC_VERSION, Ready, Sandbox};
 use earful_transcribe::landlock_rules::{self, Achieved};
 use earful_transcribe::{sandbox, seccomp, serve};
 
-/// What it achieved (design 4): the steps every kernel has, and Landlock as the kernel enforced it.
-fn ready(landlock: Achieved) -> Ready {
-    let mut confined = vec![Confined::Descriptors, Confined::Privileges, Confined::Dumps];
-    confined.extend(landlock.confined);
-    confined.extend([Confined::Syscalls, Confined::Writes]);
+/// What it achieved (design 4): the steps every kernel has, Landlock as the kernel enforced it, and the write filter
+/// in a CPU build; with the devices the Vulkan build found (design 8).
+fn ready(confined: &Confinement) -> Ready {
+    let mut list = vec![Confined::Descriptors, Confined::Privileges, Confined::Dumps];
+    list.extend(confined.landlock.confined.iter().copied());
+    list.push(Confined::Syscalls);
+    if writes() == seccomp::Writes::Refused {
+        list.push(Confined::Writes);
+    }
     Ready {
         version: env!("CARGO_PKG_VERSION").into(),
         ipc: IPC_VERSION,
-        devices: vec![],
+        devices: confined.devices.iter().map(device).collect(),
         sandbox: Sandbox {
-            confined,
-            landlock_abi: landlock.abi,
+            confined: list,
+            landlock_abi: confined.landlock.abi,
         },
+    }
+}
+
+/// What `confine` achieved, and the devices the Vulkan build listed inside it.
+struct Confinement {
+    landlock: Achieved,
+    devices: Vec<transcribe_cpp::Device>,
+}
+
+fn device(d: &transcribe_cpp::Device) -> Device {
+    Device {
+        kind: d.kind.clone(),
+        name: d.name.clone(),
+        description: d.description.clone(),
+    }
+}
+
+/// The write filter of design 2a: the CPU builds have it; the Vulkan build opens render nodes and the shader cache
+/// for writing, so it runs only with Landlock instead.
+fn writes() -> seccomp::Writes {
+    if cfg!(feature = "vulkan") {
+        seccomp::Writes::Allowed
+    } else {
+        seccomp::Writes::Refused
     }
 }
 
@@ -70,22 +98,40 @@ fn confine_first() -> Result<(), String> {
 }
 
 /// The rest that comes before any model, audio or driver code: tied to the service, no new privileges, no core
-/// dump, an empty environment, Landlock while it still has one thread (design 2 step 6, design 4), and last the
-/// system call filter with the write filter of a CPU build (design 2a).
-fn confine(command: &Command) -> Result<Achieved, String> {
+/// dump, only its build's environment, Landlock while it still has one thread (design 2 step 6, design 4), in the
+/// Vulkan build the devices (step 7), and last the system call filter, with the write filter in a CPU build (design
+/// 2a). The Vulkan build runs only with Landlock's file rules (design 4).
+fn confine(command: &Command) -> Result<Confinement, String> {
     sandbox::tie_to_service(command.service)?;
     sandbox::no_new_privileges()?;
     sandbox::no_core_dumps()?;
     sandbox::clean_environment()?;
     let also_read = command.script_folder();
+    let rows = match &command.shader_cache {
+        Some(cache) => earful_transcribe::gpu::rows(&earful_transcribe::gpu::Seen::now(), cache)?,
+        None => vec![],
+    };
     let landlock = landlock_rules::apply(
         &command.models,
         also_read.as_slice(),
+        &rows,
         command.landlock_cap,
         sandbox::threads_in(Path::new("/proc/self/task")),
     )?;
-    seccomp::install(std::process::id(), seccomp::Writes::Refused)?;
-    Ok(landlock)
+    if cfg!(feature = "vulkan") && !landlock.confined.contains(&Confined::Reads) {
+        return Err(
+            "the Vulkan build runs only with Landlock's file rules, which this kernel or process did not apply"
+                .into(),
+        );
+    }
+    let devices = if cfg!(feature = "vulkan") {
+        earful_transcribe::transcribe::quiet_logging();
+        transcribe_cpp::devices()
+    } else {
+        vec![]
+    };
+    seccomp::install(std::process::id(), writes())?;
+    Ok(Confinement { landlock, devices })
 }
 
 fn main() -> ExitCode {
@@ -100,14 +146,14 @@ fn main() -> ExitCode {
             Ok(_) if command.engine == Engine::SelfTest => {
                 return self_test(command.service, &command.models);
             }
-            Ok(landlock) if command.engine == Engine::Report => return report(landlock),
-            Ok(landlock) => match engine(&command.engine) {
+            Ok(confined) if command.engine == Engine::Report => return report(&confined),
+            Ok(confined) => match engine(&command.engine, &confined.devices) {
                 Ok(mut engine) => std::io::stdin()
                     .as_fd()
                     .try_clone_to_owned()
                     .map_err(|e| format!("its channel: {e}"))
                     .and_then(|channel| {
-                        serve(channel, &mut *engine, ready(landlock)).map_err(|e| e.to_string())
+                        serve(channel, &mut *engine, ready(&confined)).map_err(|e| e.to_string())
                     }),
                 Err(refusal) => return refused(refusal),
             },
@@ -140,8 +186,8 @@ fn self_test(service: u32, models: &Path) -> ExitCode {
 }
 
 /// The report-only mode (design 13): the `ready` it would send, on stdout, then exit, never reading the channel.
-fn report(landlock: Achieved) -> ExitCode {
-    let body = FromWorker::Ready(ready(landlock)).to_body();
+fn report(confined: &Confinement) -> ExitCode {
+    let body = FromWorker::Ready(ready(confined)).to_body();
     let mut out = std::io::stdout().lock();
     match out.write_all(&body).and_then(|()| out.write_all(b"\n")) {
         Ok(()) => ExitCode::SUCCESS,
@@ -158,10 +204,12 @@ fn refused(refusal: Refusal) -> ExitCode {
 }
 
 /// The command line, read whole before any step that needs it: `--service-pid <pid>` first, `--models <folder>`,
-/// then in a test-mode build `--landlock-abi <n>` (at most that ABI, design 4) if given, and the engine's arguments.
+/// then in the Vulkan build `--shader-cache <folder>` (design 8), in a test-mode build `--landlock-abi <n>` (at most
+/// that ABI, design 4) if given, and the engine's arguments.
 struct Command {
     service: u32,
     models: PathBuf,
+    shader_cache: Option<PathBuf>,
     landlock_cap: Option<u32>,
     engine: Engine,
 }
@@ -189,13 +237,20 @@ impl Command {
     }
 }
 
-const USAGE: &str = if cfg!(feature = "test-mode") {
-    concat!(
+const USAGE: &str = match (cfg!(feature = "test-mode"), cfg!(feature = "vulkan")) {
+    (true, false) => concat!(
         "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] ",
         "(--test-script <file> | --self-test | --report)"
-    )
-} else {
-    "usage: earful-transcribe --service-pid <pid> --models <folder> [--report]"
+    ),
+    (true, true) => concat!(
+        "usage: earful-transcribe --service-pid <pid> --models <folder> --shader-cache <folder> ",
+        "[--landlock-abi <n>] (--test-script <file> | --self-test | --report)"
+    ),
+    (false, false) => "usage: earful-transcribe --service-pid <pid> --models <folder> [--report]",
+    (false, true) => concat!(
+        "usage: earful-transcribe --service-pid <pid> --models <folder> --shader-cache <folder> ",
+        "[--report]"
+    ),
 };
 
 fn unknown(arg: &OsString) -> Refusal {
@@ -217,13 +272,36 @@ fn command(args: &[OsString]) -> Result<Command, Refusal> {
     if models_flag != "--models" {
         return Err(unknown(models_flag));
     }
+    let (shader_cache, rest) = shader_cache(rest)?;
     let (landlock_cap, rest) = landlock_cap(rest)?;
     Ok(Command {
         service,
         models: PathBuf::from(models),
+        shader_cache,
         landlock_cap,
         engine: engine_args(rest)?,
     })
+}
+
+/// The Vulkan build's shader cache folder, which it must be given: an absolute path, the one folder Landlock lets it
+/// write (design 4, 8). The CPU builds take none.
+fn shader_cache(args: &[OsString]) -> Result<(Option<PathBuf>, &[OsString]), Refusal> {
+    if !cfg!(feature = "vulkan") {
+        return Ok((None, args));
+    }
+    match args {
+        [flag, folder, rest @ ..] if flag == "--shader-cache" => {
+            let folder = PathBuf::from(folder);
+            if !folder.is_absolute() || folder == Path::new("/") {
+                return Err(usage(format!(
+                    "the shader cache must be an absolute path of a folder of its own: {}",
+                    folder.display()
+                )));
+            }
+            Ok((Some(folder), rest))
+        }
+        _ => Err(usage(USAGE)),
+    }
 }
 
 #[cfg(feature = "test-mode")]
@@ -311,7 +389,10 @@ fn usage(message: impl Into<String>) -> Refusal {
 /// The engine the command line asked for: in a test-mode build the test script's, read now, inside Landlock (its
 /// folder is one the worker may read); in a release build transcribe.cpp.
 #[cfg(feature = "test-mode")]
-fn engine(engine: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
+fn engine(
+    engine: &Engine,
+    _devices: &[transcribe_cpp::Device],
+) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
     let Engine::Script(file) = engine else {
         return Err(usage(USAGE));
     };
@@ -338,6 +419,11 @@ fn engine(engine: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal
 }
 
 #[cfg(not(feature = "test-mode"))]
-fn engine(_: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
-    Ok(Box::new(earful_transcribe::Transcribe::new()))
+fn engine(
+    _: &Engine,
+    devices: &[transcribe_cpp::Device],
+) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
+    Ok(Box::new(earful_transcribe::Transcribe::new(
+        devices.to_vec(),
+    )))
 }

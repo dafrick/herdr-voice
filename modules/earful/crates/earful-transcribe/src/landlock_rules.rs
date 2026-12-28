@@ -1,5 +1,7 @@
-//! Landlock (isolate-speech-engine design 2 step 6, design 4), the CPU build's rules: read the models folder's files,
-//! nothing else; TCP bind and connect denied from ABI 4, abstract sockets and signals outside the sandbox from ABI 6.
+//! Landlock (isolate-speech-engine design 2 step 6, design 4). The CPU build's rules: read the models folder's files,
+//! nothing else. The Vulkan build adds the rows of [`crate::gpu::rows`]: what the loader and the driver read, the
+//! render nodes and the shader cache folder. TCP bind and connect denied from ABI 4, abstract sockets and signals
+//! outside the sandbox from ABI 6.
 //! It comes after the other safe steps and before the system call filter, which leaves the Landlock calls allowed.
 //!
 //! The audit's conditions (`supply-chain/reviews/sandbox.md` section 6):
@@ -7,11 +9,14 @@
 //! - L1: `landlock::Erratum::current()` is never called (banned in `clippy.toml`);
 //! - L2: what the worker reports comes from the [`RestrictionStatus`] the kernel's answer gave ([`achieved`]), not
 //!   from `restrict_self()` returning `Ok`;
-//! - L3: the rules it needs are built with [`PathFd::new`], whose error refuses to run, never skipped.
+//! - L3: the rules it needs (the models folder, the Vulkan build's render nodes and shader cache) are built with
+//!   [`PathFd::new`], whose error refuses to run, never skipped; only optional rows are left out when missing.
 
 use std::path::Path;
 
 use earful_engine_ipc::message::Confined;
+
+pub use crate::gpu::Row;
 use landlock::{
     ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, PathBeneath, PathFd, Ruleset,
     RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
@@ -99,7 +104,7 @@ fn required(folder: &Path, what: &str) -> Result<PathFd, String> {
 }
 
 /// Applies the rules: read files beneath `models` and each of `also_read` (the test script's folder in a test-mode
-/// build), at most at `cap`. `threads` is this process's thread count, read from `/proc/self/task` before Landlock
+/// build), and `rows` (the Vulkan build's), at most at `cap`. `threads` is this process's thread count, read from `/proc/self/task` before Landlock
 /// closes `/proc`: Landlock confines only the calling thread and those it starts later, so with more than one it is
 /// left out and reported absent (design 2 step 6). Each folder is opened first, whatever the kernel has, so a
 /// missing one refuses to run everywhere. A kernel without Landlock is no error: the worker runs and reports it
@@ -107,6 +112,7 @@ fn required(folder: &Path, what: &str) -> Result<PathFd, String> {
 pub fn apply(
     models: &Path,
     also_read: &[&Path],
+    rows: &[Row],
     cap: Option<u32>,
     threads: std::io::Result<usize>,
 ) -> Result<Achieved, String> {
@@ -115,6 +121,14 @@ pub fn apply(
         .iter()
         .map(|folder| required(folder, "a folder it reads"))
         .collect::<Result<_, _>>()?;
+    let mut opened: Vec<(PathFd, BitFlags<AccessFs>)> = Vec::new();
+    for row in rows {
+        if row.required {
+            opened.push((required(&row.path, "what it needs")?, row.access));
+        } else if let Ok(fd) = PathFd::new(&row.path) {
+            opened.push((fd, row.access));
+        }
+    }
     let Some(abi) = requested(cap) else {
         return Ok(Achieved::default());
     };
@@ -141,6 +155,11 @@ pub fn apply(
     for folder in std::iter::once(models).chain(also) {
         created = created
             .add_rule(PathBeneath::new(folder, AccessFs::ReadFile))
+            .map_err(refused)?;
+    }
+    for (fd, access) in opened {
+        created = created
+            .add_rule(PathBeneath::new(fd, access))
             .map_err(refused)?;
     }
     let status = created.restrict_self().map_err(refused)?;
@@ -274,10 +293,45 @@ mod tests {
     #[test]
     fn a_folder_it_needs_and_cannot_open_refuses_to_run() {
         for cap in [None, Some(0)] {
-            let error =
-                apply(Path::new("/nonexistent/earful-models"), &[], cap, Ok(1)).unwrap_err();
+            let error = apply(
+                Path::new("/nonexistent/earful-models"),
+                &[],
+                &[],
+                cap,
+                Ok(1),
+            )
+            .unwrap_err();
             assert!(error.contains("/nonexistent/earful-models"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_required_row_it_cannot_open_refuses_to_run_and_an_optional_one_is_left_out() {
+        let row = |path: &str, required| Row {
+            path: path.into(),
+            access: AccessFs::ReadFile.into(),
+            required,
+        };
+        let error = apply(
+            Path::new("/"),
+            &[],
+            &[row("/nonexistent/renderD128", true)],
+            Some(0),
+            Ok(1),
+        )
+        .unwrap_err();
+        assert!(error.contains("/nonexistent/renderD128"), "{error}");
+        // Not applied (more than one thread), so this test's process stays unconfined.
+        assert_eq!(
+            apply(
+                Path::new("/"),
+                &[],
+                &[row("/nonexistent/drirc", false)],
+                None,
+                Ok(2)
+            ),
+            Ok(Achieved::default())
+        );
     }
 
     #[test]
@@ -285,7 +339,7 @@ mod tests {
         // Not applied, so this test's process stays unconfined.
         for threads in [Ok(2), Err(std::io::Error::other("no /proc"))] {
             assert_eq!(
-                apply(Path::new("/"), &[], None, threads),
+                apply(Path::new("/"), &[], &[], None, threads),
                 Ok(Achieved::default())
             );
         }
@@ -301,7 +355,7 @@ mod tests {
         let _listener = UnixListener::bind_addr(&address).unwrap();
         // Landlock confines the calling thread only, so the test's other threads stay free.
         std::thread::spawn(move || {
-            let achieved = apply(&std::env::temp_dir(), &[], cap, Ok(1)).unwrap();
+            let achieved = apply(&std::env::temp_dir(), &[], &[], cap, Ok(1)).unwrap();
             let errno = |r: std::io::Result<()>| r.err().map(|e| e.raw_os_error().unwrap());
             let bind = errno(std::net::TcpListener::bind("127.0.0.1:0").map(drop));
             let connect = errno(UnixStream::connect_addr(&address).map(drop));

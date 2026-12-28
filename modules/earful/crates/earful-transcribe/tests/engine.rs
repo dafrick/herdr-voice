@@ -1,7 +1,9 @@
 //! The real engine through the real worker binary, confined: Landlock on where the kernel has it, with the models'
 //! folder as the one it may read, and its system call filter on, the models handed over as open files (task 3.2,
 //! design 2a, 4). Runs in `just model-test`, with `EARFUL_MODEL_TEST=1` and the models it fetched to
-//! `$XDG_CACHE_HOME/earful-test-models`; skipped otherwise.
+//! `$XDG_CACHE_HOME/earful-test-models`; skipped otherwise. Built with `vulkan`, it is the Vulkan build's test: its
+//! environment and shader cache folder (design 3, 8), and the model on each GPU it lists (`just model-test` runs it
+//! where `/dev/dri` has a render node).
 #![cfg(not(feature = "test-mode"))]
 
 use std::fs::File;
@@ -100,19 +102,84 @@ impl Worker {
         write_frame(&mut self.socket, Kind::Control, &message.to_body()).unwrap();
     }
 
-    fn load(&mut self, role: Role, path: &Path, threads: u32) -> FromWorker {
+    fn load(&mut self, role: Role, path: &Path, threads: u32, device: Option<u32>) -> FromWorker {
         let file = File::open(path).unwrap();
         let file_key = key(&file);
-        self.checker.sent_load(role, file_key, None).unwrap();
+        self.checker.sent_load(role, file_key, device).unwrap();
         let load = ToWorker::Load(Load {
             role,
             file: file_key,
-            device: None,
+            device,
             threads,
         });
         send_load(&self.socket, &load, file.as_fd()).unwrap();
         self.reply()
     }
+
+    /// Job `job` on the speech fixture; its text.
+    fn transcribe(&mut self, job: u64) -> String {
+        let begin = Begin {
+            job,
+            mode: Mode::Whole,
+            language: Some("en".into()),
+            prompt: None,
+            vad: true,
+        };
+        self.checker.sent_begin(&begin).unwrap();
+        self.control(ToWorker::Begin(begin));
+        let audio =
+            wav(&Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/models/fixtures/speech.wav"));
+        for (seq, chunk) in audio.chunks(MAX_SAMPLES).enumerate() {
+            let seq = seq as u32;
+            self.checker.sent_audio(job, seq, chunk.len()).unwrap();
+            let body = Audio {
+                job,
+                seq,
+                samples: chunk.to_vec(),
+            }
+            .encode()
+            .unwrap();
+            write_frame(&mut self.socket, Kind::Audio, &body).unwrap();
+        }
+        self.checker.sent_finish(job).unwrap();
+        self.control(ToWorker::Finish { job });
+        let mut text = String::new();
+        while self.checker.running(job) {
+            match self.reply() {
+                FromWorker::Segment(segment) => {
+                    text.extend(segment.pieces.iter().map(|p| p.text.as_str()))
+                }
+                FromWorker::Done { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        text
+    }
+}
+
+/// The Vulkan worker's environment, as the service gives it (design 3, 8): the loader's variables from this
+/// process's, the two layer switches, and the shader cache folder named to the drivers.
+fn vulkan_environment(command: &mut Command, cache: &Path) {
+    for name in [
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIRS",
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_ADD_DRIVER_FILES",
+        "GGML_VK_VISIBLE_DEVICES",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("VK_LOADER_LAYERS_DISABLE", "~implicit~")
+        .env("VK_LOADER_LAYERS_ENABLE", "VK_LAYER_MESA_device_select")
+        .env("MESA_SHADER_CACHE_DIR", cache)
+        .env("__GL_SHADER_DISK_CACHE_PATH", cache)
+        .arg("--shader-cache")
+        .arg(cache);
 }
 
 #[test]
@@ -120,13 +187,35 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
     let Some((tiny, vad)) = models() else {
         return;
     };
+    let vulkan = cfg!(feature = "vulkan");
+    let render_node = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("renderD"))
+        });
+    if vulkan && !render_node {
+        // The Vulkan build refuses to start without one (design 4, condition L3).
+        eprintln!("skipped: no GPU render node in /dev/dri");
+        return;
+    }
+    let cache = std::env::temp_dir().join(format!("earful-shader-cache-{}", std::process::id()));
     let (socket, theirs) = UnixStream::pair().unwrap();
-    let child = Command::new(WORKER)
+    let mut command = Command::new(WORKER);
+    command
         .arg("--service-pid")
         .arg(std::process::id().to_string())
         .arg("--models")
         .arg(tiny.parent().unwrap())
-        .env_clear()
+        .env_clear();
+    if vulkan {
+        std::fs::create_dir_all(&cache).unwrap();
+        vulkan_environment(&mut command, &cache);
+    }
+    let child = command
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::null())
         .spawn()
@@ -143,8 +232,14 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
         ready.sandbox.confined.contains(&Confined::Syscalls),
         "{ready:?}"
     );
+    // The write filter in the CPU build; the Vulkan build writes render nodes and its cache, under Landlock.
+    assert_eq!(
+        ready.sandbox.confined.contains(&Confined::Writes),
+        !vulkan,
+        "{ready:?}"
+    );
     // With Landlock, the engine reads the model through `/proc/self/fd/<n>`, which the kernel checks against the
-    // file's real place: the models folder (design 4).
+    // file's real place: the models folder (design 4). The Vulkan build runs only with it.
     let landlock = std::fs::read_to_string("/sys/kernel/security/lsm")
         .unwrap()
         .trim()
@@ -155,49 +250,59 @@ fn the_confined_worker_transcribes_with_the_real_engine() {
         landlock,
         "{ready:?}"
     );
-    assert!(matches!(w.load(Role::Vad, &vad, 1), FromWorker::Loaded(_)));
     assert!(matches!(
-        w.load(Role::Whisper, &tiny, 2),
+        w.load(Role::Vad, &vad, 1, None),
         FromWorker::Loaded(_)
     ));
-
-    let begin = Begin {
-        job: 1,
-        mode: Mode::Whole,
-        language: Some("en".into()),
-        prompt: None,
-        vad: true,
-    };
-    w.checker.sent_begin(&begin).unwrap();
-    w.control(ToWorker::Begin(begin));
-    let audio =
-        wav(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/models/fixtures/speech.wav"));
-    for (seq, chunk) in audio.chunks(MAX_SAMPLES).enumerate() {
-        let seq = seq as u32;
-        w.checker.sent_audio(1, seq, chunk.len()).unwrap();
-        let body = Audio {
-            job: 1,
-            seq,
-            samples: chunk.to_vec(),
-        }
-        .encode()
-        .unwrap();
-        write_frame(&mut w.socket, Kind::Audio, &body).unwrap();
-    }
-    w.checker.sent_finish(1).unwrap();
-    w.control(ToWorker::Finish { job: 1 });
-    let mut text = String::new();
-    while w.checker.running(1) {
-        match w.reply() {
-            FromWorker::Segment(segment) => {
-                text.extend(segment.pieces.iter().map(|p| p.text.as_str()))
-            }
-            FromWorker::Done { .. } => {}
-            other => panic!("{other:?}"),
-        }
-    }
+    assert!(matches!(
+        w.load(Role::Whisper, &tiny, 2, None),
+        FromWorker::Loaded(_)
+    ));
+    let text = w.transcribe(1);
     assert!(text.to_lowercase().contains(FIXTURE_WORD), "{text}");
+
+    // Each GPU the Vulkan build lists, confined: the model loads there and gives the same word.
+    let gpus: Vec<(u32, String)> = ready
+        .devices
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.kind == "vulkan" && !d.description.to_lowercase().contains("llvmpipe"))
+        .map(|(i, d)| (i as u32, d.description.clone()))
+        .collect();
+    assert_eq!(!gpus.is_empty(), vulkan, "{:?}", ready.devices);
+    for (job, (device, name)) in (2..).zip(&gpus) {
+        let FromWorker::Loaded(loaded) = w.load(Role::Whisper, &tiny, 2, Some(*device)) else {
+            panic!("{name}: not loaded");
+        };
+        assert_eq!(
+            loaded.backend,
+            earful_engine_ipc::message::Backend::Vulkan,
+            "{name}"
+        );
+        let text = w.transcribe(job);
+        assert!(text.to_lowercase().contains(FIXTURE_WORD), "{name}: {text}");
+        eprintln!("transcribed on {name}: {text}");
+    }
 
     w.control(ToWorker::Shutdown {});
     assert!(w.child.wait().unwrap().success());
+    if vulkan {
+        // The driver kept its compiled programs in the folder it was given, the one it may write (design 8).
+        let written = walk(&cache);
+        std::fs::remove_dir_all(&cache).unwrap();
+        assert!(written > 0, "nothing in the shader cache");
+    }
+}
+
+/// How many files are beneath `dir`.
+fn walk(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            let path = e.path();
+            if path.is_dir() { walk(&path) } else { 1 }
+        })
+        .sum()
 }

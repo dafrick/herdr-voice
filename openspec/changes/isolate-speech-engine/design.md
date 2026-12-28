@@ -491,8 +491,10 @@ NVK). Strace recorded every file call.
 - **At `main`'s entry, for each worker build** (task 1.2, 2026-12-28, transcribe-cpp 0.6.0, on the worker of task
   3.2): stopped at `main` in gdb 17.2, with only standard streams passed, the CPU build (release and debug profiles)
   and the test-mode build each had descriptors 0 to 2 open and nothing above, and one thread in `/proc/<pid>/task`.
-  So no static constructor of transcribe.cpp or ggml keeps a descriptor or starts a thread. The v3 and Vulkan
-  builds do not exist yet (decision 9); each is checked the same way when it does.
+  So no static constructor of transcribe.cpp or ggml keeps a descriptor or starts a thread. The Vulkan build
+  (release and debug, linking `libvulkan.so.1`), checked the same way on the worker of task 3.2's Vulkan rows, also
+  had descriptors 0 to 2 and one thread. The v3 build does not exist yet (decision 9); it is checked the same way
+  when it does.
 
 Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
 folders.

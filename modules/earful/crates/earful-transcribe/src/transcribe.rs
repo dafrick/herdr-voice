@@ -108,12 +108,17 @@ pub struct Transcribe {
     /// model's.
     failed: [Option<(Key, String)>; 2],
     stats: Arc<Stats>,
+    /// The devices `ready` listed, which a `load` names by index (design 8): none in a CPU build.
+    devices: Vec<transcribe_cpp::Device>,
 }
 
 impl Transcribe {
-    pub fn new() -> Self {
+    pub fn new(devices: Vec<transcribe_cpp::Device>) -> Self {
         quiet_logging();
-        Self::default()
+        Self {
+            devices,
+            ..Self::default()
+        }
     }
 
     /// The counts, shared: a test holds them while the engine runs on the worker's thread.
@@ -175,7 +180,16 @@ impl Transcribe {
             Role::Whisper => {
                 self.whisper = None;
                 self.stats.reads.fetch_add(1, Ordering::SeqCst);
-                read(load, &file, |source| Whisper::load(source, threads)).map(|whisper| {
+                let device = match key.device {
+                    None => None,
+                    Some(i) => Some(
+                        usize::try_from(i)
+                            .ok()
+                            .and_then(|i| self.devices.get(i))
+                            .ok_or_else(|| format!("it has no device {i}"))?,
+                    ),
+                };
+                read(load, &file, |source| Whisper::load(source, threads, device)).map(|whisper| {
                     self.stats.loads.fetch_add(1, Ordering::SeqCst);
                     let multilingual = whisper.multilingual;
                     self.whisper = Some((key, whisper));
@@ -203,11 +217,18 @@ impl Engine for Transcribe {
     fn load(&mut self, load: &Load, file: OwnedFd) -> Result<Loaded, String> {
         // The descriptor closes when the load ends.
         let multilingual = self.load_model(load, file)?;
+        // A Whisper model on the GPU says so; the voice activity model, and a load on the GPU that failed and was
+        // done on the CPU instead, say CPU (design 8).
+        let on_gpu =
+            load.role == Role::Whisper && self.whisper.as_ref().is_some_and(|(_, w)| w.on_gpu);
         Ok(Loaded {
             role: load.role,
             file: load.file,
-            // This build has no GPU: a load onto one lands on the CPU, as after a failed GPU load (design 8).
-            backend: Backend::Cpu,
+            backend: if on_gpu {
+                Backend::Vulkan
+            } else {
+                Backend::Cpu
+            },
             multilingual,
         })
     }
@@ -334,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_load_is_refused_unless_its_descriptor_is_the_file_it_names() {
-        let mut t = Transcribe::new();
+        let mut t = Transcribe::new(vec![]);
         let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
         for role in [Role::Whisper, Role::Vad] {
             // Another file's identity, or the same file at another size.
@@ -358,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_failed_load_is_reported_once_more_for_the_same_file_without_reading_it_again() {
-        let mut t = Transcribe::new();
+        let mut t = Transcribe::new(vec![]);
         let stats = t.stats();
         let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
         for role in [Role::Whisper, Role::Vad] {
@@ -380,7 +401,7 @@ mod tests {
 
     #[test]
     fn each_role_remembers_its_own_failed_load() {
-        let mut t = Transcribe::new();
+        let mut t = Transcribe::new(vec![]);
         let stats = t.stats();
         let exe = || File::open(std::env::current_exe().unwrap()).unwrap();
         let mut fail = |role| {
@@ -398,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_job_needs_its_models_loaded() {
-        let mut t = Transcribe::new();
+        let mut t = Transcribe::new(vec![]);
         let cancel = Cancel::new();
         let speechlike: Vec<i16> = (0..16_000).map(|i| ((i % 64) * 200) as i16).collect();
         assert!(matches!(
