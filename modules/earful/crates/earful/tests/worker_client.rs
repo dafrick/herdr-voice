@@ -1586,3 +1586,102 @@ fn a_gpu_worker_past_its_deadline_is_no_gpu_fallback() {
     std::fs::write(f.0.join("fixed"), "").unwrap();
     assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
 }
+
+#[test]
+fn a_gpu_worker_that_died_while_idle_moves_to_the_cpu() {
+    let f = folder("gpu-idle-death", "{}");
+    with_gpu(&f, GPU, "{}");
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    let pid = t.last_pid().unwrap();
+    signal(pid, rustix::process::Signal::KILL);
+    until_ended(pid);
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    until(&rx, "stopped while idle (signal: 9");
+    assert_eq!(t.starts(), 2, "the GPU worker, then the CPU one");
+    assert_eq!(calls(&saved), 1, "backend = cpu is saved");
+    assert_eq!(t.on(), Backend::Cpu);
+    assert!(t.take_gpu_fallback());
+}
+
+#[test]
+fn a_dictation_the_cpu_fails_after_an_idle_gpu_death_is_not_run_again() {
+    let f = folder(
+        "gpu-idle-death-cpu-fails",
+        r#"{"faults": [{"at": "run", "fault": "abort"}]}"#,
+    );
+    with_gpu(&f, GPU, "{}");
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    assert_eq!(text(t.transcribe(request(&f, tone()))), "on the gpu");
+    let pid = t.last_pid().unwrap();
+    signal(pid, rustix::process::Signal::KILL);
+    until_ended(pid);
+    // The GPU crash was not this dictation's: its own failure, on the CPU, ends it.
+    let error = t.transcribe(request(&f, tone())).unwrap_err();
+    assert!(error.to_string().contains("stopped"), "{error}");
+    assert_eq!(t.starts(), 2, "no second CPU worker");
+    assert_eq!(calls(&saved), 1);
+    assert!(
+        !rx.try_iter().any(|line| line.contains("transcribed again")),
+        "no retry"
+    );
+}
+
+#[test]
+fn a_dictation_cancelled_before_its_gpu_worker_crashed_is_not_run_again() {
+    let f = folder("gpu-crash-cancelled", "{}");
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "run", "fault": "hang"}]}"#);
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    let request = request(&f, tone());
+    let cancel = request.cancel.clone();
+    let job = in_thread(&t, request);
+    until(&rx, "test fault: hang at run");
+    let pid = t.last_pid().unwrap();
+    // Cancelled, then the GPU worker crashes before the grace ends.
+    cancel.cancel();
+    signal(pid, rustix::process::Signal::KILL);
+    assert!(joined(job).is_err());
+    assert_eq!(
+        calls(&saved),
+        1,
+        "a crash all the same: Earful moves to the CPU"
+    );
+    assert_eq!(t.starts(), 1, "no CPU worker for a cancelled dictation");
+    assert!(
+        !rx.try_iter().any(|line| line.contains("transcribed again")),
+        "no retry"
+    );
+}
+
+#[test]
+fn a_gpu_reply_over_the_text_budget_is_no_gpu_fallback() {
+    let f = folder("gpu-too-much-text", "{}");
+    let long = "x".repeat(400);
+    std::fs::write(
+        f.0.join("gpu.json"),
+        format!(
+            r#"{{"version": 1, "transcripts": [{{"result": "text", "text": "{long}"}}], "worker": {{"devices": {GPU}}}}}"#
+        ),
+    )
+    .unwrap();
+    let (t, _rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    let error = t.transcribe(request(&f, tone())).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("more text than the audio can hold"),
+        "{error}"
+    );
+    assert_eq!(t.starts(), 1, "no retry on the CPU");
+    assert_eq!(calls(&saved), 0);
+    assert!(!t.take_gpu_fallback());
+    // The GPU is still the worker.
+    let error = t.transcribe(request(&f, tone())).unwrap_err();
+    assert!(error.to_string().contains("more text"), "{error}");
+    assert_eq!(t.starts(), 2);
+    assert_eq!(t.on(), Backend::Vulkan);
+}

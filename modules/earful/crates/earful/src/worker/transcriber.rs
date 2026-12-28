@@ -207,7 +207,7 @@ impl WorkerTranscriber {
             retry_at: None,
             charges: Charges::default(),
             gpu: Gpu::Untried,
-            fallbacks: 0,
+            gpu_crashed_here: false,
             on_gpu: None,
             fresh_cache: false,
             warned_reads: false,
@@ -331,8 +331,8 @@ struct Owner {
     charges: Charges,
     /// Whether the GPU worker is still to be tried, in use, or off for the rest of the service's life.
     gpu: Gpu,
-    /// How many times the GPU fallback happened (at most once): a request it happened in is retried on the CPU.
-    fallbacks: u32,
+    /// Whether the request being transcribed failed because its GPU worker crashed: it is retried on the CPU.
+    gpu_crashed_here: bool,
     /// The GPU device the running worker loads Whisper onto: `Some` only for a Vulkan worker that passed the probe.
     on_gpu: Option<u32>,
     /// Whether the running GPU worker started with a cleared shader cache and has had no Whisper model yet.
@@ -390,14 +390,14 @@ impl Owner {
                     }
                 }
                 Job::Run(request, reply) => {
-                    let before = self.fallbacks;
+                    self.gpu_crashed_here = false;
                     let mut result = self.transcribe(&request);
-                    // A GPU crash in this dictation: transcribed again once, on the CPU, since the recording is
-                    // still here; not when it was cancelled meanwhile (design 10).
-                    if self.fallbacks != before
+                    // This dictation's GPU worker crashed: transcribed again once, on the CPU, since the recording
+                    // is still here; not when it was cancelled meanwhile (design 10). A GPU worker that died while
+                    // idle moves Earful to the CPU too, but a failure after that is the dictation's own.
+                    if std::mem::take(&mut self.gpu_crashed_here)
                         && result.is_err()
                         && !request.cancel.is_cancelled()
-                        && result != Err(TranscribeError::Cancelled)
                     {
                         self.log("earful: info: the dictation is transcribed again, on the CPU");
                         result = self.transcribe(&request);
@@ -433,7 +433,7 @@ impl Owner {
             "earful: warning: the speech engine stopped while idle ({status}); a new one starts when needed"
         ));
         self.gpu_crashed();
-        self.gpu_fell_back();
+        let _ = self.gpu_fell_back();
         self.worker = None;
         self.loaded.clear();
         self.crashed(None, true);
@@ -633,14 +633,13 @@ impl Owner {
 
     /// After a crash of a GPU worker that passed the probe (design 9): the CPU worker for the rest of the service's
     /// life, `backend = "cpu"` saved through the hook unless `EARFUL_VARIANT` chose the build, and the note for the
-    /// next outcome. Nothing for a CPU worker.
-    fn gpu_fell_back(&mut self) {
+    /// next outcome; whether it happened. Nothing for a CPU worker.
+    fn gpu_fell_back(&mut self) -> bool {
         if self.on_gpu.is_none() {
-            return;
+            return false;
         }
         self.gpu = Gpu::Off;
         self.on_gpu = None;
-        self.fallbacks += 1;
         self.counts.on_gpu.store(false, Ordering::SeqCst);
         self.counts.fallback_note.store(true, Ordering::SeqCst);
         let forced = self.setup.builds.as_ref().is_ok_and(|b| b.forced);
@@ -662,6 +661,7 @@ impl Owner {
                 hook();
             }
         }
+        true
     }
 
     /// A GPU worker that crashed: its shader cache is cleared, so the next one finds nothing it left (design 8).
@@ -729,8 +729,8 @@ impl Owner {
             self.gpu_crashed();
         }
         // Only a crash moves Earful to the CPU: a deadline, or a reply over the budget, does not (design 9).
-        if crash {
-            self.gpu_fell_back();
+        if crash && self.gpu_fell_back() {
+            self.gpu_crashed_here = true;
         }
         if killed {
             self.worker = None;
@@ -1079,7 +1079,7 @@ mod tests {
             retry_at: None,
             charges: Charges::default(),
             gpu: Gpu::Untried,
-            fallbacks: 0,
+            gpu_crashed_here: false,
             on_gpu: None,
             fresh_cache: false,
             warned_reads: false,
