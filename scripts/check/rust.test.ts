@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkFmt, checkLint } from "./rust.ts";
 import { writeTree } from "../lib/fixture.ts";
-import { goodTree, lib } from "../lib/cargo-fixture.ts";
+import { goodTree, lib, manifest } from "../lib/cargo-fixture.ts";
 import { cargoWorkspaces } from "../lib/tools.ts";
 
 const rules = (problems: { file: string; rule: string }[]) => problems.map((p) => `${p.file}: ${p.rule}`);
@@ -57,4 +57,16 @@ test("lint-check fails on a compiler warning too", () => {
   const root = goodTree();
   writeTree(root, { "modules/demo/src/lib.rs": `${lib}\nfn unused() {}\n` });
   assert.deepEqual(rules(checkLint(root)), ["modules/demo/Cargo.toml: lint.clippy"]);
+});
+
+test("lint-check also lints code that only builds without a feature", () => {
+  const root = goodTree();
+  writeTree(root, {
+    "modules/demo/Cargo.toml": `${manifest}\n[features]\ntest-mode = []\n`,
+    "modules/demo/src/lib.rs": `${lib}\n/// Is it empty?\n#[cfg(not(feature = "test-mode"))]\npub fn empty(v: &Vec<u8>) -> bool {\n    v.len() == 0\n}\n`,
+  });
+  const problems = checkLint(root);
+  assert.deepEqual(rules(problems), ["modules/demo/Cargo.toml: lint.clippy"]);
+  assert.match(problems[0].message, /default features/);
+  assert.match(problems[0].output ?? "", /src\/lib\.rs:9/);
 });

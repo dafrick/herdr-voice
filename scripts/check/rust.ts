@@ -51,16 +51,34 @@ export function formatAll(root: string): ToolProblem[] {
   return eachWorkspace(root, "fmt.rustfmt", "rustfmt failed", (m) => ["fmt", "--all", "--manifest-path", m]);
 }
 
-/** Arguments for `cargo clippy` over a whole workspace, every target and feature, with the lock file unchanged. */
-function clippy(manifest: string, lints: string[]): string[] {
-  return ["clippy", "--locked", "--quiet", "--workspace", "--all-targets", "--all-features", "--manifest-path", manifest, "--", ...lints];
+/**
+ * Arguments for `cargo clippy` over a whole workspace and every target, with the lock file unchanged: with every
+ * feature on, or with the default features only (`allFeatures` false).
+ */
+function clippy(manifest: string, lints: string[], allFeatures = true): string[] {
+  const features = allFeatures ? ["--all-features"] : [];
+  return ["clippy", "--locked", "--quiet", "--workspace", "--all-targets", ...features, "--manifest-path", manifest, "--", ...lints];
 }
 
-/** lint-check: clippy with every warning an error (`-D warnings`), including the suppression lints. */
+/**
+ * lint-check: clippy with every warning an error (`-D warnings`), including the suppression lints. It runs twice per
+ * workspace: with every feature on, then with the default features, since a feature such as `test-mode` hides the code
+ * behind `cfg(not(feature = …))` (#215). The second run is skipped when the first fails, so one workspace reports one
+ * problem at a time.
+ */
 export function checkLint(root: string, modules: string[] = []): ToolProblem[] {
-  return eachWorkspace(root, "lint.clippy", "clippy or the compiler found problems (above)", (m) =>
-    clippy(m, ["-D", "warnings", ...suppressionLints]), modules,
-  );
+  const lints = ["-D", "warnings", ...suppressionLints];
+  return workspacesOf(root, modules).flatMap((manifest) => {
+    const runs: [boolean, string][] = [
+      [true, "clippy or the compiler found problems (above), with every feature on"],
+      [false, "clippy or the compiler found problems (above), with the default features"],
+    ];
+    for (const [allFeatures, message] of runs) {
+      const r = run("cargo", clippy(join(root, manifest), lints, allFeatures), { cwd: join(root, dirname(manifest)) });
+      if (r.status !== 0) return [{ file: manifest, rule: "lint.clippy", message, output: r.output }];
+    }
+    return [];
+  });
 }
 
 /** The Rust part of suppress-check: only the suppression lints, so it names exactly those lines. */
