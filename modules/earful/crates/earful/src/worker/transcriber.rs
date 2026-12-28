@@ -349,8 +349,14 @@ impl Owner {
             &request.audio
         };
         match self.job(begin, audio, request)?.into_iter().next() {
+            // The scripted worker sends a line a piece, since a reply holds no control characters.
             Some(SegmentResult::Speech(segment)) => Ok(Transcript::Text(
-                segment.pieces.into_iter().map(|p| p.text).collect(),
+                segment
+                    .pieces
+                    .into_iter()
+                    .map(|p| p.text)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             )),
             _ => Ok(Transcript::NoSpeech),
         }
