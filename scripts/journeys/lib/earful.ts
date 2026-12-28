@@ -30,7 +30,7 @@ export async function untilExit(child: ChildProcess): Promise<boolean> {
   return exited(child);
 }
 
-/** Where `just earful-test-mode-build` puts the test-mode binary; `EARFUL_JOURNEY_BIN` overrides it. */
+/** Where `just earful-test-mode-build` puts the test-mode binary and its worker; `EARFUL_JOURNEY_BIN` overrides it. */
 export function earfulBinDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.EARFUL_JOURNEY_BIN_DIR || join(repoRoot, "modules/earful/target/journey");
 }
@@ -254,6 +254,10 @@ export class Earful {
       mkdirSync(join(stage, top), { recursive: true });
       copyFileSync(bin, join(stage, top, "earful"));
       chmodSync(join(stage, top, "earful"), 0o755);
+      // The engine worker, where a release tarball has it (isolate-speech-engine design 9).
+      mkdirSync(join(stage, top, "libexec"));
+      copyFileSync(join(earfulBinDir(), "earful-transcribe"), join(stage, top, "libexec", "earful-transcribe"));
+      chmodSync(join(stage, top, "libexec", "earful-transcribe"), 0o755);
       const tarball = join(this.dir, "earful.tar.gz");
       const tar = spawnSync("tar", ["-czf", tarball, "-C", stage, top], { encoding: "utf8" });
       if (tar.status !== 0) throw new Error(`tar: ${tar.stderr}`);

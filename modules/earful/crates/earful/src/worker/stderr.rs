@@ -130,16 +130,28 @@ pub fn spawn(stderr: impl Read + Send + 'static, sink: Sink) {
         limit: Limit::new(),
         sink,
     }));
-    let (alive, ended) = mpsc::channel::<()>();
+    // The reader says when it starts dropping lines; the counter sleeps until then, and ends with the reader.
+    let (dropping, drops) = mpsc::channel::<()>();
     let counting = Arc::clone(&state);
     let counter = std::thread::Builder::new()
         .name("earful-worker-stderr-count".into())
         .spawn(move || {
-            // Wakes once a second until the reader ends, to write the count of a flood that has ended.
-            while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(Duration::from_secs(1)) {
-                let mut state = lock(&counting);
-                if let Some(n) = state.limit.flush(Instant::now()) {
-                    (state.sink)(&dropped_line(n));
+            while drops.recv().is_ok() {
+                // Once the second of the drops is over, its count, unless the next line already wrote it.
+                loop {
+                    match drops.recv_timeout(Duration::from_secs(1)) {
+                        Ok(()) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Timeout) => {
+                            let mut state = lock(&counting);
+                            if let Some(n) = state.limit.flush(Instant::now()) {
+                                (state.sink)(&dropped_line(n));
+                            }
+                            if state.limit.dropped() == 0 {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -152,10 +164,7 @@ pub fn spawn(stderr: impl Read + Send + 'static, sink: Sink) {
     let reading = Arc::clone(&state);
     let reader = std::thread::Builder::new()
         .name("earful-worker-stderr".into())
-        .spawn(move || {
-            let _alive = alive;
-            forward(stderr, &reading);
-        });
+        .spawn(move || forward(stderr, &reading, Some(&dropping)));
     if let Err(e) = reader {
         let mut state = lock(&state);
         (state.sink)(&format!(
@@ -166,7 +175,8 @@ pub fn spawn(stderr: impl Read + Send + 'static, sink: Sink) {
 
 /// Reads `stderr` to its end, handing each kept line to the sink. A line longer than [`MAX_LINE`] is cut there; its
 /// rest is read and dropped, so a line without an end costs no memory.
-fn forward(stderr: impl Read, state: &Mutex<State>) {
+/// `dropping` hears of each first line dropped since the last count.
+fn forward(stderr: impl Read, state: &Mutex<State>, dropping: Option<&mpsc::Sender<()>>) {
     let mut reader = BufReader::new(stderr);
     let mut line = Vec::with_capacity(MAX_LINE);
     loop {
@@ -182,6 +192,10 @@ fn forward(stderr: impl Read, state: &Mutex<State>) {
         }
         if kept {
             (state.sink)(&clean(&line));
+        } else if state.limit.dropped() == 1
+            && let Some(dropping) = dropping
+        {
+            let _ = dropping.send(());
         }
     }
     let mut state = lock(state);
@@ -277,7 +291,7 @@ mod tests {
             limit: Limit::new(),
             sink: Box::new(move |line| seen.lock().unwrap().push(line.into())),
         });
-        forward(&flood[..], &state);
+        forward(&flood[..], &state, None);
         let lines = lines.lock().unwrap();
         assert!(
             lines

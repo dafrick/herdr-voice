@@ -14,6 +14,28 @@ use crate::server::Traffic;
 use crate::sink::{Clipboard, ClipboardError, Sinks, SystemClipboard};
 use crate::transcribe::{Script, ScriptClipboard, script};
 
+/// Test builds only: the worker binary to start instead of the one next to `earful` (design 9, 12), since Cargo's
+/// target folder holds the build without `test-mode` there after a plain `cargo test`.
+pub const WORKER_VAR: &str = "EARFUL_TEST_WORKER";
+
+/// The scripted worker for `file`: the binary [`WORKER_VAR`] names, else the one next to this executable.
+pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::Setup, String> {
+    let file = std::fs::canonicalize(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let binary = match std::env::var_os(WORKER_VAR) {
+        Some(path) => Ok(PathBuf::from(path)),
+        None => std::env::current_exe()
+            .map_err(|e| format!("cannot find this executable: {e}"))
+            .and_then(|exe| crate::worker::locate(&exe)),
+    };
+    Ok(crate::worker::Setup {
+        binary,
+        models,
+        args: vec!["--test-script".into(), file.into()],
+        version: env!("CARGO_PKG_VERSION").into(),
+        policy: crate::worker::Policy::Scripted,
+    })
+}
+
 /// A clipboard that replaces a file's content at each copy (0600), so tests and journeys can read it.
 #[derive(Debug)]
 pub struct FileClipboard {
@@ -47,9 +69,31 @@ impl Clipboard for NoClipboard {
     }
 }
 
-/// The engine's parts for `script`, keeping `last.json` in `runtime_dir`. The model is never loaded: without the
-/// script's own catalogue any model counts as installed; with one, the models folder decides, as without a script.
+/// The engine's parts for `script`, keeping `last.json` in `runtime_dir`, with its results from the in-process
+/// scripted transcriber: for the tests that run the service in their own process. The model is never loaded:
+/// without the script's own catalogue any model counts as installed; with one, the models folder decides, as
+/// without a script.
 pub fn scripted(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, String> {
+    parts(script, runtime_dir)
+}
+
+/// [`scripted`], with the results from the test-mode worker `worker` starts instead (isolate-speech-engine design
+/// 12): what `earful serve` runs in test mode, so every journey crosses the process boundary.
+pub fn scripted_worker(
+    script: &Script,
+    runtime_dir: Option<PathBuf>,
+    worker: crate::worker::Setup,
+) -> Result<Deps, String> {
+    let mut deps = parts(script, runtime_dir)?;
+    deps.transcriber = Arc::new(
+        crate::worker::WorkerTranscriber::new(worker)
+            .map_err(|e| format!("cannot start the speech engine's threads: {e}"))?,
+    );
+    Ok(deps)
+}
+
+/// The parts both share, with the in-process scripted transcriber.
+fn parts(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, String> {
     let clipboard: Arc<dyn Clipboard> = match &script.clipboard {
         ScriptClipboard::System => Arc::new(SystemClipboard::default()),
         ScriptClipboard::File { path } => Arc::new(FileClipboard { path: path.clone() }),

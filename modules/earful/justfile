@@ -79,12 +79,13 @@ compat-check:
 protocol-needs-check:
     node {{quote(source_directory() / "../../scripts/protocol-needs.ts")}}
 
-# Build Earful with test mode for the user journeys (ADR 0021) into target/journey/; never a release build
+# Build Earful and its engine worker with test mode for the user journeys (ADR 0021) into target/journey/, side by side as the service finds its worker; never a release build
 [group('dev')]
-earful-test-mode-build:
+earful-test-mode-build: earful-test-worker-build
     cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode
     mkdir -p {{source_directory()}}/target/journey
     cp {{source_directory()}}/target/debug/earful {{source_directory()}}/target/journey/earful
+    cp {{source_directory()}}/target/test-worker/earful-transcribe {{source_directory()}}/target/journey/earful-transcribe
 
 # Run Earful's service in the foreground from the dev build, with its config, models and state under .dev/ and its sockets under /tmp/hv-<hash> (design 2i); Ctrl-C stops it, `just dev-clean` removes them
 [group('dev')]

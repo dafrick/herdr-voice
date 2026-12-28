@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use earful::runtime::{self, ConnectionInfo};
@@ -23,6 +23,12 @@ use hang::{Fakes, HANG};
 use reaper::Reaper;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_earful");
+
+/// The test-mode engine worker `just earful-test` builds first (isolate-speech-engine design 12), which a test-mode
+/// service starts for its scripted results; `target/debug/earful-transcribe` may be the build without `test-mode`.
+pub fn worker() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-worker/earful-transcribe")
+}
 
 /// A test's own folders. Dropping it stops any service it started and removes them; its watchdog does that too
 /// when the test process dies with no Drop run (#158).
@@ -73,6 +79,7 @@ impl TestEnv {
             .env("XDG_CONFIG_HOME", self.root.join("config"))
             .env("XDG_DATA_HOME", self.root.join("data"))
             .env(reaper::VAR, self.reaper.mark().1)
+            .env("EARFUL_TEST_WORKER", worker())
             .stdin(Stdio::null());
         command
     }
