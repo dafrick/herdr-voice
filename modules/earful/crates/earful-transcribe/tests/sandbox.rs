@@ -16,6 +16,7 @@ use common::{Reaped, Script, WORKER, ready, script, shutdown};
 use earful_engine_ipc::FromWorker;
 use earful_engine_ipc::ToWorker;
 use earful_engine_ipc::frame::{Kind, write_frame};
+use earful_engine_ipc::message::Confined;
 use rustix::process::{Pid, Signal, WaitOptions, set_child_subreaper, waitpid};
 
 /// The worker started directly by this test process, with the clean environment of design 3.
@@ -175,4 +176,90 @@ fn the_service_pid_is_required() {
         Some(2)
     );
     assert_eq!(refusal(&["--service-pid"], &[]).0, Some(2));
+}
+
+/// The self-test's lines (`<name>: ok` or `<name>: errno <n>`), by name.
+fn self_test() -> std::collections::HashMap<String, String> {
+    let (_socket, theirs) = UnixStream::pair().unwrap();
+    let out = Command::new(WORKER)
+        .arg("--service-pid")
+        .arg(std::process::id().to_string())
+        .arg("--self-test")
+        .env_clear()
+        .stdin(Stdio::from(OwnedFd::from(theirs)))
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out.status);
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let (name, result) = l.split_once(": ").unwrap();
+            (name.to_string(), result.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn the_filter_refuses_what_the_worker_must_not_do_and_allows_the_rest() {
+    let results = self_test();
+    let eperm = format!("errno {}", libc::EPERM);
+    for refused in [
+        "tcp socket",
+        "udp socket",
+        "unix socket",
+        "socket pair",
+        "sendmsg on its channel",
+        "run /bin/true",
+        "create a file",
+        "open for writing",
+        "rename",
+        "make a folder",
+        "signal the service",
+        "signal its process group",
+        "set the service's limits",
+        "make itself dumpable",
+    ] {
+        assert_eq!(results.get(refused), Some(&eperm), "{refused}: {results:?}");
+    }
+    // No controlling terminal (setsid), so no /dev/tty.
+    assert_eq!(
+        results.get("open /dev/tty"),
+        Some(&format!("errno {}", libc::ENXIO)),
+        "{results:?}"
+    );
+    for allowed in ["signal itself", "read a file", "start a thread"] {
+        assert_eq!(
+            results.get(allowed).map(String::as_str),
+            Some("ok"),
+            "{allowed}: {results:?}"
+        );
+    }
+    assert_eq!(results.len(), 18, "{results:?}");
+}
+
+#[test]
+fn ready_reports_the_filter() {
+    let file = script("ready");
+    let (mut socket, theirs) = UnixStream::pair().unwrap();
+    let child = Command::new(WORKER)
+        .arg("--service-pid")
+        .arg(std::process::id().to_string())
+        .arg("--test-script")
+        .arg(&file.file)
+        .env_clear()
+        .stdin(Stdio::from(OwnedFd::from(theirs)))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut child = Reaped(child);
+    let FromWorker::Ready(ready) = ready(&mut socket) else {
+        panic!("not ready")
+    };
+    for confined in [Confined::Syscalls, Confined::Writes] {
+        assert!(ready.sandbox.confined.contains(&confined), "{ready:?}");
+    }
+    shutdown(&mut socket);
+    assert!(child.0.wait().unwrap().success());
 }

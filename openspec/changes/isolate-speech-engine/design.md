@@ -218,11 +218,12 @@ numbers in one call.
 A deny list with argument checks. Every worker gets:
 
 - **No sockets of any kind.** `socket`, `socketpair`, `connect`, `bind`, `listen`, `accept`, `accept4`, `sendto`,
-  `sendmsg` and `sendmmsg` are refused. The worker writes its replies with `write`, so it never needs to send
-  ancillary data, and `sendmsg` cannot be filtered by address (seccomp cannot look inside `msghdr`). `recvmsg`
-  stays, since the models arrive with `SCM_RIGHTS`. With step 2 and `pidfd_getfd` refused (below), the worker
-  holds no socket but its channel, and cannot make or get another: that is what "no network" rests on, on every
-  kernel, and it also covers D-Bus, the keyring daemon's socket and abstract Unix sockets.
+  `sendmsg` and `sendmmsg` are refused. The worker writes its replies with `write` (through a `File`, since a
+  `UnixStream` writes with `send`), so it never needs to send ancillary data, and `sendmsg` cannot be filtered by
+  address (seccomp cannot look inside `msghdr`). `recvmsg` stays, since the models arrive with `SCM_RIGHTS`. With step 2
+  and `pidfd_getfd` refused (below), the worker holds no socket but its channel, and cannot make or get another: that is
+  what "no network" rests on, on every kernel, and it also covers D-Bus, the keyring daemon's socket and abstract Unix
+  sockets.
 - **No kernel keyring:** `add_key`, `request_key`, `keyctl`.
 - **No programs and no new processes:** `execve` and `execveat` refused; `fork` and `vfork` refused; `clone` only
   with `CLONE_THREAD` and without any `CLONE_NEW*` flag; `clone3` returns `ENOSYS`, so the C library falls back to
@@ -832,6 +833,10 @@ Test-first, as every change here:
 
   The test asserts each against the Landlock ABI the kernel reports, and runs again with the ABI capped at 0, 1 and
   3, so the old-kernel paths are tested on CI's kernel. The release smoke test runs it on the built binaries.
+  The worker's only `unsafe` code is its one block (ADR 0027), so it makes only the calls a safe API offers. The
+  rest (`keyctl`, `ptrace`, `clone` with `CLONE_NEWUSER`, `io_uring_setup`, `ioctl(TIOCSTI)` with upper bits set, an
+  x32 call) are checked on the compiled filter instead: the worker's unit tests run its programs over `seccomp_data`
+  with a small BPF interpreter, combined as the kernel combines them.
 - **Tests across packages.** `CARGO_BIN_EXE_*` exists only for a package's own binaries, and `cargo test -p earful`
   does not build another package's binary. The `just` recipes that run Earful's tests (`test`, `model-test`,
   `perf-run`, `journey-run`) build `earful-transcribe` (with `test-mode` where they need it) first; the tests find

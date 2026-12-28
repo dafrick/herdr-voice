@@ -12,7 +12,9 @@
 //!   cache;
 //! - [`cancel`]: the token a running job checks;
 //! - [`sandbox`]: the safe steps of the worker's confinement (design 2, 3), which the binary runs first;
-//! - `script` (feature `test-mode`): the test script's results in place of the engine.
+//! - [`seccomp`]: the system call filter (design 2a), installed last;
+//! - `script` (feature `test-mode`): the test script's results in place of the engine;
+//! - `self_test` (feature `test-mode`): the sandbox self-test of design 12.
 //!
 //! The package is `deny(unsafe_code)`, not `forbid`, by ADR 0027: its one `unsafe` call, the close of inherited
 //! descriptors, is in the binary. The library has none.
@@ -22,6 +24,9 @@ pub mod engine;
 pub mod sandbox;
 #[cfg(feature = "test-mode")]
 pub mod script;
+pub mod seccomp;
+#[cfg(feature = "test-mode")]
+pub mod self_test;
 pub mod serve;
 pub mod transcribe;
 pub mod vad;
