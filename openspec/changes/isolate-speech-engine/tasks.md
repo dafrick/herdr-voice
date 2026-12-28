@@ -290,13 +290,20 @@ push-blocking tests (`nightly-performance`).
   `-vulkan`; the instruction scan on the worker builds; the ELF checks (glibc, `NEEDED`) on every ELF in the folder;
   the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder.
   Tests first in `release.test.ts`
+  - Part 1: each build job makes its variant's worker with its service, in one cargo run (so one engine build and
+    one instruction scan cover both); the tarball adds `libexec/earful-transcribe`, `-v3` (x86_64) and `-vulkan`,
+    and `libexec/earful-transcribe.sha256`, their hashes, written at pack time; the worker builds' ELF check allows
+    no libasound; the smoke test checks the list against the files and runs each worker's `--report` (its confined
+    `ready`, of the release's version; the release build has no self-test). The release workflow is unchanged.
+    The service's own variants (`libexec/earful-v3`, `-vulkan`) stay until release `serve` uses the worker, and
+    `binary_bytes` covers the folder from then, so the nightly metric does not count both
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
     release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
-    `locate` refuses a candidate, or its folder, that is group- or world-writable or owned by anyone but the user or
-    root (tests first, one per case), or the install docs say the tarball is unpacked into a private folder.
-    The same goes for the `-v3` and `-vulkan` builds `locate::installed` takes beside it (from 4.3's part 2),
-    which today are any regular file there, through links: a link, a group- or world-writable file, or one owned
-    by anyone but the user or root is refused. Root, since a Nix store path's files are root's, mode 0555
+    The owner chose pinned hashes (design 5, "Pinned builds"), not rules on owners and modes: the tarball has
+    `libexec/earful-transcribe.sha256`, written at pack time, and the service refuses a worker build, `-v3` and
+    `-vulkan` included, that is not listed there with its hash, before it runs one (tests first, one per case: a
+    missing list, a missing listed build, a changed one, one not listed, a link to a listed file, the development
+    layout unpinned), and `earful version --json` reports it (4.5)
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)

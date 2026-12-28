@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, workerReportArgs,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
@@ -17,14 +17,59 @@ test("builds three variants on x86_64 and two on aarch64", () => {
   assert.deepEqual(archVariants("aarch64"), ["baseline", "vulkan"]);
   assert.equal(variantPath("baseline"), "earful");
   assert.equal(variantPath("vulkan"), "libexec/earful-vulkan");
+  assert.equal(workerPath("baseline"), "libexec/earful-transcribe");
+  assert.equal(workerPath("v3"), "libexec/earful-transcribe-v3");
+  assert.equal(workerPath("vulkan"), "libexec/earful-transcribe-vulkan");
   assert.equal(hostArch("x64"), "x86_64");
   assert.equal(hostArch("arm64"), "aarch64");
   assert.throws(() => hostArch("riscv64"));
 });
 
 test("every tarball holds the licence, the third-party notices and the README next to its builds", () => {
-  assert.deepEqual(tarballFiles("x86_64"), ["LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful", "libexec/earful-v3", "libexec/earful-vulkan"]);
-  assert.deepEqual(tarballFiles("aarch64"), ["LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful", "libexec/earful-vulkan"]);
+  assert.deepEqual(tarballFiles("x86_64"), [
+    "LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful",
+    "libexec/earful-transcribe", "libexec/earful-transcribe-v3", "libexec/earful-transcribe-vulkan", "libexec/earful-transcribe.sha256",
+    "libexec/earful-v3", "libexec/earful-vulkan",
+  ]);
+  assert.deepEqual(tarballFiles("aarch64"), [
+    "LICENSE", "README.md", "THIRD-PARTY-NOTICES", "earful",
+    "libexec/earful-transcribe", "libexec/earful-transcribe-vulkan", "libexec/earful-transcribe.sha256",
+    "libexec/earful-vulkan",
+  ]);
+  assert.equal(workerHashesPath, "libexec/earful-transcribe.sha256");
+});
+
+test("the worker builds' hashes are listed in sha256sum's form, by file name, and read back", () => {
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  const text = workerHashList([{ name: "earful-transcribe-vulkan", sha256: b }, { name: "earful-transcribe", sha256: a }]);
+  assert.equal(text, `${a}  earful-transcribe\n${b}  earful-transcribe-vulkan\n`);
+  assert.deepEqual(parseWorkerHashes(text), new Map([["earful-transcribe", a], ["earful-transcribe-vulkan", b]]));
+  assert.throws(() => parseWorkerHashes(`${a}  ../earful\n`), /not a worker build/);
+  assert.throws(() => parseWorkerHashes(`${a.slice(1)}  earful-transcribe\n`), /line 1/);
+  assert.throws(() => parseWorkerHashes(`${a}  earful-transcribe\n${b}  earful-transcribe\n`), /twice/);
+});
+
+test("the unpacked worker builds must be exactly the ones listed, each with its hash", () => {
+  const a = "a".repeat(64);
+  const listed = new Map([["earful-transcribe", a], ["earful-transcribe-vulkan", a]]);
+  assert.deepEqual(workerHashProblems(listed, new Map([["earful-transcribe", a], ["earful-transcribe-vulkan", a]])), []);
+  assert.match(workerHashProblems(listed, new Map([["earful-transcribe", a]])).join(), /earful-transcribe-vulkan is listed but missing/);
+  assert.match(workerHashProblems(listed, new Map([["earful-transcribe", a], ["earful-transcribe-vulkan", "c".repeat(64)]])).join(), /earful-transcribe-vulkan does not match/);
+  assert.match(workerHashProblems(new Map([["earful-transcribe", a]]), new Map([["earful-transcribe", a], ["earful-transcribe-v3", a]])).join(), /earful-transcribe-v3 is not listed/);
+});
+
+test("each worker build reports, confined, the release's version", () => {
+  const ready = (version: string) => JSON.stringify({ type: "ready", version, ipc: 1, devices: [], sandbox: {} });
+  assert.deepEqual(reportProblems(`${ready("0.2.0")}\n`, "0.2.0"), []);
+  assert.match(reportProblems(`${ready("0.1.9")}\n`, "0.2.0").join(), /version 0.1.9, not 0.2.0/);
+  assert.match(reportProblems("", "0.2.0").join(), /not one line/);
+  assert.match(reportProblems(`${ready("0.2.0")}\n${ready("0.2.0")}\n`, "0.2.0").join(), /not one line/);
+  assert.match(reportProblems(`{"type":"loaded"}\n`, "0.2.0").join(), /not a ready/);
+  assert.match(reportProblems("{\n", "0.2.0").join(), /not a ready/);
+  // The service's pid is this process's, its parent; the Vulkan build also takes a shader cache folder.
+  assert.deepEqual(workerReportArgs("baseline", 42, "/m", "/c"), ["--service-pid", "42", "--models", "/m", "--report"]);
+  assert.deepEqual(workerReportArgs("vulkan", 42, "/m", "/c"), ["--service-pid", "42", "--models", "/m", "--shader-cache", "/c", "--report"]);
 });
 
 test("every build passes its CPU level to transcribe.cpp's CMake, never -march=native, with OpenMP and the compiler cache off", () => {
@@ -305,15 +350,25 @@ test("links against glibc 2.35 through zig, with the vulkan feature only for the
   assert.equal(args[0], "zigbuild");
   assert.ok(args.includes("--locked"));
   assert.equal(args[args.indexOf("--target") + 1], "aarch64-unknown-linux-gnu.2.35");
-  assert.equal(args[args.indexOf("--features") + 1], "vulkan");
+  assert.equal(args[args.indexOf("--features") + 1], "earful/vulkan,earful-transcribe/vulkan");
   assert.ok(!buildArgs("x86_64", "v3").includes("--features"));
+});
+
+test("each build makes the service and the worker of its variant, in one cargo run", () => {
+  for (const make of [buildArgs, treeArgs]) {
+    const args = make("x86_64", "v3");
+    const packages = args.flatMap((a, i) => (a === "-p" ? [args[i + 1]] : []));
+    assert.deepEqual(packages, ["earful", "earful-transcribe"], make.name);
+  }
+  const bins = buildArgs("x86_64", "baseline").flatMap((a, i, all) => (a === "--bin" ? [all[i + 1]] : []));
+  assert.deepEqual(bins, ["earful", "earful-transcribe"]);
 });
 
 test("each variant's build and its test-mode check use the same features", () => {
   for (const variant of ["baseline", "v3", "vulkan"] as const) {
     const args = buildArgs("x86_64", variant);
     const built = args.includes("--features") ? args[args.indexOf("--features") + 1].split(",") : [];
-    assert.deepEqual(built, variantFeatures(variant), variant);
+    assert.deepEqual(built, ["earful", "earful-transcribe"].flatMap((pkg) => variantFeatures(variant).map((f) => `${pkg}/${f}`)), variant);
   }
   assert.deepEqual(variantFeatures("vulkan"), ["vulkan"]);
 });
@@ -363,6 +418,13 @@ test("only the Vulkan build may need libvulkan.so.1", () => {
   const info = parseReadelf(readelf({ needed: ["libc.so.6", "libvulkan.so.1"], interp: "/lib/ld-linux-aarch64.so.1", machine: "AArch64" }));
   assert.deepEqual(elfProblems(info, "aarch64", "vulkan"), []);
   assert.match(elfProblems(info, "aarch64", "baseline").join(), /libvulkan.so.1/);
+  assert.deepEqual(elfProblems(info, "aarch64", "vulkan", "worker"), []);
+});
+
+test("a worker build may not need libasound.so.2: it never opens the microphone", () => {
+  const info = parseReadelf(readelf({ needed: ["libc.so.6", "libasound.so.2"] }));
+  assert.deepEqual(elfProblems(info, "x86_64", "baseline"), []);
+  assert.match(elfProblems(info, "x86_64", "baseline", "worker").join(), /libasound.so.2/);
 });
 
 test("finds x86-64-v3 in /proc/cpuinfo flags", () => {
