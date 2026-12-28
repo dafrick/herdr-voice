@@ -11,14 +11,22 @@ earful-build:
 
 # Run Earful's tests: the Rust workspace, config, models, sessions and device tests against a test-mode build, the test-mode engine worker, the perf target's own checks (its measurements stay off), and the TypeScript client; a test run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
-earful-test: earful-client-install
+earful-test: earful-client-install earful-test-worker-build
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test config_models
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test sessions
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test device_tests
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test perf
+    {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test worker_client
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful-transcribe --features test-mode
     {{earful_guard}} pnpm --dir {{source_directory()}}/clients/ts test
+
+# Build the test-mode engine worker into target/test-worker/, where the service's tests find it (isolate-speech-engine design 12): a copy, since a later build without test-mode overwrites target/debug/earful-transcribe
+[group('dev')]
+earful-test-worker-build:
+    cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful-transcribe --features test-mode
+    mkdir -p {{source_directory()}}/target/test-worker
+    cp {{source_directory()}}/target/debug/earful-transcribe {{source_directory()}}/target/test-worker/earful-transcribe
 
 # Install the TypeScript client's development tools from the repo's pnpm lock file, without install scripts
 [group('dev')]

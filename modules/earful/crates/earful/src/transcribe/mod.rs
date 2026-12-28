@@ -112,6 +112,12 @@ impl OpenModel {
         PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
     }
 
+    /// Another descriptor of the open file, to send to the speech engine worker with its `load` (isolate-speech-engine
+    /// design 7).
+    pub fn try_clone_fd(&self) -> std::io::Result<std::os::fd::OwnedFd> {
+        self.file.try_clone().map(std::os::fd::OwnedFd::from)
+    }
+
     /// The identity of the open file when it was opened.
     pub fn id(&self) -> FileId {
         self.id
