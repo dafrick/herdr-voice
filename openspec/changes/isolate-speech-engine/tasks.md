@@ -157,7 +157,8 @@ push-blocking tests (`nightly-performance`).
     threads with bounded channels and a write timeout, stderr cut to 512 bytes, 20 lines a second and cleaned), tested
     in `tests/worker_client.rs` with each fault cue of 3.3.
   - The `Transcriber` over it is `worker::WorkerTranscriber`: one thread owns the worker, starts it at the first
-    preload or request and again after it died, sends a model only to a worker that does not hold it, and keeps the
+    request (or, with Earful's policy, the first preload; the scripted worker loads nothing, so a preload does not
+    start it) and again after it died, sends a model only to a worker that does not hold it, and keeps the
     policy (energy gate, voice activity file, language rule, prompt, no-speech rule) in the service; test mode uses it
     with the scripted worker and no policy (`Policy::Scripted`). The worker is found as design 9 says
     (`worker::locate`); a test-mode build takes another from `EARFUL_TEST_WORKER`, which the service tests set to
@@ -181,6 +182,20 @@ push-blocking tests (`nightly-performance`).
     slowly but steadily never trips it, and the job deadline must start before the audio is sent;
     `WorkerError::Misuse` is a service bug and is not counted as a crash
   - The worker starts with `env_clear()` and no allowlist yet; the Vulkan worker needs design 3's variables (4.3)
+  - Part 1 (this PR's split): deadlines on `worker::clock` (the real clock, or `FakeClock` in tests, whose
+    `wait_deadlines` is the event that a deadline was set): `ready` 30 s, a load 30 s plus 250 ms a MiB, a job from
+    before its audio is sent, its audio's length times 3 (up to 200 MiB of model), 6 (1 GiB), 10 (2 GiB) or 15, at
+    least 30 s; the test-mode worker's `ready` and jobs 180 s, past its gates' two minutes. A cancel ends the request
+    at once, and the worker has the grace to answer it before the kill. A worker that exited while idle is replaced
+    before the next request. The backoff (1 s after the second crash in a row, doubling to 30 s; a finished job
+    resets it), which a dictation does not wait for past its deadline ("keeps stopping") and a preload never waits
+    for. Charges per file identity in memory: crashes and protocol violations of a load to that file, of a job to
+    its Whisper model; not deadlines, replies over the text or segment budget, misuse, a changed file or the
+    engine's own failure; three in a row refuse the file until it changes. `shutdown` at stop, when the transcriber
+    is dropped, and the kill after the grace. Tested in `tests/worker_client.rs` and the transcriber's unit tests
+  - Left for part 2: the GPU crash to CPU (retry once, `backend = "cpu"` saved unless `EARFUL_VARIANT`, the
+    `gpu_fallback` note), which needs the Vulkan worker (4.3) and the note's value (4.8); the release `serve` on the
+    worker (4.1's note); service-level tests of the spec's scenarios once the service's clock can be faked
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
@@ -216,6 +231,10 @@ push-blocking tests (`nightly-performance`).
   `-vulkan`; the instruction scan on the worker builds; the ELF checks (glibc, `NEEDED`) on every ELF in the folder;
   the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder.
   Tests first in `release.test.ts`
+  - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
+    release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
+    `locate` refuses a candidate, or its folder, that is group- or world-writable or owned by anyone but the user or
+    root (tests first, one per case), or the install docs say the tarball is unpacked into a private folder
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)

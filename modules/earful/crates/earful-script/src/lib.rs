@@ -92,7 +92,8 @@ pub struct Script {
     #[serde(default)]
     pub start_delay_ms: u64,
     /// The result of each transcription, in order; after the last one, the last repeats. Empty means every
-    /// transcription returns no speech.
+    /// transcription returns no speech. The order is kept by the worker process, so a worker started again after a
+    /// crash or a kill begins at the first result again.
     #[serde(default)]
     pub transcripts: Vec<ScriptedResult>,
     /// Where the service's clipboard writes: the system clipboard (the default), a file, or nowhere.
