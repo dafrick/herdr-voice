@@ -21,6 +21,8 @@ vulkan = ["transcribe-cpp/vulkan"]
 test-mode = ["dep:hound", "dep:earful-script"]
 
 [dependencies]
+# The protocol with the speech engine worker (isolate-speech-engine design 5; ADR 0024): a workspace crate.
+earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
 # Pinned: the X11 reconnect in sink/clipboard.rs relies on arboard 3.7.0's private owner count (harden-dependency-use
 # design 8); a bump must re-check it. Remove the workaround (`reset_arboard`) once arboard resets a dead X11 instance
 # itself: the upstream issue "X11: a synthetic DestroyNotify or a lost X connection makes the clipboard unusable for
@@ -65,6 +67,11 @@ name = "sessions"
 [[test]]
 name = "device_tests"
 
+# The service's client of the engine worker against the test-mode worker in target/test-worker/ (isolate-speech-engine
+# task 4.1); `just earful-test-worker-build` builds it.
+[[test]]
+name = "worker_client"
+
 # Real-model tests (design 16); skipped unless EARFUL_MODEL_TEST=1. The service's tests among them need test-mode.
 [[test]]
 name = "models"
@@ -78,7 +85,6 @@ path = "../../tests/perf/main.rs"
 [dev-dependencies]
 # The engine worker's job loop and engine against today's in-process transcriber, in the model tests (isolate-speech-
 # engine task 3.1b), until the service uses the worker (task 4.1).
-earful-engine-ipc = { version = "0.1.2", path = "../earful-engine-ipc" }
 earful-script = { version = "0.1.2", path = "../earful-script" }
 earful-transcribe = { version = "0.1.2", path = "../earful-transcribe" }
 hound = "=3.5.1"

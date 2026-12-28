@@ -150,6 +150,13 @@ push-blocking tests (`nightly-performance`).
   created before the first start (also when no model is downloaded yet), since the worker refuses to run without it.
   Tests first with the test-mode worker: model loaded once across dictations; a version mismatch refused; an oversized
   reply stops the worker; the stderr flood cut and cleaned
+  - The client itself is in `earful::worker` (supervisor thread, `env_clear()`, `--service-pid`, `--models` created
+    first, `ready` and version check, loads with the open file and the unchanged check, whole jobs through the
+    `Checker`, cancel, `shutdown` with the kill after the grace, reader and writer threads with bounded channels and a
+    write timeout, stderr cut to 512 bytes, 20 lines a second and cleaned), tested in `tests/worker_client.rs` with
+    each fault cue of 3.3. Left for this task: the `Transcriber` over it (the energy gate and prompt stay in the
+    service), finding the worker (design 9) or the one `Options` names, and switching `serve` and test mode to it;
+    "model loaded once across dictations" is tested there
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
@@ -199,6 +206,8 @@ push-blocking tests (`nightly-performance`).
   already does; a test with the new layout)
 - [ ] 5.3 The `just` recipes that run Earful's tests build `earful-transcribe` first (with `test-mode` where needed),
   and the tests find it through `Options` (design 12)
+  - `just earful-test` builds the test-mode worker into `target/test-worker/` first (`earful-test-worker-build`),
+    where `tests/worker_client.rs` finds it; `Options` and the journey recipes follow with the switch in 4.1
 
 ## 6. Tests across the boundary
 
