@@ -13,8 +13,8 @@ use std::path::Path;
 
 use earful_engine_ipc::message::Confined;
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, LandlockStatus, PathBeneath, PathFd, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus, Scope,
+    ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, PathBeneath, PathFd, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
 };
 
 /// The newest ABI the worker asks for. The rights above 7 (UDP, connecting to a Unix socket by path) only refuse
@@ -44,21 +44,47 @@ fn number(abi: ABI) -> u32 {
         .unwrap_or(0)
 }
 
+/// The rights the ruleset was built to handle, recorded as it is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Handled {
+    pub fs: BitFlags<AccessFs>,
+    pub net: BitFlags<AccessNet>,
+    pub scope: BitFlags<Scope>,
+}
+
+impl Handled {
+    /// Everything an ABI has, as [`apply`] asks for it.
+    pub fn all_of(abi: ABI) -> Handled {
+        Handled {
+            fs: AccessFs::from_all(abi),
+            net: AccessNet::from_all(abi),
+            scope: Scope::from_all(abi),
+        }
+    }
+}
+
 /// What the kernel's answer says took effect (condition L2): nothing when the ruleset was not enforced, else the
-/// lower of the ABI asked for and the one the kernel has, with the rules that ABI brings.
-pub fn achieved(requested: ABI, ruleset: &RulesetStatus, landlock: &LandlockStatus) -> Achieved {
+/// lower of the ABI asked for and the one the kernel has, with each kind of rule that was handled and that ABI has.
+pub fn achieved(
+    requested: ABI,
+    handled: &Handled,
+    ruleset: &RulesetStatus,
+    landlock: &LandlockStatus,
+) -> Achieved {
     let LandlockStatus::Available { effective_abi, .. } = landlock else {
         return Achieved::default();
     };
     let abi = requested.min(*effective_abi);
-    if *ruleset == RulesetStatus::NotEnforced || AccessFs::from_all(abi).is_empty() {
+    if *ruleset == RulesetStatus::NotEnforced
+        || !(handled.fs & AccessFs::from_all(abi)).contains(AccessFs::ReadFile)
+    {
         return Achieved::default();
     }
     let mut confined = vec![Confined::Reads];
-    if !AccessNet::from_all(abi).is_empty() {
+    if !(handled.net & AccessNet::from_all(abi)).is_empty() {
         confined.push(Confined::Network);
     }
-    if !Scope::from_all(abi).is_empty() {
+    if !(handled.scope & Scope::from_all(abi)).is_empty() {
         confined.push(Confined::Scope);
     }
     Achieved {
@@ -96,17 +122,20 @@ pub fn apply(
         return Ok(Achieved::default());
     }
     let refused = |e: landlock::RulesetError| format!("it cannot apply Landlock: {e}");
+    let wanted = Handled::all_of(abi);
+    let mut handled = Handled::default();
     let mut ruleset = Ruleset::default()
-        .handle_access(AccessFs::from_all(abi))
+        .handle_access(wanted.fs)
         .map_err(refused)?;
+    handled.fs = wanted.fs;
     // The crate refuses an empty set, so these only from the ABI that has them (design 4a).
-    if !AccessNet::from_all(abi).is_empty() {
-        ruleset = ruleset
-            .handle_access(AccessNet::from_all(abi))
-            .map_err(refused)?;
+    if !wanted.net.is_empty() {
+        ruleset = ruleset.handle_access(wanted.net).map_err(refused)?;
+        handled.net = wanted.net;
     }
-    if !Scope::from_all(abi).is_empty() {
-        ruleset = ruleset.scope(Scope::from_all(abi)).map_err(refused)?;
+    if !wanted.scope.is_empty() {
+        ruleset = ruleset.scope(wanted.scope).map_err(refused)?;
+        handled.scope = wanted.scope;
     }
     let mut created = ruleset.create().map_err(refused)?;
     for folder in std::iter::once(models).chain(also) {
@@ -115,7 +144,7 @@ pub fn apply(
             .map_err(refused)?;
     }
     let status = created.restrict_self().map_err(refused)?;
-    Ok(achieved(abi, &status.ruleset, &status.landlock))
+    Ok(achieved(abi, &handled, &status.ruleset, &status.landlock))
 }
 
 #[cfg(test)]
@@ -203,11 +232,32 @@ mod tests {
         ];
         for (asked, ruleset, landlock, abi, confined) in cases {
             assert_eq!(
-                achieved(asked, &ruleset, &landlock),
+                achieved(asked, &Handled::all_of(asked), &ruleset, &landlock),
                 Achieved { abi, confined },
                 "{asked:?} {ruleset:?} {landlock:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_kind_of_rule_not_handled_is_not_reported() {
+        let mut handled = Handled::all_of(NEWEST);
+        handled.net = BitFlags::EMPTY;
+        handled.scope = BitFlags::EMPTY;
+        let status = (RulesetStatus::PartiallyEnforced, available(ABI::V7));
+        assert_eq!(
+            achieved(NEWEST, &handled, &status.0, &status.1),
+            Achieved {
+                abi: Some(7),
+                confined: vec![Confined::Reads]
+            }
+        );
+        handled.fs = AccessFs::from_write(NEWEST);
+        assert_eq!(
+            achieved(NEWEST, &handled, &status.0, &status.1),
+            Achieved::default(),
+            "no file rules, no Landlock to speak of"
+        );
     }
 
     #[test]
@@ -238,6 +288,59 @@ mod tests {
                 apply(Path::new("/"), &[], None, threads),
                 Ok(Achieved::default())
             );
+        }
+    }
+
+    /// What a thread sees after it applies the rules at `cap`: the report, then a TCP bind, a connect to an abstract
+    /// socket this test's other threads listen on, and a signal to this test's parent, each outside its domain.
+    fn observed_in_a_thread(cap: Option<u32>) -> (Achieved, [Option<i32>; 3]) {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+        let name = format!("earful-landlock-test-{}-{cap:?}", std::process::id());
+        let address = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let _listener = UnixListener::bind_addr(&address).unwrap();
+        // Landlock confines the calling thread only, so the test's other threads stay free.
+        std::thread::spawn(move || {
+            let achieved = apply(&std::env::temp_dir(), &[], cap, Ok(1)).unwrap();
+            let errno = |r: std::io::Result<()>| r.err().map(|e| e.raw_os_error().unwrap());
+            let bind = errno(std::net::TcpListener::bind("127.0.0.1:0").map(drop));
+            let connect = errno(UnixStream::connect_addr(&address).map(drop));
+            let signal = errno(
+                rustix::process::test_kill_process(rustix::process::getppid().unwrap())
+                    .map_err(|e| std::io::Error::from_raw_os_error(e.raw_os_error())),
+            );
+            (achieved, [bind, connect, signal])
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn the_network_and_scope_rules_take_effect_as_reported() {
+        for cap in [None, Some(3), Some(4), Some(6)] {
+            let (achieved, [bind, connect, signal]) = observed_in_a_thread(cap);
+            let network = achieved.confined.contains(&Confined::Network);
+            let scope = achieved.confined.contains(&Confined::Scope);
+            assert_eq!(
+                bind,
+                network.then_some(libc::EACCES),
+                "bind at {cap:?}: {achieved:?}"
+            );
+            assert_eq!(
+                connect,
+                scope.then_some(libc::EPERM),
+                "connect at {cap:?}: {achieved:?}"
+            );
+            assert_eq!(
+                signal,
+                scope.then_some(libc::EPERM),
+                "signal at {cap:?}: {achieved:?}"
+            );
+            // What each cap must give on a kernel with that ABI (agentbox and CI have 6 or more).
+            if let Some(abi) = achieved.abi {
+                assert_eq!(network, abi >= 4, "{achieved:?}");
+                assert_eq!(scope, abi >= 6, "{achieved:?}");
+            }
         }
     }
 

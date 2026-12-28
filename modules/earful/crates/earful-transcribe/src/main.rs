@@ -4,9 +4,9 @@
     clippy::multiple_unsafe_ops_per_block
 )]
 //! `earful-transcribe`: the speech engine worker. The service starts it with its end of the channel as stdin, its
-//! own pid as `--service-pid` and the models folder as `--models`; nobody runs it by hand (ADR 0025). It confines itself first (design 2). Exit 0 after
-//! `shutdown` or the end of the channel, 1 when it cannot run, cannot confine itself or the service broke the
-//! protocol, 2 for a wrong command line.
+//! own pid as `--service-pid` and the models folder as `--models`; nobody runs it by hand (ADR 0025). It confines
+//! itself first (design 2). Exit 0 after `shutdown` or the end of the channel, 1 when it cannot run, cannot confine
+//! itself or the service broke the protocol, 2 for a wrong command line.
 
 use std::ffi::OsString;
 use std::os::fd::AsFd;
@@ -165,17 +165,17 @@ impl Command {
     fn script_folder(&self) -> Vec<&Path> {
         match &self.engine {
             #[cfg(feature = "test-mode")]
-            Engine::Script(file) => vec![match file.parent() {
-                Some(folder) if !folder.as_os_str().is_empty() => folder,
-                _ => Path::new("."),
-            }],
+            Engine::Script(file) => file.parent().into_iter().collect(),
             _ => vec![],
         }
     }
 }
 
 const USAGE: &str = if cfg!(feature = "test-mode") {
-    "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] (--test-script <file> | --self-test)"
+    concat!(
+        "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] ",
+        "(--test-script <file> | --self-test)"
+    )
 } else {
     "usage: earful-transcribe --service-pid <pid> --models <folder>"
 };
@@ -231,7 +231,20 @@ fn landlock_cap(args: &[OsString]) -> Result<(Option<u32>, &[OsString]), Refusal
 fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
     match args {
         [flag] if flag == "--self-test" => Ok(Engine::SelfTest),
-        [flag, file] if flag == "--test-script" => Ok(Engine::Script(PathBuf::from(file))),
+        [flag, file] if flag == "--test-script" => {
+            // Its folder is one Landlock lets the worker read, so it must be a folder of its own: an absolute path
+            // whose folder is not the root (a relative one would be the worker's working folder, `/`).
+            let file = PathBuf::from(file);
+            match file.parent() {
+                Some(folder) if file.is_absolute() && folder != Path::new("/") => {
+                    Ok(Engine::Script(file))
+                }
+                _ => Err(usage(format!(
+                    "the test script must be an absolute path in a folder of its own: {}",
+                    file.display()
+                ))),
+            }
+        }
         [arg, ..] => Err(unknown(arg)),
         [] => Err(usage(USAGE)),
     }

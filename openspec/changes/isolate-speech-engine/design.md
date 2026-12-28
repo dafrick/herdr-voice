@@ -430,7 +430,8 @@ How the worker applies it (task 3.2, and the audit's conditions L1 to L3 in `sup
 - `landlock::Erratum::current()` is never called: it is unsound in 0.4.8 on kernels that report an erratum it
   does not know, agentbox's included. The worker's `clippy.toml` bans it until a delta audit of the release that
   carries the fix (upstream #153).
-- The test-mode worker also reads its test script's folder (the script and its gates), with the same kind of rule.
+- The test-mode worker also reads its test script's folder (the script and its gates), with the same kind of rule;
+  so the script must be an absolute path in a folder of its own, never the root.
 
 **Later, on ABI 8 and above: all threads at once.** Landlock ABI 8 adds `LANDLOCK_RESTRICT_SELF_TSYNC`
 (`all_threads()` in the `landlock` crate), which restricts every thread of the process in one call, as seccomp's
