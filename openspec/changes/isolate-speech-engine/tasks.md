@@ -294,7 +294,8 @@ push-blocking tests (`nightly-performance`).
     one instruction scan cover both); the tarball adds `libexec/earful-transcribe`, `-v3` (x86_64) and `-vulkan`,
     and `libexec/earful-transcribe.sha256`, their hashes, written at pack time; the worker builds' ELF check allows
     no libasound; the smoke test checks the list against the files and runs each worker's `--report` (its confined
-    `ready`, of the release's version; the release build has no self-test). The release workflow is unchanged.
+    `ready`, of the release's version; the release build has no self-test), the Vulkan one where the probe finds a
+    GPU, since without a render node it refuses to run. The release workflow is unchanged.
     The service's own variants (`libexec/earful-v3`, `-vulkan`) stay until release `serve` uses the worker, and
     `binary_bytes` covers the folder from then, so the nightly metric does not count both
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
