@@ -10,6 +10,13 @@
 #   vulkan = true    the engine's Vulkan backend; links libvulkan.so.1 (vulkan-loader)
 # Unlike the release tarball, this is one build that links Nix's glibc and libraries; it does not pick a variant
 # at start.
+#
+# The speech engine worker (isolate-speech-engine design 9) is installed beside it, where the service looks for it:
+# $out/libexec/earful/earful-transcribe at the chosen CPU level, and with `vulkan = true` also
+# earful-transcribe-vulkan. Cargo unifies features within one build, so with Vulkan the main build makes the Vulkan
+# service and worker, and a second build makes the CPU worker without it. earful-transcribe.sha256 lists their
+# hashes, written after the fixup phase has stripped and patched them, so the service runs only these builds
+# (design 5, "Pinned builds").
 {
   lib,
   stdenv,
@@ -49,7 +56,9 @@ let
     "-DGGML_CCACHE=OFF"
   ]
   ++ lib.optional (stdenv.hostPlatform.isx86_64 && !ggmlV3) "-DTRANSCRIBE_X86_CONSERVATIVE=ON"
-  ++ lib.optionals stdenv.hostPlatform.isx86_64 (map (k: "-D${k}=${if ggmlV3 then "ON" else "OFF"}") ggmlX86);
+  ++ lib.optionals stdenv.hostPlatform.isx86_64 (
+    map (k: "-D${k}=${if ggmlV3 then "ON" else "OFF"}") ggmlX86
+  );
 in
 rustPlatform.buildRustPackage {
   pname = "earful";
@@ -77,8 +86,17 @@ rustPlatform.buildRustPackage {
     "earful"
     "--bin"
     "earful"
+    "--package"
+    "earful-transcribe"
+    "--bin"
+    "earful-transcribe"
   ];
-  buildFeatures = lib.optional vulkan "vulkan";
+  # With Vulkan: the service's own backend (until it drops the engine, isolate-speech-engine task 4.4) and the
+  # Vulkan worker; postBuild makes the CPU worker.
+  buildFeatures = lib.optionals vulkan [
+    "earful/vulkan"
+    "earful-transcribe/vulkan"
+  ];
 
   nativeBuildInputs = [
     cmake
@@ -122,6 +140,16 @@ rustPlatform.buildRustPackage {
     stdenv.cc.bintools
   ];
 
+  # The CPU worker beside the Vulkan one: the same flags and environment as the build above, without its features,
+  # in its own target folder.
+  postBuild = lib.optionalString vulkan ''
+    (
+      cd modules/earful
+      cargo build -j "$NIX_BUILD_CORES" --frozen --release --target-dir target-cpu \
+        --package earful-transcribe --bin earful-transcribe
+    )
+  '';
+
   # The tests need a loopback network, herdr-core and test mode; `just check` runs them in the dev shell.
   doCheck = false;
 
@@ -129,8 +157,27 @@ rustPlatform.buildRustPackage {
   # release build: this one links the C++ runtime of Nix's compiler dynamically instead of zig's libc++, and needs
   # the Vulkan headers only with `vulkan = true`; the rest is the same code.
   postInstall = ''
+    mkdir -p "$out/libexec/earful"
+  ''
+  + (
+    if vulkan then
+      ''
+        mv "$out/bin/earful-transcribe" "$out/libexec/earful/earful-transcribe-vulkan"
+        install -Dm755 modules/earful/target-cpu/release/earful-transcribe "$out/libexec/earful/earful-transcribe"
+      ''
+    else
+      ''
+        mv "$out/bin/earful-transcribe" "$out/libexec/earful/earful-transcribe"
+      ''
+  )
+  + ''
     install -Dm644 LICENSE "$out/share/doc/earful/LICENSE"
     install -Dm644 modules/earful/THIRD-PARTY-NOTICES "$out/share/doc/earful/THIRD-PARTY-NOTICES"
+  '';
+  # The hashes of the files as installed: after the fixup phase has stripped them and shrunk their RUNPATH.
+  postFixup = ''
+    (cd "$out/libexec/earful" && sha256sum earful-transcribe${lib.optionalString vulkan " earful-transcribe-vulkan"} > earful-transcribe.sha256)
+    chmod 444 "$out/libexec/earful/earful-transcribe.sha256"
   '';
 
   meta = {
