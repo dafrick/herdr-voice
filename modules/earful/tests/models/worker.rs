@@ -61,7 +61,7 @@ impl Worker {
         let (socket, theirs) = UnixStream::pair().unwrap();
         socket.set_read_timeout(Some(MODEL_HANG)).unwrap();
         socket.set_write_timeout(Some(MODEL_HANG)).unwrap();
-        let mut engine = Transcribe::new();
+        let mut engine = Transcribe::new(vec![]);
         let stats = engine.stats();
         let ready = Ready {
             version: VERSION.into(),
@@ -271,7 +271,7 @@ fn a_load_with_the_key_that_is_loaded_costs_nothing() {
     let Some((tiny, vad)) = models() else {
         return;
     };
-    let mut engine = Transcribe::new();
+    let mut engine = Transcribe::new(vec![]);
     let stats = engine.stats();
     let file = |p: &Path| File::open(p).unwrap();
     let tiny_file = file(&tiny);
@@ -310,7 +310,7 @@ fn a_cancel_stops_whisper_between_encoder_steps() {
     let Some((tiny, vad)) = models() else {
         return;
     };
-    let mut engine = Transcribe::new();
+    let mut engine = Transcribe::new(vec![]);
     let stats = engine.stats();
     let file = |p: &Path| File::open(p).unwrap();
     engine

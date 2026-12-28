@@ -6,13 +6,16 @@
 //! Test mode's scripted worker has no model and no policy ([`Policy::Scripted`]): its results go through as the
 //! script gives them.
 //!
-//! What design 10 asks when the worker fails: a load, a job and `ready` each have a deadline, past which the worker
-//! is killed ("took too long"); a crash ends its job ("stopped"), and a worker that died while idle is replaced
-//! before the next request rather than failing it. After two crashes in a row each start waits longer (1 s, 2 s, 4 s
-//! up to 30 s), and a job that finishes resets that; a dictation that would wait past its own deadline fails at once
-//! ("keeps stopping"). Crashes and protocol violations (not deadlines, not a reply over the text or segment budget)
-//! are charged to the model file loading or the job's Whisper model, and three in a row refuse that file until it
-//! changes. A misuse of the protocol is the service's bug and is none of these.
+//! What design 10 asks when the worker fails: each stage (the backoff wait before a start, `ready`, a load, a job)
+//! has a deadline of its own, past which the worker is killed ("took too long to …"); a crash ends its job
+//! ("stopped"), and a worker that died while idle counts as a crash and is replaced, and sent the models again,
+//! before the next request or preload rather than failing it. After two crashes in a row each start waits longer
+//! (1 s, 2 s, 4 s up to 30 s), and a job that finishes resets that; a dictation that would wait past its stage's
+//! deadline fails at once ("keeps stopping"), and one cancelled meanwhile waits for nothing and sends nothing.
+//! Crashes, protocol violations and writes that broke are charged to the model file loading or the job's Whisper
+//! model; deadlines, writes past their timeout (a hang) and replies over the text or segment budget are not. Three
+//! in a row refuse that file until it changes, and a job that finishes clears its model's. A misuse of the protocol
+//! is the service's bug and is none of these.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -95,7 +98,8 @@ pub fn job_within(samples: usize, model: &Path) -> Duration {
 /// The real-time factor of a job on `model`, by its family: the catalogue names its files `ggml-<id>.bin`, and a
 /// quantized file keeps its family's name (`ggml-large-v3-q5_0.bin`), whose layers and so whose speed it shares,
 /// where its size would put it a tier lower. The catalogue carries no parameter count, so the name is what there
-/// is; a file of another name gets the largest factor.
+/// is; a file of another name gets the largest factor. So a catalogue of GGUF files, whose names differ, would give
+/// every model 15 until this reads their names.
 fn factor(model: &Path) -> u32 {
     let name = model.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let id = name.strip_prefix("ggml-").unwrap_or("");
@@ -348,6 +352,7 @@ impl Owner {
                 binary,
                 models: self.setup.models.clone(),
                 args: self.setup.args.clone(),
+                env: vec![],
                 version: self.setup.version.clone(),
                 stats: false,
                 grace: GRACE,
@@ -756,23 +761,26 @@ mod tests {
 
     #[test]
     fn a_dictation_does_not_wait_for_the_backoff_past_its_deadline_and_a_preload_never_waits() {
-        let clock = Arc::new(FakeClock::new());
-        let mut o = owner(Arc::clone(&clock));
-        for _ in 0..7 {
-            o.crashed(None, false);
-        }
-        let wait = backoff(7);
-        let keeps = Err(TranscribeError::Inference(
-            "the speech engine keeps stopping".into(),
-        ));
-        let until = clock.now() + wait / 2;
-        assert_eq!(o.worker(Some(until), None).map(drop), keeps);
-        assert_eq!(o.worker(None, None).map(drop), keeps);
-        // Past the backoff the start is tried (and fails here, for want of a worker binary).
-        clock.advance(wait);
-        assert_eq!(
-            o.worker(None, None).map(drop),
-            Err(start_failed("no worker in these tests"))
-        );
+        // On the fake clock a wait that should not happen would never end: the hang ceiling fails it instead.
+        crate::hang::within("the backoff", || {
+            let clock = Arc::new(FakeClock::new());
+            let mut o = owner(Arc::clone(&clock));
+            for _ in 0..7 {
+                o.crashed(None, false);
+            }
+            let wait = backoff(7);
+            let keeps = Err(TranscribeError::Inference(
+                "the speech engine keeps stopping".into(),
+            ));
+            let until = clock.now() + wait / 2;
+            assert_eq!(o.worker(Some(until), None).map(drop), keeps);
+            assert_eq!(o.worker(None, None).map(drop), keeps);
+            // Past the backoff the start is tried (and fails here, for want of a worker binary).
+            clock.advance(wait);
+            assert_eq!(
+                o.worker(None, None).map(drop),
+                Err(start_failed("no worker in these tests"))
+            );
+        });
     }
 }

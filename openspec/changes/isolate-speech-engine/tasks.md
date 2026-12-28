@@ -35,8 +35,8 @@ push-blocking tests (`nightly-performance`).
   - NVIDIA's proprietary driver: the M2200 runs NVK on agentbox, and switching it to NVIDIA's driver is a system
     change; AMD and an FHS distribution: none at hand. Until then the NVIDIA rows of design 4 stay marked untried;
   - nothing above descriptor 2 and one thread at `main`'s entry, for each worker build (stopped at `main` in a
-    debugger, `/proc/<pid>/fd` and `/proc/<pid>/task` listed, recorded in design 4a): done for the CPU build and
-    the test-mode build; still open for the v3 and Vulkan builds, which come with 5.1 and the Vulkan worker
+    debugger, `/proc/<pid>/fd` and `/proc/<pid>/task` listed, recorded in design 4a): done for the CPU, test-mode
+    and Vulkan builds; still open for the v3 build, which comes with 5.1
 - [ ] 1.3 Ask upstream (transcribe.cpp) for a load from a buffer, a reader or a descriptor, if 0.6.0's path load is
   all there is; with one, the worker needs neither the models-folder rule nor `/proc` (design 4)
 
@@ -70,7 +70,7 @@ push-blocking tests (`nightly-performance`).
   the service (design 1, 7). Tests first: a whole job gives the same segments as today's worker thread on the speech
   fixtures; a cancel between encoder steps. The service keeps its own copy until it uses the worker (4.1) and drops
   `transcribe-cpp` (4.4); a load onto a GPU lands on the CPU until the Vulkan worker build (design 8, 9)
-- [ ] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped before the
+- [x] 3.2 Confinement in the order of design 2: a one-thread check (`/proc/self/task`, its descriptor dropped before the
   close; a folder it cannot list or more than one thread refuses to run), then inherited descriptors closed with one
   `close_range(3, u32::MAX, 0)` through `libc` in `close_inherited_descriptors`, the package's only `unsafe` block,
   under `#[expect(unsafe_code, reason = "…")]` with a `// SAFETY:` comment that closing by number is sound only as the
@@ -91,9 +91,14 @@ push-blocking tests (`nightly-performance`).
     program checked call by call by a BPF interpreter in the tests, a test-mode `--self-test` (design 12) that tries
     the forbidden calls a safe API can make, and the real engine run under it in `just model-test`; then Landlock
     for the CPU build (the models folder, from `--models`), between the clean environment and the filter, reported
-    in `ready` from what took effect, with the self-test at the kernel's ABI and capped at 0, 1 and 3. Left: the GPU
-    listing and the Vulkan build's rules (the shader cache, the render nodes), which come with that build
-- [ ] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
+    in `ready` from what took effect, with the self-test at the kernel's ABI and capped at 0, 1 and 3; then the
+    Vulkan build (the `vulkan` feature): its environment (design 3), its Landlock rows (design 4; built from its
+    environment and the listings of `/dev`, `/dev/dri` and `/sys/devices`, the render nodes, NVIDIA's device files
+    where they exist and the shader cache from `--shader-cache` required), no start without Landlock's `reads`, the
+    GPU listing after Landlock and before the filter, in `ready`'s `devices`, a load onto the device `load` names
+    (the CPU when that fails, `backend` saying which), and no write filter. Tested by the row builder's unit tests
+    and the real-engine test built with `vulkan`, which runs the model on each GPU, confined
+- [x] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
   6), met before the worker merges, each with its test first where it can have one:
   - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
     not know, agentbox's included), enforced by `disallowed-methods` in the worker's `clippy.toml`; lifted by a
@@ -115,7 +120,7 @@ push-blocking tests (`nightly-performance`).
   - S4: seccompiler's `json` feature stays off; `landlock = "=0.4.8"` and `seccompiler = "=0.5.0"` pinned, and
     any version or crates.io owner change, or an advisory, means a re-audit
   - Done: S1 to S4 for `seccompiler`, with the system call filter of 3.2; L1 to L3 and S4's `landlock` pin, with
-    Landlock for the CPU build. Left: L3's render node rule, with the Vulkan build
+    Landlock for the CPU build; L3's render node rule (and the shader cache's), with the Vulkan build
 - [x] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
   malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12). Done:
   the script's `worker` (`start_until`, and `faults` at `start`, `load` or `run`, each skipped once its `unless` file
@@ -181,12 +186,14 @@ push-blocking tests (`nightly-performance`).
     with no limit too (the deadlines above); the write timeout restarts with each `write(2)`, so a worker that reads
     slowly but steadily never trips it, and the job deadline must start before the audio is sent;
     `WorkerError::Misuse` is a service bug and is not counted as a crash
-  - The worker starts with `env_clear()` and no allowlist yet; the Vulkan worker needs design 3's variables (4.3)
+  - The worker starts with `env_clear()`; the Vulkan worker's variables of design 3 come with `Spawn::env` (4.3)
   - Part 1 (this PR's split): deadlines on `worker::clock` (the real clock, or `FakeClock` in tests, whose
     `wait_deadlines` is the event that a deadline was set), each for its stage: `ready` 30 s, a load 30 s plus
     250 ms a MiB, a job from before its audio is sent, its audio's length times 3 (`tiny`, `base`), 6 (`small`), 10
     (`medium`) or 15 (the large models, and any file not named `ggml-<id>.bin`: the catalogue carries no parameter
-    count, and a quantized file keeps its family's name), at least 30 s; the test-mode worker's `ready` and jobs
+    count, and a quantized file keeps its family's name), at least 30 s (when the catalogue moves to GGUF files,
+    whose names are not `ggml-<id>.bin`, every model gets 15 until the factor reads the new names: a note for
+    that switch); the test-mode worker's `ready` and jobs
     180 s, past its gates' two minutes. Their details: "the speech engine took too long to start", "… to load the
     model", "… to transcribe". A cancel ends the request at once, and the worker has the grace to answer it (never
     past the job's own deadline) before the kill; a request cancelled meanwhile waits out no backoff and starts and
@@ -210,6 +217,15 @@ push-blocking tests (`nightly-performance`).
   model outside the catalogue loads, and when over 64 MiB); the CPU features each build was built for, which the
   worker's report (3.4) does not carry yet (design 13). Tests first: the choice over a fake host, as today's tests;
   `hello`'s `backend` after a GPU crash; each layout; the cache folder in each of those cases
+  - Part 1 (this PR's split): the Vulkan worker build itself (3.2) and what the service gives it, in
+    `earful::worker::vulkan`: its environment (design 3's variables passed from the service's own, the two layer
+    switches, the cache folder named to Mesa and NVIDIA), which `Spawn::env` sets after `env_clear()`, and the
+    shader cache folder (`<cache home>/earful/shader-cache/<version>/`, mode 0700, other versions' removed without
+    following links, cleared on request or over 64 MiB, a link or file in its place replaced). Tested on agentbox's
+    Intel P630 (ANV) and Quadro M2200 (NVK)
+  - Left for part 2: `variant::choose` over the worker builds with the Vulkan `ready` as the probe, the layouts,
+    `hello`'s `backend`, the transcriber starting the Vulkan worker and clearing the cache in design 8's cases, the
+    GPU crash to CPU (with 4.2's part 2, after 4.8's note value), and 4.7
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine

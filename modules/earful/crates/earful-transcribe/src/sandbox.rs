@@ -130,21 +130,37 @@ pub fn no_core_dumps() -> Result<(), String> {
         .map_err(|e| format!("it cannot make itself not dumpable: {e}"))
 }
 
-/// That its environment is empty (design 3). The service clears it (`env_clear()`); the worker cannot clear it itself
-/// without `unsafe` code, so it refuses to run if the service did not. That keeps the variables read later, such as
-/// `TRANSCRIBE_*`, `HOME` and D-Bus's, from the engine. It is only a tripwire for `LD_PRELOAD` and `LD_LIBRARY_PATH`:
-/// the dynamic loader acts on those before `main`, so only the service's `env_clear()` protects against them. The CPU
-/// builds get no variables at all; the Vulkan build's few (the loader's) come with it.
+/// That its environment holds only the variables its build takes (design 3): none for the CPU builds, the Vulkan
+/// loader's few for the Vulkan build ([`crate::gpu::allowed_environment`]). The service clears the rest
+/// (`env_clear()`); the worker cannot clear it itself without `unsafe` code, so it refuses to run if the service did
+/// not. That keeps the variables read later, such as `TRANSCRIBE_*`, `HOME` and D-Bus's, from the engine. It is only
+/// a tripwire for `LD_PRELOAD` and `LD_LIBRARY_PATH`: the dynamic loader acts on those before `main`, so only the
+/// service's `env_clear()` protects against them.
 pub fn clean_environment() -> Result<(), String> {
     let names: Vec<String> = std::env::vars_os()
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .collect();
-    if names.is_empty() {
+    unexpected(&names, crate::gpu::allowed_environment())
+}
+
+/// The refusal for the variables of `names` that `allowed` does not list.
+fn unexpected(names: &[String], allowed: &[&str]) -> Result<(), String> {
+    let extra: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !allowed.contains(n))
+        .collect();
+    if extra.is_empty() {
         return Ok(());
     }
+    let takes = if allowed.is_empty() {
+        "none".to_owned()
+    } else {
+        format!("only {}", allowed.join(", "))
+    };
     Err(format!(
-        "its environment holds {}, and the service starts it with none",
-        names.join(", ")
+        "its environment holds {}, and this build takes {takes}",
+        extra.join(", ")
     ))
 }
 
@@ -186,6 +202,31 @@ mod tests {
         let refused = nothing_in(Ok(vec![7, 12])).unwrap_err();
         assert!(refused.contains("[7, 12]"), "{refused}");
         assert!(nothing_in(Err(io::Error::from(io::ErrorKind::NotFound))).is_err());
+    }
+
+    #[test]
+    fn only_the_variables_of_its_build_pass() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(unexpected(&names(&[]), &[]), Ok(()));
+        let refused = unexpected(&names(&["HOME"]), &[]).unwrap_err();
+        assert!(
+            refused.contains("HOME") && refused.contains("takes none"),
+            "{refused}"
+        );
+        let vulkan = crate::gpu::VULKAN_ENVIRONMENT;
+        assert_eq!(
+            unexpected(&names(&["VK_ICD_FILENAMES", "XDG_DATA_DIRS"]), vulkan),
+            Ok(())
+        );
+        let refused = unexpected(
+            &names(&["VK_ICD_FILENAMES", "LD_PRELOAD", "TRANSCRIBE_X"]),
+            vulkan,
+        )
+        .unwrap_err();
+        assert!(
+            refused.starts_with("its environment holds LD_PRELOAD, TRANSCRIBE_X,"),
+            "{refused}"
+        );
     }
 
     #[test]

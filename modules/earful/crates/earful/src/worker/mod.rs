@@ -9,6 +9,7 @@
 //!   timeout (design 5); `ready`, each load and each job have a deadline, and a cancel or `shutdown` the grace, past
 //!   which the worker is killed (design 10, 11);
 //! - [`clock`]: the clock those run on, faked in tests;
+//! - [`vulkan`]: what the Vulkan worker gets: its environment and the shader cache folder;
 //! - [`stderr`]: the worker's stderr, cut, rate-limited and cleaned before it is logged;
 //! - [`transcriber`]: the service's [`Transcriber`](crate::transcribe::Transcriber) over it, and [`locate`]: where
 //!   the worker is.
@@ -19,6 +20,7 @@ pub mod clock;
 mod locate;
 pub mod stderr;
 pub mod transcriber;
+pub mod vulkan;
 
 pub use locate::{WORKER, locate};
 #[cfg(any(test, feature = "test-mode"))]
@@ -106,8 +108,11 @@ pub struct Spawn {
     pub binary: PathBuf,
     /// The models folder; created if it does not exist, since the worker refuses to run without it.
     pub models: PathBuf,
-    /// More arguments after `--models` (a test-mode worker's `--test-script <file>`).
+    /// More arguments after `--models` (a test-mode worker's `--test-script <file>`, the Vulkan worker's
+    /// `--shader-cache <folder>`).
     pub args: Vec<OsString>,
+    /// Its environment, on top of none: the Vulkan worker's ([`vulkan::environment`]); empty for the CPU builds.
+    pub env: Vec<(OsString, OsString)>,
     /// The Earful version the worker must report: the service's own.
     pub version: String,
     /// Whether this worker may send `stats` (one started for tests or measurements).
@@ -258,6 +263,7 @@ impl Worker {
             .arg(&spawn.models)
             .args(&spawn.args)
             .env_clear()
+            .envs(spawn.env.iter().map(|(n, v)| (n, v)))
             .current_dir("/")
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
