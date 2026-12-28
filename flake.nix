@@ -62,6 +62,19 @@
       # `nix flake check` builds Earful, the pinned binaries and the shell, so a broken build or pin fails there.
       checks = forAllSystems (
         pkgs:
+        let
+          # A package's speech engine workers (isolate-speech-engine design 5 and 9): `names` are exactly the builds
+          # in $out/libexec/earful/, beside nothing but their list; the list matches them; and the CPU worker reports,
+          # confined, in an empty environment as the service starts it (design 3), the package's version.
+          workers = earful: names: ''
+            (cd ${earful}/libexec/earful && sha256sum -c --strict earful-transcribe.sha256)
+            test "$(cut -d' ' -f3 ${earful}/libexec/earful/earful-transcribe.sha256 | tr '\n' ' ')" = "${lib.concatStringsSep " " names} "
+            test "$(LC_ALL=C ls ${earful}/libexec/earful | tr '\n' ' ')" = "${lib.concatStringsSep " " names} earful-transcribe.sha256 "
+            mkdir -p models
+            env -i ${earful}/libexec/earful/earful-transcribe --service-pid $$ --models "$PWD/models" --report > report.json
+            jq -e '.type == "ready" and .version == "${earful.version}"' report.json
+          '';
+        in
         self.packages.${pkgs.stdenv.hostPlatform.system}
         // {
           devShell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
@@ -74,14 +87,33 @@
             pkgs.runCommand "earful-version" { nativeBuildInputs = [ pkgs.jq ]; } ''
               ${lib.getExe earful} version --json > version.json
               jq -e '.version == "${earful.version}" and (.cpu_features | type == "array")' version.json
-              (cd ${earful}/libexec/earful && sha256sum -c --strict earful-transcribe.sha256)
-              test "$(cut -d' ' -f3 ${earful}/libexec/earful/earful-transcribe.sha256)" = earful-transcribe
-              mkdir models
-              # In an empty environment, as the service starts it (isolate-speech-engine design 3).
-              env -i ${earful}/libexec/earful/earful-transcribe --service-pid $$ --models "$PWD/models" --report > report.json
-              jq -e '.type == "ready" and .version == "${earful.version}"' report.json
+              ${workers earful [ "earful-transcribe" ]}
               touch $out
             '';
+          # The package with `vulkan = true`: its two workers, listed, and the CPU one a real CPU build (cargo
+          # unifies features within one run, the trap nix/earful.nix's second run avoids): no libvulkan, and the CPU
+          # build's write filter in its report. The Vulkan worker refuses to run without a GPU, so only its library.
+          earful-vulkan-workers =
+            let
+              earful = self.packages.${pkgs.stdenv.hostPlatform.system}.earful.override { vulkan = true; };
+            in
+            pkgs.runCommand "earful-vulkan-workers"
+              {
+                nativeBuildInputs = [
+                  pkgs.jq
+                  pkgs.binutils
+                ];
+              }
+              ''
+                ${workers earful [
+                  "earful-transcribe"
+                  "earful-transcribe-vulkan"
+                ]}
+                jq -e '.sandbox.confined | index("writes")' report.json
+                ! readelf -d ${earful}/libexec/earful/earful-transcribe | grep -F libvulkan
+                readelf -d ${earful}/libexec/earful/earful-transcribe-vulkan | grep -F '[libvulkan.so.1]'
+                touch $out
+              '';
         }
       );
 
