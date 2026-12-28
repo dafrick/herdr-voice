@@ -1,7 +1,7 @@
 # Earful's recipes, imported by the root justfile. Run `just` from the repo root; here only this file's recipes are found.
 
-# From the repo root, a test run that leaves a process running fails (the repo's `dev.ts guard`, #158); this folder
-# alone has no such guard.
+# From the repo root, a test run that leaves a process running or anything in its TMPDIR fails (the repo's `dev.ts guard`,
+# #158, #219); this folder alone has no such guard.
 earful_guard := if path_exists(justfile_directory() / "scripts/dev.ts") == "true" { "node " + quote(justfile_directory() / "scripts/dev.ts") + " guard --" } else { "" }
 
 # Build the Earful workspace
@@ -9,7 +9,7 @@ earful_guard := if path_exists(justfile_directory() / "scripts/dev.ts") == "true
 earful-build:
     cargo build --locked --manifest-path {{source_directory()}}/Cargo.toml
 
-# Run Earful's tests: the Rust workspace, config, models, sessions and device tests against a test-mode build, the test-mode engine worker, the perf target's own checks (its measurements stay off), and the TypeScript client; a test run that leaves a process running fails (#158)
+# Run Earful's tests: the Rust workspace, config, models, sessions and device tests against a test-mode build, the test-mode engine worker, the perf target's own checks (its measurements stay off), and the TypeScript client; a test run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
 earful-test: earful-client-install
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml
@@ -18,7 +18,7 @@ earful-test: earful-client-install
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test device_tests
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful --features test-mode --test perf
     {{earful_guard}} cargo test --locked --manifest-path {{source_directory()}}/Cargo.toml -p earful-transcribe --features test-mode
-    pnpm --dir {{source_directory()}}/clients/ts test
+    {{earful_guard}} pnpm --dir {{source_directory()}}/clients/ts test
 
 # Install the TypeScript client's development tools from the repo's pnpm lock file, without install scripts
 [group('dev')]

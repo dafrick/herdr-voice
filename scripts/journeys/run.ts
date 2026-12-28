@@ -57,13 +57,22 @@ export const pathId = (p: JourneyPath) => [p.project, p.file, ...p.titles].join(
 /** The journey's name: its file name without `.journey.ts`. */
 export const journeyOfFile = (file: string) => basename(file).replace(/\.journey\.ts$/, "");
 
+/**
+ * The environment Playwright runs with: no browser download, and its transform cache in the dev folder's cache, not
+ * in TMPDIR, where `dev.ts guard` counts it as a leftover (#219).
+ */
+function playwrightEnv(env: Record<string, string>): NodeJS.ProcessEnv {
+  const dev = env.HERDR_VOICE_DEV_DIR || process.env.HERDR_VOICE_DEV_DIR || join(repoRoot, ".dev");
+  return { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", PLAYWRIGHT_TRANSFORM_CACHE_DIR: join(dev, "cache/playwright-transform"), ...env };
+}
+
 /** `playwright <args>` through pnpm; its status and, captured, its output (stdout then stderr). */
 function playwright(args: string[], env: Record<string, string>): { status: number; output: string } {
   const r = spawnSync("pnpm", ["exec", "playwright", ...args], {
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", ...env },
+    env: playwrightEnv(env),
   });
   if (r.error) return { status: 127, output: `pnpm: ${r.error.message}; enter the dev shell (nix develop)` };
   return { status: r.status ?? 1, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
@@ -104,7 +113,7 @@ function pnpmPlaywright(args: string[], env: Record<string, string>, capture: bo
     stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
-    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", ...env },
+    env: playwrightEnv(env),
   });
   if (r.error) return { status: 127, stdout: "", stderr: `pnpm: ${r.error.message}; enter the dev shell (nix develop)` };
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };

@@ -347,13 +347,16 @@ mod tests {
         );
     }
 
-    fn temp(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("vad-unit-{name}-{}.bin", std::process::id()))
+    /// A path that does not exist yet, in a folder that goes with the first value (#219).
+    fn temp(name: &str) -> (crate::scratch::Scratch, PathBuf) {
+        let dir = crate::scratch::Scratch::new(&format!("vad-unit-{name}"));
+        let path = dir.join("vad.bin");
+        (dir, path)
     }
 
     #[test]
     fn missing_damaged_and_ready_files() {
-        let path = temp("check");
+        let (_dir, path) = temp("check");
         assert_eq!(check_file(&path), VadFile::Missing);
         std::fs::write(&path, [0u8; 1000]).unwrap();
         let VadFile::Damaged(why) = check_file(&path) else {
@@ -367,7 +370,6 @@ mod tests {
         std::fs::write(&path, vec![0u8; VAD_SIZE_BYTES as usize]).unwrap();
         assert_eq!(check_file(&path), VadFile::Ready);
         let err = Detector::load(&path).err().unwrap();
-        std::fs::remove_file(&path).unwrap();
         assert!(err.contains("install"), "{err}");
         assert_eq!(
             model_path(Path::new("/m/ggml-base.bin")),
@@ -377,10 +379,9 @@ mod tests {
 
     #[test]
     fn damaged_files_and_bad_paths_say_what_is_wrong() {
-        let path = temp("short");
+        let (_dir, path) = temp("short");
         std::fs::write(&path, [0u8; 10]).unwrap();
         let err = Detector::load(&path).err().unwrap();
-        std::fs::remove_file(&path).unwrap();
         assert!(err.contains("10 bytes") && err.contains("install"), "{err}");
         let err = Detector::load(Path::new("/nonexistent/vad.bin"))
             .err()

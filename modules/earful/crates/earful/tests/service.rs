@@ -1961,7 +1961,8 @@ fn a_test_that_dies_with_the_service_running_leaves_nothing_behind() {
         "fails_with_the_service_running",
         "is_killed_with_the_service_running",
     ] {
-        let out = std::env::temp_dir().join(format!("svc-inner-{}-{inner}", std::process::id()));
+        let dir = common::scratch::Scratch::new(&format!("svc-inner-{inner}"));
+        let out = dir.join("out");
         let run = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", inner])
             .env(INNER_OUT, &out)
@@ -1970,7 +1971,6 @@ fn a_test_that_dies_with_the_service_running_leaves_nothing_behind() {
         assert!(!run.status.success(), "{inner} passed");
         let written =
             fs::read_to_string(&out).unwrap_or_else(|e| panic!("{inner} wrote nothing: {e}"));
-        let _ = fs::remove_file(&out);
         let (root, mark) = written.split_once('\n').unwrap();
         let gone = hang::wait(|| hang::left_behind(reaper::VAR, mark).is_empty());
         let left = hang::left_behind(reaper::VAR, mark);

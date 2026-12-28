@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeTree } from "./lib/fixture.ts";
 import { repoRoot } from "./lib/repo.ts";
 import { readModels } from "./model-cache.ts";
 import { checkRuns, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
@@ -65,11 +65,10 @@ test("the test-mode build measures every metric that needs nothing more", () => 
 test("the models a perf run needs are listed for the model cache, and a missing one is named", () => {
   const listed = readModels(join(repoRoot, "modules/earful/tests/models/models.json")).map((m) => m.name);
   for (const name of perfModels) assert.ok(listed.includes(name), `${name} is not in tests/models/models.json`);
-  const dir = mkdtempSync(join(tmpdir(), "perf-models-"));
+  const dir = makeTree({});
   writeFileSync(join(dir, perfModels[0]), "");
   assert.deepEqual(missingModels(dir), perfModels.slice(1));
   assert.deepEqual(missingModels(join(dir, "none")), perfModels);
-  rmSync(dir, { recursive: true });
 });
 
 test("a run with the models must record the model metrics too", () => {

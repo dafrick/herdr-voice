@@ -181,6 +181,22 @@ test("guard stopped by SIGTERM (CI cancelling a job) stops the command and what 
   assert.deepEqual(tagged(tag), []);
 });
 
+test("guard fails a run that leaves files or folders in its TMPDIR, names them and removes the folder (#219)", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  // A test that writes into the temporary folder and never removes what it wrote.
+  const r = guarded('echo "$TMPDIR"; mkdir "$TMPDIR/earful-release-cpu-1" && : > "$TMPDIR/earful-release-cpu-1/earful" && : > "$TMPDIR/checked-gguf-1"', `files-${process.pid}`);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /^leftover in TMPDIR: checked-gguf-1$/m);
+  assert.match(r.stderr, /^leftover in TMPDIR: earful-release-cpu-1\/$/m);
+  assert.match(r.stderr, /left 2 files or folders in its TMPDIR when it ended; removing them \(#219\)/);
+  assert.equal(existsSync(r.stdout.trim()), false);
+});
+
+test("guard keeps a failing command's status when it also leaves a file in its TMPDIR", { skip: process.platform !== "linux" && "Linux only" }, () => {
+  const r = guarded(': > "$TMPDIR/left"; exit 5', `files-failed-${process.pid}`);
+  assert.equal(r.status, 5, r.stderr);
+  assert.match(r.stderr, /^leftover in TMPDIR: left$/m);
+});
+
 test("stopAll leaves a pid alone once its start time differs from when it was found: a reused pid is another process", { skip: process.platform !== "linux" && "Linux only" }, async () => {
   const other = spawn("sleep", ["infinity"], { stdio: "ignore" });
   try {

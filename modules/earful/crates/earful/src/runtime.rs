@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn the_lock_probe_creates_nothing_and_keeps_nothing() {
-        let dir = temp_dir("probe");
+        let (_scratch, dir) = temp_dir("probe");
         fs::create_dir_all(&dir).unwrap();
         assert!(!service_holds_lock(&dir));
         assert!(
@@ -248,40 +248,38 @@ mod tests {
         assert!(!service_holds_lock(&dir));
         // The probe released its shared lock: a service can take the lock right after it.
         let _again = InstanceLock::acquire(&dir).unwrap();
-        let _ = fs::remove_dir_all(&dir);
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("svc-runtime-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    /// A path that does not exist yet, in a folder of the test's own that is removed with the first value (#219).
+    fn temp_dir(name: &str) -> (crate::scratch::Scratch, PathBuf) {
+        let scratch = crate::scratch::Scratch::new(&format!("svc-runtime-{name}"));
+        let dir = scratch.join("dir");
+        (scratch, dir)
     }
 
     #[test]
     fn new_folder_is_private() {
-        let base = temp_dir("new");
+        let (_scratch, base) = temp_dir("new");
         fs::create_dir_all(&base).unwrap();
         ensure_dir(&base.join("earful")).unwrap();
         assert_eq!(
             fs::metadata(base.join("earful")).unwrap().mode() & 0o777,
             0o700
         );
-        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
     fn open_folder_is_refused() {
-        let dir = temp_dir("mode");
+        let (_scratch, dir) = temp_dir("mode");
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(ensure_dir(&dir), Err(DirError::NotPrivate(_))));
         assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o755);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn missing_runtime_dir_is_not_created() {
-        let base = temp_dir("missing");
+        let (_scratch, base) = temp_dir("missing");
         assert!(matches!(
             ensure_dir(&base.join("earful")),
             Err(DirError::NoRuntimeDir(_))
@@ -291,7 +289,7 @@ mod tests {
 
     #[test]
     fn folder_of_another_user_is_refused() {
-        let dir = temp_dir("owner");
+        let (_scratch, dir) = temp_dir("owner");
         ensure_dir(&dir).unwrap();
         let meta = fs::symlink_metadata(&dir).unwrap();
         assert!(check_private(&dir, &meta, meta.uid()).is_ok());
@@ -299,21 +297,19 @@ mod tests {
             check_private(&dir, &meta, meta.uid() + 1),
             Err(DirError::NotOwned(_))
         ));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn symlink_is_refused() {
-        let base = temp_dir("link");
+        let (_scratch, base) = temp_dir("link");
         fs::create_dir_all(base.join("real")).unwrap();
         std::os::unix::fs::symlink(base.join("real"), base.join("earful")).unwrap();
         assert!(ensure_dir(&base.join("earful")).is_err());
-        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
     fn lock_is_exclusive_and_removed_on_release() {
-        let dir = temp_dir("lock");
+        let (_scratch, dir) = temp_dir("lock");
         ensure_dir(&dir).unwrap();
         let lock = InstanceLock::acquire(&dir).unwrap();
         assert_eq!(
@@ -324,12 +320,11 @@ mod tests {
         lock.release();
         assert!(!dir.join(LOCK_FILE).exists());
         InstanceLock::acquire(&dir).unwrap().release();
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn connection_file_round_trip() {
-        let dir = temp_dir("conn");
+        let (_scratch, dir) = temp_dir("conn");
         ensure_dir(&dir).unwrap();
         let info = ConnectionInfo {
             url: "ws://127.0.0.1:1".into(),
@@ -348,6 +343,5 @@ mod tests {
         remove_connection(&dir, "ab");
         assert!(!dir.join(CONNECTION_FILE).exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

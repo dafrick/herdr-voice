@@ -15,10 +15,10 @@ help:
 [group('dev')]
 test: earful-test clerical-test herdr-voice-test script-test
 
-# Run the tests of the repo scripts in scripts/
+# Run the tests of the repo scripts in scripts/; a run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
 script-test:
-    node --test 'scripts/**/*.test.ts'
+    node scripts/dev.ts guard -- node --test 'scripts/**/*.test.ts'
 
 # Run user journeys (Linux): the named ones, `smoke`, `all`, or by default what the changes select; write their storyboards to .dev/journeys/storyboards/ and rewrite stale pictures (ADR 0021)
 [group('dev')]

@@ -4,6 +4,7 @@
 //                                                     guarded as below
 //   node scripts/dev.ts guard -- <command> [args...] run a command with a TMPDIR of its own, then fail when any
 //                                                     process whose environment names that folder is left (#158)
+//                                                     or anything is left in the folder (#219)
 //   node scripts/dev.ts clean                         stop leftover journey sandboxes and remove those folders
 //   node scripts/dev.ts watch <sandbox> [runtime]     (the journey fixture's watchdog) wait for the end of stdin,
 //                                                     then stop the sandbox if it is still there
@@ -173,9 +174,10 @@ const watchScript = import.meta.filename;
 
 /**
  * Runs `command` with a TMPDIR of its own, then fails (exit 1, or the command's own failure) when any process whose
- * environment names that folder is left, and stops those (#158). Everything the command starts inherits TMPDIR
- * (Rust's test folders are in it, and herdr-core keeps it), and an environment is fixed when a program starts, so
- * this finds only what this run left; a command line that names the folder (someone's `ls /tmp/*`) never counts.
+ * environment names that folder is left, and stops those (#158), or when anything is left in the folder (#219).
+ * Everything the command starts inherits TMPDIR (Rust's test folders are in it, and herdr-core keeps it), and an
+ * environment is fixed when a program starts, so this finds only what this run left; a command line that names the
+ * folder (someone's `ls /tmp/*`) never counts.
  * Sandbox watchdogs (`watch`) of the run that are still stopping their sandbox, as after Ctrl-C, get to finish
  * first. Ctrl-C reaches the command from the terminal; SIGTERM and SIGHUP are passed on to it.
  */
@@ -197,13 +199,23 @@ export async function guard(command: string, args: string[], env: NodeJS.Process
     const watchdogs = () => processesUsing(run).filter((p) => p.command.includes(` ${watchScript} watch `));
     // Up to longer than a watchdog's stop can take (`down` gets 60 s, reapAll 10 s), so a slow one is not cut short.
     for (let waited = 0; waited < 120_000 && watchdogs().length > 0; waited += 100) await new Promise((r) => setTimeout(r, 100));
+    let failed = false;
     const left = processesUsing(run);
-    if (left.length === 0) return status;
-    for (const p of left) console.error(`leftover process ${p.pid}: ${p.command}`);
-    console.error(`${command} left ${left.length} process${left.length === 1 ? "" : "es"} running when it ended; stopping them (#158)`);
-    const stuck = await stopAll(() => processesUsing(run));
-    for (const p of stuck) console.error(`leftover process ${p.pid} would not stop: ${p.command}`);
-    return status || 1;
+    if (left.length > 0) {
+      for (const p of left) console.error(`leftover process ${p.pid}: ${p.command}`);
+      console.error(`${command} left ${left.length} process${left.length === 1 ? "" : "es"} running when it ended; stopping them (#158)`);
+      const stuck = await stopAll(() => processesUsing(run));
+      for (const p of stuck) console.error(`leftover process ${p.pid} would not stop: ${p.command}`);
+      failed = true;
+    }
+    // Every test removes what it writes to TMPDIR, also when it fails (#219); the folder is removed below either way.
+    const files = readdirSync(run, { withFileTypes: true }).map((e) => `${e.name}${e.isDirectory() ? "/" : ""}`).sort();
+    if (files.length > 0) {
+      for (const f of files) console.error(`leftover in TMPDIR: ${f}`);
+      console.error(`${command} left ${files.length} file${files.length === 1 ? "" : "s"} or folder${files.length === 1 ? "" : "s"} in its TMPDIR when it ended; removing ${files.length === 1 ? "it" : "them"} (#219)`);
+      failed = true;
+    }
+    return failed ? status || 1 : status;
   } finally {
     rmSync(run, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

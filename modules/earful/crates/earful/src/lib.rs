@@ -17,6 +17,10 @@ pub mod models;
 pub mod output;
 pub mod paths;
 pub mod runtime;
+/// A test's own folder in TMPDIR, removed when dropped, shared with the service tests.
+#[cfg(test)]
+#[path = "../tests/common/scratch.rs"]
+pub(crate) mod scratch;
 pub mod serve;
 pub mod server;
 pub mod session;

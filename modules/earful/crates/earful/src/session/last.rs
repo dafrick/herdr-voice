@@ -111,10 +111,8 @@ mod tests {
 
     #[test]
     fn file_is_private_and_replaced_atomically() {
-        let dir = std::env::temp_dir().join(format!("ses-last-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let store = LastStore::new(Some(dir.clone()));
+        let dir = crate::scratch::Scratch::new("ses-last");
+        let store = LastStore::new(Some(dir.to_path_buf()));
         assert_eq!(store.get(), None);
         store.set(&result("one")).unwrap();
         store.set(&result("two")).unwrap();
@@ -135,19 +133,16 @@ mod tests {
         assert_eq!(store.get(), None);
         fs::write(dir.join(LAST_FILE), "not json").unwrap();
         assert_eq!(store.get(), None);
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_multi_line_result_from_an_older_earful_is_read_as_one_line() {
         // Earful 0.1.1 kept line breaks (always-join-lines design 2).
-        let dir = std::env::temp_dir().join(format!("ses-last-old-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("ses-last-old");
         let mut old = result("first\nsecond\n");
         old.raw = "first\r\n\nsecond".into();
         fs::write(dir.join(LAST_FILE), serde_json::to_vec(&old).unwrap()).unwrap();
-        let kept = LastStore::new(Some(dir.clone())).get().unwrap();
+        let kept = LastStore::new(Some(dir.to_path_buf())).get().unwrap();
         assert_eq!(
             (kept.text.as_str(), kept.raw.as_str()),
             ("first second", "first second")
@@ -157,7 +152,6 @@ mod tests {
             kept.text, "first second",
             "`earful last` without a service too"
         );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -2,8 +2,12 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 
 const BIN: &str = env!("CARGO_BIN_EXE_earful");
 
@@ -12,9 +16,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_earful");
 /// Every executable here is written by a child process. Written from this one, a child that another test forks
 /// at that moment inherits the open file until it execs, and running the file then fails with "text file busy"
 /// (ETXTBSY). Renaming would not help: the open file is the same inode.
-fn release(name: &str, fakes: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("earful-release-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+fn release(name: &str, fakes: &[(&str, &str)]) -> Scratch {
+    let root = Scratch::new(&format!("earful-release-{name}"));
     fs::create_dir_all(root.join("libexec")).unwrap();
     let copied = Command::new("cp")
         .arg(BIN)
@@ -70,7 +73,7 @@ fn config(root: &Path, text: &str) {
 }
 
 /// A release with a Vulkan build whose probe passes and records that it ran, and a v3 build.
-fn release_with_gpu(name: &str) -> PathBuf {
+fn release_with_gpu(name: &str) -> Scratch {
     let probe = "if [ \"$EARFUL_PROBE_VULKAN\" = 1 ]; then touch \"$(dirname \"$0\")/probed\"; exit 0; fi\necho \"vulkan $*\"";
     release(
         name,

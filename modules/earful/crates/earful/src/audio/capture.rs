@@ -765,8 +765,7 @@ mod tests {
 
     #[test]
     fn wav_file_at_44k_stereo() {
-        let dir = std::env::temp_dir().join(format!("eng-wav-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("eng-wav");
         let path = dir.join("tone.wav");
         let spec = hound::WavSpec {
             channels: 2,
@@ -786,7 +785,6 @@ mod tests {
             .at_end(AtEnd::Stop)
             .pace(Pace::Fast);
         let (rec, _) = record(&source, Duration::from_millis(200));
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(rec.samples.len(), 8000);
         assert!(rec.samples.iter().all(|&s| s.abs() <= 1));
     }

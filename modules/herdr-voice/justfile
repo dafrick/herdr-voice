@@ -1,9 +1,13 @@
 # The herdr-voice mod's recipes, imported by the root justfile. Run `just` from the repo root; here only this file's recipes are found.
 
-# Run the mod's unit tests (its plain-JavaScript parts in Node) and the tests of its scripts
+# From the repo root, a test run that leaves a process running or anything in its TMPDIR fails (the repo's `dev.ts guard`,
+# #158, #219); this folder alone has no such guard.
+mod_guard := if path_exists(justfile_directory() / "scripts/dev.ts") == "true" { "node " + quote(justfile_directory() / "scripts/dev.ts") + " guard --" } else { "" }
+
+# Run the mod's unit tests (its plain-JavaScript parts in Node) and the tests of its scripts; a run that leaves a process running or anything in its TMPDIR fails (#158, #219)
 [group('dev')]
 herdr-voice-test:
-    node --test {{quote(source_directory())}}/tests/unit/*.test.ts {{quote(source_directory())}}/scripts/*.test.ts
+    {{mod_guard}} node --test {{quote(source_directory())}}/tests/unit/*.test.ts {{quote(source_directory())}}/scripts/*.test.ts
 
 # Write mod/lib/protocol.js, the mod's protocol table, from Earful's schema
 [group('dev')]

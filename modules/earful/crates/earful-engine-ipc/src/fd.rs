@@ -266,10 +266,13 @@ mod tests {
         f
     }
 
+    /// An open file with no name left: its folder of its own (one per test thread) is gone too (#219).
     fn tempfile() -> File {
-        let dir = std::env::temp_dir().join(format!("earful-engine-ipc-{}", std::process::id()));
+        let thread = format!("{:?}", std::thread::current().id()).replace(['(', ')'], "");
+        let dir =
+            std::env::temp_dir().join(format!("earful-engine-ipc-{}-{thread}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("{:?}", std::thread::current().id()).replace(['(', ')'], ""));
+        let path = dir.join("model");
         let f = File::options()
             .read(true)
             .write(true)
@@ -278,6 +281,7 @@ mod tests {
             .open(&path)
             .unwrap();
         std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
         f
     }
 

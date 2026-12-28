@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 pub mod hang;
 pub mod reaper;
+pub mod scratch;
 
 use hang::{Fakes, HANG};
 use reaper::Reaper;

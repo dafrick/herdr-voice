@@ -126,8 +126,7 @@ async fn cancel_ms_download() {
         chunk_delay: HANG,
         ..Behaviour::default()
     });
-    let root = std::env::temp_dir().join(format!("perf-download-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::svc_common::scratch::Scratch::new("perf-download");
     let mut config = earful::config::defaults();
     config.model = "tiny".into();
     let mut options = Options::new(config);
@@ -169,6 +168,5 @@ async fn cancel_ms_download() {
         until_event(&mut ws, "event.models", |m| is_base(m, "cancelled")).await;
         samples.push(ms_since(cancelled));
     }
-    let _ = std::fs::remove_dir_all(&root);
     metric::record("cancel_ms.download", median(samples));
 }
