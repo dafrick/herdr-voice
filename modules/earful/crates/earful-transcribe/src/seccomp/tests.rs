@@ -475,7 +475,7 @@ const DESIGN_2A: &[&str] = &[
 const DESIGN_2A_X86_64: &[&str] = &["fork", "vfork"];
 #[cfg(not(target_arch = "x86_64"))]
 const DESIGN_2A_X86_64: &[&str] = &[];
-/// The write filter of design 2a.
+/// The content half of the write filter of design 2a: the CPU builds only.
 const WRITE_FILTER: &[&str] = &[
     "openat",
     "renameat",
@@ -485,6 +485,9 @@ const WRITE_FILTER: &[&str] = &[
     "unlinkat",
     "mkdirat",
     "mknodat",
+];
+/// Its metadata half, which Landlock has no right for: every build, the Vulkan one included.
+const METADATA_FILTER: &[&str] = &[
     "fchmod",
     "fchmodat",
     "fchmodat2",
@@ -503,24 +506,15 @@ const WRITE_FILTER: &[&str] = &[
 ];
 #[cfg(target_arch = "x86_64")]
 const WRITE_FILTER_X86_64: &[&str] = &[
-    "open",
-    "creat",
-    "rename",
-    "link",
-    "symlink",
-    "unlink",
-    "rmdir",
-    "mkdir",
-    "mknod",
-    "chmod",
-    "chown",
-    "lchown",
-    "utime",
-    "utimes",
-    "futimesat",
+    "open", "creat", "rename", "link", "symlink", "unlink", "rmdir", "mkdir", "mknod",
 ];
 #[cfg(not(target_arch = "x86_64"))]
 const WRITE_FILTER_X86_64: &[&str] = &[];
+#[cfg(target_arch = "x86_64")]
+const METADATA_FILTER_X86_64: &[&str] =
+    &["chmod", "chown", "lchown", "utime", "utimes", "futimesat"];
+#[cfg(not(target_arch = "x86_64"))]
+const METADATA_FILTER_X86_64: &[&str] = &[];
 
 fn names(list: &[&str]) -> std::collections::BTreeSet<String> {
     list.iter().map(|n| n.to_string()).collect()
@@ -536,7 +530,11 @@ fn the_deny_list_is_design_2a() {
     };
     let mut expected = names(DESIGN_2A);
     expected.extend(names(DESIGN_2A_X86_64));
+    expected.extend(names(METADATA_FILTER));
+    expected.extend(names(METADATA_FILTER_X86_64));
+    // The Vulkan build: design 2a's list and the metadata half of the write filter.
     assert_eq!(listed(Writes::Allowed), expected);
+    assert_eq!(deny_list(OWN, Writes::Allowed).len(), expected.len());
     expected.extend(names(WRITE_FILTER));
     expected.extend(names(WRITE_FILTER_X86_64));
     assert_eq!(listed(Writes::Refused), expected);
@@ -576,12 +574,50 @@ fn the_newer_calls_that_change_a_file_are_refused() {
     }
     for (name, nr, args) in calls {
         assert_eq!(on(nr, &args), EPERM, "{name}");
-        // Only the write filter refuses them: the Vulkan build will write its shader cache.
+        // The Vulkan build too: Landlock has no right for a file's mode, owner, times, attributes or flags.
         assert_eq!(
             verdict(&vulkan, &call(nr, &args)),
-            ALLOW,
-            "{name} without the write filter"
+            EPERM,
+            "{name} in the Vulkan build"
         );
+    }
+}
+
+#[test]
+fn the_vulkan_build_may_write_its_cache_but_not_change_any_files_metadata() {
+    let vulkan = programs(OWN, Writes::Allowed).unwrap();
+    let mut metadata = vec![
+        libc::SYS_fchmod,
+        libc::SYS_fchmodat,
+        libc::SYS_fchown,
+        libc::SYS_fchownat,
+        libc::SYS_utimensat,
+        libc::SYS_setxattr,
+        libc::SYS_lsetxattr,
+        libc::SYS_fsetxattr,
+        libc::SYS_removexattr,
+        libc::SYS_lremovexattr,
+        libc::SYS_fremovexattr,
+        452,
+    ];
+    #[cfg(target_arch = "x86_64")]
+    metadata.extend([
+        libc::SYS_chmod,
+        libc::SYS_chown,
+        libc::SYS_lchown,
+        libc::SYS_utimes,
+        libc::SYS_futimesat,
+    ]);
+    for nr in metadata {
+        assert_eq!(verdict(&vulkan, &call(nr, &[])), EPERM, "call {nr}");
+    }
+    for nr in [
+        libc::SYS_unlinkat,
+        libc::SYS_mkdirat,
+        libc::SYS_renameat2,
+        libc::SYS_ftruncate,
+    ] {
+        assert_eq!(verdict(&vulkan, &call(nr, &[])), ALLOW, "call {nr}");
     }
 }
 

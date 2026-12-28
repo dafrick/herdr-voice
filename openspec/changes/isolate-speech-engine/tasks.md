@@ -96,8 +96,11 @@ push-blocking tests (`nightly-performance`).
     environment and the listings of `/dev`, `/dev/dri` and `/sys/devices`, the render nodes, NVIDIA's device files
     where they exist and the shader cache from `--shader-cache` required), no start without Landlock's `reads`, the
     GPU listing after Landlock and before the filter, in `ready`'s `devices`, a load onto the device `load` names
-    (the CPU when that fails, `backend` saying which), and no write filter. Tested by the row builder's unit tests
-    and the real-engine test built with `vulkan`, which runs the model on each GPU, confined
+    (the CPU when that fails, `backend` saying which), and of the write filter only its metadata half (design 2a:
+    Landlock has no right for a file's mode, owner, times or attributes; neither driver makes those calls under
+    `strace`). Tested by the row builder's unit tests, the filter's list per build, the refusal without Landlock
+    (test-mode Vulkan build at `--landlock-abi 0`), and the real-engine test built with `vulkan`, which runs the
+    model on each GPU, confined
 - [x] 3.2a The audit's conditions on `landlock` and `seccompiler` (#194; `supply-chain/reviews/sandbox.md` section
   6), met before the worker merges, each with its test first where it can have one:
   - L1: the worker never calls `landlock::Erratum::current()` (unsound on kernels that report an erratum 0.4.8 does
@@ -221,7 +224,8 @@ push-blocking tests (`nightly-performance`).
     `earful::worker::vulkan`: its environment (design 3's variables passed from the service's own, the two layer
     switches, the cache folder named to Mesa and NVIDIA), which `Spawn::env` sets after `env_clear()`, and the
     shader cache folder (`<cache home>/earful/shader-cache/<version>/`, mode 0700, other versions' removed without
-    following links, cleared on request or over 64 MiB, a link or file in its place replaced). Tested on agentbox's
+    following links, cleared on request, over 64 MiB or 10,000 entries, or when it cannot be measured, a link or
+    file at `earful/`, `shader-cache/` or the version's folder replaced). Tested on agentbox's
     Intel P630 (ANV) and Quadro M2200 (NVK)
   - Left for part 2: `variant::choose` over the worker builds with the Vulkan `ready` as the probe, the layouts,
     `hello`'s `backend`, the transcriber starting the Vulkan worker and clearing the cache in design 8's cases, the

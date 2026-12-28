@@ -45,6 +45,10 @@ pub fn environment(
 /// 2.6 MiB), so a worker cannot fill the disk across restarts.
 pub const CACHE_CAP: u64 = 64 * 1024 * 1024;
 
+/// And above this many entries (files and folders; the drivers wrote 126 for `tiny` on two GPUs), so a worker cannot
+/// fill the disk's inodes either.
+pub const CACHE_FILES: u64 = 10_000;
+
 /// `$XDG_CACHE_HOME`, or `~/.cache`; `None` when neither is an absolute path.
 pub fn cache_home() -> Option<PathBuf> {
     let absolute = |name: &str| {
@@ -82,11 +86,16 @@ impl ShaderCache {
         self.root.join(&self.version)
     }
 
-    /// Before a Vulkan worker starts: removes every other version's folder, clears this one when `clear` (after a GPU
-    /// crash or a worker that failed before `ready`, a change of Whisper model, or before a model outside the
-    /// catalogue) or when it holds more than [`CACHE_CAP`], and creates it, mode 0700. Its path.
+    /// Before a Vulkan worker starts: makes `earful/` and `shader-cache/` real folders (a link there is replaced,
+    /// never followed), removes every other version's folder, clears this one when `clear` (after a GPU crash or a
+    /// worker that failed before `ready`, a change of Whisper model, or before a model outside the catalogue), when it
+    /// holds more than [`CACHE_CAP`] bytes or [`CACHE_FILES`] entries, or when it cannot be measured, and creates it,
+    /// mode 0700. Its path.
     pub fn prepare(&self, clear: bool) -> io::Result<PathBuf> {
-        std::fs::create_dir_all(&self.root)?;
+        if let Some(earful) = self.root.parent() {
+            real_folder(earful)?;
+        }
+        real_folder(&self.root)?;
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
             if entry.file_name() != self.version.as_str() {
@@ -94,7 +103,9 @@ impl ShaderCache {
             }
         }
         let folder = self.folder();
-        if clear || size(&folder)? > CACHE_CAP {
+        let over = |(bytes, entries): (u64, u64)| bytes > CACHE_CAP || entries > CACHE_FILES;
+        // A tree it cannot measure (too deep for a path, unreadable) is cleared, so it cannot stop every later start.
+        if clear || measure(&folder).is_none_or(over) {
             remove(&folder)?;
         }
         match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
@@ -128,21 +139,45 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The bytes of the files beneath `path`, links not followed; 0 when there is nothing.
-fn size(path: &Path) -> io::Result<u64> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+/// `path` as a folder of its own: made mode 0700 if missing, and a link or anything else there removed first (the
+/// link itself, never what it points at).
+fn real_folder(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => return Ok(()),
+        Ok(_) => remove(path)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
-    };
-    if !meta.is_dir() {
-        return Ok(meta.len());
     }
-    let mut total = 0u64;
-    for entry in std::fs::read_dir(path)? {
-        total = total.saturating_add(size(&entry?.path())?);
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Its parent is missing: the cache home, which is the person's to have (a link there is theirs).
+            std::fs::create_dir_all(path)
+        }
+        other => other,
     }
-    Ok(total)
+}
+
+/// The bytes of the files beneath `path` and how many entries are beneath it, links not followed; `(0, 0)` when there
+/// is nothing; `None` when it cannot be read whole. It stops once past either cap.
+fn measure(path: &Path) -> Option<(u64, u64)> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some((0, 0)),
+        Err(_) => None,
+        Ok(meta) if !meta.is_dir() => Some((meta.len(), 0)),
+        Ok(_) => {
+            let (mut bytes, mut entries) = (0u64, 0u64);
+            for entry in std::fs::read_dir(path).ok()? {
+                let (b, e) = measure(&entry.ok()?.path())?;
+                bytes = bytes.saturating_add(b);
+                // The entry itself, and what is beneath it.
+                entries = entries.saturating_add(1).saturating_add(e);
+                if bytes > CACHE_CAP || entries > CACHE_FILES {
+                    break;
+                }
+            }
+            Some((bytes, entries))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,21 +217,19 @@ mod tests {
     }
 
     #[test]
-    fn the_worker_takes_every_variable_the_service_gives() {
-        // The worker refuses any other (earful-transcribe's `gpu::VULKAN_ENVIRONMENT`); the lists must agree.
-        let all = environment(|_| Some(OsString::from("/x")), Path::new("/c"));
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../earful-transcribe/src/gpu.rs"
-        ))
-        .unwrap();
-        for (name, _) in &all {
-            let quoted = format!("\"{}\"", name.to_str().unwrap());
-            assert!(
-                source.contains(&quoted),
-                "{quoted} is not in the worker's list"
-            );
-        }
+    fn the_worker_takes_exactly_the_variables_the_service_can_give() {
+        // The worker refuses any variable outside its list, and one it takes that the service never gives is a list
+        // out of step: both lists must be the same names.
+        let given: std::collections::BTreeSet<String> =
+            environment(|_| Some(OsString::from("/x")), Path::new("/c"))
+                .into_iter()
+                .map(|(name, _)| name.into_string().unwrap())
+                .collect();
+        let taken: std::collections::BTreeSet<String> = earful_transcribe::gpu::VULKAN_ENVIRONMENT
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(given, taken);
     }
 
     #[test]
@@ -260,6 +293,71 @@ mod tests {
         cache.prepare(false).unwrap();
         let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn a_link_at_earful_or_shader_cache_is_never_followed() {
+        for at in ["earful", "earful/shader-cache"] {
+            let home = Scratch::new("earful-shader-cache");
+            let theirs = home.join("theirs");
+            std::fs::create_dir(&theirs).unwrap();
+            std::fs::write(theirs.join("keep"), "keep").unwrap();
+            std::fs::create_dir(theirs.join("0.9.0")).unwrap();
+            if at != "earful" {
+                std::fs::create_dir(home.join("earful")).unwrap();
+            }
+            std::os::unix::fs::symlink(&theirs, home.join(at)).unwrap();
+            let cache = ShaderCache::new(&home, "1.0.0").unwrap();
+            let folder = cache.prepare(false).unwrap();
+            for real in ["earful", "earful/shader-cache", "earful/shader-cache/1.0.0"] {
+                let meta = std::fs::symlink_metadata(home.join(real)).unwrap();
+                assert!(
+                    meta.is_dir() && !meta.file_type().is_symlink(),
+                    "{at}: {real}"
+                );
+            }
+            assert_eq!(folder, home.join("earful/shader-cache/1.0.0"));
+            // What the link pointed at is left alone.
+            assert!(
+                theirs.join("keep").exists() && theirs.join("0.9.0").exists(),
+                "{at}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tree_it_cannot_measure_is_cleared_not_kept() {
+        use std::os::fd::AsRawFd;
+        let home = Scratch::new("earful-shader-cache");
+        let cache = ShaderCache::new(&home, "1.0.0").unwrap();
+        let folder = cache.prepare(false).unwrap();
+        // Folders nested past PATH_MAX, each made relative to the one above as a worker could: through the open
+        // folder's `/proc/self/fd` entry, so no path given is long.
+        let name = "d".repeat(200);
+        let mut dir = std::fs::File::open(&folder).unwrap();
+        for _ in 0..30 {
+            let next = format!("/proc/self/fd/{}/{name}", dir.as_raw_fd());
+            std::fs::create_dir(&next).unwrap();
+            dir = std::fs::File::open(&next).unwrap();
+        }
+        drop(dir);
+        assert_eq!(cache.prepare(false).unwrap(), folder);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "cleared");
+    }
+
+    #[test]
+    fn cleared_over_the_file_count_cap() {
+        let home = Scratch::new("earful-shader-cache");
+        let cache = ShaderCache::new(&home, "1.0.0").unwrap();
+        let folder = cache.prepare(false).unwrap();
+        for i in 0..CACHE_FILES {
+            std::fs::File::create(folder.join(i.to_string())).unwrap();
+        }
+        cache.prepare(false).unwrap();
+        assert!(folder.join("0").exists(), "kept at the cap");
+        std::fs::File::create(folder.join("one more")).unwrap();
+        cache.prepare(false).unwrap();
+        assert!(!folder.join("0").exists(), "cleared past it");
     }
 
     #[test]

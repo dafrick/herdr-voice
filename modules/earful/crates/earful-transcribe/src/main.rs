@@ -20,8 +20,8 @@ use earful_engine_ipc::message::{Confined, Device, IPC_VERSION, Ready, Sandbox};
 use earful_transcribe::landlock_rules::{self, Achieved};
 use earful_transcribe::{sandbox, seccomp, serve};
 
-/// What it achieved (design 4): the steps every kernel has, Landlock as the kernel enforced it, and the write filter
-/// in a CPU build; with the devices the Vulkan build found (design 8).
+/// What it achieved (design 4): the steps every kernel has, Landlock as the kernel enforced it, and the write filter's
+/// content half in a CPU build; with the devices the Vulkan build found (design 8).
 fn ready(confined: &Confinement) -> Ready {
     let mut list = vec![Confined::Descriptors, Confined::Privileges, Confined::Dumps];
     list.extend(confined.landlock.confined.iter().copied());
@@ -54,8 +54,8 @@ fn device(d: &transcribe_cpp::Device) -> Device {
     }
 }
 
-/// The write filter of design 2a: the CPU builds have it; the Vulkan build opens render nodes and the shader cache
-/// for writing, so it runs only with Landlock instead.
+/// The content half of design 2a's write filter: the CPU builds have it; the Vulkan build opens render nodes and the
+/// shader cache for writing, so it runs only with Landlock instead. Both keep the metadata half.
 fn writes() -> seccomp::Writes {
     if cfg!(feature = "vulkan") {
         seccomp::Writes::Allowed
@@ -99,8 +99,8 @@ fn confine_first() -> Result<(), String> {
 
 /// The rest that comes before any model, audio or driver code: tied to the service, no new privileges, no core
 /// dump, only its build's environment, Landlock while it still has one thread (design 2 step 6, design 4), in the
-/// Vulkan build the devices (step 7), and last the system call filter, with the write filter in a CPU build (design
-/// 2a). The Vulkan build runs only with Landlock's file rules (design 4).
+/// Vulkan build the devices (step 7), and last the system call filter, with the write filter's content half in a CPU
+/// build (design 2a). The Vulkan build runs only with Landlock's file rules (design 4).
 fn confine(command: &Command) -> Result<Confinement, String> {
     sandbox::tie_to_service(command.service)?;
     sandbox::no_new_privileges()?;
