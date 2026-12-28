@@ -3,4 +3,8 @@
 # (speech-transcription spec): it stays off (`transcribe::quiet_logging`), never routed anywhere.
 disallowed-methods = [
     { path = "transcribe_cpp::init_logging", reason = "library lines may hold transcript text; use transcribe::quiet_logging" },
+    # Condition L1 (supply-chain/reviews/sandbox.md section 6): unsound in landlock 0.4.8 on kernels that report an
+    # erratum it does not know, agentbox's included. Lifted by a delta audit of the landlock release that carries the
+    # fix (upstream #153).
+    { path = "landlock::Erratum::current", reason = "unsound in landlock 0.4.8 (condition L1); lifted by a delta audit of the release with upstream #153" },
 ]

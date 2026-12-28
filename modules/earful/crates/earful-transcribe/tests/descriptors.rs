@@ -24,10 +24,11 @@ fn descriptors_leaked_into_the_worker_are_closed() {
     let (mut second, second_leaked) = UnixStream::pair().unwrap();
     let child = Command::new("/bin/sh")
         .arg("-c")
-        .arg(r#"exec 5<"$0" 7>&1 8>&2 >/dev/null 2>/dev/null; exec /usr/bin/env -i "$0" --service-pid "$1" --test-script "$2""#)
+        .arg(r#"exec 5<"$0" 7>&1 8>&2 >/dev/null 2>/dev/null; exec /usr/bin/env -i "$0" --service-pid "$1" --models "$3" --test-script "$2""#)
         .arg(WORKER)
         .arg(std::process::id().to_string())
         .arg(&file.file)
+        .arg(&file.dir)
         .env_clear()
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::from(OwnedFd::from(first_leaked)))

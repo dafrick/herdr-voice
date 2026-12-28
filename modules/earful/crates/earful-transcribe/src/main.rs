@@ -3,32 +3,32 @@
     clippy::undocumented_unsafe_blocks,
     clippy::multiple_unsafe_ops_per_block
 )]
-//! `earful-transcribe`: the speech engine worker. The service starts it with its end of the channel as stdin and its
-//! own pid as `--service-pid`; nobody runs it by hand (ADR 0025). It confines itself first (design 2). Exit 0 after
+//! `earful-transcribe`: the speech engine worker. The service starts it with its end of the channel as stdin, its
+//! own pid as `--service-pid` and the models folder as `--models`; nobody runs it by hand (ADR 0025). It confines itself first (design 2). Exit 0 after
 //! `shutdown` or the end of the channel, 1 when it cannot run, cannot confine itself or the service broke the
 //! protocol, 2 for a wrong command line.
 
+use std::ffi::OsString;
 use std::os::fd::AsFd;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use earful_engine_ipc::message::{Confined, IPC_VERSION, Ready, Sandbox};
+use earful_transcribe::landlock_rules::{self, Achieved};
 use earful_transcribe::{sandbox, seccomp, serve};
 
-/// What it achieved (design 4); Landlock comes later (task 3.2).
-fn ready() -> Ready {
+/// What it achieved (design 4): the steps every kernel has, and Landlock as the kernel enforced it.
+fn ready(landlock: Achieved) -> Ready {
+    let mut confined = vec![Confined::Descriptors, Confined::Privileges, Confined::Dumps];
+    confined.extend(landlock.confined);
+    confined.extend([Confined::Syscalls, Confined::Writes]);
     Ready {
         version: env!("CARGO_PKG_VERSION").into(),
         ipc: IPC_VERSION,
         devices: vec![],
         sandbox: Sandbox {
-            confined: vec![
-                Confined::Descriptors,
-                Confined::Privileges,
-                Confined::Dumps,
-                Confined::Syscalls,
-                Confined::Writes,
-            ],
-            landlock_abi: None,
+            confined,
+            landlock_abi: landlock.abi,
         },
     }
 }
@@ -67,13 +67,22 @@ fn confine_first() -> Result<(), String> {
 }
 
 /// The rest that comes before any model, audio or driver code: tied to the service, no new privileges, no core
-/// dump, an empty environment, and last the system call filter with the write filter of a CPU build (design 2a).
-fn confine(service: u32) -> Result<(), String> {
-    sandbox::tie_to_service(service)?;
+/// dump, an empty environment, Landlock while it still has one thread (design 2 step 6, design 4), and last the
+/// system call filter with the write filter of a CPU build (design 2a).
+fn confine(command: &Command) -> Result<Achieved, String> {
+    sandbox::tie_to_service(command.service)?;
     sandbox::no_new_privileges()?;
     sandbox::no_core_dumps()?;
     sandbox::clean_environment()?;
-    seccomp::install(std::process::id(), seccomp::Writes::Refused)
+    let also_read = command.script_folder();
+    let landlock = landlock_rules::apply(
+        &command.models,
+        also_read.as_slice(),
+        command.landlock_cap,
+        sandbox::threads_in(Path::new("/proc/self/task")),
+    )?;
+    seccomp::install(std::process::id(), seccomp::Writes::Refused)?;
+    Ok(landlock)
 }
 
 fn main() -> ExitCode {
@@ -81,20 +90,20 @@ fn main() -> ExitCode {
         eprintln!("earful-transcribe: refusing to run: {message}");
         return ExitCode::from(1);
     }
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let result = match command(&args) {
-        Ok((service, rest)) => match confine(service) {
+        Ok(command) => match confine(&command) {
             #[cfg(feature = "test-mode")]
-            Ok(()) if rest.first().is_some_and(|arg| arg == "--self-test") => {
-                return self_test(service);
+            Ok(_) if command.engine == Engine::SelfTest => {
+                return self_test(command.service, &command.models);
             }
-            Ok(()) => match engine(rest) {
+            Ok(landlock) => match engine(&command.engine) {
                 Ok(mut engine) => std::io::stdin()
                     .as_fd()
                     .try_clone_to_owned()
                     .map_err(|e| format!("its channel: {e}"))
                     .and_then(|channel| {
-                        serve(channel, &mut *engine, ready()).map_err(|e| e.to_string())
+                        serve(channel, &mut *engine, ready(landlock)).map_err(|e| e.to_string())
                     }),
                 Err(refusal) => return refused(refusal),
             },
@@ -113,10 +122,10 @@ fn main() -> ExitCode {
 
 /// The sandbox self-test (design 12): the probes' lines on stdout, then exit without reading the channel.
 #[cfg(feature = "test-mode")]
-fn self_test(service: u32) -> ExitCode {
+fn self_test(service: u32, models: &Path) -> ExitCode {
     match std::io::stdin().as_fd().try_clone_to_owned() {
         Ok(channel) => {
-            earful_transcribe::self_test::run(&mut std::io::stdout(), service, &channel);
+            earful_transcribe::self_test::run(&mut std::io::stdout(), service, &channel, models);
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -131,23 +140,109 @@ fn refused(refusal: Refusal) -> ExitCode {
     ExitCode::from(if refusal.usage { 2 } else { 1 })
 }
 
-/// The service's pid, from `--service-pid <pid>` first on the command line, and the rest.
-fn command(args: &[std::ffi::OsString]) -> Result<(u32, &[std::ffi::OsString]), Refusal> {
-    let [flag, pid, rest @ ..] = args else {
-        return Err(usage("usage: earful-transcribe --service-pid <pid> ..."));
+/// The command line, read whole before any step that needs it: `--service-pid <pid>` first, `--models <folder>`,
+/// then in a test-mode build `--landlock-abi <n>` (at most that ABI, design 4) if given, and the engine's arguments.
+struct Command {
+    service: u32,
+    models: PathBuf,
+    landlock_cap: Option<u32>,
+    engine: Engine,
+}
+
+/// What it runs: transcribe.cpp, or in a test-mode build the test script or the self-test.
+#[derive(Debug, PartialEq, Eq)]
+enum Engine {
+    #[cfg(not(feature = "test-mode"))]
+    Transcribe,
+    #[cfg(feature = "test-mode")]
+    Script(PathBuf),
+    #[cfg(feature = "test-mode")]
+    SelfTest,
+}
+
+impl Command {
+    /// What it reads besides the models: the test script's folder, which holds its gates.
+    fn script_folder(&self) -> Vec<&Path> {
+        match &self.engine {
+            #[cfg(feature = "test-mode")]
+            Engine::Script(file) => vec![match file.parent() {
+                Some(folder) if !folder.as_os_str().is_empty() => folder,
+                _ => Path::new("."),
+            }],
+            _ => vec![],
+        }
+    }
+}
+
+const USAGE: &str = if cfg!(feature = "test-mode") {
+    "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] (--test-script <file> | --self-test)"
+} else {
+    "usage: earful-transcribe --service-pid <pid> --models <folder>"
+};
+
+fn unknown(arg: &OsString) -> Refusal {
+    usage(format!("unknown argument {}", arg.to_string_lossy()))
+}
+
+fn command(args: &[OsString]) -> Result<Command, Refusal> {
+    let [flag, pid, models_flag, models, rest @ ..] = args else {
+        return Err(usage(USAGE));
     };
     if flag != "--service-pid" {
-        return Err(usage(format!(
-            "unknown argument {}",
-            flag.to_string_lossy()
-        )));
+        return Err(unknown(flag));
     }
-    let pid = pid
+    let service = pid
         .to_str()
         .and_then(|pid| pid.parse::<u32>().ok())
         .filter(|&pid| pid > 0)
         .ok_or_else(|| usage(format!("not a pid: {}", pid.to_string_lossy())))?;
-    Ok((pid, rest))
+    if models_flag != "--models" {
+        return Err(unknown(models_flag));
+    }
+    let (landlock_cap, rest) = landlock_cap(rest)?;
+    Ok(Command {
+        service,
+        models: PathBuf::from(models),
+        landlock_cap,
+        engine: engine_args(rest)?,
+    })
+}
+
+#[cfg(feature = "test-mode")]
+fn landlock_cap(args: &[OsString]) -> Result<(Option<u32>, &[OsString]), Refusal> {
+    match args {
+        [flag, cap, rest @ ..] if flag == "--landlock-abi" => {
+            let cap = cap
+                .to_str()
+                .and_then(|cap| cap.parse::<u32>().ok())
+                .ok_or_else(|| usage(format!("not an ABI: {}", cap.to_string_lossy())))?;
+            Ok((Some(cap), rest))
+        }
+        _ => Ok((None, args)),
+    }
+}
+
+#[cfg(not(feature = "test-mode"))]
+fn landlock_cap(args: &[OsString]) -> Result<(Option<u32>, &[OsString]), Refusal> {
+    Ok((None, args))
+}
+
+#[cfg(feature = "test-mode")]
+fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
+    match args {
+        [flag] if flag == "--self-test" => Ok(Engine::SelfTest),
+        [flag, file] if flag == "--test-script" => Ok(Engine::Script(PathBuf::from(file))),
+        [arg, ..] => Err(unknown(arg)),
+        [] => Err(usage(USAGE)),
+    }
+}
+
+#[cfg(not(feature = "test-mode"))]
+fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
+    match args.first() {
+        Some(arg) => Err(unknown(arg)),
+        None => Ok(Engine::Transcribe),
+    }
 }
 
 /// Why it cannot start: a wrong command line (`usage`), or a script it cannot read.
@@ -163,35 +258,23 @@ fn usage(message: impl Into<String>) -> Refusal {
     }
 }
 
-/// The engine the command line asks for: a test-mode build takes `--test-script <file>` (or `--self-test`, above), a
-/// release build nothing and runs transcribe.cpp.
+/// The engine the command line asked for: in a test-mode build the test script's, read now, inside Landlock (its
+/// folder is one the worker may read); in a release build transcribe.cpp.
 #[cfg(feature = "test-mode")]
-fn engine(args: &[std::ffi::OsString]) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
-    let [flag, file] = args else {
-        return Err(usage(
-            "usage: earful-transcribe --service-pid <pid> --test-script <file>",
-        ));
+fn engine(engine: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
+    let Engine::Script(file) = engine else {
+        return Err(usage(USAGE));
     };
-    if flag != "--test-script" {
-        return Err(usage(format!(
-            "unknown argument {}",
-            flag.to_string_lossy()
-        )));
-    }
-    let script =
-        earful_script::Script::load(std::path::Path::new(file)).map_err(|message| Refusal {
-            usage: false,
-            message,
-        })?;
+    let script = earful_script::Script::load(file).map_err(|message| Refusal {
+        usage: false,
+        message,
+    })?;
     Ok(Box::new(earful_transcribe::script::Scripted::new(
         script.transcripts,
     )))
 }
 
 #[cfg(not(feature = "test-mode"))]
-fn engine(args: &[std::ffi::OsString]) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
-    if let Some(arg) = args.first() {
-        return Err(usage(format!("unknown argument {}", arg.to_string_lossy())));
-    }
+fn engine(_: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
     Ok(Box::new(earful_transcribe::Transcribe::new()))
 }

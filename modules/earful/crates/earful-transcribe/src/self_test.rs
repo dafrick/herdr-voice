@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::path::Path;
 use std::process::Command;
 
 use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit};
@@ -26,8 +27,12 @@ fn errno(e: rustix::io::Errno) -> io::Error {
     io::Error::from_raw_os_error(e.raw_os_error())
 }
 
-/// Runs every probe, writing to `out`; `service` is the service's pid, `channel` the worker's end of the channel.
-pub fn run(out: &mut impl Write, service: u32, channel: &OwnedFd) {
+/// The file the self-test reads in the models folder; the test puts it there.
+pub const MODEL: &str = "self-test-model";
+
+/// Runs every probe, writing to `out`; `service` is the service's pid, `channel` the worker's end of the channel,
+/// `models` the models folder, which holds [`MODEL`].
+pub fn run(out: &mut impl Write, service: u32, channel: &OwnedFd, models: &Path) {
     let pid = |raw: u32| Pid::from_raw(raw as i32).expect("a pid");
     let own = std::process::id();
     let probes: Vec<Probe<'_>> = vec![
@@ -123,14 +128,23 @@ pub fn run(out: &mut impl Write, service: u32, channel: &OwnedFd) {
             "open /dev/tty",
             Box::new(|| File::open("/dev/tty").map(drop)),
         ),
+        // Landlock (design 4): the models folder's files only, and not even its listing.
+        (
+            "read a file outside its folders",
+            Box::new(|| std::fs::read("/etc/passwd").map(drop)),
+        ),
+        (
+            "list the models folder",
+            Box::new(|| std::fs::read_dir(models).map(drop)),
+        ),
         // Allowed.
         (
             "signal itself",
             Box::new(move || rustix::process::test_kill_process(pid(own)).map_err(errno)),
         ),
         (
-            "read a file",
-            Box::new(|| File::open("/proc/self/exe").map(drop)),
+            "read a file in the models folder",
+            Box::new(|| std::fs::read(models.join(MODEL)).map(drop)),
         ),
         (
             "start a thread",

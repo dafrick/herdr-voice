@@ -36,6 +36,8 @@ impl Worker {
         let child = Command::new(WORKER)
             .arg("--service-pid")
             .arg(std::process::id().to_string())
+            .arg("--models")
+            .arg(script.parent().unwrap())
             .arg("--test-script")
             .arg(script)
             .env_clear()
@@ -199,10 +201,21 @@ fn the_worker_refuses_a_script_it_cannot_read_and_unknown_arguments() {
             .unwrap()
             .code()
     };
+    let models = std::env::temp_dir();
+    let models = models.to_str().unwrap();
     assert_eq!(
-        status(&["--test-script", "/nonexistent/script.json"]),
+        status(&[
+            "--models",
+            models,
+            "--test-script",
+            "/nonexistent/script.json"
+        ]),
         Some(1)
     );
-    assert_eq!(status(&["--colour"]), Some(2));
-    assert_eq!(status(&[]), Some(2), "a test-mode worker needs its script");
+    assert_eq!(status(&["--models", models, "--colour"]), Some(2));
+    assert_eq!(
+        status(&["--models", models]),
+        Some(2),
+        "a test-mode worker needs its script"
+    );
 }
