@@ -33,6 +33,8 @@ pub fn worker(file: &std::path::Path, models: PathBuf) -> Result<crate::worker::
         args: vec!["--test-script".into(), file.into()],
         version: env!("CARGO_PKG_VERSION").into(),
         policy: crate::worker::Policy::Scripted,
+        clock: Arc::new(crate::worker::clock::RealClock::new()),
+        stderr: Arc::new(|line: &str| eprintln!("{line}")),
     })
 }
 

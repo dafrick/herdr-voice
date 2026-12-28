@@ -1,19 +1,32 @@
-//! The service's [`Transcriber`] over the worker (isolate-speech-engine task 4.1, design 1, 7): one thread of the
-//! service owns the worker, starts it on first use and again after it died, sends it the model with its open file,
-//! and runs each request as one whole job. Policy stays here: the energy gate before the worker, the voice activity
-//! model's file, the language an English-only model is held to, the initial prompt from the vocabulary, and the
-//! per-segment no-speech rule on what comes back. Test mode's scripted worker has no model and no policy
-//! ([`Policy::Scripted`]): its results go through as the script gives them.
+//! The service's [`Transcriber`] over the worker (isolate-speech-engine tasks 4.1, 4.2; design 1, 7, 10): one thread
+//! of the service owns the worker, starts it at the first request (or, under [`Policy::Engine`], the first preload)
+//! and again after it died, sends it the model with its open file, and runs each request as one whole job. Policy
+//! stays here: the energy gate before the worker, the voice activity model's file, the language an English-only
+//! model is held to, the initial prompt from the vocabulary, and the per-segment no-speech rule on what comes back.
+//! Test mode's scripted worker has no model and no policy ([`Policy::Scripted`]): its results go through as the
+//! script gives them.
+//!
+//! What design 10 asks when the worker fails: a load, a job and `ready` each have a deadline, past which the worker
+//! is killed ("took too long"); a crash ends its job ("stopped"), and a worker that died while idle is replaced
+//! before the next request rather than failing it. After two crashes in a row each start waits longer (1 s, 2 s, 4 s
+//! up to 30 s), and a job that finishes resets that; a dictation that would wait past its own deadline fails at once
+//! ("keeps stopping"). Crashes and protocol violations (not deadlines, not a reply over the text or segment budget)
+//! are charged to the model file loading or the job's Whisper model, and three in a row refuse that file until it
+//! changes. A misuse of the protocol is the service's bug and is none of these.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
 
 use earful_engine_ipc::message::{Begin, FileKey, Mode, Role};
 
-use super::{GRACE, SegmentResult, Spawn, Supervisor, Worker, WorkerError, key};
+use super::clock::Clock;
+use super::{
+    GRACE, POLL, READY_WITHIN, SegmentResult, Spawn, Supervisor, Worker, WorkerError, key,
+};
 use crate::transcribe::{
     CheckedFile, Language, Request, TranscribeError, Transcriber, Transcript, Vad, initial_prompt,
     known_language, silence, vad,
@@ -25,10 +38,13 @@ pub enum Policy {
     /// Earful's: the energy gate, the voice activity model, the language rule, the prompt and the no-speech rule.
     Engine,
     /// Test mode's scripted worker: no model is loaded and the results are the script's, as the in-process scripted
-    /// transcriber gave them.
+    /// transcriber gave them. A preload does nothing, so the worker starts at the first request.
     #[cfg(any(test, feature = "test-mode"))]
     Scripted,
 }
+
+/// Where the worker's stderr lines go, cleaned: the service's log, or a test.
+pub type Lines = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// How to start the worker.
 #[derive(Clone)]
@@ -42,31 +58,78 @@ pub struct Setup {
     /// The Earful version the worker must report.
     pub version: String,
     pub policy: Policy,
+    /// The clock the deadlines and the backoff run on.
+    pub clock: Arc<dyn Clock>,
+    /// Where each worker's stderr goes.
+    pub stderr: Lines,
 }
 
-/// How often the worker was started and how many models it was sent.
+/// How often the worker was started and how many models it was sent, and the last one's pid.
 #[derive(Debug, Default)]
 struct Counts {
     starts: AtomicU64,
     loads: AtomicU64,
+    pid: AtomicU32,
 }
 
 enum Job {
     Preload(CheckedFile),
     Run(Request, Sender<Result<Transcript, TranscribeError>>),
+    /// The service stops: `shutdown`, the kill after the grace, and then the thread ends.
+    Stop(Sender<()>),
 }
 
-/// The [`Transcriber`] whose engine is the worker. Dropping it ends its thread, which kills the worker.
+/// The deadline of a load: a floor, and a time per MiB of the file, so a large model on a slow disk still loads.
+pub fn load_within(bytes: u64) -> Duration {
+    Duration::from_secs(30)
+        + Duration::from_millis(250) * u32::try_from(bytes >> 20).unwrap_or(u32::MAX)
+}
+
+/// The deadline of a job, from before its audio is sent: the audio's length times a slow real-time factor that
+/// grows with the Whisper model's size (`base`, then `small`, `turbo`, the large models; sized for the baseline
+/// build on two threads), at least 30 s.
+pub fn job_within(samples: usize, model_bytes: u64) -> Duration {
+    let mib = model_bytes >> 20;
+    let factor = match mib {
+        0..=200 => 3,
+        201..=1024 => 6,
+        1025..=2048 => 10,
+        _ => 15,
+    };
+    let audio = Duration::from_millis(samples as u64 / 16);
+    (audio * factor).max(Duration::from_secs(30))
+}
+
+/// The test-mode worker's deadlines for `ready` and a job: its script's gates hold either for up to two minutes
+/// (`start_until`, a transcript's `until`), so they are past that.
+#[cfg(any(test, feature = "test-mode"))]
+const SCRIPTED_WITHIN: Duration = Duration::from_secs(180);
+
+/// How long a start waits after `crashes` crashes in a row: nothing after one, then 1 s, 2 s, 4 s, up to 30 s.
+pub fn backoff(crashes: u32) -> Duration {
+    match crashes {
+        0 | 1 => Duration::ZERO,
+        n => Duration::from_secs(1u64 << (n - 2).min(5)).min(Duration::from_secs(30)),
+    }
+}
+
+/// Charges to one file, in a row, after which it is refused.
+const CHARGES: u32 = 3;
+
+/// The [`Transcriber`] whose engine is the worker. Dropping it sends the worker `shutdown` and waits the grace.
 pub struct WorkerTranscriber {
     jobs: Sender<Job>,
     counts: Arc<Counts>,
+    clock: Arc<dyn Clock>,
 }
 
 impl WorkerTranscriber {
-    /// A transcriber that starts its worker as `setup` says, when first needed.
+    /// A transcriber that starts its worker as `setup` says, when first needed: at the first preload under
+    /// [`Policy::Engine`], at the first request under the scripted policy, which ignores a preload.
     pub fn new(setup: Setup) -> std::io::Result<WorkerTranscriber> {
         let supervisor = Supervisor::new()?;
         let counts = Arc::new(Counts::default());
+        let clock = Arc::clone(&setup.clock);
         let (jobs, queue) = mpsc::channel();
         let mut owner = Owner {
             setup,
@@ -74,11 +137,18 @@ impl WorkerTranscriber {
             counts: Arc::clone(&counts),
             worker: None,
             loaded: Vec::new(),
+            crashes: 0,
+            retry_at: None,
+            charges: Charges::default(),
         };
         std::thread::Builder::new()
             .name("earful-worker-owner".into())
             .spawn(move || owner.serve(&queue))?;
-        Ok(WorkerTranscriber { jobs, counts })
+        Ok(WorkerTranscriber {
+            jobs,
+            counts,
+            clock,
+        })
     }
 
     /// How many workers were started.
@@ -90,6 +160,11 @@ impl WorkerTranscriber {
     pub fn loads(&self) -> u64 {
         self.counts.loads.load(Ordering::SeqCst)
     }
+
+    /// The pid of the worker started last, if any was.
+    pub fn last_pid(&self) -> Option<u32> {
+        Some(self.counts.pid.load(Ordering::SeqCst)).filter(|&pid| pid != 0)
+    }
 }
 
 impl Transcriber for WorkerTranscriber {
@@ -97,12 +172,43 @@ impl Transcriber for WorkerTranscriber {
         let _ = self.jobs.send(Job::Preload(model.clone()));
     }
 
+    /// A cancel ends the request at once (design 11): the owner thread goes on waiting the grace for the worker's
+    /// answer, and kills it past that, while the caller has its answer already.
     fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
+        let cancel = request.cancel.clone();
         let (tx, rx) = mpsc::channel();
         if self.jobs.send(Job::Run(request, tx)).is_err() {
             return Err(stopped());
         }
-        rx.recv().unwrap_or_else(|_| Err(stopped()))
+        loop {
+            match rx.recv_timeout(POLL) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => {
+                    return Err(TranscribeError::Cancelled);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
+            }
+        }
+    }
+}
+
+impl Drop for WorkerTranscriber {
+    /// At idle exit and stop (design 10): `shutdown`, and the kill after the grace. The wait gives up after the
+    /// grace, as when a job still holds the thread up; the worker then dies with the service, by its parent-death
+    /// signal.
+    fn drop(&mut self) {
+        let (done, stopped) = mpsc::channel();
+        if self.jobs.send(Job::Stop(done)).is_err() {
+            return;
+        }
+        let until = self.clock.now() + GRACE;
+        loop {
+            match stopped.recv_timeout(POLL) {
+                Err(RecvTimeoutError::Timeout) if self.clock.now() < until => {}
+                _ => return,
+            }
+        }
     }
 }
 
@@ -127,6 +233,36 @@ struct Owner {
     worker: Option<Worker>,
     /// What the worker holds, and whether each is multilingual.
     loaded: Vec<(Held, bool)>,
+    /// Crashes (and deadlines) since the last job that finished.
+    crashes: u32,
+    /// No start before this time on the clock (the backoff).
+    retry_at: Option<Duration>,
+    /// Crashes charged to each file identity, in a row.
+    charges: Charges,
+}
+
+/// Crashes charged to each file identity, in a row; few files, so a list.
+#[derive(Debug, Default)]
+struct Charges(Vec<(FileKey, u32)>);
+
+impl Charges {
+    fn add(&mut self, file: FileKey) {
+        match self.0.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, n)) => *n += 1,
+            None => self.0.push((file, 1)),
+        }
+    }
+
+    fn of(&self, file: FileKey) -> u32 {
+        self.0
+            .iter()
+            .find(|(f, _)| *f == file)
+            .map_or(0, |&(_, n)| n)
+    }
+
+    fn clear(&mut self, file: FileKey) {
+        self.0.retain(|(f, _)| *f != file);
+    }
 }
 
 impl Owner {
@@ -135,24 +271,59 @@ impl Owner {
             match job {
                 Job::Preload(model) => {
                     if self.setup.policy == Policy::Engine {
-                        let _ = self.whisper(&model);
+                        let _ = self.whisper(&model, None);
                     }
                 }
                 Job::Run(request, reply) => {
                     let _ = reply.send(self.transcribe(&request));
                 }
+                Job::Stop(done) => {
+                    if let Some(worker) = self.worker.take() {
+                        let _ = worker.shutdown();
+                    }
+                    let _ = done.send(());
+                    return;
+                }
             }
         }
     }
 
-    /// The running worker, started first when there is none.
-    fn worker(&mut self) -> Result<&mut Worker, TranscribeError> {
+    fn now(&self) -> Duration {
+        self.setup.clock.now()
+    }
+
+    /// The running worker. A worker that exited while idle is replaced first; a new one starts after the backoff,
+    /// which a request waits out until `until` (its own deadline) and a preload (`None`) does not wait for.
+    fn worker(&mut self, until: Option<Duration>) -> Result<&mut Worker, TranscribeError> {
+        if let Some(worker) = self.worker.as_mut()
+            && worker.exited()
+        {
+            eprintln!(
+                "earful: warning: the speech engine stopped while idle; it starts again for the next dictation"
+            );
+            self.worker = None;
+            self.loaded.clear();
+            self.crashed(None, true);
+        }
         if self.worker.is_none() {
+            if let Some(at) = self.retry_at
+                && self.now() < at
+            {
+                if until.is_none_or(|until| at > until) {
+                    return Err(TranscribeError::Inference(
+                        "the speech engine keeps stopping".into(),
+                    ));
+                }
+                while self.now() < at {
+                    std::thread::sleep(POLL);
+                }
+            }
             let binary = self
                 .setup
                 .binary
                 .clone()
                 .map_err(|why| start_failed(&why))?;
+            let lines = Arc::clone(&self.setup.stderr);
             let spawn = Spawn {
                 binary,
                 models: self.setup.models.clone(),
@@ -160,21 +331,64 @@ impl Owner {
                 version: self.setup.version.clone(),
                 stats: false,
                 grace: GRACE,
-                stderr: Box::new(|line: &str| eprintln!("{line}")),
+                stderr: Box::new(move |line: &str| lines(line)),
+                clock: Arc::clone(&self.setup.clock),
+                ready_within: self.ready_within(),
             };
-            let worker = Worker::start(&self.supervisor, spawn)
-                .map_err(|e| TranscribeError::Inference(e.to_string()))?;
-            self.counts.starts.fetch_add(1, Ordering::SeqCst);
-            self.loaded.clear();
-            self.worker = Some(worker);
+            match Worker::start(&self.supervisor, spawn) {
+                Ok(worker) => {
+                    self.counts.starts.fetch_add(1, Ordering::SeqCst);
+                    self.counts.pid.store(worker.pid(), Ordering::SeqCst);
+                    self.loaded.clear();
+                    self.worker = Some(worker);
+                }
+                Err(e) => {
+                    self.failed(&e, None);
+                    return Err(TranscribeError::Inference(e.to_string()));
+                }
+            }
         }
         self.worker
             .as_mut()
             .ok_or_else(|| start_failed("no worker"))
     }
 
-    /// After a failure: a worker that was killed is dropped, so the next request starts another.
-    fn forget_if_killed(&mut self) {
+    fn ready_within(&self) -> Duration {
+        match self.setup.policy {
+            Policy::Engine => READY_WITHIN,
+            #[cfg(any(test, feature = "test-mode"))]
+            Policy::Scripted => SCRIPTED_WITHIN,
+        }
+    }
+
+    /// A crash, or a deadline that passed (`charged` false): it counts for the backoff, and a crash charged to
+    /// `file` counts towards that file's refusal.
+    fn crashed(&mut self, file: Option<FileKey>, charged: bool) {
+        self.crashes += 1;
+        let wait = backoff(self.crashes);
+        self.retry_at = (!wait.is_zero()).then(|| self.setup.clock.deadline(wait));
+        if charged && let Some(file) = file {
+            self.charges.add(file);
+        }
+    }
+
+    /// After a failed request: what it counts as (design 10), and a worker that was killed is dropped, so the next
+    /// request starts another.
+    fn failed(&mut self, error: &WorkerError, file: Option<FileKey>) {
+        match error {
+            // A reply over the text or segment budget is not the file's fault (a repetition loop on a good model).
+            WorkerError::Violation(v) => self.crashed(file, v.is_gpu_crash()),
+            WorkerError::Write(_) => self.crashed(file, true),
+            WorkerError::TimedOut(_) => self.crashed(None, false),
+            // The service's own bug, a file changed under the load, a start that could not happen, or the engine's
+            // own answer: none is a crash.
+            WorkerError::Misuse(_)
+            | WorkerError::Changed
+            | WorkerError::Start(_)
+            | WorkerError::LoadFailed(_)
+            | WorkerError::Failed(_)
+            | WorkerError::Cancelled => {}
+        }
         if self.worker.as_ref().is_some_and(Worker::killed) {
             self.worker = None;
             self.loaded.clear();
@@ -182,37 +396,52 @@ impl Owner {
     }
 
     /// Sends `model` for `role` unless the worker holds it; whether it is multilingual (always false for the voice
-    /// activity model).
+    /// activity model), and the file's identity.
     fn load(
         &mut self,
         role: Role,
         model: &CheckedFile,
         threads: u32,
-    ) -> Result<bool, TranscribeError> {
+        until: Option<Duration>,
+    ) -> Result<(bool, FileKey), TranscribeError> {
         // The open file that was checked: the engine reads it, not whatever is at the path by then (design 7).
         let opened = model.open()?;
+        let file = key(opened.id());
         let held = Held {
             role,
-            file: key(opened.id()),
+            file,
             device: None,
             threads,
         };
-        if let Some(&(_, multilingual)) = self.loaded.iter().find(|(h, _)| *h == held) {
-            return Ok(multilingual);
-        }
-        let loaded = self.worker()?.load(role, &opened, None, threads);
-        self.forget_if_killed();
         let load_error = |message: String| TranscribeError::Load {
             model: model.path.clone(),
             message,
         };
+        if self.charges.of(file) >= CHARGES {
+            return Err(load_error(
+                "the speech engine stopped three times in a row with this file; reinstall the model".into(),
+            ));
+        }
+        if let Some(&(_, multilingual)) = self.loaded.iter().find(|(h, _)| *h == held) {
+            return Ok((multilingual, file));
+        }
+        let loaded = self
+            .worker(until)?
+            .load(role, &opened, None, threads, load_within(file.size));
+        if let Err(e) = &loaded {
+            self.failed(e, Some(file));
+        }
         match loaded {
             Ok(loaded) => {
                 self.counts.loads.fetch_add(1, Ordering::SeqCst);
                 // One model per role: the worker drops the old one first.
                 self.loaded.retain(|(h, _)| h.role != role);
                 self.loaded.push((held, loaded.multilingual));
-                Ok(loaded.multilingual)
+                // The voice activity model's crashes come at its load, so a load that works clears them.
+                if role == Role::Vad {
+                    self.charges.clear(file);
+                }
+                Ok((loaded.multilingual, file))
             }
             Err(WorkerError::LoadFailed(message)) => Err(load_error(message)),
             Err(WorkerError::Changed) => Err(load_error(
@@ -222,10 +451,14 @@ impl Owner {
         }
     }
 
-    /// The Whisper model, sent unless held; whether it is multilingual.
-    fn whisper(&mut self, model: &CheckedFile) -> Result<bool, TranscribeError> {
+    /// The Whisper model, sent unless held; whether it is multilingual, and its file.
+    fn whisper(
+        &mut self,
+        model: &CheckedFile,
+        until: Option<Duration>,
+    ) -> Result<(bool, FileKey), TranscribeError> {
         let threads = u32::try_from(crate::transcribe::threads()).unwrap_or(1);
-        self.load(Role::Whisper, model, threads)
+        self.load(Role::Whisper, model, threads, until)
     }
 
     fn transcribe(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
@@ -239,20 +472,35 @@ impl Owner {
         }
     }
 
-    /// One whole job; the worker is dropped when it died with it.
+    /// One whole job, within `within` from now; `whisper` is the file a crash is charged to.
     fn job(
         &mut self,
         begin: Begin,
         audio: &[f32],
         request: &Request,
+        within: Duration,
+        whisper: Option<FileKey>,
     ) -> Result<Vec<SegmentResult>, TranscribeError> {
         // Back to the 16-bit samples the recording was made of (`Recording::to_f32`'s inverse).
         let samples: Vec<i16> = audio
             .iter()
             .map(|&s| crate::audio::convert::to_i16(s))
             .collect();
-        let ran = self.worker()?.run(begin, &samples, &request.cancel);
-        self.forget_if_killed();
+        let until = self.now() + within;
+        let ran = self
+            .worker(Some(until))?
+            .run(begin, &samples, &request.cancel, within);
+        match &ran {
+            Ok(_) => {
+                // A job that finishes resets the backoff and its model's charges.
+                self.crashes = 0;
+                self.retry_at = None;
+                if let Some(file) = whisper {
+                    self.charges.clear(file);
+                }
+            }
+            Err(e) => self.failed(e, whisper),
+        }
         ran.map_err(|e| match e {
             WorkerError::Cancelled => TranscribeError::Cancelled,
             WorkerError::Failed(message) => TranscribeError::Inference(message),
@@ -278,7 +526,8 @@ impl Owner {
                 true
             }
         };
-        let multilingual = self.whisper(&request.model)?;
+        let until = self.now() + job_within(request.audio.len(), 0);
+        let (multilingual, whisper) = self.whisper(&request.model, Some(until))?;
         // An English-only model always transcribes English (speech-transcription spec, "Language").
         let language = match (&request.language, multilingual) {
             (_, false) => Some("en".to_owned()),
@@ -297,7 +546,8 @@ impl Owner {
             prompt: initial_prompt(&request.vocabulary),
             vad,
         };
-        let results = self.job(begin, &request.audio, request)?;
+        let within = job_within(request.audio.len(), whisper.size);
+        let results = self.job(begin, &request.audio, request, within, Some(whisper))?;
         // The per-segment rule measures each segment against the sound threshold of the whole recording.
         let threshold = silence::sound_threshold(&request.audio);
         let Some(SegmentResult::Speech(segment)) = results.into_iter().next() else {
@@ -330,7 +580,8 @@ impl Owner {
                     .into(),
             });
         }
-        self.load(Role::Vad, file, 1).map(drop)
+        let until = self.now() + load_within(0);
+        self.load(Role::Vad, file, 1, Some(until)).map(drop)
     }
 
     #[cfg(any(test, feature = "test-mode"))]
@@ -348,7 +599,11 @@ impl Owner {
         } else {
             &request.audio
         };
-        match self.job(begin, audio, request)?.into_iter().next() {
+        match self
+            .job(begin, audio, request, SCRIPTED_WITHIN, None)?
+            .into_iter()
+            .next()
+        {
             // The scripted worker sends a line a piece, since a reply holds no control characters.
             Some(SegmentResult::Speech(segment)) => Ok(Transcript::Text(
                 segment
@@ -365,4 +620,97 @@ impl Owner {
 
 fn start_failed(why: &str) -> TranscribeError {
     TranscribeError::Inference(format!("the speech engine could not start: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::clock::FakeClock;
+    use earful_engine_ipc::Violation;
+
+    fn owner(clock: Arc<FakeClock>) -> Owner {
+        Owner {
+            setup: Setup {
+                binary: Err("no worker in these tests".into()),
+                models: PathBuf::from("/nonexistent"),
+                args: vec![],
+                version: String::new(),
+                policy: Policy::Engine,
+                clock,
+                stderr: Arc::new(|_: &str| {}),
+            },
+            supervisor: Supervisor::new().unwrap(),
+            counts: Arc::new(Counts::default()),
+            worker: None,
+            loaded: Vec::new(),
+            crashes: 0,
+            retry_at: None,
+            charges: Charges::default(),
+        }
+    }
+
+    fn file(ino: u64) -> FileKey {
+        FileKey {
+            dev: 1,
+            ino,
+            size: 10,
+            ctime: 0,
+            ctime_nsec: 0,
+            mtime: 0,
+            mtime_nsec: 0,
+        }
+    }
+
+    #[test]
+    fn starts_back_off_after_two_crashes_in_a_row_up_to_half_a_minute() {
+        let waits: Vec<u64> = (0..10).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(waits, [0, 0, 1, 2, 4, 8, 16, 30, 30, 30]);
+    }
+
+    #[test]
+    fn crashes_and_violations_are_charged_but_deadlines_budgets_and_misuse_are_not() {
+        let mut o = owner(Arc::new(FakeClock::new()));
+        let f = file(1);
+        o.failed(&WorkerError::Misuse("a bug of the service's"), Some(f));
+        o.failed(&WorkerError::Changed, Some(f));
+        o.failed(&WorkerError::LoadFailed("not a model".into()), Some(f));
+        assert_eq!((o.crashes, o.charges.of(f)), (0, 0), "none is a crash");
+        o.failed(&WorkerError::TimedOut("job"), Some(f));
+        o.failed(&WorkerError::Violation(Violation::TooMuchText), Some(f));
+        o.failed(&WorkerError::Violation(Violation::TooManySegments), Some(f));
+        assert_eq!(
+            (o.crashes, o.charges.of(f)),
+            (3, 0),
+            "they count for the backoff only"
+        );
+        o.failed(&WorkerError::Violation(Violation::NotReady), Some(f));
+        o.failed(
+            &WorkerError::Write(std::io::Error::other("broken pipe")),
+            Some(f),
+        );
+        assert_eq!((o.crashes, o.charges.of(f)), (5, 2));
+        assert_eq!(o.charges.of(file(2)), 0, "only that file");
+    }
+
+    #[test]
+    fn a_dictation_does_not_wait_for_the_backoff_past_its_deadline_and_a_preload_never_waits() {
+        let clock = Arc::new(FakeClock::new());
+        let mut o = owner(Arc::clone(&clock));
+        for _ in 0..7 {
+            o.crashed(None, false);
+        }
+        let wait = backoff(7);
+        let keeps = Err(TranscribeError::Inference(
+            "the speech engine keeps stopping".into(),
+        ));
+        let until = clock.now() + wait / 2;
+        assert_eq!(o.worker(Some(until)).map(drop), keeps);
+        assert_eq!(o.worker(None).map(drop), keeps);
+        // Past the backoff the start is tried (and fails here, for want of a worker binary).
+        clock.advance(wait);
+        assert_eq!(
+            o.worker(None).map(drop),
+            Err(start_failed("no worker in these tests"))
+        );
+    }
 }
