@@ -280,3 +280,22 @@ fn the_worker_faults_parse_with_their_gates_beside_the_script() {
         .is_err()
     );
 }
+
+#[test]
+fn an_unknown_worker_field_or_fault_is_refused() {
+    for worker in [
+        r#"{"start_untill": "go"}"#,
+        r#"{"faults": [{"at": "run", "fault": "abort", "once": true}]}"#,
+        r#"{"faults": [{"at": "run", "fault": "explode"}]}"#,
+    ] {
+        let json = format!(r#"{{"version": 1, "worker": {worker}}}"#);
+        assert!(Script::parse(&json, Path::new("/x")).is_err(), "{worker}");
+    }
+    assert_eq!(
+        parse(r#"{"version": 1, "worker": {"faults": [{"at": "shutdown", "fault": "hang"}]}}"#)
+            .worker
+            .faults[0]
+            .at,
+        WorkerStep::Shutdown
+    );
+}

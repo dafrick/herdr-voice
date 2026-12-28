@@ -835,17 +835,17 @@ Test-first, as every change here:
   bound, unknown kinds, broken UTF-8, out-of-order replies, times outside the audio, too much text, a descriptor on
   a frame that is not `load`, two descriptors, a truncated control message; a fuzz target for the service's
   reader.
-- **A test-mode worker.** `earful-transcribe` built with `test-mode` runs the test script's scripted engine instead
-  of transcribe.cpp, behind the real channel and the real sandbox. It reads the script's types from
-  `earful-script` (decision 1), so it does not link the service. The script can make it crash with `abort()` at a
-  given step (start, load, run), hang, exit, send a malformed or oversized reply, write a flood or escape sequences
-  to stderr, or start slowly. Test mode (journeys, ADR 0021) then runs through the worker too, so every journey
-  crosses the process boundary. The script's `worker` holds these cues: `start_until`, a gate before `ready`, and
-  `faults`, each with its step (`start`, `load`, `run`), its fault (`abort`, `hang`, `exit`, `malformed_reply`,
-  `oversized_reply`, `stderr_flood`, `stderr_escapes`) and an optional `unless` file that skips it once it exists,
-  so a test lets the next worker through. Each writes a line to stderr when it is reached, so tests wait for that
-  and never for time. The test script must be an absolute path whose folder, through `..` and links, is not the
-  root, since the worker may read that folder.
+- **A test-mode worker.** `earful-transcribe` built with `test-mode` runs the test script's scripted engine instead of
+  transcribe.cpp, behind the real channel and the real sandbox. It reads the script's types from `earful-script`
+  (decision 1), so it does not link the service. The script can make it crash with `abort()` at a given step (start,
+  load, run), hang, exit, send a malformed or oversized reply, write a flood or escape sequences to stderr, or start
+  slowly. Test mode (journeys, ADR 0021) then runs through the worker too, so every journey crosses the process
+  boundary. The script's `worker` holds these cues: `start_until`, a gate before `ready`, and `faults`, each with its
+  step (`start`, `load`, `run`, or `shutdown` while idle), its fault (`abort`, `hang`, `exit`, `malformed_reply`,
+  `oversized_reply`, `stderr_flood`, `stderr_escapes`) and an optional `unless` file that skips it once it exists, so a
+  test lets the next worker through. Each writes a line to stderr when it is reached, so tests wait for that and never
+  for time. The test script must be an absolute path whose folder, through `..` and links, is not the root, since the
+  worker may read that folder.
 - **Session tests** (service side, with the test-mode worker, on the fake clock: no timing on push,
   `nightly-performance`): a crash during transcription ends that dictation with `error_model` and the next
   dictation succeeds with a new worker; a second connection's session is untouched; a job past its deadline is

@@ -313,7 +313,10 @@ impl<E: Engine + ?Sized> Loop<'_, E> {
                 Inbound::Failed(e) => return Err(Error::Receive(e)),
                 Inbound::Broken(e) => return Err(Error::Protocol(e)),
                 Inbound::Audio(audio, charge) => self.audio(audio, charge)?,
-                Inbound::Message(ToWorker::Shutdown {}, _, _) => return Ok(()),
+                Inbound::Message(ToWorker::Shutdown {}, _, _) => {
+                    self.engine.shutdown();
+                    return Ok(());
+                }
                 Inbound::Message(message, fd, charge) => self.message(message, fd, charge)?,
             }
         }

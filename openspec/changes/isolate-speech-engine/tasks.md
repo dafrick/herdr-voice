@@ -155,20 +155,25 @@ push-blocking tests (`nightly-performance`).
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
   segment budget, not a failure before `ready`) `backend = "cpu"` saved in the config, unless `EARFUL_VARIANT`
   forced the build, and the `gpu_fallback` note on the next outcome; cancel at once and the kill after the grace;
-  `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker:
-  each scenario of the spec's crash, deadline, backoff and cancel requirements
+  `shutdown` at idle exit and stop (design 9, 10, 11). Tests first, on the fake clock, with the test-mode worker
+  (its script's `worker` cues of 3.3: `hang` at `shutdown` for the stop grace while idle, `hang` at `run` during a
+  job; `start_until` gives up after 120 s, so a slow start past that needs `hang` at `start`): each scenario of the
+  spec's crash, deadline, backoff and cancel requirements
 - [ ] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
   shader cache folder of design 8 (created per version with mode 0700, other versions' removed with
   `remove_dir_all`; cleared after a GPU crash or a failure before `ready`, when the Whisper model changes, before a
-  model outside the catalogue loads, and when over 64 MiB). Tests first: the choice over a fake host, as today's
-  tests; `hello`'s `backend` after a GPU crash; each layout; the cache folder in each of those cases
+  model outside the catalogue loads, and when over 64 MiB); the CPU features each build was built for, which the
+  worker's report (3.4) does not carry yet (design 13). Tests first: the choice over a fake host, as today's tests;
+  `hello`'s `backend` after a GPU crash; each layout; the cache folder in each of those cases
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
-  failures and `error_internal` for a broken install; `worker` in `earful version --json`, which fails on a missing
-  or mismatched worker; the mod's install check refuses such a release with a message that says to reinstall.
+  failures and `error_internal` for a broken install; `worker` in `earful version --json`, from the worker's
+  `--report` (3.4; the models folder created first, since the worker refuses to run without it, and the CPU
+  features from 4.3), which fails on a missing or mismatched worker; the mod's install check refuses such a release
+  with a message that says to reinstall.
   Tests first, in Earful and in the mod's install tests
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`

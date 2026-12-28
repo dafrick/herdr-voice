@@ -113,8 +113,8 @@ pub struct Script {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptWorker {
-    /// A gate: the worker sends `ready` only once this file exists (relative to the script's folder; at most
-    /// [`GATE_MAX`]), a slow start on cue.
+    /// A gate: the worker sends `ready` only once this file exists (relative to the script's folder), a slow start
+    /// on cue. It gives up after [`GATE_MAX`] and starts anyway, so it is never an endless start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_until: Option<PathBuf>,
     /// Its faults, each at its step, in order.
@@ -147,6 +147,8 @@ pub enum WorkerStep {
     Load,
     /// At each transcription, before its result.
     Run,
+    /// At a `shutdown` while no job runs, before it exits (`hang` there ignores it).
+    Shutdown,
 }
 
 /// What a worker fault does.
@@ -165,7 +167,8 @@ pub enum Fault {
     OversizedReply,
     /// 4 MiB of text on stderr; then goes on.
     StderrFlood,
-    /// Terminal escape sequences and control characters on stderr; then goes on.
+    /// Terminal escape sequences and control characters on stderr, C1 controls both as UTF-8 and as raw bytes
+    /// that are not UTF-8, and a NUL; then goes on.
     StderrEscapes,
 }
 
