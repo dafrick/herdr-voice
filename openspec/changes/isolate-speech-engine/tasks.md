@@ -116,10 +116,14 @@ push-blocking tests (`nightly-performance`).
     any version or crates.io owner change, or an advisory, means a re-audit
   - Done: S1 to S4 for `seccompiler`, with the system call filter of 3.2; L1 to L3 and S4's `landlock` pin, with
     Landlock for the CPU build. Left: L3's render node rule, with the Vulkan build
-- [ ] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
-  malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12)
-- [ ] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
-  driver or a model (design 13). Test first
+- [x] 3.3 The test-mode worker: the script's results behind the real channel and sandbox; crash, hang, exit,
+  malformed and oversized replies, a stderr flood with escape sequences, and a slow start on cue (design 12). Done:
+  the script's `worker` (`start_until`, and `faults` at `start`, `load` or `run`, each skipped once its `unless` file
+  exists), each fault seen from outside through the real binary, and a test that the build without `test-mode` has
+  none of it
+- [x] 3.4 The report-only mode for `earful version --json`: confine, report, exit before reading stdin, without a
+  driver or a model (design 13). Test first. Done: `--report` after `--models`, printing the `ready` it would send
+  as one line, in both builds; the other builds' unconfined report comes with those builds (design 9)
 - [x] 3.5 `suppress-check` over the library and binary targets that `cargo metadata` lists (kinds `lib` and `bin`,
   not `test`, `bench`, `example`, `custom-build` or the fuzz workspace), the worker's with their module files and
   the other packages' roots (design 2): it fails when the worker's targets hold

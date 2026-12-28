@@ -13,6 +13,9 @@ use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use std::io::Write;
+
+use earful_engine_ipc::FromWorker;
 use earful_engine_ipc::message::{Confined, IPC_VERSION, Ready, Sandbox};
 use earful_transcribe::landlock_rules::{self, Achieved};
 use earful_transcribe::{sandbox, seccomp, serve};
@@ -97,6 +100,7 @@ fn main() -> ExitCode {
             Ok(_) if command.engine == Engine::SelfTest => {
                 return self_test(command.service, &command.models);
             }
+            Ok(landlock) if command.engine == Engine::Report => return report(landlock),
             Ok(landlock) => match engine(&command.engine) {
                 Ok(mut engine) => std::io::stdin()
                     .as_fd()
@@ -135,6 +139,19 @@ fn self_test(service: u32, models: &Path) -> ExitCode {
     }
 }
 
+/// The report-only mode (design 13): the `ready` it would send, on stdout, then exit, never reading the channel.
+fn report(landlock: Achieved) -> ExitCode {
+    let body = FromWorker::Ready(ready(landlock)).to_body();
+    let mut out = std::io::stdout().lock();
+    match out.write_all(&body).and_then(|()| out.write_all(b"\n")) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("earful-transcribe: writing its report: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn refused(refusal: Refusal) -> ExitCode {
     eprintln!("earful-transcribe: {}", refusal.message);
     ExitCode::from(if refusal.usage { 2 } else { 1 })
@@ -149,9 +166,10 @@ struct Command {
     engine: Engine,
 }
 
-/// What it runs: transcribe.cpp, or in a test-mode build the test script or the self-test.
+/// What it runs: transcribe.cpp, or in a test-mode build the test script or the self-test; or only its report.
 #[derive(Debug, PartialEq, Eq)]
 enum Engine {
+    Report,
     #[cfg(not(feature = "test-mode"))]
     Transcribe,
     #[cfg(feature = "test-mode")]
@@ -174,10 +192,10 @@ impl Command {
 const USAGE: &str = if cfg!(feature = "test-mode") {
     concat!(
         "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] ",
-        "(--test-script <file> | --self-test)"
+        "(--test-script <file> | --self-test | --report)"
     )
 } else {
-    "usage: earful-transcribe --service-pid <pid> --models <folder>"
+    "usage: earful-transcribe --service-pid <pid> --models <folder> [--report]"
 };
 
 fn unknown(arg: &OsString) -> Refusal {
@@ -231,30 +249,49 @@ fn landlock_cap(args: &[OsString]) -> Result<(Option<u32>, &[OsString]), Refusal
 fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
     match args {
         [flag] if flag == "--self-test" => Ok(Engine::SelfTest),
-        [flag, file] if flag == "--test-script" => {
-            // Its folder is one Landlock lets the worker read, so it must be a folder of its own: an absolute path
-            // whose folder is not the root (a relative one would be the worker's working folder, `/`).
-            let file = PathBuf::from(file);
-            match file.parent() {
-                Some(folder) if file.is_absolute() && folder != Path::new("/") => {
-                    Ok(Engine::Script(file))
-                }
-                _ => Err(usage(format!(
-                    "the test script must be an absolute path in a folder of its own: {}",
-                    file.display()
-                ))),
-            }
-        }
+        [flag] if flag == "--report" => Ok(Engine::Report),
+        [flag, file] if flag == "--test-script" => script_file(Path::new(file)).map(Engine::Script),
         [arg, ..] => Err(unknown(arg)),
         [] => Err(usage(USAGE)),
     }
 }
 
+/// The test script, in its folder as the kernel resolves it. That folder is one Landlock lets the worker read, so it
+/// must be a folder of its own: an absolute path (a relative one would be the worker's working folder, `/`) whose
+/// folder, through `..` and links, is not the root.
+#[cfg(feature = "test-mode")]
+fn script_file(file: &Path) -> Result<PathBuf, Refusal> {
+    let refuse = || {
+        usage(format!(
+            "the test script must be an absolute path in a folder of its own: {}",
+            file.display()
+        ))
+    };
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(refuse());
+    };
+    if !file.is_absolute() {
+        return Err(refuse());
+    }
+    let folder = folder.canonicalize().map_err(|e| Refusal {
+        usage: false,
+        message: format!(
+            "it cannot find the test script's folder {}: {e}",
+            folder.display()
+        ),
+    })?;
+    if folder == Path::new("/") {
+        return Err(refuse());
+    }
+    Ok(folder.join(name))
+}
+
 #[cfg(not(feature = "test-mode"))]
 fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
-    match args.first() {
-        Some(arg) => Err(unknown(arg)),
-        None => Ok(Engine::Transcribe),
+    match args {
+        [] => Ok(Engine::Transcribe),
+        [flag] if flag == "--report" => Ok(Engine::Report),
+        [arg, ..] => Err(unknown(arg)),
     }
 }
 
@@ -282,8 +319,21 @@ fn engine(engine: &Engine) -> Result<Box<dyn earful_transcribe::Engine>, Refusal
         usage: false,
         message,
     })?;
+    let channel = std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|e| Refusal {
+            usage: false,
+            message: format!("its channel: {e}"),
+        })?;
+    let mut faults =
+        earful_transcribe::script::Faults::new(&script.worker, std::fs::File::from(channel));
+    // The start's faults and the slow start come before `ready`, which `serve` sends.
+    faults.at(earful_script::WorkerStep::Start);
+    earful_transcribe::script::start_gate(&script.worker);
     Ok(Box::new(earful_transcribe::script::Scripted::new(
         script.transcripts,
+        faults,
     )))
 }
 

@@ -232,7 +232,18 @@ fn the_worker_refuses_a_script_it_cannot_read_and_unknown_arguments() {
     );
     // Its folder is one the worker may read under Landlock, so it must be a folder of its own: never relative, never
     // the root.
-    for script in ["script.json", "tests/script.json", "/script.json"] {
+    // Nor one whose folder resolves to the root: through `..`, or through a link.
+    let link = script("link-to-root", "{}");
+    std::os::unix::fs::symlink("/", link.dir.join("root")).unwrap();
+    let through_link = link.dir.join("root/script.json");
+    let through_dots = "/tmp/../script.json";
+    for script in [
+        "script.json",
+        "tests/script.json",
+        "/script.json",
+        through_dots,
+        through_link.to_str().unwrap(),
+    ] {
         assert_eq!(
             status(&["--models", models, "--test-script", script]),
             Some(2),

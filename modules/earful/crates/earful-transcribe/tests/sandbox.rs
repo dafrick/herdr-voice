@@ -5,6 +5,7 @@
 #![cfg(feature = "test-mode")]
 
 mod common;
+mod report;
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind};
@@ -343,7 +344,10 @@ fn the_self_test_at(cap: Option<u32>) {
 
 /// The worker's `ready` with Landlock at most at `cap`.
 fn ready_at(cap: Option<u32>) -> earful_engine_ipc::message::Ready {
-    let file = script("ready");
+    // A folder per call: tests run in parallel, and each removes its folder when done.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = script(&format!("ready-{call}"));
     let (mut socket, theirs) = UnixStream::pair().unwrap();
     let child = Command::new(WORKER)
         .arg("--service-pid")
@@ -405,4 +409,18 @@ fn ready_reports_the_filter_and_the_landlock_that_took_effect() {
     assert_eq!(landlock(&ready_at(Some(0))), (None, vec![]));
     assert_eq!(landlock(&ready_at(Some(1))), expected(1));
     assert_eq!(landlock(&ready_at(Some(3))), expected(abi.min(3)));
+}
+
+#[test]
+fn the_report_only_mode_confines_itself_reports_and_never_reads_its_channel() {
+    let file = script("report");
+    for cap in CAPS {
+        let (report, untouched) = report::report(
+            &file.dir,
+            &cap_args(cap).iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert!(untouched, "it read its stdin at {cap:?}");
+        // The same sandbox a serving worker reports.
+        assert_eq!(report.sandbox, ready_at(cap).sandbox, "at {cap:?}");
+    }
 }
