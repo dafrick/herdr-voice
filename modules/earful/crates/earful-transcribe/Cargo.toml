@@ -7,7 +7,7 @@ publish.workspace = true
 
 # The speech engine worker (isolate-speech-engine design 1; ADR 0024, 0025): a process of its own that the service
 # starts, with the channel of `earful-engine-ipc` on its stdin. It holds the engine so the service does not. No
-# Landlock or system call filter yet (task 3.2), and no GPU build yet (design 8, 9).
+# Landlock yet (task 3.2), and no GPU build yet (design 8, 9).
 
 [[bin]]
 name = "earful-transcribe"
@@ -28,7 +28,10 @@ transcribe-cpp = { version = "=0.6.0", default-features = false }
 libc = "0.2.191"
 # The other confinement steps: the session, the parent-death signal, no new privileges, no core dump, the
 # descriptor listing (design 2). Already the service's.
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process", "thread"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "net", "process", "thread"] }
+# The system call filter (design 2a), audited at 0.5.0 (supply-chain/reviews/sandbox.md), so pinned exactly, with the
+# `json` feature off (condition S4).
+seccompiler = { version = "=0.5.0", default-features = false }
 
 # The worker against the test script, through its real binary (task 3.1a). Empty without `test-mode`
 # (`#![cfg(feature = "test-mode")]`), as Earful's test-mode targets are.

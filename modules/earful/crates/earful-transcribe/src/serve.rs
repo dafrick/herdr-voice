@@ -14,9 +14,9 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -129,7 +129,7 @@ pub fn serve_with<E: Engine + ?Sized>(
     ready: Ready,
     limits: Limits,
 ) -> Result<(), Error> {
-    let writer = UnixStream::from(socket.try_clone().map_err(Error::Write)?);
+    let writer = File::from(socket.try_clone().map_err(Error::Write)?);
     let mut out = Replies(writer);
     out.send(&FromWorker::Ready(ready))?;
     let shared = Arc::new(Shared::default());
@@ -253,8 +253,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The replies, each frame written whole.
-struct Replies(UnixStream);
+/// The replies, each frame written whole, with plain `write` through a `File`: a `UnixStream` writes with `send`,
+/// which the system call filter refuses with every other way to send on a socket (design 2a).
+struct Replies(File);
 
 impl Replies {
     fn send(&mut self, reply: &FromWorker) -> Result<(), Error> {
