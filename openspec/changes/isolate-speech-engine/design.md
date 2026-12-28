@@ -228,11 +228,11 @@ A deny list with argument checks. Every worker gets:
 - **No programs and no new processes:** `execve` and `execveat` refused; `fork` and `vfork` refused; `clone` only
   with `CLONE_THREAD` and without any `CLONE_NEW*` flag; `clone3` returns `ENOSYS`, so the C library falls back to
   `clone`, whose flags the filter can read.
-- **No reach into other processes:** `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_open`,
-  `pidfd_getfd`, `pidfd_send_signal`, `tkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo` refused; `kill` and
-  `tgkill` allowed only when their pid argument is the worker's own pid, fixed when the filter is installed, so
-  `kill(0, …)` (its group) and `kill(-1, …)` (every process of the user) are refused too. Landlock's signal scoping
-  (ABI 6) is a second wall where the kernel has it.
+- **No reach into other processes:** `ptrace`, `process_vm_readv`, `process_vm_writev`, `process_madvise`,
+  `process_mrelease`, `pidfd_open`, `pidfd_getfd`, `pidfd_send_signal`, `tkill`, `rt_sigqueueinfo` and
+  `rt_tgsigqueueinfo` refused; `kill` and `tgkill` allowed only when their pid argument is the worker's own pid, fixed
+  when the filter is installed, so `kill(0, …)` (its group) and `kill(-1, …)` (every process of the user) are refused
+  too. Landlock's signal scoping (ABI 6) is a second wall where the kernel has it.
 - **No limits or scheduling of other processes:** `prlimit64`, `sched_setaffinity`, `sched_setscheduler`,
   `sched_setparam`, `sched_setattr` and `migrate_pages` allowed only when their pid argument is 0 or the worker's
   own pid; `setpriority` and `ioprio_set` only for a single process (`PRIO_PROCESS`, `IOPRIO_WHO_PROCESS`) with
@@ -244,9 +244,11 @@ A deny list with argument checks. Every worker gets:
   upper bits set through, the known bypass of Flatpak's CVE-2019-10063. With no controlling terminal (step 2) this
   is the second wall.
 - **No way past the filter or out of the namespace:** `io_uring_setup`, `io_uring_enter`, `io_uring_register`
-  (io_uring would open sockets and files past this filter), `unshare`, `setns`, `mount` and the new mount API,
-  `pivot_root`, `chroot`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`, `finit_module`,
-  `delete_module`, `personality`, `seccomp`, `prctl` with `PR_SET_DUMPABLE` set to 1.
+  (io_uring would open sockets and files past this filter), `unshare`, `setns`, `mount`, `umount2` and the new
+  mount API (`open_tree`, `open_tree_attr`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`,
+  `mount_setattr`), `pivot_root`, `chroot`, `bpf`, `perf_event_open`, `userfaultfd`, `kexec_*`, `init_module`,
+  `finit_module`, `delete_module`, `personality`, `seccomp`, `lsm_set_self_attr` (its own security labels), `prctl`
+  with `PR_SET_DUMPABLE` set to anything but 0.
 - **No path truncation:** `truncate` refused everywhere (Landlock covers it only from ABI 3).
 - **A call with another architecture's numbers** kills the process. seccompiler's own check of the `arch` field
   catches only i386 calls (`int 0x80`, `AUDIT_ARCH_I386`) on x86_64. x32 calls carry `AUDIT_ARCH_X86_64` too and
@@ -262,8 +264,18 @@ The CPU worker also gets the **write filter**, whether or not Landlock is there,
   returns `ENOSYS` (its flags are in a struct the filter cannot read), so the C library falls back to `openat`;
 - `rename`, `renameat`, `renameat2`, `link`, `linkat`, `symlink`, `symlinkat`, `unlink`, `unlinkat`, `rmdir`,
   `mkdir`, `mkdirat`, `mknod`, `mknodat`, `chmod`, `fchmod`, `fchmodat`, `fchmodat2`, `chown`, `fchown`,
-  `lchown`, `fchownat`, `utimensat`, `utimes`, `futimesat`, `setxattr`, `lsetxattr`, `fsetxattr`, `removexattr`,
-  `lremovexattr` and `fremovexattr` refused.
+  `lchown`, `fchownat`, `utime`, `utimensat`, `utimes`, `futimesat`, `setxattr`, `lsetxattr`, `fsetxattr`,
+  `setxattrat`, `removexattr`, `lremovexattr`, `fremovexattr`, `removexattrat` and `file_setattr` refused;
+- `ioctl` with `FS_IOC_SETFLAGS` or `FS_IOC_FSSETXATTR` refused, which change a file's inode flags through a
+  descriptor opened only to read, as `file_setattr` does by path.
+
+The list is checked against the kernel's system call table on each change of it, and was last against 6.18's
+(numbers up to 469): every call added since 5.10 that reaches another process, a file or the mounts is on it. The
+others are reads (`faccessat2`, `getxattrat`, `listxattrat`, `file_getattr`, `statmount`, `listmount`,
+`lsm_get_self_attr`, `lsm_list_modules`, `cachestat`), the worker's own memory and waits (`memfd_secret`, `mseal`,
+`map_shadow_stack`, `set_mempolicy_home_node`, `epoll_pwait2`, the `futex_*` calls), Landlock, which the worker
+applies before the filter, and `quotactl_fd`, which changes nothing without a capability. A test names the list, so
+the code and this section change together.
 
 The Vulkan worker needs to open render nodes read-write, so it cannot have the write filter; it runs only with
 Landlock filesystem rules, and the service uses a CPU build where they are missing (decision 4).

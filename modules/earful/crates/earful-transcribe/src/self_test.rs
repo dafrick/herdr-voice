@@ -75,6 +75,18 @@ pub fn run(out: &mut impl Write, service: u32, channel: &OwnedFd) {
             Box::new(|| std::fs::rename("/nonexistent/earful-a", "/nonexistent/earful-b")),
         ),
         (
+            "set an attribute",
+            Box::new(|| {
+                rustix::fs::setxattr(
+                    "/nonexistent/earful-self-test",
+                    "user.earful",
+                    b"",
+                    rustix::fs::XattrFlags::empty(),
+                )
+                .map_err(errno)
+            }),
+        ),
+        (
             "make a folder",
             Box::new(|| std::fs::create_dir("/nonexistent/earful-self-test")),
         ),

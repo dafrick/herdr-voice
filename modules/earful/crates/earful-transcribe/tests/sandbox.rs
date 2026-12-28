@@ -216,6 +216,7 @@ fn the_filter_refuses_what_the_worker_must_not_do_and_allows_the_rest() {
         "open for writing",
         "rename",
         "make a folder",
+        "set an attribute",
         "signal the service",
         "signal its process group",
         "set the service's limits",
@@ -236,7 +237,7 @@ fn the_filter_refuses_what_the_worker_must_not_do_and_allows_the_rest() {
             "{allowed}: {results:?}"
         );
     }
-    assert_eq!(results.len(), 18, "{results:?}");
+    assert_eq!(results.len(), 19, "{results:?}");
 }
 
 #[test]

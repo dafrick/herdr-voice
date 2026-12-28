@@ -53,8 +53,10 @@ fn wav(path: &Path) -> Vec<i16> {
         let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
         if &bytes[at..at + 4] == b"data" {
             return bytes[at + 8..at + 8 + size]
-                .chunks_exact(2)
-                .map(|s| i16::from_le_bytes([s[0], s[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|s| i16::from_le_bytes(*s))
                 .collect();
         }
         at += 8 + size + size % 2;
