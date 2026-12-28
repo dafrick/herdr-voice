@@ -294,17 +294,20 @@ push-blocking tests (`nightly-performance`).
     one instruction scan cover both); the tarball adds `libexec/earful-transcribe`, `-v3` (x86_64) and `-vulkan`,
     and `libexec/earful-transcribe.sha256`, their hashes, written at pack time; the worker builds' ELF check allows
     no libasound; the smoke test checks the list against the files and runs each worker's `--report` (its confined
-    `ready`, of the release's version; the release build has no self-test), the Vulkan one where the probe finds a
-    GPU, since without a render node it refuses to run. The release workflow is unchanged.
+    `ready`, of the release's version; the release build has no self-test). The Vulkan worker's report must list a
+    Vulkan device where the probe finds one; without one (CI's runners) it must refuse as the Vulkan build does
+    (exit 1, "it finds no GPU render node"), which a CPU build under its name does not (exit 2 on `--shader-cache`).
+    The release workflow is unchanged.
     The service's own variants (`libexec/earful-v3`, `-vulkan`) stay until release `serve` uses the worker, and
     `binary_bytes` covers the folder from then, so the nightly metric does not count both
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
     release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
     The owner chose pinned hashes (design 5, "Pinned builds"), not rules on owners and modes: the tarball has
     `libexec/earful-transcribe.sha256`, written at pack time, and the service refuses a worker build, `-v3` and
-    `-vulkan` included, that is not listed there with its hash, before it runs one (tests first, one per case: a
-    missing list, a missing listed build, a changed one, one not listed, a link to a listed file, the development
-    layout unpinned), and `earful version --json` reports it (4.5)
+    `-vulkan` included, that is not listed there with its hash: it reads the list and hashes every build at start,
+    before it serves, and runs each as the file it hashed (tests first, one per case: a missing list, a missing
+    listed build, a changed one, one not listed, a link to a listed file, one replaced after it was hashed, the
+    development layout unpinned), and `earful version --json` reports it (4.5)
 - [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)

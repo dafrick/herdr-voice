@@ -104,11 +104,14 @@ export function workerReportArgs(variant: Variant, servicePid: number, models: s
   return [...args, "--report"];
 }
 
-/** Why a worker's report is not the one `ready` line of this release's version. */
-export function reportProblems(stdout: string, version: string): string[] {
+/**
+ * Why a worker's report is not the one `ready` line of this release's version; with `vulkan`, the Vulkan worker's
+ * where the probe found a device, which must list a Vulkan device.
+ */
+export function reportProblems(stdout: string, version: string, opts: { vulkan?: boolean } = {}): string[] {
   const lines = stdout.split("\n").filter((l) => l !== "");
   if (lines.length !== 1) return [`its report is not one line: ${JSON.stringify(stdout)}`];
-  let ready: { type?: unknown; version?: unknown };
+  let ready: { type?: unknown; version?: unknown; devices?: unknown };
   try {
     ready = JSON.parse(lines[0]) as typeof ready;
   } catch {
@@ -116,6 +119,23 @@ export function reportProblems(stdout: string, version: string): string[] {
   }
   if (ready?.type !== "ready") return [`its report is not a ready: ${lines[0]}`];
   if (ready.version !== version) return [`it reports version ${String(ready.version)}, not ${version}`];
+  const devices = Array.isArray(ready.devices) ? (ready.devices as { kind?: unknown }[]) : [];
+  if (opts.vulkan && !devices.some((d) => d?.kind === "vulkan")) return [`its report lists no Vulkan device, though the probe found one: ${lines[0]}`];
+  return [];
+}
+
+/** What the Vulkan worker says when it refuses to run without a GPU render node (earful-transcribe's `gpu`). */
+export const noRenderNode = "earful-transcribe: refusing to run: it finds no GPU render node in /dev/dri";
+
+/**
+ * Why the Vulkan worker's report run on a machine without a GPU is not the Vulkan build's own refusal, exit 1 with
+ * {@link noRenderNode}. That line shows it is the Vulkan build: it loaded libvulkan, took `--shader-cache` (a CPU
+ * build refuses that argument, exit 2) and got as far as looking for a GPU.
+ */
+export function vulkanRefusalProblems(status: number | null, output: string): string[] {
+  if (status === null) return ["earful-transcribe-vulkan exits by a signal, not with the Vulkan build's refusal without a GPU"];
+  if (status !== 1) return [`earful-transcribe-vulkan exits ${status}, not 1 with the Vulkan build's refusal without a GPU: ${output.trim()}`];
+  if (!output.split("\n").includes(noRenderNode)) return [`earful-transcribe-vulkan's refusal is not the Vulkan build's refusal without a GPU (${noRenderNode}): ${output.trim()}`];
   return [];
 }
 
@@ -821,11 +841,12 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     const cache = join(dir, "shader-cache");
     mkdirSync(models, { mode: 0o700 });
     mkdirSync(cache, { mode: 0o700 });
+    // As the service starts it: in an empty environment (design 3).
+    const runReport = (variant: Variant) => host.run(join(top, workerPath(variant)), workerReportArgs(variant, process.pid, models, cache), {}, true);
     const report = (variant: Variant) => {
       const exe = workerPath(variant);
-      // As the service starts it: in an empty environment (design 3).
-      const r = must(host.run(join(top, exe), workerReportArgs(variant, process.pid, models, cache), {}, true), `${exe} --report`);
-      const problems = reportProblems(r.stdout, version);
+      const r = must(runReport(variant), `${exe} --report`);
+      const problems = reportProblems(r.stdout, version, { vulkan: variant === "vulkan" });
       if (problems.length) fail(`${exe}: ${problems.join("; ")}`);
       console.log(`release: smoke: ${exe} --report: ${r.stdout.trim()}`);
     };
@@ -834,9 +855,16 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
       if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) report("v3");
       else console.log("release: smoke: this CPU has no AVX2, so earful-transcribe-v3 was not run");
     }
-    // The Vulkan worker refuses to run without a GPU render node, which CI's runners lack: run where the probe found one.
+    // Where the probe found a device, the Vulkan worker's report lists one. Without one (CI's runners have no
+    // render node) it must refuse as the Vulkan build does, which a CPU build under its name would not.
     if (vk.status === 0) report("vulkan");
-    else console.log(`release: smoke: ${noLoader ? "no Vulkan loader" : "no Vulkan device"} here, so earful-transcribe-vulkan was not run`);
+    else if (noLoader) console.log("release: smoke: no Vulkan loader here, so earful-transcribe-vulkan was not run");
+    else {
+      const r = runReport("vulkan");
+      const problems = vulkanRefusalProblems(r.status, r.output);
+      if (problems.length) fail(problems.join("; "));
+      console.log(`release: smoke: ${workerPath("vulkan")} --report without a GPU: ${noRenderNode} (the Vulkan build's refusal)`);
+    }
     must(host.run(join(top, "earful"), ["serve", "--help"]), "earful serve --help (through the variant choice)");
     console.log(`release: smoke: earful serve --help: ok${host.direct ? "" : " (without the hand-over, run through the loader)"}`);
   } finally {
