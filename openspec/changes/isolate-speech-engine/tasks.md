@@ -227,9 +227,18 @@ push-blocking tests (`nightly-performance`).
     following links, cleared on request, over 64 MiB or 10,000 entries, or when it cannot be measured, a link or
     file at `earful/`, `shader-cache/` or the version's folder replaced). Tested on agentbox's
     Intel P630 (ANV) and Quadro M2200 (NVK)
-  - Left for part 2: `variant::choose` over the worker builds with the Vulkan `ready` as the probe, the layouts,
-    `hello`'s `backend`, the transcriber starting the Vulkan worker and clearing the cache in design 8's cases, the
-    GPU crash to CPU (with 4.2's part 2, after 4.8's note value), and 4.7
+  - Part 2 (this PR's split): in `earful::worker`, the choice of builds (`choice::plan`: `EARFUL_VARIANT`,
+    `backend`, the Vulkan build tried first unless `backend = "cpu"`, the fastest CPU build with it) and
+    `choice::builds` (the Vulkan build with its cache folder in `--shader-cache` and its environment), the builds of
+    each layout from the folder the baseline was found in (`locate::installed`), the transcriber starting the Vulkan
+    worker first with its `ready` as the probe (Landlock's `reads` and a GPU, else the CPU worker for the rest of
+    the service's life, logged, a warning when a GPU was asked for), Whisper loaded onto that device, the cache
+    cleared after a failure before `ready`, after a GPU crash, when the Whisper model changes and before and after
+    a model outside the catalogue; `hello`'s `backend` from the transcriber. Tested with the test-mode worker,
+    whose script can now list GPUs in `ready` and answers `vulkan` for a load onto one
+  - Left for part 3: the GPU crash to CPU (with 4.2's part 2, after 4.8's note value); the release `serve`
+    starting the worker (`choice` and `builds` called from `serve`), which waits for 5.1 and 5.2 to install the
+    worker builds; and the CPU features each build was built for (design 13)
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
@@ -240,11 +249,15 @@ push-blocking tests (`nightly-performance`).
   Tests first, in Earful and in the mod's install tests
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
-- [ ] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
+- [x] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
   Vulkan worker runs only with Landlock (design 4): "with Landlock" is `reads` in `ready`. Every model the service
   passes must resolve beneath the models folder (a file there that links elsewhere fails the load under Landlock,
   which checks the reopen through `/proc/self/fd/<n>` against the real file), and the folder must exist before the
   first start. Tests first
+  - Done in 4.3's part 2, on the service side: a model the person supplied (`CheckedFile::is_catalogue`, which no
+    release build makes yet) is refused with a load error in a worker without `reads`; a worker without `reads`
+    logs once per service that catalogue models still run; a model that does not resolve beneath the models folder
+    is refused before any worker starts. The Vulkan worker without `reads` gives way to the CPU worker (4.3)
 - [ ] 4.8 The `gpu_fallback` note (design 9): the `NoteCode` value in `earful-proto`, the schema and its minor
   protocol version (`compat-check`), and the mod's control and popup message with the way back to "Run on"; the
   mod's Save sends `backend` only when the person changed it, and its settings refresh on the note. Tests first, in

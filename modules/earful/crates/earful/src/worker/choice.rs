@@ -1,0 +1,311 @@
+//! Which worker build the service starts (isolate-speech-engine design 9): today's rule of [`crate::variant::choose`],
+//! now about the worker. `EARFUL_VARIANT`, then `backend` in the config, then the Vulkan build, whose own `ready` is
+//! the probe (with Landlock's file rules and a GPU listed, it stays as the worker; the transcriber falls back to
+//! [`Plan::cpu`] otherwise), then v3 if the CPU has its features, else the baseline.
+
+use std::ffi::OsString;
+use std::path::Path;
+#[cfg(test)]
+use std::sync::Arc;
+
+use earful_proto::types::BackendChoice;
+
+use super::locate::Installed;
+use super::transcriber::{Build, Builds};
+use super::vulkan::{Log, ShaderCache};
+use crate::variant::Variant;
+
+/// What the choice looks at; tests pass fakes.
+pub trait Host {
+    /// Whether this install has the worker build.
+    fn has(&self, variant: Variant) -> bool;
+    /// Whether the CPU runs the x86-64-v3 build.
+    fn cpu_v3(&self) -> bool;
+}
+
+/// The builds to try, in order, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// The Vulkan build, tried first, when the choice allows it and the install has it.
+    pub gpu: Option<Variant>,
+    /// The CPU build: alone, or when the Vulkan build's `ready` fails as the probe.
+    pub cpu: Variant,
+    /// Why, for the log.
+    pub why: &'static str,
+    /// Whether the reason is worth a warning (a build `EARFUL_VARIANT` names is missing).
+    pub warn: bool,
+    /// Whether a Vulkan probe that fails is worth a warning: a GPU was asked for (`backend = gpu`, or
+    /// `EARFUL_VARIANT=vulkan`).
+    pub gpu_asked: bool,
+}
+
+/// The fastest CPU build on `host`.
+fn fastest_cpu(host: &impl Host) -> Variant {
+    if host.has(Variant::V3) && host.cpu_v3() {
+        Variant::V3
+    } else {
+        Variant::Baseline
+    }
+}
+
+/// The plan on `host`: `forced` is the build `EARFUL_VARIANT` names, which wins; `setting` is `backend` from
+/// `config.toml`.
+pub fn plan(host: &impl Host, forced: Option<Variant>, setting: BackendChoice) -> Plan {
+    let cpu = fastest_cpu(host);
+    let plan = |gpu, cpu, why, warn, gpu_asked| Plan {
+        gpu,
+        cpu,
+        why,
+        warn,
+        gpu_asked,
+    };
+    match forced {
+        Some(v) if !host.has(v) => plan(
+            None,
+            Variant::Baseline,
+            "EARFUL_VARIANT names a worker build this install does not have",
+            true,
+            false,
+        ),
+        Some(Variant::Vulkan) => plan(
+            Some(Variant::Vulkan),
+            cpu,
+            "EARFUL_VARIANT asks for the Vulkan build",
+            false,
+            true,
+        ),
+        Some(v) => plan(None, v, "EARFUL_VARIANT asks for it", false, false),
+        None if setting == BackendChoice::Cpu => {
+            plan(None, cpu, "backend = cpu in config.toml", false, false)
+        }
+        None => {
+            let gpu = host.has(Variant::Vulkan).then_some(Variant::Vulkan);
+            let why = match (gpu, setting) {
+                (Some(_), _) => "the Vulkan build is tried first",
+                (None, BackendChoice::Gpu) => {
+                    "backend = gpu in config.toml, but this install has no Vulkan build; running on the CPU"
+                }
+                (None, _) => "this install has no Vulkan build",
+            };
+            let warn = gpu.is_none() && setting == BackendChoice::Gpu;
+            plan(gpu, cpu, why, warn, setting == BackendChoice::Gpu)
+        }
+    }
+}
+
+/// The machine, over the worker builds `installed` found.
+pub struct Machine<'a>(pub &'a Installed);
+
+impl Host for Machine<'_> {
+    fn has(&self, variant: Variant) -> bool {
+        self.0.path(variant).is_some()
+    }
+    fn cpu_v3(&self) -> bool {
+        crate::variant::cpu_has_v3()
+    }
+}
+
+/// The builds `plan` names, from `installed`: the Vulkan one with its shader cache folder under `cache_home` for
+/// Earful `version`, named to it in `--shader-cache` and in the environment of design 3, which takes the service's
+/// own variables from `service_env`. Without a cache home there is no Vulkan build to start, which the second value
+/// says.
+pub fn builds(
+    installed: &Installed,
+    plan: &Plan,
+    version: &str,
+    cache_home: Option<&Path>,
+    service_env: impl Fn(&str) -> Option<OsString>,
+    log: Log,
+) -> (Builds, Option<String>) {
+    let path = |variant| installed.path(variant).map(Path::to_path_buf);
+    let cpu = Build::new(
+        path(plan.cpu)
+            .or_else(|| path(Variant::Baseline))
+            .unwrap_or_default(),
+        vec![],
+    );
+    let mut note = None;
+    let gpu = plan.gpu.and_then(path).and_then(|binary| {
+        let Some(home) = cache_home else {
+            note = Some(
+                "neither XDG_CACHE_HOME nor HOME is set to an absolute path, so the GPU speech engine has no \
+                 shader cache folder; running on the CPU"
+                    .to_owned(),
+            );
+            return None;
+        };
+        let cache = match ShaderCache::new(home, version) {
+            Ok(cache) => cache.logging_to(log),
+            Err(e) => {
+                note = Some(format!("the GPU speech engine has no shader cache folder ({e}); running on the CPU"));
+                return None;
+            }
+        };
+        let folder = cache.folder();
+        Some(Build {
+            binary,
+            args: vec!["--shader-cache".into(), folder.clone().into()],
+            env: super::vulkan::environment(service_env, &folder),
+            cache: Some(cache),
+        })
+    });
+    let builds = Builds {
+        gpu,
+        cpu,
+        gpu_asked: plan.gpu_asked,
+    };
+    (builds, note)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+
+    #[test]
+    fn the_vulkan_build_gets_its_cache_folder_and_environment_and_the_cpu_build_none() {
+        let dir = Scratch::new("earful-choice-builds");
+        for name in [
+            "libexec/earful-transcribe",
+            "libexec/earful-transcribe-v3",
+            "libexec/earful-transcribe-vulkan",
+        ] {
+            std::fs::create_dir_all(dir.join("libexec")).unwrap();
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let installed = super::super::installed(&dir.join("earful")).unwrap();
+        let plan = Plan {
+            gpu: Some(Variant::Vulkan),
+            cpu: Variant::V3,
+            why: "",
+            warn: false,
+            gpu_asked: false,
+        };
+        let env = |name: &str| (name == "VK_ICD_FILENAMES").then(|| OsString::from("/icd.json"));
+        let (b, note) = builds(
+            &installed,
+            &plan,
+            "1.0.0",
+            Some(Path::new("/c")),
+            env,
+            Arc::new(|_: &str| {}),
+        );
+        assert_eq!(note, None);
+        assert_eq!(b.cpu.binary, dir.join("libexec/earful-transcribe-v3"));
+        assert!(b.cpu.args.is_empty() && b.cpu.env.is_empty() && b.cpu.cache.is_none());
+        let gpu = b.gpu.unwrap();
+        assert_eq!(gpu.binary, dir.join("libexec/earful-transcribe-vulkan"));
+        let folder = Path::new("/c/earful/shader-cache/1.0.0");
+        assert_eq!(gpu.args, [OsString::from("--shader-cache"), folder.into()]);
+        let value = |name: &str| {
+            gpu.env
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(value("VK_ICD_FILENAMES"), Some("/icd.json".into()));
+        assert_eq!(value("MESA_SHADER_CACHE_DIR"), Some(folder.into()));
+        assert_eq!(gpu.cache.unwrap().folder(), folder);
+        // Without a cache home: the CPU build alone, and why.
+        let (b, note) = builds(
+            &installed,
+            &plan,
+            "1.0.0",
+            None,
+            |_| None,
+            Arc::new(|_: &str| {}),
+        );
+        assert!(b.gpu.is_none());
+        assert!(note.unwrap().contains("shader cache"));
+    }
+
+    struct Fake {
+        builds: Vec<Variant>,
+        v3: bool,
+    }
+
+    impl Host for Fake {
+        fn has(&self, variant: Variant) -> bool {
+            variant == Variant::Baseline || self.builds.contains(&variant)
+        }
+        fn cpu_v3(&self) -> bool {
+            self.v3
+        }
+    }
+
+    fn all(v3: bool) -> Fake {
+        Fake {
+            builds: vec![Variant::V3, Variant::Vulkan],
+            v3,
+        }
+    }
+
+    fn tried(p: Plan) -> (Option<Variant>, Variant) {
+        (p.gpu, p.cpu)
+    }
+
+    #[test]
+    fn auto_tries_the_vulkan_build_then_the_fastest_cpu_build() {
+        let p = plan(&all(true), None, BackendChoice::Auto);
+        assert_eq!(tried(p), (Some(Variant::Vulkan), Variant::V3));
+        assert!(!p.gpu_asked && !p.warn);
+        let p = plan(&all(false), None, BackendChoice::Auto);
+        assert_eq!(tried(p), (Some(Variant::Vulkan), Variant::Baseline));
+        // The v3 build only when the install has it.
+        let cpu_only = Fake {
+            builds: vec![],
+            v3: true,
+        };
+        assert_eq!(
+            tried(plan(&cpu_only, None, BackendChoice::Auto)),
+            (None, Variant::Baseline)
+        );
+    }
+
+    #[test]
+    fn backend_cpu_never_tries_the_gpu_and_gpu_warns_when_there_is_no_vulkan_build() {
+        assert_eq!(
+            tried(plan(&all(true), None, BackendChoice::Cpu)),
+            (None, Variant::V3)
+        );
+        let p = plan(&all(true), None, BackendChoice::Gpu);
+        assert_eq!(tried(p), (Some(Variant::Vulkan), Variant::V3));
+        assert!(p.gpu_asked && !p.warn);
+        let no_vulkan = Fake {
+            builds: vec![Variant::V3],
+            v3: false,
+        };
+        let p = plan(&no_vulkan, None, BackendChoice::Gpu);
+        assert_eq!(tried(p), (None, Variant::Baseline));
+        assert!(p.warn, "{}", p.why);
+    }
+
+    #[test]
+    fn earful_variant_wins_over_the_setting() {
+        for setting in [BackendChoice::Auto, BackendChoice::Cpu, BackendChoice::Gpu] {
+            assert_eq!(
+                tried(plan(&all(false), Some(Variant::Vulkan), setting)),
+                (Some(Variant::Vulkan), Variant::Baseline)
+            );
+            // A forced v3 runs even where the CPU check would not pick it: troubleshooting.
+            assert_eq!(
+                tried(plan(&all(false), Some(Variant::V3), setting)),
+                (None, Variant::V3)
+            );
+            assert_eq!(
+                tried(plan(&all(true), Some(Variant::Baseline), setting)),
+                (None, Variant::Baseline)
+            );
+        }
+        let missing = plan(
+            &Fake {
+                builds: vec![],
+                v3: true,
+            },
+            Some(Variant::Vulkan),
+            BackendChoice::Auto,
+        );
+        assert_eq!(tried(missing), (None, Variant::Baseline));
+        assert!(missing.warn);
+    }
+}

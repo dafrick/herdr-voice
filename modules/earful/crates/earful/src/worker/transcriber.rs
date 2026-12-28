@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use earful_engine_ipc::message::{Begin, FileKey, Mode, Role};
+use earful_engine_ipc::message::{Begin, Confined, FileKey, Mode, Role};
 
 use super::clock::Clock;
 use super::{
@@ -49,15 +49,63 @@ pub enum Policy {
 /// Where the worker's stderr lines, cleaned, and the owner's own warnings go: the service's log, or a test.
 pub type Lines = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// One worker build the transcriber may start.
+#[derive(Clone, Debug)]
+pub struct Build {
+    /// Its binary.
+    pub binary: PathBuf,
+    /// Its arguments after `--models` (the Vulkan build's `--shader-cache <folder>`, a test-mode worker's
+    /// `--test-script <file>`).
+    pub args: Vec<OsString>,
+    /// Its environment, on top of none (the Vulkan build's, design 3).
+    pub env: Vec<(OsString, OsString)>,
+    /// The Vulkan build's shader cache folder (design 8), prepared before each start.
+    pub cache: Option<super::vulkan::ShaderCache>,
+}
+
+impl Build {
+    /// `binary` with `args`, no environment and no cache: a CPU build.
+    pub fn new(binary: PathBuf, args: Vec<OsString>) -> Build {
+        Build {
+            binary,
+            args,
+            env: vec![],
+            cache: None,
+        }
+    }
+}
+
+/// The worker builds to start, as the choice planned them ([`super::choice::plan`]).
+#[derive(Clone, Debug)]
+pub struct Builds {
+    /// The Vulkan build, tried first: its `ready` with Landlock's file rules and a GPU is the probe passing, and it
+    /// stays as the worker; otherwise the CPU build runs for the rest of the service's life (design 9).
+    pub gpu: Option<Build>,
+    /// The CPU build.
+    pub cpu: Build,
+    /// Whether a GPU was asked for, so a probe that fails is a warning rather than information.
+    pub gpu_asked: bool,
+}
+
+impl Builds {
+    /// `cpu` alone.
+    pub fn cpu_only(cpu: Build) -> Builds {
+        Builds {
+            gpu: None,
+            cpu,
+            gpu_asked: false,
+        }
+    }
+}
+
 /// How to start the worker.
 #[derive(Clone)]
 pub struct Setup {
-    /// The worker binary ([`super::locate`]), or why there is none: every request then fails with it.
-    pub binary: Result<PathBuf, String>,
-    /// The models folder (`--models`); created before the first start.
+    /// The worker builds ([`super::locate`], [`super::choice`]), or why there are none: every request then fails
+    /// with it.
+    pub builds: Result<Builds, String>,
+    /// The models folder (`--models`); created before the first start. Every model must be beneath it (task 4.7).
     pub models: PathBuf,
-    /// More arguments (a test-mode worker's `--test-script <file>`).
-    pub args: Vec<OsString>,
     /// The Earful version the worker must report.
     pub version: String,
     pub policy: Policy,
@@ -67,12 +115,14 @@ pub struct Setup {
     pub log: Lines,
 }
 
-/// How often the worker was started and how many models it was sent, and the last one's pid.
+/// How often the worker was started and how many models it was sent, the last one's pid, and whether the last
+/// Whisper model went onto the GPU.
 #[derive(Debug, Default)]
 struct Counts {
     starts: AtomicU64,
     loads: AtomicU64,
     pid: AtomicU32,
+    on_gpu: std::sync::atomic::AtomicBool,
 }
 
 enum Job {
@@ -149,6 +199,10 @@ impl WorkerTranscriber {
             crashes: 0,
             retry_at: None,
             charges: Charges::default(),
+            gpu: Gpu::Untried,
+            on_gpu: None,
+            fresh_cache: false,
+            warned_reads: false,
         };
         std::thread::Builder::new()
             .name("earful-worker-owner".into())
@@ -169,6 +223,15 @@ impl WorkerTranscriber {
     /// The pid of the worker started last, if any was.
     pub fn last_pid(&self) -> Option<u32> {
         Some(self.counts.pid.load(Ordering::SeqCst)).filter(|&pid| pid != 0)
+    }
+
+    /// What the Whisper model runs on: `vulkan` once the last one sent went onto the GPU, else `cpu` (design 8).
+    pub fn on(&self) -> earful_proto::types::Backend {
+        if self.counts.on_gpu.load(Ordering::SeqCst) {
+            earful_proto::types::Backend::Vulkan
+        } else {
+            earful_proto::types::Backend::Cpu
+        }
     }
 }
 
@@ -195,6 +258,10 @@ impl Transcriber for WorkerTranscriber {
                 Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
             }
         }
+    }
+
+    fn backend(&self) -> Option<earful_proto::types::Backend> {
+        Some(self.on())
     }
 }
 
@@ -239,6 +306,22 @@ struct Owner {
     retry_at: Option<Duration>,
     /// Crashes charged to each file identity, in a row.
     charges: Charges,
+    /// Whether the GPU worker is still to be tried, in use, or off for the rest of the service's life.
+    gpu: Gpu,
+    /// The GPU device the running worker loads Whisper onto: `Some` only for a Vulkan worker that passed the probe.
+    on_gpu: Option<u32>,
+    /// Whether the running GPU worker started with a cleared shader cache and has had no Whisper model yet.
+    fresh_cache: bool,
+    /// Whether the warning that file reads are not confined was logged (once per service).
+    warned_reads: bool,
+}
+
+/// The GPU worker's state (design 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gpu {
+    Untried,
+    InUse,
+    Off,
 }
 
 /// Crashes charged to each file identity, in a row; few files, so a list.
@@ -306,6 +389,7 @@ impl Owner {
         self.log(&format!(
             "earful: warning: the speech engine stopped while idle ({status}); a new one starts when needed"
         ));
+        self.gpu_crashed();
         self.worker = None;
         self.loaded.clear();
         self.crashed(None, true);
@@ -317,6 +401,7 @@ impl Owner {
         &mut self,
         until: Option<Duration>,
         cancel: Option<&CancelToken>,
+        whisper: Option<&CheckedFile>,
     ) -> Result<&mut Worker, TranscribeError> {
         if self.worker.is_none() {
             if let Some(at) = self.retry_at
@@ -342,28 +427,30 @@ impl Owner {
             if cancel.is_some_and(CancelToken::is_cancelled) {
                 return Err(TranscribeError::Cancelled);
             }
-            let binary = self
+            let builds = self
                 .setup
-                .binary
+                .builds
                 .clone()
                 .map_err(|why| start_failed(&why))?;
-            let lines = Arc::clone(&self.setup.log);
-            let spawn = Spawn {
-                binary,
-                models: self.setup.models.clone(),
-                args: self.setup.args.clone(),
-                env: vec![],
-                version: self.setup.version.clone(),
-                stats: false,
-                grace: GRACE,
-                stderr: Box::new(move |line: &str| lines(line)),
-                clock: Arc::clone(&self.setup.clock),
-                ready_within: self.ready_within(),
+            // Set again by a GPU worker that passes the probe.
+            self.on_gpu = None;
+            self.fresh_cache = false;
+            let started = match self.start_gpu(&builds, whisper) {
+                Some(worker) => Ok(worker),
+                None => self.start(&builds.cpu),
             };
-            match Worker::start(&self.supervisor, spawn) {
+            match started {
                 Ok(worker) => {
-                    self.counts.starts.fetch_add(1, Ordering::SeqCst);
-                    self.counts.pid.store(worker.pid(), Ordering::SeqCst);
+                    if !worker.ready().sandbox.confined.contains(&Confined::Reads)
+                        && !self.warned_reads
+                    {
+                        self.warned_reads = true;
+                        self.log(
+                            "earful: warning: the speech engine's file reads are not confined on this system \
+                             (no Landlock): catalogue models still run, with no network and no file they can \
+                             write; models from outside the catalogue are refused",
+                        );
+                    }
                     self.loaded.clear();
                     self.worker = Some(worker);
                 }
@@ -376,6 +463,133 @@ impl Owner {
         self.worker
             .as_mut()
             .ok_or_else(|| start_failed("no worker"))
+    }
+
+    /// Starts `build`, counted.
+    fn start(&mut self, build: &Build) -> Result<Worker, WorkerError> {
+        let lines = Arc::clone(&self.setup.log);
+        let spawn = Spawn {
+            binary: build.binary.clone(),
+            models: self.setup.models.clone(),
+            args: build.args.clone(),
+            env: build.env.clone(),
+            version: self.setup.version.clone(),
+            stats: false,
+            grace: GRACE,
+            stderr: Box::new(move |line: &str| lines(line)),
+            clock: Arc::clone(&self.setup.clock),
+            ready_within: self.ready_within(),
+        };
+        let worker = Worker::start(&self.supervisor, spawn)?;
+        self.counts.starts.fetch_add(1, Ordering::SeqCst);
+        self.counts.pid.store(worker.pid(), Ordering::SeqCst);
+        Ok(worker)
+    }
+
+    /// The GPU worker, when the plan has one and it is not off: its `ready` is the probe (design 9). With
+    /// Landlock's file rules and a GPU listed it stays as the worker; otherwise it is stopped, the reason logged,
+    /// and the CPU worker runs for the rest of the service's life. One that fails before `ready` clears the shader
+    /// cache (design 8). Its cache is cleared first unless it holds `whisper`'s programs.
+    fn start_gpu(&mut self, builds: &Builds, whisper: Option<&CheckedFile>) -> Option<Worker> {
+        let gpu = builds.gpu.as_ref().filter(|_| self.gpu != Gpu::Off)?;
+        let level = if builds.gpu_asked { "warning" } else { "info" };
+        let off = |owner: &mut Owner, why: &str| {
+            owner.gpu = Gpu::Off;
+            owner.on_gpu = None;
+            owner.log(&format!(
+                "earful: {level}: the GPU speech engine {why}; running on the CPU"
+            ));
+            None
+        };
+        let clear = whisper.is_some_and(|m| !self.cache_holds(gpu, m));
+        if let Some(cache) = &gpu.cache
+            && let Err(e) = cache.prepare(clear)
+        {
+            return off(self, &format!("has no shader cache folder ({e})"));
+        }
+        match self.start(gpu) {
+            Ok(worker) => {
+                let ready = worker.ready();
+                let listed: Vec<(&str, &str)> = ready
+                    .devices
+                    .iter()
+                    .map(|d| (d.kind.as_str(), d.description.as_str()))
+                    .collect();
+                let index = crate::variant::gpu_index(&listed);
+                if !ready.sandbox.confined.contains(&Confined::Reads) {
+                    let _ = worker.shutdown();
+                    return off(
+                        self,
+                        "runs only with Landlock's file rules, which this system did not apply",
+                    );
+                }
+                let Some((index, name)) =
+                    index.and_then(|i| Some((u32::try_from(i).ok()?, listed[i].1.to_owned())))
+                else {
+                    let _ = worker.shutdown();
+                    return off(self, "lists no GPU");
+                };
+                if self.gpu != Gpu::InUse {
+                    self.log(&format!("earful: info: whisper runs on the GPU ({name})"));
+                }
+                self.gpu = Gpu::InUse;
+                self.on_gpu = Some(index);
+                self.fresh_cache = clear || gpu.cache.as_ref().is_some_and(|c| c.model().is_none());
+                Some(worker)
+            }
+            Err(e) => {
+                if let Some(cache) = &gpu.cache {
+                    let _ = cache.clear();
+                }
+                off(self, &format!("failed before it was ready ({e})"))
+            }
+        }
+    }
+
+    /// Whether `gpu`'s shader cache holds programs of `model` alone: a catalogue model's, the one it was last used
+    /// for. A model from outside the catalogue never shares one (design 8).
+    fn cache_holds(&self, gpu: &Build, model: &CheckedFile) -> bool {
+        let Some(cache) = &gpu.cache else {
+            return true;
+        };
+        model.is_catalogue()
+            && cache
+                .model()
+                .is_some_and(|m| Some(m.as_str()) == file_name(model))
+    }
+
+    /// Before `model` is sent to a running GPU worker: unless its shader cache holds `model`'s programs alone (or
+    /// it started with a cleared one and has had no Whisper model yet), the worker is stopped, so the next start
+    /// clears the cache first (design 8: only workers that ran the same catalogue model share a cache).
+    fn cache_for(&mut self, model: &CheckedFile) {
+        if self.on_gpu.is_none() || self.worker.is_none() || self.fresh_cache {
+            return;
+        }
+        let holds = self
+            .setup
+            .builds
+            .as_ref()
+            .ok()
+            .and_then(|b| b.gpu.as_ref())
+            .is_none_or(|gpu| self.cache_holds(gpu, model));
+        if !holds && let Some(worker) = self.worker.take() {
+            let _ = worker.shutdown();
+            self.loaded.clear();
+            self.on_gpu = None;
+        }
+    }
+
+    /// The running GPU worker's shader cache.
+    fn gpu_cache(&self) -> Option<super::vulkan::ShaderCache> {
+        self.on_gpu?;
+        self.setup.builds.as_ref().ok()?.gpu.as_ref()?.cache.clone()
+    }
+
+    /// A GPU worker that crashed: its shader cache is cleared, so the next one finds nothing it left (design 8).
+    fn gpu_crashed(&mut self) {
+        if let Some(cache) = self.gpu_cache() {
+            let _ = cache.clear();
+        }
     }
 
     fn ready_within(&self) -> Duration {
@@ -421,6 +635,17 @@ impl Owner {
             | WorkerError::Failed(_)
             | WorkerError::Cancelled => {}
         }
+        let crash = match error {
+            WorkerError::Violation(v) => v.is_gpu_crash(),
+            WorkerError::Write(e) => !matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+            _ => false,
+        };
+        if crash {
+            self.gpu_crashed();
+        }
         if self.worker.as_ref().is_some_and(Worker::killed) {
             self.worker = None;
             self.loaded.clear();
@@ -437,18 +662,33 @@ impl Owner {
         until: Option<Duration>,
         cancel: Option<&CancelToken>,
     ) -> Result<(bool, FileKey), TranscribeError> {
-        // The open file that was checked: the engine reads it, not whatever is at the path by then (design 7).
-        let opened = model.open()?;
-        let file = key(opened.id());
-        let held = Held {
-            role,
-            file,
-            device: None,
-            threads,
-        };
         let load_error = |message: String| TranscribeError::Load {
             model: model.path.clone(),
             message,
+        };
+        // Under Landlock the engine can read only beneath the models folder, which the kernel checks against the
+        // file's real place, so a link elsewhere would fail there; it is refused here on every kernel (task 4.7).
+        if !beneath(&model.path, &self.setup.models) {
+            return Err(load_error(format!(
+                "the file is not in the models folder ({}), so the speech engine may not read it",
+                self.setup.models.display()
+            )));
+        }
+        // The open file that was checked: the engine reads it, not whatever is at the path by then (design 7).
+        let opened = model.open()?;
+        let file = key(opened.id());
+        if role == Role::Whisper {
+            self.cache_for(model);
+        }
+        let device = match role {
+            Role::Whisper if !model.cpu_only() => self.on_gpu,
+            _ => None,
+        };
+        let held = Held {
+            role,
+            file,
+            device,
+            threads,
         };
         if self.charges.of(file) >= CHARGES {
             return Err(load_error(
@@ -458,14 +698,48 @@ impl Owner {
         if let Some(&(_, multilingual)) = self.loaded.iter().find(|(h, _)| *h == held) {
             return Ok((multilingual, file));
         }
-        let worker = self.worker(until, cancel)?;
-        let loaded = worker.load(role, &opened, None, threads, load_within(file.size));
+        let whisper = (role == Role::Whisper).then_some(model);
+        self.worker(until, cancel, whisper)?;
+        let reads = self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.ready().sandbox.confined.contains(&Confined::Reads));
+        // A model from outside the catalogue needs Landlock's file rules (design 4, Q1).
+        if !model.is_catalogue() && !reads {
+            return Err(load_error(
+                "this model is not from Earful's catalogue, and on this system the speech engine cannot be kept \
+                 from reading other files (no Landlock); only catalogue models load here"
+                    .into(),
+            ));
+        }
+        // A worker that just started may be another build than the one `held` was worked out for.
+        let device = match role {
+            Role::Whisper if !model.cpu_only() => self.on_gpu,
+            _ => None,
+        };
+        let held = Held { device, ..held };
+        let worker = self
+            .worker
+            .as_mut()
+            .ok_or_else(|| start_failed("no worker"))?;
+        let loaded = worker.load(role, &opened, device, threads, load_within(file.size));
         if let Err(e) = &loaded {
             self.failed(e, Some(file));
         }
         match loaded {
             Ok(loaded) => {
                 self.counts.loads.fetch_add(1, Ordering::SeqCst);
+                if role == Role::Whisper {
+                    self.counts.on_gpu.store(
+                        loaded.backend == earful_engine_ipc::message::Backend::Vulkan,
+                        Ordering::SeqCst,
+                    );
+                    if let Some(cache) = self.gpu_cache() {
+                        let name = file_name(model).filter(|_| model.is_catalogue());
+                        let _ = cache.set_model(name);
+                        self.fresh_cache = false;
+                    }
+                }
                 // One model per role: the worker drops the old one first.
                 self.loaded.retain(|(h, _)| h.role != role);
                 self.loaded.push((held, loaded.multilingual));
@@ -521,7 +795,7 @@ impl Owner {
             .map(|&s| crate::audio::convert::to_i16(s))
             .collect();
         let until = self.now() + within;
-        let worker = self.worker(Some(until), Some(&request.cancel))?;
+        let worker = self.worker(Some(until), Some(&request.cancel), None)?;
         // A cancel that came while the worker started or loaded: nothing is sent.
         if request.cancel.is_cancelled() {
             return Err(TranscribeError::Cancelled);
@@ -663,6 +937,21 @@ impl Owner {
     }
 }
 
+/// Whether `path` resolves beneath `folder`, links followed.
+fn beneath(path: &Path, folder: &Path) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(folder)) {
+        (Ok(path), Ok(folder)) => path.starts_with(folder),
+        // A model that does not exist is the open's to report.
+        (Err(_), _) => true,
+        (Ok(_), Err(_)) => false,
+    }
+}
+
+/// A model's file name, which names a catalogue model.
+fn file_name(model: &CheckedFile) -> Option<&str> {
+    model.path.file_name().and_then(|n| n.to_str())
+}
+
 fn start_failed(why: &str) -> TranscribeError {
     TranscribeError::Inference(format!("the speech engine could not start: {why}"))
 }
@@ -676,9 +965,8 @@ mod tests {
     fn owner(clock: Arc<FakeClock>) -> Owner {
         Owner {
             setup: Setup {
-                binary: Err("no worker in these tests".into()),
+                builds: Err("no worker in these tests".into()),
                 models: PathBuf::from("/nonexistent"),
-                args: vec![],
                 version: String::new(),
                 policy: Policy::Engine,
                 clock,
@@ -691,6 +979,10 @@ mod tests {
             crashes: 0,
             retry_at: None,
             charges: Charges::default(),
+            gpu: Gpu::Untried,
+            on_gpu: None,
+            fresh_cache: false,
+            warned_reads: false,
         }
     }
 
@@ -773,12 +1065,12 @@ mod tests {
                 "the speech engine keeps stopping".into(),
             ));
             let until = clock.now() + wait / 2;
-            assert_eq!(o.worker(Some(until), None).map(drop), keeps);
-            assert_eq!(o.worker(None, None).map(drop), keeps);
+            assert_eq!(o.worker(Some(until), None, None).map(drop), keeps);
+            assert_eq!(o.worker(None, None, None).map(drop), keeps);
             // Past the backoff the start is tried (and fails here, for want of a worker binary).
             clock.advance(wait);
             assert_eq!(
-                o.worker(None, None).map(drop),
+                o.worker(None, None, None).map(drop),
                 Err(start_failed("no worker in these tests"))
             );
         });

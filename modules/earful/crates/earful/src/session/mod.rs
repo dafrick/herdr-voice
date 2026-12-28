@@ -473,6 +473,11 @@ impl Engine {
         self.inner.deps.sinks.available()
     }
 
+    /// What the transcriber says the Whisper model runs on, if it knows ([`Transcriber::backend`]).
+    pub fn backend(&self) -> Option<earful_proto::types::Backend> {
+        self.inner.deps.transcriber.backend()
+    }
+
     fn active(&self) -> std::sync::MutexGuard<'_, Option<Active>> {
         self.inner.active.lock().unwrap_or_else(|e| e.into_inner())
     }

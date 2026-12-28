@@ -148,13 +148,19 @@ fn main() -> ExitCode {
             }
             Ok(confined) if command.engine == Engine::Report => return report(&confined),
             Ok(confined) => match engine(&command.engine, &confined.devices) {
-                Ok(mut engine) => std::io::stdin()
-                    .as_fd()
-                    .try_clone_to_owned()
-                    .map_err(|e| format!("its channel: {e}"))
-                    .and_then(|channel| {
-                        serve(channel, &mut *engine, ready(&confined)).map_err(|e| e.to_string())
-                    }),
+                Ok((mut engine, devices)) => {
+                    let mut ready = ready(&confined);
+                    if let Some(devices) = devices {
+                        ready.devices = devices;
+                    }
+                    std::io::stdin()
+                        .as_fd()
+                        .try_clone_to_owned()
+                        .map_err(|e| format!("its channel: {e}"))
+                        .and_then(|channel| {
+                            serve(channel, &mut *engine, ready).map_err(|e| e.to_string())
+                        })
+                }
                 Err(refusal) => return refused(refusal),
             },
             Err(message) => Err(format!("refusing to run: {message}")),
@@ -388,11 +394,11 @@ fn usage(message: impl Into<String>) -> Refusal {
 
 /// The engine the command line asked for: in a test-mode build the test script's, read now, inside Landlock (its
 /// folder is one the worker may read); in a release build transcribe.cpp.
+/// The engine, and in a test-mode build the devices its script lists in place of those found.
+type Built = (Box<dyn earful_transcribe::Engine>, Option<Vec<Device>>);
+
 #[cfg(feature = "test-mode")]
-fn engine(
-    engine: &Engine,
-    _devices: &[transcribe_cpp::Device],
-) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
+fn engine(engine: &Engine, _devices: &[transcribe_cpp::Device]) -> Result<Built, Refusal> {
     let Engine::Script(file) = engine else {
         return Err(usage(USAGE));
     };
@@ -412,18 +418,32 @@ fn engine(
     // The start's faults and the slow start come before `ready`, which `serve` sends.
     faults.at(earful_script::WorkerStep::Start);
     earful_transcribe::script::start_gate(&script.worker);
-    Ok(Box::new(earful_transcribe::script::Scripted::new(
-        script.transcripts,
-        faults,
-    )))
+    // A script that lists devices plays a Vulkan worker for the service's tests.
+    let devices = (!script.worker.devices.is_empty()).then(|| {
+        script
+            .worker
+            .devices
+            .iter()
+            .map(|d| Device {
+                kind: d.kind.clone(),
+                name: d.name.clone(),
+                description: d.description.clone(),
+            })
+            .collect()
+    });
+    Ok((
+        Box::new(earful_transcribe::script::Scripted::new(
+            script.transcripts,
+            faults,
+        )),
+        devices,
+    ))
 }
 
 #[cfg(not(feature = "test-mode"))]
-fn engine(
-    _: &Engine,
-    devices: &[transcribe_cpp::Device],
-) -> Result<Box<dyn earful_transcribe::Engine>, Refusal> {
-    Ok(Box::new(earful_transcribe::Transcribe::new(
-        devices.to_vec(),
-    )))
+fn engine(_: &Engine, devices: &[transcribe_cpp::Device]) -> Result<Built, Refusal> {
+    Ok((
+        Box::new(earful_transcribe::Transcribe::new(devices.to_vec())),
+        None,
+    ))
 }

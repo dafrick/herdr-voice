@@ -676,13 +676,19 @@ and nowhere else:
   the driver crash, never reach the next one;
 - **cleared when the Whisper model changes, and before a model outside the catalogue loads**: only workers that ran
   the same catalogue model share a cache, so a model from the person, which may be hostile (decision 4), never
-  leaves programs for a catalogue model's worker, nor finds any;
-- **capped on the service's side**: before it starts a Vulkan worker the service adds up the folder's size, and
-  clears it if it is over 64 MiB (the spike's cache for `base.en` was 2.6 MiB), so a worker cannot fill the disk
+  leaves programs for a catalogue model's worker, nor finds any. The service keeps the model's catalogue file name
+  beside the folder, in `shader-cache/<version>.model` where no worker can write (empty after a model outside the
+  catalogue); before it sends another Whisper model to a Vulkan worker whose cache is not fresh, it stops that
+  worker and starts one with a cleared cache;
+- **capped on the service's side**: before it starts a Vulkan worker the service adds up the folder's size and
+  entries, and clears it if it is over 64 MiB (the spike's cache for `base.en` was 2.6 MiB) or over 10,000 entries,
+  or if it cannot be measured (a file it cannot read), so a worker cannot fill the disk or make the count slow
   across restarts. Within one worker's life, the size is bounded only by the disk, as for any program of the
   person's;
 - **cleared, never trusted**: the service removes the folder with `std::fs::remove_dir_all`, which does not follow
-  symbolic links (the worker cannot make one there anyway), and creates it anew with mode 0700;
+  symbolic links (the worker cannot make one there anyway), and creates it anew with mode 0700. `earful/` and
+  `shader-cache/` above it are made real folders too: a symbolic link or a file at either is removed, not followed,
+  and replacing one at `~/.cache/earful` is logged as a warning, since the person may have put it there;
 - the CPU worker has no cache and writes no file (decision 2a).
 
 What it costs: a compromised Vulkan worker can leave compiled GPU programs that later Vulkan workers of the same

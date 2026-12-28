@@ -14,18 +14,23 @@
 //! - [`transcriber`]: the service's [`Transcriber`](crate::transcribe::Transcriber) over it, and [`locate`]: where
 //!   the worker is.
 //!
-//! The GPU crash's move to the CPU and the choice of build come later (tasks 4.2 part 2, 4.3).
+//! - [`choice`]: which worker build to start, the Vulkan one first when allowed (design 9).
+//!
+//! The GPU crash's move to the CPU comes with its note (tasks 4.2 part 2, 4.8).
 
+pub mod choice;
 pub mod clock;
 mod locate;
 pub mod stderr;
 pub mod transcriber;
 pub mod vulkan;
 
-pub use locate::{WORKER, locate};
+pub use locate::{Installed, WORKER, file_name, installed, locate};
 #[cfg(any(test, feature = "test-mode"))]
 pub use transcriber::SCRIPTED_WITHIN;
-pub use transcriber::{Lines, Policy, Setup, WorkerTranscriber, backoff, job_within, load_within};
+pub use transcriber::{
+    Build, Builds, Lines, Policy, Setup, WorkerTranscriber, backoff, job_within, load_within,
+};
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
