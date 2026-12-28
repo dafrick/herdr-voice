@@ -506,3 +506,17 @@ fn a_missing_worker_fails_each_request_with_its_name() {
         ))
     );
 }
+
+#[test]
+fn a_scripted_text_keeps_its_line_breaks() {
+    // Journeys script line breaks to show Earful joining lines; the reply carries a line a piece.
+    let dir = Scratch::new("earful-client-lines");
+    std::fs::write(
+        dir.join("script.json"),
+        r#"{"version": 1, "transcripts": [{"result": "text", "text": "one\ntwo"}]}"#,
+    )
+    .unwrap();
+    let f = Folder(dir);
+    let t = transcriber(&f, Policy::Scripted);
+    assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "one\ntwo");
+}

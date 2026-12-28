@@ -281,7 +281,8 @@ fn default_at_end() -> AtEnd {
 pub enum ScriptedResult {
     /// Recognised text (before the replacement rules).
     Text {
-        /// The text.
+        /// The text. It may hold line breaks (the worker sends a line a piece); the service refuses any other
+        /// control character in a reply, as from any worker.
         text: String,
         /// How long transcription takes, in milliseconds.
         #[serde(default)]

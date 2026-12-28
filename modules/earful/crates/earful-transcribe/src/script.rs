@@ -174,11 +174,16 @@ impl Engine for Scripted {
                 let end = audio.len() as u64;
                 let speech = Outcome::Speech {
                     span: Span { start: 0, end },
-                    pieces: vec![Piece {
-                        text,
-                        start: 0,
-                        end,
-                    }],
+                    // One piece a line: the service refuses control characters in a reply, and joins a
+                    // scripted job's pieces with line breaks again.
+                    pieces: text
+                        .split('\n')
+                        .map(|line| Piece {
+                            text: line.into(),
+                            start: 0,
+                            end,
+                        })
+                        .collect(),
                 };
                 (delay_ms, until, Ok(speech))
             }
@@ -224,6 +229,19 @@ mod tests {
             delay_ms: 0,
             until: None,
         }
+    }
+
+    #[test]
+    fn a_text_with_line_breaks_comes_as_one_piece_a_line() {
+        // The service refuses control characters in a reply; a script's line break is how a journey shows that
+        // Earful joins lines, so each line is a piece of its own, and the service joins them with line breaks again.
+        let mut s = Scripted::new(vec![text("one\ntwo\n")], Faults::default());
+        let Ok(Outcome::Speech { pieces, .. }) = s.run(&begin(), &[0; 8], &Cancel::new()) else {
+            panic!("no speech")
+        };
+        let lines: Vec<&str> = pieces.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(lines, ["one", "two", ""]);
+        assert!(pieces.iter().all(|p| (p.start, p.end) == (0, 8)));
     }
 
     #[test]
