@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use earful_proto::types::{Device, Need, OutcomeCode, SessionState};
+use earful_proto::types::{Device, Need, NoteCode, OutcomeCode, SessionState};
 
 use super::*;
 use crate::audio::{FrameSink, InputInfo, OpenInput, SilenceSource};
@@ -787,6 +787,60 @@ async fn dictate_with_vad(vad: Option<PathBuf>, want: crate::transcribe::Vad) {
         *recording.0.lock().unwrap(),
         vec![(PathBuf::from("/models/ggml-base.bin"), want)]
     );
+}
+
+/// A transcriber that moved to the CPU before the first request (isolate-speech-engine design 9), and gives text.
+#[derive(Default)]
+struct FellBack(std::sync::atomic::AtomicBool);
+
+impl Transcriber for FellBack {
+    fn preload(&self, _: &crate::transcribe::CheckedFile) {}
+
+    fn transcribe(&self, _: Request) -> Result<Transcript, TranscribeError> {
+        Ok(Transcript::Text("hello".into()))
+    }
+
+    fn take_gpu_fallback(&self) -> bool {
+        self.0.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_outcome_after_the_gpu_fallback_carries_its_note_once() {
+    let (_counts, mic) = counting(Duration::ZERO);
+    let transcriber = Arc::new(FellBack(std::sync::atomic::AtomicBool::new(true)));
+    let deps = Deps {
+        audio: mic,
+        transcriber: Arc::clone(&transcriber) as Arc<dyn Transcriber>,
+        clipboard: Arc::new(NoClipboard),
+        sinks: Arc::new(Sinks::from_list(vec![Box::new(ReturnSink)])),
+        model: None,
+        runtime_dir: None,
+    };
+    let (_stop, stopping) = watch::channel(Stop::None);
+    let model: ModelResolver = Arc::new(|_| {
+        Ok(ModelFiles {
+            whisper: CheckedFile::unchecked("/models/ggml-base.bin"),
+            vad: None,
+        })
+    });
+    let engine = Engine::new(
+        Hub::default(),
+        deps,
+        model,
+        Arc::new(crate::config::defaults),
+        stopping,
+    );
+    let codes = |engine: &Engine| -> Vec<NoteCode> {
+        let last = engine.status().last_outcome.unwrap();
+        last.notes.iter().map(|n| n.code).collect()
+    };
+    for want in [vec![NoteCode::GpuFallback], vec![]] {
+        let id = engine.start(&owner(), start_params(None)).await.unwrap().id;
+        engine.finish(&id).unwrap();
+        assert_eq!(outcome(&engine).await, OutcomeCode::Returned);
+        assert_eq!(codes(&engine), want);
+    }
 }
 
 #[test]

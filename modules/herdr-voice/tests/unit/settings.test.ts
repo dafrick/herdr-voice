@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { BACKEND_CHOICES, COMMON_LANGUAGES, NO_GPU_SUPPORT, gpuSupport, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, modelLabel, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
+import { BACKEND_CHOICES, COMMON_LANGUAGES, GPU_FALLBACK, NO_GPU_SUPPORT, afterGpuFallback, backendToSave, fellBack, gpuSupport, LANGUAGES, afterAnswer, backendApplied, backendName, buttonLabel, clearChoices, clearName, closeQuestion, languageChoices, languageName, limitError, modelChoices, modelLabel, questionLines, saveErrorText, unsavedChanges } from "../../mod/lib/settings.js";
 
 const config = { device: "system", model: "base", language: "auto", vocabulary: ["Herdr"], rules: [{ from: "hurdle", to: "herdr" }], limit_s: 300 };
 const fields = { model: "base", language: "auto", vocabulary: "Herdr", rules: "hurdle = herdr", limit: "300" };
@@ -205,4 +205,33 @@ test("Save never shows the protocol's, serde's or herdr's own text", () => {
   assert.equal(saveErrorText("odd"), generic);
   // A dictation started in between.
   assert.equal(saveErrorText(earfulError(1004, "Busy", { code: "busy", detail: "settings cannot change while a dictation is active; try again once it ends" })), "Settings apply once the dictation ends");
+});
+
+// isolate-speech-engine design 9, task 4.8: after a GPU crash Earful saved `backend = "cpu"`; a popup opened before
+// it must not write the old choice back.
+test("Save sends Run on only when the person changed it in the popup", () => {
+  assert.equal(backendToSave({ choosable: true, choice: "auto", config: { backend: "auto" } }), undefined, "unchanged: left to Earful");
+  assert.equal(backendToSave({ choosable: true, choice: "gpu", config: { backend: "auto" } }), "gpu");
+  assert.equal(backendToSave({ choosable: true, choice: "cpu", config: { backend: "gpu" } }), "cpu");
+  assert.equal(backendToSave({ choosable: false, choice: "gpu", config: { backend: "auto" } }), undefined, "no GPU support: never");
+  assert.equal(backendToSave({ choosable: true, choice: "gpu", config: null }), undefined);
+});
+
+test("an outcome with gpu_fallback is noticed once", () => {
+  const outcome = { id: "d-2", code: "returned", notes: [{ code: "gpu_fallback" }], at: "" };
+  assert.equal(fellBack(outcome, null), true);
+  assert.equal(fellBack(outcome, "d-2"), false, "already handled");
+  assert.equal(fellBack({ ...outcome, notes: [] }, null), false);
+  assert.equal(fellBack(null, null), false);
+});
+
+test("after the GPU fallback the popup takes Earful's settings, keeping a Run on the person picked", () => {
+  const fresh = { backend: "cpu", model: "base" };
+  // The popup still showed the old choice: it now shows CPU, and Save has nothing of Run on to send.
+  assert.deepEqual(afterGpuFallback({ config: { backend: "auto" }, choice: "auto", fresh }), { config: fresh, choice: "cpu" });
+  assert.equal(backendToSave({ choosable: true, choice: "cpu", config: fresh }), undefined);
+  // The person had picked GPU in the popup, unsaved: that stays theirs to save.
+  assert.deepEqual(afterGpuFallback({ config: { backend: "auto" }, choice: "gpu", fresh }), { config: fresh, choice: "gpu" });
+  assert.match(GPU_FALLBACK, /GPU engine crashed/);
+  assert.match(GPU_FALLBACK, /Run on/);
 });

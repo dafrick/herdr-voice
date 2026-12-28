@@ -151,7 +151,8 @@ pub(super) fn abandon(inner: &Inner, id: &str) {
 
 /// Ends the session: it leaves the list and its outcome becomes the last one, in one state change, and the
 /// engine is free for the next start.
-fn close(inner: &Inner, outcome: Outcome) {
+fn close(inner: &Inner, mut outcome: Outcome) {
+    gpu_fallback(inner, &mut outcome.notes);
     let mut active = inner.active.lock().unwrap_or_else(|e| e.into_inner());
     if active.as_ref().is_some_and(|a| a.id == outcome.id) {
         *active = None;
@@ -160,6 +161,14 @@ fn close(inner: &Inner, outcome: Outcome) {
         state.sessions.retain(|s| s.id != outcome.id);
         state.last_outcome = Some(outcome);
     });
+}
+
+/// Adds the `gpu_fallback` note when the transcriber moved to the CPU since the last outcome (isolate-speech-engine
+/// design 9): to this one, whatever its code, once.
+fn gpu_fallback(inner: &Inner, notes: &mut Vec<Note>) {
+    if inner.deps.transcriber.take_gpu_fallback() {
+        notes.push(note(NoteCode::GpuFallback));
+    }
 }
 
 /// Releases the microphone on a blocking thread (joining the capture worker) and drops the audio.
@@ -507,6 +516,7 @@ pub(super) async fn run(
         eprintln!("earful: {}", crate::sink::text::label(detail, 500));
     }
     notes.extend(delivery.notes);
+    gpu_fallback(&inner, &mut notes);
     let outcome = Outcome {
         id: id.clone(),
         code: delivery.code,

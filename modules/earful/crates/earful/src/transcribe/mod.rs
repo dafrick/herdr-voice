@@ -332,7 +332,19 @@ pub trait Transcriber: Send + Sync {
     fn backend(&self) -> Option<earful_proto::types::Backend> {
         None
     }
+
+    /// Asks to be told when the GPU speech engine crashed and Earful moved to the CPU, so the service saves
+    /// `backend = "cpu"` (isolate-speech-engine design 9). Not called when `EARFUL_VARIANT` chose the build.
+    fn on_gpu_fallback(&self, _hook: FallbackHook) {}
+
+    /// Whether such a move happened since the last call: the next outcome carries the `gpu_fallback` note.
+    fn take_gpu_fallback(&self) -> bool {
+        false
+    }
 }
+
+/// What [`Transcriber::on_gpu_fallback`] calls, on the transcriber's own thread.
+pub type FallbackHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(test)]
 mod tests {

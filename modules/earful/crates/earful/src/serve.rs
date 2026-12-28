@@ -139,8 +139,15 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
                 deps: crate::session::testmode::scripted_worker(
                     &script,
                     runtime_dir,
-                    crate::session::testmode::worker(file, paths.models_dir.clone())
-                        .map_err(invalid)?,
+                    crate::session::testmode::worker(
+                        file,
+                        paths.models_dir.clone(),
+                        script.gpu_worker.is_some(),
+                        // The config's own errors are `serve`'s to report, after this.
+                        config::load(&paths.config_file)
+                            .map_or_else(|_| Default::default(), |c| c.backend),
+                    )
+                    .map_err(invalid)?,
                 )
                 .map_err(invalid)?,
             })

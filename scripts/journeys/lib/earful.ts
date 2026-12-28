@@ -100,6 +100,16 @@ export interface Script {
   open_until?: string;
   transcripts?: Transcript[];
   clipboard?: { to: "system" } | { to: "file"; path: string } | { to: "unavailable" };
+  /**
+   * A GPU speech engine worker, which a test-mode Earful tries first (Earful's `gpu_worker`): `devices` lets it pass
+   * the probe, `faults` makes it crash (`{at: "run", fault: "abort"}`), and `start_until` holds its start until that
+   * gate opens. Give `gpu_support` too, so `hello` lists the GPU.
+   */
+  gpu_worker?: {
+    devices: { kind: string; name: string; description: string }[];
+    faults?: { at: "start" | "load" | "run" | "shutdown"; fault: "abort" | "hang" | "exit"; unless?: string }[];
+    start_until?: string;
+  };
 }
 
 /** A tone as a 16 kHz mono WAV: steady levels, so the meter holds still and screenshots settle. Synthetic. */

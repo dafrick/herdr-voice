@@ -226,8 +226,9 @@ enum Engine {
     Report,
     #[cfg(not(feature = "test-mode"))]
     Transcribe,
+    /// The test script, and whether to play its `gpu_worker` (`--test-gpu`).
     #[cfg(feature = "test-mode")]
-    Script(PathBuf),
+    Script(PathBuf, bool),
     #[cfg(feature = "test-mode")]
     SelfTest,
 }
@@ -237,7 +238,7 @@ impl Command {
     fn script_folder(&self) -> Vec<&Path> {
         match &self.engine {
             #[cfg(feature = "test-mode")]
-            Engine::Script(file) => file.parent().into_iter().collect(),
+            Engine::Script(file, _) => file.parent().into_iter().collect(),
             _ => vec![],
         }
     }
@@ -246,11 +247,11 @@ impl Command {
 const USAGE: &str = match (cfg!(feature = "test-mode"), cfg!(feature = "vulkan")) {
     (true, false) => concat!(
         "usage: earful-transcribe --service-pid <pid> --models <folder> [--landlock-abi <n>] ",
-        "(--test-script <file> | --self-test | --report)"
+        "(--test-script <file> [--test-gpu] | --self-test | --report)"
     ),
     (true, true) => concat!(
         "usage: earful-transcribe --service-pid <pid> --models <folder> --shader-cache <folder> ",
-        "[--landlock-abi <n>] (--test-script <file> | --self-test | --report)"
+        "[--landlock-abi <n>] (--test-script <file> [--test-gpu] | --self-test | --report)"
     ),
     (false, false) => "usage: earful-transcribe --service-pid <pid> --models <folder> [--report]",
     (false, true) => concat!(
@@ -334,7 +335,12 @@ fn engine_args(args: &[OsString]) -> Result<Engine, Refusal> {
     match args {
         [flag] if flag == "--self-test" => Ok(Engine::SelfTest),
         [flag] if flag == "--report" => Ok(Engine::Report),
-        [flag, file] if flag == "--test-script" => script_file(Path::new(file)).map(Engine::Script),
+        [flag, file] if flag == "--test-script" => {
+            script_file(Path::new(file)).map(|file| Engine::Script(file, false))
+        }
+        [flag, file, gpu] if flag == "--test-script" && gpu == "--test-gpu" => {
+            script_file(Path::new(file)).map(|file| Engine::Script(file, true))
+        }
         [arg, ..] => Err(unknown(arg)),
         [] => Err(usage(USAGE)),
     }
@@ -399,13 +405,19 @@ type Built = (Box<dyn earful_transcribe::Engine>, Option<Vec<Device>>);
 
 #[cfg(feature = "test-mode")]
 fn engine(engine: &Engine, _devices: &[transcribe_cpp::Device]) -> Result<Built, Refusal> {
-    let Engine::Script(file) = engine else {
+    let Engine::Script(file, gpu) = engine else {
         return Err(usage(USAGE));
     };
-    let script = earful_script::Script::load(file).map_err(|message| Refusal {
+    let mut script = earful_script::Script::load(file).map_err(|message| Refusal {
         usage: false,
         message,
     })?;
+    if *gpu {
+        script.worker = script.gpu_worker.take().ok_or_else(|| Refusal {
+            usage: false,
+            message: "--test-gpu, but the test script has no gpu_worker".into(),
+        })?;
+    }
     let channel = std::io::stdin()
         .as_fd()
         .try_clone_to_owned()

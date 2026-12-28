@@ -266,6 +266,11 @@ pub enum NoteCode {
     DeviceFallback,
     /// The text was sent to the terminal, but herdr-core did not confirm it afterwards; it was not copied.
     Unconfirmed,
+    /// The GPU speech engine crashed, so Earful now runs on the CPU: for the rest of the service's life, and, unless
+    /// `EARFUL_VARIANT` chose the build, from now on, since it saved `backend = "cpu"` (the person can switch back).
+    /// On the next outcome after the switch: the retried dictation's, or the next one's after a crash with no
+    /// dictation. Since protocol 1.5.0.
+    GpuFallback,
     /// A value from a later minor version that this version does not know. Never sent; clients ignore it.
     #[serde(other)]
     #[schemars(skip)]

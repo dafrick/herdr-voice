@@ -84,6 +84,14 @@ export function targetOf(terminal) {
 export function outcomeForm(outcome, device) {
   const code = outcome?.code;
   const notes = (outcome?.notes ?? []).map((n) => n.code);
+  // isolate-speech-engine design 9: the GPU engine crashed and Earful moved to the CPU, which "Run on" can undo. Said
+  // on the outcome that carries it, before the others, unless the dictation failed (that comes first; the popup
+  // explains the switch).
+  const failed = typeof code !== "string" || code.startsWith("error_") || !Object.values(OUTCOME).includes(code);
+  if (notes.includes(NOTE.gpu_fallback) && !failed && code !== OUTCOME.cancelled) {
+    const delivered = code === OUTCOME.inserted || code === OUTCOME.returned || code === OUTCOME.copied;
+    return { kind: "note", level: "warning", text: "GPU crashed · now on CPU", action: { label: "Settings", command: "settings" }, ...(delivered ? { delivered: true } : {}) };
+  }
   switch (code) {
     case OUTCOME.inserted:
     case OUTCOME.returned:
