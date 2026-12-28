@@ -1635,21 +1635,46 @@ fn a_dictation_cancelled_before_its_gpu_worker_crashed_is_not_run_again() {
     with_gpu(&f, GPU, r#"{"faults": [{"at": "run", "fault": "hang"}]}"#);
     let (t, rx, _) = gpu_transcriber(&f, &[]);
     let saved = hooked(&t);
-    let request = request(&f, tone());
-    let cancel = request.cancel.clone();
-    let job = in_thread(&t, request);
+    let first = request(&f, tone());
+    let cancel = first.cancel.clone();
+    let job = in_thread(&t, first);
     until(&rx, "test fault: hang at run");
     let pid = t.last_pid().unwrap();
     // Cancelled, then the GPU worker crashes before the grace ends.
     cancel.cancel();
     signal(pid, rustix::process::Signal::KILL);
+    // The cancelled dictation may end before the transcriber sees the crash: a crash all the same, so Earful
+    // moves to the CPU.
     assert!(joined(job).is_err());
+    assert!(hang::wait(|| calls(&saved) == 1));
+    // Jobs run in order: once the next dictation is done on the CPU, the cancelled one was never run again.
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
     assert_eq!(
-        calls(&saved),
-        1,
-        "a crash all the same: Earful moves to the CPU"
+        t.starts(),
+        2,
+        "the GPU worker, then one CPU worker for the next dictation"
     );
-    assert_eq!(t.starts(), 1, "no CPU worker for a cancelled dictation");
+    assert!(
+        !rx.try_iter().any(|line| line.contains("transcribed again")),
+        "no retry"
+    );
+}
+
+#[test]
+fn a_dictation_the_cpu_fails_after_a_gpu_crash_at_a_preload_is_not_run_again() {
+    let f = folder(
+        "gpu-preload-crash-cpu-fails",
+        r#"{"faults": [{"at": "run", "fault": "abort"}]}"#,
+    );
+    with_gpu(&f, GPU, r#"{"faults": [{"at": "load", "fault": "abort"}]}"#);
+    let (t, rx, _) = gpu_transcriber(&f, &[]);
+    let saved = hooked(&t);
+    t.preload(&CheckedFile::unchecked(f.0.join("model.bin")));
+    assert!(hang::wait(|| calls(&saved) == 1));
+    // The GPU crash was the preload's: the dictation's own failure, on the CPU, ends it.
+    let error = t.transcribe(request(&f, tone())).unwrap_err();
+    assert!(error.to_string().contains("stopped"), "{error}");
+    assert_eq!(t.starts(), 2, "no second CPU worker");
     assert!(
         !rx.try_iter().any(|line| line.contains("transcribed again")),
         "no retry"
