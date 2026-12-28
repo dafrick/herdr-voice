@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, workerReportArgs,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantPath, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, vulkanRefusalProblems, workerReportArgs,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
@@ -59,6 +59,18 @@ test("the unpacked worker builds must be exactly the ones listed, each with its 
   assert.match(workerHashProblems(new Map([["earful-transcribe", a]]), new Map([["earful-transcribe", a], ["earful-transcribe-v3", a]])).join(), /earful-transcribe-v3 is not listed/);
 });
 
+test("without a GPU the Vulkan worker must refuse as the Vulkan build does, so a CPU build under its name is caught", () => {
+  const refusal = "earful-transcribe: refusing to run: it finds no GPU render node in /dev/dri\n";
+  assert.deepEqual(vulkanRefusalProblems(1, refusal), []);
+  // A CPU build shipped as earful-transcribe-vulkan: it does not take --shader-cache, a usage error (exit 2).
+  const cpu = "earful-transcribe: unknown argument --shader-cache\nusage: earful-transcribe --service-pid <pid> --models <folder> [--report]\n";
+  assert.match(vulkanRefusalProblems(2, cpu).join(), /exits 2, not 1/);
+  // Started at all, or refused for anything else: not the check.
+  assert.match(vulkanRefusalProblems(0, "").join(), /exits 0, not 1/);
+  assert.match(vulkanRefusalProblems(1, "earful-transcribe: refusing to run: no seccomp\n").join(), /not the Vulkan build's refusal without a GPU/);
+  assert.match(vulkanRefusalProblems(null, "").join(), /exits by a signal/);
+});
+
 test("each worker build reports, confined, the release's version", () => {
   const ready = (version: string) => JSON.stringify({ type: "ready", version, ipc: 1, devices: [], sandbox: {} });
   assert.deepEqual(reportProblems(`${ready("0.2.0")}\n`, "0.2.0"), []);
@@ -67,6 +79,10 @@ test("each worker build reports, confined, the release's version", () => {
   assert.match(reportProblems(`${ready("0.2.0")}\n${ready("0.2.0")}\n`, "0.2.0").join(), /not one line/);
   assert.match(reportProblems(`{"type":"loaded"}\n`, "0.2.0").join(), /not a ready/);
   assert.match(reportProblems("{\n", "0.2.0").join(), /not a ready/);
+  // The Vulkan worker's report must list a Vulkan device where the probe found one.
+  const devices = (kinds: string[]) => `${JSON.stringify({ type: "ready", version: "0.2.0", ipc: 1, devices: kinds.map((kind) => ({ kind, name: kind, description: kind })), sandbox: {} })}\n`;
+  assert.deepEqual(reportProblems(devices(["vulkan", "cpu"]), "0.2.0", { vulkan: true }), []);
+  assert.match(reportProblems(devices(["cpu"]), "0.2.0", { vulkan: true }).join(), /lists no Vulkan device/);
   // The service's pid is this process's, its parent; the Vulkan build also takes a shader cache folder.
   assert.deepEqual(workerReportArgs("baseline", 42, "/m", "/c"), ["--service-pid", "42", "--models", "/m", "--report"]);
   assert.deepEqual(workerReportArgs("vulkan", 42, "/m", "/c"), ["--service-pid", "42", "--models", "/m", "--shader-cache", "/c", "--report"]);
