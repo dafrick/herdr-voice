@@ -834,8 +834,9 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
       if (cpuHasV3(readFileSync("/proc/cpuinfo", "utf8"))) report("v3");
       else console.log("release: smoke: this CPU has no AVX2, so earful-transcribe-v3 was not run");
     }
-    if (noLoader) console.log("release: smoke: no Vulkan loader here, so earful-transcribe-vulkan was not run");
-    else report("vulkan");
+    // The Vulkan worker refuses to run without a GPU render node, which CI's runners lack: run where the probe found one.
+    if (vk.status === 0) report("vulkan");
+    else console.log(`release: smoke: ${noLoader ? "no Vulkan loader" : "no Vulkan device"} here, so earful-transcribe-vulkan was not run`);
     must(host.run(join(top, "earful"), ["serve", "--help"]), "earful serve --help (through the variant choice)");
     console.log(`release: smoke: earful serve --help: ok${host.direct ? "" : " (without the hand-over, run through the loader)"}`);
   } finally {
