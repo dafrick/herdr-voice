@@ -113,7 +113,8 @@ impl ShaderCache {
     }
 
     /// The catalogue model (its file name) the folder's programs were compiled for; `None` for a folder that matches
-    /// none: new, cleared, or used by a model from outside the catalogue.
+    /// none: new, cleared, used by a model from outside the catalogue, left half cleared, or with a marker that cannot
+    /// be read. Such a folder is cleared at the next [`prepare`](Self::prepare).
     pub fn model(&self) -> Option<String> {
         std::fs::read_to_string(self.marker())
             .ok()
@@ -133,12 +134,18 @@ impl ShaderCache {
         remove(&self.folder())
     }
 
+    /// [`prepared`](Self::prepared); the folder's path.
+    pub fn prepare(&self, clear: bool) -> io::Result<PathBuf> {
+        self.prepared(clear).map(|_| self.folder())
+    }
+
     /// Before a Vulkan worker starts: makes `earful/` and `shader-cache/` real folders (a link there is replaced,
     /// never followed), removes every other version's folder, clears this one when `clear` (after a GPU crash or a
-    /// worker that failed before `ready`, a change of Whisper model, or before a model outside the catalogue), when it
-    /// holds more than [`CACHE_CAP`] bytes or [`CACHE_FILES`] entries, or when it cannot be measured, and creates it,
-    /// mode 0700. Its path.
-    pub fn prepare(&self, clear: bool) -> io::Result<PathBuf> {
+    /// worker that failed before `ready`, a change of Whisper model, or before a model outside the catalogue), when
+    /// its marker names no catalogue model ([`model`](Self::model)), when it holds more than [`CACHE_CAP`] bytes or
+    /// [`CACHE_FILES`] entries, or when it cannot be measured, and creates it, mode 0700. Whether the folder is empty
+    /// now, cleared or created by this call: only then may the worker's first Whisper model take it as its own.
+    pub fn prepared(&self, clear: bool) -> io::Result<bool> {
         let log = |line: &str| {
             if let Some(log) = &self.log {
                 log(line);
@@ -158,23 +165,25 @@ impl ShaderCache {
         let folder = self.folder();
         let over = |(bytes, entries): (u64, u64)| bytes > CACHE_CAP || entries > CACHE_FILES;
         // A tree it cannot measure (too deep for a path, unreadable) is cleared, so it cannot stop every later start.
-        if clear || measure(&folder).is_none_or(over) {
+        let cleared = clear || self.model().is_none() || measure(&folder).is_none_or(over);
+        if cleared {
             self.clear()?;
         }
-        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        let created = match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
             Err(e) => return Err(e),
-        }
+        };
         // One left by anything but this code (a link, a file, other modes) is not trusted.
         let meta = std::fs::symlink_metadata(&folder)?;
-        if !meta.is_dir() {
+        let replaced = !meta.is_dir();
+        if replaced {
             remove(&folder)?;
             std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
         } else if meta.permissions().mode() & 0o777 != 0o700 {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
         }
-        Ok(folder)
+        Ok(cleared || created || replaced)
     }
 }
 
@@ -314,7 +323,8 @@ mod tests {
         assert_eq!(mode, 0o700);
         assert!(!old_folder.exists(), "another version's folder is removed");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
-        // Kept from one worker to the next of the same version.
+        // Kept from one worker to the next of the same version and catalogue model.
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         std::fs::write(folder.join("program"), "compiled").unwrap();
         cache.prepare(false).unwrap();
         assert!(folder.join("program").exists());
@@ -325,15 +335,18 @@ mod tests {
         let home = Scratch::new("earful-shader-cache");
         let cache = ShaderCache::new(&home, "1.0.0").unwrap();
         let folder = cache.prepare(false).unwrap();
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         std::fs::write(folder.join("program"), "compiled").unwrap();
         cache.prepare(true).unwrap();
         assert!(!folder.join("program").exists(), "cleared after a crash");
         // A sparse file is as large as it says, for the cap.
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         let big = std::fs::File::create(folder.join("big")).unwrap();
         big.set_len(CACHE_CAP + 1).unwrap();
         drop(big);
         cache.prepare(false).unwrap();
         assert!(!folder.join("big").exists(), "cleared over 64 MiB");
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         std::fs::File::create(folder.join("small"))
             .unwrap()
             .set_len(CACHE_CAP / 2)
@@ -397,6 +410,7 @@ mod tests {
         let home = Scratch::new("earful-shader-cache");
         let cache = ShaderCache::new(&home, "1.0.0").unwrap();
         let folder = cache.prepare(false).unwrap();
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         // Folders nested past PATH_MAX, each made relative to the one above as a worker could: through the open
         // folder's `/proc/self/fd` entry, so no path given is long.
         let name = "d".repeat(200);
@@ -416,11 +430,13 @@ mod tests {
         let home = Scratch::new("earful-shader-cache");
         let cache = ShaderCache::new(&home, "1.0.0").unwrap();
         let folder = cache.prepare(false).unwrap();
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         for i in 0..CACHE_FILES {
             std::fs::File::create(folder.join(i.to_string())).unwrap();
         }
         cache.prepare(false).unwrap();
         assert!(folder.join("0").exists(), "kept at the cap");
+        cache.set_model(Some("ggml-base.bin")).unwrap();
         std::fs::File::create(folder.join("one more")).unwrap();
         cache.prepare(false).unwrap();
         assert!(!folder.join("0").exists(), "cleared past it");
@@ -458,6 +474,43 @@ mod tests {
         .unwrap();
         cache.prepare(false).unwrap();
         assert!(!home.join("earful/shader-cache/0.9.0.model").exists());
+    }
+
+    /// A folder whose marker names no catalogue model is never trusted (review of #228): new, cleared, last used by a
+    /// model from outside the catalogue, left by a stop between removing the marker and the folder, or with a
+    /// marker that cannot be read. `prepared` says whether the folder holds nothing.
+    #[test]
+    fn a_folder_whose_marker_names_no_model_is_cleared_at_the_next_start() {
+        let home = Scratch::new("earful-shader-cache");
+        let cache = ShaderCache::new(&home, "1.0.0").unwrap();
+        assert!(cache.prepared(false).unwrap(), "created");
+        let program = cache.folder().join("program");
+        let marker = home.join("earful/shader-cache/1.0.0.model");
+        for (case, mark) in [
+            ("a model from outside the catalogue", Some("")),
+            ("a stop between removing the marker and the folder", None),
+        ] {
+            std::fs::write(&program, "compiled").unwrap();
+            match mark {
+                Some(text) => std::fs::write(&marker, text).unwrap(),
+                None => {
+                    let _ = std::fs::remove_file(&marker);
+                }
+            }
+            assert!(cache.prepared(false).unwrap(), "{case}");
+            assert!(!program.exists(), "{case}");
+        }
+        // A marker that cannot be read (here a folder in its place) is no model either.
+        std::fs::write(&program, "compiled").unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(cache.prepared(false).unwrap());
+        assert!(!program.exists() && !marker.exists());
+        // One that names a catalogue model keeps the folder, which then is not fresh.
+        cache.set_model(Some("ggml-base.bin")).unwrap();
+        std::fs::write(&program, "compiled").unwrap();
+        assert!(!cache.prepared(false).unwrap());
+        assert!(program.exists());
+        assert!(cache.prepared(true).unwrap(), "cleared when asked");
     }
 
     #[test]

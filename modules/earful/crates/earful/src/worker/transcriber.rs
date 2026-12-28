@@ -203,6 +203,9 @@ impl WorkerTranscriber {
             on_gpu: None,
             fresh_cache: false,
             warned_reads: false,
+            gpu_name: None,
+            logged_gpu: false,
+            distrust_cache: false,
         };
         std::thread::Builder::new()
             .name("earful-worker-owner".into())
@@ -314,6 +317,12 @@ struct Owner {
     fresh_cache: bool,
     /// Whether the warning that file reads are not confined was logged (once per service).
     warned_reads: bool,
+    /// The GPU the probe found, for the log.
+    gpu_name: Option<String>,
+    /// Whether "whisper runs on the GPU" was logged (once per service, at the first load that landed there).
+    logged_gpu: bool,
+    /// Whether the shader cache must be cleared before the next GPU worker, whatever its marker says.
+    distrust_cache: bool,
 }
 
 /// The GPU worker's state (design 9).
@@ -501,12 +510,15 @@ impl Owner {
             ));
             None
         };
-        let clear = whisper.is_some_and(|m| !self.cache_holds(gpu, m));
-        if let Some(cache) = &gpu.cache
-            && let Err(e) = cache.prepare(clear)
-        {
-            return off(self, &format!("has no shader cache folder ({e})"));
-        }
+        // The cache also clears itself when its marker names no catalogue model, whatever this start is for (a
+        // voice activity load first): a model from outside the catalogue, or a stop half way through a clear.
+        let clear = self.distrust_cache || whisper.is_some_and(|m| !self.cache_holds(gpu, m));
+        let fresh = match gpu.cache.as_ref().map(|cache| cache.prepared(clear)) {
+            None => false,
+            Some(Ok(fresh)) => fresh,
+            Some(Err(e)) => return off(self, &format!("has no shader cache folder ({e})")),
+        };
+        self.distrust_cache = false;
         match self.start(gpu) {
             Ok(worker) => {
                 let ready = worker.ready();
@@ -529,12 +541,11 @@ impl Owner {
                     let _ = worker.shutdown();
                     return off(self, "lists no GPU");
                 };
-                if self.gpu != Gpu::InUse {
-                    self.log(&format!("earful: info: whisper runs on the GPU ({name})"));
-                }
                 self.gpu = Gpu::InUse;
+                self.gpu_name = Some(name);
                 self.on_gpu = Some(index);
-                self.fresh_cache = clear || gpu.cache.as_ref().is_some_and(|c| c.model().is_none());
+                // Only a folder this start emptied may take the first Whisper model's programs as its own.
+                self.fresh_cache = fresh;
                 Some(worker)
             }
             Err(e) => {
@@ -643,10 +654,13 @@ impl Owner {
             ),
             _ => false,
         };
-        if crash {
+        // A GPU worker killed at a deadline is not a crash for the move to the CPU (design 9), but one that hangs on
+        // purpose must not keep its programs either (design 8).
+        let killed = self.worker.as_ref().is_some_and(Worker::killed);
+        if crash || killed {
             self.gpu_crashed();
         }
-        if self.worker.as_ref().is_some_and(Worker::killed) {
+        if killed {
             self.worker = None;
             self.loaded.clear();
         }
@@ -730,13 +744,26 @@ impl Owner {
             Ok(loaded) => {
                 self.counts.loads.fetch_add(1, Ordering::SeqCst);
                 if role == Role::Whisper {
-                    self.counts.on_gpu.store(
-                        loaded.backend == earful_engine_ipc::message::Backend::Vulkan,
-                        Ordering::SeqCst,
-                    );
+                    let vulkan = loaded.backend == earful_engine_ipc::message::Backend::Vulkan;
+                    self.counts.on_gpu.store(vulkan, Ordering::SeqCst);
+                    // Logged once a model runs there, so the log and `hello` agree.
+                    if vulkan && !self.logged_gpu {
+                        self.logged_gpu = true;
+                        let name = self.gpu_name.clone().unwrap_or_default();
+                        self.log(&format!("earful: info: whisper runs on the GPU ({name})"));
+                    }
                     if let Some(cache) = self.gpu_cache() {
                         let name = file_name(model).filter(|_| model.is_catalogue());
-                        let _ = cache.set_model(name);
+                        if let Err(e) = cache.set_model(name) {
+                            // A cache that cannot say whose programs it holds is not trusted: cleared now, and
+                            // again before the next GPU worker.
+                            self.log(&format!(
+                                "earful: warning: the GPU shader cache cannot record its model ({e}); it is \
+                                 cleared"
+                            ));
+                            let _ = cache.clear();
+                            self.distrust_cache = true;
+                        }
                         self.fresh_cache = false;
                     }
                 }
@@ -983,6 +1010,9 @@ mod tests {
             on_gpu: None,
             fresh_cache: false,
             warned_reads: false,
+            gpu_name: None,
+            logged_gpu: false,
+            distrust_cache: false,
         }
     }
 
