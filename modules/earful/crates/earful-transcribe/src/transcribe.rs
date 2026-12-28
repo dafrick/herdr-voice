@@ -180,15 +180,11 @@ impl Transcribe {
             Role::Whisper => {
                 self.whisper = None;
                 self.stats.reads.fetch_add(1, Ordering::SeqCst);
-                let device = match key.device {
-                    None => None,
-                    Some(i) => Some(
-                        usize::try_from(i)
-                            .ok()
-                            .and_then(|i| self.devices.get(i))
-                            .ok_or_else(|| format!("it has no device {i}"))?,
-                    ),
-                };
+                // A device it did not list (none in a CPU build) loads on the CPU, as a failed GPU load does.
+                let device = key
+                    .device
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| self.devices.get(i));
                 read(load, &file, |source| Whisper::load(source, threads, device)).map(|whisper| {
                     self.stats.loads.fetch_add(1, Ordering::SeqCst);
                     let multilingual = whisper.multilingual;
