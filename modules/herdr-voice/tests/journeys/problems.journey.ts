@@ -2,8 +2,8 @@
 // "Starting state", "Discarded and no-microphone states", "Notifications in the control", "Choosing a microphone",
 // "Mod uses only Earful's public interface"; Earful's dictation-session spec "Input device", scenario "Mic unplugged
 // while recording"). Earful's test mode scripts the machine: no input device, a device that fails to open, no
-// installed model, a model that fails, a speech engine that crashes, a service that dies while recording, a picked microphone that is missing, one
-// that is unplugged, and a default microphone that hears nothing while a headset does.
+// installed model, a model that fails, a speech engine that crashes, a service that dies while recording, a picked
+// microphone that is missing, one that is unplugged, and a default microphone that hears nothing while a headset does.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";

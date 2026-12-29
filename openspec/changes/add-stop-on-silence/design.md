@@ -15,7 +15,9 @@ The owner prefers pressing the key to start and to finish. A stop on quiet is fo
 `stop_after_quiet_s` is 0 until the person sets it.
 
 ### 2. Silero on the live audio
-The segment stage feeds 32 ms frames of 16 kHz audio to Silero as they arrive, with the thresholds of
+The segment stage feeds 32 ms frames of 16 kHz audio to Silero as they arrive, through the speech engine worker
+(`isolate-speech-engine` design 6: a job with `mode: vad`, whose replies are the probabilities per frame; the
+service links no engine), with the thresholds of
 `docs/research/chunked-transcription.md` section 7: speech at p ≥ 0.50, back to quiet at p < 0.35, 60 ms of
 speech before a region counts. One frame costs well under a millisecond on a CPU, so this adds no wait. The
 model is already in memory; without it (test builds with `Vad::Off`) the feature is not offered.

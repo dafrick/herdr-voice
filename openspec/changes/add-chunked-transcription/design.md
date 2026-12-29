@@ -43,7 +43,10 @@ the session.
 - *A carried prompt repeats itself.* A chunk that fails the quality check gives the next one no carry-over.
 
 ### 4. CPU while recording
-One worker, one engine state, chunks in order (the prompt carry-over needs the order). Transcription then runs
+One worker, one engine state, chunks in order (the prompt carry-over needs the order). The worker is the speech
+engine process (`isolate-speech-engine` design 6): the service sends the recording as it comes and a `cut` at each
+pause it chose, and the worker transcribes each closed segment and replies with its segments; the service joins the
+text. Transcription then runs
 while the person speaks, and competes with whatever else the machine does; on the 2017 4-core CPU a base chunk
 takes about 1.3 s for 24 s of speech, about 5% of a core's time on average but in bursts on every core.
 

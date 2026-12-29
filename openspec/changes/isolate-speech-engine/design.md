@@ -512,8 +512,9 @@ NVK). Strace recorded every file call.
   and the test-mode build each had descriptors 0 to 2 open and nothing above, and one thread in `/proc/<pid>/task`.
   So no static constructor of transcribe.cpp or ggml keeps a descriptor or starts a thread. The Vulkan build
   (release and debug, linking `libvulkan.so.1`), checked the same way on the worker of task 3.2's Vulkan rows, also
-  had descriptors 0 to 2 and one thread. The v3 build does not exist yet (decision 9); it is checked the same way
-  when it does.
+  had descriptors 0 to 2 and one thread. The v3 build (release, from the release build of task 5.1; 2026-12-29, gdb
+  17.2), stopped at its `main` (the address `__libc_start_main` was given, after the constructors ran), also had
+  descriptors 0 to 2 and one thread.
 
 Not covered yet: NVIDIA's proprietary driver and AMD (no such GPU at hand), and an FHS distribution's library
 folders.
@@ -873,7 +874,8 @@ The mod renders `dictation.start`'s `error_model` error as "No speech model inst
 
 - **Nothing this change adds fails `dictation.start`.** The start's `error_model` keeps its meaning: the selected
   model is not installed or fails its check. Worker problems show only as the dictation's outcome, at the end,
-  which the mod renders as "Couldn't transcribe" with its detail.
+  which the mod renders as "Couldn't transcribe" with its detail. (Its Show opens a popup without that detail
+  today: #243.)
 - **The engine failed** (a crash, a hang, a malformed reply, a model refused after three crashes, a load failure):
   outcome `error_model`, the protocol's "no usable model, or inference failed", with a detail saying which.
 - **The install is broken** (no worker build found, a worker of another version, a worker that refuses to run
@@ -1088,7 +1090,7 @@ What this change keeps neutral so that holds:
 - **Development friction**: tests that run the engine need the worker built; the `just` recipes build it first, and
   the error names the missing file.
 - **A non-dumpable service** cannot be inspected through `/proc` by the person's own tools (a debugger needs
-  root); development tooling uses the pid file instead.
+  root). Debug and test-mode builds stay dumpable for development tooling and the tests (decision 2b).
 
 ## Open Questions
 
