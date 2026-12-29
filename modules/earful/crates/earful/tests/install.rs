@@ -2,8 +2,9 @@
 //! a copy of `earful` with copies of the test-mode worker, which `just earful-test` builds into `target/test-worker/`.
 //! The release layout is pinned to `libexec/earful-transcribe.sha256`; the development layout runs unpinned.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -242,5 +243,99 @@ fn the_development_layout_runs_its_worker_unpinned() {
     assert_eq!(
         out["worker"]["builds"]["cpu"]["version"],
         env!("CARGO_PKG_VERSION")
+    );
+}
+
+/// The log lines `earful serve` of the copy at `root` writes before it listens, with `vars`; the service is then
+/// stopped. A hand-over to a service variant (`EARFUL_VARIANT=v3`) execs it in the same process, so its log is
+/// read here too.
+fn serve_log(root: &Path, vars: &[(&str, &str)]) -> Vec<String> {
+    let run = root.join("run");
+    std::fs::create_dir_all(&run).unwrap();
+    sh("chmod 700 \"$1\"", &[&run]);
+    let mut child = Command::new(root.join("earful"))
+        .arg("serve")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", root.join("home"))
+        .env("XDG_RUNTIME_DIR", &run)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .envs(vars.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = Vec::new();
+    // The service writes its start-up lines and then "listening on"; reading stops there (or at its exit).
+    for line in BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line.unwrap();
+        let listening = line.contains("listening on");
+        lines.push(line);
+        if listening {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    lines
+}
+
+#[test]
+fn a_release_service_handed_over_to_a_variant_pins_its_workers_and_refuses_a_broken_install() {
+    // While the service variants exist, `serve` may run as `libexec/earful-v3`: it pins the builds beside it as the
+    // top `earful` does (isolate-speech-engine design 5, #234 review).
+    let root = release("serve-variant", true);
+    cp(Path::new(BIN), &root.join("libexec/earful-v3"));
+    // `EARFUL_VARIANT=v3` names a worker build this install lacks, so the CPU worker runs, with a warning.
+    let log = serve_log(&root, &[("EARFUL_VARIANT", "v3")]);
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("earful: info: running the v3 build")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l.contains(": running the cpu worker build")),
+        "{log:?}"
+    );
+    assert!(
+        !log.iter().any(|l| l.contains("install is broken")),
+        "{log:?}"
+    );
+    // The list gone: a broken install, said at start, before the service serves.
+    sh(
+        "rm \"$1\"",
+        &[&root.join("libexec/earful-transcribe.sha256")],
+    );
+    let log = serve_log(&root, &[("EARFUL_VARIANT", "v3")]);
+    let broken = log
+        .iter()
+        .position(|l| {
+            l.starts_with("earful: error: Earful's install is broken: ")
+                && l.contains("earful-transcribe.sha256 is missing")
+                && l.ends_with("; reinstall Earful")
+        })
+        .unwrap_or_else(|| panic!("{log:?}"));
+    let listening = log.iter().position(|l| l.contains("listening on")).unwrap();
+    assert!(broken < listening, "{log:?}");
+}
+
+#[test]
+fn a_release_service_pins_its_workers_at_start() {
+    let root = release("serve", true);
+    sh(
+        "printf x >> \"$1\"",
+        &[&root.join("libexec/earful-transcribe")],
+    );
+    let log = serve_log(&root, &[]);
+    assert!(
+        log.iter().any(
+            |l| l.starts_with("earful: error: Earful's install is broken: ")
+                && l.contains("earful-transcribe is not the build Earful was released with")
+        ),
+        "{log:?}"
     );
 }

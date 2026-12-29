@@ -650,13 +650,34 @@ fn a_missing_worker_fails_each_request_with_its_name() {
         ..setup
     })
     .unwrap();
+    // A broken install (isolate-speech-engine design 10a): the dictation ends with error_internal.
     assert_eq!(
         t.transcribe(request(&f, tone())),
-        Err(TranscribeError::Inference(
-            "the speech engine could not start: earful-transcribe is missing (looked for /x)"
-                .into()
+        Err(TranscribeError::Install(
+            "earful-transcribe is missing (looked for /x)".into()
         ))
     );
+}
+
+#[test]
+fn a_worker_that_stops_before_ready_cannot_run_on_this_system() {
+    // A listed worker that refuses to run here (seccomp, Landlock, the CPU) ends before `ready`: reinstalling cannot
+    // help, so it is not a broken install (design 10a, #234 review); its own words are in the log.
+    let f = folder(
+        "stops-before-ready",
+        r#"{"faults": [{"at": "start", "fault": "abort"}]}"#,
+    );
+    let (setup, _) = setup(&f, Policy::Scripted, Arc::new(RealClock::new()));
+    let t = WorkerTranscriber::new(setup).unwrap();
+    match t.transcribe(request(&f, tone())) {
+        Err(TranscribeError::Unavailable(why)) => {
+            assert!(
+                why.ends_with("stopped before it was ready; the service's log says why"),
+                "{why}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

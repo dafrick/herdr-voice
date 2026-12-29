@@ -5,7 +5,6 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-#[cfg(test)]
 use std::sync::Arc;
 
 use earful_proto::types::BackendChoice;
@@ -157,6 +156,60 @@ pub fn builds(
     (builds, note)
 }
 
+/// The release service's worker setup (design 5, 9, 10a): the worker builds of the `earful` at `exe`, pinned now, at
+/// start, before it serves ([`super::pin`]); the plan from `forced` (`EARFUL_VARIANT`) and `backend`, logged; the
+/// Vulkan build with its shader cache folder under `cache_home` and its environment from `service_env`. A broken
+/// install is logged now and refuses every dictation (`error_internal`).
+pub fn setup(
+    exe: &Path,
+    models: std::path::PathBuf,
+    forced: Option<Variant>,
+    backend: BackendChoice,
+    cache_home: Option<&Path>,
+    service_env: impl Fn(&str) -> Option<OsString>,
+    log: super::Lines,
+) -> super::Setup {
+    let version = env!("CARGO_PKG_VERSION");
+    let builds = super::installed(exe).and_then(|installed| {
+        let pinned = super::pin::pin(&installed)?;
+        let plan = plan(&Machine(&installed), forced, backend);
+        let level = if plan.warn { "warning" } else { "info" };
+        log(&match plan.gpu {
+            Some(gpu) => format!(
+                "earful: {level}: trying the {} worker build, else the {} one: {}",
+                gpu.name(),
+                plan.cpu.name(),
+                plan.why
+            ),
+            None => format!(
+                "earful: {level}: running the {} worker build: {}",
+                plan.cpu.name(),
+                plan.why
+            ),
+        });
+        let log_cache = Arc::clone(&log);
+        let (builds, note) = builds(&pinned, &plan, version, cache_home, service_env, log_cache);
+        if let Some(note) = note {
+            log(&format!("earful: warning: {note}"));
+        }
+        Ok(builds)
+    });
+    if let Err(why) = &builds {
+        log(&format!(
+            "earful: error: {}",
+            crate::transcribe::TranscribeError::Install(why.clone())
+        ));
+    }
+    super::Setup {
+        builds,
+        models,
+        version: version.to_owned(),
+        policy: super::Policy::Engine,
+        clock: Arc::new(super::clock::RealClock::new()),
+        log,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +293,89 @@ mod tests {
         );
         assert!(b.gpu.is_none());
         assert!(note.unwrap().contains("shader cache"));
+    }
+
+    /// A release folder with `earful` and the baseline worker, listed with its hash.
+    fn release(name: &str) -> Scratch {
+        let dir = Scratch::new(name);
+        std::fs::create_dir_all(dir.join("libexec")).unwrap();
+        std::fs::write(dir.join("libexec/earful-transcribe"), "worker").unwrap();
+        let sha: String = <sha2::Sha256 as sha2::Digest>::digest(b"worker")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        std::fs::write(
+            dir.join("libexec").join(super::super::pin::LIST),
+            format!("{sha}  earful-transcribe\n"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn release_setup(
+        dir: &Path,
+        lines: &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> super::super::Setup {
+        let lines = Arc::clone(lines);
+        setup(
+            &dir.join("earful"),
+            dir.join("models"),
+            None,
+            BackendChoice::Auto,
+            None,
+            |_| None,
+            Arc::new(move |line: &str| lines.lock().unwrap().push(line.to_owned())),
+        )
+    }
+
+    #[test]
+    fn the_release_service_pins_its_workers_at_start_and_runs_the_chosen_one_as_hashed() {
+        let dir = release("earful-choice-setup");
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let setup = release_setup(&dir, &lines);
+        let builds = setup.builds.unwrap();
+        assert_eq!(
+            builds.cpu.installed(),
+            Some(dir.join("libexec/earful-transcribe").as_path())
+        );
+        assert!(builds.gpu.is_none());
+        assert_eq!(setup.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(setup.policy, super::super::Policy::Engine);
+        assert_eq!(setup.models, dir.join("models"));
+        // Pinned at start: a build whose path is replaced after it was hashed still runs as the file that was hashed.
+        std::fs::write(dir.join("libexec/new"), "changed").unwrap();
+        std::fs::rename(
+            dir.join("libexec/new"),
+            dir.join("libexec/earful-transcribe"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&builds.cpu.binary).unwrap(), b"worker");
+        let lines = lines.lock().unwrap();
+        assert!(
+            lines.iter().any(|l| l
+                == "earful: info: running the cpu worker build: this install has no Vulkan build"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_broken_install_is_found_at_start_logged_and_refuses_every_build() {
+        let dir = release("earful-choice-broken");
+        std::fs::write(dir.join("libexec/earful-transcribe"), "changed").unwrap();
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let setup = release_setup(&dir, &lines);
+        let why = setup.builds.unwrap_err();
+        assert!(
+            why.ends_with("earful-transcribe is not the build Earful was released with"),
+            "{why}"
+        );
+        let lines = lines.lock().unwrap();
+        assert_eq!(
+            *lines,
+            [format!(
+                "earful: error: Earful's install is broken: {why}; reinstall Earful"
+            )]
+        );
     }
 
     struct Fake {

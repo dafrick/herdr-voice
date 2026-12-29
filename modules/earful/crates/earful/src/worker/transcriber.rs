@@ -492,7 +492,7 @@ impl Owner {
                 .setup
                 .builds
                 .clone()
-                .map_err(|why| start_failed(&why))?;
+                .map_err(TranscribeError::Install)?;
             // Set again by a GPU worker that passes the probe.
             self.on_gpu = None;
             self.fresh_cache = false;
@@ -517,7 +517,7 @@ impl Owner {
                 }
                 Err(e) => {
                     self.failed(&e, None);
-                    return Err(TranscribeError::Inference(e.to_string()));
+                    return Err(start_error(&builds.cpu, e, &self.setup.version));
                 }
             }
         }
@@ -1068,6 +1068,33 @@ fn file_name(model: &CheckedFile) -> Option<&str> {
     model.path.file_name().and_then(|n| n.to_str())
 }
 
+/// Why the CPU worker `build` did not start: a broken install when it cannot be run at all or is of another version
+/// (design 10a), else the engine's failure.
+fn start_error(build: &Build, e: WorkerError, version: &str) -> TranscribeError {
+    match e {
+        WorkerError::Start(io) => TranscribeError::Install(format!(
+            "the speech engine {} cannot start ({io})",
+            build.installed().unwrap_or(&build.binary).display()
+        )),
+        WorkerError::Violation(earful_engine_ipc::Violation::Version {
+            version: theirs,
+            ipc,
+        }) => TranscribeError::Install(format!(
+            "the speech engine {} is version {theirs} (protocol {ipc}), not {version}",
+            build.installed().unwrap_or(&build.binary).display()
+        )),
+        // The channel closed before `ready`: the worker ended, its refusal in the log (stderr).
+        WorkerError::Violation(earful_engine_ipc::Violation::Frame(
+            earful_engine_ipc::frame::FrameError::Closed
+            | earful_engine_ipc::frame::FrameError::Truncated,
+        )) => TranscribeError::Unavailable(format!(
+            "{} stopped before it was ready; the service's log says why",
+            build.installed().unwrap_or(&build.binary).display()
+        )),
+        e => TranscribeError::Inference(e.to_string()),
+    }
+}
+
 fn start_failed(why: &str) -> TranscribeError {
     TranscribeError::Inference(format!("the speech engine could not start: {why}"))
 }
@@ -1187,11 +1214,11 @@ mod tests {
             let until = clock.now() + wait / 2;
             assert_eq!(o.worker(Some(until), None, None).map(drop), keeps);
             assert_eq!(o.worker(None, None, None).map(drop), keeps);
-            // Past the backoff the start is tried (and fails here, for want of a worker binary).
+            // Past the backoff the start is tried (and fails here, for want of a worker binary: a broken install).
             clock.advance(wait);
             assert_eq!(
                 o.worker(None, None, None).map(drop),
-                Err(start_failed("no worker in these tests"))
+                Err(TranscribeError::Install("no worker in these tests".into()))
             );
         });
     }
