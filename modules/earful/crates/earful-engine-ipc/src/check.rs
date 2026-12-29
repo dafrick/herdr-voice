@@ -466,6 +466,7 @@ mod tests {
             version: version.into(),
             ipc,
             devices: vec![],
+            cpu_features: vec![],
             sandbox: Sandbox {
                 confined: vec![Confined::Syscalls],
                 landlock_abi: Some(6),

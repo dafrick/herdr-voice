@@ -21,6 +21,7 @@
 //! descriptors, is in the binary. The library has none.
 
 pub mod cancel;
+pub mod cpu;
 pub mod engine;
 pub mod gpu;
 pub mod landlock_rules;

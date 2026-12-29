@@ -123,6 +123,10 @@ fn a_release_reports_its_pinned_worker_and_the_sandbox_it_gets() {
             .unwrap()
             .join("libexec/earful-transcribe")
     );
+    // What the build's ggml was built for, from the worker itself (design 13); built here with the same settings as
+    // this `earful`.
+    assert!(cpu["cpu_features"].is_array(), "{out}");
+    assert_eq!(cpu["cpu_features"], out["cpu_features"], "{out}");
     let confined = cpu["sandbox"]["confined"].as_array().unwrap();
     for part in ["descriptors", "privileges", "dumps", "syscalls"] {
         assert!(confined.iter().any(|c| c == part), "{out}");

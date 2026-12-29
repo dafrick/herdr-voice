@@ -84,6 +84,7 @@ fn ready() -> Ready {
         version: VERSION.into(),
         ipc: IPC_VERSION,
         devices: vec![],
+        cpu_features: vec![],
         sandbox: Sandbox {
             confined: vec![],
             landlock_abi: None,

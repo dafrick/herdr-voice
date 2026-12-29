@@ -610,7 +610,7 @@ The message list (names illustrative; the code decides the spelling):
 
 | From | Message | Meaning |
 |---|---|---|
-| worker | `ready {version, ipc, devices, sandbox}` | started and confined; the GPU devices (Vulkan build); what confinement it achieved |
+| worker | `ready {version, ipc, devices, cpu_features, sandbox}` | started and confined; the GPU devices (Vulkan build); the CPU features its ggml was built for (decision 13); what confinement it achieved |
 | service | `load {role, file id, device, threads}` + fd | load the Whisper or voice activity model from this open file onto this device; the same key means it is already loaded |
 | worker | `loaded {role, file id, backend, multilingual}` / `load_failed {role, file id, message}` | the file id, so the service matches the reply to its load; `multilingual`, since the language rule needs it and only a loaded model knows |
 | service | `begin {job, mode, language, prompt, vad}` | a new job; `mode` is `whole` here (decision 6) |
@@ -950,7 +950,8 @@ Test-first, as every change here:
 
 ### 13. Seeing the sandbox
 
-`earful version --json` gains `worker`: for each worker build found, its version, the CPU features it was built for,
+`earful version --json` gains `worker`: for each worker build found, its version, the CPU features it was built for
+(its `ready`'s `cpu_features`, the switches its ggml was built with),
 and, for the CPU build the service would choose, the sandbox it gets on this kernel: the Landlock ABI (or none),
 seccomp, and whether models outside the catalogue could load (decision 4). `version` does not start the service: it runs
 that CPU worker in a report-only mode (`--report`, after `--models`), which confines itself, prints its report (the
@@ -958,7 +959,7 @@ that CPU worker in a report-only mode (`--report`, after `--models`), which conf
 report-only mode exits before it reads its stdin, so it can never serve a job. The other builds report the same way,
 each confined as it would be (the Vulkan build with a temporary shader cache folder, so a running service's is not
 touched); the Vulkan build reports `unavailable`, with why, when it cannot start (no Vulkan loader, no GPU). The shape:
-`worker: {pinned, chosen_cpu, builds: {cpu|v3|vulkan: {file, version, devices, sandbox} or {file, unavailable}}}`, by the
+`worker: {pinned, chosen_cpu, builds: {cpu|v3|vulkan: {file, version, cpu_features, devices, sandbox} or {file, unavailable}}}`, by the
 names `EARFUL_VARIANT` uses; a broken install fails with `broken_install` and keeps `version`, `protocol` and
 `cpu_features` beside the error. Whether the GPU worker runs confined on this machine is a `serve`
 log line, since only starting the driver shows it. When no worker build is found, or one reports another version,

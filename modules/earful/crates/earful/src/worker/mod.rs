@@ -679,6 +679,7 @@ fn placeholder_ready() -> Ready {
         version: String::new(),
         ipc: 0,
         devices: vec![],
+        cpu_features: vec![],
         sandbox: earful_engine_ipc::message::Sandbox {
             confined: vec![],
             landlock_abi: None,
@@ -701,6 +702,7 @@ mod tests {
             version: VERSION.into(),
             ipc: earful_engine_ipc::message::IPC_VERSION,
             devices: vec![],
+            cpu_features: vec![],
             sandbox: Sandbox {
                 confined: vec![],
                 landlock_abi: None,
