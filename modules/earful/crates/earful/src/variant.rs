@@ -5,24 +5,21 @@
 //! ggml for x86-64-v3) and `-vulkan`. [`Variant`] names them as `EARFUL_VARIANT` does; `earful::worker::choice`
 //! chooses one when `serve` starts. The service no longer hands over to another build of itself.
 //!
-//! Before anything else, `serve` started with a `TRANSCRIBE_*` variable starts itself again without them
-//! ([`ENGINE_ENV_PREFIX`], [`start`]).
-//!
-//! `backend` in `config.toml` (add-backend-setting design 2) also holds in the service itself ([`use_setting`]),
-//! and it warns about `gpu` in an Earful without GPU support: an install without the Vulkan worker build
-//! ([`gpu_support`]). `hello` lists the backends ([`backends`]).
+//! `backend` in `config.toml` (add-backend-setting design 2) chooses the worker build too; `serve` warns about `gpu`
+//! in an Earful without GPU support, an install without the Vulkan worker build ([`use_setting`], [`gpu_support`]). `hello` lists the backends ([`backends`]).
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::Command;
 
 use earful_proto::types::{Backend, BackendChoice};
 
 /// The variable that forces a build: `cpu`, `v3` or `vulkan`.
 pub const OVERRIDE_ENV: &str = "EARFUL_VARIANT";
 /// The prefix of the speech engine's run-time variables (switch-to-transcribe-cpp design 4). They change how the
-/// engine runs, and `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk, so the
-/// service never runs with one.
+/// engine runs, and `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk. The CLI does not
+/// pass them to a service it starts, and the worker gets none of the service's environment (isolate-speech-engine
+/// design 3).
 pub const ENGINE_ENV_PREFIX: &str = "TRANSCRIBE_";
 
 /// Whether `name` is one of the speech engine's run-time variables ([`ENGINE_ENV_PREFIX`]).
@@ -96,74 +93,9 @@ pub fn cpu_has_v3() -> bool {
     }
 }
 
-/// The CPU features ggml was built for in this build, such as `AVX2` or `NEON`. `earful version --json` reports
-/// them as `cpu_features`, so a release's smoke test can tell its variants apart. transcribe.cpp has no system-info
-/// call, so they are the switches the build passed (`TRANSCRIBE_CMAKE_ARGS`, recorded when Earful is compiled):
-/// what was asked for, not what ggml did, which the release proves by scanning the built libraries
-/// (switch-to-transcribe-cpp design 3). Never `None`: ggml's CPU backend is in every build.
-pub fn cpu_features() -> Option<Vec<String>> {
-    Some(features_from_cmake_args(
-        option_env!("TRANSCRIBE_CMAKE_ARGS").unwrap_or_default(),
-        std::env::consts::ARCH,
-    ))
-}
-
-/// The CPU features `-DGGML_<NAME>=ON` switches in `args` turn on for `arch` (the last switch of a name wins), named
-/// as ggml names them; AVX brings SSE3 and SSSE3 with it. On aarch64 the x86 switches do nothing and NEON is always
-/// on.
-pub fn features_from_cmake_args(args: &str, arch: &str) -> Vec<String> {
-    const X86: &[&str] = &[
-        "SSE42", "AVX", "AVX2", "FMA", "F16C", "BMI2", "AVX_VNNI", "AVX512",
-    ];
-    if arch == "aarch64" {
-        return vec!["NEON".into()];
-    }
-    if arch != "x86_64" {
-        return Vec::new();
-    }
-    let mut on: Vec<&str> = Vec::new();
-    for arg in args.split_whitespace() {
-        let Some((name, value)) = arg.strip_prefix("-DGGML_").and_then(|a| a.split_once('='))
-        else {
-            continue;
-        };
-        if !X86.contains(&name) {
-            continue;
-        }
-        on.retain(|n| *n != name);
-        if value == "ON" {
-            on.push(name);
-        }
-    }
-    let mut out = Vec::new();
-    if on.contains(&"AVX") {
-        out.extend(["SSE3".to_owned(), "SSSE3".to_owned()]);
-    }
-    out.extend(
-        X86.iter()
-            .filter(|n| on.contains(n))
-            .map(|n| (*n).to_owned()),
-    );
-    out
-}
-
-/// Whether models may load on the GPU, with `backend` from `config.toml` as `setting` and `forced` when
-/// `EARFUL_VARIANT` names a build (it wins). Only `cpu` keeps them off it (add-backend-setting design 2).
-pub fn gpu_allowed(setting: BackendChoice, forced: bool) -> bool {
-    forced || setting != BackendChoice::Cpu
-}
-
-/// Whether the GPU is kept out for this service ([`use_setting`]); a probe or another command never sets it.
-static GPU_OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Called once by `serve` before anything loads: `backend` from `config.toml` decides whether models may load on
-/// the GPU ([`gpu_allowed`]); `EARFUL_VARIANT` wins. Returns the warning to log, if any ([`setting_note`]).
+/// Called once by `serve`: the warning to log about `backend` in `config.toml`, if any ([`setting_note`]). The
+/// worker choice applies the setting (`earful::worker::choice`, add-backend-setting design 2).
 pub fn use_setting(setting: BackendChoice) -> Option<&'static str> {
-    let forced = std::env::var(OVERRIDE_ENV)
-        .ok()
-        .and_then(|v| Variant::parse(&v))
-        .is_some();
-    let _ = GPU_OFF.set(!gpu_allowed(setting, forced));
     setting_note(gpu_support(), setting)
 }
 
@@ -198,16 +130,6 @@ pub fn backends_of(gpu_support: bool) -> Vec<Backend> {
     }
 }
 
-/// Vulkan when the build has the engine's Vulkan backend and it lists `devices` (GPUs, not software rasterisers):
-/// models then load onto the first one ([`gpu`]). Without one the engine runs on the CPU, also in the Vulkan build.
-pub fn backend_of(vulkan_build: bool, devices: usize) -> Backend {
-    if vulkan_build && devices > 0 {
-        Backend::Vulkan
-    } else {
-        Backend::Cpu
-    }
-}
-
 /// Whether a Vulkan device is a software rasteriser on the CPU (Mesa's lavapipe, shown as `llvmpipe`, or
 /// SwiftShader). ggml leaves out devices of Vulkan's CPU type unless `GGML_VK_VISIBLE_DEVICES` names one; then
 /// inference runs on the CPU anyway, so it does not count as a GPU.
@@ -228,125 +150,9 @@ pub fn gpu_index(devices: &[(&str, &str)]) -> Option<usize> {
         .position(|(kind, description)| *kind == "vulkan" && !is_software_device(description))
 }
 
-/// The Vulkan GPU the models load onto ([`gpu_index`]), listed once per process; `None` in a build without the
-/// engine's Vulkan backend, when it lists no GPU, or when `backend = "cpu"` keeps the GPU out ([`use_setting`]). `GGML_VK_VISIBLE_DEVICES` still narrows ggml's list.
-pub fn gpu() -> Option<transcribe_cpp::Device> {
-    if GPU_OFF.get() == Some(&true) {
-        return None;
-    }
-    #[cfg(feature = "vulkan")]
-    {
-        static GPU: std::sync::OnceLock<Option<transcribe_cpp::Device>> =
-            std::sync::OnceLock::new();
-        GPU.get_or_init(|| {
-            crate::transcribe::quiet_logging();
-            let devices = transcribe_cpp::devices();
-            let listed: Vec<(&str, &str)> = devices
-                .iter()
-                .map(|d| (d.kind.as_str(), d.description.as_str()))
-                .collect();
-            gpu_index(&listed).map(|i| devices[i].clone())
-        })
-        .clone()
-    }
-    #[cfg(not(feature = "vulkan"))]
-    {
-        None
-    }
-}
-
-/// Whether `args` (without the program name) run `serve`: its first word that is not a flag.
-pub fn is_serve(args: &[OsString]) -> bool {
-    args.iter()
-        .find(|a| !a.to_string_lossy().starts_with('-'))
-        .is_some_and(|a| a == "serve")
-}
-
-/// Called first by `main`: `serve` with the engine's variables starts again without them. Returns `None` when this
-/// process should go on and run the command itself.
-pub fn start() -> Option<ExitCode> {
-    let mut args = std::env::args_os();
-    let argv0 = args.next()?;
-    let rest: Vec<OsString> = args.collect();
-    if !is_serve(&rest) {
-        return None;
-    }
-    // The engine must never see its run-time variables, and this process cannot take them out of its own
-    // environment (`std::env::remove_var` is unsafe, ADR 0005): it starts again without them, as the same process.
-    // The new start has none, so this happens once.
-    if std::env::vars_os().any(|(name, _)| is_engine_variable(&name)) {
-        return Some(restart_without_engine_variables(argv0, &rest));
-    }
-    None
-}
-
-/// Runs this program again with the same arguments and without the engine's variables. Returns only when that
-/// fails, and then refuses to serve rather than serve with them.
-#[cfg(unix)]
-fn restart_without_engine_variables(argv0: OsString, args: &[OsString]) -> ExitCode {
-    use std::os::unix::process::CommandExt;
-    // `/proc/self/exe` is this very image, even when the file was replaced since it started (an upgrade).
-    let err =
-        without_engine_variables(Command::new("/proc/self/exe").arg0(argv0).args(args)).exec();
-    eprintln!(
-        "earful: error: cannot start the service without the {ENGINE_ENV_PREFIX}* variables: {err}"
-    );
-    ExitCode::FAILURE
-}
-
-#[cfg(not(unix))]
-fn restart_without_engine_variables(_argv0: OsString, _args: &[OsString]) -> ExitCode {
-    ExitCode::FAILURE
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_the_cpu_features_from_the_build_settings() {
-        // switch-to-transcribe-cpp design 3: what the build asked ggml for, from `TRANSCRIBE_CMAKE_ARGS`.
-        let common = "-DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF";
-        let v3 = format!(
-            "{common} -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
-        );
-        assert_eq!(
-            features_from_cmake_args(&v3, "x86_64"),
-            [
-                "SSE3", "SSSE3", "SSE42", "AVX", "AVX2", "FMA", "F16C", "BMI2"
-            ]
-        );
-        let baseline = format!(
-            "{common} -DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF \
-             -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF"
-        );
-        assert!(features_from_cmake_args(&baseline, "x86_64").is_empty());
-        assert!(features_from_cmake_args("", "x86_64").is_empty());
-        // The Vulkan switch is a backend, not a CPU feature; aarch64 always has NEON.
-        assert!(
-            features_from_cmake_args(&format!("{common} -DGGML_VULKAN=ON"), "x86_64").is_empty()
-        );
-        assert_eq!(features_from_cmake_args(common, "aarch64"), ["NEON"]);
-        // A switch turned on, then off again, is off.
-        assert!(features_from_cmake_args("-DGGML_AVX2=ON -DGGML_AVX2=OFF", "x86_64").is_empty());
-    }
-
-    #[test]
-    fn this_build_reports_its_cpu_features() {
-        let features = cpu_features().expect("every build has ggml's CPU backend");
-        if cfg!(target_arch = "aarch64") {
-            assert_eq!(features, ["NEON"]);
-        }
-    }
-
-    #[test]
-    fn reports_vulkan_only_when_the_engine_runs_on_a_device() {
-        assert_eq!(backend_of(false, 0), Backend::Cpu);
-        assert_eq!(backend_of(false, 2), Backend::Cpu);
-        // The Vulkan build without a device (EARFUL_VARIANT=vulkan, say): the engine runs on the CPU.
-        assert_eq!(backend_of(true, 0), Backend::Cpu);
-        assert_eq!(backend_of(true, 1), Backend::Vulkan);
-    }
 
     #[test]
     fn models_load_onto_the_first_vulkan_gpu() {
@@ -371,16 +177,6 @@ mod tests {
         assert!(!is_software_device("Intel(R) HD Graphics P630 (KBL GT2)"));
         assert!(!is_software_device("Quadro M2200 (NVK GM206)"));
         assert!(!is_software_device("AMD Radeon RX 7800 XT (RADV NAVI32)"));
-    }
-
-    #[test]
-    fn backend_cpu_keeps_a_vulkan_build_off_the_gpu() {
-        // Every build, not only a release folder (review of #132): a Vulkan build honours `cpu`.
-        assert!(!gpu_allowed(BackendChoice::Cpu, false));
-        // EARFUL_VARIANT wins over the setting.
-        assert!(gpu_allowed(BackendChoice::Cpu, true));
-        assert!(gpu_allowed(BackendChoice::Auto, false));
-        assert!(gpu_allowed(BackendChoice::Gpu, false));
     }
 
     #[test]
@@ -442,16 +238,5 @@ mod tests {
         assert!(!engine("transcribe_dump_dir"));
         assert!(!engine("GGML_VK_VISIBLE_DEVICES"));
         assert!(!engine("EARFUL_VARIANT"));
-    }
-
-    #[test]
-    fn restarts_without_engine_variables_only_for_serve() {
-        let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(is_serve(&args(&["serve"])));
-        assert!(is_serve(&args(&["--json", "serve", "--detach"])));
-        assert!(!is_serve(&args(&[])));
-        assert!(!is_serve(&args(&["status"])));
-        assert!(!is_serve(&args(&["service", "connect"])));
-        assert!(!is_serve(&args(&["version", "serve"])));
     }
 }

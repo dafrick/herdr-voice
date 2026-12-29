@@ -4,7 +4,8 @@
 //   node scripts/notices.ts check   fail when that file differs from what gen writes (`just notices-check`)
 //
 // The file covers what the release binaries contain besides Earful's own code:
-// - the Rust crates of the release builds (default features and `vulkan`, on the released Linux targets), from the
+// - the Rust crates of the release builds (the service, `earful`, with its default features and the engine worker,
+//   `earful-transcribe`, with `vulkan` too, on the released Linux targets), from the
 //   crates' own licence files through cargo-about (modules/earful/about.toml), offline. Crates are named without
 //   versions, so a version bump changes the file only when a licence text changes;
 // - AWS-LC (aws-lc-sys, aws-lc-rs), whose combined licence files cargo-about cannot split: written out verbatim, with
@@ -30,7 +31,12 @@ import type { ToolProblem } from "./lib/tools.ts";
 /** The file, committed and packed into every Earful tarball next to LICENSE. */
 export const noticesPath = "modules/earful/THIRD-PARTY-NOTICES";
 const manifest = "modules/earful/Cargo.toml";
-const crateManifest = "modules/earful/crates/earful/Cargo.toml";
+/** The packages a release ships, each with the features its release builds turn on (the service links no engine,
+ * isolate-speech-engine task 4.4). */
+const crateManifests: { manifest: string; features: string[] }[] = [
+  { manifest: "modules/earful/crates/earful/Cargo.toml", features: [] },
+  { manifest: "modules/earful/crates/earful-transcribe/Cargo.toml", features: ["vulkan"] },
+];
 const aboutConfig = "modules/earful/about.toml";
 
 /** Crates whose notices are written out by hand below, so cargo-about's listing leaves them out. */
@@ -100,6 +106,18 @@ export function aboutWarnings(stderr: string): ToolProblem[] {
 /** cargo-about's JSON output, the parts used here. */
 export interface AboutJson {
   licenses: { name: string; id: string; text: string; source_path?: string | null; used_by: { crate: { name: string; version: string } }[] }[];
+}
+
+/** cargo-about's output for several packages as one: a licence text both carry is listed once, with both's crates. */
+export function mergeAbout(...runs: AboutJson[]): AboutJson {
+  const merged = new Map<string, AboutJson["licenses"][number]>();
+  for (const l of runs.flatMap((r) => r.licenses)) {
+    const key = `${l.id}\0${l.name}\0${l.text}`;
+    const seen = merged.get(key);
+    if (seen) seen.used_by = [...seen.used_by, ...l.used_by];
+    else merged.set(key, { ...l, used_by: [...l.used_by] });
+  }
+  return { licenses: [...merged.values()] };
 }
 
 /** One licence text and the crates (by name) that carry it. */
@@ -353,7 +371,9 @@ export function generate(root: string): Generated {
   };
   // cargo-about reads the crates' sources offline; fetch them first (a no-op once they are there).
   if (tool("cargo", ["fetch", "--locked", "--manifest-path", manifest], "cargo fetch") === undefined) return { problems, notes };
-  const crates = about(["--frozen", "-m", crateManifest, "--features", "vulkan"], "cargo about generate");
+  const runs = crateManifests.map(({ manifest: m, features }) =>
+    about(["--frozen", "-m", m, ...(features.length ? ["--features", features.join(",")] : [])], `cargo about generate (${m})`));
+  const crates = runs.every((r) => r !== undefined) ? mergeAbout(...(runs as AboutJson[])) : undefined;
   const meta = tool("cargo", ["metadata", "--format-version", "1", "--frozen", "--manifest-path", manifest], "cargo metadata");
   const zigEnv = tool("zig", ["env"], "zig env");
   const vulkanInclude = tool("pkg-config", ["--variable=includedir", "vulkan"], "pkg-config vulkan");

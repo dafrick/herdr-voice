@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptedProblems, blockComment, checkNotices, crateLicenses, headerComment, inTreeNotices, licenceList, lineWith, noticesPath, placeholderProblems,
+  acceptedProblems, blockComment, checkNotices, crateLicenses, mergeAbout, headerComment, inTreeNotices, licenceList, lineWith, noticesPath, placeholderProblems,
   aboutWarnings, engineNotices, renderNotices, stdCrateNotices, zigLibDir,
 } from "./notices.ts";
 import type { AboutJson, NoticeInputs } from "./notices.ts";
@@ -83,6 +83,15 @@ test("crates are listed by name only, sorted and once, without the ones written 
   assert.deepEqual(crateLicenses(bumped, ["aws-lc-sys", "aws-lc-rs"]), list);
   bumped.licenses[0].text = "MIT text, new copyright";
   assert.notDeepEqual(crateLicenses(bumped, ["aws-lc-sys", "aws-lc-rs"]), list);
+});
+
+test("the service's and the worker's crates are listed together, each text once (isolate-speech-engine task 4.4)", () => {
+  // The service no longer links the engine, so cargo-about runs on each package a release ships.
+  const text = (t: string, ...crates: string[]) => ({ name: "MIT License", id: "MIT", text: t, used_by: crates.map((name) => ({ crate: { name, version: "1.0.0" } })) });
+  const service: AboutJson = { licenses: [text("by a", "a", "shared"), text("by s", "s")] };
+  const worker: AboutJson = { licenses: [text("by a", "shared", "transcribe-cpp"), text("by w", "w")] };
+  const list = crateLicenses(mergeAbout(service, worker), []);
+  assert.deepEqual(list.map((l) => `${l.text}: ${l.crates.join(",")}`), ["by a: a,shared,transcribe-cpp", "by s: s", "by w: w"]);
 });
 
 test("texts of one licence are in the same order whatever order cargo-about gives them in", () => {

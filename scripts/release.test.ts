@@ -68,6 +68,10 @@ test("earful version --json must report its worker pinned; through the loader it
   assert.deepEqual(versionWorkerProblems(1, missing, "0.2.0", false), []);
   assert.match(versionWorkerProblems(0, ok(true), "0.2.0", false).join(), /through the loader/);
   assert.match(versionWorkerProblems(1, broken("Earful's install is broken: x is not the build"), "0.2.0", false).join(), /not the build/);
+  // The service links no engine (isolate-speech-engine task 4.4): CPU features are each worker build's, never its own.
+  const own = JSON.stringify({ ...JSON.parse(ok(true)), cpu_features: ["AVX2"] });
+  assert.match(versionWorkerProblems(0, own, "0.2.0", true).join(), /cpu_features of its own/);
+  assert.match(versionWorkerProblems(1, JSON.stringify({ ...JSON.parse(missing), cpu_features: [] }), "0.2.0", false).join(), /cpu_features of its own/);
 });
 
 test("without a GPU the Vulkan worker must refuse as the Vulkan build does, so a CPU build under its name is caught", () => {

@@ -77,25 +77,44 @@ export const ggmlBundlers = ["transcribe-cpp-sys", "whisper-rs-sys", "llama-cpp-
  * sinks, has no ggml, no transcribe.cpp and no Vulkan loader in it; `earful-transcribe` has them.
  */
 export function serviceGgmlProblems(tree: string): string[] {
-  const names = new Set(tree.split("\n").map((l) => l.trim().split(" ")[0]).filter(Boolean));
+  const names = treeCrates(tree);
   return ggmlBundlers.filter((c) => names.has(c)).map((c) => `earful depends on ${c}, which bundles ggml: only earful-transcribe may`);
 }
 
-/** The service package's tree with every feature, in the Earful workspace; skipped where there is none. */
-function checkServiceGgml(root: string, opts: DepsOptions): ToolProblem[] {
+/** The crate names in `cargo tree --prefix none` output, each once. */
+function treeCrates(tree: string): Set<string> {
+  return new Set(tree.split("\n").map((l) => l.trim().split(" ")[0]).filter(Boolean));
+}
+
+/**
+ * What is wrong with the worker's dependencies, from `cargo tree -p earful-transcribe -e normal,build --prefix none`:
+ * aws-lc-sys, the C crypto library behind the service's TLS (isolate-speech-engine design 1). The worker downloads
+ * nothing and has no network, so it has no TLS library to keep audited and patched either.
+ */
+export function workerAwsLcProblems(tree: string): string[] {
+  return treeCrates(tree).has("aws-lc-sys") ? ["earful-transcribe depends on aws-lc-sys: the worker has no TLS and no network"] : [];
+}
+
+/** `package`'s tree with every feature in the Earful workspace, checked by `problems` as `rule`; skipped where there is none. */
+function checkPackageTree(root: string, opts: DepsOptions, pkg: string, rule: string, problems: (tree: string) => string[]): ToolProblem[] {
   const manifest = "modules/earful/Cargo.toml";
   if (!cargoWorkspaces(root).includes(manifest)) return [];
   const args = ["tree", "--locked", ...(opts.offline ? ["--offline"] : []), "--manifest-path", join(root, manifest)];
-  args.push("-p", "earful", "--all-features", "-e", "normal,build", "--prefix", "none", "--target", "all");
+  args.push("-p", pkg, "--all-features", "-e", "normal,build", "--prefix", "none", "--target", "all");
   const r = run("cargo", args, { cwd: join(root, dirname(manifest)) });
-  if (r.status !== 0) return [{ file: manifest, rule: "deps.service-ggml", message: "cargo tree -p earful failed", output: r.output }];
-  return serviceGgmlProblems(r.stdout).map((message) => ({ file: manifest, rule: "deps.service-ggml", message }));
+  if (r.status !== 0) return [{ file: manifest, rule, message: `cargo tree -p ${pkg} failed`, output: r.output }];
+  return problems(r.stdout).map((message) => ({ file: manifest, rule, message }));
 }
 
 /** Every dependency-policy problem under `root`, and notes on what was skipped. */
 export function checkDeps(root: string, opts: DepsOptions = {}): DepsResult {
   const notes: string[] = [];
-  const problems = [...checkCargo(root, opts), ...checkServiceGgml(root, opts), ...checkPnpm(root, opts, notes)];
+  const problems = [
+    ...checkCargo(root, opts),
+    ...checkPackageTree(root, opts, "earful", "deps.service-ggml", serviceGgmlProblems),
+    ...checkPackageTree(root, opts, "earful-transcribe", "deps.worker-aws-lc", workerAwsLcProblems),
+    ...checkPnpm(root, opts, notes),
+  ];
   return { problems, notes };
 }
 

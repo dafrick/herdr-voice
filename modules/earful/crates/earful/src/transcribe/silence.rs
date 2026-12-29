@@ -16,11 +16,6 @@ pub const GATE_MIN_FRAMES: usize = 4;
 /// ... at least this many of them in a row (90 ms, a syllable), so clicks, key presses and knocks, which are
 /// loud for one frame at a time, are not sound.
 pub const GATE_MIN_RUN: usize = 3;
-/// Above this no-speech probability the engine skips a 30 s window as silence (whisper.cpp's and OpenAI's default),
-/// ...
-pub const NO_SPEECH_THRESHOLD: f32 = 0.6;
-/// ... when its mean token log probability is also below this.
-pub const LOGPROB_THRESHOLD: f32 = -1.0;
 /// Whisper's segment timestamps are approximate: a segment's span is widened by this much (200 ms) on each side
 /// before it is checked for sound.
 pub const SEGMENT_MARGIN: usize = SAMPLE_RATE as usize / 5;

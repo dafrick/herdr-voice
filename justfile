@@ -35,7 +35,7 @@ model-test: earful-test-worker-build earful-model-worker-build
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --test engine --test model
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --features vulkan --test engine
     node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --features test-mode,vulkan --test vulkan
-    node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features vulkan --test install the_release_service_never_loads_a_vulkan_driver_itself
+    node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --test install the_release_service_never_loads_a_vulkan_driver_itself
 
 # Measure Earful's nightly performance metrics (nightly-performance design 5): build the release engine worker the model metrics run in, fetch the checksummed models unless the night is skipped, build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json and night.json; on GitHub, skip a commit the last night measured
 [group('dev')]

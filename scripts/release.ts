@@ -133,12 +133,14 @@ export function reportProblems(stdout: string, version: string, opts: { vulkan?:
  * own fields are still checked by the caller.
  */
 export function versionWorkerProblems(status: number | null, stdout: string, version: string, direct: boolean): string[] {
-  let out: { worker?: { pinned?: unknown; builds?: { cpu?: { version?: unknown } } }; error?: { code?: unknown; message?: unknown } };
+  let out: { cpu_features?: unknown; worker?: { pinned?: unknown; builds?: { cpu?: { version?: unknown } } }; error?: { code?: unknown; message?: unknown } };
   try {
     out = JSON.parse(stdout) as typeof out;
   } catch {
     return [`its output is not JSON: ${JSON.stringify(stdout)}`];
   }
+  // The service links no engine (isolate-speech-engine task 4.4): what ggml was built for is each worker build's.
+  if (out && "cpu_features" in out) return [`it reports cpu_features of its own, but the service links no engine: ${stdout.trim()}`];
   const error = out?.error ? `${String(out.error.message)}` : "";
   if (!direct) {
     if (status === 1 && out.error?.code === "broken_install" && /earful-transcribe is missing/.test(error)) return [];
@@ -203,8 +205,8 @@ export function transcribeCmakeArgs(arch: Arch, variant: Variant): string[] {
 }
 
 /**
- * What `earful version --json` must report as `cpu_features` (the CPU switches the build passed, recorded when
- * Earful is compiled) for each variant, so the smoke test proves each build got its own settings. That they reached
+ * What each worker build's report must name as `cpu_features` (the CPU switches the build passed, recorded when
+ * it is compiled) for each variant, so the smoke test proves each build got its own settings. That they reached
  * ggml is what the instruction scan proves (`instructionProblems`).
  */
 export function featureProblems(arch: Arch, variant: Variant, features: string[] | null | undefined): string[] {
@@ -860,17 +862,15 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     const want = tarballFiles(arch);
     if (files.join() !== want.join()) fail(`the tarball holds ${files.join(", ")}, not ${want.join(", ")}`);
     const host = hostRunner(join(top, "earful"), arch, dir);
-    // The one service: its version, its own CPU features (the baseline's) and its pinned worker builds.
+    // The one service: its version and its pinned worker builds (the CPU features are each build's report, below).
     {
       // The worker's report needs a models folder: the smoke test's own.
       const r = host.run(join(top, "earful"), ["version", "--json"], { XDG_DATA_HOME: join(dir, "data") });
       const workerProblems = versionWorkerProblems(r.status, r.stdout, version, host.direct);
       if (workerProblems.length) fail(`earful version --json: ${workerProblems.join("; ")}\n${r.output}`);
-      const out = JSON.parse(r.stdout) as { version: string; cpu_features?: string[] | null };
+      const out = JSON.parse(r.stdout) as { version: string };
       if (out.version !== version) fail(`earful prints version ${out.version}, not ${version}`);
-      const problems = featureProblems(arch, "baseline", out.cpu_features);
-      if (problems.length) fail(`earful: ${problems.join("; ")}`);
-      console.log(`release: smoke: earful version --json: ${r.stdout.trim()} (CPU features as expected for the baseline)`);
+      console.log(`release: smoke: earful version --json: ${r.stdout.trim()}`);
     }
     // The worker builds: exactly the listed ones, each its listed hash, and each reports, confined, this version.
     const found = new Map(readdirSync(join(top, "libexec")).filter((f) => /^earful-transcribe(-[a-z0-9]+)?$/.test(f)).map((f) => [f, sha256(join(top, "libexec", f))]));

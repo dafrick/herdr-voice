@@ -252,8 +252,7 @@ push-blocking tests (`nightly-performance`).
     `earful-transcribe`'s `cpu` module), and `version --json` shows them for each build (design 13). The release
     has one `earful` (the baseline build's) and only worker builds in `libexec/`: the v3 and Vulkan builds make only
     their worker, and the smoke test checks each worker's features from its report, with the Vulkan worker's own
-    start as the probe. `variant::start` no longer hands over or answers `EARFUL_PROBE_VULKAN` (it still starts
-    `serve` again without the engine's variables, until 4.4), and `gpu_support` is the install's Vulkan worker build
+    start as the probe. `variant::start` no longer hands over or answers `EARFUL_PROBE_VULKAN` (it went in 4.4), and `gpu_support` is the install's Vulkan worker build
     (`variant::install_has_vulkan`). Tested in `earful-engine-ipc`, `earful-transcribe`'s `cpu`, `variant`,
     `tests/variant.rs` (no hand-over whatever `libexec/`, `EARFUL_VARIANT` or `backend` say), `tests/install.rs`
     and `scripts/release.test.ts`. The service never lists GPUs itself (`hello`'s `backend` is `cpu` until the
@@ -262,13 +261,20 @@ push-blocking tests (`nightly-performance`).
     Mesa shader cache is written. `serve` judges a worker that ends before `ready` by `version --json`'s rule
     (`report::stopped`: its own refusal line or `SIGILL` cannot run here, anything else is a broken install) and an
     `EACCES` at exec as one it cannot run, tested in `tests/worker_client.rs` (#236 review)
-- [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
+- [x] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
   - Part 1: the service's real-model tests and measurements run the engine in the release worker
     (`target/model-worker/`, which `just model-test` and `just perf-run` build), through `WorkerTranscriber`.
     What only the engine shows (Whisper never run on noise, the abort callback, the voice activity model's chunks,
     the models kept loaded) moved to earful-transcribe's `tests/model.rs`, and the job loop's segments on the
     three recordings are checked against what it gave when it was compared with the in-process engine (82ea1fd)
+  - Part 2: `earful` drops `transcribe-cpp` and its `vulkan` feature: the service keeps Whisper's language codes,
+    the thread rule and the voice activity model's file checks, and the worker runs everything else. `version --json`
+    has no `cpu_features` of its own (each build's are in `worker`; design 13), which the release smoke test and
+    the flake's `earful-version` check now require. `serve` no longer starts itself again without `TRANSCRIBE_*`:
+    the worker gets none of the service's environment (`tests/worker_client.rs`), and the CLI still leaves them out
+    of a service it starts. The thresholds' equality test went with the service's copy. `deps-check` also fails when
+    `earful-transcribe` depends on `aws-lc-sys` (`scripts/check/deps.test.ts`)
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
   failures and `error_internal` for a broken install; `worker` in `earful version --json`, from the worker's
   `--report` (3.4; the models folder created first, since the worker refuses to run without it, and the CPU

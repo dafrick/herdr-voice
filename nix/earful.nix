@@ -7,7 +7,7 @@
 # The default is the CPU build for the architecture's baseline (on x86_64 without AVX, AVX2, FMA, F16C, BMI2, like
 # the release's entry point), so it runs on every machine of that architecture. Overrides:
 #   ggmlV3 = true    x86-64-v3 CPU code (about ten times faster; needs AVX2, FMA, F16C), as development builds
-#   vulkan = true    the engine's Vulkan backend; links libvulkan.so.1 (vulkan-loader)
+#   vulkan = true    also the Vulkan worker, which links libvulkan.so.1 (vulkan-loader)
 # Unlike the release tarball, this is one build that links Nix's glibc and libraries; it does not pick a variant
 # at start.
 #
@@ -92,10 +92,9 @@ rustPlatform.buildRustPackage {
     "--bin"
     "earful-transcribe"
   ];
-  # With Vulkan: the service's own backend (until it drops the engine, isolate-speech-engine task 4.4) and the
-  # Vulkan worker; postBuild makes the CPU worker.
+  # With Vulkan: the Vulkan worker (the service links no engine, isolate-speech-engine task 4.4); postBuild makes the
+  # CPU worker.
   buildFeatures = lib.optionals vulkan [
-    "earful/vulkan"
     "earful-transcribe/vulkan"
   ];
 

@@ -566,7 +566,6 @@ fn release_build_refuses_a_test_script() {
     assert!(env.connection().is_none());
 }
 
-#[cfg(not(feature = "vulkan"))]
 #[test]
 fn backend_gpu_in_a_build_without_gpu_support_runs_on_the_cpu_and_says_why() {
     // Review of #132: a CPU-only build (Nix, development) with `backend = "gpu"`.
@@ -785,9 +784,11 @@ fn version_and_status_do_not_start_the_service() {
     assert_eq!(code, 0);
     assert_eq!(version["version"], reported_version());
     assert_eq!(version["protocol"], earful_proto::PROTOCOL_VERSION);
-    assert!(version["cpu_features"].is_array(), "{version}");
+    // The service links no engine: what ggml was built for is each worker build's (isolate-speech-engine design 13).
+    assert!(version.get("cpu_features").is_none(), "{version}");
     // The worker's report-only mode (isolate-speech-engine design 13): its version and sandbox, no service.
     let cpu = &version["worker"]["builds"]["cpu"];
+    assert!(cpu["cpu_features"].is_array(), "{version}");
     assert_eq!(cpu["version"], env!("CARGO_PKG_VERSION"), "{version}");
     assert!(cpu["sandbox"]["confined"].is_array(), "{version}");
     let (code, status) = env.run_json(&["status", "--json"]);
@@ -1912,19 +1913,6 @@ fn started_service_has_no_engine_variables() {
     );
     let pid = env.connection().unwrap().pid;
     assert_eq!(engine_variables(pid), Vec::<String>::new());
-}
-
-#[test]
-fn a_service_started_by_hand_drops_engine_variables() {
-    // No `libexec/` here (a development build): `serve` starts itself again without them, as the same process.
-    let mut env = TestEnv::new("engine-env-hand");
-    let dump = env.root.join("dump");
-    fs::create_dir_all(&dump).unwrap();
-    // `serve_with_env` waits for the connection file of the process it spawned, so this is that same process.
-    let info = env.serve_with_env(&[], &[("TRANSCRIBE_DUMP_DIR", dump.as_os_str())]);
-    assert_eq!(engine_variables(info.pid), Vec::<String>::new());
-    let (code, value) = env.run_json(&["status", "--json"]);
-    assert_eq!(code, 0, "{value}");
 }
 
 #[test]

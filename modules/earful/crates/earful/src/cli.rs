@@ -377,11 +377,11 @@ fn run(command: Option<Command>) -> Result<Output, Failure> {
 
 fn version() -> Result<Output, Failure> {
     let version = crate::version::reported();
-    // cpu_features: what ggml was built for (add-repo-foundation design 5, the release smoke test).
+    // What ggml was built for is each worker build's `cpu_features` (isolate-speech-engine design 13): the service
+    // links no engine.
     let own = json!({
         "version": version,
         "protocol": PROTOCOL_VERSION,
-        "cpu_features": crate::variant::cpu_features(),
     });
     let models = crate::worker::report::models_folder().ok_or_else(|| {
         Failure::new(

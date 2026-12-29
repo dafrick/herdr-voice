@@ -14,8 +14,6 @@ default = ["sink-herdr"]
 # The herdr-terminal sink (design 7): pastes into herdr terminals through `hc connect`. On by default, so release
 # builds have it; `--no-default-features` builds Earful without it, and `hello` then leaves the sink out.
 sink-herdr = []
-# transcribe.cpp's Vulkan backend (design 5). Links libvulkan.so.1; the default build is CPU only.
-vulkan = ["transcribe-cpp/vulkan"]
 # Earful's test mode (ADR 0021, design 16): audio from a WAV file or silence and scripted transcription. Never in
 # release builds.
 test-mode = ["dep:hound", "dep:earful-script"]
@@ -48,9 +46,6 @@ tokio = { version = "1.54.2", features = ["rt", "rt-multi-thread", "net", "time"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 toon-format = { version = "=0.7.0", default-features = false }
-# The speech engine (ADR 0022): transcribe.cpp, audited at 0.6.0 (supply-chain/reviews/speech.md), so pinned exactly.
-# Default features off: the default `metal` is for macOS, and Earful turns on only what it uses.
-transcribe-cpp = { version = "=0.6.0", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 
 # Config and models with downloads from a local fixture server, which only test mode lets the downloader reach.
@@ -83,8 +78,8 @@ name = "perf"
 path = "../../tests/perf/main.rs"
 
 [dev-dependencies]
-# The engine worker's job loop and engine against today's in-process transcriber, in the model tests (isolate-speech-
-# engine task 3.1b), until the service uses the worker (task 4.1).
+# The engine worker's crate in the tests: its voice activity model and engine on the noise recordings (the model tests)
+# and its Vulkan environment list. The service itself links no engine (isolate-speech-engine task 4.4).
 earful-script = { version = "0.1.2", path = "../earful-script" }
 earful-transcribe = { version = "0.1.2", path = "../earful-transcribe" }
 hound = "=3.5.1"

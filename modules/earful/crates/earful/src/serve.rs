@@ -192,7 +192,7 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
             format!("config.toml: {invalid}"),
         ),
     })?;
-    // Before anything reads the GPU (add-backend-setting design 2): `backend` holds in every build.
+    // `backend = "gpu"` in an install without the Vulkan worker build (add-backend-setting design 2).
     if let Some(warning) = crate::variant::use_setting(config.backend) {
         eprintln!("earful: warning: {warning}");
     }

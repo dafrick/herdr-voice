@@ -1,6 +1,7 @@
 //! The `transcribe` stage (ADR 0022, ADR 0015, design 5): 16 kHz mono audio in, text or "no speech" out, behind
-//! the [`Transcriber`] trait. [`WhisperTranscriber`] is the real backend; in tests and test mode a
-//! [`ScriptedTranscriber`] returns scripted results instead.
+//! the [`Transcriber`] trait. The speech engine worker runs it (`earful::worker::WorkerTranscriber`,
+//! isolate-speech-engine design 1); in tests and test mode a [`ScriptedTranscriber`] can return scripted results
+//! instead.
 
 mod prompt;
 #[cfg(any(test, feature = "test-mode"))]
@@ -10,14 +11,14 @@ pub mod vad;
 mod whisper;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use prompt::initial_prompt;
 #[cfg(any(test, feature = "test-mode"))]
 pub use script::{Script, ScriptClipboard, ScriptedTranscriber};
-#[cfg(any(test, feature = "test-mode"))]
-pub use whisper::TestOptions;
+pub use whisper::known_language;
 pub(crate) use whisper::threads;
-pub use whisper::{WhisperTranscriber, known_language, quiet_logging};
 
 /// The language to transcribe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,11 +40,10 @@ impl Language {
     }
 }
 
-/// Cancels a transcription: the running inference stops at its next encoder or decoder step and the request returns
-/// [`TranscribeError::Cancelled`]. Clones share the flag, which is the engine's own token (switch-to-transcribe-cpp
-/// design 9): set on the session for each run, so a cancel reaches the engine at once, with no thread watching it.
+/// Cancels a transcription: the worker is told at once and the request returns [`TranscribeError::Cancelled`].
+/// Clones share the flag.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(transcribe_cpp::CancelToken);
+pub struct CancelToken(Arc<AtomicBool>);
 
 impl CancelToken {
     /// A token not yet cancelled.
@@ -53,17 +53,12 @@ impl CancelToken {
 
     /// Cancels the request; it can no longer succeed.
     pub fn cancel(&self) {
-        self.0.cancel();
+        self.0.store(true, Ordering::SeqCst);
     }
 
     /// Whether [`cancel`](CancelToken::cancel) was called.
     pub fn is_cancelled(&self) -> bool {
-        self.0.is_cancelled()
-    }
-
-    /// The engine's token, to set on the session that runs the request.
-    fn engine(&self) -> &transcribe_cpp::CancelToken {
-        &self.0
+        self.0.load(Ordering::SeqCst)
     }
 }
 
@@ -98,8 +93,8 @@ pub fn file_id_of(meta: &std::fs::Metadata) -> FileId {
 pub const MODEL_MAGICS: &[[u8; 4]] = &[*b"lmgg"];
 
 /// A model file opened for the engine by [`CheckedFile::open`]: the identity and format checks read this open
-/// file, and the engine reads it too, through [`OpenModel::engine_path`], so a file renamed over the path after
-/// the check is not what the engine parses.
+/// file, and the engine worker reads it too, through [`OpenModel::try_clone_fd`], so a file renamed over the path
+/// after the check is not what the engine parses.
 #[derive(Debug)]
 pub struct OpenModel {
     file: std::fs::File,
@@ -107,12 +102,6 @@ pub struct OpenModel {
 }
 
 impl OpenModel {
-    /// The path the engine opens: this open file (`/proc/self/fd/<n>`), whatever is at the model's path now.
-    pub fn engine_path(&self) -> PathBuf {
-        use std::os::fd::AsRawFd;
-        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
-    }
-
     /// Another descriptor of the open file, to send to the speech engine worker with its `load` (isolate-speech-engine
     /// design 7).
     pub fn try_clone_fd(&self) -> std::io::Result<std::os::fd::OwnedFd> {
@@ -460,10 +449,9 @@ mod tests {
         std::fs::write(&other, b"lmggBBBB").unwrap();
         std::fs::rename(&other, &path).unwrap();
         let mut read = Vec::new();
-        std::fs::File::open(opened.engine_path())
-            .unwrap()
-            .read_to_end(&mut read)
-            .unwrap();
+        let mut sent = std::fs::File::from(opened.try_clone_fd().unwrap());
+        std::io::Seek::rewind(&mut sent).unwrap();
+        sent.read_to_end(&mut read).unwrap();
         assert_eq!(read, b"lmggAAAA");
     }
 

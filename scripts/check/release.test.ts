@@ -45,6 +45,8 @@ test("checks the engine worker's package as well as the service's", () => {
     releasePackages.map((p) => p.pkg),
     ["earful", "earful-transcribe"],
   );
+  // The service has no `vulkan` feature (it links no engine, isolate-speech-engine task 4.4); the worker has.
+  assert.deepEqual(releasePackages.map((p) => p.featureSets), [[[]], [[], ["vulkan"]]]);
   // Each package with its own feature sets: a problem in any of them is reported, naming the package.
   const root = treeWith('default = ["test-mode"]\nvulkan = []\ntest-mode = []\n');
   const problems = checkReleasePackages(root, "modules/demo/Cargo.toml", [{ pkg: "demo", featureSets: [[]] }]);
