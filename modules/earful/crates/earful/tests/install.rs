@@ -63,7 +63,12 @@ fn release(name: &str, list: bool) -> Scratch {
 
 /// `earful version --json` of the copy at `root`, with its own folders: exit code and output.
 fn version(root: &Path) -> (i32, Value) {
-    let out = Command::new(root.join("earful"))
+    version_of(root, "earful")
+}
+
+/// [`version`] of the binary `exe` under `root`.
+fn version_of(root: &Path, exe: &str) -> (i32, Value) {
+    let out = Command::new(root.join(exe))
         .args(["version", "--json"])
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -164,9 +169,43 @@ fn a_release_with_a_worker_build_it_does_not_list_is_broken() {
 }
 
 #[test]
-fn a_worker_that_refuses_to_run_is_a_broken_install() {
-    // A worker build that is not the worker at all (here a script that refuses), listed with its hash: pinned is
-    // not enough, it must report this version.
+fn a_service_variant_in_libexec_never_runs_the_workers_beside_it_unpinned() {
+    // `libexec/earful-v3` finds the workers in its own folder; without the list that is a broken release, not the
+    // development layout (#234 review).
+    let root = release("variant", false);
+    cp(Path::new(BIN), &root.join("libexec/earful-v3"));
+    let (code, out) = version_of(&root, "libexec/earful-v3");
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out["error"]["code"], "broken_install", "{out}");
+    assert!(
+        out["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("earful-transcribe.sha256 is missing"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_worker_moved_next_to_earful_beside_the_release_list_is_refused() {
+    let root = release("mixed", true);
+    sh(
+        "mv \"$1\" \"$2\"",
+        &[
+            &root.join("libexec/earful-transcribe"),
+            &root.join("earful-transcribe"),
+        ],
+    );
+    assert_broken(
+        &root,
+        "holds the worker builds or their list, but not earful-transcribe",
+    );
+}
+
+#[test]
+fn a_listed_worker_that_refuses_to_run_here_is_unavailable_not_a_broken_install() {
+    // A build that is the listed one but refuses to run on this machine (seccomp or Landlock missing, a CPU it
+    // cannot use; here a script that exits 1): reinstalling cannot help, so it is not `broken_install` (#234 review).
     let root = Scratch::new("earful-install-refuses");
     std::fs::create_dir_all(root.join("libexec")).unwrap();
     cp(Path::new(BIN), &root.join("earful"));
@@ -177,7 +216,19 @@ fn a_worker_that_refuses_to_run_is_a_broken_install() {
     );
     let line = format!("{}  earful-transcribe\n", sha256(&worker));
     std::fs::write(root.join("libexec/earful-transcribe.sha256"), line).unwrap();
-    assert_broken(&root, "earful-transcribe does not report");
+    let (code, out) = version(&root);
+    assert_eq!(code, 1, "{out}");
+    let error = &out["error"];
+    assert_eq!(error["code"], "worker_unavailable", "{out}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Earful's speech engine cannot run on this system: "),
+        "{message}"
+    );
+    assert!(message.contains("earful-transcribe"), "{message}");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.starts_with("Reinstalling will not help"), "{hint}");
+    assert_eq!(out["protocol"], earful_proto::PROTOCOL_VERSION, "{out}");
 }
 
 #[test]

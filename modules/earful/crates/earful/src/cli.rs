@@ -393,13 +393,28 @@ fn version() -> Result<Output, Failure> {
     })?;
     // worker: the engine worker builds and the sandbox each gets (isolate-speech-engine design 13); a broken install
     // fails, so the mod's install check refuses it (design 10a).
-    let worker = crate::worker::report::for_version(&models).map_err(|why| {
-        Failure::new(
-            "broken_install",
-            format!("Earful's install is broken: {why}"),
-            "Reinstall Earful.",
-        )
-        .with_data(own.clone())
+    let worker = crate::worker::report::for_version(&models).map_err(|problem| {
+        use crate::worker::report::Problem;
+        let failure = match problem {
+            Problem::Broken(why) => Failure::new(
+                "broken_install",
+                format!("Earful's install is broken: {why}"),
+                "Reinstall Earful.",
+            ),
+            // Reinstalling cannot help a listed build that refuses to run here (#234 review).
+            Problem::Unavailable(why) => Failure::new(
+                "worker_unavailable",
+                format!("Earful's speech engine cannot run on this system: {why}"),
+                "Reinstalling will not help: the speech engine needs a Linux kernel with seccomp and a CPU it was \
+                 built for, and the message says what failed.",
+            ),
+            Problem::NoProc => Failure::new(
+                "no_proc",
+                "/proc is not mounted, so Earful cannot check its speech engine builds",
+                "Run Earful where /proc is mounted, as on any usual Linux system.",
+            ),
+        };
+        failure.with_data(own.clone())
     })?;
     let mut data = own;
     data["worker"] = worker;

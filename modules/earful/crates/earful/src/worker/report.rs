@@ -32,32 +32,55 @@ pub enum Outcome {
     Unavailable(String),
 }
 
-/// Reads one build's report: its exit status, stdout and stderr. `version` is the one it must report. A CPU build
-/// that does not report is a broken install (`Err`, its file named by the caller); the Vulkan build that does not is
-/// [`Outcome::Unavailable`], with its refusal.
+/// Why `version --json` cannot report the worker (design 10a, #234 review): each has its own code and advice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// The install is not the release's: no worker, a list or hash problem, a build that cannot be started, or one
+    /// of another version or protocol, or that answers with something else than its report. Reinstalling helps.
+    Broken(String),
+    /// The listed build refuses to run on this machine (seccomp or Landlock missing, a CPU it cannot use, a hang):
+    /// reinstalling does not help.
+    Unavailable(String),
+    /// `/proc` is not mounted, so the builds cannot be checked or started as the files hashed.
+    NoProc,
+}
+
+/// Whether `fd_folder` (`/proc/self/fd`) is there: the pinned builds run as `/proc/self/fd/<n>`.
+fn needs_proc(fd_folder: &Path) -> Result<(), Problem> {
+    if fd_folder.is_dir() {
+        Ok(())
+    } else {
+        Err(Problem::NoProc)
+    }
+}
+
+/// Reads one build's report: its exit status, stdout and stderr. `version` is the one it must report. A report of
+/// another version or protocol, or that is not a `ready`, is [`Problem::Broken`]; a CPU build that does not report
+/// is [`Problem::Unavailable`]; the Vulkan build that does not is [`Outcome::Unavailable`], with its refusal.
 pub fn outcome(
     variant: Variant,
     status: Option<ExitStatus>,
     stdout: &[u8],
     stderr: &[u8],
     version: &str,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, Problem> {
     let why = match status {
         None => format!("it does not report within {} seconds", WITHIN.as_secs()),
         Some(status) if status.success() => {
             let line = stdout.strip_suffix(b"\n").unwrap_or(stdout);
+            let broken = |why: String| Err(Problem::Broken(why));
             return match FromWorker::parse(line) {
-                Ok(FromWorker::Ready(ready)) if ready.version != version => Err(format!(
+                Ok(FromWorker::Ready(ready)) if ready.version != version => broken(format!(
                     "it reports version {}, not {version}",
                     ready.version
                 )),
-                Ok(FromWorker::Ready(ready)) if ready.ipc != IPC_VERSION => Err(format!(
+                Ok(FromWorker::Ready(ready)) if ready.ipc != IPC_VERSION => broken(format!(
                     "it speaks protocol {}, not {IPC_VERSION}",
                     ready.ipc
                 )),
                 Ok(FromWorker::Ready(ready)) => Ok(Outcome::Ready(ready)),
-                Ok(_) => Err("its report is not a ready".to_owned()),
-                Err(e) => Err(format!("its report is not a ready ({e})")),
+                Ok(_) => broken("its report is not a ready".to_owned()),
+                Err(e) => broken(format!("its report is not a ready ({e})")),
             };
         }
         Some(status) => {
@@ -82,7 +105,7 @@ pub fn outcome(
     };
     match variant {
         Variant::Vulkan => Ok(Outcome::Unavailable(why)),
-        _ => Err(why),
+        _ => Err(Problem::Unavailable(why)),
     }
 }
 
@@ -150,16 +173,20 @@ fn run(
 /// `worker` for `earful version --json`: each build of `pinned` with its report, under the variant name
 /// `EARFUL_VARIANT` uses, and `chosen_cpu`, the CPU build `serve` would run. The models folder is created first,
 /// since the worker refuses to run without it; the Vulkan build gets a shader cache folder of its own for the
-/// report, so a running service's cache is not touched. `Err` is a broken install, with the file named.
+/// report, so a running service's cache is not touched. `Err` names the file.
 pub fn worker(
     pinned: &Pinned,
     chosen_cpu: Variant,
     models: &Path,
     version: &str,
     service_env: impl Fn(&str) -> Option<OsString>,
-) -> Result<Value, String> {
-    std::fs::create_dir_all(models)
-        .map_err(|e| format!("cannot create the models folder {} ({e})", models.display()))?;
+) -> Result<Value, Problem> {
+    std::fs::create_dir_all(models).map_err(|e| {
+        Problem::Unavailable(format!(
+            "cannot create the models folder {} ({e})",
+            models.display()
+        ))
+    })?;
     let mut builds = serde_json::Map::new();
     for variant in [Variant::Baseline, Variant::V3, Variant::Vulkan] {
         let Some(build) = pinned.build(variant) else {
@@ -171,7 +198,11 @@ pub fn worker(
                 tempfile::Builder::new()
                     .prefix("earful-report-")
                     .tempdir()
-                    .map_err(|e| format!("cannot make a folder for {file}'s report ({e})"))?,
+                    .map_err(|e| {
+                        Problem::Unavailable(format!(
+                            "cannot make a folder for {file}'s report ({e})"
+                        ))
+                    })?,
             ),
             _ => None,
         };
@@ -182,19 +213,22 @@ pub fn worker(
             ),
             None => (vec![], vec![]),
         };
-        let (status, stdout, stderr) =
-            run(build, models, &args, &env).map_err(|e| format!("cannot start {file} ({e})"))?;
-        let entry = match outcome(variant, status, &stdout, &stderr, version)
-            .map_err(|why| format!("{file} does not report: {why}"))?
-        {
-            Outcome::Ready(ready) => json!({
-                "file": file,
-                "version": ready.version,
-                "devices": ready.devices,
-                "sandbox": ready.sandbox,
-            }),
-            Outcome::Unavailable(why) => json!({"file": file, "unavailable": why}),
-        };
+        let (status, stdout, stderr) = run(build, models, &args, &env)
+            .map_err(|e| Problem::Broken(format!("cannot start {file} ({e})")))?;
+        let entry =
+            match outcome(variant, status, &stdout, &stderr, version).map_err(|p| match p {
+                Problem::Broken(why) => Problem::Broken(format!("{file} does not report: {why}")),
+                Problem::Unavailable(why) => Problem::Unavailable(format!("{file}: {why}")),
+                Problem::NoProc => Problem::NoProc,
+            })? {
+                Outcome::Ready(ready) => json!({
+                    "file": file,
+                    "version": ready.version,
+                    "devices": ready.devices,
+                    "sandbox": ready.sandbox,
+                }),
+                Outcome::Unavailable(why) => json!({"file": file, "unavailable": why}),
+            };
         builds.insert(variant.name().to_owned(), entry);
     }
     Ok(json!({
@@ -207,17 +241,19 @@ pub fn worker(
 /// `worker` for `earful version --json` on this machine ([`worker`]), with the models folder `models`: the builds
 /// of the `earful` that runs, pinned as `serve` pins them, and the CPU build `serve` would choose (`EARFUL_VARIANT`,
 /// `backend`, this CPU). In test mode, the build [`crate::session::testmode::WORKER_VAR`] names instead, unpinned.
-pub fn for_version(models: &Path) -> Result<Value, String> {
+pub fn for_version(models: &Path) -> Result<Value, Problem> {
+    needs_proc(Path::new("/proc/self/fd"))?;
     let version = env!("CARGO_PKG_VERSION");
     let service_env = |name: &str| std::env::var_os(name);
     #[cfg(feature = "test-mode")]
     if let Some(path) = std::env::var_os(crate::session::testmode::WORKER_VAR) {
-        let pinned = super::pin::unpinned(Path::new(&path))?;
+        let pinned = super::pin::unpinned(Path::new(&path)).map_err(Problem::Broken)?;
         return worker(&pinned, Variant::Baseline, models, version, service_env);
     }
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find this executable ({e})"))?;
-    let installed = super::installed(&exe)?;
-    let pinned = super::pin::pin(&installed)?;
+    let exe = std::env::current_exe()
+        .map_err(|e| Problem::Broken(format!("cannot find this executable ({e})")))?;
+    let installed = super::installed(&exe).map_err(Problem::Broken)?;
+    let pinned = super::pin::pin(&installed).map_err(Problem::Broken)?;
     let forced = std::env::var(crate::variant::OVERRIDE_ENV)
         .ok()
         .and_then(|v| Variant::parse(&v));
@@ -280,7 +316,9 @@ mod tests {
         for variant in [Variant::Baseline, Variant::V3, Variant::Vulkan] {
             assert_eq!(
                 outcome(variant, exit(0), &ready("0.0.9"), b"", "0.1.0"),
-                Err("it reports version 0.0.9, not 0.1.0".to_owned())
+                Err(Problem::Broken(
+                    "it reports version 0.0.9, not 0.1.0".to_owned()
+                ))
             );
             assert_eq!(
                 outcome(
@@ -290,24 +328,29 @@ mod tests {
                     b"",
                     "0.1.0"
                 ),
-                Err(format!(
+                Err(Problem::Broken(format!(
                     "it speaks protocol {}, not {IPC_VERSION}",
                     IPC_VERSION + 1
-                ))
+                )))
             );
         }
     }
 
     #[test]
-    fn a_cpu_build_that_refuses_hangs_or_prints_something_else_is_a_broken_install() {
+    fn a_cpu_build_that_refuses_hangs_or_ends_by_a_signal_cannot_run_here_and_one_that_prints_something_else_is_broken()
+     {
         let refused = b"earful-transcribe: refusing to run: seccomp is missing\n";
         assert_eq!(
             outcome(Variant::Baseline, exit(1), b"", refused, "0.1.0"),
-            Err("it exits 1: refusing to run: seccomp is missing".to_owned())
+            Err(Problem::Unavailable(
+                "it exits 1: refusing to run: seccomp is missing".to_owned()
+            ))
         );
         assert_eq!(
             outcome(Variant::V3, None, b"", b"", "0.1.0"),
-            Err("it does not report within 30 seconds".to_owned())
+            Err(Problem::Unavailable(
+                "it does not report within 30 seconds".to_owned()
+            ))
         );
         assert_eq!(
             outcome(
@@ -317,7 +360,7 @@ mod tests {
                 b"",
                 "0.1.0"
             ),
-            Err("it ends by a signal".to_owned())
+            Err(Problem::Unavailable("it ends by a signal".to_owned()))
         );
         assert!(
             outcome(
@@ -327,9 +370,16 @@ mod tests {
                 b"",
                 "0.1.0"
             )
-            .unwrap_err()
-            .starts_with("its report is not a ready")
+            .is_err_and(|p| matches!(p, Problem::Broken(why) if why.starts_with("its report is not a ready")))
         );
+    }
+
+    #[test]
+    fn without_proc_the_builds_cannot_be_checked_which_is_said_as_such() {
+        let dir = crate::scratch::Scratch::new("earful-report-no-proc");
+        assert_eq!(needs_proc(&dir.join("self/fd")), Err(Problem::NoProc));
+        assert_eq!(needs_proc(&dir), Ok(()));
+        assert_eq!(needs_proc(Path::new("/proc/self/fd")), Ok(()));
     }
 
     #[test]

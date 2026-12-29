@@ -584,17 +584,24 @@ build together by then could have replaced `earful`. At start, the service:
 
 - opens each worker build once, hashes what it opened and keeps it open. Every start of that build, for the
   service's life, runs the opened file (`/proc/self/fd/<n>`), so the file that runs is the one hashed, even if its
-  path is changed later;
+  path is changed later. Rewriting a build in place, through the inode that was opened, would run, but it needs
+  write access to that file, which is the same access as replacing `earful`. Without `/proc` the builds can be
+  neither checked nor run so: `earful version --json` says that `/proc` is not mounted (`no_proc`);
 - **follows links** (shown to the owner, who raised no objection): a worker build that is a link is accepted when
   the file it leads to has the listed hash, since that file is what was hashed and what runs;
-- treats as a broken install, for every build and with the file named (decision 10a): a `libexec` layout without
-  the list or with one it cannot read, a listed build that is missing, a hash that differs, and a worker build in
-  the folder that the list does not name. `earful version --json` reports it and exits with an error, so the mod's
-  install check refuses such a release with a message to reinstall (task 4.5); a dictation ends with
-  `error_internal`;
+- treats as a broken install, for every build and with the file named (decision 10a): a `libexec/` or
+  `libexec/earful/` folder without the list or with one it cannot read (whether `earful` or a service variant in
+  `libexec/` found it), a listed build that is missing, a hash that differs, and a worker build in the folder that
+  the list does not name. `earful version --json` reports it and exits with an error (`broken_install`), so the
+  mod's install check refuses such a release with a message to reinstall (task 4.5); a dictation ends with
+  `error_internal`. A listed build that refuses to run on this machine (seccomp or Landlock missing, a CPU it
+  cannot use) is not a broken install, since reinstalling cannot help: `version --json` says the speech engine
+  cannot run on this system (`worker_unavailable`);
 - **runs the development and `cargo install` layout unpinned** (shown to the owner, who raised no objection): the
   worker next to `earful` has no list, so whatever `earful-transcribe` is there runs, and `earful version --json`
-  says the worker is not pinned. A folder that has a list is checked in every layout.
+  says the worker is not pinned. A folder that has a list is checked in every layout, and the development layout
+  is refused where a release folder before it (`libexec/`, `../libexec/earful/`) holds worker builds or their
+  list, so a worker moved next to `earful` beside them does not run unpinned.
 
 The message list (names illustrative; the code decides the spelling):
 

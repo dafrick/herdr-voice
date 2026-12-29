@@ -160,6 +160,10 @@ export async function installEarful({ exec, lock, dataHome, step = () => {} }) {
       if (v?.error?.code === "broken_install") {
         throw new InstallError("check", "The downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.", `${v.error.message ?? ""}`);
       }
+      // The listed engine refuses to run here (seccomp, Landlock, the CPU), or /proc is missing: not the download.
+      if (v?.error?.code === "worker_unavailable" || v?.error?.code === "no_proc") {
+        throw new InstallError("check", "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the details say what is missing.", `${v.error.message ?? ""}`);
+      }
       return r?.code === 0 && v.version === lock.version && protocolFit(v.protocol, lock.protocol) === "ok";
     };
     if (!(await fits(staging))) throw new InstallError("check", "The installed Earful is not the expected release");

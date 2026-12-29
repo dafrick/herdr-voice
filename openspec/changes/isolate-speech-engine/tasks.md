@@ -260,11 +260,14 @@ push-blocking tests (`nightly-performance`).
     CPU build `serve` would choose) and `builds`, each build by its `EARFUL_VARIANT` name with its file and its
     `--report` (version, devices, sandbox; the Vulkan build that cannot start here `unavailable`, with why), the
     models folder created first and the Vulkan build given a temporary shader cache folder, so a running service's
-    is not touched. A missing, changed or unlisted build, a missing list in the release layouts, or a build that
-    does not report this version and protocol fails with `broken_install` ("Earful's install is broken: …",
-    "Reinstall Earful."), the service's own `version`, `protocol` and `cpu_features` beside the error; the mod's
-    install check refuses it ("The downloaded Earful is broken, so nothing was installed. Run setup again to
-    reinstall it."). The release smoke test requires the worker pinned (through the dev shell's loader it finds
+    is not touched. A missing, changed or unlisted build, a missing or unreadable list in a release folder, or a
+    build that does not report this version and protocol fails with `broken_install` ("Earful's install is broken:
+    …", "Reinstall Earful."); a listed CPU build that refuses to run here with `worker_unavailable` ("Earful's
+    speech engine cannot run on this system: …"); no `/proc` with `no_proc`. The service's own `version`,
+    `protocol` and `cpu_features` stay beside the error. The mod's install check refuses a broken install ("The
+    downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.") and the other two
+    ("Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the
+    details say what is missing."). The release smoke test requires the worker pinned (through the dev shell's loader it finds
     none, as expected); the journeys' tarball has the list. Tests in `tests/install.rs`, `worker::report`,
     `release.test.ts` and `setup.test.ts`
   - Left: `error_model` and `error_internal` for dictations, with the release `serve` (4.3's part 3)

@@ -226,6 +226,26 @@ test("install: a release whose speech engine worker is broken is refused with a 
   assert.ok(!calls.some((c) => c[0] === "ln" || (c[0] === "mv" && c[2]?.endsWith("/earful"))));
 });
 
+test("install: a speech engine that cannot run on this system is refused without advice to reinstall", async () => {
+  // A listed build that refuses to run here (seccomp, Landlock or a CPU it cannot use), or no /proc: reinstalling
+  // cannot help (#234 review).
+  for (const [code, message] of [
+    ["worker_unavailable", "Earful's speech engine cannot run on this system: /d/libexec/earful-transcribe: it exits 1: refusing to run: no seccomp"],
+    ["no_proc", "/proc is not mounted, so Earful cannot check its speech engine builds"],
+  ]) {
+    const out = { version: "0.2.0", error: { code, message, hint: "Reinstalling will not help" } };
+    const { exec, calls } = machine((cmd) => (cmd.endsWith("/earful") ? { code: 1, stdout: JSON.stringify(out) } : undefined));
+    await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
+      assert.equal(e.kind, "check");
+      assert.equal(e.message, "Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the details say what is missing.");
+      assert.equal(e.detail, message);
+      assert.doesNotMatch(e.message, /setup again/);
+      return true;
+    });
+    assert.ok(!calls.some((c) => c[0] === "ln"));
+  }
+});
+
 test("install: the same release installed by another run at once is used, not replaced", async () => {
   // Its own move fails (the folder is there) and the folder there has the same files as the checked copy.
   const { exec, calls } = machine((cmd, args) => {
