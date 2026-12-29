@@ -623,6 +623,43 @@ fn a_failed_delivery_logs_why_but_not_the_text() {
     assert_log_is_clean(&env, &info);
 }
 
+#[test]
+fn what_the_worker_prints_stays_out_of_the_log_file() {
+    // A worker holds the transcript; one that prints it must not leave it in the file (add-service-log design 2).
+    // Its stderr still reaches the service's own stderr, for `serve` run by hand.
+    let env = TestEnv::new("ses-logworker");
+    let script = json!({"version": 1, "transcripts": [{"result": "text", "text": "plain"}],
+        "worker": {"faults": [{"at": "run", "fault": "stderr_secret"}]}});
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, script.to_string()).unwrap();
+    let child = env
+        .command(&["serve", "--test-script", file.to_str().unwrap()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let info = wait_for(|| env.connection().filter(|i| i.pid == pid))
+        .expect("the service wrote no connection file");
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        assert_eq!(dictate(&mut ws, "return", None).await["code"], "returned");
+    });
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let stderr = String::from_utf8_lossy(&child.wait_with_output().unwrap().stderr).into_owned();
+    assert!(
+        stderr.contains("earful-transcribe: the text was: marmalade"),
+        "{stderr}"
+    );
+    let log = env.log_text();
+    assert!(log.contains("earful: stopped"), "{log}");
+    assert!(
+        !log.contains("marmalade"),
+        "the worker's words in the log: {log}"
+    );
+}
+
 /// An isolated herdr-core for one test, with its own folders, stopped on drop; its watchdog kills what is left
 /// of it (its processes keep `XDG_RUNTIME_DIR`) and removes its folder. `None` (skip) without `hc` outside CI.
 #[cfg(feature = "sink-herdr")]

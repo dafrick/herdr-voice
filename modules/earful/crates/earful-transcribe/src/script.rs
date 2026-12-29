@@ -81,6 +81,10 @@ impl Faults {
                     }
                 }
             }
+            Fault::StderrSecret => {
+                let _ = std::io::stderr()
+                    .write_all(b"earful-transcribe: the text was: marmalade on toast\n");
+            }
             Fault::StderrEscapes => {
                 let _ = std::io::stderr().write_all(
                     b"\x1b[2J\x1b[31mred\x1b[0m \x1b]0;a title\x07 \x08\r\x7f\xc2\x9b31m \x9b31m \x00\n",
@@ -99,6 +103,7 @@ fn fault_name(fault: Fault) -> &'static str {
         Fault::OversizedReply => "oversized_reply",
         Fault::StderrFlood => "stderr_flood",
         Fault::StderrEscapes => "stderr_escapes",
+        Fault::StderrSecret => "stderr_secret",
     }
 }
 
