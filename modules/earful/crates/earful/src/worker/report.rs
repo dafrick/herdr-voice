@@ -256,6 +256,7 @@ pub fn worker(
                 Outcome::Ready(ready) => json!({
                     "file": file,
                     "version": ready.version,
+                    "cpu_features": ready.cpu_features,
                     "devices": ready.devices,
                     "sandbox": ready.sandbox,
                 }),
@@ -332,6 +333,7 @@ mod tests {
             version: version.into(),
             ipc,
             devices: vec![],
+            cpu_features: vec!["AVX2".into()],
             sandbox: Sandbox {
                 confined: vec![Confined::Descriptors],
                 landlock_abi: Some(6),

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::MessageError;
 
 /// The IPC version in `ready`. Worker and service come from one release, so a different one is a broken install.
-pub const IPC_VERSION: u32 = 1;
+pub const IPC_VERSION: u32 = 2;
 
 /// The longest language code.
 pub const MAX_LANGUAGE: usize = 16;
@@ -27,6 +27,10 @@ pub const MAX_DEVICES: usize = 16;
 pub const MAX_THREADS: u32 = 256;
 /// The most entries in `ready`'s list of what is confined.
 pub const MAX_CONFINED: usize = 16;
+/// The most CPU features `ready` may name.
+pub const MAX_CPU_FEATURES: usize = 32;
+/// The longest CPU feature name, in bytes.
+pub const MAX_FEATURE: usize = 32;
 /// The highest Landlock ABI a worker may report.
 pub const MAX_LANDLOCK_ABI: u32 = 64;
 
@@ -184,6 +188,8 @@ pub struct Ready {
     pub version: String,
     pub ipc: u32,
     pub devices: Vec<Device>,
+    /// The CPU features its ggml was built for, as ggml names them (`AVX2`, `NEON`; design 13).
+    pub cpu_features: Vec<String>,
     pub sandbox: Sandbox,
 }
 
@@ -345,6 +351,12 @@ impl FromWorker {
                 if ready.devices.len() > MAX_DEVICES {
                     return Err(MessageError::TooLong("devices"));
                 }
+                if ready.cpu_features.len() > MAX_CPU_FEATURES {
+                    return Err(MessageError::TooLong("cpu_features"));
+                }
+                for f in &ready.cpu_features {
+                    plain(f, MAX_FEATURE, "cpu feature")?;
+                }
                 for d in &ready.devices {
                     plain(&d.kind, MAX_NAME, "device kind")?;
                     plain(&d.name, MAX_NAME, "device name")?;
@@ -442,6 +454,7 @@ mod tests {
                     name: "Vulkan0".into(),
                     description: "GPU".into(),
                 }],
+                cpu_features: vec!["AVX2".into(), "FMA".into()],
                 sandbox: Sandbox {
                     confined: vec![Confined::Syscalls, Confined::Reads],
                     landlock_abi: Some(6),
@@ -540,12 +553,47 @@ mod tests {
             version: "0.1.1".into(),
             ipc: IPC_VERSION,
             devices: vec![],
+            cpu_features: vec![],
             sandbox: Sandbox {
                 confined,
                 landlock_abi,
             },
         })
         .to_body()
+    }
+
+    #[test]
+    fn ready_names_the_cpu_features_its_build_was_built_for_within_bounds() {
+        // design 13: the service tells its builds apart by them, never by a file name alone.
+        let with = |features: Vec<String>| {
+            FromWorker::Ready(Ready {
+                version: "0.1.1".into(),
+                ipc: IPC_VERSION,
+                devices: vec![],
+                cpu_features: features,
+                sandbox: Sandbox {
+                    confined: vec![],
+                    landlock_abi: None,
+                },
+            })
+            .to_body()
+        };
+        assert!(FromWorker::parse(&with(vec!["AVX2".into(); 1])).is_ok());
+        let many = (0..=MAX_CPU_FEATURES).map(|i| format!("F{i}")).collect();
+        assert!(matches!(
+            FromWorker::parse(&with(many)),
+            Err(MessageError::TooLong("cpu_features"))
+        ));
+        assert!(matches!(
+            FromWorker::parse(&with(vec!["A".repeat(MAX_FEATURE + 1)])),
+            Err(MessageError::TooLong(_))
+        ));
+        assert!(FromWorker::parse(&with(vec!["AVX\n2".into()])).is_err());
+        // An older worker without the field is not this release's: it is refused.
+        assert!(FromWorker::parse(
+            br#"{"type":"ready","version":"0.1.1","ipc":1,"devices":[],"sandbox":{"confined":[],"landlock_abi":null}}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -601,6 +649,7 @@ mod tests {
                     name: name.into(),
                     description: String::new(),
                 }],
+                cpu_features: vec![],
                 sandbox: Sandbox {
                     confined: vec![],
                     landlock_abi: None,
@@ -734,6 +783,7 @@ mod tests {
                         description: String::new(),
                     })
                     .collect(),
+                cpu_features: vec![],
                 sandbox: Sandbox {
                     confined: vec![],
                     landlock_abi: None,

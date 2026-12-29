@@ -33,6 +33,7 @@ fn ready(confined: &Confinement) -> Ready {
         version: env!("CARGO_PKG_VERSION").into(),
         ipc: IPC_VERSION,
         devices: confined.devices.iter().map(device).collect(),
+        cpu_features: earful_transcribe::cpu::built_for(),
         sandbox: Sandbox {
             confined: list,
             landlock_abi: confined.landlock.abi,
