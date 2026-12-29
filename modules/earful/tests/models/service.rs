@@ -1,6 +1,7 @@
 //! Test mode against real input (ADR 0021, task 9.0): the same dictation through the service in process, once
-//! with test mode's scripted transcription and once with Whisper, from the same recorded audio, must reach the
-//! same outcome. Journeys rely on scripted results, so this keeps them to what real input can give.
+//! with test mode's scripted transcription and once with Whisper in the release worker, from the same recorded
+//! audio, must reach the same outcome. Journeys rely on scripted results, so this keeps them to what real input
+//! can give.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use earful::models::catalogue;
 use earful::runtime::ConnectionInfo;
 use earful::server::{Options, Server};
 use earful::session::{Deps, ModelFiles, testmode};
-use earful::transcribe::{Script, WhisperTranscriber};
+use earful::transcribe::Script;
+use earful::worker::WorkerTranscriber;
 use serde_json::{Value, json};
 
 use crate::common::{BASE, TINY, fixtures, model};
@@ -33,9 +35,10 @@ pub fn script(audio: Value, transcripts: Value) -> Script {
     Script::parse(&json.to_string(), &fixtures()).unwrap()
 }
 
-/// The script's audio, with `whisper`, the Whisper model `model` and the VAD model in place of its transcripts.
-fn real(script: &Script, whisper: Arc<WhisperTranscriber>, model: PathBuf) -> Deps {
-    let vad = crate::common::model(catalogue::VAD_FILE).unwrap();
+/// The script's audio, with `whisper`, the Whisper model `model` and the VAD model next to it in place of its
+/// transcripts.
+fn real(script: &Script, whisper: Arc<WorkerTranscriber>, model: PathBuf) -> Deps {
+    let vad = earful::transcribe::vad::model_path(&model);
     let mut deps = testmode::scripted(script, None).unwrap();
     deps.transcriber = whisper;
     deps.model = Some(Arc::new(move |_| {
@@ -133,9 +136,11 @@ pub async fn dictate(info: &ConnectionInfo, then: Then) -> Ended {
 async fn compare(
     script: Script,
     model: PathBuf,
-    then: impl Fn(Option<Arc<WhisperTranscriber>>) -> Then,
+    then: impl Fn(Option<Arc<WorkerTranscriber>>) -> Then,
 ) -> Ended {
-    let whisper = Arc::new(WhisperTranscriber::new().unwrap());
+    // The models folder holds the Whisper model: the cache's, or the corrupt one's own folder.
+    let folder = model.parent().unwrap().to_path_buf();
+    let whisper = Arc::new(crate::common::transcriber_in(&folder, None));
     let scripted = serve(testmode::scripted(&script, None).unwrap()).await;
     let scripted = dictate(&scripted, then(None)).await;
     let real_service = serve(real(&script, Arc::clone(&whisper), model)).await;
@@ -217,20 +222,23 @@ fn a_model_that_fails_to_load_is_a_model_error() {
     if model(TINY).is_none() {
         return;
     }
-    // Removed when dropped, also when the test fails.
-    let corrupt = tempfile::Builder::new()
+    // In a models folder of its own with the VAD model, removed when dropped, also when the test fails.
+    let folder = tempfile::Builder::new()
         .prefix("model-tests-corrupt-")
-        .suffix(".bin")
-        .tempfile()
+        .tempdir()
         .unwrap();
-    std::fs::write(corrupt.path(), b"not a model").unwrap();
+    let corrupt = folder.path().join("model.bin");
+    std::fs::write(&corrupt, b"not a model").unwrap();
+    std::fs::copy(
+        model(catalogue::VAD_FILE).unwrap(),
+        earful::transcribe::vad::model_path(&corrupt),
+    )
+    .unwrap();
     let script = script(
         speech("silence"),
         json!([{"result": "error", "detail": "cannot load the model"}]),
     );
-    let real = rt().block_on(compare(script, corrupt.path().to_owned(), |_| {
-        Then::Finish(AFTER_SPEECH)
-    }));
+    let real = rt().block_on(compare(script, corrupt, |_| Then::Finish(AFTER_SPEECH)));
     assert_eq!(real.outcome["code"], "error_model");
     let detail = real.outcome["detail"].as_str().unwrap_or_default();
     assert!(detail.contains("cannot load model"), "{detail}");
@@ -266,10 +274,10 @@ fn cancel_during_transcription_is_cancelled() {
         json!([{"result": "text", "text": "never delivered", "delay_ms": 30000}]),
     );
     let real = rt().block_on(compare(script, base, |whisper| {
-        // Scripted: cancel once transcribing. Real: once Whisper itself runs, after the gate and the VAD.
+        // Scripted: cancel once transcribing. Real: once the job runs in the worker, after the gate.
         let ready: Box<dyn Fn() -> bool + Send> = match whisper {
             None => Box::new(|| true),
-            Some(w) => Box::new(move || w.inferences() > 0),
+            Some(w) => Box::new(move || w.jobs() > 0),
         };
         Then::CancelWhileTranscribing(AFTER_SPEECH, ready)
     }));

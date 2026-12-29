@@ -1,8 +1,8 @@
 //! The real-model metrics: model load, real-time factor and Stop to text for tiny and base, and the peak memory.
-//! They go through the [`Transcriber`] the service itself uses (`Deps::system`) and through the service, never a
-//! named engine, so they measure whichever engine Earful has. The model files are those of `metrics.json`'s
-//! `models`, in the folder `EARFUL_PERF_MODELS` names (`just perf-run` fetches them); a missing one fails the run
-//! with its name.
+//! They go through the [`Transcriber`] the release service uses, the release engine worker that `just perf-run`
+//! builds into `target/model-worker/` (isolate-speech-engine task 4.4), and through the service. The model files
+//! are those of `metrics.json`'s `models`, in the folder `EARFUL_PERF_MODELS` names (`just perf-run` fetches them);
+//! a missing one fails the run with its name.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,10 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use earful::server::{Options, Server};
-use earful::session::{Deps, ModelFiles, testmode};
+use earful::session::{ModelFiles, testmode};
 use earful::transcribe::{
     CancelToken, CheckedFile, Language, Request, Script, Transcriber, Transcript, Vad,
 };
+use earful::worker::{Build, Builds, Policy, Setup, WorkerTranscriber};
 use serde_json::{Value, json};
 
 use crate::measure::{HANG, ms_since, now, until_event, until_status, wait_within, within};
@@ -62,9 +63,38 @@ fn fixture(name: &str) -> Vec<f32> {
         .collect()
 }
 
-/// The transcriber the service uses.
+/// The release engine worker, which `just perf-run` builds.
+fn worker_binary() -> PathBuf {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/model-worker/earful-transcribe");
+    assert!(
+        path.is_file(),
+        "{} is missing: `just perf-run` builds it",
+        path.display()
+    );
+    path
+}
+
+/// The transcriber the release service uses: Earful's policy over the release worker, with the service's thread
+/// count and the model folder as its models folder.
+fn worker() -> Arc<WorkerTranscriber> {
+    Arc::new(
+        WorkerTranscriber::new(Setup {
+            builds: Ok(Builds::cpu_only(Build::new(worker_binary(), vec![]))),
+            models: models_dir(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            policy: Policy::Engine,
+            clock: Arc::new(earful::worker::clock::RealClock::new()),
+            log: Arc::new(|line: &str| eprintln!("{line}")),
+            threads: None,
+        })
+        .unwrap(),
+    )
+}
+
+/// [`worker`] as the session sees it.
 fn transcriber() -> Arc<dyn Transcriber> {
-    Deps::system(None).transcriber
+    worker()
 }
 
 /// The VAD of the model folder.
@@ -131,16 +161,18 @@ fn load_sample(role: &str, first: f64, warm: f64) -> f64 {
 fn model_load_ms(role: &str) -> f64 {
     let whisper = model(role);
     std::fs::read(&whisper).unwrap();
+    // The other model starts the worker and loads the VAD, before the sample.
+    let other = model(if role == "tiny" { "base" } else { "tiny" });
     let (typing, speech) = (fixture("noise-keyboard.wav"), fixture("speech.wav"));
     let samples = (0..MODEL_SAMPLES)
         .map(|_| {
             load_once(
                 &transcriber(),
                 &whisper,
+                &other,
                 &vad(),
                 role,
-                &typing,
-                &speech,
+                (&typing, &speech),
                 &mut timed,
             )
         })
@@ -148,21 +180,23 @@ fn model_load_ms(role: &str) -> f64 {
     median(samples)
 }
 
-/// One load sample on the fresh transcriber `t`. The VAD is loaded first, by `typing`, which it decides is no
-/// speech before Whisper is needed, so none of its load is counted. The silent request answers even when the load
-/// failed, so `speech` must then give text: a load that failed fails the measurement instead of counting as fast.
+/// One load sample on the fresh transcriber `t`. The worker is started and the VAD loaded first, by `typing` with
+/// the `other` Whisper model, which the service sends with every request past the energy gate, so neither the start
+/// nor the VAD's load is counted; the worker then holds `other`, and the sample is the load of `whisper` in its
+/// place. The silent request answers even when the load failed, so `speech` must then give text: a load that failed
+/// fails the measurement instead of counting as fast.
 fn load_once(
     t: &Arc<dyn Transcriber>,
     whisper: &Path,
+    other: &Path,
     vad: &Vad,
     role: &str,
-    typing: &[f32],
-    speech: &[f32],
+    (typing, speech): (&[f32], &[f32]),
     time: &mut dyn FnMut(&mut dyn FnMut()) -> f64,
 ) -> f64 {
     let silence = vec![0.0; 16_000];
     assert_eq!(
-        transcribe(t, whisper, vad, typing),
+        transcribe(t, other, vad, typing),
         Transcript::NoSpeech,
         "the VAD loads on typing alone"
     );
@@ -220,14 +254,14 @@ fn rtf_tiny_and_base() {
     metric::record("rtf.base", rtf("base"));
 }
 
-/// The peak resident memory since the last reset, in MiB.
-fn rss_peak_mib() -> f64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+/// The peak resident memory of process `pid` (`self` for this one), in MiB.
+fn rss_peak_mib(pid: &str) -> f64 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let kib: f64 = status
         .lines()
         .find_map(|l| l.strip_prefix("VmHWM:"))
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
-        .expect("VmHWM in /proc/self/status");
+        .unwrap_or_else(|| panic!("VmHWM in /proc/{pid}/status"));
     kib / 1024.0
 }
 
@@ -247,11 +281,11 @@ fn peak_process(exe: &Path) -> Command {
     c
 }
 
-/// Stop to `event.result` through the service, with `speech.wav` as the microphone and `role`'s model, warm.
-async fn stop_to_text_ms(role: &str) -> f64 {
+/// Stop to `event.result` through the service, with `speech.wav` as the microphone and `role`'s model, warm, in
+/// `t`'s worker.
+async fn stop_to_text_ms(role: &str, t: Arc<WorkerTranscriber>) -> f64 {
     let whisper = model(role);
     let vad = model("vad");
-    let t = transcriber();
     t.preload(&CheckedFile::unchecked(&whisper));
     let audio = json!({"source": "wav", "path": "speech.wav", "at_end": "silence"});
     let body = json!({"version": 1, "audio": audio, "clipboard": {"to": "unavailable"}});
@@ -311,9 +345,12 @@ async fn stop_to_text_ms_and_rss_peak_mib() {
     if !metric::enabled() {
         return;
     }
-    metric::record("stop_to_text_ms.tiny", stop_to_text_ms("tiny").await);
-    // base, and the peak of a service that loads base and transcribes with it, in a fresh process: nothing tiny
-    // or the other measurements held counts.
+    metric::record(
+        "stop_to_text_ms.tiny",
+        stop_to_text_ms("tiny", worker()).await,
+    );
+    // base, and the peak of a service that loads base and transcribes with it, in a fresh process with a fresh
+    // worker: nothing tiny or the other measurements held counts.
     let exe = std::env::current_exe().unwrap();
     let out = tokio::task::block_in_place(|| {
         wait_within(
@@ -336,8 +373,18 @@ async fn base_dictations_and_their_peak() {
     if !metric::enabled() || std::env::var_os("EARFUL_PERF_PEAK_PROCESS").is_none_or(|v| v != "1") {
         return;
     }
-    metric::record("stop_to_text_ms.base", stop_to_text_ms("base").await);
-    metric::record("rss_peak_mib", rss_peak_mib());
+    let t = worker();
+    metric::record(
+        "stop_to_text_ms.base",
+        stop_to_text_ms("base", Arc::clone(&t)).await,
+    );
+    // The service's peak and its worker's, which holds the model: the two processes a dictation takes. The worker
+    // is still running, held by `t` and the service.
+    let pid = t.last_pid().expect("the dictations started a worker");
+    metric::record(
+        "rss_peak_mib",
+        rss_peak_mib("self") + rss_peak_mib(&pid.to_string()),
+    );
 }
 
 /// A pure check, so it runs in `just check`: a run that lacks a model says which.
@@ -445,10 +492,10 @@ fn a_failed_load_fails_the_measurement() {
     load_once(
         &t,
         Path::new("/m"),
+        Path::new("/o"),
         &Vad::Off,
         "tiny",
-        &[0.5; 160],
-        &[0.5; 160],
+        (&[0.5; 160], &[0.5; 160]),
         &mut time,
     );
 }
@@ -464,10 +511,10 @@ fn a_load_that_worked_gives_its_sample() {
     let sample = load_once(
         &t,
         Path::new("/m"),
+        Path::new("/o"),
         &Vad::Off,
         "tiny",
-        &[0.5; 160],
-        &[0.5; 160],
+        (&[0.5; 160], &[0.5; 160]),
         &mut time,
     );
     assert_eq!(sample, 99.0);

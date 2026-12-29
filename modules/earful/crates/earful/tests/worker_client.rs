@@ -461,6 +461,7 @@ fn setup(f: &Folder, policy: Policy, clock: Arc<dyn Clock>) -> (Setup, mpsc::Rec
         policy,
         clock,
         log: lines,
+        threads: None,
     };
     (setup, rx)
 }

@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use earful::models::catalogue;
 use earful::transcribe::{CancelToken, Language, Request, Transcript, Vad};
+use earful::worker::{Build, Builds, Policy, Setup, WorkerTranscriber};
 
 /// The models these tests use, with their pinned URL and SHA-256: the list `just model-test` also fetches.
 pub const MODELS_JSON: &str = include_str!("models.json");
@@ -82,13 +83,18 @@ pub fn listed(file: &str) -> (String, String, u64) {
     )
 }
 
-fn fetch(file: &str) -> PathBuf {
-    let (url, sha256, _) = listed(file);
-    let cache = std::env::var_os("XDG_CACHE_HOME")
+/// The folder the models are fetched to, and the transcribers' models folder.
+pub fn cache() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .expect("XDG_CACHE_HOME or HOME")
-        .join("earful-test-models");
+        .join("earful-test-models")
+}
+
+fn fetch(file: &str) -> PathBuf {
+    let (url, sha256, _) = listed(file);
+    let cache = cache();
     let model = cache.join(file);
     if model.is_file() {
         return model;
@@ -112,6 +118,39 @@ fn fetch(file: &str) -> PathBuf {
     }
     std::fs::rename(&partial, &model).unwrap();
     model
+}
+
+/// The release engine worker (no test mode) that `just model-test` builds into `target/model-worker/`: the
+/// service's model tests run the engine in it, as the release service does (isolate-speech-engine task 4.4).
+pub fn worker_binary() -> PathBuf {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/model-worker/earful-transcribe");
+    assert!(
+        path.is_file(),
+        "{} is missing: `just model-test` builds it",
+        path.display()
+    );
+    path
+}
+
+/// The service's transcriber with Earful's policy over the release worker, whose models must be beneath `models`,
+/// and Whisper on `threads` threads (`None`: the service's rule).
+pub fn transcriber_in(models: &Path, threads: Option<u32>) -> WorkerTranscriber {
+    WorkerTranscriber::new(Setup {
+        builds: Ok(Builds::cpu_only(Build::new(worker_binary(), vec![]))),
+        models: models.to_path_buf(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        policy: Policy::Engine,
+        clock: Arc::new(earful::worker::clock::RealClock::new()),
+        log: Arc::new(|line: &str| eprintln!("{line}")),
+        threads,
+    })
+    .unwrap()
+}
+
+/// [`transcriber_in`] the model cache, with the service's thread count.
+pub fn transcriber() -> WorkerTranscriber {
+    transcriber_in(&cache(), None)
 }
 
 /// The folder of the fixtures.

@@ -1,23 +1,25 @@
 //! The engine with real models: the `tiny` model and the Silero VAD model on the LibriVox fixture and synthetic
-//! noise (design 18, tasks 4.2 and 4.3).
+//! noise (design 18, tasks 4.2 and 4.3), through the service's transcriber and the release worker, as the release
+//! service runs them (isolate-speech-engine task 4.4). What only the engine itself shows (Whisper never run on
+//! noise, the abort callback, the voice activity model's chunks) is earful-transcribe's `tests/model.rs`.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use earful::transcribe::{
-    Language, TranscribeError, Transcriber, Transcript, Vad, WhisperTranscriber, silence, vad,
-};
+use earful::transcribe::{Language, TranscribeError, Transcriber, Transcript, Vad, silence};
+use earful::worker::WorkerTranscriber;
 
-use crate::common::{fixture, hiss, models, request, wait, words};
+use crate::common::{fixture, hiss, models, request, transcriber_in, wait, words};
 
 /// A word the fixture's transcript must contain: it is LibriVox's preamble, "This is a LibriVox recording. All
 /// LibriVox recordings are in the public domain" (tiny hears "Librevox" or "lip-a-box", but always "recording").
 pub const FIXTURE_WORD: &str = "recording";
 
-/// A transcriber that uses the VAD model, and the tiny model; `None` when model tests are off.
-pub fn transcriber() -> Option<(WhisperTranscriber, PathBuf)> {
-    let (tiny, vad) = models()?;
-    Some((WhisperTranscriber::with_vad_model(vad).unwrap(), tiny))
+/// The service's transcriber over the release worker, and the tiny model; `None` when model tests are off. Its
+/// requests name the VAD model next to tiny (`Vad::Own`).
+pub fn transcriber() -> Option<(WorkerTranscriber, PathBuf)> {
+    let (tiny, _) = models()?;
+    Some((crate::common::transcriber(), tiny))
 }
 
 #[test]
@@ -37,12 +39,14 @@ fn speech_is_transcribed_and_the_model_stays_warm() {
     again.vocabulary = vec!["LibriVox".into(), "with\0nul".into()];
     let second = words(&w.transcribe(again.clone()).unwrap());
     assert!(second.contains(FIXTURE_WORD), "{second}");
-    // The same language and vocabulary again reuse the decoding settings.
+    // The same language and vocabulary again give the same words. (The in-process engine also kept its decoding
+    // settings between them; the worker builds them for each job.)
     let third = words(&w.transcribe(again).unwrap());
     assert_eq!(third, second);
-    assert_eq!(w.param_builds(), 2);
-    // Preload and three requests: one load, the model stayed warm.
-    assert_eq!(w.loads(), 1);
+    // Preload and three requests: one worker, Whisper sent to it once, the model stayed warm.
+    assert_eq!(w.starts(), 1);
+    assert_eq!(w.whisper_loads(), 1);
+    assert_eq!(w.vad_loads(), 1);
 }
 
 #[test]
@@ -68,8 +72,8 @@ fn silence_and_steady_noise_stop_at_the_energy_gate() {
             "{name}"
         );
     }
-    assert_eq!(w.loads(), 0, "the gate never needed Whisper");
-    assert_eq!(w.vad_loads(), 0, "nor the VAD");
+    assert_eq!(w.starts(), 0, "the gate never needed the worker");
+    assert_eq!(w.loads(), 0, "nor Whisper or the VAD");
 }
 
 /// Hiss switched on and off every 300 ms: not steady, so it passes the energy gate. Without the VAD, tiny turns
@@ -132,9 +136,9 @@ fn noise_that_passes_the_gate_is_no_speech() {
             "{name}"
         );
     }
-    // The VAD decided; Whisper was never needed.
+    // The VAD decided, sent once; that Whisper never ran on them is `tests/model.rs`'s in earful-transcribe.
     assert_eq!(w.vad_loads(), 1);
-    assert_eq!(w.loads(), 0);
+    assert!(w.last_segments().is_empty());
 }
 
 /// `speech` with white noise added at `snr_db` (RMS of the speech over RMS of the noise).
@@ -195,60 +199,7 @@ fn noise_around_speech_is_trimmed_away() {
     assert!(!text.contains("thank"), "{text}");
 }
 
-/// Where the VAD's second chunk starts: 937 frames of 512 samples (about 30 s, `vad::CHUNK_FRAMES`).
-const CHUNK_BOUNDARY: usize = 937 * 512;
-
-#[test]
-fn speech_across_a_vad_chunk_boundary_is_whole() {
-    let Some((tiny, vad_model)) = models() else {
-        return;
-    };
-    let speech = fixture("speech.wav");
-    let mut detector = vad::Detector::load(&vad_model).unwrap();
-    let alone = detector.speech_span(&speech, || false).unwrap().unwrap();
-    // The fixture placed so the boundary falls 1 s into its first sentence, in a 40 s recording of quiet hiss.
-    let offset = CHUNK_BOUNDARY - (alone.start + vad::PAD_BEFORE) - 16_000;
-    let mut audio = hiss(0.001, 16_000 * 40);
-    for (x, s) in audio[offset..].iter_mut().zip(&speech) {
-        *x += s;
-    }
-    let span = detector.speech_span(&audio, || false).unwrap().unwrap();
-    eprintln!("alone {alone:?}, at {offset}: {span:?}");
-    // The same span as on its own, give or take two frames.
-    let near = |a: usize, b: usize| a.abs_diff(b) <= 2 * vad::VAD_FRAME;
-    assert!(near(span.start, offset + alone.start), "{span:?}");
-    assert!(
-        span.end >= offset + speech.len() - 2 * vad::VAD_FRAME,
-        "{span:?}"
-    );
-    // The first 192 ms of the fixture's first word, just long enough to count, split three and three frames by
-    // the boundary. whisper.cpp restarts the model at each chunk, and a cold model needs two frames to hear
-    // speech: without the overlap, the halves are three frames and one, too short, and the word is lost.
-    let word_at = alone.start + vad::PAD_BEFORE;
-    let word = &speech[word_at..word_at + 6 * vad::VAD_FRAME];
-    assert!(
-        detector.speech_span(word, || false).unwrap().is_some(),
-        "the word alone is speech"
-    );
-    let mut audio = hiss(0.001, 16_000 * 40);
-    let at = CHUNK_BOUNDARY - 3 * vad::VAD_FRAME;
-    for (x, s) in audio[at..].iter_mut().zip(word) {
-        *x += s;
-    }
-    let span = detector.speech_span(&audio, || false).unwrap();
-    assert!(
-        span.as_ref().is_some_and(|s| s.contains(&CHUNK_BOUNDARY)),
-        "{span:?}"
-    );
-    // And Whisper, given the long recording, hears the sentence.
-    let w = WhisperTranscriber::with_vad_model(vad_model).unwrap();
-    let mut audio = hiss(0.001, 16_000 * 40);
-    for (x, s) in audio[offset..].iter_mut().zip(&speech) {
-        *x += s;
-    }
-    let text = words(&w.transcribe(request(&tiny, audio)).unwrap());
-    assert!(text.contains(FIXTURE_WORD), "{text}");
-}
+// Speech across a voice activity chunk boundary: the engine's own (earful-transcribe's `tests/model.rs`).
 
 #[test]
 fn cancel_stops_voice_detection() {
@@ -259,19 +210,31 @@ fn cancel_stops_voice_detection() {
     // Five minutes of noise bursts: they pass the gate, and the VAD reads them in eleven chunks.
     let r = request(&model, noise_bursts(16_000 * 300));
     let token = r.cancel.clone();
+    // timing: the bound below is the in-process engine's on the same cancel, kept
     let started = Instant::now();
     let worker = std::thread::spawn({
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
     });
+    assert!(wait(|| w.jobs() > 0), "the job never reached the worker");
+    // timing: lets voice detection start, not a limit
     std::thread::sleep(Duration::from_millis(100));
     token.cancel();
     assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
+    // timing: the in-process engine's bound on the same cancel, kept
     let took = started.elapsed();
     eprintln!("voice detection cancelled after {took:?}");
+    // timing: the in-process engine's bound on the same cancel, kept
     assert!(took < Duration::from_secs(2), "cancel took {took:?}");
-    assert_eq!(w.vad_loads(), 1);
-    assert_eq!(w.loads(), 0, "Whisper was never needed");
+    // The worker stopped the job itself, within the grace: the next request runs in the same worker, which still
+    // holds both models.
+    let text = words(
+        &w.transcribe(request(&model, fixture("speech.wav")))
+            .unwrap(),
+    );
+    assert!(text.contains(FIXTURE_WORD), "{text}");
+    assert_eq!(w.starts(), 1, "the worker was not killed");
+    assert_eq!((w.whisper_loads(), w.vad_loads()), (1, 1));
 }
 
 #[test]
@@ -280,8 +243,8 @@ fn cancel_stops_inference() {
         return;
     };
     let w = std::sync::Arc::new(w);
-    // Five minutes of speech (the default limit) takes many seconds; cancel once Whisper is running (after the
-    // VAD), through whisper's abort callback.
+    // Five minutes of speech (the default limit) takes many seconds; cancel once the job runs in the worker,
+    // whose voice activity model takes a fraction of a second on it, so the cancel comes while Whisper runs.
     let speech = fixture("speech.wav");
     let audio: Vec<f32> = speech.iter().cycle().take(16_000 * 300).copied().collect();
     let r = request(&model, audio);
@@ -291,28 +254,32 @@ fn cancel_stops_inference() {
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
     });
-    assert!(wait(|| w.inferences() > 0), "Whisper never started");
-    std::thread::sleep(Duration::from_millis(300));
+    assert!(wait(|| w.jobs() > 0), "the job never reached the worker");
+    // timing: lets the voice activity model finish and Whisper start, not a limit
+    std::thread::sleep(Duration::from_millis(1000));
+    // timing: logged, and bounded loosely below
     let cancelled = Instant::now();
     token.cancel();
     assert_eq!(worker.join().unwrap(), Err(TranscribeError::Cancelled));
+    // timing: logged, and bounded loosely below
     let took = cancelled.elapsed();
     eprintln!("inference stopped {took:?} after the cancel");
-    // whisper.cpp 1.8 checks the abort callback after each encoder and decoder step, not inside the encoder's
-    // graph: a cancel waits for the step that is running, at most one encoder pass. With tiny that is about
-    // 0.1-0.3 s on an idle 8-core machine and seconds on a loaded one, so the time is only logged and bounded
-    // loosely; that the callback stopped it is what `aborts` shows. Without it this request would run on for
-    // every 30 s window of the five minutes.
-    assert_eq!(w.aborts(), 1, "the abort callback stopped the inference");
+    // The service answers a cancel at once and gives the worker the grace to stop the job; the engine checks it
+    // after each encoder and decoder step (that its abort callback stopped Whisper is `tests/model.rs`'s in
+    // earful-transcribe). Bounded loosely, as before.
+    // timing: a loose bound on a hang, as before
     assert!(took < Duration::from_secs(60), "cancel took {took:?}");
-    // The transcriber still works afterwards, with the model still loaded.
+    // The transcriber still works afterwards, in the same worker, with the model still loaded: the worker stopped
+    // the job within the grace, so it was not killed. Without the engine's cancel this request would run on for
+    // every 30 s window of the five minutes, and the worker would be killed after the grace.
     let text = words(
         &w.transcribe(request(&model, fixture("speech.wav")))
             .unwrap(),
     );
     assert!(text.contains(FIXTURE_WORD), "{text}");
-    assert_eq!(w.loads(), 1);
-    assert_eq!(w.inferences(), 2);
+    assert_eq!(w.starts(), 1, "the worker was not killed");
+    assert_eq!(w.whisper_loads(), 1);
+    assert_eq!(w.jobs(), 2);
 }
 
 #[test]
@@ -320,9 +287,8 @@ fn the_request_names_the_vad_model() {
     let Some((tiny, vad_model)) = models() else {
         return;
     };
-    // A transcriber with no VAD model of its own, as the service makes it; the session passes
-    // `Models::vad_path()` with each request.
-    let w = WhisperTranscriber::new().unwrap();
+    // The session passes `Models::vad_path()` with each request, as the release service does.
+    let w = crate::common::transcriber();
     let mut r = request(&tiny, noise_bursts(16_000 * 3));
     r.vad = Vad::File(earful::transcribe::CheckedFile::unchecked(vad_model));
     assert_eq!(w.transcribe(r).unwrap(), Transcript::NoSpeech);
@@ -331,16 +297,24 @@ fn the_request_names_the_vad_model() {
 
 #[test]
 fn missing_and_corrupt_models_fail_to_load() {
-    let Some((w, _)) = transcriber() else {
+    let Some((_, vad_model)) = models() else {
         return;
     };
     let speech = fixture("speech.wav");
-    let missing = PathBuf::from("/nonexistent/ggml-none.bin");
-    assert!(matches!(
-        w.transcribe(request(&missing, speech.clone())),
-        Err(TranscribeError::Load { .. })
-    ));
+    // In a models folder of its own with the VAD model, as the release service has them.
     let dir = crate::svc_common::scratch::Scratch::new("eng-corrupt");
+    std::fs::copy(
+        &vad_model,
+        earful::transcribe::vad::model_path(&dir.join("model.bin")),
+    )
+    .unwrap();
+    let w = transcriber_in(&dir, None);
+    let missing = dir.join("ggml-none.bin");
+    let result = w.transcribe(request(&missing, speech.clone()));
+    assert!(
+        matches!(result, Err(TranscribeError::Load { .. })),
+        "{result:?}"
+    );
     let corrupt = dir.join("model.bin");
     std::fs::write(&corrupt, b"not a model").unwrap();
     let result = w.transcribe(request(&corrupt, speech));
