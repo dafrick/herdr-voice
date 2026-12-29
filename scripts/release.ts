@@ -836,10 +836,10 @@ type Runner = (exe: string, args: string[], env?: Record<string, string>, exact?
  * local dry run, but in CI a missing libasound is a failure, since every target system has one (ADR 0023). Run
  * that way, /proc/self/exe is the loader, beside which no worker is (`versionWorkerProblems`).
  */
-function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; direct: boolean } {
+function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; direct: boolean; prefix: string[] } {
   const direct: Runner = (exe, args, env, exact) => run(exe, args, { cwd, env, exactEnv: exact });
   const r = direct(probe, ["version", "--json"]);
-  if (!(r.status === 127 && /libasound/.test(r.output))) return { run: direct, direct: true };
+  if (!(r.status === 127 && /libasound/.test(r.output))) return { run: direct, direct: true, prefix: [] };
   if (process.env.CI) fail(`this runner has no libasound.so.2, which every target system has:\n${r.output}`);
   const libdir = (pkg: string) => must(run("pkg-config", ["--variable=libdir", pkg], { cwd }), `pkg-config ${pkg}`).stdout.trim();
   const alsa = libdir("alsa");
@@ -849,7 +849,52 @@ function hostRunner(probe: string, arch: Arch, cwd: string): { run: Runner; dire
   const loader = join(glibcDir, arch === "x86_64" ? "ld-linux-x86-64.so.2" : "ld-linux-aarch64.so.1");
   const path = [glibcDir, alsa, libdir("vulkan")].join(":");
   console.log(`release: smoke: note: this host has no usable libasound.so.2 (NixOS?); running the binaries with the dev shell's alsa-lib through ${loader}`);
-  return { run: (exe, args, env, exact) => run(loader, ["--library-path", path, exe, ...args], { cwd, env, exactEnv: exact }), direct: false };
+  const prefix = [loader, "--library-path", path];
+  return { run: (exe, args, env, exact) => run(prefix[0], [...prefix.slice(1), exe, ...args], { cwd, env, exactEnv: exact }), direct: false, prefix };
+}
+
+/**
+ * Starts `earful serve` (the command after `$1`, the runtime folder) in the background, waits for its connection file,
+ * then, as another process of the same user (this shell, its parent, which Yama's `ptrace_scope` 1 still lets attach),
+ * tries `/proc/<pid>/environ` and `/proc/<pid>/mem`, and stops the service. Its lines are for
+ * {@link serviceProtectionProblems}.
+ */
+const serviceProtectionScript = `run=$1; shift
+"$@" serve >/dev/null 2>"$run/serve.log" &
+pid=$!
+i=0
+while [ ! -s "$run/earful/connection.json" ] && [ "$i" -lt 300 ] && kill -0 "$pid" 2>/dev/null; do
+  i=$((i + 1))
+  sleep 0.1 # // timing: a poll for the connection file, bounded by the count; not a limit
+done
+if [ -s "$run/earful/connection.json" ]; then
+  echo listening
+  if cat "/proc/$pid/environ" >/dev/null 2>&1; then echo "environ: readable"; else echo "environ: refused"; fi
+  # Opened in this shell itself, not a subshell: only the service's parent passes Yama's ancestor rule.
+  if { true; } 2>/dev/null 3<"/proc/$pid/mem"; then echo "mem: opened"; else echo "mem: refused"; fi
+else
+  echo "no connection file"
+  cat "$run/serve.log"
+fi
+kill "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+exit 0
+`;
+
+/**
+ * Why the release service's `/proc` is not closed to other processes of its user (isolate-speech-engine design 2b,
+ * task 4.6): it must not be dumpable, so its environment cannot be read and its memory cannot be opened. From the
+ * lines of {@link serviceProtectionScript}.
+ */
+export function serviceProtectionProblems(output: string): string[] {
+  const lines = output.split("\n");
+  if (!lines.includes("listening")) return [`earful serve did not listen, so its /proc was not checked: ${output.trim().replaceAll("\n", " | ")}`];
+  const out: string[] = [];
+  if (lines.includes("environ: readable")) out.push("its /proc/<pid>/environ is readable by another process of its user: the service is dumpable");
+  else if (!lines.includes("environ: refused")) out.push("its /proc/<pid>/environ was not checked");
+  if (lines.includes("mem: opened")) out.push("its /proc/<pid>/mem could be opened by another process of its user: the service is dumpable");
+  else if (!lines.includes("mem: refused")) out.push("its /proc/<pid>/mem was not checked");
+  return out;
 }
 
 /** Unpacks a tarball and runs its `earful` and the worker builds this machine can run (task 4.3, 4.4). */
@@ -910,6 +955,16 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     console.log(`release: smoke: \`earful serve\` ${vk.status === 0 ? "would run earful-transcribe-vulkan" : "stays on a CPU worker build"}`);
     must(host.run(join(top, "earful"), ["serve", "--help"]), "earful serve --help");
     console.log(`release: smoke: earful serve --help: ok${host.direct ? "" : " (run through the loader)"}`);
+    // The service closes its /proc to other processes of its user (design 2b), in its own folders.
+    {
+      const runtime = join(dir, "run");
+      mkdirSync(runtime, { mode: 0o700 });
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(dir, "home"), XDG_RUNTIME_DIR: runtime, XDG_CONFIG_HOME: join(dir, "config"), XDG_DATA_HOME: join(dir, "data"), XDG_CACHE_HOME: join(dir, "cache") };
+      const r = must(run("sh", ["-c", serviceProtectionScript, "sh", runtime, ...host.prefix, join(top, "earful")], { cwd: dir, env, exactEnv: true }), "earful serve's /proc check");
+      const problems = serviceProtectionProblems(r.stdout);
+      if (problems.length) fail(`earful serve: ${problems.join("; ")}`);
+      console.log(`release: smoke: earful serve: its /proc/<pid>/environ and mem are closed to other processes of its user${host.direct ? "" : " (run through the loader)"}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

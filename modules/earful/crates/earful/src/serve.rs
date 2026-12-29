@@ -78,6 +78,7 @@ pub enum Engine {
 
 /// Runs the service in this process until it stops.
 pub fn run(paths: &Paths, engine: &Engine) -> Result<Outcome, ServeError> {
+    protect_self().map_err(ServeError::Io)?;
     let parts = deps(paths, engine).map_err(ServeError::Io)?;
     runtime::ensure_dir(&paths.runtime_dir).map_err(ServeError::Dir)?;
     let Some(lock) = acquire(paths).map_err(ServeError::Io)? else {
@@ -86,6 +87,17 @@ pub fn run(paths: &Paths, engine: &Engine) -> Result<Outcome, ServeError> {
     let result = serve_locked(paths, parts);
     lock.release();
     result.map(Outcome::Stopped).map_err(ServeError::Io)
+}
+
+/// Makes the service not dumpable before it holds anything (isolate-speech-engine design 2b): its `/proc/<pid>/mem`,
+/// `environ`, `maps` and `fd` are then closed to every other process of the same user, the worker included, and its
+/// memory (audio, text, the token) stays out of core dumps. Debug and test-mode builds stay dumpable: the tests'
+/// watchdogs and leftover checks find a service by its environment. Release builds are optimised and have no test
+/// mode (`release-features-check`); the release smoke test checks the release service.
+fn protect_self() -> io::Result<()> {
+    #[cfg(not(any(debug_assertions, feature = "test-mode")))]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
 }
 
 /// Leaves the caller's session, so the service has no controlling terminal (design 1). Clients that start the

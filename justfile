@@ -27,7 +27,7 @@ journey-run *journeys: earful-test-mode-build
     pnpm install --frozen-lockfile --no-trust-lockfile --ignore-scripts --silent
     node scripts/dev.ts env -- node scripts/journeys/run.ts run "$@"
 
-# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, build the release engine worker, then run modules/earful/tests/models/ through it, the engine's own tests in process, the confined engine worker's real-engine test, CPU and Vulkan builds (the Vulkan one on each GPU), the Vulkan build's refusal without Landlock, and a release service built with Vulkan that loads no Vulkan driver itself; the Vulkan worker ones skipped without a render node
+# Run Earful with real models (slow; not in check): fetch the checksummed models to $XDG_CACHE_HOME/earful-test-models, build the release engine worker, then run modules/earful/tests/models/ through it, the engine's own tests in process, the confined engine worker's real-engine test, CPU and Vulkan builds (the Vulkan one on each GPU), the Vulkan build's refusal without Landlock, a release service that loads no Vulkan driver itself, and one without test mode that closes its /proc to other processes; the Vulkan worker ones skipped without a render node
 [group('dev')]
 model-test: earful-test-worker-build earful-model-worker-build
     node scripts/dev.ts env -- node scripts/model-cache.ts fetch modules/earful/tests/models/models.json
@@ -35,7 +35,8 @@ model-test: earful-test-worker-build earful-model-worker-build
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --test engine --test model
     EARFUL_MODEL_TEST=1 node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --features vulkan --test engine
     node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful-transcribe --features test-mode,vulkan --test vulkan
-    node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --test install the_release_service_never_loads_a_vulkan_driver_itself
+    node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --features test-mode --test install the_release_service_never_loads_a_vulkan_driver_itself
+    node scripts/dev.ts env -- cargo test --locked --release --manifest-path modules/earful/Cargo.toml -p earful --test install a_release_build_service_closes_its_proc_to_other_processes_of_its_user
 
 # Measure Earful's nightly performance metrics (nightly-performance design 5): build the release engine worker the model metrics run in, fetch the checksummed models unless the night is skipped, build modules/earful/tests/perf/ in release mode, run it five times, check every run and write .dev/perf/runs.json and night.json; on GitHub, skip a commit the last night measured
 [group('dev')]

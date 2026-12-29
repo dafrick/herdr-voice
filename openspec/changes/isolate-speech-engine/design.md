@@ -317,8 +317,11 @@ Rejected:
 The service sets `PR_SET_DUMPABLE` to 0 on itself at start. Its `/proc/<pid>/mem`, `environ` and `fd` are then
 closed to every other process of the same user, the worker included, wherever Yama's `ptrace_scope` is 0 (the
 default on several distributions). seccomp's `ptrace` rule does not cover writing to `/proc/<pid>/mem`; this does,
-and it also keeps the service's memory (audio, text, the token) out of core dumps. Development tooling that reads
-the service's `/proc` (`scripts/dev.ts` reaping) moves to the service's pid file and `kill` (task 4.6).
+and it also keeps the service's memory (audio, text, the token) out of core dumps. Debug and test-mode builds stay
+dumpable: the tests' watchdogs, their leftover checks and `scripts/dev.ts` reaping find a service by its environment,
+which nothing could read otherwise, and a leaked service would go unnoticed. Release builds are optimised and have
+no test mode (the release build and `release-features-check` refuse one), and the release smoke test checks that the release service's
+`/proc/<pid>/environ` and `mem` are closed to another process of its user (task 4.6).
 
 ### 3. The worker's environment
 
