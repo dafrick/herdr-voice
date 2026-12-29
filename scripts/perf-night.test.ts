@@ -152,6 +152,6 @@ test("an unchanged GitHub night is skipped before the models are fetched", () =>
   // Only GitHub skips: an owner's machine always measures.
   assert.equal(skipsTonight("owner-1", "a".repeat(40), window), false);
   // The recipe leaves the fetch to perf.ts, which fetches only for a night it measures.
-  const recipe = readFileSync(new URL("../justfile", import.meta.url), "utf8").split("\nperf-run:\n")[1].split("\n\n")[0];
+  const recipe = readFileSync(new URL("../justfile", import.meta.url), "utf8").split(/\nperf-run:[^\n]*\n/)[1].split("\n\n")[0];
   assert.doesNotMatch(recipe, /model-cache/);
 });

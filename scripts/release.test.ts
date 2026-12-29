@@ -785,22 +785,36 @@ test("dryRun runs the gate before anything else and stops on it", async () => {
   assert.deepEqual(calls, [{ cmd: "cargo", args: whisperGateArgs, cwd: "/nonexistent-root" }]);
 });
 
-test("binary_bytes is the size of the built x86_64 baseline, refused when it is missing or carries debug info", () => {
-  const root = makeTree({});
-  const file = join(root, "dist/earful/build/x86_64/baseline/earful");
+/** The x86_64 release folder's built files, each of `size` bytes, under `root`. */
+function releaseFiles(root: string, size: number, except?: string): void {
+  for (const rel of ["baseline/earful", "baseline/earful-transcribe", "v3/earful-transcribe", "vulkan/earful-transcribe"]) {
+    if (rel === except) continue;
+    const file = join(root, "dist/earful/build/x86_64", rel);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, Buffer.alloc(size));
+  }
+}
+
+test("binary_bytes is the size of the whole x86_64 release folder's builds, refused when one is missing or carries debug info", () => {
+  // isolate-speech-engine design 13: the service and its three worker builds, not the service alone.
   const sections = (debug: boolean) => () => `Section Headers:\n  [ 1] .text PROGBITS\n  [ 2] .symtab SYMTAB\n${debug ? "  [ 3] .debug_info PROGBITS\n" : ""}`;
-  assert.throws(() => binaryBytes(root, sections(false)), (e: unknown) => e instanceof ReleaseFailure && /dist\/earful\/build\/x86_64\/baseline\/earful is missing; build it with `just earful-release-build baseline`/.test(e.message));
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, Buffer.alloc(4096));
+  const empty = makeTree({});
+  assert.throws(() => binaryBytes(empty, sections(false)), (e: unknown) => e instanceof ReleaseFailure && /dist\/earful\/build\/x86_64\/baseline\/earful is missing; build it with `just earful-release-build baseline`/.test(e.message));
+  const noVulkan = makeTree({});
+  releaseFiles(noVulkan, 4096, "vulkan/earful-transcribe");
+  assert.throws(() => binaryBytes(noVulkan, sections(false)), (e: unknown) => e instanceof ReleaseFailure && /x86_64\/vulkan\/earful-transcribe is missing; build it with `just earful-release-build vulkan`/.test(e.message));
+  const root = makeTree({});
+  releaseFiles(root, 4096);
   assert.throws(() => binaryBytes(root, sections(true)), (e: unknown) => e instanceof ReleaseFailure && /carries debug info \(\.debug_info\), so it is not a release build/.test(e.message));
-  assert.deepEqual(JSON.parse(binaryBytes(root, sections(false))), { metric: "binary_bytes", value: 4096, unit: "bytes" });
+  assert.deepEqual(JSON.parse(binaryBytes(root, sections(false))), { metric: "binary_bytes", value: 4 * 4096, unit: "bytes" });
+  // A worker build with debug info is refused too, not only the service.
+  const workerDebug = (file: string) => sections(file.endsWith("v3/earful-transcribe"))();
+  assert.throws(() => binaryBytes(root, workerDebug), (e: unknown) => e instanceof ReleaseFailure && /v3\/earful-transcribe carries debug info/.test(e.message));
 });
 
 test("binary_bytes refuses readelf output with no section table, and compressed debug sections", () => {
   const root = makeTree({});
-  const file = join(root, "dist/earful/build/x86_64/baseline/earful");
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, Buffer.alloc(512));
+  releaseFiles(root, 512);
   assert.throws(() => binaryBytes(root, () => "\nThere are no sections in this file.\n"), (e: unknown) => e instanceof ReleaseFailure && /readelf found no section table/.test(e.message));
   assert.throws(() => binaryBytes(root, () => ""), (e: unknown) => e instanceof ReleaseFailure && /readelf found no section table/.test(e.message));
   const zdebug = "Section Headers:\n  [ 1] .text PROGBITS\n  [ 2] .zdebug_info PROGBITS\n";
@@ -812,10 +826,8 @@ test("binary_bytes accepts the section table of a real release-profile build", (
   const real = readFileSync(new URL("./fixtures/readelf-sections-release.txt", import.meta.url), "utf8");
   assert.match(real, /\.symtab/);
   const root = makeTree({});
-  const file = join(root, "dist/earful/build/x86_64/baseline/earful");
-  mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, Buffer.alloc(1024));
-  assert.equal(JSON.parse(binaryBytes(root, () => real)).value, 1024);
+  releaseFiles(root, 1024);
+  assert.equal(JSON.parse(binaryBytes(root, () => real)).value, 4 * 1024);
   // The same table with a debug section added is refused.
   assert.throws(() => binaryBytes(root, () => real.replace("  [ 1] .interp ", "  [ 1] .debug_info ")), ReleaseFailure);
 });
