@@ -12,7 +12,7 @@ Silero VAD model ggml-silero-v6.2.0.bin (MIT), from Hugging Face. Their licences
 Contents
   1. transcribe.cpp, ggml, miniz and Silero VAD (vendored in transcribe-cpp-sys)
   2. AWS-LC (vendored in aws-lc-sys; rustls's cryptography through aws-lc-rs)
-  3. Vulkan headers (in the Vulkan build, libexec/earful-vulkan)
+  3. Vulkan headers (in the Vulkan worker build, libexec/earful-transcribe-vulkan)
   4. LLVM libc++, libc++abi and libunwind (linked statically by zig)
   5. zig's compiler-rt (linked statically by zig)
   6. The Rust standard library
@@ -732,7 +732,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ====================================================================================================
-3. Vulkan headers (in the Vulkan build, libexec/earful-vulkan)
+3. Vulkan headers (in the Vulkan worker build, libexec/earful-transcribe-vulkan)
 ====================================================================================================
 
 Copyright 2015-2026 The Khronos Group Inc.

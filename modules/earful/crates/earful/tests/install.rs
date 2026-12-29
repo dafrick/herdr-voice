@@ -303,16 +303,15 @@ fn serve_log(root: &Path, vars: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn a_release_service_handed_over_to_a_variant_pins_its_workers_and_refuses_a_broken_install() {
-    // While the service variants exist, `serve` may run as `libexec/earful-v3`: it pins the builds beside it as the
-    // top `earful` does (isolate-speech-engine design 5, #234 review).
+fn a_release_service_never_hands_over_to_an_old_service_build_and_pins_its_workers() {
+    // A service build left in `libexec/` by an older release is never run: `serve` stays itself and pins the worker
+    // builds (isolate-speech-engine design 5, 9).
     let root = release("serve-variant", true);
     cp(Path::new(BIN), &root.join("libexec/earful-v3"));
     // `EARFUL_VARIANT=v3` names a worker build this install lacks, so the CPU worker runs, with a warning.
     let log = serve_log(&root, &[("EARFUL_VARIANT", "v3")]);
     assert!(
-        log.iter()
-            .any(|l| l.starts_with("earful: info: running the v3 build")),
+        !log.iter().any(|l| l.contains("running the v3 build")),
         "{log:?}"
     );
     assert!(

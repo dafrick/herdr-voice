@@ -1,4 +1,4 @@
-//! Which worker build the service starts (isolate-speech-engine design 9): today's rule of [`crate::variant::choose`],
+//! Which worker build the service starts (isolate-speech-engine design 9): the rule the service builds were chosen by,
 //! now about the worker. `EARFUL_VARIANT`, then `backend` in the config, then the Vulkan build, whose own `ready` is
 //! the probe (with Landlock's file rules and a GPU listed, it stays as the worker; the transcriber falls back to
 //! [`Plan::cpu`] otherwise), then v3 if the CPU has its features, else the baseline.

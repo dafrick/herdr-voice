@@ -171,7 +171,7 @@ export function renderNotices(i: NoticeInputs): string {
   const titles = [
     "transcribe.cpp, ggml, miniz and Silero VAD (vendored in transcribe-cpp-sys)",
     "AWS-LC (vendored in aws-lc-sys; rustls's cryptography through aws-lc-rs)",
-    "Vulkan headers (in the Vulkan build, libexec/earful-vulkan)",
+    "Vulkan headers (in the Vulkan worker build, libexec/earful-transcribe-vulkan)",
     "LLVM libc++, libc++abi and libunwind (linked statically by zig)",
     "zig's compiler-rt (linked statically by zig)",
     "The Rust standard library",

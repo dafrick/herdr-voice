@@ -34,8 +34,8 @@ ln -sf ~/.local/share/earful-install/earful-<version>-linux-<arch>/earful ~/.loc
 earful version
 ```
 
-The folder holds the `earful` entry point and a `libexec/` folder with the faster builds (x86-64-v3, Vulkan) it picks
-from your CPU and GPU. Keep them together; a symlink to `earful` is fine. If your GPU is slower than your CPU, as on
+The folder holds `earful` and a `libexec/` folder with its speech engine builds (for any x86-64 or arm64 CPU,
+x86-64-v3, Vulkan); it picks one from your CPU and GPU. Keep them together; a symlink to `earful` is fine. If your GPU is slower than your CPU, as on
 some older laptops, run Earful on the CPU: `earful config set backend=cpu` (the others are `auto` and `gpu`). It
 applies when Earful next starts: run `earful service stop`, and the next command starts it. `earful serve` logs which
 build it chose and why.
@@ -49,9 +49,9 @@ CPU, and with `backend = "gpu"` it says so when it starts. There is no binary
 cache, so it builds from source, which takes a few minutes. Leave out `/earful-v<version>` to build `main` instead. For one run without
 installing: `nix run github:dafrick/herdr-voice/earful-v<version>#earful -- version`.
 
-**From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful`. The binary is
-`target/release/earful`. Development builds have no `libexec/`, so they run the one build they are; one built with
-the `vulkan` feature still runs on the CPU with `backend = "cpu"`.
+**From source** (a clone of this repo, the dev shell): `nix develop -c cargo build --release -p earful -p
+earful-transcribe`. The binaries are `target/release/earful` and, next to it, its speech engine `earful-transcribe`,
+which it needs to transcribe.
 
 ## Models
 
