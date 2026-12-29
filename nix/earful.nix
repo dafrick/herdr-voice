@@ -13,9 +13,8 @@
 #
 # The speech engine worker (isolate-speech-engine design 9) is installed beside it, where the service looks for it:
 # $out/libexec/earful/earful-transcribe at the chosen CPU level, and with `vulkan = true` also
-# earful-transcribe-vulkan. Cargo unifies features within one build, so with Vulkan the main build makes the Vulkan
-# worker, and a second build makes the service and the CPU worker without it, so the service links no Vulkan
-# loader. earful-transcribe.sha256 lists their
+# earful-transcribe-vulkan. Cargo unifies features within one build, so with Vulkan the main build makes the service
+# and the Vulkan worker, and a second build makes the CPU worker without it. earful-transcribe.sha256 lists their
 # hashes, written after the fixup phase has stripped and patched them, so the service runs only these builds
 # (design 5, "Pinned builds").
 {
@@ -140,15 +139,15 @@ rustPlatform.buildRustPackage {
     stdenv.cc.bintools
   ];
 
-  # The CPU builds beside the Vulkan worker: the same flags and environment as the build above, without its
-  # features, in their own target folder. The service is one of them: only the Vulkan worker loads a GPU driver, never
-  # the service (isolate-speech-engine design 2a, 8), so its `earful` replaces the Vulkan one, and the CPU worker
-  # comes from the same run. Each package lists its own workers' bytes.
+  # The CPU worker beside the Vulkan one: the same flags and environment as the build above, without its features,
+  # in its own target folder, since cargo would give it `vulkan` within the same run. The service comes from the build
+  # above: it links no engine (isolate-speech-engine task 4.4), so no Vulkan loader either, which the flake's
+  # earful-vulkan-workers check proves. Each package lists its own workers' bytes.
   postBuild = lib.optionalString vulkan ''
     (
       cd modules/earful
       cargo build -j "$NIX_BUILD_CORES" --frozen --release --target-dir target-cpu \
-        --package earful --bin earful --package earful-transcribe --bin earful-transcribe
+        --package earful-transcribe --bin earful-transcribe
     )
   '';
 
@@ -166,7 +165,6 @@ rustPlatform.buildRustPackage {
       ''
         mv "$out/bin/earful-transcribe" "$out/libexec/earful/earful-transcribe-vulkan"
         install -Dm755 modules/earful/target-cpu/release/earful-transcribe "$out/libexec/earful/earful-transcribe"
-        install -Dm755 modules/earful/target-cpu/release/earful "$out/bin/earful"
       ''
     else
       ''

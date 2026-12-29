@@ -8,35 +8,12 @@
 //! `backend` in `config.toml` (add-backend-setting design 2) chooses the worker build too; `serve` warns about `gpu`
 //! in an Earful without GPU support, an install without the Vulkan worker build ([`use_setting`], [`gpu_support`]). `hello` lists the backends ([`backends`]).
 
-use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Command;
 
 use earful_proto::types::{Backend, BackendChoice};
 
 /// The variable that forces a build: `cpu`, `v3` or `vulkan`.
 pub const OVERRIDE_ENV: &str = "EARFUL_VARIANT";
-/// The prefix of the speech engine's run-time variables (switch-to-transcribe-cpp design 4). They change how the
-/// engine runs, and `TRANSCRIBE_DUMP_DIR` makes it write data derived from the person's audio to disk. The CLI does not
-/// pass them to a service it starts, and the worker gets none of the service's environment (isolate-speech-engine
-/// design 3).
-pub const ENGINE_ENV_PREFIX: &str = "TRANSCRIBE_";
-
-/// Whether `name` is one of the speech engine's run-time variables ([`ENGINE_ENV_PREFIX`]).
-pub fn is_engine_variable(name: &OsStr) -> bool {
-    name.as_encoded_bytes()
-        .starts_with(ENGINE_ENV_PREFIX.as_bytes())
-}
-
-/// Takes the engine's variables that this process has out of the environment `command` passes on.
-pub fn without_engine_variables(command: &mut Command) -> &mut Command {
-    for (name, _) in std::env::vars_os() {
-        if is_engine_variable(&name) {
-            command.env_remove(name);
-        }
-    }
-    command
-}
 
 /// The builds a release carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,17 +203,5 @@ mod tests {
         assert_eq!(Variant::parse("v3"), Some(Variant::V3));
         assert_eq!(Variant::parse("vulkan"), Some(Variant::Vulkan));
         assert_eq!(Variant::parse("gpu"), None);
-    }
-
-    #[test]
-    fn engine_variables_are_every_transcribe_one() {
-        let engine = |name: &str| is_engine_variable(std::ffi::OsStr::new(name));
-        assert!(engine("TRANSCRIBE_DUMP_DIR"));
-        assert!(engine("TRANSCRIBE_BACKENDS"));
-        assert!(engine("TRANSCRIBE_"));
-        assert!(!engine("TRANSCRIBE"));
-        assert!(!engine("transcribe_dump_dir"));
-        assert!(!engine("GGML_VK_VISIBLE_DEVICES"));
-        assert!(!engine("EARFUL_VARIANT"));
     }
 }

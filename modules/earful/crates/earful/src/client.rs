@@ -263,8 +263,7 @@ fn running_error(err: ClientError) -> StartError {
 fn spawn_service() -> io::Result<Child> {
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
-    // The speech engine's run-time variables never reach the service (switch-to-transcribe-cpp design 4).
-    crate::variant::without_engine_variables(&mut command)
+    command
         .args(["serve", "--detach"])
         // A Wayland socket passed down by number belongs to the starter, not to a long-lived service, and
         // wayland-client takes it out of the environment in a way that is unsound in a threaded process

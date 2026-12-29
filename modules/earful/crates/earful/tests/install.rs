@@ -307,12 +307,16 @@ fn serve_log_then(root: &Path, vars: &[(&str, &str)], listening: impl FnOnce(u32
     lines
 }
 
+// A debug or test-mode build, whose service stays dumpable, so its maps can be read (isolate-speech-engine design 2b).
+#[cfg(any(debug_assertions, feature = "test-mode"))]
 #[test]
 fn the_release_service_never_loads_a_vulkan_driver_itself() {
     // isolate-speech-engine design 2a, 8 (#236, #237 reviews): only the Vulkan worker loads GPU drivers. The service,
     // with a Vulkan worker build in its install, has no Vulkan driver (an ICD, which only listing the devices loads)
     // mapped once it listens, and wrote no Mesa shader cache. The service links no engine, so not the Vulkan loader
-    // either; `just model-test` runs it where the drivers are too.
+    // either; `just model-test` runs it where the drivers are too, as a release build with test mode. The service's
+    // code is the release's: test mode changes only what a test script can make it do, and whether it stays
+    // dumpable.
     let root = release("no-vulkan-in-service", false);
     let vulkan = root.join("libexec/earful-transcribe-vulkan");
     cp(&test_worker(), &vulkan);
@@ -337,6 +341,29 @@ fn the_release_service_never_loads_a_vulkan_driver_itself() {
     assert!(!maps.contains("libvulkan"), "{maps}");
     assert!(!root.join("cache/mesa_shader_cache").exists());
     assert!(!root.join("cache/mesa_shader_cache_db").exists());
+}
+
+// An optimised build without test mode, as a release is: `just model-test` runs it.
+#[cfg(not(any(debug_assertions, feature = "test-mode")))]
+#[test]
+fn a_release_build_service_closes_its_proc_to_other_processes_of_its_user() {
+    // isolate-speech-engine design 2b, task 4.6: a release build sets itself not dumpable before it holds
+    // anything, so another process of the same user (this test, the worker) can read neither its environment nor
+    // its memory map, nor open its memory. The release smoke test checks the same on the release build.
+    let root = release("not-dumpable", true);
+    let mut seen = None;
+    let log = serve_log_then(&root, &[], |pid| {
+        let refused = |file: &str| {
+            std::fs::File::open(format!("/proc/{pid}/{file}"))
+                .and_then(|mut f| std::io::Read::read(&mut f, &mut [0; 1]))
+                .err()
+                .map(|e| e.kind())
+        };
+        seen = Some([refused("environ"), refused("maps"), refused("mem")]);
+    });
+    let seen = seen.unwrap_or_else(|| panic!("it did not listen: {log:?}"));
+    use std::io::ErrorKind::PermissionDenied;
+    assert_eq!(seen, [Some(PermissionDenied); 3], "environ, maps, mem");
 }
 
 #[test]

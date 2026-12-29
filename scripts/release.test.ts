@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantBinaries, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, vulkanRefusalProblems, versionWorkerProblems, workerReportArgs,
+  archVariants, binaryBytes, buildArgs, dryRun, earfulBuild, ReleaseFailure, whisperGateArgs, whisperGateProblems, buildEnv, buildOutputProblems, buildProcessEnv, buildScriptsProblems, bundledAwsLcLib, foreignCargoConfigs, lockedVersion, registryCratePath, bindgenProblems, engineLibraries, instructionProblems, scanDisassembly, scanLibrary, transcribeCmakeArgs, cpuHasV3, elfProblems, cardProblems, expectedAssets, installerProblems, featureProblems, hostArch, modZipMissing, journeyHookProblems, parseReadelf, tarballFiles, undraftArgs, variantFeatures, variantBinaries, treeArgs, workerPath, workerHashesPath, workerHashList, parseWorkerHashes, workerHashProblems, reportProblems, vulkanRefusalProblems, versionWorkerProblems, serviceProtectionProblems, workerReportArgs,
 } from "./release.ts";
 import { cleanGitEnv, makeTree } from "./lib/fixture.ts";
 import { changelogSection, earfulVersion, formatSums, installerTemplateProblems, modVersion, parseSums, renderInstaller } from "./lib/release.ts";
@@ -845,4 +845,13 @@ test("a mod is released only with its journey hooks turned off", () => {
   assert.equal(journeyHookProblems(shipped.replace("return false;", "return url.startsWith(\"http://127.0.0.1:\");")).length, 1);
   assert.equal(journeyHookProblems(`${shipped}\nexport const more = 1;\n`).length, 1);
   assert.deepEqual(journeyHookProblems(null), ["the mod has no lib/journey.js"]);
+});
+
+test("the release service must close its /proc to other processes of its user (isolate-speech-engine design 2b)", () => {
+  assert.deepEqual(serviceProtectionProblems("listening\nenviron: refused\nmem: refused\n"), []);
+  assert.match(serviceProtectionProblems("listening\nenviron: readable\nmem: refused\n").join(), /environ is readable/);
+  assert.match(serviceProtectionProblems("listening\nenviron: refused\nmem: opened\n").join(), /mem could be opened/);
+  // A service that never listened proves nothing.
+  assert.match(serviceProtectionProblems("no connection file\nearful: error: x\n").join(), /did not listen.*earful: error: x/);
+  assert.match(serviceProtectionProblems("listening\n").join(), /environ.*not checked/);
 });
