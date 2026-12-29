@@ -61,10 +61,35 @@ pub fn installed(exe: &Path) -> Result<Installed, String> {
     Ok(Installed {
         v3: beside(Variant::V3),
         vulkan: beside(Variant::Vulkan),
+        // The last of `candidates` is the development layout; a `libexec/` or `libexec/earful/` folder is a release's
+        // in every layout (a service variant in `libexec/` finds its workers as the last candidate).
+        needs_list: layout + 1 < candidates(exe).len() || is_release_folder(baseline.parent()),
         baseline,
-        // The last of `candidates` is the development layout.
-        needs_list: layout + 1 < candidates(exe).len(),
     })
+}
+
+/// Whether `folder` is where a release keeps its worker builds: `…/libexec` or `…/libexec/earful`.
+fn is_release_folder(folder: Option<&Path>) -> bool {
+    let name = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+    };
+    match name(folder).as_deref() {
+        Some("libexec") => true,
+        Some("earful") => name(folder.and_then(Path::parent)).as_deref() == Some("libexec"),
+        _ => false,
+    }
+}
+
+/// Whether `folder` holds a release's worker builds or their list.
+fn holds_release_builds(folder: &Path) -> bool {
+    folder.join(super::pin::LIST).exists()
+        || std::fs::read_dir(folder).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name().to_str().is_some_and(super::pin::is_build))
+        })
 }
 
 /// The places a worker is looked for, in order, for the service at `exe`: `libexec/` next to it (the release
@@ -89,15 +114,29 @@ pub fn locate(exe: &Path) -> Result<PathBuf, String> {
 /// [`locate`], with the index in [`candidates`] of the layout it was found in.
 fn find(exe: &Path) -> Result<(PathBuf, usize), String> {
     let places = candidates(exe);
-    places
+    let (i, found) = places
         .iter()
         .enumerate()
         .find(|(_, p)| p.is_file())
-        .map(|(i, p)| (p.clone(), i))
         .ok_or_else(|| {
             let looked: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
             format!("{WORKER} is missing (looked for {})", looked.join(", "))
-        })
+        })?;
+    // The development layout only where no release folder before it holds builds or their list: a worker moved
+    // next to `earful` beside them is not run unpinned (design 5, #234 review).
+    if i + 1 == places.len() {
+        let release = places[..i]
+            .iter()
+            .filter_map(|p| p.parent())
+            .find(|folder| holds_release_builds(folder));
+        if let Some(folder) = release {
+            return Err(format!(
+                "{} holds the worker builds or their list, but not {WORKER}",
+                folder.display()
+            ));
+        }
+    }
+    Ok((found.clone(), i))
 }
 
 #[cfg(test)]
@@ -179,6 +218,53 @@ mod tests {
         let found = installed(&cargo.join("earful")).unwrap();
         assert!(!found.needs_list());
         assert_eq!(found.folder(), &*cargo);
+    }
+
+    #[test]
+    fn a_service_variant_in_libexec_needs_the_list_for_the_builds_beside_it() {
+        // `libexec/earful-v3` and `-vulkan` find the workers in their own folder, which is a release folder all the
+        // same: a `libexec/` or `libexec/earful/` folder always needs the list (#234 review).
+        let tarball = Scratch::new("earful-locate-variant");
+        place(&tarball, "libexec/earful-transcribe");
+        let found = installed(&tarball.join("libexec/earful-v3")).unwrap();
+        assert_eq!(found.folder(), tarball.join("libexec"));
+        assert!(found.needs_list());
+        let nix = Scratch::new("earful-locate-variant-nix");
+        place(&nix, "libexec/earful/earful-transcribe");
+        assert!(
+            installed(&nix.join("libexec/earful/earful-v3"))
+                .unwrap()
+                .needs_list()
+        );
+    }
+
+    #[test]
+    fn the_development_layout_is_refused_beside_a_release_folder_with_a_list_or_builds() {
+        // A worker moved next to `earful` while `libexec/` keeps the list or other builds is not a development
+        // build: it is refused, never run unpinned (#234 review).
+        for (name, beside) in [
+            ("list", "libexec/earful-transcribe.sha256"),
+            ("build", "libexec/earful-transcribe-v3"),
+        ] {
+            let tarball = Scratch::new(&format!("earful-locate-mixed-{name}"));
+            place(&tarball, "earful-transcribe");
+            place(&tarball, beside);
+            let error = installed(&tarball.join("earful")).unwrap_err();
+            assert!(
+                error.contains(&tarball.join("libexec").display().to_string()),
+                "{error}"
+            );
+            assert!(error.contains("not earful-transcribe"), "{error}");
+        }
+        let nix = Scratch::new("earful-locate-mixed-nix");
+        place(&nix, "bin/earful-transcribe");
+        place(&nix, "libexec/earful/earful-transcribe.sha256");
+        assert!(installed(&nix.join("bin/earful")).is_err());
+        // An empty `libexec/` (or one with only the service's own variants) leaves a development build alone.
+        let cargo = Scratch::new("earful-locate-mixed-none");
+        place(&cargo, "earful-transcribe");
+        place(&cargo, "libexec/earful-v3");
+        assert!(!installed(&cargo.join("earful")).unwrap().needs_list());
     }
 
     #[test]

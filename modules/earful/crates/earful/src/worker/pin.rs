@@ -74,7 +74,7 @@ impl Pinned {
 }
 
 /// Whether `name` is a worker build's file name: `earful-transcribe`, or it with `-<variant>`.
-fn is_build(name: &str) -> bool {
+pub(super) fn is_build(name: &str) -> bool {
     name == WORKER
         || name
             .strip_prefix(WORKER)
@@ -422,6 +422,42 @@ mod tests {
     }
 
     #[test]
+    fn a_list_that_cannot_be_read_breaks_every_build() {
+        // Not UTF-8.
+        let dir = tarball("earful-pin-not-utf8", &[("earful-transcribe", A)], None);
+        std::fs::write(
+            dir.join("libexec").join(LIST),
+            b"\xff\xfe  earful-transcribe\n",
+        )
+        .unwrap();
+        let error = pin(&installed(&dir.join("earful")).unwrap()).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "cannot read {}",
+                dir.join("libexec").join(LIST).display()
+            )),
+            "{error}"
+        );
+        // No permission to read it (as root every file is readable, so this part is skipped there).
+        let dir = tarball(
+            "earful-pin-no-permission",
+            &[("earful-transcribe", A)],
+            Some(&[("earful-transcribe", A)]),
+        );
+        let list = dir.join("libexec").join(LIST);
+        std::fs::set_permissions(&list, std::os::unix::fs::PermissionsExt::from_mode(0o000))
+            .unwrap();
+        if std::fs::read(&list).is_err() {
+            let error = pin(&installed(&dir.join("earful")).unwrap()).unwrap_err();
+            assert!(
+                error.starts_with(&format!("cannot read {}", list.display())),
+                "{error}"
+            );
+            assert!(error.contains("ermission denied"), "{error}");
+        }
+    }
+
+    #[test]
     fn the_development_layout_runs_its_builds_unpinned() {
         let dir = Scratch::new("earful-pin-dev");
         std::fs::write(dir.join("earful-transcribe"), A).unwrap();
@@ -429,7 +465,7 @@ mod tests {
         let pinned = pinned(&dir).unwrap();
         assert!(!pinned.pinned());
         assert_eq!(read(&pinned.build(Variant::Vulkan).unwrap().exec_path()), B);
-        // With a list there, it is checked all the same (a service variant in `libexec/` finds its workers so).
+        // With a list there, it is checked all the same: a folder that has a list is checked in every layout.
         std::fs::write(dir.join(LIST), format!("{}  earful-transcribe\n", sha(A))).unwrap();
         let error = pin(&installed(&dir.join("earful")).unwrap()).unwrap_err();
         assert!(
