@@ -210,13 +210,15 @@ fn cancel_stops_voice_detection() {
     // Five minutes of noise bursts: they pass the gate, and the VAD reads them in eleven chunks.
     let r = request(&model, noise_bursts(16_000 * 300));
     let token = r.cancel.clone();
-    // timing: the bound below is the in-process engine's on the same cancel, kept
-    let started = Instant::now();
     let worker = std::thread::spawn({
         let w = std::sync::Arc::clone(&w);
         move || w.transcribe(r)
     });
     assert!(wait(|| w.jobs() > 0), "the job never reached the worker");
+    // From the job's start in the worker, as the in-process engine's bound ran from the request's start: the
+    // worker's start and the models' loads come before it.
+    // timing: the bound below is the in-process engine's on the same cancel, kept
+    let started = Instant::now();
     // timing: lets voice detection start, not a limit
     std::thread::sleep(Duration::from_millis(100));
     token.cancel();

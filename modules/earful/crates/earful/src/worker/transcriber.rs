@@ -134,20 +134,25 @@ pub struct Setup {
     /// Where each worker's stderr, and what the owner logs, goes.
     pub log: Lines,
     /// Whisper's threads: `None` for [`crate::transcribe::threads`]. The model tests and the measurements fix it,
-    /// since Whisper's sums, and so its words, change with the count.
+    /// since Whisper's sums, and so its words, change with the count. Test and test-mode builds only.
+    #[cfg(any(test, feature = "test-mode"))]
     pub threads: Option<u32>,
 }
 
 /// How often the worker was started and how many models it was sent, the last one's pid, and whether the last
-/// Whisper model went onto the GPU; for the tests, the models sent by role, the jobs sent, and the last job's
-/// segments with the no-speech rule's decision on each.
+/// Whisper model went onto the GPU; in test and test-mode builds, for the tests, the models sent by role, the jobs
+/// sent, and the last job's segments with the no-speech rule's decision on each.
 #[derive(Default)]
 struct Counts {
     starts: AtomicU64,
     loads: AtomicU64,
+    #[cfg(any(test, feature = "test-mode"))]
     whisper_loads: AtomicU64,
+    #[cfg(any(test, feature = "test-mode"))]
     vad_loads: AtomicU64,
+    #[cfg(any(test, feature = "test-mode"))]
     jobs: AtomicU64,
+    #[cfg(any(test, feature = "test-mode"))]
     decisions: std::sync::Mutex<Vec<silence::Decision>>,
     pid: AtomicU32,
     on_gpu: std::sync::atomic::AtomicBool,
@@ -256,21 +261,25 @@ impl WorkerTranscriber {
         self.counts.loads.load(Ordering::SeqCst)
     }
 
+    #[cfg(any(test, feature = "test-mode"))]
     /// How many Whisper models were sent to a worker.
     pub fn whisper_loads(&self) -> u64 {
         self.counts.whisper_loads.load(Ordering::SeqCst)
     }
 
+    #[cfg(any(test, feature = "test-mode"))]
     /// How many voice activity models were sent to a worker.
     pub fn vad_loads(&self) -> u64 {
         self.counts.vad_loads.load(Ordering::SeqCst)
     }
 
+    #[cfg(any(test, feature = "test-mode"))]
     /// How many jobs were sent to a worker: requests past the energy gate whose models loaded.
     pub fn jobs(&self) -> u64 {
         self.counts.jobs.load(Ordering::SeqCst)
     }
 
+    #[cfg(any(test, feature = "test-mode"))]
     /// The segments of the last request that reached a worker and came back as speech, each with whether the
     /// no-speech rule kept it; empty when none came back.
     pub fn last_segments(&self) -> Vec<silence::Decision> {
@@ -868,11 +877,12 @@ impl Owner {
         match loaded {
             Ok(loaded) => {
                 self.counts.loads.fetch_add(1, Ordering::SeqCst);
-                let by_role = match role {
+                #[cfg(any(test, feature = "test-mode"))]
+                match role {
                     Role::Whisper => &self.counts.whisper_loads,
                     Role::Vad => &self.counts.vad_loads,
-                };
-                by_role.fetch_add(1, Ordering::SeqCst);
+                }
+                .fetch_add(1, Ordering::SeqCst);
                 if role == Role::Whisper {
                     let vulkan = loaded.backend == earful_engine_ipc::message::Backend::Vulkan;
                     self.counts.on_gpu.store(vulkan, Ordering::SeqCst);
@@ -921,10 +931,9 @@ impl Owner {
         until: Option<Duration>,
         cancel: Option<&CancelToken>,
     ) -> Result<(bool, FileKey), TranscribeError> {
-        let threads = self
-            .setup
-            .threads
-            .unwrap_or_else(|| u32::try_from(crate::transcribe::threads()).unwrap_or(1));
+        let threads = u32::try_from(crate::transcribe::threads()).unwrap_or(1);
+        #[cfg(any(test, feature = "test-mode"))]
+        let threads = self.setup.threads.unwrap_or(threads);
         self.load(Role::Whisper, model, threads, until, cancel)
     }
 
@@ -955,12 +964,14 @@ impl Owner {
             .map(|&s| crate::audio::convert::to_i16(s))
             .collect();
         let until = self.now() + within;
+        #[cfg(any(test, feature = "test-mode"))]
         let counts = Arc::clone(&self.counts);
         let worker = self.worker(Some(until), Some(&request.cancel), None)?;
         // A cancel that came while the worker started or loaded: nothing is sent.
         if request.cancel.is_cancelled() {
             return Err(TranscribeError::Cancelled);
         }
+        #[cfg(any(test, feature = "test-mode"))]
         counts.jobs.fetch_add(1, Ordering::SeqCst);
         let ran = worker.run(begin, &samples, &request.cancel, within);
         match &ran {
@@ -982,6 +993,7 @@ impl Owner {
     }
 
     fn engine(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
+        #[cfg(any(test, feature = "test-mode"))]
         self.decided(Vec::new());
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
@@ -1045,6 +1057,7 @@ impl Owner {
                 end: (p.end as usize).saturating_sub(start),
             })
             .collect();
+        #[cfg(any(test, feature = "test-mode"))]
         self.decided(
             segments
                 .iter()
@@ -1057,6 +1070,7 @@ impl Owner {
         Ok(silence::decide(&segments, heard, threshold))
     }
 
+    #[cfg(any(test, feature = "test-mode"))]
     /// Keeps the last request's segments and decisions for [`WorkerTranscriber::last_segments`].
     fn decided(&self, decisions: Vec<silence::Decision>) {
         *self
