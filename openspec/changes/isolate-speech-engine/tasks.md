@@ -337,8 +337,8 @@ push-blocking tests (`nightly-performance`).
     Vulkan device where the probe finds one; without one (CI's runners) it must refuse as the Vulkan build does
     (exit 1, "it finds no GPU render node"), which a CPU build under its name does not (exit 2 on `--shader-cache`).
     The release workflow is unchanged.
-    The service's own variants (`libexec/earful-v3`, `-vulkan`) stay until release `serve` uses the worker, and
-    `binary_bytes` covers the folder from then, so the nightly metric does not count both
+    The service's own variants (`libexec/earful-v3`, `-vulkan`) are gone since release `serve` uses the worker
+    (Part 4), and `binary_bytes` covers the folder, so the nightly metric does not count both
   - When release switches to the worker: `worker::locate` trusts the folder of the `earful` it runs from, so a
     release run from a shared writable folder (such as `/tmp`) would run another user's `libexec/earful-transcribe`.
     The owner chose pinned hashes (design 5, "Pinned builds"), not rules on owners and modes: the tarball has

@@ -299,9 +299,6 @@ fn restart_without_engine_variables(_argv0: OsString, _args: &[OsString]) -> Exi
     ExitCode::FAILURE
 }
 
-#[cfg(not(unix))]
-fn exec(_target: &Path, _argv0: OsString, _args: &[OsString]) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

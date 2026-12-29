@@ -174,9 +174,10 @@ fn a_release_with_a_worker_build_it_does_not_list_is_broken() {
 }
 
 #[test]
-fn a_service_variant_in_libexec_never_runs_the_workers_beside_it_unpinned() {
-    // `libexec/earful-v3` finds the workers in its own folder; without the list that is a broken release, not the
-    // development layout (#234 review).
+fn an_earful_in_libexec_never_runs_the_workers_beside_it_unpinned() {
+    // An `earful` copied into `libexec/` (here named as the old service builds were, `earful-v3`) finds the
+    // workers in its own folder; without the list that is a broken release, not the development layout (#234
+    // review).
     let root = release("variant", false);
     cp(Path::new(BIN), &root.join("libexec/earful-v3"));
     let (code, out) = version_of(&root, "libexec/earful-v3");
@@ -311,8 +312,10 @@ fn serve_log_then(root: &Path, vars: &[(&str, &str)], listening: impl FnOnce(u32
 
 #[test]
 fn the_release_service_never_loads_a_vulkan_driver_itself() {
-    // isolate-speech-engine design 2a, 8 (#236 review): only the Vulkan worker loads GPU drivers. The service, with a
-    // Vulkan worker build in its install, has no libvulkan mapped once it listens, and wrote no Mesa shader cache.
+    // isolate-speech-engine design 2a, 8 (#236, #237 reviews): only the Vulkan worker loads GPU drivers. The service,
+    // with a Vulkan worker build in its install, has no Vulkan driver (an ICD, which only listing the devices loads)
+    // mapped once it listens, and wrote no Mesa shader cache. Built with `vulkan`, the service links the Vulkan
+    // loader itself, so only the drivers tell; `just model-test` runs it so, where the drivers are.
     let root = release("no-vulkan-in-service", false);
     let vulkan = root.join("libexec/earful-transcribe-vulkan");
     cp(&test_worker(), &vulkan);
@@ -328,7 +331,15 @@ fn the_release_service_never_loads_a_vulkan_driver_itself() {
     });
     let maps = maps.unwrap_or_else(|| panic!("it did not listen: {log:?}"));
     assert!(maps.contains("earful"), "{maps}");
-    assert!(!maps.contains("libvulkan"), "{maps}");
+    // Mesa's drivers are `libvulkan_<name>.so`, NVIDIA's `libGLX_nvidia.so` with its `libnvidia-*` libraries.
+    let drivers: Vec<&str> = maps
+        .lines()
+        .filter(|l| l.contains("libvulkan_") || l.contains("nvidia"))
+        .collect();
+    assert!(drivers.is_empty(), "{drivers:#?}");
+    if !cfg!(feature = "vulkan") {
+        assert!(!maps.contains("libvulkan"), "{maps}");
+    }
     assert!(!root.join("cache/mesa_shader_cache").exists());
     assert!(!root.join("cache/mesa_shader_cache_db").exists());
 }
