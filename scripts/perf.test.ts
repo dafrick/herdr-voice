@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeTree } from "./lib/fixture.ts";
 import { repoRoot } from "./lib/repo.ts";
 import { readModels } from "./model-cache.ts";
-import { checkRuns, hasRenderNode, measured, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
+import { checkRuns, gpuProbe, hasRenderNode, measured, missingModels, perfModels, readMetrics, runCount } from "./perf.ts";
 
 const metrics = readMetrics();
 const line = (metric: string, value: number, unit = "ms") => JSON.stringify({ metric, value, unit });
@@ -59,7 +59,7 @@ test("the test-mode build measures every metric that needs nothing more", () => 
     "exit_ms", "ipc_ms.5min", "level_rate_hz", "level_stop_ms", "service_start_ms", "start_to_recording_ms", "state_burst_late_ms",
     "state_publish_ms", "stop_to_transcribing_ms",
   ]);
-  assert.ok(metrics.every((m) => ["test-mode", "model", "gpu", "release"].includes(m.needs)));
+  assert.ok(metrics.every((m) => ["test-mode", "worker", "model", "gpu", "release"].includes(m.needs)));
 });
 
 test("the models a perf run needs are listed for the model cache, and a missing one is named", () => {
@@ -80,7 +80,7 @@ test("a run with the models must record the model metrics too", () => {
 test("the worker's metrics (isolate-speech-engine design 14) are listed, with their budgets", () => {
   const byName = new Map(metrics.map((m) => [m.name, m]));
   const want: [string, string, { max: number } | undefined][] = [
-    ["worker_start_ms.cpu", "model", { max: 100 }],
+    ["worker_start_ms.cpu", "worker", { max: 100 }],
     ["worker_start_ms.vulkan", "gpu", undefined],
     ["worker_restart_ms", "model", undefined],
     ["ipc_ms.5min", "test-mode", { max: 50 }],
@@ -95,14 +95,14 @@ test("the worker's metrics (isolate-speech-engine design 14) are listed, with th
   }
 });
 
-test("a machine with a GPU render node measures the GPU metrics too; one without does not", () => {
+test("a machine with a GPU render node is probed for a GPU; one without is not", () => {
   const gpu = makeTree({ "renderD128": "", "card0": "" });
   const none = makeTree({ "card0": "" });
   assert.equal(hasRenderNode(gpu), true);
   assert.equal(hasRenderNode(none), false);
   assert.equal(hasRenderNode(join(none, "missing")), false);
-  assert.deepEqual(measured(gpu), ["test-mode", "model", "gpu"]);
-  assert.deepEqual(measured(none), ["test-mode", "model"]);
+  assert.deepEqual(measured(true), ["test-mode", "worker", "model", "gpu"]);
+  assert.deepEqual(measured(false), ["test-mode", "worker", "model"]);
 });
 
 test("a run on a GPU machine must record the GPU metrics", () => {
@@ -110,4 +110,18 @@ test("a run on a GPU machine must record the GPU metrics", () => {
   const gpu = metrics.filter((m) => m.needs === "gpu").map((m) => m.name).sort();
   assert.deepEqual(gpu, ["rtf.base.vulkan", "stop_to_text_ms.base.vulkan", "stop_to_text_ms.base.vulkan.cold", "worker_start_ms.vulkan"]);
   assert.deepEqual(problems, [`run 1: ${gpu.join(", ")} not recorded`]);
+});
+
+test("the GPU metrics are measured only when the Vulkan worker's probe found a GPU, and the reason is kept when not", () => {
+  assert.deepEqual(gpuProbe("yes: Intel(R) HD Graphics P630 (KBL GT2)\n"), { gpu: true, why: "Intel(R) HD Graphics P630 (KBL GT2)" });
+  assert.deepEqual(gpuProbe("no: no GPU the service would use, only: llvmpipe (LLVM 21.1.8, 256 bits)"), { gpu: false, why: "no GPU the service would use, only: llvmpipe (LLVM 21.1.8, 256 bits)" });
+  assert.deepEqual(gpuProbe(""), { gpu: false, why: "the probe gave no answer" });
+  assert.deepEqual(gpuProbe("maybe"), { gpu: false, why: "the probe gave no answer" });
+});
+
+test("a run measures the release worker's own metrics as always as the test-mode ones", () => {
+  const worker = metrics.filter((m) => m.needs === "worker").map((m) => m.name).sort();
+  assert.deepEqual(worker, ["worker_start_ms.cpu"]);
+  const { problems } = checkRuns([good], metrics, ["test-mode", "worker"]);
+  assert.deepEqual(problems, ["run 1: worker_start_ms.cpu not recorded"]);
 });
