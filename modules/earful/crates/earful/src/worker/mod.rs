@@ -234,6 +234,39 @@ impl std::fmt::Display for WorkerError {
     }
 }
 
+impl WorkerError {
+    /// What the person reads about it (the outcome's detail); its `Display` is the log's.
+    pub fn plain(&self) -> crate::transcribe::Plain {
+        use crate::transcribe::Plain;
+        match self {
+            WorkerError::Violation(Violation::TooMuchText | Violation::TooManySegments) => {
+                Plain::TooMuchText
+            }
+            WorkerError::Violation(_) => Plain::Stopped,
+            // A write past its timeout is a hang: the worker stopped reading (design 5).
+            WorkerError::Write(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Plain::TookTooLong
+            }
+            WorkerError::Write(_) => Plain::Stopped,
+            WorkerError::TimedOut(Stage::Start) => Plain::TookTooLongToStart,
+            WorkerError::TimedOut(Stage::Load) => Plain::TookTooLongToLoad,
+            WorkerError::TimedOut(Stage::Job) => Plain::TookTooLong,
+            WorkerError::TimedOut(Stage::Stop) => Plain::TookTooLongToStop,
+            WorkerError::Start(_) | WorkerError::Stopped { .. } => Plain::CouldNotStart,
+            WorkerError::Failed(_)
+            | WorkerError::LoadFailed(_)
+            | WorkerError::Changed
+            | WorkerError::Cancelled => Plain::CouldNotTranscribe,
+            WorkerError::Misuse(_) => Plain::Misused,
+        }
+    }
+}
+
 /// What the reader and writer threads tell the caller.
 enum Event {
     Reply(Result<FromWorker, Violation>),
@@ -867,5 +900,68 @@ mod tests {
             "the caller blocked for good"
         );
         drop(theirs);
+    }
+
+    #[test]
+    fn each_worker_failure_has_its_plain_sentence() {
+        use crate::transcribe::Plain;
+        let io = |kind| io::Error::new(kind, "x");
+        let cases = [
+            (
+                WorkerError::Violation(Violation::Frame(earful_engine_ipc::FrameError::Closed)),
+                Plain::Stopped,
+            ),
+            (
+                WorkerError::Violation(Violation::OutOfOrder),
+                Plain::Stopped,
+            ),
+            (
+                WorkerError::Violation(Violation::TooMuchText),
+                Plain::TooMuchText,
+            ),
+            (
+                WorkerError::Violation(Violation::TooManySegments),
+                Plain::TooMuchText,
+            ),
+            (
+                WorkerError::Write(io(io::ErrorKind::BrokenPipe)),
+                Plain::Stopped,
+            ),
+            // A write that timed out is a hang: the worker stopped reading (design 5).
+            (
+                WorkerError::Write(io(io::ErrorKind::TimedOut)),
+                Plain::TookTooLong,
+            ),
+            (
+                WorkerError::Write(io(io::ErrorKind::WouldBlock)),
+                Plain::TookTooLong,
+            ),
+            (
+                WorkerError::TimedOut(Stage::Start),
+                Plain::TookTooLongToStart,
+            ),
+            (WorkerError::TimedOut(Stage::Load), Plain::TookTooLongToLoad),
+            (WorkerError::TimedOut(Stage::Job), Plain::TookTooLong),
+            (WorkerError::TimedOut(Stage::Stop), Plain::TookTooLongToStop),
+            (
+                WorkerError::Start(io(io::ErrorKind::NotFound)),
+                Plain::CouldNotStart,
+            ),
+            (
+                WorkerError::Stopped {
+                    status: None,
+                    last_line: "x".into(),
+                },
+                Plain::CouldNotStart,
+            ),
+            (
+                WorkerError::Failed("ggml said no".into()),
+                Plain::CouldNotTranscribe,
+            ),
+            (WorkerError::Misuse("a job too long"), Plain::Misused),
+        ];
+        for (error, plain) in cases {
+            assert_eq!(error.plain(), plain, "{error}");
+        }
     }
 }

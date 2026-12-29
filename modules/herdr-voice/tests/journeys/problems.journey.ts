@@ -72,8 +72,9 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
-  // What the popup says after the scripted worker's abort while it transcribes: Earful's detail (#243).
-  const ENGINE_STOPPED = "Transcription failed: the speech engine stopped: the channel closed.";
+  // What the popup says after the scripted worker's abort while it transcribes: Earful's detail, one plain sentence
+  // (#243); what led to it is in Earful's log.
+  const ENGINE_STOPPED = "The speech engine stopped unexpectedly.";
 
   test("The speech engine crashes", async ({ herdr, journey, earful }) => {
     // isolate-speech-engine design 10 and 12, task 6.2: the engine runs in a worker process of its own, which aborts
@@ -99,6 +100,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
       // The worker really crashed (it says so before it aborts), and the service it ran under still runs.
       expect(earful.diagnostics()).toContain("test fault: abort at run");
+      expect(earful.diagnostics()).toContain("the speech engine stopped: the channel closed");
       expect(servicePid(earful)).toBe(pid);
     });
     // #243: Show says what went wrong, in Earful's words.

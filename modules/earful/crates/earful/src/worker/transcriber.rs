@@ -31,8 +31,8 @@ use super::{
     GRACE, POLL, READY_WITHIN, SegmentResult, Spawn, Supervisor, Worker, WorkerError, key,
 };
 use crate::transcribe::{
-    CancelToken, CheckedFile, Language, Request, TranscribeError, Transcriber, Transcript, Vad,
-    initial_prompt, known_language, silence, vad,
+    CancelToken, CheckedFile, Language, Plain, Request, TranscribeError, Transcriber, Transcript,
+    Vad, initial_prompt, known_language, silence, vad,
 };
 
 /// What runs between the request and the worker.
@@ -362,7 +362,7 @@ impl Drop for WorkerTranscriber {
 }
 
 fn stopped() -> TranscribeError {
-    TranscribeError::Inference("the speech engine's thread stopped".into())
+    TranscribeError::Engine(Plain::Stopped, "the speech engine's thread stopped".into())
 }
 
 /// What a worker holds: a model is sent again only to a worker without it (design 7's cache, kept on both sides).
@@ -511,7 +511,8 @@ impl Owner {
                 && self.now() < at
             {
                 if until.is_none_or(|until| at > until) {
-                    return Err(TranscribeError::Inference(
+                    return Err(TranscribeError::Engine(
+                        Plain::KeepsStopping,
                         "the speech engine keeps stopping".into(),
                     ));
                 }
@@ -840,7 +841,8 @@ impl Owner {
         };
         if self.charges.of(file) >= CHARGES {
             return Err(load_error(
-                "the speech engine stopped three times in a row with this file; reinstall the model".into(),
+                "the speech engine stopped three times in a row with this model; install it again"
+                    .into(),
             ));
         }
         if let Some(&(_, multilingual)) = self.loaded.iter().find(|(h, _)| *h == held) {
@@ -916,11 +918,20 @@ impl Owner {
                 }
                 Ok((loaded.multilingual, file))
             }
-            Err(WorkerError::LoadFailed(message)) => Err(load_error(message)),
+            Err(WorkerError::LoadFailed(message)) => {
+                // The engine's own words are the log's; the person reads what to do.
+                self.log(&format!(
+                    "earful: warning: the speech engine could not load {}: {message}",
+                    model.path.display()
+                ));
+                Err(load_error(
+                    "the speech engine could not load the model; it may be damaged, so install it again".into(),
+                ))
+            }
             Err(WorkerError::Changed) => Err(load_error(
-                "the file changed while it was loaded; try again".into(),
+                "the model file changed while it was loaded; try again".into(),
             )),
-            Err(e) => Err(TranscribeError::Inference(e.to_string())),
+            Err(e) => Err(TranscribeError::Engine(e.plain(), e.to_string())),
         }
     }
 
@@ -987,8 +998,10 @@ impl Owner {
         }
         ran.map_err(|e| match e {
             WorkerError::Cancelled => TranscribeError::Cancelled,
-            WorkerError::Failed(message) => TranscribeError::Inference(message),
-            e => TranscribeError::Inference(e.to_string()),
+            WorkerError::Failed(message) => {
+                TranscribeError::Engine(Plain::CouldNotTranscribe, message)
+            }
+            e => TranscribeError::Engine(e.plain(), e.to_string()),
         })
     }
 
@@ -1184,12 +1197,15 @@ fn start_error(build: &Build, e: WorkerError, version: &str) -> TranscribeError 
         WorkerError::Stopped { status: None, .. } => TranscribeError::Install(format!(
             "{file} closed its channel before it was ready and did not exit"
         )),
-        e => TranscribeError::Inference(e.to_string()),
+        e => TranscribeError::Engine(e.plain(), e.to_string()),
     }
 }
 
 fn start_failed(why: &str) -> TranscribeError {
-    TranscribeError::Inference(format!("the speech engine could not start: {why}"))
+    TranscribeError::Engine(
+        Plain::CouldNotStart,
+        format!("the speech engine could not start: {why}"),
+    )
 }
 
 #[cfg(test)]
@@ -1326,7 +1342,8 @@ mod tests {
                 o.crashed(None, false);
             }
             let wait = backoff(7);
-            let keeps = Err(TranscribeError::Inference(
+            let keeps = Err(TranscribeError::Engine(
+                Plain::KeepsStopping,
                 "the speech engine keeps stopping".into(),
             ));
             let until = clock.now() + wait / 2;

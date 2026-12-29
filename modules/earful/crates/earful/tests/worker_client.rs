@@ -614,6 +614,8 @@ fn the_scripted_worker_gives_the_scripts_results_and_a_crash_starts_another() {
         error.to_string().contains("the speech engine stopped"),
         "{error}"
     );
+    // The person reads one plain sentence; the chain is the log's (#243 follow-up).
+    assert_eq!(error.detail(), "the speech engine stopped unexpectedly");
     std::fs::write(f.0.join("crashed-once"), "").unwrap();
     assert_eq!(text(t.transcribe(request(&f, vec![0.0; 160]))), "hello");
     assert_eq!(text(t.transcribe(request(&f, vec![]))), "hello");
@@ -1068,8 +1070,12 @@ fn three_crashes_in_a_row_refuse_the_model_until_its_file_changes() {
     clock.advance(backoff(3));
     let error = t.transcribe(request(&f, tone())).unwrap_err();
     assert!(
-        matches!(&error, TranscribeError::Load { message, .. } if message.contains("reinstall the model")),
+        matches!(&error, TranscribeError::Load { message, .. } if message.contains("install it again")),
         "{error}"
+    );
+    assert_eq!(
+        error.detail(),
+        "the speech engine stopped three times in a row with this model; install it again"
     );
     assert_eq!(t.starts(), 3, "no worker loads it");
     // A reinstall is a new file: it loads again.
@@ -1097,6 +1103,10 @@ fn jobs_past_their_deadline_count_for_the_backoff_but_never_refuse_the_model() {
                 .to_string()
                 .contains("the speech engine took too long to transcribe"),
             "{slow}: {error}"
+        );
+        assert_eq!(
+            error.detail(),
+            "the speech engine took too long and was stopped"
         );
     }
     std::fs::write(f.0.join("fast"), "").unwrap();
