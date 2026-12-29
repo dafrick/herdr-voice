@@ -39,6 +39,9 @@ const JOURNEY_KEY = "journey.shown.herdr-voice/popup";
 /** `downloadSentOn` while the download pickModel asked for waits for a connection to go out on. */
 const UNSENT = Symbol("unsent");
 
+/** The heading over what went wrong, when the popup was opened from a failure's Show (#243). */
+const FAILURE_HEADING = "What went wrong";
+
 const UNCONFIRMED = {
   save: "Couldn't confirm the save: check the settings and try again",
   insert: "Couldn't confirm the insert: check the pane before you insert again",
@@ -1312,8 +1315,7 @@ export class Popup {
       : [
           "Run setup again",
           ...(this.offer() ? [this.offer().text, this.offer().action] : []),
-          this.failure?.title,
-          this.failure?.detail,
+          ...(this.failure ? [FAILURE_HEADING, this.failure.title, this.failure.detail] : []),
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result
             ? [["copy", "Copy"], ["copy-raw", "Copy without replacements"], ["insert", "Insert again"], ["clear", "Clear"]].map(([id, label]) => buttonLabel(id, label, this.flashed, this.savedClear()))
@@ -1589,17 +1591,17 @@ export class Popup {
           .when(Boolean(offer.action), (el) => el.child(button("hv-update", offer.action, (cx) => this.run(cx, (cx) => this.updateEarful(cx)), { key: "U" }))),
       );
     }
-    body.child(heading("Last result"));
+    // A failure has its own section, so an older result and its buttons don't read as belonging to it (#247 review).
     if (this.failure) {
-      body.child(
+      body.child(heading(FAILURE_HEADING)).child(
         v_flex()
           .id("hv-failure")
-          .pb(8)
           .gap(2)
           .child(div().text_size(12.5).text_color(t.blocked).child(this.failure.title))
-          .child(div().text_size(11.5).whitespace_normal().text_color(t.dim).child(this.failure.detail)),
+          .child(div().max_h(72).overflow_y_scrollbar().text_size(11.5).whitespace_normal().text_color(t.dim).child(this.failure.detail)),
       );
     }
+    if (this.result || !this.failure) body.child(heading("Last result"));
     if (this.result) {
       body
         .child(div().max_h(96).overflow_y_scrollbar().p(8).rounded(7).bg(t.raised).text_size(12.5).whitespace_normal().child(this.result.text))

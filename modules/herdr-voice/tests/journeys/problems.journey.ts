@@ -105,6 +105,7 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     await journey.you("show-engine-crash", "You click Show", () => clickMic(herdr, "right"));
     await journey.outcome("engine-crash-detail", "The popup says why it couldn't transcribe: the speech engine stopped", async () => {
       await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "What went wrong");
       await expect(herdr).toShowInMod(popup, "Couldn't transcribe");
       await expect(herdr).toShowInMod(popup, ENGINE_STOPPED);
       await expect(herdr).not.toShowInMod(popup, "Nothing dictated yet");

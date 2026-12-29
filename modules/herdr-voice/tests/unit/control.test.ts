@@ -2,7 +2,7 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { Control, DURATION, NO_MESSAGE, SIZE, TOAST_SLACK_MS, TOAST_START_MS, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, textWidth, toastAction, toastClick, toastFor } from "../../mod/lib/control.js";
+import { Control, DURATION, NO_MESSAGE, SIZE, TOAST_SLACK_MS, TOAST_START_MS, UNCONFIRMED_CANCEL_MS, awaitCancel, drawnWhenHidden, failureText, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, startFailure, targetOf, textWidth, toastAction, toastClick, toastFor } from "../../mod/lib/control.js";
 // @ts-expect-error -- the mod is plain JavaScript without types
 import { NOTICE } from "../../mod/lib/placement.js";
 
@@ -86,9 +86,31 @@ test("a failed dictation's Show carries what went wrong, in Earful's words, for 
   assert.deepEqual(out("something_new").failure, { title: "Dictation failed", detail: "Earful gave no reason." });
   // A detail is one line: a line break or control character in it never reaches the popup.
   assert.deepEqual(out("error_model", { detail: "first\nsecond\u0007" }).failure, { title: "Couldn't transcribe", detail: "First second." });
+  // Nothing that hides or reorders text reaches the popup (defence in depth: Earful refuses them in a worker's words).
+  assert.deepEqual(failureText("Couldn't transcribe", "a\u202Eb\u200Bc\u2066d\u2069e\uFEFF\u00AD"), { title: "Couldn't transcribe", detail: "Abcde." });
+  // A long detail is cut, so the popup's buttons stay in view.
+  const long = failureText("Dictation failed", "x".repeat(1000)).detail;
+  assert.equal(long.length, 300);
+  assert.ok(long.endsWith("…"));
   // The other notes with Show have what they show already (the kept text), and the others have no Show.
   assert.equal(out("kept").failure, undefined);
   assert.equal(out("error_mic", { detail: "USB Mic" }).failure, undefined);
+});
+
+test("a failed start's Show says why in plain words, never the mod's own developer text (#243 review)", () => {
+  const title = "Couldn't start dictation";
+  // Earful's detail, when it sent one.
+  assert.deepEqual(startFailure({ name: "EarfulError", code: -32000, message: "internal", data: { code: "x", detail: "the recorder is stuck" } }), { title, detail: "The recorder is stuck." });
+  // The mod's own failures, in plain words.
+  const timeout = Object.assign(new Error("dictation.start did not answer within 10 s"), { name: "TimeoutError" });
+  assert.deepEqual(startFailure(timeout), { title, detail: "Earful didn't answer." });
+  const closed = Object.assign(new Error("could not send dictation.start: queue"), { name: "EarfulError", code: -32099 });
+  assert.deepEqual(startFailure(closed), { title, detail: "The connection to Earful closed." });
+  const reach = Object.assign(new Error("connect failed"), { name: "ConnectError", kind: "start" });
+  assert.deepEqual(startFailure(reach), { title, detail: "Couldn't reach Earful." });
+  // Anything else: no developer text.
+  assert.deepEqual(startFailure(new Error("TypeError: x is undefined")), { title, detail: "Earful gave no reason." });
+  assert.deepEqual(startFailure(undefined), { title, detail: "Earful gave no reason." });
 });
 
 test("after the GPU engine crashed, the control says Earful runs on the CPU and opens the settings", () => {
