@@ -74,6 +74,23 @@ test("outcomes: none on success or cancel; the fallbacks say where the text went
   assert.equal(out("something_new").text, "Dictation failed");
 });
 
+test("a failed dictation's Show carries what went wrong, in Earful's words, for the popup (#243)", () => {
+  const out = (code: string, extra = {}) => outcomeForm({ id: "d-1", code, notes: [], at: "", ...extra });
+  const crashed = out("error_model", { detail: "transcription failed: the speech engine stopped: the channel closed" });
+  assert.deepEqual([crashed.text, crashed.action.label], ["Couldn't transcribe", "Show"]);
+  assert.deepEqual(crashed.failure, { title: "Couldn't transcribe", detail: "Transcription failed: the speech engine stopped: the channel closed." });
+  assert.deepEqual(out("error_model").failure, { title: "Couldn't transcribe", detail: "Earful gave no reason." });
+  const broken = out("error_internal", { detail: "No speech engine build found. Reinstall Earful." });
+  assert.deepEqual([broken.text, broken.action.label], ["Dictation failed", "Show"]);
+  assert.deepEqual(broken.failure, { title: "Dictation failed", detail: "No speech engine build found. Reinstall Earful." });
+  assert.deepEqual(out("something_new").failure, { title: "Dictation failed", detail: "Earful gave no reason." });
+  // A detail is one line: a line break or control character in it never reaches the popup.
+  assert.deepEqual(out("error_model", { detail: "first\nsecond\u0007" }).failure, { title: "Couldn't transcribe", detail: "First second." });
+  // The other notes with Show have what they show already (the kept text), and the others have no Show.
+  assert.equal(out("kept").failure, undefined);
+  assert.equal(out("error_mic", { detail: "USB Mic" }).failure, undefined);
+});
+
 test("after the GPU engine crashed, the control says Earful runs on the CPU and opens the settings", () => {
   // isolate-speech-engine design 9: the retried dictation was delivered; the note wins over the others, once.
   for (const code of ["inserted", "returned", "copied"]) {

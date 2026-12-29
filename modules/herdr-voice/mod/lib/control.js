@@ -127,10 +127,21 @@ export function outcomeForm(outcome, device) {
         badge: "error",
       };
     case OUTCOME.error_model:
-      return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error" };
+      return { kind: "note", level: "error", text: "Couldn't transcribe", action: { label: "Show", command: "show" }, badge: "error", failure: failureText("Couldn't transcribe", outcome.detail) };
     default:
-      return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error" };
+      return { kind: "note", level: "error", text: "Dictation failed", action: { label: "Show", command: "show" }, badge: "error", failure: failureText("Dictation failed", outcome.detail) };
   }
+}
+
+/**
+ * What Show puts in the popup for a failure (#243, isolate-speech-engine design 10a): the note's words, and Earful's
+ * detail as one sentence on one line, or that Earful gave no reason.
+ */
+export function failureText(what, detail) {
+  const line = typeof detail === "string" ? detail.replace(/[\r\n\t]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim() : "";
+  if (!line) return { title: what, detail: "Earful gave no reason." };
+  const sentence = line[0].toUpperCase() + line.slice(1);
+  return { title: what, detail: /[.!?]$/.test(sentence) ? sentence : `${sentence}.` };
 }
 
 /**

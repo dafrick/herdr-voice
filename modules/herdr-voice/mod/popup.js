@@ -82,6 +82,8 @@ export class Popup {
     const rerun = fromPalette && shared(SETUP_DONE_KEY) === true;
     this.setupFlow = this.section === "setup" || this.section === "practice" ? new SetupFlow(this, { window: this.section === "practice", holdId: p.hold ?? null, rerun }) : null;
     this.result = null;
+    // What went wrong in the dictation whose Show opened the popup (#243): the note's words and Earful's detail.
+    this.failure = typeof p.failure?.title === "string" && typeof p.failure?.detail === "string" ? { title: p.failure.title, detail: p.failure.detail } : null;
     this.config = null;
     this.devices = [];
     // The connection to Earful, and the microphone list with a live level per device while it is open (spec
@@ -1310,6 +1312,8 @@ export class Popup {
       : [
           "Run setup again",
           ...(this.offer() ? [this.offer().text, this.offer().action] : []),
+          this.failure?.title,
+          this.failure?.detail,
           this.result ? `result:${this.result.text}` : "no result",
           ...(this.result
             ? [["copy", "Copy"], ["copy-raw", "Copy without replacements"], ["insert", "Insert again"], ["clear", "Clear"]].map(([id, label]) => buttonLabel(id, label, this.flashed, this.savedClear()))
@@ -1586,6 +1590,16 @@ export class Popup {
       );
     }
     body.child(heading("Last result"));
+    if (this.failure) {
+      body.child(
+        v_flex()
+          .id("hv-failure")
+          .pb(8)
+          .gap(2)
+          .child(div().text_size(12.5).text_color(t.blocked).child(this.failure.title))
+          .child(div().text_size(11.5).whitespace_normal().text_color(t.dim).child(this.failure.detail)),
+      );
+    }
     if (this.result) {
       body
         .child(div().max_h(96).overflow_y_scrollbar().p(8).rounded(7).bg(t.raised).text_size(12.5).whitespace_normal().child(this.result.text))
@@ -1600,7 +1614,7 @@ export class Popup {
             .child(button("hv-insert", buttonLabel("insert", "Insert again", this.flashed), (cx) => this.run(cx, (cx) => this.act(cx, "insert"))))
             .child(button("hv-clear", "Clear", (cx) => this.run(cx, (cx) => this.act(cx, "clear")))),
         );
-    } else {
+    } else if (!this.failure) {
       body.child(div().text_size(12.5).text_color(t.muted).child(this.link.client ? "Nothing dictated yet" : this.message?.retry ? "Not connected to Earful" : "Loading…"));
     }
 

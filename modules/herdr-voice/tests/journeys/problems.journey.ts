@@ -72,6 +72,9 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
   });
 
+  // What the popup says after the scripted worker's abort while it transcribes: Earful's detail (#243).
+  const ENGINE_STOPPED = "Transcription failed: the speech engine stopped: the channel closed.";
+
   test("The speech engine crashes", async ({ herdr, journey, earful }) => {
     // isolate-speech-engine design 10 and 12, task 6.2: the engine runs in a worker process of its own, which aborts
     // while it transcribes (the scripted worker's fault). Only that dictation fails: the service keeps running, and
@@ -90,15 +93,25 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     });
     await journey.you("finish-engine-crash", "You speak, then press Ctrl+Space again; the speech engine crashes while it transcribes", { branch: "speech engine crashes" }, () => herdr.key("space", "Control_L"));
     await journey.outcome("engine-crashed", "The mic says it couldn't transcribe, with Show; nothing is typed, and Earful still runs", async () => {
-      await expect(herdr).toShowInMod(mod, "Couldn't transcribe");
-      await expect(herdr).toShowInMod(mod, "Show");
+      // Kept: the next step clicks its Show.
+      await expect(herdr).toShowInMod(mod, "Couldn't transcribe", { keep: true });
+      await expect(herdr).toShowInMod(mod, "Show", { keep: true });
       await expect(herdr).not.toShowInTerminal(terminal, "sent:");
       // The worker really crashed (it says so before it aborts), and the service it ran under still runs.
       expect(earful.diagnostics()).toContain("test fault: abort at run");
       expect(servicePid(earful)).toBe(pid);
     });
-    await journey.you("press-key-after-crash", "You press Ctrl+Space again", async () => {
+    // #243: Show says what went wrong, in Earful's words.
+    await journey.you("show-engine-crash", "You click Show", () => clickMic(herdr, "right"));
+    await journey.outcome("engine-crash-detail", "The popup says why it couldn't transcribe: the speech engine stopped", async () => {
+      await expect(herdr).toShowOverlay(mod);
+      await expect(herdr).toShowInMod(popup, "Couldn't transcribe");
+      await expect(herdr).toShowInMod(popup, ENGINE_STOPPED);
+      await expect(herdr).not.toShowInMod(popup, "Nothing dictated yet");
+    });
+    await journey.you("press-key-after-crash", "You press Esc, then Ctrl+Space", async () => {
       earful.release("engine-mended");
+      await herdr.key("Escape");
       await herdr.key("space", "Control_L");
     });
     await journey.check("recording-after-crash", "The mic records", async () => {
