@@ -659,20 +659,76 @@ fn a_missing_worker_fails_each_request_with_its_name() {
     );
 }
 
+/// The service's transcriber over the worker file `binary`, unpinned, with no arguments.
+fn transcriber_of(f: &Folder, binary: &std::path::Path) -> WorkerTranscriber {
+    let (setup, _) = setup(f, Policy::Scripted, Arc::new(RealClock::new()));
+    WorkerTranscriber::new(Setup {
+        builds: Ok(Builds::cpu_only(Build::new(binary.to_path_buf(), vec![]))),
+        ..setup
+    })
+    .unwrap()
+}
+
+/// Writes the shell script `body` as `name` in `f`, from a child process (a file written here could be inherited
+/// open by a child another test forks meanwhile, and then not run: ETXTBSY), with `mode`.
+fn script_file(f: &Folder, name: &str, body: &str, mode: &str) -> std::path::PathBuf {
+    let path = f.0.join(name);
+    let status = std::process::Command::new("sh")
+        .args([
+            "-c",
+            "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod \"$3\" \"$1\"",
+            "sh",
+        ])
+        .arg(&path)
+        .arg(body)
+        .arg(mode)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
+}
+
 #[test]
-fn a_worker_that_stops_before_ready_cannot_run_on_this_system() {
-    // A listed worker that refuses to run here (seccomp, Landlock, the CPU) ends before `ready`: reinstalling cannot
-    // help, so it is not a broken install (design 10a, #234 review); its own words are in the log.
-    let f = folder(
-        "stops-before-ready",
+fn a_worker_that_stops_before_ready_is_judged_by_its_own_words_as_version_does() {
+    // isolate-speech-engine design 10a (#234, #236 reviews): only the worker's own refusal line, SIGILL or a system
+    // that will not execute it means it cannot run here (reinstalling cannot help); anything else is a broken install.
+    let f = folder("stops-before-ready", "{}");
+    let refuses = script_file(
+        &f,
+        "refuses",
+        "echo 'earful-transcribe: refusing to run: seccomp is missing' >&2; exit 1",
+        "755",
+    );
+    match transcriber_of(&f, &refuses).transcribe(request(&f, tone())) {
+        Err(TranscribeError::Unavailable(why)) => {
+            assert!(why.contains("refusing to run: seccomp is missing"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let other = script_file(&f, "other", "echo nope >&2; exit 1", "755");
+    match transcriber_of(&f, &other).transcribe(request(&f, tone())) {
+        Err(TranscribeError::Install(why)) => {
+            assert!(
+                why.ends_with("stopped before it was ready: it exits 1: nope"),
+                "{why}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let not_executable = script_file(&f, "not-executable", "exit 0", "644");
+    match transcriber_of(&f, &not_executable).transcribe(request(&f, tone())) {
+        Err(TranscribeError::Unavailable(why)) => assert!(why.contains("noexec"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // The test worker's crash at its start: a signal, not its refusal.
+    let crashes = folder(
+        "crashes-before-ready",
         r#"{"faults": [{"at": "start", "fault": "abort"}]}"#,
     );
-    let (setup, _) = setup(&f, Policy::Scripted, Arc::new(RealClock::new()));
-    let t = WorkerTranscriber::new(setup).unwrap();
-    match t.transcribe(request(&f, tone())) {
-        Err(TranscribeError::Unavailable(why)) => {
+    match transcriber(&crashes, Policy::Scripted).transcribe(request(&crashes, tone())) {
+        Err(TranscribeError::Install(why)) => {
             assert!(
-                why.ends_with("stopped before it was ready; the service's log says why"),
+                why.contains("stopped before it was ready: it ends by a signal"),
                 "{why}"
             );
         }

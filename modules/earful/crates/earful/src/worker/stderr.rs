@@ -123,9 +123,12 @@ fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Forwards `stderr` to `sink` on threads of its own until it ends. If the threads cannot start, `sink` says so,
-/// and the pipe is closed.
-pub fn spawn(stderr: impl Read + Send + 'static, sink: Sink) {
+/// Forwards `stderr` to `sink` on threads of its own until it ends; the reading thread, which ends with it. If the
+/// threads cannot start, `sink` says so, and the pipe is closed.
+pub fn spawn(
+    stderr: impl Read + Send + 'static,
+    sink: Sink,
+) -> Option<std::thread::JoinHandle<()>> {
     let state = Arc::new(Mutex::new(State {
         limit: Limit::new(),
         sink,
@@ -165,11 +168,15 @@ pub fn spawn(stderr: impl Read + Send + 'static, sink: Sink) {
     let reader = std::thread::Builder::new()
         .name("earful-worker-stderr".into())
         .spawn(move || forward(stderr, &reading, Some(&dropping)));
-    if let Err(e) = reader {
-        let mut state = lock(&state);
-        (state.sink)(&format!(
-            "earful-transcribe: (its stderr is not logged: no thread: {e})"
-        ));
+    match reader {
+        Ok(reader) => Some(reader),
+        Err(e) => {
+            let mut state = lock(&state);
+            (state.sink)(&format!(
+                "earful-transcribe: (its stderr is not logged: no thread: {e})"
+            ));
+            None
+        }
     }
 }
 

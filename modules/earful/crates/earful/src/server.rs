@@ -98,7 +98,8 @@ pub struct Options {
     pub fetch: Fetch,
     /// Earful's own version.
     pub service_version: String,
-    /// The Whisper backend: what this build runs the model on here ([`crate::variant::backend`]).
+    /// The Whisper backend `hello` reports until the transcriber knows its own: the CPU. The service never lists GPUs
+    /// itself, so it loads no Vulkan driver (isolate-speech-engine design 2a, 8); the worker does.
     pub backend: Backend,
     /// The backends this Earful can run on, as `hello` lists them ([`crate::variant::backends`]).
     pub backends: Vec<Backend>,
@@ -139,7 +140,7 @@ impl Options {
             catalogue: Catalogue::builtin(),
             fetch: Fetch::default(),
             service_version: crate::version::reported(),
-            backend: crate::variant::backend(),
+            backend: Backend::Cpu,
             backends: crate::variant::backends(),
             engine: Deps::system(None),
             write_timeout: WRITE_TIMEOUT,

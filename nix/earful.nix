@@ -140,15 +140,15 @@ rustPlatform.buildRustPackage {
     stdenv.cc.bintools
   ];
 
-  # The CPU worker beside the Vulkan one: the same flags and environment as the build above, without its features,
-  # in its own target folder. Its bytes differ from the CPU package's worker (5,968,064 against 6,012,880 bytes at
-  # 0.1.2) though both are CPU builds at the same level: that one is built with `earful` in one run, so the crates they
-  # share get both packages' features, and this one alone. Each package lists its own bytes, so neither need match.
+  # The CPU builds beside the Vulkan worker: the same flags and environment as the build above, without its
+  # features, in their own target folder. The service is one of them: only the Vulkan worker loads a GPU driver, never
+  # the service (isolate-speech-engine design 2a, 8), so its `earful` replaces the Vulkan one, and the CPU worker
+  # comes from the same run. Each package lists its own workers' bytes.
   postBuild = lib.optionalString vulkan ''
     (
       cd modules/earful
       cargo build -j "$NIX_BUILD_CORES" --frozen --release --target-dir target-cpu \
-        --package earful-transcribe --bin earful-transcribe
+        --package earful --bin earful --package earful-transcribe --bin earful-transcribe
     )
   '';
 
@@ -166,6 +166,7 @@ rustPlatform.buildRustPackage {
       ''
         mv "$out/bin/earful-transcribe" "$out/libexec/earful/earful-transcribe-vulkan"
         install -Dm755 modules/earful/target-cpu/release/earful-transcribe "$out/libexec/earful/earful-transcribe"
+        install -Dm755 modules/earful/target-cpu/release/earful "$out/bin/earful"
       ''
     else
       ''

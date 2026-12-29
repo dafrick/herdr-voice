@@ -256,7 +256,12 @@ push-blocking tests (`nightly-performance`).
     `serve` again without the engine's variables, until 4.4), and `gpu_support` is the install's Vulkan worker build
     (`variant::install_has_vulkan`). Tested in `earful-engine-ipc`, `earful-transcribe`'s `cpu`, `variant`,
     `tests/variant.rs` (no hand-over whatever `libexec/`, `EARFUL_VARIANT` or `backend` say), `tests/install.rs`
-    and `scripts/release.test.ts`
+    and `scripts/release.test.ts`. The service never lists GPUs itself (`hello`'s `backend` is `cpu` until the
+    transcriber knows its own), so it loads no Vulkan driver; the Nix Vulkan package's `earful` is a CPU build too,
+    which its flake check proves with `readelf`, and `tests/install.rs` checks a running service's maps and that no
+    Mesa shader cache is written. `serve` judges a worker that ends before `ready` by `version --json`'s rule
+    (`report::stopped`: its own refusal line or `SIGILL` cannot run here, anything else is a broken install) and an
+    `EACCES` at exec as one it cannot run, tested in `tests/worker_client.rs` (#236 review)
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
