@@ -15,6 +15,7 @@ use earful::worker::vulkan::{ShaderCache, environment};
 use earful::worker::{
     Build, Builds, GRACE, Policy, READY_WITHIN, Setup, Spawn, Supervisor, Worker, WorkerTranscriber,
 };
+use earful_engine_ipc::message::Device;
 
 use crate::measure::{HANG, SAMPLES, ms_since, now, within};
 use crate::metric::{self, median};
@@ -116,32 +117,77 @@ fn worker_start_ms_cpu() {
     metric::record("worker_start_ms.cpu", median(samples));
 }
 
-/// The release Vulkan worker (`target/vulkan-worker/`), started to `ready` with a GPU in it: the probe. Each start has
-/// a new, empty shader cache folder, as the service prepares one.
+/// How to start the release Vulkan worker, its models folder in `dir` and a new, empty shader cache folder named
+/// `name` there, as the service prepares one.
+fn vulkan_spawn(dir: &Path, name: &str) -> Spawn {
+    let cache = ShaderCache::new(&dir.join(name), env!("CARGO_PKG_VERSION"))
+        .unwrap()
+        .prepare(true)
+        .unwrap();
+    spawn(
+        vulkan_binary(),
+        dir,
+        vec!["--shader-cache".into(), cache.clone().into()],
+        environment(|name| std::env::var_os(name), &cache),
+    )
+}
+
+/// The GPU the service would load models onto, of the devices a Vulkan worker's `ready` lists: the first Vulkan
+/// device that is not a software rasteriser ([`earful::variant::gpu_index`]); its description, or why there is none.
+fn usable_gpu(devices: &[Device]) -> Result<String, String> {
+    let listed: Vec<(&str, &str)> = devices
+        .iter()
+        .map(|d| (d.kind.as_str(), d.description.as_str()))
+        .collect();
+    match earful::variant::gpu_index(&listed) {
+        Some(i) => Ok(devices[i].description.clone()),
+        None if devices.is_empty() => Err("the Vulkan worker listed no device".into()),
+        None => Err(format!(
+            "no GPU the service would use, only: {}",
+            listed
+                .iter()
+                .map(|(_, d)| *d)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// Run by `just perf-run` where `/dev/dri` has a render node, before the measurements: whether the release Vulkan
+/// worker starts, confined, and lists a GPU the service would use. It writes `yes: <device>` or `no: <why>` to the file
+/// `EARFUL_PERF_GPU_PROBE` names, so a machine without a usable GPU skips the GPU metrics instead of failing them.
+#[test]
+fn gpu_probe() {
+    let Some(answer) = std::env::var_os("EARFUL_PERF_GPU_PROBE") else {
+        return;
+    };
+    let dir = Scratch::new("perf-gpu-probe");
+    let result = Worker::start(&Supervisor::new().unwrap(), vulkan_spawn(&dir, "cache"))
+        .map_err(|e| format!("the Vulkan worker did not start: {e}"))
+        .and_then(|worker| {
+            let gpu = usable_gpu(&worker.ready().devices);
+            let _ = worker.shutdown();
+            gpu
+        });
+    let line = match result {
+        Ok(device) => format!("yes: {device}"),
+        Err(why) => format!("no: {}", why.replace('\n', " ")),
+    };
+    std::fs::write(answer, format!("{line}\n")).unwrap();
+}
+
+/// The release Vulkan worker (`target/vulkan-worker/`), started to `ready` with a GPU the service would use in it:
+/// the probe. Each start has a new, empty shader cache folder.
 #[test]
 fn worker_start_ms_vulkan() {
     if !metric::enabled() || !gpu() {
         return;
     }
     let dir = Scratch::new("perf-worker-start-vulkan");
-    let make = |i: usize| {
-        let cache = ShaderCache::new(&dir.join(format!("cache-{i}")), env!("CARGO_PKG_VERSION"))
-            .unwrap()
-            .prepare(true)
-            .unwrap();
-        spawn(
-            vulkan_binary(),
-            &dir,
-            vec!["--shader-cache".into(), cache.clone().into()],
-            environment(|name| std::env::var_os(name), &cache),
-        )
-    };
-    let samples = start_samples(&make, &|w| {
-        assert!(
-            !w.ready().devices.is_empty(),
-            "the Vulkan build found no GPU: {:?}",
-            w.ready()
-        );
+    let samples = start_samples(&|i| vulkan_spawn(&dir, &format!("cache-{i}")), &|w| {
+        if let Err(why) = usable_gpu(&w.ready().devices) {
+            panic!("the Vulkan worker has no GPU to measure: {why}");
+        }
     });
     metric::record("worker_start_ms.vulkan", median(samples));
 }
@@ -279,4 +325,28 @@ fn the_gpu_metrics_are_on_only_where_perf_run_says_so() {
     assert!(gpu_on(Some("1".as_ref())));
     assert!(!gpu_on(Some("0".as_ref())));
     assert!(!gpu_on(None));
+}
+
+/// A pure check: the GPU measured is the one the service would use, never a software rasteriser.
+#[test]
+fn only_a_gpu_the_service_would_use_counts() {
+    let device = |kind: &str, description: &str| Device {
+        kind: kind.into(),
+        name: "Vulkan0".into(),
+        description: description.into(),
+    };
+    let soft = device("vulkan", "llvmpipe (LLVM 21.1.8, 256 bits)");
+    let igpu = device("vulkan", "Intel(R) HD Graphics P630 (KBL GT2)");
+    assert_eq!(
+        usable_gpu(&[soft.clone(), igpu]),
+        Ok("Intel(R) HD Graphics P630 (KBL GT2)".into())
+    );
+    assert_eq!(
+        usable_gpu(&[soft]),
+        Err("no GPU the service would use, only: llvmpipe (LLVM 21.1.8, 256 bits)".into())
+    );
+    assert_eq!(
+        usable_gpu(&[]),
+        Err("the Vulkan worker listed no device".into())
+    );
 }

@@ -12,7 +12,7 @@
 // Each run is one `cargo test` of modules/earful/tests/perf/, one test at a time, writing one JSON line per metric
 // to its own file. The runs must each record the same metrics, once, by the names, units and bounds of
 // modules/earful/tests/perf/metrics.json, and every metric there this machine measures: the GPU ones only where
-// /dev/dri has a render node, which is also when the Vulkan engine worker is built for them.
+// /dev/dri has a render node and the Vulkan engine worker, built for them then, finds a GPU it would use.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,8 +27,11 @@ export interface Metric {
   max: number;
   better: "lower" | "higher";
   kind: string;
-  /** What a run needs to measure it: always ("test-mode"), the real models, a Vulkan device, or the release build. */
-  needs: "test-mode" | "model" | "gpu" | "release";
+  /**
+   * What a run needs to measure it: always ("test-mode"), the release engine worker, which `just perf-run` always
+   * builds ("worker"), the real models, a Vulkan GPU, or the release build.
+   */
+  needs: "test-mode" | "worker" | "model" | "gpu" | "release";
   budget?: { min?: number; max?: number };
 }
 
@@ -46,7 +49,7 @@ export const perfModels: string[] = Object.entries(
   .filter(([role]) => role !== "about")
   .map(([, file]) => file);
 
-/** Whether `dir` (the GPU device folder, `/dev/dri`) holds a render node: the GPU metrics are measured only then. */
+/** Whether `dir` (the GPU device folder, `/dev/dri`) holds a render node: only then is the Vulkan worker built and probed. */
 export function hasRenderNode(dir = "/dev/dri"): boolean {
   try {
     return readdirSync(dir).some((name) => name.startsWith("renderD"));
@@ -55,9 +58,19 @@ export function hasRenderNode(dir = "/dev/dri"): boolean {
   }
 }
 
-/** What a run on this machine measures: the test-mode and model metrics always, the GPU ones where `dir` has a render node. */
-export function measured(dir = "/dev/dri"): Metric["needs"][] {
-  return hasRenderNode(dir) ? ["test-mode", "model", "gpu"] : ["test-mode", "model"];
+/** What a run measures: the test-mode, release worker and model metrics always, the GPU ones where there is a GPU. */
+export function measured(gpu: boolean): Metric["needs"][] {
+  return gpu ? ["test-mode", "worker", "model", "gpu"] : ["test-mode", "worker", "model"];
+}
+
+/**
+ * The answer of the Vulkan worker's probe (the perf target's `worker::gpu_probe`): `yes: <device>` when it started,
+ * confined, and listed a GPU the service would load onto, else `no: <why>`.
+ */
+export function gpuProbe(text: string): { gpu: boolean; why: string } {
+  const m = /^(yes|no): (.+)$/.exec(text.trim());
+  if (!m) return { gpu: false, why: "the probe gave no answer" };
+  return { gpu: m[1] === "yes", why: m[2] };
 }
 
 /** The model files of `perfModels` that are not in `dir`. */
@@ -598,6 +611,9 @@ export function skipsTonight(source: string, commit: string, window: Night[]): b
   return source === "github" && lastCommit(window) === commit;
 }
 
+/** The perf target's `cargo test`, release, one test at a time; more test-runner arguments may follow. */
+const perfTest = ["test", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--features", "test-mode", "--test", "perf", "--", "--test-threads=1"];
+
 function run(count: number): void {
   const cache = process.env.XDG_CACHE_HOME;
   if (!cache) {
@@ -628,18 +644,29 @@ function run(count: number): void {
     console.error(`perf-run: ${missing.join(", ")} missing from ${models}`);
     process.exit(1);
   }
-  // The GPU metrics, only where there is a GPU: the Vulkan engine worker is built for them alone.
-  const have = measured();
-  const gpu = have.includes("gpu");
-  if (gpu) {
+  // The GPU metrics, only where there is a GPU: the Vulkan engine worker is built for them alone, and its own probe
+  // (started confined, a GPU the service would load onto) decides, so a render node without a usable GPU skips them.
+  let gpu = false;
+  if (hasRenderNode()) {
     const built = spawnSync("just", ["earful-vulkan-worker-build"], { cwd: repoRoot, stdio: "inherit" });
     if (built.status !== 0) {
       console.error("perf-run: the Vulkan engine worker could not be built");
       process.exit(1);
     }
+    const answer = join(outDir, "gpu-probe.txt");
+    writeFileSync(answer, "");
+    spawnSync("cargo", [...perfTest, "--exact", "worker::gpu_probe"], {
+      cwd: repoRoot,
+      stdio: "inherit",
+      env: { ...process.env, EARFUL_PERF_GPU_PROBE: answer },
+    });
+    const probe = gpuProbe(readFileSync(answer, "utf8"));
+    gpu = probe.gpu;
+    console.log(probe.gpu ? `perf-run: measuring the GPU metrics on ${probe.why}` : `perf-run: the GPU metrics are not measured: ${probe.why}`);
   } else {
     console.log("perf-run: no GPU render node in /dev/dri; the GPU metrics are not measured");
   }
+  const have = measured(gpu);
   const texts: string[] = [];
   for (let i = 1; i <= count; i++) {
     const out = join(outDir, `run-${i}.jsonl`);
@@ -647,7 +674,7 @@ function run(count: number): void {
     console.log(`perf-run: run ${i} of ${count}`);
     const r = spawnSync(
       "cargo",
-      ["test", "--locked", "--release", "--manifest-path", "modules/earful/Cargo.toml", "-p", "earful", "--features", "test-mode", "--test", "perf", "--", "--test-threads=1"],
+      perfTest,
       { cwd: repoRoot, stdio: "inherit", env: { ...process.env, EARFUL_PERF: "1", EARFUL_PERF_OUT: out, EARFUL_PERF_MODELS: models, EARFUL_PERF_GPU: gpu ? "1" : "0" } },
     );
     if (r.status !== 0) {

@@ -399,7 +399,8 @@ async fn stop_to_text_samples(role: &str, t: Arc<WorkerTranscriber>, count: usiz
 }
 
 /// base on the GPU through the service, in the release Vulkan worker: the first dictation of each new worker, its
-/// shader cache folder empty (`.cold`, design 8), and the one after it (warm). A new worker and folder per sample.
+/// shader cache folder empty (`.cold`, design 8), and its third (warm: by then any pipeline a later dictation could
+/// still compile has been). A new worker and folder per sample.
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_to_text_ms_base_vulkan_cold_and_warm() {
     if !metric::enabled() || !crate::worker::gpu() {
@@ -409,10 +410,10 @@ async fn stop_to_text_ms_base_vulkan_cold_and_warm() {
     for i in 0..MODEL_SAMPLES {
         let home = crate::svc_common::scratch::Scratch::new(&format!("perf-vulkan-{i}"));
         let t = vulkan_worker(&home);
-        let samples = stop_to_text_samples("base", Arc::clone(&t), 2).await;
+        let samples = stop_to_text_samples("base", Arc::clone(&t), 3).await;
         on_gpu(&t);
         cold.push(samples[0]);
-        warm.push(samples[1]);
+        warm.push(samples[2]);
     }
     metric::record("stop_to_text_ms.base.vulkan.cold", median(cold));
     metric::record("stop_to_text_ms.base.vulkan", median(warm));
