@@ -163,6 +163,12 @@ pub enum WorkerError {
     Cancelled,
     /// No answer before the deadline of `ready`, a load or a job (design 10). The worker was killed.
     TimedOut(Stage),
+    /// It ended before `ready`: how (`None` when it was still running after the grace and was killed), and the last
+    /// line of its stderr, which says why when it refuses to run on this machine (design 10a).
+    Stopped {
+        status: Option<std::process::ExitStatus>,
+        last_line: String,
+    },
 }
 
 /// What the worker was doing when it took too long.
@@ -214,6 +220,16 @@ impl std::fmt::Display for WorkerError {
             WorkerError::LoadFailed(m) | WorkerError::Failed(m) => f.write_str(m),
             WorkerError::Cancelled => f.write_str("cancelled"),
             WorkerError::TimedOut(stage) => write!(f, "the speech engine took too long {stage}"),
+            WorkerError::Stopped { status, last_line } => match status {
+                Some(status) => write!(
+                    f,
+                    "the speech engine stopped before it was ready ({status}): {last_line}"
+                ),
+                None => write!(
+                    f,
+                    "the speech engine stopped before it was ready: {last_line}"
+                ),
+            },
         }
     }
 }
@@ -276,9 +292,23 @@ impl Worker {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = supervisor.spawn(command).map_err(WorkerError::Start)?;
-        if let Some(err) = child.stderr.take() {
-            stderr::spawn(err, spawn.stderr);
-        }
+        // Its last stderr line, for a worker that ends before `ready` (design 10a).
+        let last_line = Arc::new(Mutex::new(String::new()));
+        let mut sink = spawn.stderr;
+        let seen = Arc::clone(&last_line);
+        let reader = child.stderr.take().and_then(|err| {
+            stderr::spawn(
+                err,
+                Box::new(move |line: &str| {
+                    // As the worker wrote it: without the prefix `stderr::clean` adds.
+                    let own = line.strip_prefix("earful-transcribe: ").unwrap_or(line);
+                    if !own.trim().is_empty() {
+                        *seen.lock().unwrap_or_else(|e| e.into_inner()) = own.to_owned();
+                    }
+                    sink(line);
+                }),
+            )
+        });
         let checker = Arc::new(Mutex::new(Checker::new(&spawn.version, spawn.stats)));
         let (events_tx, events) = mpsc::sync_channel(QUEUE);
         let started = Self::threads(&socket, &checker, events_tx, spawn.grace);
@@ -301,11 +331,50 @@ impl Worker {
             Err(e) => return Err(worker.fail(WorkerError::Start(e))),
         }
         let deadline = worker.clock.deadline(spawn.ready_within);
-        match worker.next(&mut Wait::until(deadline), Stage::Start)? {
-            FromWorker::Ready(ready) => worker.ready = ready,
-            _ => return Err(worker.fail(WorkerError::Violation(Violation::NotReady))),
+        match worker.next(&mut Wait::until(deadline), Stage::Start) {
+            Ok(FromWorker::Ready(ready)) => worker.ready = ready,
+            Ok(_) => return Err(worker.fail(WorkerError::Violation(Violation::NotReady))),
+            Err(WorkerError::Violation(Violation::Frame(
+                earful_engine_ipc::FrameError::Closed | earful_engine_ipc::FrameError::Truncated,
+            ))) => return Err(worker.stopped(reader, &last_line)),
+            Err(e) => return Err(e),
         }
         Ok(worker)
+    }
+
+    /// The worker closed the channel before `ready`: it is ending. Waits for its exit up to the grace (else kills
+    /// it) and for its stderr to end, so the error has its status and last line.
+    fn stopped(
+        &mut self,
+        reader: Option<std::thread::JoinHandle<()>>,
+        last_line: &Mutex<String>,
+    ) -> WorkerError {
+        let until = std::time::Instant::now() + self.grace;
+        let status = loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if std::time::Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                _ => break None,
+            }
+        };
+        self.killed = true;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // Its stderr ends with it; a pipe still held open by something else is not waited for past the grace.
+        if let Some(reader) = reader {
+            while !reader.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if reader.is_finished() {
+                let _ = reader.join();
+            }
+        }
+        WorkerError::Stopped {
+            status,
+            last_line: last_line.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        }
     }
 
     /// The reader and writer threads on `socket`; the writer's queue.

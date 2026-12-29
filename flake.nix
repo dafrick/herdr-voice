@@ -94,7 +94,7 @@
               ${workers earful [ "earful-transcribe" ]}
               touch $out
             '';
-          # The package with `vulkan = true`: its two workers, listed, and the CPU one a real CPU build (cargo
+          # The package with `vulkan = true`: a CPU service, its two workers, listed, and the CPU one a real CPU build (cargo
           # unifies features within one run, the trap nix/earful.nix's second run avoids): no libvulkan, and the CPU
           # build's write filter in its report. The Vulkan worker refuses to run without a GPU, so only its library.
           earful-vulkan-workers =
@@ -120,6 +120,11 @@
                   exit 1
                 fi
                 readelf -d ${earful}/libexec/earful/earful-transcribe-vulkan | grep -F '[libvulkan.so.1]'
+                # Only the Vulkan worker loads a GPU driver, never the service (isolate-speech-engine design 2a, 8).
+                if readelf -d ${earful}/bin/earful | grep -qF libvulkan; then
+                  echo "earful links libvulkan: the service must not load a GPU driver" >&2
+                  exit 1
+                fi
                 touch $out
               '';
         }

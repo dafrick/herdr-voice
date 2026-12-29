@@ -722,6 +722,8 @@ impl Owner {
                 ),
             ),
             WorkerError::TimedOut(_) => self.crashed(None, false),
+            // An end before `ready` counts as the end of the channel did.
+            WorkerError::Stopped { .. } => self.crashed(file, true),
             // The service's own bug, a file changed under the load, a start that could not happen, or the engine's
             // own answer: none is a crash.
             WorkerError::Misuse(_)
@@ -733,6 +735,7 @@ impl Owner {
         }
         let crash = match error {
             WorkerError::Violation(v) => v.is_gpu_crash(),
+            WorkerError::Stopped { .. } => true,
             WorkerError::Write(e) => !matches!(
                 e.kind(),
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
@@ -1071,26 +1074,35 @@ fn file_name(model: &CheckedFile) -> Option<&str> {
 /// Why the CPU worker `build` did not start: a broken install when it cannot be run at all or is of another version
 /// (design 10a), else the engine's failure.
 fn start_error(build: &Build, e: WorkerError, version: &str) -> TranscribeError {
+    let file = build
+        .installed()
+        .unwrap_or(&build.binary)
+        .display()
+        .to_string();
     match e {
-        WorkerError::Start(io) => TranscribeError::Install(format!(
-            "the speech engine {} cannot start ({io})",
-            build.installed().unwrap_or(&build.binary).display()
-        )),
+        // A system that will not execute it (a `noexec` mount, no execute permission) cannot run it; any other
+        // failure to start it is a broken install, as `version --json` says (#236 review).
+        WorkerError::Start(io) => match crate::worker::report::start_problem(&file, &io) {
+            crate::worker::report::Problem::Unavailable(why) => TranscribeError::Unavailable(why),
+            _ => TranscribeError::Install(format!("the speech engine {file} cannot start ({io})")),
+        },
         WorkerError::Violation(earful_engine_ipc::Violation::Version {
             version: theirs,
             ipc,
         }) => TranscribeError::Install(format!(
-            "the speech engine {} is version {theirs} (protocol {ipc}), not {version}",
-            build.installed().unwrap_or(&build.binary).display()
+            "the speech engine {file} is version {theirs} (protocol {ipc}), not {version}"
         )),
-        // The channel closed before `ready`: the worker ended, its refusal in the log (stderr).
-        WorkerError::Violation(earful_engine_ipc::Violation::Frame(
-            earful_engine_ipc::frame::FrameError::Closed
-            | earful_engine_ipc::frame::FrameError::Truncated,
-        )) => TranscribeError::Unavailable(format!(
-            "{} stopped before it was ready; the service's log says why",
-            build.installed().unwrap_or(&build.binary).display()
-        )),
+        // It ended before `ready`: by `version --json`'s rule, its own refusal line or SIGILL means it cannot run
+        // here; anything else is a broken install.
+        WorkerError::Stopped {
+            status: Some(status),
+            last_line,
+        } => match crate::worker::report::stopped(status, &last_line) {
+            (true, why) => TranscribeError::Unavailable(format!("{file}: {why}")),
+            (false, why) => {
+                TranscribeError::Install(format!("{file} stopped before it was ready: {why}"))
+            }
+        },
         e => TranscribeError::Inference(e.to_string()),
     }
 }

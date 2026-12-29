@@ -147,11 +147,6 @@ pub fn features_from_cmake_args(args: &str, arch: &str) -> Vec<String> {
     out
 }
 
-/// The backend the engine runs the model on here, as `hello` reports it (add-voice-dictation design 5).
-pub fn backend() -> Backend {
-    backend_of(cfg!(feature = "vulkan"), usize::from(gpu().is_some()))
-}
-
 /// Whether models may load on the GPU, with `backend` from `config.toml` as `setting` and `forced` when
 /// `EARFUL_VARIANT` names a build (it wins). Only `cpu` keeps them off it (add-backend-setting design 2).
 pub fn gpu_allowed(setting: BackendChoice, forced: bool) -> bool {
@@ -379,13 +374,6 @@ mod tests {
         assert!(!is_software_device("Intel(R) HD Graphics P630 (KBL GT2)"));
         assert!(!is_software_device("Quadro M2200 (NVK GM206)"));
         assert!(!is_software_device("AMD Radeon RX 7800 XT (RADV NAVI32)"));
-    }
-
-    #[test]
-    fn a_build_without_vulkan_reports_the_cpu() {
-        if !cfg!(feature = "vulkan") {
-            assert_eq!(backend(), Backend::Cpu);
-        }
     }
 
     #[test]

@@ -266,9 +266,13 @@ fn the_development_layout_runs_its_worker_unpinned() {
 }
 
 /// The log lines `earful serve` of the copy at `root` writes before it listens, with `vars`; the service is then
-/// stopped. A hand-over to a service variant (`EARFUL_VARIANT=v3`) execs it in the same process, so its log is
-/// read here too.
+/// stopped.
 fn serve_log(root: &Path, vars: &[(&str, &str)]) -> Vec<String> {
+    serve_log_then(root, vars, |_| {})
+}
+
+/// [`serve_log`], with `listening` called with the service's pid once it listens, before it is stopped.
+fn serve_log_then(root: &Path, vars: &[(&str, &str)], listening: impl FnOnce(u32)) -> Vec<String> {
     let run = root.join("run");
     std::fs::create_dir_all(&run).unwrap();
     sh("chmod 700 \"$1\"", &[&run]);
@@ -297,9 +301,36 @@ fn serve_log(root: &Path, vars: &[(&str, &str)]) -> Vec<String> {
             break;
         }
     }
+    if lines.last().is_some_and(|l| l.contains("listening on")) {
+        listening(child.id());
+    }
     let _ = child.kill();
     let _ = child.wait();
     lines
+}
+
+#[test]
+fn the_release_service_never_loads_a_vulkan_driver_itself() {
+    // isolate-speech-engine design 2a, 8 (#236 review): only the Vulkan worker loads GPU drivers. The service, with a
+    // Vulkan worker build in its install, has no libvulkan mapped once it listens, and wrote no Mesa shader cache.
+    let root = release("no-vulkan-in-service", false);
+    let vulkan = root.join("libexec/earful-transcribe-vulkan");
+    cp(&test_worker(), &vulkan);
+    let list = format!(
+        "{}  earful-transcribe\n{}  earful-transcribe-vulkan\n",
+        sha256(&root.join("libexec/earful-transcribe")),
+        sha256(&vulkan)
+    );
+    std::fs::write(root.join("libexec/earful-transcribe.sha256"), list).unwrap();
+    let mut maps = None;
+    let log = serve_log_then(&root, &[], |pid| {
+        maps = Some(std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap());
+    });
+    let maps = maps.unwrap_or_else(|| panic!("it did not listen: {log:?}"));
+    assert!(maps.contains("earful"), "{maps}");
+    assert!(!maps.contains("libvulkan"), "{maps}");
+    assert!(!root.join("cache/mesa_shader_cache").exists());
+    assert!(!root.join("cache/mesa_shader_cache_db").exists());
 }
 
 #[test]

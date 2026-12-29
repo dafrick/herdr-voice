@@ -88,31 +88,14 @@ pub fn outcome(
                 Err(e) => broken(format!("its report is not a ready ({e})")),
             };
         }
-        Some(status) if status.signal() == Some(SIGILL) => (
-            true,
-            "it ends by SIGILL, an instruction this CPU does not have".to_owned(),
-        ),
         Some(status) => {
             let said = String::from_utf8_lossy(stderr);
             let last = said
                 .lines()
                 .rev()
                 .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim();
-            // The worker's own refusal (earful-transcribe's `refused`), as its last line.
-            let refusal = last.starts_with(REFUSAL);
-            let said = last.strip_prefix("earful-transcribe: ").unwrap_or(last);
-            let how = match status.code() {
-                Some(code) => format!("it exits {code}"),
-                None => "it ends by a signal".to_owned(),
-            };
-            let why = if said.is_empty() {
-                how
-            } else {
-                format!("{how}: {said}")
-            };
-            (refusal, why)
+                .unwrap_or("");
+            stopped(status, last)
         }
     };
     match variant {
@@ -120,6 +103,31 @@ pub fn outcome(
         _ if here => Err(Problem::Unavailable(why)),
         _ => Err(Problem::Broken(why)),
     }
+}
+
+/// Why a worker that ended with `status` did not report or send `ready`, from its last stderr line `last`, and
+/// whether that says it cannot run on this machine: its own refusal line (earful-transcribe's `refused`) or `SIGILL`
+/// (an instruction this CPU does not have). `version --json` and `serve` judge by this one rule (#234, #236 reviews).
+pub(crate) fn stopped(status: ExitStatus, last: &str) -> (bool, String) {
+    if status.signal() == Some(SIGILL) {
+        return (
+            true,
+            "it ends by SIGILL, an instruction this CPU does not have".to_owned(),
+        );
+    }
+    let last = last.trim();
+    let refusal = last.starts_with(REFUSAL);
+    let said = last.strip_prefix("earful-transcribe: ").unwrap_or(last);
+    let how = match status.code() {
+        Some(code) => format!("it exits {code}"),
+        None => "it ends by a signal".to_owned(),
+    };
+    let why = if said.is_empty() {
+        how
+    } else {
+        format!("{how}: {said}")
+    };
+    (refusal, why)
 }
 
 /// How the worker begins the line that says it refuses to run on this machine.
@@ -130,7 +138,7 @@ const SIGILL: i32 = 4;
 
 /// Why `file` could not be started: a system that will not execute it (a `noexec` mount, no execute permission) is
 /// one it cannot run on; anything else is a broken install.
-fn start_problem(file: &str, e: &std::io::Error) -> Problem {
+pub(crate) fn start_problem(file: &str, e: &std::io::Error) -> Problem {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
         Problem::Unavailable(format!(
             "this system will not run {file} ({e}): its folder may be on a noexec mount, or the file has lost its \
