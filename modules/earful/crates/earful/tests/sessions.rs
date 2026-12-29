@@ -1774,7 +1774,7 @@ fn a_broken_install_ends_the_dictation_with_error_internal_and_asks_to_reinstall
         // Which file is missing is the log's; the person reads what to do.
         assert_eq!(
             outcome["detail"],
-            "Earful's install is broken; reinstall Earful"
+            "Earful's install is broken; run Voice: setup to reinstall it"
         );
     });
 }

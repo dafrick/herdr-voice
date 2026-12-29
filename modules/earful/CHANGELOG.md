@@ -7,7 +7,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
 ### Changes since 0.1.2
 
 - Dictation keeps working after the speech engine crashes or hangs: you lose only that one dictation, which ends as
-  "Couldn't transcribe" with what happened, and the next one starts fresh. The engine now runs as a separate helper program.
+  "Couldn't transcribe" with what happened, and the next one starts fresh. The engine now runs as a separate helper
+  program.
 - Your recordings and files are better protected: that helper cannot go online, run other programs or change your
   files, and on most systems it can read only your speech models. On a system without the needed kernel feature
   (Landlock), it uses only the processor and its log says so.

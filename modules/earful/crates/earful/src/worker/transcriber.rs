@@ -841,7 +841,7 @@ impl Owner {
         };
         if self.charges.of(file) >= CHARGES {
             return Err(load_error(
-                "the speech engine stopped three times in a row with this model; install it again"
+                "the speech engine stopped three times in a row with this model; choose another model in Voice: settings"
                     .into(),
             ));
         }
@@ -919,13 +919,13 @@ impl Owner {
                 Ok((loaded.multilingual, file))
             }
             Err(WorkerError::LoadFailed(message)) => {
-                // The engine's own words are the log's; the person reads what to do.
+                // The engine's own words go to Earful's log; the person reads what to do.
                 self.log(&format!(
                     "earful: warning: the speech engine could not load {}: {message}",
                     model.path.display()
                 ));
                 Err(load_error(
-                    "the speech engine could not load the model; it may be damaged, so install it again".into(),
+                    "the speech engine could not load this model; choose another model in Voice: settings".into(),
                 ))
             }
             Err(WorkerError::Changed) => Err(load_error(
