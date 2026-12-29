@@ -113,6 +113,8 @@ pub struct Failure {
     pub hint: String,
     /// The exit code: 1, or 2 for a usage error.
     pub exit: u8,
+    /// More of the command's data, beside `error` in `--json` (`version`'s own fields when the install is broken).
+    pub data: Option<Box<serde_json::Map<String, Value>>>,
 }
 
 impl Failure {
@@ -123,13 +125,26 @@ impl Failure {
             message: message.into(),
             hint: hint.into(),
             exit: 1,
+            data: None,
         }
+    }
+
+    /// The same failure with `data`'s fields beside `error` (an object; anything else adds nothing).
+    pub fn with_data(mut self, data: Value) -> Failure {
+        if let Value::Object(map) = data {
+            self.data = Some(Box::new(map));
+        }
+        self
     }
 
     /// The structured error on stdout.
     pub fn output(&self) -> Output {
-        let data =
-            json!({"error": {"code": self.code, "message": self.message, "hint": self.hint}});
+        let mut data = self.data.as_deref().cloned().unwrap_or_default();
+        data.insert(
+            "error".into(),
+            json!({"code": self.code, "message": self.message, "hint": self.hint}),
+        );
+        let data = Value::Object(data);
         Output::new(data, format!("Error: {}\n{}", self.message, self.hint))
     }
 
@@ -202,5 +217,14 @@ mod tests {
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["error"]["code"], "not_running");
         assert_eq!(value["error"]["hint"], "Run earful service connect");
+    }
+
+    #[test]
+    fn a_failure_can_keep_the_commands_own_fields_beside_its_error() {
+        let failure = Failure::new("broken_install", "broken", "Reinstall Earful.")
+            .with_data(json!({"version": "1", "error": "replaced"}));
+        let value: Value = serde_json::from_str(&failure.output().render(Format::Json)).unwrap();
+        assert_eq!(value["version"], "1");
+        assert_eq!(value["error"]["code"], "broken_install");
     }
 }

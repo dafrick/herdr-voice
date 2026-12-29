@@ -1710,3 +1710,52 @@ fn a_gpu_reply_over_the_text_budget_is_no_gpu_fallback() {
     assert_eq!(t.starts(), 2);
     assert_eq!(t.on(), Backend::Vulkan);
 }
+
+// Pinned builds (design 5): the service runs the installed build it opened and hashed, as that open file.
+
+#[test]
+fn a_pinned_build_runs_as_the_file_it_hashed_even_after_its_path_is_replaced() {
+    let f = folder("pinned", "{}");
+    // A release layout: the test worker in `libexec/` with its hash in the list.
+    let libexec = f.0.join("libexec");
+    std::fs::create_dir_all(&libexec).unwrap();
+    let worker = libexec.join("earful-transcribe");
+    std::fs::copy(binary(), &worker).unwrap();
+    let sum = std::process::Command::new("sha256sum")
+        .arg(&worker)
+        .output()
+        .unwrap();
+    let sha = String::from_utf8(sum.stdout)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        libexec.join(earful::worker::pin::LIST),
+        format!("{sha}  earful-transcribe\n"),
+    )
+    .unwrap();
+    let pinned =
+        earful::worker::pin::pin(&earful::worker::installed(&f.0.join("earful")).unwrap()).unwrap();
+    assert!(pinned.pinned());
+    let (mut setup, _rx) = setup(&f, Policy::Engine, Arc::new(RealClock::new()));
+    let build = Build::opened(
+        pinned.baseline(),
+        vec!["--test-script".into(), f.0.join("script.json").into()],
+    );
+    assert_eq!(build.installed(), Some(worker.as_path()));
+    setup.builds = Ok(Builds::cpu_only(build));
+    let t = WorkerTranscriber::new(setup).unwrap();
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    // Another program renamed over the path, then the worker gone: the next start still runs the hashed one.
+    let other = f.0.join("other");
+    std::fs::write(&other, "#!/bin/sh\nexit 3\n").unwrap();
+    std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::rename(&other, &worker).unwrap();
+    let pid = t.last_pid().unwrap();
+    signal(pid, rustix::process::Signal::KILL);
+    until_ended(pid);
+    assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
+    assert_eq!(t.starts(), 2);
+}

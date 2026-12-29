@@ -79,14 +79,18 @@
         // {
           devShell = self.devShells.${pkgs.stdenv.hostPlatform.system}.default;
           # The package runs and is the workspace's version, with ggml's CPU backend linked in; its speech engine
-          # worker is where the service looks for it, listed with its hash, and reports, confined, the same version.
+          # worker is where the service looks for it, listed with its hash, and reports, confined, the same version,
+          # which `earful version --json` shows pinned.
           earful-version =
             let
               earful = self.packages.${pkgs.stdenv.hostPlatform.system}.earful;
             in
             pkgs.runCommand "earful-version" { nativeBuildInputs = [ pkgs.jq ]; } ''
-              ${lib.getExe earful} version --json > version.json
+              # The worker's report needs a models folder; the build sandbox's HOME is not writable.
+              XDG_DATA_HOME="$PWD/data" ${lib.getExe earful} version --json > version.json
               jq -e '.version == "${earful.version}" and (.cpu_features | type == "array")' version.json
+              # Its worker found in ../libexec/earful/, pinned to the list, of the same version (design 5, 13).
+              jq -e '.worker.pinned == true and .worker.builds.cpu.version == "${earful.version}"' version.json
               ${workers earful [ "earful-transcribe" ]}
               touch $out
             '';

@@ -1,0 +1,351 @@
+//! The worker in `earful version --json` (isolate-speech-engine design 13, 10a; task 4.5): every worker build this
+//! install has, pinned as `serve` pins them ([`super::pin`]), each run in its report-only mode (`--report`), which
+//! confines itself, prints the `ready` it would send and exits before it reads its stdin. A missing, changed or
+//! unlisted build, or a CPU build that does not report this version, is a broken install; the Vulkan build that
+//! cannot start here (no GPU, no Vulkan loader) is `unavailable`, as it is no failure of the install.
+
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use earful_engine_ipc::FromWorker;
+use earful_engine_ipc::message::{IPC_VERSION, Ready};
+use serde_json::{Value, json};
+
+use super::pin::{Opened, Pinned};
+use crate::variant::Variant;
+
+/// How long one build has to report: it answers within milliseconds, unless the machine is slow to start it.
+const WITHIN: Duration = super::READY_WITHIN;
+
+/// The most of its stdout and stderr kept: a `ready` is far smaller.
+const KEEP: u64 = 64 * 1024;
+
+/// What one build said, run with `--report`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Its `ready`.
+    Ready(Ready),
+    /// The Vulkan build that cannot start on this machine, and why.
+    Unavailable(String),
+}
+
+/// Reads one build's report: its exit status, stdout and stderr. `version` is the one it must report. A CPU build
+/// that does not report is a broken install (`Err`, its file named by the caller); the Vulkan build that does not is
+/// [`Outcome::Unavailable`], with its refusal.
+pub fn outcome(
+    variant: Variant,
+    status: Option<ExitStatus>,
+    stdout: &[u8],
+    stderr: &[u8],
+    version: &str,
+) -> Result<Outcome, String> {
+    let why = match status {
+        None => format!("it does not report within {} seconds", WITHIN.as_secs()),
+        Some(status) if status.success() => {
+            let line = stdout.strip_suffix(b"\n").unwrap_or(stdout);
+            return match FromWorker::parse(line) {
+                Ok(FromWorker::Ready(ready)) if ready.version != version => Err(format!(
+                    "it reports version {}, not {version}",
+                    ready.version
+                )),
+                Ok(FromWorker::Ready(ready)) if ready.ipc != IPC_VERSION => Err(format!(
+                    "it speaks protocol {}, not {IPC_VERSION}",
+                    ready.ipc
+                )),
+                Ok(FromWorker::Ready(ready)) => Ok(Outcome::Ready(ready)),
+                Ok(_) => Err("its report is not a ready".to_owned()),
+                Err(e) => Err(format!("its report is not a ready ({e})")),
+            };
+        }
+        Some(status) => {
+            let said = String::from_utf8_lossy(stderr);
+            let said = said
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            let said = said.strip_prefix("earful-transcribe: ").unwrap_or(said);
+            let how = match status.code() {
+                Some(code) => format!("it exits {code}"),
+                None => "it ends by a signal".to_owned(),
+            };
+            if said.is_empty() {
+                how
+            } else {
+                format!("{how}: {said}")
+            }
+        }
+    };
+    match variant {
+        Variant::Vulkan => Ok(Outcome::Unavailable(why)),
+        _ => Err(why),
+    }
+}
+
+/// Runs `build` with `--report`: what [`outcome`] reads, with `None` for a build killed past [`WITHIN`].
+fn run(
+    build: &Opened,
+    models: &Path,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+) -> std::io::Result<(Option<ExitStatus>, Vec<u8>, Vec<u8>)> {
+    let mut child = Command::new(build.exec_path())
+        .arg("--service-pid")
+        .arg(std::process::id().to_string())
+        .arg("--models")
+        .arg(models)
+        .args(args)
+        .arg("--report")
+        .env_clear()
+        .envs(env.iter().map(|(n, v)| (n, v)))
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let keep = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(KEEP).read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let stdout = keep(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = keep(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let deadline = Instant::now() + WITHIN;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    Ok((
+        status,
+        stdout.join().unwrap_or_default(),
+        stderr.join().unwrap_or_default(),
+    ))
+}
+
+/// `worker` for `earful version --json`: each build of `pinned` with its report, under the variant name
+/// `EARFUL_VARIANT` uses, and `chosen_cpu`, the CPU build `serve` would run. The models folder is created first,
+/// since the worker refuses to run without it; the Vulkan build gets a shader cache folder of its own for the
+/// report, so a running service's cache is not touched. `Err` is a broken install, with the file named.
+pub fn worker(
+    pinned: &Pinned,
+    chosen_cpu: Variant,
+    models: &Path,
+    version: &str,
+    service_env: impl Fn(&str) -> Option<OsString>,
+) -> Result<Value, String> {
+    std::fs::create_dir_all(models)
+        .map_err(|e| format!("cannot create the models folder {} ({e})", models.display()))?;
+    let mut builds = serde_json::Map::new();
+    for variant in [Variant::Baseline, Variant::V3, Variant::Vulkan] {
+        let Some(build) = pinned.build(variant) else {
+            continue;
+        };
+        let file = build.path().display().to_string();
+        let shader_cache = match variant {
+            Variant::Vulkan => Some(
+                tempfile::Builder::new()
+                    .prefix("earful-report-")
+                    .tempdir()
+                    .map_err(|e| format!("cannot make a folder for {file}'s report ({e})"))?,
+            ),
+            _ => None,
+        };
+        let (args, env): (Vec<OsString>, _) = match &shader_cache {
+            Some(folder) => (
+                vec!["--shader-cache".into(), folder.path().into()],
+                super::vulkan::environment(&service_env, folder.path()),
+            ),
+            None => (vec![], vec![]),
+        };
+        let (status, stdout, stderr) =
+            run(build, models, &args, &env).map_err(|e| format!("cannot start {file} ({e})"))?;
+        let entry = match outcome(variant, status, &stdout, &stderr, version)
+            .map_err(|why| format!("{file} does not report: {why}"))?
+        {
+            Outcome::Ready(ready) => json!({
+                "file": file,
+                "version": ready.version,
+                "devices": ready.devices,
+                "sandbox": ready.sandbox,
+            }),
+            Outcome::Unavailable(why) => json!({"file": file, "unavailable": why}),
+        };
+        builds.insert(variant.name().to_owned(), entry);
+    }
+    Ok(json!({
+        "pinned": pinned.pinned(),
+        "chosen_cpu": chosen_cpu.name(),
+        "builds": builds,
+    }))
+}
+
+/// `worker` for `earful version --json` on this machine ([`worker`]), with the models folder `models`: the builds
+/// of the `earful` that runs, pinned as `serve` pins them, and the CPU build `serve` would choose (`EARFUL_VARIANT`,
+/// `backend`, this CPU). In test mode, the build [`crate::session::testmode::WORKER_VAR`] names instead, unpinned.
+pub fn for_version(models: &Path) -> Result<Value, String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let service_env = |name: &str| std::env::var_os(name);
+    #[cfg(feature = "test-mode")]
+    if let Some(path) = std::env::var_os(crate::session::testmode::WORKER_VAR) {
+        let pinned = super::pin::unpinned(Path::new(&path))?;
+        return worker(&pinned, Variant::Baseline, models, version, service_env);
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this executable ({e})"))?;
+    let installed = super::installed(&exe)?;
+    let pinned = super::pin::pin(&installed)?;
+    let forced = std::env::var(crate::variant::OVERRIDE_ENV)
+        .ok()
+        .and_then(|v| Variant::parse(&v));
+    let plan = super::choice::plan(
+        &super::choice::Machine(&installed),
+        forced,
+        crate::variant::configured_backend(),
+    );
+    worker(&pinned, plan.cpu, models, version, service_env)
+}
+
+/// The models folder `version` gives the worker: `$XDG_DATA_HOME/earful/models`, or under `~/.local/share`.
+pub fn models_folder() -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        let path = PathBuf::from(std::env::var_os(name)?);
+        path.is_absolute().then_some(path)
+    };
+    absolute("XDG_DATA_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local").join("share")))
+        .map(|data| data.join("earful").join("models"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use earful_engine_ipc::message::{Confined, Sandbox};
+    use std::os::unix::process::ExitStatusExt;
+
+    fn exit(code: i32) -> Option<ExitStatus> {
+        Some(ExitStatus::from_raw(code << 8))
+    }
+
+    fn ready(version: &str) -> Vec<u8> {
+        ready_ipc(version, IPC_VERSION)
+    }
+
+    fn ready_ipc(version: &str, ipc: u32) -> Vec<u8> {
+        let mut body = FromWorker::Ready(Ready {
+            version: version.into(),
+            ipc,
+            devices: vec![],
+            sandbox: Sandbox {
+                confined: vec![Confined::Descriptors],
+                landlock_abi: Some(6),
+            },
+        })
+        .to_body();
+        body.push(b'\n');
+        body
+    }
+
+    #[test]
+    fn a_build_that_reports_this_version_is_ready() {
+        let out = outcome(Variant::Baseline, exit(0), &ready("0.1.0"), b"", "0.1.0").unwrap();
+        assert!(matches!(out, Outcome::Ready(r) if r.version == "0.1.0"));
+    }
+
+    #[test]
+    fn a_build_of_another_version_or_protocol_is_a_broken_install_also_the_vulkan_one() {
+        for variant in [Variant::Baseline, Variant::V3, Variant::Vulkan] {
+            assert_eq!(
+                outcome(variant, exit(0), &ready("0.0.9"), b"", "0.1.0"),
+                Err("it reports version 0.0.9, not 0.1.0".to_owned())
+            );
+            assert_eq!(
+                outcome(
+                    variant,
+                    exit(0),
+                    &ready_ipc("0.1.0", IPC_VERSION + 1),
+                    b"",
+                    "0.1.0"
+                ),
+                Err(format!(
+                    "it speaks protocol {}, not {IPC_VERSION}",
+                    IPC_VERSION + 1
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_cpu_build_that_refuses_hangs_or_prints_something_else_is_a_broken_install() {
+        let refused = b"earful-transcribe: refusing to run: seccomp is missing\n";
+        assert_eq!(
+            outcome(Variant::Baseline, exit(1), b"", refused, "0.1.0"),
+            Err("it exits 1: refusing to run: seccomp is missing".to_owned())
+        );
+        assert_eq!(
+            outcome(Variant::V3, None, b"", b"", "0.1.0"),
+            Err("it does not report within 30 seconds".to_owned())
+        );
+        assert_eq!(
+            outcome(
+                Variant::Baseline,
+                Some(ExitStatus::from_raw(9)),
+                b"",
+                b"",
+                "0.1.0"
+            ),
+            Err("it ends by a signal".to_owned())
+        );
+        assert!(
+            outcome(
+                Variant::Baseline,
+                exit(0),
+                b"{\"type\":\"nope\"}\n",
+                b"",
+                "0.1.0"
+            )
+            .unwrap_err()
+            .starts_with("its report is not a ready")
+        );
+    }
+
+    #[test]
+    fn the_vulkan_build_that_cannot_start_here_is_unavailable() {
+        let none = b"earful-transcribe: refusing to run: it finds no GPU render node in /dev/dri\n";
+        assert_eq!(
+            outcome(Variant::Vulkan, exit(1), b"", none, "0.1.0"),
+            Ok(Outcome::Unavailable(
+                "it exits 1: refusing to run: it finds no GPU render node in /dev/dri".to_owned()
+            ))
+        );
+        let loader =
+            b"earful-transcribe-vulkan: error while loading shared libraries: libvulkan.so.1\n";
+        assert!(matches!(
+            outcome(Variant::Vulkan, exit(127), b"", loader, "0.1.0"),
+            Ok(Outcome::Unavailable(why)) if why.contains("libvulkan.so.1")
+        ));
+    }
+}

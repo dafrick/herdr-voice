@@ -21,6 +21,8 @@
 pub mod choice;
 pub mod clock;
 mod locate;
+pub mod pin;
+pub mod report;
 pub mod stderr;
 pub mod transcriber;
 pub mod vulkan;

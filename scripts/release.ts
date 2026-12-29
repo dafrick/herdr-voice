@@ -124,6 +124,32 @@ export function reportProblems(stdout: string, version: string, opts: { vulkan?:
   return [];
 }
 
+/**
+ * Why `earful version --json` of a release binary does not report its worker as a release must (isolate-speech-
+ * engine design 5, 13): pinned to the tarball's hash list, its CPU build of this version. Run `direct`ly, it must
+ * exit 0 with that; run through the dev shell's loader (a NixOS dry run, {@link hostRunner}), /proc/self/exe is the
+ * loader, beside which no worker is, so it must fail as a broken install that finds no `earful-transcribe`, and its
+ * own fields are still checked by the caller.
+ */
+export function versionWorkerProblems(status: number | null, stdout: string, version: string, direct: boolean): string[] {
+  let out: { worker?: { pinned?: unknown; builds?: { cpu?: { version?: unknown } } }; error?: { code?: unknown; message?: unknown } };
+  try {
+    out = JSON.parse(stdout) as typeof out;
+  } catch {
+    return [`its output is not JSON: ${JSON.stringify(stdout)}`];
+  }
+  const error = out?.error ? `${String(out.error.message)}` : "";
+  if (!direct) {
+    if (status === 1 && out.error?.code === "broken_install" && /earful-transcribe is missing/.test(error)) return [];
+    return [`run through the loader it must find no worker (broken_install, earful-transcribe is missing), but it exits ${status}${error ? `: ${error}` : ""}`];
+  }
+  if (status !== 0) return [`it exits ${status}${error ? `: ${error}` : ""}`];
+  if (out.worker?.pinned !== true) return [`its worker is not pinned: ${JSON.stringify(out.worker)}`];
+  const cpu = out.worker.builds?.cpu?.version;
+  if (cpu !== version) return [`its worker reports version ${String(cpu)}, not ${version}`];
+  return [];
+}
+
 /** What the Vulkan worker says when it refuses to run without a GPU render node (earful-transcribe's `gpu`). */
 export const noRenderNode = "earful-transcribe: refusing to run: it finds no GPU render node in /dev/dri";
 
@@ -814,7 +840,10 @@ export function smokeTest(tarball: string, arch: Arch, version: string): void {
     const host = hostRunner(join(top, "earful"), arch, dir);
     const versionOf = (variant: Variant) => {
       const exe = variantPath(variant);
-      const r = must(host.run(join(top, exe), ["version", "--json"]), `${exe} version --json`);
+      // The worker's report needs a models folder: the smoke test's own.
+      const r = host.run(join(top, exe), ["version", "--json"], { XDG_DATA_HOME: join(dir, "data") });
+      const workerProblems = versionWorkerProblems(r.status, r.stdout, version, host.direct);
+      if (workerProblems.length) fail(`${exe} version --json: ${workerProblems.join("; ")}\n${r.output}`);
       const out = JSON.parse(r.stdout) as { version: string; cpu_features?: string[] | null };
       if (out.version !== version) fail(`${exe} prints version ${out.version}, not ${version}`);
       const problems = featureProblems(arch, variant, out.cpu_features);

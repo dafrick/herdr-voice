@@ -25,6 +25,7 @@ pub struct Installed {
     baseline: PathBuf,
     v3: Option<PathBuf>,
     vulkan: Option<PathBuf>,
+    needs_list: bool,
 }
 
 impl Installed {
@@ -36,12 +37,23 @@ impl Installed {
             Variant::Vulkan => self.vulkan.as_deref(),
         }
     }
+
+    /// The folder the builds are in.
+    pub fn folder(&self) -> &Path {
+        self.baseline.parent().unwrap_or(Path::new("/"))
+    }
+
+    /// Whether the folder must hold the builds' hash list ([`super::pin::LIST`]): in the release tarball's and the
+    /// Nix package's layouts; not in the development layout, the worker next to `earful` (design 5).
+    pub fn needs_list(&self) -> bool {
+        self.needs_list
+    }
 }
 
 /// The worker builds for the service at `exe`: the folder [`locate`] finds the baseline in, and the v3 and Vulkan
 /// builds there, never from another layout, so a stray build of another install is not mixed in.
 pub fn installed(exe: &Path) -> Result<Installed, String> {
-    let baseline = locate(exe)?;
+    let (baseline, layout) = find(exe)?;
     let beside = |variant| {
         let path = baseline.with_file_name(file_name(variant));
         path.is_file().then_some(path)
@@ -50,6 +62,8 @@ pub fn installed(exe: &Path) -> Result<Installed, String> {
         v3: beside(Variant::V3),
         vulkan: beside(Variant::Vulkan),
         baseline,
+        // The last of `candidates` is the development layout.
+        needs_list: layout + 1 < candidates(exe).len(),
     })
 }
 
@@ -69,11 +83,21 @@ pub fn candidates(exe: &Path) -> Vec<PathBuf> {
 
 /// The first of [`candidates`] that is a file, or a message naming where it was looked for.
 pub fn locate(exe: &Path) -> Result<PathBuf, String> {
+    find(exe).map(|(path, _)| path)
+}
+
+/// [`locate`], with the index in [`candidates`] of the layout it was found in.
+fn find(exe: &Path) -> Result<(PathBuf, usize), String> {
     let places = candidates(exe);
-    places.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
-        let looked: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
-        format!("{WORKER} is missing (looked for {})", looked.join(", "))
-    })
+    places
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.is_file())
+        .map(|(i, p)| (p.clone(), i))
+        .ok_or_else(|| {
+            let looked: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
+            format!("{WORKER} is missing (looked for {})", looked.join(", "))
+        })
 }
 
 #[cfg(test)]
@@ -137,6 +161,24 @@ mod tests {
         place(&odd, "libexec/earful-transcribe-vulkan");
         let error = installed(&odd.join("earful")).unwrap_err();
         assert!(error.starts_with("earful-transcribe is missing"), "{error}");
+    }
+
+    #[test]
+    fn the_release_and_nix_layouts_need_the_hash_list_and_the_development_layout_not() {
+        let tarball = Scratch::new("earful-locate-list-tarball");
+        place(&tarball, "libexec/earful-transcribe");
+        let found = installed(&tarball.join("earful")).unwrap();
+        assert!(found.needs_list());
+        assert_eq!(found.folder(), tarball.join("libexec"));
+        let nix = Scratch::new("earful-locate-list-nix");
+        place(&nix, "libexec/earful/earful-transcribe");
+        place(&nix, "bin/earful");
+        assert!(installed(&nix.join("bin/earful")).unwrap().needs_list());
+        let cargo = Scratch::new("earful-locate-list-cargo");
+        place(&cargo, "earful-transcribe");
+        let found = installed(&cargo.join("earful")).unwrap();
+        assert!(!found.needs_list());
+        assert_eq!(found.folder(), &*cargo);
     }
 
     #[test]

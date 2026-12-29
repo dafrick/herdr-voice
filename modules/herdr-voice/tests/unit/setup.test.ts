@@ -206,6 +206,26 @@ test("install: a binary that reports another version is not made current", async
   assert.ok(!calls.some((c) => c[0] === "ln" || (c[0] === "mv" && c[2]?.endsWith("/earful"))));
 });
 
+test("install: a release whose speech engine worker is broken is refused with a message to reinstall", async () => {
+  // `earful version --json` fails with `broken_install` for a missing, changed or unlisted worker build, or one of
+  // another version (isolate-speech-engine design 5, 10a; task 4.5).
+  const broken = {
+    error: {
+      code: "broken_install",
+      message: "Earful's install is broken: /d/earful/bin/.install-abc123/libexec/earful-transcribe is not the build Earful was released with",
+      hint: "Reinstall Earful.",
+    },
+  };
+  const { exec, calls } = machine((cmd) => (cmd.endsWith("/earful") ? { code: 1, stdout: JSON.stringify(broken) } : undefined));
+  await assert.rejects(installEarful({ exec, lock, dataHome: "/d" }), (e: InstanceType<typeof InstallError>) => {
+    assert.equal(e.kind, "check");
+    assert.equal(e.message, "The downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.");
+    assert.equal(e.detail, broken.error.message);
+    return true;
+  });
+  assert.ok(!calls.some((c) => c[0] === "ln" || (c[0] === "mv" && c[2]?.endsWith("/earful"))));
+});
+
 test("install: the same release installed by another run at once is used, not replaced", async () => {
   // Its own move fails (the folder is there) and the folder there has the same files as the checked copy.
   const { exec, calls } = machine((cmd, args) => {
