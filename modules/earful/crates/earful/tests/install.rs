@@ -98,12 +98,10 @@ fn assert_broken(root: &Path, says: &str) {
     );
     assert!(message.contains(says), "{message}");
     assert_eq!(error["hint"], "Reinstall Earful.");
-    // What the service itself is, still: which release is broken, and what its own engine was built for.
+    // What the service itself is, still: which release is broken. It has no engine of its own to report on.
     assert_eq!(out["protocol"], earful_proto::PROTOCOL_VERSION, "{out}");
-    assert!(
-        out["version"].is_string() && out["cpu_features"].is_array(),
-        "{out}"
-    );
+    assert!(out["version"].is_string(), "{out}");
+    assert!(out.get("cpu_features").is_none(), "{out}");
     assert!(out.get("worker").is_none(), "{out}");
 }
 
@@ -123,10 +121,9 @@ fn a_release_reports_its_pinned_worker_and_the_sandbox_it_gets() {
             .unwrap()
             .join("libexec/earful-transcribe")
     );
-    // What the build's ggml was built for, from the worker itself (design 13); built here with the same settings as
-    // this `earful`.
+    // What the build's ggml was built for, from the worker itself (design 13), and only there.
     assert!(cpu["cpu_features"].is_array(), "{out}");
-    assert_eq!(cpu["cpu_features"], out["cpu_features"], "{out}");
+    assert!(out.get("cpu_features").is_none(), "{out}");
     let confined = cpu["sandbox"]["confined"].as_array().unwrap();
     for part in ["descriptors", "privileges", "dumps", "syscalls"] {
         assert!(confined.iter().any(|c| c == part), "{out}");
@@ -314,8 +311,8 @@ fn serve_log_then(root: &Path, vars: &[(&str, &str)], listening: impl FnOnce(u32
 fn the_release_service_never_loads_a_vulkan_driver_itself() {
     // isolate-speech-engine design 2a, 8 (#236, #237 reviews): only the Vulkan worker loads GPU drivers. The service,
     // with a Vulkan worker build in its install, has no Vulkan driver (an ICD, which only listing the devices loads)
-    // mapped once it listens, and wrote no Mesa shader cache. Built with `vulkan`, the service links the Vulkan
-    // loader itself, so only the drivers tell; `just model-test` runs it so, where the drivers are.
+    // mapped once it listens, and wrote no Mesa shader cache. The service links no engine, so not the Vulkan loader
+    // either; `just model-test` runs it where the drivers are too.
     let root = release("no-vulkan-in-service", false);
     let vulkan = root.join("libexec/earful-transcribe-vulkan");
     cp(&test_worker(), &vulkan);
@@ -337,9 +334,7 @@ fn the_release_service_never_loads_a_vulkan_driver_itself() {
         .filter(|l| l.contains("libvulkan_") || l.contains("nvidia"))
         .collect();
     assert!(drivers.is_empty(), "{drivers:#?}");
-    if !cfg!(feature = "vulkan") {
-        assert!(!maps.contains("libvulkan"), "{maps}");
-    }
+    assert!(!maps.contains("libvulkan"), "{maps}");
     assert!(!root.join("cache/mesa_shader_cache").exists());
     assert!(!root.join("cache/mesa_shader_cache_db").exists());
 }

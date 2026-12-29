@@ -143,8 +143,6 @@
     "modules/earful/crates/earful/src/transcribe/script.rs timing.sleep d6b395f9d534be1a 2",
     "modules/earful/crates/earful/src/transcribe/script.rs timing.wall-clock dbfc4c28f6349814 1",
     "modules/earful/crates/earful/src/transcribe/script.rs timing.wall-clock f4f88d5f3e956ee9 1",
-    "modules/earful/crates/earful/src/transcribe/whisper.rs timing.limit 5b49960b70255439 1",
-    "modules/earful/crates/earful/src/transcribe/whisper.rs timing.sleep 5b49960b70255439 1",
     "modules/earful/crates/earful/tests/config_models.rs timing.limit 022c9b683ea3e230 1",
     "modules/earful/crates/earful/tests/config_models.rs timing.limit 024bdb296523b46b 1",
     "modules/earful/crates/earful/tests/config_models.rs timing.limit 255909ccc6b059b1 1",

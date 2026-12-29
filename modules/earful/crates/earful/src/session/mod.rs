@@ -25,7 +25,7 @@ pub mod time;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use earful_proto::errors::{ErrorCode, ErrorData};
 use earful_proto::types::{
@@ -42,9 +42,7 @@ use crate::jsonrpc::{self, INVALID_PARAMS, RpcError};
 use crate::models::{Models, Unusable};
 use crate::server::Stop;
 use crate::sink::{CheckError, Clipboard, DeliverOptions, Sinks, SystemClipboard};
-use crate::transcribe::{
-    CheckedFile, Request, TranscribeError, Transcriber, Transcript, WhisperTranscriber,
-};
+use crate::transcribe::{CheckedFile, Request, TranscribeError, Transcriber, Transcript};
 
 pub use last::{LAST_FILE, LastStore};
 
@@ -118,13 +116,14 @@ impl std::fmt::Debug for Deps {
 }
 
 impl Deps {
-    /// The real machine: the microphone through cpal, Whisper (started on first use), the system clipboard and
-    /// this build's sinks, the service's models, and `last.json` in `runtime_dir`.
+    /// The real machine: the microphone through cpal, the system clipboard and this build's sinks, the service's
+    /// models, and `last.json` in `runtime_dir`. No speech engine: `serve` sets the worker of its install
+    /// (`earful::worker::WorkerTranscriber`); without one every dictation ends with `error_internal`.
     pub fn system(runtime_dir: Option<PathBuf>) -> Deps {
         let clipboard: Arc<dyn Clipboard> = Arc::new(SystemClipboard::new(runtime_dir.clone()));
         Deps {
             audio: Arc::new(CpalSource::new()),
-            transcriber: Arc::new(LazyWhisper::default()),
+            transcriber: Arc::new(NoWorker),
             sinks: Arc::new(Sinks::new(Arc::clone(&clipboard))),
             clipboard,
             model: None,
@@ -166,28 +165,16 @@ fn unusable_message(id: &str, why: &Unusable) -> String {
     }
 }
 
-/// Whisper, started when first needed, so a service that never dictates starts no worker thread.
-#[derive(Default)]
-struct LazyWhisper(OnceLock<Result<WhisperTranscriber, TranscribeError>>);
+/// The transcriber of [`Deps::system`] until `serve` sets the worker: every request is a broken install.
+struct NoWorker;
 
-impl LazyWhisper {
-    fn get(&self) -> &Result<WhisperTranscriber, TranscribeError> {
-        self.0.get_or_init(WhisperTranscriber::new)
-    }
-}
+impl Transcriber for NoWorker {
+    fn preload(&self, _model: &CheckedFile) {}
 
-impl Transcriber for LazyWhisper {
-    fn preload(&self, model: &CheckedFile) {
-        if let Ok(t) = self.get() {
-            t.preload(model);
-        }
-    }
-
-    fn transcribe(&self, request: Request) -> Result<Transcript, TranscribeError> {
-        match self.get() {
-            Ok(t) => t.transcribe(request),
-            Err(e) => Err(e.clone()),
-        }
+    fn transcribe(&self, _request: Request) -> Result<Transcript, TranscribeError> {
+        Err(TranscribeError::Install(
+            "this service has no speech engine worker".into(),
+        ))
     }
 }
 

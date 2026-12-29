@@ -341,9 +341,8 @@ So no `TRANSCRIBE_*` variable can reach the engine however the service was start
 `LD_LIBRARY_PATH`, `HOME`, `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`. Without `LD_LIBRARY_PATH`, a machine
 that finds `libvulkan.so.1` only that way cannot start the Vulkan worker; the service then uses a CPU build and logs
 why (the worker's start failed with the loader's message). The re-exec of `serve` without `TRANSCRIBE_*`
-(`switch-to-transcribe-cpp` design 4) becomes unnecessary once the service no longer links the engine; it stays
-until that change is archived, and a later clean-up removes it with its spec. The CPU builds get no variables at
-all.
+(`switch-to-transcribe-cpp` design 4) became unnecessary once the service no longer linked the engine; it went
+with the engine (task 4.4), with its requirement. The CPU builds get no variables at all.
 
 The worker checks this too, after the steps of decision 2 that come before Landlock: it cannot clear its own
 environment without `unsafe` code (`std::env::remove_var`), so it refuses to run, naming the variables, when its
@@ -960,8 +959,8 @@ report-only mode exits before it reads its stdin, so it can never serve a job. T
 each confined as it would be (the Vulkan build with a temporary shader cache folder, so a running service's is not
 touched); the Vulkan build reports `unavailable`, with why, when it cannot start (no Vulkan loader, no GPU). The shape:
 `worker: {pinned, chosen_cpu, builds: {cpu|v3|vulkan: {file, version, cpu_features, devices, sandbox} or {file, unavailable}}}`, by the
-names `EARFUL_VARIANT` uses; a broken install fails with `broken_install` and keeps `version`, `protocol` and
-`cpu_features` beside the error. Whether the GPU worker runs confined on this machine is a `serve`
+names `EARFUL_VARIANT` uses; a broken install fails with `broken_install` and keeps `version` and `protocol` beside
+the error. The service links no engine, so `version --json` has no `cpu_features` of its own: they are each build's. Whether the GPU worker runs confined on this machine is a `serve`
 log line, since only starting the driver shows it. When no worker build is found, or one reports another version,
 `version --json` says so and exits with an error (decision 10a).
 

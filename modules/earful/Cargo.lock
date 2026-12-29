@@ -449,7 +449,6 @@ dependencies = [
  "tokio-tungstenite",
  "toml",
  "toon-format",
- "transcribe-cpp",
  "ureq",
  "x11rb",
 ]

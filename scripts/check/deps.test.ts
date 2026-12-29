@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { checkDeps, serviceGgmlProblems } from "./deps.ts";
+import { checkDeps, serviceGgmlProblems, workerAwsLcProblems } from "./deps.ts";
 import { writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
@@ -175,4 +175,13 @@ test("the service package depends on no crate that bundles ggml; the worker may 
   assert.match(serviceGgmlProblems(`${clean}llama-cpp-sys-2 v0.1.100\n`).join(), /llama-cpp-sys-2/);
   // Each named once, however often the tree repeats it.
   assert.equal(serviceGgmlProblems(`${engine}transcribe-cpp-sys v0.6.0\n`).length, 1);
+});
+
+test("the worker depends on no aws-lc-sys: it never makes a network connection (isolate-speech-engine design 1)", () => {
+  const clean = "earful-transcribe v0.1.2 (/repo/modules/earful/crates/earful-transcribe)\ntranscribe-cpp-sys v0.6.0\nlibc v0.2.180\n";
+  assert.deepEqual(workerAwsLcProblems(clean), []);
+  assert.deepEqual(workerAwsLcProblems(`${clean}aws-lc-sys v0.40.0\n`), ["earful-transcribe depends on aws-lc-sys: the worker has no TLS and no network"]);
+  // A crate whose name only starts so is another crate.
+  assert.deepEqual(workerAwsLcProblems(`${clean}aws-lc-sys-extra v1.0.0\n`), []);
+  assert.equal(workerAwsLcProblems(`${clean}aws-lc-sys v0.40.0\naws-lc-sys v0.40.0\n`).length, 1);
 });

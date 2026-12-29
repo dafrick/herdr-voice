@@ -1837,3 +1837,43 @@ fn a_pinned_build_runs_as_the_file_it_hashed_even_after_its_path_is_replaced() {
     assert!(text(t.transcribe(request(&f, tone()))).contains("hello"));
     assert_eq!(t.starts(), 2);
 }
+
+#[test]
+fn the_worker_gets_none_of_the_services_environment() {
+    // isolate-speech-engine design 3: the worker's environment is what its build is given and nothing else, so no
+    // `TRANSCRIBE_*` variable (`TRANSCRIBE_DUMP_DIR` writes data derived from the person's audio to disk), `LD_*` or
+    // `HOME` of the service reaches the engine. The service no longer takes them out of its own environment first.
+    let f = folder("environment", "{}");
+    let seen = f.0.join("environment");
+    let worker = script_file(
+        &f,
+        "records-its-environment",
+        &format!("export -p > '{}'; exit 1", seen.display()),
+        "755",
+    );
+    let (sink, _, _) = lines();
+    let started = Worker::start(
+        &Supervisor::new().unwrap(),
+        Spawn {
+            binary: worker,
+            env: vec![("ONLY".into(), "this".into())],
+            ..spawn(&f, env!("CARGO_PKG_VERSION"), sink)
+        },
+    );
+    assert!(started.is_err(), "the script never says ready");
+    let names: Vec<String> = std::fs::read_to_string(&seen)
+        .unwrap()
+        .lines()
+        .filter_map(|line| {
+            let line = line
+                .strip_prefix("declare -x ")
+                .or_else(|| line.strip_prefix("export "))?;
+            Some(line.split('=').next()?.to_owned())
+        })
+        // What the shell sets for itself.
+        .filter(|name| !["PWD", "OLDPWD", "SHLVL", "_"].contains(&name.as_str()))
+        .collect();
+    assert_eq!(names, ["ONLY"], "{names:?}");
+    // This process has a PATH; none of it reached the worker.
+    assert!(std::env::var_os("PATH").is_some());
+}
