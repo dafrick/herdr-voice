@@ -68,10 +68,34 @@ function checkPnpm(root: string, opts: DepsOptions, notes: string[]): ToolProble
   })];
 }
 
+/** The crates that bundle their own copy of ggml (ADR 0022): only the speech engine worker may depend on one. */
+export const ggmlBundlers = ["transcribe-cpp-sys", "whisper-rs-sys", "llama-cpp-sys-2", "ggml-sys"];
+
+/**
+ * What is wrong with the service's dependencies, from `cargo tree -p earful -e normal,build --prefix none`: any crate
+ * that bundles ggml (isolate-speech-engine design 1). The service process, which holds the token, the keyring and the
+ * sinks, has no ggml, no transcribe.cpp and no Vulkan loader in it; `earful-transcribe` has them.
+ */
+export function serviceGgmlProblems(tree: string): string[] {
+  const names = new Set(tree.split("\n").map((l) => l.trim().split(" ")[0]).filter(Boolean));
+  return ggmlBundlers.filter((c) => names.has(c)).map((c) => `earful depends on ${c}, which bundles ggml: only earful-transcribe may`);
+}
+
+/** The service package's tree with every feature, in the Earful workspace; skipped where there is none. */
+function checkServiceGgml(root: string, opts: DepsOptions): ToolProblem[] {
+  const manifest = "modules/earful/Cargo.toml";
+  if (!cargoWorkspaces(root).includes(manifest)) return [];
+  const args = ["tree", "--locked", ...(opts.offline ? ["--offline"] : []), "--manifest-path", join(root, manifest)];
+  args.push("-p", "earful", "--all-features", "-e", "normal,build", "--prefix", "none", "--target", "all");
+  const r = run("cargo", args, { cwd: join(root, dirname(manifest)) });
+  if (r.status !== 0) return [{ file: manifest, rule: "deps.service-ggml", message: "cargo tree -p earful failed", output: r.output }];
+  return serviceGgmlProblems(r.stdout).map((message) => ({ file: manifest, rule: "deps.service-ggml", message }));
+}
+
 /** Every dependency-policy problem under `root`, and notes on what was skipped. */
 export function checkDeps(root: string, opts: DepsOptions = {}): DepsResult {
   const notes: string[] = [];
-  const problems = [...checkCargo(root, opts), ...checkPnpm(root, opts, notes)];
+  const problems = [...checkCargo(root, opts), ...checkServiceGgml(root, opts), ...checkPnpm(root, opts, notes)];
   return { problems, notes };
 }
 
