@@ -12,12 +12,12 @@ The speech engine worker's stderr already reaches the service's log, cut, rate-l
 
 ### 1. One file, written beside stderr
 
-`earful serve` opens `earful.log` in `$XDG_STATE_HOME/earful/` (XDG's place for logs; `$HOME/.local/state` when it
-is unset or relative) before anything else, and `log::line` writes each line to stderr and to the file, with the UTC
-time to the second in front. The folder is made 0700, or narrowed to it when it is this user's own and wider, and checked like the runtime
-folder (owner, mode, no link); the file is opened without following a link (`O_NOFOLLOW`) and must be a regular
-file of this user's with one name, mode 0600. When it cannot be opened, the service says so
-on stderr and runs without a file: a log is no reason to refuse dictation.
+`earful serve` opens `earful.log` in `$XDG_STATE_HOME/earful/` (XDG's place for logs; `$HOME/.local/state` when it is
+unset or relative) before anything else, and `log::line` writes each line to stderr and to the file, with the UTC time
+to the second in front. The folder is made 0700, or narrowed to it when it is this user's own and wider, and checked
+like the runtime folder (owner, mode, no link); the file is opened without following a link (`O_NOFOLLOW`) and must be
+a regular file of this user's with one name, mode 0600. When it cannot be opened, the service says so on stderr and
+runs without a file: a log is no reason to refuse dictation.
 
 A line that would take the file past 1 MiB first moves it to `earful.log.1`, replacing the older one, so the two
 never hold more than 2 MiB. A file already past the cap moves when the next service opens it. Two services that
@@ -59,8 +59,9 @@ service, and the mod already runs it for its install check. The README names the
 
 ### 4. Uninstall
 
-The mod's uninstall, when asked to delete Earful's data, also deletes `$XDG_STATE_HOME/earful` (found as
-`dataHome` is), after the service stops, and lists it in the report as Earful's log; when the person keeps the data, the report lists the log as kept.
+The mod's uninstall, when asked to delete Earful's data, also deletes `$XDG_STATE_HOME/earful` (found as `dataHome`
+is), after the service stops, and lists it in the report as Earful's log; when the person keeps the data, the report
+lists the log as kept.
 
 ## Risks / Trade-offs
 

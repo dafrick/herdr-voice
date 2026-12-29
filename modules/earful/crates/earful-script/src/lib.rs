@@ -189,6 +189,9 @@ pub enum Fault {
     /// Terminal escape sequences and control characters on stderr, C1 controls both as UTF-8 and as raw bytes
     /// that are not UTF-8, and a NUL; then goes on.
     StderrEscapes,
+    /// A line on stderr with the word `marmalade`, as a worker that printed the transcript would; then goes on.
+    /// The service's log file must not keep it (add-service-log design 2).
+    StderrSecret,
 }
 
 /// One input device of a script's `devices`.
