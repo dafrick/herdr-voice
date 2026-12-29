@@ -6,31 +6,34 @@ One `## <version>` section per release, exactly the version (no date). The secti
 
 ### Changes since 0.1.2
 
-- The speech engine runs in a sandboxed process of its own, `earful-transcribe`: it cannot reach the network, start
-  programs or write files, and where the kernel has Landlock it reads only your models folder (and, on the GPU, what
-  the driver needs); without Landlock it runs the catalogue's models on the CPU and Earful logs a warning. A crash
-  or hang in it costs only the dictation it was running, which ends as "Couldn't transcribe"; the next dictation
-  starts a new engine. A model that crashes the engine three times in a row is refused until its file changes or
-  Earful restarts. The README's [Privacy](README.md#privacy) section says what the sandbox does.
-- The GPU engine now needs Landlock. On a kernel without it (or with it left out of `lsm=`), Earful runs on the CPU
-  and says so in its log.
-- A crash of the GPU engine falls back to the CPU: Earful transcribes that dictation again on the CPU, saves
-  `backend = "cpu"` and says so, with how to switch back.
-- One `earful` per architecture: the tarball's `libexec/` holds only the engine builds (CPU, x86-64-v3 on x86_64,
-  Vulkan), and the Nix package puts them in `libexec/earful/`. Earful no longer starts another build of itself.
-- The service cannot be read through `/proc` by your other programs (it is not dumpable), so they cannot reach its
-  memory or token there.
-- A broken install (an engine build missing, changed or not of this version) ends a dictation with `error_internal`
-  and asks to reinstall Earful, and `earful version --json` fails with `broken_install`; a system that lacks what the
-  engine needs (such as seccomp) fails it with `worker_unavailable`, and one without `/proc` with `no_proc`. The mod's
-  install check refuses an install with any of these. `earful version --json` lists the engine builds and the sandbox
-  each gets under `worker`; `cpu_features` moved there, to each build.
+- Dictation keeps working after the speech engine crashes or hangs: you lose only that one dictation, which ends as
+  "Couldn't transcribe", and the next one starts fresh. The engine now runs as a separate helper program.
+- Your recordings and files are better protected: that helper cannot go online, run other programs or change your
+  files, and on most systems it can read only your speech models. On a system without the needed kernel feature
+  (Landlock), it uses only the processor and its log says so.
+- If the speech engine crashes on the graphics card, Earful redoes that dictation on the processor, switches to it
+  from then on and tells you how to switch back.
+- A speech model that crashes the engine three times in a row is set aside until the file changes or Earful
+  restarts, so one bad file cannot break every dictation.
+- A broken install is reported as one: Earful asks you to reinstall it, and the herdr-voice mod refuses to install
+  a broken download, instead of failing later.
+- No other program of yours can read Earful's memory, such as your dictated text or its access token.
+- A model download from a server that sends too much data is always refused; before, it was sometimes installed.
+  When a server sends a whole model but never ends the download, Earful installs it once the download times out
+  (up to about two minutes) instead of right away.
+
+**For developers**
+
 - The WebSocket protocol is 1.5.0: a new note, `gpu_fallback`, says the GPU speech engine crashed, so Earful runs on
   the CPU and saved `backend = "cpu"`. Clients of 1.0 to 1.4 still work; they skip a note they do not know.
-- A model download whose server sends no length and more bytes than the model is always refused. Before, it was
-  sometimes installed, when the bytes after the model's size came in a later read than the model's last bytes. A
-  whole model whose response never ends is installed once the read times out or the stall watchdog ends it (up to
-  about two minutes), instead of at once.
+- The engine is `earful-transcribe`: the tarball has one `earful` per architecture and, in `libexec/`, the engine
+  builds (CPU, x86-64-v3 on x86_64, Vulkan); the Nix package puts them in `libexec/earful/`. Earful no longer
+  starts another build of itself. The GPU build runs only with Landlock.
+- `earful version --json` lists the engine builds and the sandbox each gets under `worker` (`cpu_features` moved
+  there, to each build), and fails with `broken_install` (a build missing, changed or not of this version),
+  `worker_unavailable` (this system lacks what the engine needs, such as seccomp) or `no_proc`; a dictation then
+  ends with `error_internal`.
+- The service is not dumpable, so other processes of the same user cannot open its `/proc/<pid>/mem` or `environ`.
 
 ## 0.1.2
 
