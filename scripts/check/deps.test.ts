@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { checkDeps } from "./deps.ts";
+import { checkDeps, serviceGgmlProblems } from "./deps.ts";
 import { writeTree, cleanGitEnv } from "../lib/fixture.ts";
 import { goodTree, manifest } from "../lib/cargo-fixture.ts";
 import { repoRoot } from "../lib/repo.ts";
@@ -163,4 +163,16 @@ test("fails on an npm package with a known advisory and names the package and ad
 test("fails on a package.json that has no lock file to audit", () => {
   const root = policyTree("", { "modules/demo/clients/ts/package.json": '{ "name": "client", "private": true }\n' });
   assert.deepEqual(rules(checkDeps(root, { offline: true }).problems), ["modules/demo/clients/ts/package.json: deps.pnpm-audit"]);
+});
+
+test("the service package depends on no crate that bundles ggml; the worker may (isolate-speech-engine design 1)", () => {
+  // `cargo tree -p earful -e normal,build --prefix none` lines: a crate, its version, and for a path crate its folder.
+  const clean = "earful v0.1.2 (/repo/modules/earful/crates/earful)\nserde v1.0.230\nearful-engine-ipc v0.1.2 (/repo/x)\n";
+  assert.deepEqual(serviceGgmlProblems(clean), []);
+  const engine = `${clean}transcribe-cpp v0.6.0\ntranscribe-cpp-sys v0.6.0\n`;
+  assert.deepEqual(serviceGgmlProblems(engine), ["earful depends on transcribe-cpp-sys, which bundles ggml: only earful-transcribe may"]);
+  assert.match(serviceGgmlProblems(`${clean}whisper-rs-sys v0.14.1\n`).join(), /whisper-rs-sys, which bundles ggml/);
+  assert.match(serviceGgmlProblems(`${clean}llama-cpp-sys-2 v0.1.100\n`).join(), /llama-cpp-sys-2/);
+  // Each named once, however often the tree repeats it.
+  assert.equal(serviceGgmlProblems(`${engine}transcribe-cpp-sys v0.6.0\n`).length, 1);
 });
