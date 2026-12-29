@@ -264,8 +264,9 @@ push-blocking tests (`nightly-performance`).
     models folder created first and the Vulkan build given a temporary shader cache folder, so a running service's
     is not touched. A missing, changed or unlisted build, a missing or unreadable list in a release folder, or a
     build that does not report this version and protocol fails with `broken_install` ("Earful's install is broken:
-    …", "Reinstall Earful."); a listed CPU build that refuses to run here with `worker_unavailable` ("Earful's
-    speech engine cannot run on this system: …"); no `/proc` with `no_proc`. The service's own `version`,
+    …", "Reinstall Earful."); a listed CPU build that refuses to run here (its own refusal line, `SIGILL`, or a
+    system that will not execute it) with `worker_unavailable` ("Earful's speech engine cannot run on this system:
+    …"), any other failure of a listed build being a broken install; no `/proc` with `no_proc`. The service's own `version`,
     `protocol` and `cpu_features` stay beside the error. The mod's install check refuses a broken install ("The
     downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.") and the other two
     ("Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the
