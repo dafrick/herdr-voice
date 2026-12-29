@@ -220,7 +220,7 @@ function buildFolder(layout: "flat" | "nested", aws: string | null, engine: stri
 
 test("the build scripts are checked in both of cargo's build folder layouts, and missing output fails", () => {
   const bundled = "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n";
-  const expect = { awsLcSysVersion: "0.48.0" };
+  const expect = { awsLcSysVersion: "0.48.0", service: true };
   const check = (layout: "flat" | "nested", aws: string | null, engine: string | null) => {
     const build = buildFolder(layout, aws, engine);
     try {
@@ -239,6 +239,23 @@ test("the build scripts are checked in both of cargo's build folder layouts, and
   assert.match(buildScriptsProblems("/nonexistent/build", expect).join(), /found no aws-lc-sys/);
 });
 
+test("a build that makes only the worker is not asked for aws-lc-sys, which only the service links, but still for the engine", () => {
+  // The v3 and Vulkan builds make only earful-transcribe (isolate-speech-engine task 4.3), which has no TLS.
+  const worker = { awsLcSysVersion: "0.48.0", service: false };
+  const build = buildFolder("nested", null, "cargo:rustc-link-lib=static=transcribe\n");
+  try {
+    assert.deepEqual(buildScriptsProblems(build, worker), []);
+  } finally {
+    rmSync(build, { recursive: true });
+  }
+  assert.match(buildScriptsProblems("/nonexistent/build", worker).join(), /found no transcribe-cpp-sys/);
+  assert.doesNotMatch(buildScriptsProblems("/nonexistent/build", worker).join(), /aws-lc-sys/);
+  // The build that makes `earful` is asked for it as before.
+  assert.match(buildScriptsProblems("/nonexistent/build", { ...worker, service: true }).join(), /found no aws-lc-sys/);
+  assert.deepEqual(variantBinaries("v3").includes("earful"), false);
+  assert.deepEqual(variantBinaries("baseline").includes("earful"), true);
+});
+
 test("only the newest run of a build script counts, so a reused target folder still checks", () => {
   const build = buildFolder("nested", "cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto\n", "");
   try {
@@ -248,7 +265,7 @@ test("only the newest run of a build script counts, so a reused target folder st
     mkdirSync(join(old, "out"));
     writeFileSync(join(old, "run", "stdout"), "cargo:rustc-link-lib=static=aws_lc_0_47_0_crypto\n");
     utimesSync(join(old, "run", "stdout"), new Date(2020, 0, 1), new Date(2020, 0, 1));
-    assert.deepEqual(buildScriptsProblems(build, { awsLcSysVersion: "0.48.0" }), []);
+    assert.deepEqual(buildScriptsProblems(build, { awsLcSysVersion: "0.48.0", service: true }), []);
   } finally {
     rmSync(build, { recursive: true });
   }

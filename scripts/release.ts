@@ -313,29 +313,36 @@ export function bundledAwsLcLib(version: string): string {
   return `aws_lc_${version.replaceAll(".", "_")}_crypto`;
 }
 
-/** What the build scripts need to be checked against: the locked aws-lc-sys version. */
+/**
+ * What the build scripts need to be checked against: the locked aws-lc-sys version, and whether the build makes the
+ * service, the only package that links aws-lc-sys (the v3 and Vulkan builds make only the worker).
+ */
 export interface BuildScriptsExpect {
   awsLcSysVersion: string;
+  service: boolean;
 }
 
 /**
  * Checks the build scripts' output in `buildDir` (a target's `build` folder). Each check needs its output to be
  * there, so a missing or moved output fails rather than passes:
- * - aws-lc-sys's newest run must link its bundled AWS-LC (`static=aws_lc_<version>_crypto`) and must not report a
- *   system one;
+ * - in the build that makes the service, aws-lc-sys's newest run must link its bundled AWS-LC
+ *   (`static=aws_lc_<version>_crypto`) and must not report a system one;
  * - transcribe-cpp-sys's newest run must be there and must have built its bundled source.
  * Only the newest run of each counts, so a reused target folder with runs of an older crate version still checks.
  */
 export function buildScriptsProblems(buildDir: string, expect: BuildScriptsExpect): string[] {
   const units = existsSync(buildDir) ? buildScriptUnits(buildDir) : [];
   const problems: string[] = [];
-  const aws = newestRun(units, "aws-lc-sys");
-  if (!aws) problems.push(`found no aws-lc-sys build script output in ${buildDir}`);
-  else {
-    const text = readFileSync(aws.output, "utf8");
-    problems.push(...buildOutputProblems([{ crate: "aws-lc-sys", text }]));
-    const lib = bundledAwsLcLib(expect.awsLcSysVersion);
-    if (!text.split("\n").includes(`cargo:rustc-link-lib=static=${lib}`)) problems.push(`aws-lc-sys did not link its bundled AWS-LC (no static ${lib})`);
+  // Only the service links aws-lc-sys; a worker-only build's folder may still hold an older run, not its own.
+  if (expect.service) {
+    const aws = newestRun(units, "aws-lc-sys");
+    if (!aws) problems.push(`found no aws-lc-sys build script output in ${buildDir}`);
+    else {
+      const text = readFileSync(aws.output, "utf8");
+      problems.push(...buildOutputProblems([{ crate: "aws-lc-sys", text }]));
+      const lib = bundledAwsLcLib(expect.awsLcSysVersion);
+      if (!text.split("\n").includes(`cargo:rustc-link-lib=static=${lib}`)) problems.push(`aws-lc-sys did not link its bundled AWS-LC (no static ${lib})`);
+    }
   }
   const engine = newestRun(units, "transcribe-cpp-sys");
   if (!engine) problems.push(`found no transcribe-cpp-sys build script output in ${buildDir}`);
@@ -509,10 +516,11 @@ export function registryCratePath(cargoHome: string, name: string, version: stri
 }
 
 /** The build-script check for the release build in `buildDir`, failing the release on any problem. */
-function buildScriptsCheck(root: string, buildDir: string): void {
+function buildScriptsCheck(root: string, buildDir: string, variant: Variant): void {
   const lock = readFileSync(join(root, "modules", "earful", "Cargo.lock"), "utf8");
   const version = (name: string) => lockedVersion(lock, name) ?? fail(`${name} is not in Earful's Cargo.lock once`);
-  const problems = buildScriptsProblems(buildDir, { awsLcSysVersion: version("aws-lc-sys") });
+  const service = variantBinaries(variant).includes("earful");
+  const problems = buildScriptsProblems(buildDir, { awsLcSysVersion: version("aws-lc-sys"), service });
   if (problems.length) fail(`${problems.join("\n")}\n(after a crate bump, a reused target folder may need \`cargo clean\`)`);
 }
 
@@ -751,7 +759,7 @@ export function earfulBuild(root: string, variant: Variant, runner: CommandRunne
   const out = builtBinary(root, arch, variant);
   mkdirSync(join(out, ".."), { recursive: true });
   const buildDir = join(targetDir, `${arch}-unknown-linux-gnu`, "release", "build");
-  buildScriptsCheck(root, buildDir);
+  buildScriptsCheck(root, buildDir, variant);
   instructionScan(buildDir, arch, variant);
   if (variant === "baseline") {
     copyFileSync(join(targetDir, `${arch}-unknown-linux-gnu`, "release", "earful"), out);
