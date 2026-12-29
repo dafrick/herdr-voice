@@ -14,6 +14,7 @@ use earful::session::{ModelFiles, testmode};
 use earful::transcribe::{
     CancelToken, CheckedFile, Language, Request, Script, Transcriber, Transcript, Vad,
 };
+use earful::worker::vulkan::{ShaderCache, environment};
 use earful::worker::{Build, Builds, Policy, Setup, WorkerTranscriber};
 use serde_json::{Value, json};
 
@@ -35,7 +36,7 @@ fn models_dir() -> PathBuf {
 }
 
 /// The file of `role` (`tiny`, `base` or `vad`) in the model folder; panics with its name when it is missing.
-fn model(role: &str) -> PathBuf {
+pub fn model(role: &str) -> PathBuf {
     model_in(&models_dir(), role)
 }
 
@@ -55,7 +56,7 @@ fn fixtures() -> PathBuf {
 }
 
 /// A fixture's samples, 16 kHz mono, in [-1, 1].
-fn fixture(name: &str) -> Vec<f32> {
+pub fn fixture(name: &str) -> Vec<f32> {
     let mut r = hound::WavReader::open(fixtures().join(name)).unwrap();
     assert_eq!(r.spec().sample_rate, 16_000);
     r.samples::<i16>()
@@ -64,7 +65,7 @@ fn fixture(name: &str) -> Vec<f32> {
 }
 
 /// The release engine worker, which `just perf-run` builds.
-fn worker_binary() -> PathBuf {
+pub fn worker_binary() -> PathBuf {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/model-worker/earful-transcribe");
     assert!(
@@ -77,7 +78,7 @@ fn worker_binary() -> PathBuf {
 
 /// The transcriber the release service uses: Earful's policy over the release worker, with the service's thread
 /// count and the model folder as its models folder.
-fn worker() -> Arc<WorkerTranscriber> {
+pub fn worker() -> Arc<WorkerTranscriber> {
     Arc::new(
         WorkerTranscriber::new(Setup {
             builds: Ok(Builds::cpu_only(Build::new(worker_binary(), vec![]))),
@@ -90,6 +91,46 @@ fn worker() -> Arc<WorkerTranscriber> {
         })
         .unwrap(),
     )
+}
+
+/// The transcriber of a service that runs on the GPU: the release Vulkan worker (`target/vulkan-worker/`), with its
+/// shader cache folder under `cache_home`, else the release CPU worker, as Earful's choice plans them when the GPU is
+/// asked for. A run that falls back to the CPU fails where it checks [`on_gpu`].
+fn vulkan_worker(cache_home: &Path) -> Arc<WorkerTranscriber> {
+    let cache = ShaderCache::new(cache_home, env!("CARGO_PKG_VERSION")).unwrap();
+    let folder = cache.folder();
+    let gpu = Build {
+        args: vec!["--shader-cache".into(), folder.clone().into()],
+        env: environment(|name| std::env::var_os(name), &folder),
+        cache: Some(cache),
+        ..Build::new(crate::worker::vulkan_binary(), vec![])
+    };
+    Arc::new(
+        WorkerTranscriber::new(Setup {
+            builds: Ok(Builds {
+                gpu: Some(gpu),
+                cpu: Build::new(worker_binary(), vec![]),
+                gpu_asked: true,
+                forced: true,
+            }),
+            models: models_dir(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            policy: Policy::Engine,
+            clock: Arc::new(earful::worker::clock::RealClock::new()),
+            log: Arc::new(|line: &str| eprintln!("{line}")),
+            threads: None,
+        })
+        .unwrap(),
+    )
+}
+
+/// Fails unless `t`'s worker ran on the GPU: a measurement on the CPU would pass for a GPU one.
+fn on_gpu(t: &WorkerTranscriber) {
+    assert_eq!(
+        t.on(),
+        earful_proto::types::Backend::Vulkan,
+        "the Vulkan worker did not run on the GPU"
+    );
 }
 
 /// [`worker`] as the session sees it.
@@ -220,10 +261,9 @@ fn load_once(
     load_sample(role, first, warm)
 }
 
-/// Transcription time over audio length, warm, on each fixture.
-fn rtf(role: &str) -> f64 {
+/// Transcription time over audio length, warm, on each fixture, in `t`'s worker.
+fn rtf(role: &str, t: Arc<dyn Transcriber>) -> f64 {
     let whisper = model(role);
-    let t = transcriber();
     let mut samples = Vec::new();
     for name in RTF_FIXTURES {
         let audio = fixture(name);
@@ -250,8 +290,20 @@ fn rtf_tiny_and_base() {
     if !metric::enabled() {
         return;
     }
-    metric::record("rtf.tiny", rtf("tiny"));
-    metric::record("rtf.base", rtf("base"));
+    metric::record("rtf.tiny", rtf("tiny", transcriber()));
+    metric::record("rtf.base", rtf("base", transcriber()));
+}
+
+/// base's real-time factor on the GPU, in the release Vulkan worker.
+#[test]
+fn rtf_base_vulkan() {
+    if !metric::enabled() || !crate::worker::gpu() {
+        return;
+    }
+    let home = crate::svc_common::scratch::Scratch::new("perf-rtf-vulkan");
+    let t = vulkan_worker(&home);
+    metric::record("rtf.base.vulkan", rtf("base", t.clone()));
+    on_gpu(&t);
 }
 
 /// The peak resident memory of process `pid` (`self` for this one), in MiB.
@@ -284,6 +336,12 @@ fn peak_process(exe: &Path) -> Command {
 /// Stop to `event.result` through the service, with `speech.wav` as the microphone and `role`'s model, warm, in
 /// `t`'s worker.
 async fn stop_to_text_ms(role: &str, t: Arc<WorkerTranscriber>) -> f64 {
+    median(stop_to_text_samples(role, t, MODEL_SAMPLES).await)
+}
+
+/// Stop to `event.result` of `count` dictations in a row, as [`stop_to_text_ms`] does them, each sample in order:
+/// the first is the first dictation of `t`'s worker, the others are warm.
+async fn stop_to_text_samples(role: &str, t: Arc<WorkerTranscriber>, count: usize) -> Vec<f64> {
     let whisper = model(role);
     let vad = model("vad");
     t.preload(&CheckedFile::unchecked(&whisper));
@@ -313,7 +371,7 @@ async fn stop_to_text_ms(role: &str, t: Arc<WorkerTranscriber>) -> f64 {
     )
     .await;
     let mut samples = Vec::new();
-    for _ in 0..MODEL_SAMPLES {
+    for _ in 0..count {
         id += 1;
         let reply = call(&mut ws, id, "dictation.start", json!({"sink": "return"})).await;
         let session = reply["result"]["id"]
@@ -337,7 +395,27 @@ async fn stop_to_text_ms(role: &str, t: Arc<WorkerTranscriber>) -> f64 {
         );
         until_status(&mut ws, &mut id, |s| s["sessions"] == json!([])).await;
     }
-    median(samples)
+    samples
+}
+
+/// base on the GPU through the service, in the release Vulkan worker: the first dictation of each new worker, its
+/// shader cache folder empty (`.cold`, design 8), and the one after it (warm). A new worker and folder per sample.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_to_text_ms_base_vulkan_cold_and_warm() {
+    if !metric::enabled() || !crate::worker::gpu() {
+        return;
+    }
+    let (mut cold, mut warm) = (Vec::new(), Vec::new());
+    for i in 0..MODEL_SAMPLES {
+        let home = crate::svc_common::scratch::Scratch::new(&format!("perf-vulkan-{i}"));
+        let t = vulkan_worker(&home);
+        let samples = stop_to_text_samples("base", Arc::clone(&t), 2).await;
+        on_gpu(&t);
+        cold.push(samples[0]);
+        warm.push(samples[1]);
+    }
+    metric::record("stop_to_text_ms.base.vulkan.cold", median(cold));
+    metric::record("stop_to_text_ms.base.vulkan", median(warm));
 }
 
 #[tokio::test(flavor = "multi_thread")]
