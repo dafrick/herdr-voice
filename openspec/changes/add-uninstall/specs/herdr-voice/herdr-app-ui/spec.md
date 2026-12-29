@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: Uninstall from the palette
-The system SHALL offer "Voice: uninstall" in the palette. It SHALL ask once, with the question "Also delete Earful
-and its speech models?" (no by default), then remove what the mod made, say what it removed and what it left, and
+The system SHALL offer "Voice: uninstall" in the palette. It SHALL ask once, with the question "Also delete Earful,
+its speech models and its log?" (no by default), then remove what the mod made, say what it removed and what it left, and
 delete the mod's own folder last. A copy of a layout shown when it runs SHALL first give way to the layout the
 person used before.
 

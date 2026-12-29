@@ -322,7 +322,7 @@ test.describe("J1.8 Without the mic", () => {
     });
     await journey.you("palette-uninstall-not-here", "You open the palette and choose “Voice: uninstall”", () => palette(herdr, "Voice: uninstall"));
     await journey.outcome("uninstall-asks-not-here", "The uninstall dialog asks its question there too; herdr reports no error", async () => {
-      await expect(herdr).toShowInMod("herdr-voice/uninstall", "Also delete Earful and its speech models?");
+      await expect(herdr).toShowInMod("herdr-voice/uninstall", "Also delete Earful, its speech models and its log?");
       await expect(herdr).toReportNoErrors();
     });
     await journey.you("cancel-uninstall-not-here", "You press Esc: nothing is removed", async () => {
