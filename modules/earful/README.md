@@ -158,17 +158,12 @@ on `127.0.0.1`, and a client needs the token in `connection.json` (0600, in a 07
 last result's text is kept in `last.json` until you log out or clear it (`result.clear`). Text leaves your machine
 only if you turn on a remote cleanup provider yourself; none is built yet.
 
-**The speech engine runs in a sandbox.** Whisper runs in a separate process, `earful-transcribe`, which gets the
-audio and the checked model file from the service and nothing else. It cannot reach the network, start programs,
-signal other processes or write files (the GPU build only its shader cache), and, where the kernel has Landlock
-(`earful version --json` shows `reads` in each build's `sandbox.confined`), it cannot read anything but your models
-folder and, on the GPU, what the driver needs. Without Landlock, Earful still runs the catalogue's models on the
-CPU, with no network and no file it can write, but the engine could read your files; it logs a warning, and it does
-not use the GPU. If the engine crashes or hangs, you lose only that dictation (on the GPU, Earful transcribes it
-again on the CPU, sets `backend = "cpu"` and says so). The service itself cannot be read through `/proc` by your
-other programs. `earful version --json` lists, under `worker`, each engine build this install has and the sandbox
-it gets; it fails with `broken_install` when a build is missing, changed or not of this version (reinstall
-Earful), and with `worker_unavailable` when this system lacks what the engine needs, such as seccomp.
+**The speech engine is locked down.** Earful turns speech into text in a separate helper program that cannot go
+online, run other programs or change your files. If it crashes, you lose only that one dictation, and the next one
+works. If a crash happens on the graphics card, Earful redoes that dictation on the processor and tells you. On a
+system that lacks some of the safety features this needs, Earful still works, but uses only the processor and
+protects your files less; its log says so. Technical details:
+[`docs/architecture.md`](../../docs/architecture.md).
 
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
 other host, also after a redirect).
