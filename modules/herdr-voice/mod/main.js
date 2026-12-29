@@ -38,7 +38,7 @@ import {
   theme,
   window as appWindow,
 } from "herdr";
-import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, failureText, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
+import { BARS, Control, DURATION, NO_MESSAGE, NOTICES_KEY, TEXT_PX, awaitCancel, drawnWhenHidden, hiddenForm, noticeDue, noticeForm, orphaned, outcomeForm, startFailure, targetOf, toastAction, toastClick, toastFor } from "./lib/control.js";
 import { CLIENT_NAME, ConnectError, TimeoutError, connectEarful, helloTime, resolveEarful, serviceState, setupMessage, withTimeout } from "./lib/earful.js";
 import { JOURNEY } from "./lib/journey.js";
 import { pinnedVersion } from "./lib/install.js";
@@ -617,7 +617,7 @@ class Mic {
     if (e?.is?.(ERROR.target_not_found)) return { kind: "note", level: "info", text: "Focus a terminal to dictate" };
     if (e?.is?.(ERROR.error_model)) return { kind: "note", level: "error", text: "No speech model installed", action: { label: "Set up", command: "setup" }, badge: "error" };
     if (e?.is?.(ERROR.sink_unavailable)) return { kind: "note", level: "error", text: "This Earful can't type into herdr", badge: "error" };
-    const failure = failureText("Couldn't start dictation", typeof data.detail === "string" ? data.detail : e?.message);
+    const failure = startFailure(e);
     return { kind: "note", level: "error", text: "Couldn't start dictation", action: { label: "Show", command: "show" }, badge: "error", failure };
   }
 
