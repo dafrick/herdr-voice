@@ -107,10 +107,18 @@ export interface Script {
    */
   gpu_worker?: {
     devices: { kind: string; name: string; description: string }[];
-    faults?: { at: "start" | "load" | "run" | "shutdown"; fault: "abort" | "hang" | "exit"; unless?: string }[];
+    faults?: WorkerFault[];
     start_until?: string;
   };
+  /**
+   * The CPU speech engine worker's cues (Earful's `worker`): `faults` makes it crash (`{at: "run", fault: "abort"}`),
+   * and a fault's `unless` gate, once released, lets the next worker through.
+   */
+  worker?: { faults?: WorkerFault[]; start_until?: string };
 }
+
+/** A fault of a test-mode speech engine worker, at its step; skipped once the gate `unless` is released. */
+export type WorkerFault = { at: "start" | "load" | "run" | "shutdown"; fault: "abort" | "hang" | "exit"; unless?: string };
 
 /** A tone as a 16 kHz mono WAV: steady levels, so the meter holds still and screenshots settle. Synthetic. */
 export function toneWav(seconds: number, amplitude = 0.3, hz = 220): Buffer {

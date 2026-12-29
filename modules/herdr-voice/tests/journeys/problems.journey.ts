@@ -2,14 +2,14 @@
 // "Starting state", "Discarded and no-microphone states", "Notifications in the control", "Choosing a microphone",
 // "Mod uses only Earful's public interface"; Earful's dictation-session spec "Input device", scenario "Mic unplugged
 // while recording"). Earful's test mode scripts the machine: no input device, a device that fails to open, no
-// installed model, a model that fails, a service that dies while recording, a picked microphone that is missing, one
+// installed model, a model that fails, a speech engine that crashes, a service that dies while recording, a picked microphone that is missing, one
 // that is unplugged, and a default microphone that hears nothing while a headset does.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "../../../../scripts/journeys/journey.ts";
 import { earfulBinDir } from "../../../../scripts/journeys/lib/earful.ts";
 import type { Earful, Herdr, Journey } from "../../../../scripts/journeys/journey.ts";
-import { agentReady, clickMic, floatBounds, mod, options, popup } from "./helpers.ts";
+import { agentReady, clickMic, floatBounds, mod, options, popup, servicePid } from "./helpers.ts";
 
 test.use({ journeyOptions: options });
 
@@ -69,6 +69,46 @@ test.describe("J1.4 Microphone, model and service problems", () => {
     await journey.outcome("model-failed", "The mic says it couldn't transcribe, with Show", async () => {
       await expect(herdr).toShowInMod(mod, "Couldn't transcribe");
       await expect(herdr).toShowInMod(mod, "Show");
+    });
+  });
+
+  test("The speech engine crashes", async ({ herdr, journey, earful }) => {
+    // isolate-speech-engine design 10 and 12, task 6.2: the engine runs in a worker process of its own, which aborts
+    // while it transcribes (the scripted worker's fault). Only that dictation fails: the service keeps running, and
+    // the next dictation gets a new worker, which the released gate lets through.
+    await earful.start({
+      audio: await tone(earful),
+      transcripts: [{ result: "text", text: "Works again", delay_ms: 300 }],
+      worker: { faults: [{ at: "run", fault: "abort", unless: "engine-mended" }] },
+    });
+    const terminal = await agentReady(herdr, journey);
+    const pid = servicePid(earful);
+    if (!pid) throw new Error("no service runs");
+    await press(herdr, journey);
+    await journey.check("recording", "The mic grows into × · level meter · ■ and records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("finish-engine-crash", "You speak, then press Ctrl+Space again; the speech engine crashes while it transcribes", { branch: "speech engine crashes" }, () => herdr.key("space", "Control_L"));
+    await journey.outcome("engine-crashed", "The mic says it couldn't transcribe, with Show; nothing is typed, and Earful still runs", async () => {
+      await expect(herdr).toShowInMod(mod, "Couldn't transcribe");
+      await expect(herdr).toShowInMod(mod, "Show");
+      await expect(herdr).not.toShowInTerminal(terminal, "sent:");
+      // The worker really crashed (it says so before it aborts), and the service it ran under still runs.
+      expect(earful.diagnostics()).toContain("test fault: abort at run");
+      expect(servicePid(earful)).toBe(pid);
+    });
+    await journey.you("press-key-after-crash", "You press Ctrl+Space again", async () => {
+      earful.release("engine-mended");
+      await herdr.key("space", "Control_L");
+    });
+    await journey.check("recording-after-crash", "The mic records", async () => {
+      await expect(herdr).toShowInMod(mod, "recording");
+    });
+    await journey.you("finish-after-crash", "You speak, then press Ctrl+Space", () => herdr.key("space", "Control_L"));
+    await journey.outcome("inserted-after-crash", "A new speech engine transcribes it: the text is in the agent's input", async () => {
+      await expect(herdr).toShowInTerminal(terminal, "> Works again");
+      await expect(herdr).toShowInMod(mod, "inserted");
+      expect(servicePid(earful)).toBe(pid);
     });
   });
 
