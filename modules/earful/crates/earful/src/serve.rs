@@ -114,7 +114,10 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
     let runtime_dir = Some(paths.runtime_dir.clone());
     match engine {
         Engine::System => Ok(Parts {
-            deps: Deps::system(runtime_dir),
+            deps: Deps {
+                transcriber: release_worker(paths)?,
+                ..Deps::system(runtime_dir)
+            },
             catalogue: None,
             version: None,
             backends: None,
@@ -153,6 +156,30 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
             })
         }
     }
+}
+
+/// The speech engine worker of this install (isolate-speech-engine design 5, 9): its builds pinned now, before the
+/// service serves, and chosen by `EARFUL_VARIANT` and `backend` (the config's own errors are `serve`'s to report,
+/// after this). A broken install is logged here and ends each dictation with `error_internal`.
+fn release_worker(paths: &Paths) -> io::Result<std::sync::Arc<dyn crate::transcribe::Transcriber>> {
+    let backend =
+        config::load(&paths.config_file).map_or_else(|_| Default::default(), |c| c.backend);
+    let forced = std::env::var(crate::variant::OVERRIDE_ENV)
+        .ok()
+        .and_then(|v| crate::variant::Variant::parse(&v));
+    let exe = std::env::current_exe()?;
+    let setup = crate::worker::choice::setup(
+        &exe,
+        paths.models_dir.clone(),
+        forced,
+        backend,
+        crate::worker::vulkan::cache_home().as_deref(),
+        |name| std::env::var_os(name),
+        std::sync::Arc::new(|line: &str| eprintln!("{line}")),
+    );
+    Ok(std::sync::Arc::new(crate::worker::WorkerTranscriber::new(
+        setup,
+    )?))
 }
 
 fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {

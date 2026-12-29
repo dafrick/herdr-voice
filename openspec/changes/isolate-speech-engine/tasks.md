@@ -172,9 +172,10 @@ push-blocking tests (`nightly-performance`).
     (`worker::locate`); a test-mode build takes another from `EARFUL_TEST_WORKER`, which the service tests set to
     `target/test-worker/`. Tested in `tests/worker_client.rs` (the model loaded once across dictations, silence never
     reaching the worker, a crash starting another) and `tests/sessions.rs` (a crash ends only its dictation)
-  - Left for this task: the release `serve` still runs the in-process engine. Its switch needs the worker in the
-    release tarball and the Nix package (5.1, 5.2) and the choice of the v3 and Vulkan workers (4.3); switched before
-    them, a release would find no worker, and a GPU build would run on the CPU
+  - The release `serve` runs the worker (`worker::choice::setup`, from `serve`): the builds of its install pinned
+    at start, before it serves, the plan logged, `Policy::Engine`; a broken install is logged at start and each
+    dictation ends with `error_internal` (4.5). Tested in `worker::choice` (the chosen build runs as the file
+    hashed at start; a broken install logged and refusing every build)
 - [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
@@ -245,8 +246,9 @@ push-blocking tests (`nightly-performance`).
     changes and before and after a model outside the catalogue, and at any start whose marker names no catalogue
     model; `hello`'s `backend` from the transcriber, and "whisper runs on the GPU" logged once a load lands there. Tested with the test-mode worker,
     whose script can now list GPUs in `ready` and answers `vulkan` for a load onto one
-  - Left for part 3: the release `serve` starting the worker (`choice` and `builds` called from `serve`), which
-    waits for 5.1 and 5.2 to install the worker builds, and the CPU features each build was built for (design 13).
+  - Part 3: the release `serve` starts the worker (`choice::setup`, 4.1's note). Left: the CPU features each build
+    was built for (design 13), with the service's own variants and their hand-over (`variant::start`) gone from
+    the release, and `gpu_support` from the install's Vulkan worker build instead of the service's.
     The GPU crash to CPU is done (4.2, 4.8)
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
@@ -270,7 +272,15 @@ push-blocking tests (`nightly-performance`).
     details say what is missing."). The release smoke test requires the worker pinned (through the dev shell's loader it finds
     none, as expected); the journeys' tarball has the list. Tests in `tests/install.rs`, `worker::report`,
     `release.test.ts` and `setup.test.ts`
-  - Left: `error_model` and `error_internal` for dictations, with the release `serve` (4.3's part 3)
+  - Part 2 (with the release `serve` on the worker): `TranscribeError::Install` for a broken install, which ends
+    the dictation with `error_internal` and the detail "Earful's install is broken: …; reinstall Earful": no build
+    to start (the pinning's refusal, or no worker found), a worker that cannot be started, and one of another
+    version or protocol at `ready`. A listed worker that stops before `ready` (it refuses to run on this machine)
+    is `TranscribeError::Unavailable`, also `error_internal`, with "Earful's speech engine cannot run on this
+    system: …" and no advice to reinstall. Engine failures stay `error_model`. Tested in `tests/sessions.rs` (a
+    worker that cannot start), `tests/worker_client.rs` (both kinds), `tests/install.rs` (the release `serve`, also
+    handed over to `libexec/earful-v3`, pins at start and logs a broken install before it listens) and the
+    transcriber's unit tests
 - [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
 - [x] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the

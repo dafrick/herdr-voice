@@ -1487,6 +1487,34 @@ fn a_dictation_runs_in_the_worker_and_a_crash_there_ends_only_that_one() {
 }
 
 #[test]
+fn a_broken_install_ends_the_dictation_with_error_internal_and_asks_to_reinstall() {
+    // A worker that cannot start (here none at the path the service has) is not the model's fault, and setup cannot
+    // fix it (isolate-speech-engine design 10a): error_internal, with a detail that says to reinstall.
+    let mut env = TestEnv::new("ses-broken-install");
+    let file = env.root.join("ses-script.json");
+    fs::write(&file, json!({"version": 1}).to_string()).unwrap();
+    let missing = env.root.join("no-such-worker");
+    let info = env.serve_with_env(
+        &["--test-script", file.to_str().unwrap()],
+        &[("EARFUL_TEST_WORKER", missing.as_os_str())],
+    );
+    rt().block_on(async {
+        let mut ws = connect_hello(&info).await;
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        let outcome = idle(&mut ws).await;
+        assert_eq!(outcome["code"], "error_internal", "{outcome}");
+        let detail = outcome["detail"].as_str().unwrap_or_default();
+        assert!(
+            detail.starts_with("Earful's install is broken: "),
+            "{detail}"
+        );
+        assert!(detail.contains("no-such-worker"), "{detail}");
+        assert!(detail.ends_with("; reinstall Earful"), "{detail}");
+    });
+}
+
+#[test]
 fn a_gpu_crash_retries_the_dictation_on_the_cpu_saves_backend_cpu_and_notes_it() {
     // Test mode's GPU worker (`gpu_worker`) crashes at its first job (isolate-speech-engine design 9, task 4.8): the
     // dictation is transcribed again by the CPU worker, `backend = "cpu"` is saved, and its outcome carries

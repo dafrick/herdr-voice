@@ -449,6 +449,15 @@ pub(super) async fn run(
             end(&inner, &id, Ending::code(OutcomeCode::Cancelled), notes);
             return;
         }
+        Ok(Err(err @ (TranscribeError::Install(_) | TranscribeError::Unavailable(_)))) => {
+            end(
+                &inner,
+                &id,
+                Ending::detail(OutcomeCode::ErrorInternal, err.to_string()),
+                notes,
+            );
+            return;
+        }
         Ok(Err(err)) => {
             end(
                 &inner,

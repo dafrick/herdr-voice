@@ -298,6 +298,12 @@ pub enum TranscribeError {
     Inference(String),
     /// The request was cancelled through its [`CancelToken`]; there is no result.
     Cancelled,
+    /// Earful's install is broken (isolate-speech-engine design 10a): no worker build, one that cannot start, one
+    /// that is not its listed build, or one of another version. Not the model's fault, and setup cannot fix it.
+    Install(String),
+    /// The listed worker cannot run on this machine: it stopped before `ready` (seccomp or Landlock missing, a CPU
+    /// it cannot use). Reinstalling does not help (design 10a, #234 review).
+    Unavailable(String),
 }
 
 impl std::fmt::Display for TranscribeError {
@@ -308,6 +314,10 @@ impl std::fmt::Display for TranscribeError {
             }
             Self::Inference(message) => write!(f, "transcription failed: {message}"),
             Self::Cancelled => f.write_str("transcription cancelled"),
+            Self::Install(why) => write!(f, "Earful's install is broken: {why}; reinstall Earful"),
+            Self::Unavailable(why) => {
+                write!(f, "Earful's speech engine cannot run on this system: {why}")
+            }
         }
     }
 }
