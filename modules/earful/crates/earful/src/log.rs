@@ -226,7 +226,7 @@ mod tests {
     use std::time::Duration;
 
     fn at(secs: u64) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(secs)
+        UNIX_EPOCH + Duration::from_secs(secs) // timing: a fixed instant to format, not a wait
     }
 
     #[test]

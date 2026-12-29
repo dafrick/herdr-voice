@@ -18,6 +18,9 @@ One `## <version>` section per release, exactly the version (no date). The secti
 - A broken install is reported as one: Earful asks you to reinstall it, and the herdr-voice mod refuses to install
   a broken download, instead of failing later.
 - No other program of yours can read Earful's memory, such as your dictated text or its access token.
+- You can see why something failed: Earful keeps a small log at `~/.local/state/earful/earful.log`, without anything
+  you said. Before, its messages were lost when the herdr-voice mod started it. When you uninstall herdr-voice
+  and also delete Earful, the log goes too.
 - A model download from a server that sends too much data is always refused; before, it was sometimes installed.
   When a server sends a whole model but never ends the download, Earful installs it once the download times out
   (up to about two minutes) instead of right away.
@@ -33,6 +36,8 @@ One `## <version>` section per release, exactly the version (no date). The secti
   there, to each build), and fails with `broken_install` (a build missing, changed or not of this version),
   `worker_unavailable` (this system lacks what the engine needs, such as seccomp) or `no_proc`; a dictation then
   ends with `error_internal`.
+- The log is `$XDG_STATE_HOME/earful/earful.log` (0600, moved to `earful.log.1` past 1 MiB), each line with the UTC
+  time in front; `earful version --json` names it as `log`.
 - The service is not dumpable, so other processes of the same user cannot open its `/proc/<pid>/mem` or `environ`.
 
 ## 0.1.2
