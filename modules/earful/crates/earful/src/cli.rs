@@ -405,8 +405,8 @@ fn version() -> Result<Output, Failure> {
             Problem::Unavailable(why) => Failure::new(
                 "worker_unavailable",
                 format!("Earful's speech engine cannot run on this system: {why}"),
-                "Reinstalling will not help: the speech engine needs a Linux kernel with seccomp and a CPU it was \
-                 built for, and the message says what failed.",
+                "Reinstalling will not help: the message says what this system lacks for the speech engine (a \
+                 kernel feature such as seccomp, a CPU it was built for, or a folder it may run programs from).",
             ),
             Problem::NoProc => Failure::new(
                 "no_proc",

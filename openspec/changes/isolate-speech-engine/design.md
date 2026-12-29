@@ -594,14 +594,17 @@ build together by then could have replaced `earful`. At start, the service:
   `libexec/` found it), a listed build that is missing, a hash that differs, and a worker build in the folder that
   the list does not name. `earful version --json` reports it and exits with an error (`broken_install`), so the
   mod's install check refuses such a release with a message to reinstall (task 4.5); a dictation ends with
-  `error_internal`. A listed build that refuses to run on this machine (seccomp or Landlock missing, a CPU it
-  cannot use) is not a broken install, since reinstalling cannot help: `version --json` says the speech engine
-  cannot run on this system (`worker_unavailable`);
+  `error_internal`. A listed build that refuses to run on this machine is not a broken install, since
+  reinstalling cannot help: its own last line "earful-transcribe: refusing to run: …" (seccomp or Landlock
+  missing), `SIGILL` (a CPU it cannot use), or a system that will not execute it (a `noexec` mount, no execute
+  permission). `version --json` says the speech engine cannot run on this system (`worker_unavailable`); any other
+  failure of a listed build is a broken install;
 - **runs the development and `cargo install` layout unpinned** (shown to the owner, who raised no objection): the
   worker next to `earful` has no list, so whatever `earful-transcribe` is there runs, and `earful version --json`
   says the worker is not pinned. A folder that has a list is checked in every layout, and the development layout
-  is refused where a release folder before it (`libexec/`, `../libexec/earful/`) holds worker builds or their
-  list, so a worker moved next to `earful` beside them does not run unpinned.
+  is refused wherever a release folder before it (`libexec/`, `../libexec/earful/`) is there, whatever it holds,
+  or cannot be looked at, so a worker moved next to `earful` beside one does not run unpinned. Neither Cargo's
+  `target/<profile>/` nor `cargo install` has one.
 
 The message list (names illustrative; the code decides the spelling):
 

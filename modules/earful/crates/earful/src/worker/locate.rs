@@ -82,14 +82,13 @@ fn is_release_folder(folder: Option<&Path>) -> bool {
     }
 }
 
-/// Whether `folder` holds a release's worker builds or their list.
-fn holds_release_builds(folder: &Path) -> bool {
-    folder.join(super::pin::LIST).exists()
-        || std::fs::read_dir(folder).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|e| e.file_name().to_str().is_some_and(super::pin::is_build))
-        })
+/// Whether a release folder is there, from `try_exists`: any error but "not found" counts as there, so a folder
+/// that cannot be looked at refuses the development layout rather than let it run unpinned.
+fn counts_as_there(exists: std::io::Result<bool>) -> bool {
+    match exists {
+        Ok(there) => there,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// The places a worker is looked for, in order, for the service at `exe`: `libexec/` next to it (the release
@@ -122,16 +121,17 @@ fn find(exe: &Path) -> Result<(PathBuf, usize), String> {
             let looked: Vec<String> = places.iter().map(|p| p.display().to_string()).collect();
             format!("{WORKER} is missing (looked for {})", looked.join(", "))
         })?;
-    // The development layout only where no release folder before it holds builds or their list: a worker moved
-    // next to `earful` beside them is not run unpinned (design 5, #234 review).
+    // The development layout only where no release folder before it is there (`libexec/`, `../libexec/earful/`),
+    // whatever it holds: a worker moved next to `earful` beside one is not run unpinned (design 5, #234 reviews).
+    // Neither Cargo's `target/<profile>/` nor `cargo install` has one.
     if i + 1 == places.len() {
         let release = places[..i]
             .iter()
             .filter_map(|p| p.parent())
-            .find(|folder| holds_release_builds(folder));
+            .find(|folder| counts_as_there(folder.try_exists()));
         if let Some(folder) = release {
             return Err(format!(
-                "{} holds the worker builds or their list, but not {WORKER}",
+                "{} is there, so this is a release, but it has no {WORKER}",
                 folder.display()
             ));
         }
@@ -239,32 +239,70 @@ mod tests {
     }
 
     #[test]
-    fn the_development_layout_is_refused_beside_a_release_folder_with_a_list_or_builds() {
-        // A worker moved next to `earful` while `libexec/` keeps the list or other builds is not a development
-        // build: it is refused, never run unpinned (#234 review).
+    fn the_development_layout_is_refused_wherever_a_release_folder_is_there() {
+        // A worker next to `earful` while a `libexec/` (or `../libexec/earful/`) is there is not a development build,
+        // whatever that folder holds: the list, other builds, only the service's variants, or nothing. It is refused,
+        // never run unpinned (#234 reviews). Neither Cargo's `target/<profile>/` nor `cargo install` has one.
         for (name, beside) in [
-            ("list", "libexec/earful-transcribe.sha256"),
-            ("build", "libexec/earful-transcribe-v3"),
+            ("list", Some("libexec/earful-transcribe.sha256")),
+            ("build", Some("libexec/earful-transcribe-v3")),
+            ("variants", Some("libexec/earful-v3")),
+            ("empty", None),
         ] {
             let tarball = Scratch::new(&format!("earful-locate-mixed-{name}"));
             place(&tarball, "earful-transcribe");
-            place(&tarball, beside);
+            std::fs::create_dir_all(tarball.join("libexec")).unwrap();
+            if let Some(beside) = beside {
+                place(&tarball, beside);
+            }
             let error = installed(&tarball.join("earful")).unwrap_err();
-            assert!(
-                error.contains(&tarball.join("libexec").display().to_string()),
-                "{error}"
+            assert_eq!(
+                error,
+                format!(
+                    "{} is there, so this is a release, but it has no earful-transcribe",
+                    tarball.join("libexec").display()
+                ),
+                "{name}"
             );
-            assert!(error.contains("not earful-transcribe"), "{error}");
         }
         let nix = Scratch::new("earful-locate-mixed-nix");
         place(&nix, "bin/earful-transcribe");
-        place(&nix, "libexec/earful/earful-transcribe.sha256");
+        std::fs::create_dir_all(nix.join("libexec/earful")).unwrap();
         assert!(installed(&nix.join("bin/earful")).is_err());
-        // An empty `libexec/` (or one with only the service's own variants) leaves a development build alone.
-        let cargo = Scratch::new("earful-locate-mixed-none");
-        place(&cargo, "earful-transcribe");
-        place(&cargo, "libexec/earful-v3");
-        assert!(!installed(&cargo.join("earful")).unwrap().needs_list());
+    }
+
+    #[test]
+    fn a_release_folder_that_cannot_be_looked_at_counts_as_there() {
+        // Fails closed: any error but "not found" is a release folder.
+        assert!(counts_as_there(Ok(true)));
+        assert!(!counts_as_there(Ok(false)));
+        assert!(counts_as_there(Err(
+            std::io::ErrorKind::PermissionDenied.into()
+        )));
+        assert!(!counts_as_there(Err(std::io::ErrorKind::NotFound.into())));
+        // The Nix layout's `libexec/` made unreadable, the worker next to `bin/earful` (as root every folder can be
+        // looked into, so this part is skipped there).
+        let nix = Scratch::new("earful-locate-unreadable");
+        place(&nix, "bin/earful-transcribe");
+        place(&nix, "libexec/earful/earful-transcribe.sha256");
+        let mode = |m| {
+            std::fs::set_permissions(
+                nix.join("libexec"),
+                std::os::unix::fs::PermissionsExt::from_mode(m),
+            )
+            .unwrap()
+        };
+        mode(0o000);
+        let blocked = nix.join("libexec/earful").try_exists().is_err();
+        let found = installed(&nix.join("bin/earful"));
+        mode(0o755);
+        if blocked {
+            assert!(
+                found
+                    .unwrap_err()
+                    .ends_with("but it has no earful-transcribe")
+            );
+        }
     }
 
     #[test]

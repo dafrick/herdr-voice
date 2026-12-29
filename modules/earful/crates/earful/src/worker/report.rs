@@ -6,6 +6,7 @@
 
 use std::ffi::OsString;
 use std::io::Read;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -64,8 +65,12 @@ pub fn outcome(
     stderr: &[u8],
     version: &str,
 ) -> Result<Outcome, Problem> {
-    let why = match status {
-        None => format!("it does not report within {} seconds", WITHIN.as_secs()),
+    // Whether it said, in its own words, that it cannot run on this machine; else why it did not report.
+    let (here, why) = match status {
+        None => (
+            false,
+            format!("it does not report within {} seconds", WITHIN.as_secs()),
+        ),
         Some(status) if status.success() => {
             let line = stdout.strip_suffix(b"\n").unwrap_or(stdout);
             let broken = |why: String| Err(Problem::Broken(why));
@@ -83,29 +88,56 @@ pub fn outcome(
                 Err(e) => broken(format!("its report is not a ready ({e})")),
             };
         }
+        Some(status) if status.signal() == Some(SIGILL) => (
+            true,
+            "it ends by SIGILL, an instruction this CPU does not have".to_owned(),
+        ),
         Some(status) => {
             let said = String::from_utf8_lossy(stderr);
-            let said = said
+            let last = said
                 .lines()
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
                 .trim();
-            let said = said.strip_prefix("earful-transcribe: ").unwrap_or(said);
+            // The worker's own refusal (earful-transcribe's `refused`), as its last line.
+            let refusal = last.starts_with(REFUSAL);
+            let said = last.strip_prefix("earful-transcribe: ").unwrap_or(last);
             let how = match status.code() {
                 Some(code) => format!("it exits {code}"),
                 None => "it ends by a signal".to_owned(),
             };
-            if said.is_empty() {
+            let why = if said.is_empty() {
                 how
             } else {
                 format!("{how}: {said}")
-            }
+            };
+            (refusal, why)
         }
     };
     match variant {
         Variant::Vulkan => Ok(Outcome::Unavailable(why)),
-        _ => Err(Problem::Unavailable(why)),
+        _ if here => Err(Problem::Unavailable(why)),
+        _ => Err(Problem::Broken(why)),
+    }
+}
+
+/// How the worker begins the line that says it refuses to run on this machine.
+const REFUSAL: &str = "earful-transcribe: refusing to run: ";
+
+/// The signal of an instruction the CPU does not have.
+const SIGILL: i32 = 4;
+
+/// Why `file` could not be started: a system that will not execute it (a `noexec` mount, no execute permission) is
+/// one it cannot run on; anything else is a broken install.
+fn start_problem(file: &str, e: &std::io::Error) -> Problem {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        Problem::Unavailable(format!(
+            "this system will not run {file} ({e}): its folder may be on a noexec mount, or the file has lost its \
+             execute permission"
+        ))
+    } else {
+        Problem::Broken(format!("cannot start {file} ({e})"))
     }
 }
 
@@ -213,8 +245,8 @@ pub fn worker(
             ),
             None => (vec![], vec![]),
         };
-        let (status, stdout, stderr) = run(build, models, &args, &env)
-            .map_err(|e| Problem::Broken(format!("cannot start {file} ({e})")))?;
+        let (status, stdout, stderr) =
+            run(build, models, &args, &env).map_err(|e| start_problem(&file, &e))?;
         let entry =
             match outcome(variant, status, &stdout, &stderr, version).map_err(|p| match p {
                 Problem::Broken(why) => Problem::Broken(format!("{file} does not report: {why}")),
@@ -242,7 +274,12 @@ pub fn worker(
 /// of the `earful` that runs, pinned as `serve` pins them, and the CPU build `serve` would choose (`EARFUL_VARIANT`,
 /// `backend`, this CPU). In test mode, the build [`crate::session::testmode::WORKER_VAR`] names instead, unpinned.
 pub fn for_version(models: &Path) -> Result<Value, Problem> {
-    needs_proc(Path::new("/proc/self/fd"))?;
+    for_version_in(models, Path::new("/proc/self/fd"))
+}
+
+/// [`for_version`], with `fd_folder` for `/proc/self/fd`, which must be there before anything is looked at.
+fn for_version_in(models: &Path, fd_folder: &Path) -> Result<Value, Problem> {
+    needs_proc(fd_folder)?;
     let version = env!("CARGO_PKG_VERSION");
     let service_env = |name: &str| std::env::var_os(name);
     #[cfg(feature = "test-mode")]
@@ -337,8 +374,9 @@ mod tests {
     }
 
     #[test]
-    fn a_cpu_build_that_refuses_hangs_or_ends_by_a_signal_cannot_run_here_and_one_that_prints_something_else_is_broken()
-     {
+    fn only_the_workers_own_refusal_or_sigill_means_it_cannot_run_here_and_anything_else_is_broken()
+    {
+        // The worker's own words: it refuses to run on this machine; reinstalling cannot help (#234 review).
         let refused = b"earful-transcribe: refusing to run: seccomp is missing\n";
         assert_eq!(
             outcome(Variant::Baseline, exit(1), b"", refused, "0.1.0"),
@@ -346,22 +384,37 @@ mod tests {
                 "it exits 1: refusing to run: seccomp is missing".to_owned()
             ))
         );
-        assert_eq!(
-            outcome(Variant::V3, None, b"", b"", "0.1.0"),
-            Err(Problem::Unavailable(
-                "it does not report within 30 seconds".to_owned()
-            ))
-        );
+        // SIGILL: an instruction this CPU does not have.
         assert_eq!(
             outcome(
-                Variant::Baseline,
-                Some(ExitStatus::from_raw(9)),
+                Variant::V3,
+                Some(ExitStatus::from_raw(4)),
                 b"",
                 b"",
                 "0.1.0"
             ),
-            Err(Problem::Unavailable("it ends by a signal".to_owned()))
+            Err(Problem::Unavailable(
+                "it ends by SIGILL, an instruction this CPU does not have".to_owned()
+            ))
         );
+        // Anything else is not the listed worker behaving as one: a broken install.
+        let other = b"earful-transcribe: refusing to run: seccomp is missing\nsomething else\n";
+        for (status, stderr, why) in [
+            (exit(1), &b"nope\n"[..], "it exits 1: nope"),
+            (exit(1), &other[..], "it exits 1: something else"),
+            (exit(2), &b""[..], "it exits 2"),
+            (
+                Some(ExitStatus::from_raw(9)),
+                &b""[..],
+                "it ends by a signal",
+            ),
+            (None, &b""[..], "it does not report within 30 seconds"),
+        ] {
+            assert_eq!(
+                outcome(Variant::Baseline, status, b"", stderr, "0.1.0"),
+                Err(Problem::Broken(why.to_owned()))
+            );
+        }
         assert!(
             outcome(
                 Variant::Baseline,
@@ -372,6 +425,32 @@ mod tests {
             )
             .is_err_and(|p| matches!(p, Problem::Broken(why) if why.starts_with("its report is not a ready")))
         );
+    }
+
+    #[test]
+    fn a_build_this_system_will_not_execute_cannot_run_here_and_one_that_is_not_there_is_broken() {
+        let file = "/x/earful-transcribe";
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(matches!(
+            start_problem(file, &denied),
+            Problem::Unavailable(why) if why.starts_with("this system will not run /x/earful-transcribe")
+                && why.contains("noexec")
+        ));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(matches!(
+            start_problem(file, &missing),
+            Problem::Broken(why) if why.starts_with("cannot start /x/earful-transcribe")
+        ));
+    }
+
+    #[test]
+    fn version_says_so_without_proc_before_it_looks_at_any_build() {
+        let dir = crate::scratch::Scratch::new("earful-report-version-no-proc");
+        assert_eq!(
+            for_version_in(&dir.join("models"), &dir.join("proc/self/fd")),
+            Err(Problem::NoProc)
+        );
+        assert!(!dir.join("models").exists(), "nothing was done first");
     }
 
     #[test]

@@ -199,15 +199,16 @@ fn a_worker_moved_next_to_earful_beside_the_release_list_is_refused() {
     );
     assert_broken(
         &root,
-        "holds the worker builds or their list, but not earful-transcribe",
+        "libexec is there, so this is a release, but it has no earful-transcribe",
     );
 }
 
 #[test]
-fn a_listed_worker_that_refuses_to_run_here_is_unavailable_not_a_broken_install() {
-    // A build that is the listed one but refuses to run on this machine (seccomp or Landlock missing, a CPU it
-    // cannot use; here a script that exits 1): reinstalling cannot help, so it is not `broken_install` (#234 review).
-    let root = Scratch::new("earful-install-refuses");
+fn a_listed_file_that_is_not_the_worker_is_a_broken_install() {
+    // Listed with its hash, but it does not behave as the worker (here a script that fails): the list and the build
+    // were replaced together, or the release shipped a bad pair. Only the worker's own refusal says it cannot run
+    // here (#234 review).
+    let root = Scratch::new("earful-install-not-the-worker");
     std::fs::create_dir_all(root.join("libexec")).unwrap();
     cp(Path::new(BIN), &root.join("earful"));
     let worker = root.join("libexec/earful-transcribe");
@@ -217,16 +218,30 @@ fn a_listed_worker_that_refuses_to_run_here_is_unavailable_not_a_broken_install(
     );
     let line = format!("{}  earful-transcribe\n", sha256(&worker));
     std::fs::write(root.join("libexec/earful-transcribe.sha256"), line).unwrap();
+    assert_broken(&root, "earful-transcribe does not report: it exits");
+}
+
+#[test]
+fn a_listed_worker_this_system_will_not_execute_cannot_run_here() {
+    // The listed build, but not executable here (a `noexec` mount, or no execute permission): reinstalling in the
+    // same place cannot help, so it is not `broken_install`.
+    let root = release("not-executable", true);
+    sh(
+        "chmod 644 \"$1\"",
+        &[&root.join("libexec/earful-transcribe")],
+    );
     let (code, out) = version(&root);
     assert_eq!(code, 1, "{out}");
     let error = &out["error"];
     assert_eq!(error["code"], "worker_unavailable", "{out}");
     let message = error["message"].as_str().unwrap();
     assert!(
-        message.starts_with("Earful's speech engine cannot run on this system: "),
+        message.starts_with(
+            "Earful's speech engine cannot run on this system: this system will not run "
+        ),
         "{message}"
     );
-    assert!(message.contains("earful-transcribe"), "{message}");
+    assert!(message.contains("noexec"), "{message}");
     let hint = error["hint"].as_str().unwrap();
     assert!(hint.starts_with("Reinstalling will not help"), "{hint}");
     assert_eq!(out["protocol"], earful_proto::PROTOCOL_VERSION, "{out}");
