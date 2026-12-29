@@ -31,12 +31,11 @@ push-blocking tests (`nightly-performance`).
   thread runs at `main`'s entry when the service passes no descriptor, so no C or C++ static constructor keeps one
   (design 2, 4, 8). Done on agentbox, which is the two-GPU machine (Intel P630 on Mesa ANV and Quadro M2200 on
   NVK), and written into design 4a (#178): the files and devices, the thread count, the `/proc/self/fd` load, the
-  cold first run. Still open:
+  cold first run; and nothing above descriptor 2 and one thread at `main`'s entry for every worker build (CPU,
+  test-mode, Vulkan and v3; stopped at `main` in a debugger, `/proc/<pid>/fd` and `/proc/<pid>/task` listed, in
+  design 4a). Still open, for the owner:
   - NVIDIA's proprietary driver: the M2200 runs NVK on agentbox, and switching it to NVIDIA's driver is a system
-    change; AMD and an FHS distribution: none at hand. Until then the NVIDIA rows of design 4 stay marked untried;
-  - nothing above descriptor 2 and one thread at `main`'s entry, for each worker build (stopped at `main` in a
-    debugger, `/proc/<pid>/fd` and `/proc/<pid>/task` listed, recorded in design 4a): done for the CPU, test-mode
-    and Vulkan builds; still open for the v3 build, which comes with 5.1
+    change; AMD and an FHS distribution: none at hand. Until then the NVIDIA rows of design 4 stay marked untried
 - [ ] 1.3 Ask upstream (transcribe.cpp) for a load from a buffer, a reader or a descriptor, if 0.6.0's path load is
   all there is; with one, the worker needs neither the models-folder rule nor `/proc` (design 4)
 
@@ -151,7 +150,7 @@ push-blocking tests (`nightly-performance`).
 
 ## 4. The service
 
-- [ ] 4.1 The worker client behind `Transcriber`: start from one long-lived supervisor thread with the service's
+- [x] 4.1 The worker client behind `Transcriber`: start from one long-lived supervisor thread with the service's
   pid, `setsid` in the worker, `ready` and version check, preload, jobs, results checked as untrusted, reader and
   writer threads with bounded channels and a write timeout, the worker's stderr through a bounded, sanitised pipe,
   the open model file sent and checked unchanged after the load (design 2, 5, 7), and the models folder as `--models`,
@@ -176,7 +175,8 @@ push-blocking tests (`nightly-performance`).
     at start, before it serves, the plan logged, `Policy::Engine`; a broken install is logged at start and each
     dictation ends with `error_internal` (4.5). Tested in `worker::choice` (the chosen build runs as the file
     hashed at start; a broken install logged and refusing every build)
-- [ ] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
+  - Done in #222, #224 and #236
+- [x] 4.2 Crashes, hangs, the load deadline by file size and the job deadline by audio length and model size,
   backoff and the three-crash refusal (with its charging rule: crashes and protocol violations, not deadlines); GPU
   crash to CPU with one retry, not when cancelled; after one GPU crash (not a deadline, not a reply over the text or
   segment budget, not a failure before `ready`) `backend = "cpu"` saved in the config, unless `EARFUL_VARIANT`
@@ -220,7 +220,9 @@ push-blocking tests (`nightly-performance`).
     `tests/worker_client.rs`, every wait under the hang ceiling, and the transcriber's unit tests
   - Left for part 2: the GPU crash to CPU (retry once, `backend = "cpu"` saved unless `EARFUL_VARIANT`, the
     `gpu_fallback` note), which needs the Vulkan worker (4.3) and the note's value (4.8); the release `serve` on the
-    worker (4.1's note); service-level tests of the spec's scenarios once the service's clock can be faked
+    worker (4.1's note); both done (#229, #230, #236). Service-level tests of the spec's scenarios once the
+    service's clock can be faked are a follow-up: the scenarios are tested on the worker client and the transcriber
+  - Done in #225, #229 and #230, with #236 for the release `serve`
 - [x] 4.3 Choosing a worker build instead of execing the service (design 9): `variant::choose` over worker builds,
   the Vulkan worker's `ready` (with Landlock) as the probe, `backend` and `EARFUL_VARIANT` as today, the worker found
   in `libexec/`, `../libexec/earful/` or next to the service; the Vulkan worker's environment of design 3 and the
@@ -275,7 +277,7 @@ push-blocking tests (`nightly-performance`).
     the worker gets none of the service's environment (`tests/worker_client.rs`), and the CLI still leaves them out
     of a service it starts. The thresholds' equality test went with the service's copy. `deps-check` also fails when
     `earful-transcribe` depends on `aws-lc-sys` (`scripts/check/deps.test.ts`)
-- [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
+- [x] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
   failures and `error_internal` for a broken install; `worker` in `earful version --json`, from the worker's
   `--report` (3.4; the models folder created first, since the worker refuses to run without it, and the CPU
   features from 4.3), which fails on a missing or mismatched worker; the mod's install check refuses such a release
@@ -289,9 +291,10 @@ push-blocking tests (`nightly-performance`).
     build that does not report this version and protocol fails with `broken_install` ("Earful's install is broken:
     …", "Reinstall Earful."); a listed CPU build that refuses to run here (its own refusal line, `SIGILL`, or a
     system that will not execute it) with `worker_unavailable` ("Earful's speech engine cannot run on this system:
-    …"), any other failure of a listed build being a broken install; no `/proc` with `no_proc`. The service's own `version`,
-    `protocol` and `cpu_features` stay beside the error. The mod's install check refuses a broken install ("The
-    downloaded Earful is broken, so nothing was installed. Run setup again to reinstall it.") and the other two
+    …"), any other failure of a listed build being a broken install; no `/proc` with `no_proc`. The service's own `version`
+    and `protocol` stay beside the error (its `cpu_features` until 4.4 dropped them). The mod's install check
+    refuses a broken install ("The downloaded Earful is broken, so nothing was installed. Run setup again to
+    reinstall it.") and the other two
     ("Earful's speech engine can't run on this system, so nothing was installed. Reinstalling won't help: the
     details say what is missing."). The release smoke test requires the worker pinned (through the dev shell's loader it finds
     none, as expected); the journeys' tarball has the list. Tests in `tests/install.rs`, `worker::report`,
@@ -306,8 +309,14 @@ push-blocking tests (`nightly-performance`).
     with an old service build in `libexec/`, pins at start and logs a broken install before it listens) and the
     transcriber's unit tests
   - Part 3: each build's `cpu_features` in `version --json`, from its report (4.3's part 4)
-- [ ] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
+  - Done in #234, #236 and #237. Show on "Couldn't transcribe" opens a popup without the outcome's detail: #243
+- [x] 4.6 The service sets itself not dumpable (design 2b); `scripts/dev.ts` reaps through the pid file instead of
   the service's `/proc`. Tests first: the worker's self-test cannot open the service's `/proc/<pid>/mem`
+  - Done in #242, differently: release builds set themselves not dumpable at the start of `serve`; debug and
+    test-mode builds stay dumpable, so the tests' watchdogs, their leftover checks and `scripts/dev.ts` keep finding
+    a service by its environment, and `dev.ts` did not move to the pid file. The proof is the release smoke test (the
+    release service's `/proc/<pid>/environ` and `mem` refused to another process of its user, its parent) and
+    `tests/install.rs`'s release-profile test (`environ`, `maps` and `mem` refused), which `just model-test` runs
 - [x] 4.7 The rule that only a worker with Landlock may load a model outside the catalogue's formats, and that the
   Vulkan worker runs only with Landlock (design 4): "with Landlock" is `reads` in `ready`. Every model the service
   passes must resolve beneath the models folder (a file there that links elsewhere fails the load under Landlock,
@@ -336,7 +345,7 @@ push-blocking tests (`nightly-performance`).
 
 ## 5. Builds and release
 
-- [ ] 5.1 `scripts/release.ts`: one service build per architecture, `libexec/earful-transcribe`, `-v3` and
+- [x] 5.1 `scripts/release.ts`: one service build per architecture, `libexec/earful-transcribe`, `-v3` and
   `-vulkan`; the instruction scan on the worker builds; the ELF checks (glibc, `NEEDED`) on every ELF in the folder;
   the smoke test runs each worker's sandbox self-test; `binary_bytes` covers the folder.
   Tests first in `release.test.ts`
@@ -362,9 +371,13 @@ push-blocking tests (`nightly-performance`).
   - Pinning done in `worker::pin` (tests for each case above, the replaced file in `tests/worker_client.rs`):
     `choice::builds` starts the opened files. Left for 4.3's part 3: release `serve` pins at start, before it
     serves, and a broken install ends a dictation with `error_internal`
-- [ ] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
+  - Done in #231, #234, #237 and #238 (`binary_bytes`); the v3 build's check at `main` is 1.2's
+- [x] 5.2 `nix/earful.nix` builds both packages, with `$out/bin/earful` and `$out/libexec/earful/` (design 9);
   `.cargo/config.toml` for the worker's variants; the mod's unpacking keeps `libexec/` (its regular-files rule
   already does; a test with the new layout)
+  - Done in #232 (the package, its workers and hash list, the flake checks) and #231's `setup.test.ts` (the tarball
+    with `libexec/` unpacks as it is); `.cargo/config.toml` needed nothing, as the release passes each variant's own
+    settings. Since #242 the Vulkan package's second run builds only the CPU worker
 - [x] 5.3 The `just` recipes that run Earful's tests build `earful-transcribe` first (with `test-mode` where needed),
   and the tests find it through `Options` (design 12)
   - `just earful-test` builds the test-mode worker into `target/test-worker/` first (`earful-test-worker-build`);
@@ -377,21 +390,22 @@ push-blocking tests (`nightly-performance`).
 
 - [ ] 6.1 Model tests (`just model-test`) through the worker, on x86_64 and aarch64; the by-hand run on the two-GPU
   machine before the release, as for the switch
-- [ ] 6.2 The crash journey (design 12), its storyboard compared with the board if there is one
-- [ ] 6.3 Perf: the metrics of design 14 in `metrics.json` with their budgets; `rss_peak_mib` over both processes;
-  a by-hand `just perf-run` on agentbox before and after, recorded in the pull request
+- [x] 6.2 The crash journey (design 12), its storyboard compared with the board if there is one (#241; the Show
+  popup's missing detail after it is #243)
+- [x] 6.3 Perf: the metrics of design 14 in `metrics.json` with their budgets; `rss_peak_mib` over both processes;
+  a by-hand `just perf-run` on agentbox before and after, recorded in the pull request (#238, #244)
 - [ ] 6.4 A nightly run of the model and GPU tests with the filter in `SECCOMP_RET_LOG` mode, listing the calls the
   engine makes, compared with the deny list on each engine bump (design 2a)
 
 ## 7. Docs
 
-- [ ] 7.1 `docs/architecture.md` §1 and §5 (the worker, the process model), Earful's README (what the sandbox does,
+- [x] 7.1 `docs/architecture.md` §1 and §5 (the worker, the process model), Earful's README (what the sandbox does,
   `earful version --json`, installing from source with the worker) and CONTRIBUTING (building and finding the
   worker), `modules/earful/CHANGELOG.md` under `## Unreleased`
 
 ## 8. Follow-ups
 
-- [ ] 8.1 Notes in `add-dictation-pause`, `add-stop-on-silence` and `add-chunked-transcription` designs: the live
+- [x] 8.1 Notes in `add-dictation-pause`, `add-stop-on-silence` and `add-chunked-transcription` designs: the live
   voice activity model and chunks go through the worker (`mode: vad`, `cut`; design 6)
 - [ ] 8.2 Issue #99's ship date met: the worker is in an Earful release by 2027-06-19; the speech review file's
   re-review entry updated by its owner (supply-chain pull request)

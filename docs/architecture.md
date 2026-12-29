@@ -7,8 +7,8 @@ this document in the same change.
 
 Modules in one repo (ADR 0026), each in its own folder in `modules/`:
 
-- **Earful**: a local dictation service. It records the microphone, transcribes with Whisper, optionally tidies
-  the text, and delivers it to a target. It has no UI. Any app can use it.
+- **Earful**: a local dictation service. It records the microphone, transcribes with Whisper in a sandboxed worker
+  process, optionally tidies the text, and delivers it to a target. It has no UI. Any app can use it.
 - **herdr-voice**: the herdr-app mod. It is the first UI on top of Earful: an inline mic, a popup, setup, history
   and analytics views.
 - **clerical**: a general checker for command-line tools, which we use on the `earful` CLI (ADR 0004).
@@ -29,6 +29,11 @@ When Earful has a second UI, it moves to its own repo.
                                       │ models       │ history/stats│ config   │──► Hugging Face (model download only)
                                       ├──────────────┴──────────────┴──────────┤
                                       │ sinks: return · clipboard · herdr-term │──► herdr-core (hc connect, framed)
+                                      └───────────────────┬────────────────────┘
+                                              socket pair │ jobs, model as a descriptor
+                                      ┌───────────────────▼────────────────────┐
+                                      │ earful-transcribe (sandboxed worker):  │──► CPU or GPU (Vulkan)
+                                      │ transcribe.cpp, Whisper and Silero     │
                                       └────────────────────────────────────────┘
 ```
 
@@ -183,7 +188,15 @@ every clipboard write joins lines too, as a paste into a terminal could otherwis
 ## 5. Inside the service
 
 - **Process:** one instance per user, guarded by `flock` on `earful.lock`. Tokio runtime for the WebSocket server and timers;
-  audio on cpal's callback thread into a lock-free ring buffer; the speech engine (transcribe.cpp, ADR 0022) on its own worker thread.
+  audio on cpal's callback thread into a lock-free ring buffer. A release service makes itself not dumpable, so no other
+  process of the person's reaches its memory or token through `/proc`.
+- **Speech engine worker:** the speech engine (transcribe.cpp, ADR 0022) runs only in `earful-transcribe`, a child
+  process the service starts, supervises, restarts and kills; the service links no engine. The worker is confined
+  before it reads a model (no network, no other programs or processes, reads only the models folder and, on a GPU
+  build, what the driver needs), gets each checked model as an open file and the audio over a socket pair, and keeps the
+  model warm across dictations. A crash or hang costs only the dictation it was running; a GPU crash falls back to the
+  CPU. The service picks one of the builds installed with it (CPU, x86-64-v3, Vulkan) by the `backend` setting.
+  How and why: `openspec/changes/isolate-speech-engine/design.md` until it is archived.
 - **Session engine:** per session a state machine `starting → recording ⇄ paused → transcribing → cleaning →
   delivering → done`, with `cancel` from any state and errors ending the session with an outcome. `starting` lasts
   until the first audio frames arrive; clients tell people to speak only after that. One session may be capturing;
@@ -199,7 +212,7 @@ every clipboard write joins lines too, as a paste into a terminal could otherwis
   recording, so a cold start overlaps with speech.
 - **Idle exit:** 10 minutes (configurable) with no active session, whether or not clients are connected; it closes
   their connections and waits for an open history unlock to end (ADR 0007).
-- **Crash safety:** audio is memory-only, so a crash loses that dictation. Clients see the connection close and
+- **Crash safety:** audio is memory-only, so a service crash loses that dictation. Clients see the connection close and
   report the session as lost (`error_internal`). A connection file left behind is replaced by the next service,
   which first takes the lock.
 - **Binary choice for clients:** an `earful` on PATH wins when its protocol is new enough; otherwise the copy a

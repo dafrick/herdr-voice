@@ -23,6 +23,8 @@ adaptive noise floor (20th percentile of the last 5 s plus a margin) for 150 ms.
 awake, switch to Silero VAD (whisper.cpp's built-in VAD or a Rust crate; see
 `docs/research/chunked-transcription.md`). The detector lives in the `segment` stage so chunking can reuse it.
 If `add-stop-on-silence` lands first, Silero already runs on the live audio there, and pausing uses it.
+Silero runs only in the speech engine worker (`isolate-speech-engine` design 6): live detection is a job with
+`mode: vad` whose replies are the speech probabilities per frame; the service never loads the model itself.
 
 ### 3. Timing
 `pause_after_quiet_s`, default 3 s, 0 = off; the popup offers Off, 2, 3, 5, 8 s. 3 s is short because a pause is

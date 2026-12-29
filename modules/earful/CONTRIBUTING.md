@@ -45,8 +45,13 @@ write such files.
 
 ## Building the speech engine
 
-`transcribe-cpp-sys` builds transcribe.cpp and its ggml with CMake (ADR 0022). The `vulkan` feature adds its
+`transcribe-cpp-sys` builds transcribe.cpp and its ggml with CMake (ADR 0022). Only the worker,
+`crates/earful-transcribe`, links it; `deps-check` keeps it out of the service. The `vulkan` feature adds its
 shaders, and `lint-check` builds it too, since it runs clippy with every feature.
+
+- The service runs the worker it finds beside it (`src/worker/locate.rs`), so build `-p earful-transcribe` with
+  `-p earful` before you run `target/debug/earful serve` by hand. The tests use a test-mode worker in
+  `target/test-worker/`, which the `just` recipes build first.
 
 - ggml's settings go through one variable, `TRANSCRIBE_CMAKE_ARGS`, never `GGML_*` ones. On x86_64, development
   and CI builds target x86-64-v3 through it in the root `.cargo/config.toml`; without it ggml builds for your own
@@ -65,7 +70,7 @@ shaders, and `lint-check` builds it too, since it runs clippy with every feature
 
 ## Release builds
 
-A release tarball holds the `earful` entry point and faster builds in `libexec/`; `src/variant.rs` says how `earful
+A release tarball holds the `earful` service and its worker builds in `libexec/`; `src/variant.rs` says how `earful
 serve` picks one from the `backend` setting. `EARFUL_VARIANT=cpu|v3|vulkan`, for troubleshooting, forces one and wins
 over the setting. To try the choice by hand, unpack what `just release-dry-run`
 writes to `dist/earful/`, or put scripts in a `libexec/` next to a copy of the binary, as `tests/variant.rs` does.

@@ -158,6 +158,16 @@ on `127.0.0.1`, and a client needs the token in `connection.json` (0600, in a 07
 last result's text is kept in `last.json` until you log out or clear it (`result.clear`). Text leaves your machine
 only if you turn on a remote cleanup provider yourself; none is built yet.
 
+**The speech engine runs in a sandbox.** Whisper runs in a separate process, `earful-transcribe`, which gets the
+audio and the checked model file from the service and nothing else. It cannot reach the network, start programs,
+signal other processes, write files (the GPU build only its shader cache) or read anything but your models folder
+and, on the GPU, what the driver needs. If it crashes or hangs, you lose only that dictation; if it crashes on the
+GPU, Earful transcribes that dictation again on the CPU, sets `backend = "cpu"` and says so. The service itself
+cannot be read through `/proc` by your other programs. `earful version --json` lists, under `worker`, each engine
+build this install has and the sandbox it gets; it fails with `broken_install` when a build is missing or does not
+match (reinstall Earful), and with `worker_unavailable` when this system lacks what the engine needs, such as
+seccomp.
+
 The only network use is downloading models, once, over HTTPS from Hugging Face (`huggingface.co` and its CDN; no
 other host, also after a redirect).
 
