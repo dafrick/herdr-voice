@@ -380,8 +380,8 @@ impl Server {
         let saving = store.clone();
         engine.on_gpu_fallback(Arc::new(move || {
             match saving.set_backend_cpu() {
-                Ok(_) => eprintln!("earful: info: saved backend = \"cpu\" after the GPU crash"),
-                Err(e) => eprintln!(
+                Ok(_) => crate::log_line!("earful: info: saved backend = \"cpu\" after the GPU crash"),
+                Err(e) => crate::log_line!(
                     "earful: warning: cannot save backend = \"cpu\" after the GPU crash ({e}); Earful still runs \
                      on the CPU until it stops"
                 ),
@@ -702,9 +702,10 @@ async fn serve_connection(
     if connection.subscribed()
         && let Some(why) = ended.reason()
     {
-        eprintln!(
+        crate::log_line!(
             "earful: connection {} ({}) ended: {why}",
-            me.id.0, me.client
+            me.id.0,
+            me.client
         );
     }
     drop(slot);

@@ -429,7 +429,7 @@ pub fn download(
     check_url(&entry.url, fetch)?;
     let proxy = proxy(fetch)?;
     if let Some(proxy) = proxy_for(proxy.as_ref(), &entry.url) {
-        eprintln!(
+        crate::log_line!(
             "earful: info: downloading {} through the proxy {}",
             entry.file,
             proxy_name(proxy)

@@ -538,7 +538,7 @@ test("a restart a dictation holds up stays pending, and one that could not stop 
 });
 
 // @ts-expect-error -- the mod is plain JavaScript without types
-import { configHome, dataHome } from "../../mod/lib/earful.js";
+import { configHome, dataHome, stateHome } from "../../mod/lib/earful.js";
 import { execFile } from "node:child_process";
 
 /** herdr's `exec`, running the real program with `env` only. */
@@ -564,4 +564,8 @@ test("the XDG folders ignore a relative or empty value, as the XDG spec and Earf
     assert.equal(await dataHome(realExec(env)), data, JSON.stringify(env));
     assert.equal(await configHome(realExec(env)), config, JSON.stringify(env));
   }
+  // Earful's log folder (add-service-log design 4).
+  assert.equal(await stateHome(realExec({ HOME: "/home/p" })), "/home/p/.local/state");
+  assert.equal(await stateHome(realExec({ HOME: "/home/p", XDG_STATE_HOME: "/x/state" })), "/x/state");
+  assert.equal(await stateHome(realExec({ HOME: "/home/p", XDG_STATE_HOME: "rel" })), "/home/p/.local/state");
 });

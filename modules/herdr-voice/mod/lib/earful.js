@@ -257,6 +257,11 @@ export function configHome(exec) {
   return xdgHome(exec, "XDG_CONFIG_HOME", ".config");
 }
 
+/** `$XDG_STATE_HOME`, or `~/.local/state` (`xdgHome`): Earful's log is in its `earful/` (add-service-log). */
+export function stateHome(exec) {
+  return xdgHome(exec, "XDG_STATE_HOME", ".local/state");
+}
+
 /** Where the mod's own install puts Earful: `$XDG_DATA_HOME/earful/bin/current/earful` (design 10). */
 async function dataCopy(exec) {
   const home = await dataHome(exec);

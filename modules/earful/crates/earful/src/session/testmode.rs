@@ -60,7 +60,7 @@ pub fn worker(
         version: env!("CARGO_PKG_VERSION").into(),
         policy: crate::worker::Policy::Scripted,
         clock: Arc::new(crate::worker::clock::RealClock::new()),
-        log: Arc::new(|line: &str| eprintln!("{line}")),
+        log: Arc::new(|line: &str| crate::log::line(line)),
         threads: None,
     })
 }

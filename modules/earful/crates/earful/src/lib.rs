@@ -13,6 +13,7 @@ pub mod events;
 #[path = "../tests/common/hang.rs"]
 pub(crate) mod hang;
 pub mod jsonrpc;
+pub mod log;
 pub mod models;
 pub mod output;
 pub mod paths;

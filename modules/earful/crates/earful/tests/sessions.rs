@@ -528,6 +528,39 @@ fn no_clipboard_keeps_the_text() {
 }
 
 #[test]
+fn the_log_holds_no_dictated_text_and_no_token() {
+    // The log is for people to read and send with a bug report (add-service-log design 2; ADR 0013): states, names
+    // and errors, never what was said or the token. One dictation is copied, one returned and read back.
+    let words = "papaya submarine lighthouse";
+    let script = json!({"version": 1,
+        "transcripts": [{"result": "text", "text": words}, {"result": "text", "text": words}],
+        "clipboard": {"to": "file", "path": "ses-clipboard.txt"}});
+    let config = "[[rules]]\nfrom = \"lighthouse\"\nto = \"harbour light\"\n";
+    let (env, info) = serve_script("logtext", script, Some(config));
+    rt().block_on(async {
+        let mut ws = connect_hello_as(&info, "logger").await;
+        subscribe(&mut ws, json!(["state", "result"])).await;
+        let id = start(&mut ws, json!({"sink": "clipboard"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        assert_eq!(idle(&mut ws).await["code"], "copied");
+        let id = start(&mut ws, json!({"sink": "return"})).await;
+        ok(&mut ws, "dictation.finish", json!({ "id": id })).await;
+        idle(&mut ws).await;
+        ok(&mut ws, "result.last", json!({})).await;
+    });
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let log = wait_for(|| Some(env.log_text()).filter(|t| t.contains("earful: stopped")))
+        .unwrap_or_else(|| env.log_text());
+    assert!(log.contains("earful: listening on"), "{log}");
+    assert!(log.contains("earful: stopped"), "{log}");
+    for word in ["papaya", "submarine", "lighthouse", "harbour"] {
+        assert!(!log.contains(word), "{word} in the log: {log}");
+    }
+    assert!(!log.contains(&info.token), "the token in the log: {log}");
+}
+
+#[test]
 fn copying_a_kept_result_again_sanitises_it() {
     // A kept result holding an escape sequence and a bidirectional control, as `last.json` from an older Earful
     // or one edited by hand may: reading it removes control characters, and `result.copy` must remove the

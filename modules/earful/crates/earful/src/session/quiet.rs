@@ -40,7 +40,7 @@ pub fn guarded<T>(name: &str, f: impl FnOnce() -> T) -> Option<T> {
 }
 
 fn report(line: String) {
-    eprintln!("{line}");
+    crate::log::line(&line);
     #[cfg(test)]
     REPORTED
         .lock()
