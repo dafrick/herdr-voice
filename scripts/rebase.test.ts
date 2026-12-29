@@ -162,10 +162,10 @@ function fixture() {
   git(origin, "checkout", "-q", "main");
   writeTree(origin, { "README.md": "b\n" });
   const env = { ...cleanGitEnv(), GIT_COMMITTER_DATE: "2026-01-03T00:00:00Z" };
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e.invalid", "commit", "-q", "-am", "main 1"], { cwd: origin, env });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "main 1"], { cwd: origin, env });
   const tested = git(origin, "rev-parse", "HEAD").trim();
   writeTree(origin, { "README.md": "c\n" });
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e.invalid", "commit", "-q", "-am", "main 2"], { cwd: origin, env: { ...env, GIT_COMMITTER_DATE: "2026-01-05T00:00:00Z" } });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "main 2"], { cwd: origin, env: { ...env, GIT_COMMITTER_DATE: "2026-01-05T00:00:00Z" } });
   const root = makeTree({});
   git(root, "clone", "-q", `file://${origin}`, ".");
   return { origin, root, head, tested };

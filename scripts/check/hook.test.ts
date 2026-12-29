@@ -89,10 +89,11 @@ test("a recipe run by the pre-push and pre-commit hooks sees none of git's hook 
 test("no script test touches an outer repository, even under an exported GIT_DIR", () => {
   const outer = makeTree({});
   const git = (...args: string[]) =>
-    spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: outer, encoding: "utf8", env });
+    spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd: outer, encoding: "utf8", env });
   git("init", "-q", "-b", "main");
   git("commit", "-q", "--allow-empty", "-m", "base");
-  git("tag", "base-tag");
+  const tagged = git("tag", "base-tag");
+  assert.equal(tagged.status, 0, tagged.stderr);
   const state = () => ["for-each-ref", "config --list", "rev-list --all --count", "tag", "status --short"].map((c) => git(...c.split(" ")).stdout).join("\n--\n");
   const before = state();
   assert.match(before, /core.bare=false/);
