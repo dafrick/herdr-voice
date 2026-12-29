@@ -14,7 +14,8 @@
 # The speech engine worker (isolate-speech-engine design 9) is installed beside it, where the service looks for it:
 # $out/libexec/earful/earful-transcribe at the chosen CPU level, and with `vulkan = true` also
 # earful-transcribe-vulkan. Cargo unifies features within one build, so with Vulkan the main build makes the Vulkan
-# service and worker, and a second build makes the CPU worker without it. earful-transcribe.sha256 lists their
+# worker, and a second build makes the service and the CPU worker without it, so the service links no Vulkan
+# loader. earful-transcribe.sha256 lists their
 # hashes, written after the fixup phase has stripped and patched them, so the service runs only these builds
 # (design 5, "Pinned builds").
 {

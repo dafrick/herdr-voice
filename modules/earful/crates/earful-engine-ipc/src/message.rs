@@ -341,7 +341,25 @@ impl ToWorker {
     }
 }
 
+/// What a `ready` of every protocol version holds, read on its own before the rest: a worker of another version
+/// may send fields this one does not know or lack fields it needs.
+#[derive(Deserialize)]
+struct Identity {
+    #[serde(rename = "type")]
+    kind: String,
+    version: String,
+    ipc: u32,
+}
+
 impl FromWorker {
+    /// The version and protocol version a reply frame's `body` names, if it is a `ready` that names them, within
+    /// their bounds, whatever else it holds.
+    pub fn ready_identity(body: &[u8]) -> Option<(String, u32)> {
+        let id: Identity = json(body).ok()?;
+        (id.kind == "ready" && plain(&id.version, MAX_NAME, "version").is_ok())
+            .then_some((id.version, id.ipc))
+    }
+
     /// The reply in a reply frame's `body`, each field within its own limit.
     pub fn parse(body: &[u8]) -> Result<FromWorker, MessageError> {
         let reply: FromWorker = json(body)?;

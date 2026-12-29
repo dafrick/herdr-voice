@@ -306,6 +306,13 @@ impl Checker {
 
     /// The reply in a reply frame's `body`, if it fits what was sent.
     pub fn check(&mut self, body: &[u8]) -> Result<FromWorker, Violation> {
+        // The version first: a worker of another one may not send a `ready` this one can parse.
+        if !self.ready
+            && let Some((version, ipc)) = FromWorker::ready_identity(body)
+            && (version != self.version || ipc != IPC_VERSION)
+        {
+            return Err(Violation::Version { version, ipc });
+        }
         let reply = FromWorker::parse(body).map_err(Violation::Message)?;
         if !self.ready {
             let FromWorker::Ready(ready) = &reply else {
@@ -581,6 +588,37 @@ mod tests {
         assert!(matches!(
             c.check(&ready_body(VERSION, IPC_VERSION + 1)),
             Err(Violation::Version { .. })
+        ));
+    }
+
+    /// A worker of an older protocol sends a `ready` this one cannot parse (version 1 had no `cpu_features`): its
+    /// version and protocol are read first, so it is refused as another version, a broken install (design 3),
+    /// not as a malformed message.
+    #[test]
+    fn a_ready_of_an_older_protocol_is_another_version_not_a_malformed_message() {
+        let older = format!(
+            r#"{{"type":"ready","version":"{VERSION}","ipc":1,"devices":[],"sandbox":{{"confined":[],"landlock_abi":null}}}}"#
+        );
+        let mut c = Checker::new(VERSION, false);
+        assert!(
+            matches!(
+                c.check(older.as_bytes()),
+                Err(Violation::Version { ref version, ipc: 1 }) if version == VERSION
+            ),
+            "{:?}",
+            Checker::new(VERSION, false).check(older.as_bytes())
+        );
+        // The same version and protocol with a field missing is still a malformed message.
+        let broken = older.replace(r#""ipc":1"#, &format!(r#""ipc":{IPC_VERSION}"#));
+        assert!(matches!(
+            Checker::new(VERSION, false).check(broken.as_bytes()),
+            Err(Violation::Message(_))
+        ));
+        // A version past its bound is not echoed: the message is malformed.
+        let long = older.replace(VERSION, &"9".repeat(4096));
+        assert!(matches!(
+            Checker::new(VERSION, false).check(long.as_bytes()),
+            Err(Violation::Message(_))
         ));
     }
 

@@ -62,7 +62,7 @@ pub fn installed(exe: &Path) -> Result<Installed, String> {
         v3: beside(Variant::V3),
         vulkan: beside(Variant::Vulkan),
         // The last of `candidates` is the development layout; a `libexec/` or `libexec/earful/` folder is a release's
-        // in every layout (a service variant in `libexec/` finds its workers as the last candidate).
+        // in every layout (any executable in `libexec/` finds its workers as the last candidate).
         needs_list: layout + 1 < candidates(exe).len() || is_release_folder(baseline.parent()),
         baseline,
     })
@@ -221,9 +221,10 @@ mod tests {
     }
 
     #[test]
-    fn a_service_variant_in_libexec_needs_the_list_for_the_builds_beside_it() {
-        // `libexec/earful-v3` and `-vulkan` find the workers in their own folder, which is a release folder all the
-        // same: a `libexec/` or `libexec/earful/` folder always needs the list (#234 review).
+    fn a_file_in_libexec_needs_the_list_for_the_builds_beside_it() {
+        // Any file in `libexec/` (here one named as the old service builds were, `earful-v3`) finds the workers in
+        // its own folder, which is a release folder all the same: a `libexec/` or `libexec/earful/` folder always
+        // needs the list (#234 review).
         let tarball = Scratch::new("earful-locate-variant");
         place(&tarball, "libexec/earful-transcribe");
         let found = installed(&tarball.join("libexec/earful-v3")).unwrap();

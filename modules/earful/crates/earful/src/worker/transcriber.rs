@@ -1103,6 +1103,11 @@ fn start_error(build: &Build, e: WorkerError, version: &str) -> TranscribeError 
                 TranscribeError::Install(format!("{file} stopped before it was ready: {why}"))
             }
         },
+        // It closed its channel but was still running after the grace, and was killed: nothing it said explains
+        // it, so it is a broken install too.
+        WorkerError::Stopped { status: None, .. } => TranscribeError::Install(format!(
+            "{file} closed its channel before it was ready and did not exit"
+        )),
         e => TranscribeError::Inference(e.to_string()),
     }
 }
@@ -1155,6 +1160,30 @@ mod tests {
             mtime: 0,
             mtime_nsec: 0,
         }
+    }
+
+    /// Before `ready`, a worker of another version (an older protocol's `ready` included, which the checker reads
+    /// for its version first) and one that closed its channel and was killed after the grace are broken installs,
+    /// as `version --json` says, not a model's failure (#237 review).
+    #[test]
+    fn a_worker_of_another_version_or_one_that_never_got_ready_is_a_broken_install() {
+        let build = Build::new(PathBuf::from("/x/earful-transcribe"), vec![]);
+        let older = WorkerError::Violation(Violation::Version {
+            version: "0.1.2".into(),
+            ipc: 1,
+        });
+        assert!(
+            matches!(start_error(&build, older, "0.1.2"), TranscribeError::Install(ref why) if why.contains("protocol 1")),
+        );
+        let killed = WorkerError::Stopped {
+            status: None,
+            last_line: String::new(),
+        };
+        let e = start_error(&build, killed, "0.1.2");
+        assert!(
+            matches!(e, TranscribeError::Install(ref why) if why.contains("/x/earful-transcribe")),
+            "{e:?}"
+        );
     }
 
     #[test]
