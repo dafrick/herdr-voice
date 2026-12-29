@@ -1070,12 +1070,12 @@ fn three_crashes_in_a_row_refuse_the_model_until_its_file_changes() {
     clock.advance(backoff(3));
     let error = t.transcribe(request(&f, tone())).unwrap_err();
     assert!(
-        matches!(&error, TranscribeError::Load { message, .. } if message.contains("install it again")),
+        matches!(&error, TranscribeError::Load { message, .. } if message.contains("choose another model")),
         "{error}"
     );
     assert_eq!(
         error.detail(),
-        "the speech engine stopped three times in a row with this model; install it again"
+        "the speech engine stopped three times in a row with this model; choose another model in Voice: settings"
     );
     assert_eq!(t.starts(), 3, "no worker loads it");
     // A reinstall is a new file: it loads again.

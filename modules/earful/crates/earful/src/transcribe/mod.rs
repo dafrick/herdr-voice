@@ -323,9 +323,9 @@ impl TranscribeError {
             Self::Engine(plain, _) => plain.to_string(),
             Self::Load { message, .. } | Self::Inference(message) => message.clone(),
             Self::Cancelled => "transcription cancelled".into(),
-            Self::Install(_) => "Earful's install is broken; reinstall Earful".into(),
+            Self::Install(_) => "Earful's install is broken; run Voice: setup to reinstall it".into(),
             Self::Unavailable(_) => {
-                "Earful's speech engine cannot run on this system; Earful's log says what it lacks"
+                "Earful's speech engine cannot run on this system; run Voice: setup to see what it lacks"
                     .into()
             }
         }
@@ -363,7 +363,9 @@ impl std::fmt::Display for Plain {
                 "the speech engine took too long to load the model and was stopped"
             }
             Plain::TookTooLongToStop => "the speech engine took too long to stop",
-            Plain::KeepsStopping => "the speech engine keeps stopping; try again shortly",
+            Plain::KeepsStopping => {
+                "the speech engine keeps stopping; dictate again in half a minute"
+            }
             Plain::CouldNotStart => "the speech engine could not start",
             Plain::CouldNotTranscribe => "the speech engine could not transcribe the recording",
             Plain::TooMuchText => "the speech engine produced too much text and was stopped",
@@ -556,7 +558,7 @@ mod tests {
             ),
             (
                 Plain::KeepsStopping,
-                "the speech engine keeps stopping; try again shortly",
+                "the speech engine keeps stopping; dictate again in half a minute",
             ),
             (Plain::CouldNotStart, "the speech engine could not start"),
             (
@@ -574,14 +576,14 @@ mod tests {
         let install = TranscribeError::Install("/x/earful-transcribe cannot start (denied)".into());
         assert_eq!(
             install.detail(),
-            "Earful's install is broken; reinstall Earful"
+            "Earful's install is broken; run Voice: setup to reinstall it"
         );
         assert!(install.to_string().contains("/x/earful-transcribe"));
         let unavailable =
             TranscribeError::Unavailable("refusing to run: seccomp is missing".into());
         assert_eq!(
             unavailable.detail(),
-            "Earful's speech engine cannot run on this system; Earful's log says what it lacks"
+            "Earful's speech engine cannot run on this system; run Voice: setup to see what it lacks"
         );
         assert!(unavailable.to_string().contains("seccomp"));
         // A load error is already said in plain words; the path is the log's.
