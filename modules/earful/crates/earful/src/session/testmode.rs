@@ -60,7 +60,7 @@ pub fn worker(
         version: env!("CARGO_PKG_VERSION").into(),
         policy: crate::worker::Policy::Scripted,
         clock: Arc::new(crate::worker::clock::RealClock::new()),
-        log: Arc::new(|line: &str| crate::log::line(line)),
+        log: Arc::new(|line: &str| crate::log::engine(line)),
         threads: None,
     })
 }
@@ -116,6 +116,15 @@ impl Clipboard for NoClipboard {
     }
 }
 
+/// The script's `panics` clipboard: every copy panics, its message holding the text.
+pub struct PanickingClipboard;
+
+impl Clipboard for PanickingClipboard {
+    fn set_text(&self, text: &str) -> Result<(), ClipboardError> {
+        panic!("the scripted clipboard panics while copying {text}")
+    }
+}
+
 /// The engine's parts for `script`, keeping `last.json` in `runtime_dir`, with its results from the in-process
 /// scripted transcriber: for the tests that run the service in their own process. The model is never loaded:
 /// without the script's own catalogue any model counts as installed; with one, the models folder decides, as
@@ -145,6 +154,7 @@ fn parts(script: &Script, runtime_dir: Option<PathBuf>) -> Result<Deps, String> 
         ScriptClipboard::System => Arc::new(SystemClipboard::default()),
         ScriptClipboard::File { path } => Arc::new(FileClipboard { path: path.clone() }),
         ScriptClipboard::Unavailable => Arc::new(NoClipboard),
+        ScriptClipboard::Panics => Arc::new(PanickingClipboard),
     };
     Ok(Deps {
         audio: Arc::from(script::audio_source(script)?),

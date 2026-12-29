@@ -366,6 +366,9 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
     }
   } else if (ours || manifest.earful) {
     kept.push(`Earful and its speech models (${data}/earful), so a reinstall is quick`);
+    if (safePath(state && `${state}/earful`, "earful") && (await io.exec("test", ["-e", `${state}/earful`]).catch(() => ({ code: 1 }))).code === 0) {
+      kept.push(`Earful's log (${state}/earful)`);
+    }
   }
   if (onPath) kept.push(`The earful on your PATH (${onPath}): it isn't the mod's; remove it the way you installed it`);
 

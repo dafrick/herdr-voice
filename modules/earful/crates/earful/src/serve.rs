@@ -187,7 +187,7 @@ fn release_worker(paths: &Paths) -> io::Result<std::sync::Arc<dyn crate::transcr
         backend,
         crate::worker::vulkan::cache_home().as_deref(),
         |name| std::env::var_os(name),
-        std::sync::Arc::new(|line: &str| crate::log::line(line)),
+        std::sync::Arc::new(|line: &str| crate::log::engine(line)),
     );
     Ok(std::sync::Arc::new(crate::worker::WorkerTranscriber::new(
         setup,
