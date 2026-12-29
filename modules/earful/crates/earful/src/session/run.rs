@@ -451,7 +451,7 @@ pub(super) async fn run(
         }
         // The person reads one plain sentence; the log keeps the whole chain of why (#243 follow-up).
         Ok(Err(err @ (TranscribeError::Install(_) | TranscribeError::Unavailable(_)))) => {
-            eprintln!("earful: dictation {id} failed: {err}");
+            crate::log_line!("earful: dictation {id} failed: {err}");
             end(
                 &inner,
                 &id,
@@ -461,7 +461,7 @@ pub(super) async fn run(
             return;
         }
         Ok(Err(err)) => {
-            eprintln!("earful: dictation {id} failed: {err}");
+            crate::log_line!("earful: dictation {id} failed: {err}");
             end(
                 &inner,
                 &id,

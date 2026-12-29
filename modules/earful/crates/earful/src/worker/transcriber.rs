@@ -919,11 +919,10 @@ impl Owner {
                 Ok((loaded.multilingual, file))
             }
             Err(WorkerError::LoadFailed(message)) => {
-                // The engine's own words go to Earful's log; the person reads what to do.
-                self.log(&format!(
-                    "earful: warning: the speech engine could not load {}: {message}",
-                    model.path.display()
-                ));
+                worker_said(
+                    &format!("it could not load {}", model.path.display()),
+                    &message,
+                );
                 Err(load_error(
                     "the speech engine could not load this model; choose another model in Voice: settings".into(),
                 ))
@@ -999,7 +998,11 @@ impl Owner {
         ran.map_err(|e| match e {
             WorkerError::Cancelled => TranscribeError::Cancelled,
             WorkerError::Failed(message) => {
-                TranscribeError::Engine(Plain::CouldNotTranscribe, message)
+                worker_said("the job failed", &message);
+                TranscribeError::Engine(
+                    Plain::CouldNotTranscribe,
+                    "the speech engine said the job failed".into(),
+                )
             }
             e => TranscribeError::Engine(e.plain(), e.to_string()),
         })
@@ -1199,6 +1202,12 @@ fn start_error(build: &Build, e: WorkerError, version: &str) -> TranscribeError 
         )),
         e => TranscribeError::Engine(e.plain(), e.to_string()),
     }
+}
+
+/// What the worker said about `what`, on stderr only, as its stderr is (`log::engine`): a worker holds the
+/// transcript, and the words of one that misbehaves must not reach the log file (add-service-log design 2).
+fn worker_said(what: &str, message: &str) {
+    eprintln!("earful-transcribe: {what}: {message}");
 }
 
 fn start_failed(why: &str) -> TranscribeError {
