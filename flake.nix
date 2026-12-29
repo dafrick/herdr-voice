@@ -110,7 +110,11 @@
                   "earful-transcribe-vulkan"
                 ]}
                 jq -e '.sandbox.confined | index("writes")' report.json
-                ! readelf -d ${earful}/libexec/earful/earful-transcribe | grep -F libvulkan
+                # Not `! readelf … | grep`: `set -e` ignores a command negated with `!`, so that line could not fail.
+                if readelf -d ${earful}/libexec/earful/earful-transcribe | grep -qF libvulkan; then
+                  echo "earful-transcribe links libvulkan: it is a Vulkan build, not a CPU one" >&2
+                  exit 1
+                fi
                 readelf -d ${earful}/libexec/earful/earful-transcribe-vulkan | grep -F '[libvulkan.so.1]'
                 touch $out
               '';
