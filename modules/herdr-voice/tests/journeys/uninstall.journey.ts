@@ -12,7 +12,7 @@ import { expectNoDialog, mod, openSetup, palette, popup, serviceRunning, writeLo
 
 /** What the uninstall dialog shows, for `toShowInMod`. */
 const dialog = "herdr-voice/uninstall";
-const question = "Also delete Earful and its speech models?";
+const question = "Also delete Earful, its speech models and its log?";
 
 /** Files herdr writes for itself as it runs (its guide calls them bookkeeping), and the journey's own toast mod. */
 const bookkeeping = /^(shared\.json|view\.json|window\.json|windows\.json|seen\.json|installed\.json|update-notes\.json|data\/|frame\/|icons\/|themes\/|update-notes-media\/|mods\/(?!herdr-voice\/)|AGENTS\.md|[^/]*\.d\.ts|herdr-app\.sock)/;
@@ -86,7 +86,7 @@ async function uninstall(herdr: Herdr, journey: Journey, id: string, deleteData:
     await palette(herdr, "Voice: uninstall");
     await expect(herdr).toShowOverlay(mod);
   });
-  await journey.check(`uninstall-asks-${id}`, "It says what it removes and asks once: “Also delete Earful and its speech models?” (No by default)", async () => {
+  await journey.check(`uninstall-asks-${id}`, "It says what it removes and asks once: “Also delete Earful, its speech models and its log?” (No by default)", async () => {
     await expect(herdr).toShowInMod(dialog, question);
     await expect(herdr).toShowInMod(dialog, "on:No, keep them");
     await expect(herdr).toShowInMod(dialog, "The layout copies setup made, and their options in settings.json");

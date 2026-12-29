@@ -1,5 +1,5 @@
 // "Voice: uninstall" (herdr-app-ui spec "Uninstall from the palette", add-uninstall design 5): a dialog that asks
-// once, with "Also delete Earful and its speech models?", runs lib/uninstall.js, shows what it removed and what it
+// once, with "Also delete Earful, its speech models and its log?", runs lib/uninstall.js, shows what it removed and what it
 // left, and on closing deletes the mod's own folder, a second after its last copy has gone.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -35,7 +35,7 @@ export const WHAT = [
   "Earful's service, if setup installed Earful",
   "herdr-voice itself, last",
 ];
-export const QUESTION = "Also delete Earful and its speech models?";
+export const QUESTION = "Also delete Earful, its speech models and its log?";
 
 export class UninstallDialog {
   init(_props, cx) {
