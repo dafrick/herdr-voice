@@ -379,9 +379,11 @@ fn version() -> Result<Output, Failure> {
     let version = crate::version::reported();
     // What ggml was built for is each worker build's `cpu_features` (isolate-speech-engine design 13): the service
     // links no engine.
+    // log: where the service's log file is (add-service-log design 3), null without a state folder.
     let own = json!({
         "version": version,
         "protocol": PROTOCOL_VERSION,
+        "log": crate::log::path(),
     });
     let models = crate::worker::report::models_folder().ok_or_else(|| {
         Failure::new(
@@ -817,21 +819,30 @@ fn last() -> Result<Output, Failure> {
 
 fn run_serve(detach: bool, engine: serve::Engine) -> Result<Output, Failure> {
     let paths = paths()?;
+    // Before anything is logged: a service that a client started has no stderr to read (add-service-log design 1).
+    crate::log::open();
     if detach && let Err(err) = serve::detach() {
-        eprintln!("earful: cannot leave the terminal's session ({err}); serving in this one");
+        crate::log_line!(
+            "earful: cannot leave the terminal's session ({err}); serving in this one"
+        );
     }
-    match serve::run(&paths, &engine) {
+    let outcome = serve::run(&paths, &engine);
+    match &outcome {
+        Ok(serve::Outcome::AlreadyRunning) => {}
+        Ok(serve::Outcome::Stopped(exit)) => {
+            crate::log_line!("earful: stopped ({})", exit_reason(*exit))
+        }
+        // stderr gets it as the command's error below.
+        Err(err) => crate::log::to_file(&format!("earful: the service could not run: {err}")),
+    }
+    match outcome {
         Ok(serve::Outcome::AlreadyRunning) => Ok(Output::new(
             json!({"running": true, "started": false}),
             "Earful is already running; this one exits.",
         )
         .next(&["earful status"])),
         Ok(serve::Outcome::Stopped(exit)) => {
-            let reason = match exit {
-                crate::server::Exit::Idle => "idle",
-                crate::server::Exit::Stopped => "stopped",
-                crate::server::Exit::Shutdown => "signal",
-            };
+            let reason = exit_reason(exit);
             Ok(Output::new(
                 json!({"running": false, "reason": reason}),
                 format!("Earful stopped ({reason})."),
@@ -843,6 +854,14 @@ fn run_serve(detach: bool, engine: serve::Engine) -> Result<Output, Failure> {
             format!("The service could not run: {err}"),
             "Check the runtime folder and config.toml named above.",
         )),
+    }
+}
+
+fn exit_reason(exit: crate::server::Exit) -> &'static str {
+    match exit {
+        crate::server::Exit::Idle => "idle",
+        crate::server::Exit::Stopped => "stopped",
+        crate::server::Exit::Shutdown => "signal",
     }
 }
 

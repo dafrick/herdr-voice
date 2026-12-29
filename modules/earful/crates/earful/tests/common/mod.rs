@@ -62,6 +62,21 @@ impl TestEnv {
         self.root.join("run").join("earful")
     }
 
+    /// The service's log: `$HOME/.local/state/earful/earful.log`, as no `XDG_STATE_HOME` is set.
+    pub fn log_file(&self) -> PathBuf {
+        self.root
+            .join("home")
+            .join(".local")
+            .join("state")
+            .join("earful")
+            .join("earful.log")
+    }
+
+    /// The log's text, empty when there is none.
+    pub fn log_text(&self) -> String {
+        fs::read_to_string(self.log_file()).unwrap_or_default()
+    }
+
     pub fn write_config(&self, text: &str) {
         let dir = self.root.join("config").join("earful");
         fs::create_dir_all(&dir).unwrap();

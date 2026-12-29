@@ -247,7 +247,7 @@ impl Capture {
         let glitches = w.shared.glitches.load(Ordering::Relaxed);
         if overrun_samples > 0 || glitches > 0 {
             // Counts only, never audio content.
-            eprintln!(
+            crate::log_line!(
                 "earful: capture dropped {overrun_samples} samples; the device reported {glitches} glitches"
             );
         }
@@ -401,7 +401,7 @@ impl Worker {
         if early {
             return Err(Failure::TooFast);
         }
-        eprintln!(
+        crate::log_line!(
             "earful: the device runs {} ms ahead of the clock; recording stopped",
             ahead.as_millis()
         );

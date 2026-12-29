@@ -791,6 +791,12 @@ fn version_and_status_do_not_start_the_service() {
     assert!(cpu["cpu_features"].is_array(), "{version}");
     assert_eq!(cpu["version"], env!("CARGO_PKG_VERSION"), "{version}");
     assert!(cpu["sandbox"]["confined"].is_array(), "{version}");
+    // Where the service's log is (add-service-log design 3), also before any service wrote it.
+    assert_eq!(
+        version["log"],
+        env.log_file().to_str().unwrap(),
+        "{version}"
+    );
     let (code, status) = env.run_json(&["status", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(status, json!({"running": false}));
@@ -822,6 +828,35 @@ fn first_request_starts_the_service() {
     // Connecting again reaches the same service.
     let (_, again) = env.run_json(&["service", "connect", "--json"]);
     assert_eq!(again["token"], info.token);
+}
+
+#[test]
+fn a_service_started_by_connect_keeps_its_log_privately() {
+    // `service connect` starts the service with its stderr closed; its lines still reach the log file
+    // (add-service-log design 1), which only this user can read.
+    let env = TestEnv::new("log");
+    let (code, value) = env.run_json(&["service", "connect", "--json"]);
+    assert_eq!(code, 0, "{value}");
+    let info = env.connection().unwrap();
+    let (code, _) = env.run_json(&["service", "stop", "--json"]);
+    assert_eq!(code, 0);
+    let log = wait_for(|| Some(env.log_text()).filter(|t| t.contains("stopped")));
+    let log = log.unwrap_or_else(|| env.log_text());
+    assert!(
+        log.contains(&format!(
+            "earful: listening on {} (pid {})",
+            info.url, info.pid
+        )),
+        "{log}"
+    );
+    assert!(!log.contains(&info.token), "{log}");
+    let first = log.lines().next().unwrap_or_default();
+    assert!(
+        first.len() > 21 && first.as_bytes()[4] == b'-' && first[..21].ends_with("Z "),
+        "each line starts with the time: {first:?}"
+    );
+    assert_eq!(mode(&env.log_file()), 0o600);
+    assert_eq!(mode(env.log_file().parent().unwrap()), 0o700);
 }
 
 #[test]
@@ -1596,6 +1631,13 @@ fn no_state_files_are_written() {
         env.runtime_files(),
         vec!["connection.json".to_string(), "earful.lock".to_string()]
     );
+    // The log is no state file: its lines are for people, and nothing reads it (add-service-log design 1).
+    let logs: Vec<_> = fs::read_dir(env.log_file().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(logs, vec![std::ffi::OsString::from("earful.log")]);
+    fs::remove_dir_all(env.root.join("home").join(".local")).unwrap();
     let others: Vec<_> = ["home", "config", "data"]
         .iter()
         .flat_map(|d| fs::read_dir(env.root.join(d)).unwrap())

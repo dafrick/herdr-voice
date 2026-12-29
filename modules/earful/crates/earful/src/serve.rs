@@ -139,7 +139,7 @@ fn deps(paths: &Paths, engine: &Engine) -> io::Result<Parts> {
         Engine::Script(file) => {
             let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
             let script = crate::transcribe::Script::load(file).map_err(invalid)?;
-            eprintln!("earful: test mode, script {}", file.display());
+            crate::log_line!("earful: test mode, script {}", file.display());
             std::thread::sleep(Duration::from_millis(script.start_delay_ms));
             let log = file.with_file_name(crate::session::testmode::PROTOCOL_LOG);
             let traffic = crate::session::testmode::ProtocolLog::open(&log)
@@ -187,7 +187,7 @@ fn release_worker(paths: &Paths) -> io::Result<std::sync::Arc<dyn crate::transcr
         backend,
         crate::worker::vulkan::cache_home().as_deref(),
         |name| std::env::var_os(name),
-        std::sync::Arc::new(|line: &str| eprintln!("{line}")),
+        std::sync::Arc::new(|line: &str| crate::log::line(line)),
     );
     Ok(std::sync::Arc::new(crate::worker::WorkerTranscriber::new(
         setup,
@@ -206,7 +206,7 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
     })?;
     // `backend = "gpu"` in an install without the Vulkan worker build (add-backend-setting design 2).
     if let Some(warning) = crate::variant::use_setting(config.backend) {
-        eprintln!("earful: warning: {warning}");
+        crate::log_line!("earful: warning: {warning}");
     }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -242,7 +242,7 @@ fn serve_locked(paths: &Paths, parts: Parts) -> io::Result<Exit> {
         let info = server.connection_info();
         // A connection file left by a crashed service is replaced here; we hold the lock, so it is not live.
         runtime::write_connection(&paths.runtime_dir, &info)?;
-        eprintln!("earful: listening on {} (pid {})", info.url, info.pid);
+        crate::log_line!("earful: listening on {} (pid {})", info.url, info.pid);
         let shutdown = async move {
             tokio::select! {
                 _ = term.recv() => {}

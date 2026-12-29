@@ -450,7 +450,7 @@ impl FileSource {
         let start = Instant::now();
         let deadline = start + crate::transcribe::script::GATE_MAX;
         if let Err(e) = std::fs::write(held_marker(gate), b"") {
-            eprintln!(
+            crate::log_line!(
                 "earful: test mode: cannot mark the hold at {}: {e}",
                 gate.display()
             );

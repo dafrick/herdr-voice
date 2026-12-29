@@ -218,7 +218,7 @@ pub(super) async fn run(
     match waited {
         Ok(Ok(())) => {}
         Ok(Err(device)) => {
-            eprintln!("earful: {device} is still being released");
+            crate::log_line!("earful: {device} is still being released");
             end(
                 &inner,
                 &id,
@@ -270,7 +270,7 @@ pub(super) async fn run(
             return;
         }
         Ok(Err(AudioError::Open { device, message })) => {
-            eprintln!("earful: cannot record from {device}: {message}");
+            crate::log_line!("earful: cannot record from {device}: {message}");
             end(
                 &inner,
                 &id,
@@ -351,7 +351,7 @@ pub(super) async fn run(
         }
         Stopped::Failed(why) => {
             // The worker released the device before it reported the failure.
-            eprintln!("earful: recording from {device} failed: {why}");
+            crate::log_line!("earful: recording from {device} failed: {why}");
             release(capture).await;
             end(
                 &inner,
@@ -391,7 +391,7 @@ pub(super) async fn run(
             match finished {
                 Ok(Ok(recording)) => recording,
                 Ok(Err(err)) => {
-                    eprintln!("earful: {err}");
+                    crate::log_line!("earful: {err}");
                     end(
                         &inner,
                         &id,
@@ -522,7 +522,7 @@ pub(super) async fn run(
         ),
     };
     if let Some(detail) = &detail {
-        eprintln!("earful: {}", crate::sink::text::label(detail, 500));
+        crate::log_line!("earful: {}", crate::sink::text::label(detail, 500));
     }
     notes.extend(delivery.notes);
     gpu_fallback(&inner, &mut notes);
@@ -544,7 +544,7 @@ pub(super) async fn run(
     };
     // The text is kept for every outcome that has text (ADR 0012), then sent to the owner alone.
     if let Err(err) = inner.last.set(&result) {
-        eprintln!("earful: cannot keep the last result: {err}");
+        crate::log_line!("earful: cannot keep the last result: {err}");
     }
     inner.hub.publish_result(spec.owner, result);
     close(&inner, outcome);

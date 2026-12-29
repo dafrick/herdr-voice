@@ -256,7 +256,7 @@ function safePath(path, last) {
 
 /**
  * Runs the uninstall. `io`: `{appHome(), layouts(), readTextFile, writeTextFile, exec, run, shared, setShared, sleep,
- * dataHome(), configHome(), earfulOnPath()}` (`earfulOnPath` resolves the path of an `earful` on PATH that is not the
+ * dataHome(), configHome(), stateHome(), earfulOnPath()}` (`earfulOnPath` resolves the path of an `earful` on PATH that is not the
  * mod's, or null). `deleteData`: also delete Earful's folders. `step(text)` reports progress. Resolves `{removed,
  * kept, failed}`, lists of plain lines; the mod's own folder is left for `removeModFolder`, after the report shows.
  */
@@ -334,6 +334,7 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
   step("Earful…");
   const data = await io.dataHome();
   const config = await io.configHome();
+  const state = io.stateHome ? await io.stateHome() : null;
   const ourBin = data ? `${data}/earful/bin/current/earful` : null;
   const ours = ourBin ? (await io.exec("test", ["-x", ourBin]).catch(() => ({ code: 1 }))).code === 0 : false;
   const onPath = await io.earfulOnPath();
@@ -350,6 +351,8 @@ export async function uninstall(io, { deleteData = false, step = () => {}, waitM
     for (const [dir, what] of [
       [data && `${data}/earful`, "Earful and its speech models"],
       [config && `${config}/earful`, "Earful's settings"],
+      // Its log (add-service-log design 4), after the service stopped above.
+      [state && `${state}/earful`, "Earful's log"],
     ]) {
       if (!safePath(dir, "earful")) {
         failed.push(`${what}: couldn't tell where they are`);

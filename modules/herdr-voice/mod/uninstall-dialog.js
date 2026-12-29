@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, layouts, notify, openOverlay, props, readTextFile, run, setShared, shared, theme, writeTextFile } from "herdr";
-import { configHome, dataHome } from "./lib/earful.js";
+import { configHome, dataHome, stateHome } from "./lib/earful.js";
 import { JOURNEY } from "./lib/journey.js";
 import { UNINSTALLING_KEY, keepNote, removeModFolder, renewUninstalling, reportSummary, uninstall } from "./lib/uninstall.js";
 
@@ -84,6 +84,7 @@ export class UninstallDialog {
         sleep: (ms) => cx.sleep(ms),
         dataHome: () => dataHome(exec),
         configHome: () => configHome(exec),
+        stateHome: () => stateHome(exec),
         earfulOnPath,
       };
       try {

@@ -146,7 +146,7 @@ test("Add the mic on Herdr over stale options clones onto a free name and record
 function fakeHome(files: Record<string, string>, shown: string, values: Record<string, unknown> = {}) {
   const home = "/home/p/.config/herdr-app";
   const fs: Record<string, string> = Object.fromEntries(Object.entries(files).map(([k, v]) => [`${home}/${k}`, v]));
-  const dirs = new Set(["/home/p/.local/share/earful", "/home/p/.config/earful", "/home/p/.local/share/earful/bin/current/earful"]);
+  const dirs = new Set(["/home/p/.local/share/earful", "/home/p/.config/earful", "/home/p/.local/state/earful", "/home/p/.local/share/earful/bin/current/earful"]);
   const execs: string[][] = [];
   const state = { shown, values: { ...values } as Record<string, unknown> };
   const io = {
@@ -177,6 +177,7 @@ function fakeHome(files: Record<string, string>, shown: string, values: Record<s
     sleep: async () => {},
     dataHome: async () => "/home/p/.local/share",
     configHome: async () => "/home/p/.config",
+    stateHome: async () => "/home/p/.local/state",
     earfulOnPath: async () => null as string | null,
   };
   return { io, fs, execs, state, dirs, home };
@@ -207,7 +208,7 @@ test("uninstall, keeping the models: copies, options, key and float go; Earful's
   assert.equal(fs[`${home}/settings.json`], '{\n  "zoom": 1,\n  "layouts": {\n    "main-mic": {}\n  }\n}\n');
   assert.equal(fs[`${home}/keys.json`], '{\n  "global": {\n    "ctrl-t": "tab.new"\n  }\n}\n');
   assert.ok(execs.some((e) => e[0].endsWith("/earful/bin/current/earful") && e.includes("stop")), "the service the mod installed is stopped");
-  assert.ok(dirs.has("/home/p/.local/share/earful") && dirs.has("/home/p/.config/earful"));
+  assert.ok(dirs.has("/home/p/.local/share/earful") && dirs.has("/home/p/.config/earful") && dirs.has("/home/p/.local/state/earful"));
   assert.deepEqual(r.failed, []);
   assert.ok(r.removed.includes("The toggle key, Ctrl+Space, in keys.json"));
   assert.ok(r.kept.some((k: string) => k.startsWith("Earful and its speech models")));
@@ -223,6 +224,12 @@ test("uninstall, deleting everything: Earful's folders go; an earful on PATH is 
   io.earfulOnPath = async () => "/home/p/.nix-profile/bin/earful";
   const r = await uninstall(io, { deleteData: true });
   assert.ok(!dirs.has("/home/p/.local/share/earful") && !dirs.has("/home/p/.config/earful"));
+  // Its log goes too, after the service stopped (add-service-log design 4).
+  assert.ok(!dirs.has("/home/p/.local/state/earful"));
+  assert.ok(r.removed.includes("Earful's log (/home/p/.local/state/earful)"));
+  const stop = execs.findIndex((e) => e.includes("stop"));
+  const rmLog = execs.findIndex((e) => e[0] === "rm" && e.includes("/home/p/.local/state/earful"));
+  assert.ok(stop >= 0 && rmLog > stop, "the log goes after the service stopped");
   assert.ok(!execs.some((e) => e[0] === "rm" && e.some((a) => a.includes(".nix-profile"))));
   assert.ok(r.kept.some((k: string) => k.includes("/home/p/.nix-profile/bin/earful")));
   assert.ok(r.removed.includes("Earful and its speech models (/home/p/.local/share/earful)"));
