@@ -61,6 +61,7 @@ pub fn worker(
         policy: crate::worker::Policy::Scripted,
         clock: Arc::new(crate::worker::clock::RealClock::new()),
         log: Arc::new(|line: &str| eprintln!("{line}")),
+        threads: None,
     })
 }
 

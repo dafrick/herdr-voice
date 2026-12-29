@@ -264,6 +264,11 @@ push-blocking tests (`nightly-performance`).
     `EACCES` at exec as one it cannot run, tested in `tests/worker_client.rs` (#236 review)
 - [ ] 4.4 `earful` drops `transcribe-cpp`; `deps-check` fails when `earful` depends on a crate that bundles ggml
   (design 1). Test first: a fixture graph with it fails
+  - Part 1: the service's real-model tests and measurements run the engine in the release worker
+    (`target/model-worker/`, which `just model-test` and `just perf-run` build), through `WorkerTranscriber`.
+    What only the engine shows (Whisper never run on noise, the abort callback, the voice activity model's chunks,
+    the models kept loaded) moved to earful-transcribe's `tests/model.rs`, and the job loop's segments on the
+    three recordings are checked against what it gave when it was compared with the in-process engine (82ea1fd)
 - [ ] 4.5 Failures to the person (design 10a): no worker failure through `dictation.start`; `error_model` for engine
   failures and `error_internal` for a broken install; `worker` in `earful version --json`, from the worker's
   `--report` (3.4; the models folder created first, since the worker refuses to run without it, and the CPU

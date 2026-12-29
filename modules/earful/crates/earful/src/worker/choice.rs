@@ -207,6 +207,7 @@ pub fn setup(
         policy: super::Policy::Engine,
         clock: Arc::new(super::clock::RealClock::new()),
         log,
+        threads: None,
     }
 }
 

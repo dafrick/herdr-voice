@@ -2,7 +2,8 @@
 //! detected, and vocabulary hints.
 
 use earful::models::catalogue;
-use earful::transcribe::{Language, Transcriber, Transcript, WhisperTranscriber};
+use earful::transcribe::{Language, Transcriber, Transcript};
+use earful::worker::WorkerTranscriber;
 
 use crate::common::{BASE, TINY, fixture, model, request, word_error_rate, words};
 
@@ -40,13 +41,11 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// A transcriber with the VAD model, and the Whisper model `name`; `None` when model tests are off.
-fn transcriber(name: &str) -> Option<(WhisperTranscriber, std::path::PathBuf)> {
-    let vad = model(catalogue::VAD_FILE)?;
-    Some((
-        WhisperTranscriber::with_vad_model(vad).unwrap(),
-        model(name)?,
-    ))
+/// The service's transcriber over the release worker, and the Whisper model `name`, with the VAD model next to it;
+/// `None` when model tests are off.
+fn transcriber(name: &str) -> Option<(WorkerTranscriber, std::path::PathBuf)> {
+    model(catalogue::VAD_FILE)?;
+    Some((crate::common::transcriber(), model(name)?))
 }
 
 #[test]

@@ -133,14 +133,22 @@ pub struct Setup {
     pub clock: Arc<dyn Clock>,
     /// Where each worker's stderr, and what the owner logs, goes.
     pub log: Lines,
+    /// Whisper's threads: `None` for [`crate::transcribe::threads`]. The model tests and the measurements fix it,
+    /// since Whisper's sums, and so its words, change with the count.
+    pub threads: Option<u32>,
 }
 
 /// How often the worker was started and how many models it was sent, the last one's pid, and whether the last
-/// Whisper model went onto the GPU.
+/// Whisper model went onto the GPU; for the tests, the models sent by role, the jobs sent, and the last job's
+/// segments with the no-speech rule's decision on each.
 #[derive(Default)]
 struct Counts {
     starts: AtomicU64,
     loads: AtomicU64,
+    whisper_loads: AtomicU64,
+    vad_loads: AtomicU64,
+    jobs: AtomicU64,
+    decisions: std::sync::Mutex<Vec<silence::Decision>>,
     pid: AtomicU32,
     on_gpu: std::sync::atomic::AtomicBool,
     /// Whether the GPU fallback happened and no outcome has carried its note yet.
@@ -246,6 +254,31 @@ impl WorkerTranscriber {
     /// How many models were sent to a worker: a model its worker already holds is not sent again.
     pub fn loads(&self) -> u64 {
         self.counts.loads.load(Ordering::SeqCst)
+    }
+
+    /// How many Whisper models were sent to a worker.
+    pub fn whisper_loads(&self) -> u64 {
+        self.counts.whisper_loads.load(Ordering::SeqCst)
+    }
+
+    /// How many voice activity models were sent to a worker.
+    pub fn vad_loads(&self) -> u64 {
+        self.counts.vad_loads.load(Ordering::SeqCst)
+    }
+
+    /// How many jobs were sent to a worker: requests past the energy gate whose models loaded.
+    pub fn jobs(&self) -> u64 {
+        self.counts.jobs.load(Ordering::SeqCst)
+    }
+
+    /// The segments of the last request that reached a worker and came back as speech, each with whether the
+    /// no-speech rule kept it; empty when none came back.
+    pub fn last_segments(&self) -> Vec<silence::Decision> {
+        self.counts
+            .decisions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The pid of the worker started last, if any was.
@@ -835,6 +868,11 @@ impl Owner {
         match loaded {
             Ok(loaded) => {
                 self.counts.loads.fetch_add(1, Ordering::SeqCst);
+                let by_role = match role {
+                    Role::Whisper => &self.counts.whisper_loads,
+                    Role::Vad => &self.counts.vad_loads,
+                };
+                by_role.fetch_add(1, Ordering::SeqCst);
                 if role == Role::Whisper {
                     let vulkan = loaded.backend == earful_engine_ipc::message::Backend::Vulkan;
                     self.counts.on_gpu.store(vulkan, Ordering::SeqCst);
@@ -883,7 +921,10 @@ impl Owner {
         until: Option<Duration>,
         cancel: Option<&CancelToken>,
     ) -> Result<(bool, FileKey), TranscribeError> {
-        let threads = u32::try_from(crate::transcribe::threads()).unwrap_or(1);
+        let threads = self
+            .setup
+            .threads
+            .unwrap_or_else(|| u32::try_from(crate::transcribe::threads()).unwrap_or(1));
         self.load(Role::Whisper, model, threads, until, cancel)
     }
 
@@ -914,11 +955,13 @@ impl Owner {
             .map(|&s| crate::audio::convert::to_i16(s))
             .collect();
         let until = self.now() + within;
+        let counts = Arc::clone(&self.counts);
         let worker = self.worker(Some(until), Some(&request.cancel), None)?;
         // A cancel that came while the worker started or loaded: nothing is sent.
         if request.cancel.is_cancelled() {
             return Err(TranscribeError::Cancelled);
         }
+        counts.jobs.fetch_add(1, Ordering::SeqCst);
         let ran = worker.run(begin, &samples, &request.cancel, within);
         match &ran {
             Ok(_) => {
@@ -939,6 +982,7 @@ impl Owner {
     }
 
     fn engine(&mut self, request: &Request) -> Result<Transcript, TranscribeError> {
+        self.decided(Vec::new());
         if !silence::has_sound(&request.audio) {
             return Ok(Transcript::NoSpeech);
         }
@@ -1001,7 +1045,25 @@ impl Owner {
                 end: (p.end as usize).saturating_sub(start),
             })
             .collect();
+        self.decided(
+            segments
+                .iter()
+                .map(|s| silence::Decision {
+                    segment: s.clone(),
+                    kept: silence::keeps(s, heard, threshold),
+                })
+                .collect(),
+        );
         Ok(silence::decide(&segments, heard, threshold))
+    }
+
+    /// Keeps the last request's segments and decisions for [`WorkerTranscriber::last_segments`].
+    fn decided(&self, decisions: Vec<silence::Decision>) {
+        *self
+            .counts
+            .decisions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = decisions;
     }
 
     /// The voice activity model, sent unless held; a missing file is a load error, as before the worker.
@@ -1131,6 +1193,7 @@ mod tests {
                 policy: Policy::Engine,
                 clock,
                 log: Arc::new(|_: &str| {}),
+                threads: None,
             },
             supervisor: Supervisor::new().unwrap(),
             counts: Arc::new(Counts::default()),

@@ -8,77 +8,26 @@
 
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use earful_engine_ipc::audio::MAX_SAMPLES;
 use earful_engine_ipc::fd::send_load;
 use earful_engine_ipc::frame::{Kind, write_frame};
-use earful_engine_ipc::message::{Begin, Confined, FileKey, Load, Mode, Role};
+use earful_engine_ipc::message::{Begin, Confined, Load, Mode, Role};
 use earful_engine_ipc::{Audio, Checker, FromWorker, ToWorker};
 
+/// The models, the fixtures and the noises, shared with the in-process engine test (`model.rs`).
+#[expect(
+    dead_code,
+    reason = "this test uses only the models, the fixture and the file key"
+)]
+mod real;
+
+use real::{FIXTURE_WORD, fixture, key, models};
+
 const WORKER: &str = env!("CARGO_BIN_EXE_earful-transcribe");
-/// The word `speech.wav` holds, as in the service's model tests.
-const FIXTURE_WORD: &str = "recording";
-
-/// The models, `None` (and a note why) when model tests are off.
-fn models() -> Option<(PathBuf, PathBuf)> {
-    if std::env::var_os("EARFUL_MODEL_TEST").is_none_or(|v| v != "1") {
-        eprintln!(
-            "skipped: set EARFUL_MODEL_TEST=1 and run `just model-test` to run the real-engine worker test"
-        );
-        return None;
-    }
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .expect("XDG_CACHE_HOME or HOME")
-        .join("earful-test-models");
-    let model = |name: &str| {
-        let path = cache.join(name);
-        assert!(
-            path.is_file(),
-            "{} is missing: `just model-test` fetches it",
-            path.display()
-        );
-        path
-    };
-    Some((model("ggml-tiny.bin"), model("ggml-silero-v6.2.0.bin")))
-}
-
-/// A 16 kHz mono 16-bit WAV file's samples.
-fn wav(path: &Path) -> Vec<i16> {
-    let bytes = std::fs::read(path).unwrap();
-    let mut at = 12;
-    while at + 8 <= bytes.len() {
-        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
-        if &bytes[at..at + 4] == b"data" {
-            return bytes[at + 8..at + 8 + size]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|s| i16::from_le_bytes(*s))
-                .collect();
-        }
-        at += 8 + size + size % 2;
-    }
-    panic!("no data chunk in {}", path.display());
-}
-
-fn key(file: &File) -> FileKey {
-    let m = file.metadata().unwrap();
-    FileKey {
-        dev: m.dev(),
-        ino: m.ino(),
-        size: m.size(),
-        ctime: m.ctime(),
-        ctime_nsec: m.ctime_nsec(),
-        mtime: m.mtime(),
-        mtime_nsec: m.mtime_nsec(),
-    }
-}
 
 struct Worker {
     child: Child,
@@ -127,9 +76,7 @@ impl Worker {
         };
         self.checker.sent_begin(&begin).unwrap();
         self.control(ToWorker::Begin(begin));
-        let audio =
-            wav(&Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../tests/models/fixtures/speech.wav"));
+        let audio = fixture("speech.wav");
         for (seq, chunk) in audio.chunks(MAX_SAMPLES).enumerate() {
             let seq = seq as u32;
             self.checker.sent_audio(job, seq, chunk.len()).unwrap();

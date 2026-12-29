@@ -13,11 +13,11 @@ use earful::paths::Paths;
 use earful::runtime::{self, ConnectionInfo, InstanceLock};
 use earful::server::{Options, Server};
 use earful::session::testmode;
-use earful::transcribe::WhisperTranscriber;
+use earful::worker::WorkerTranscriber;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::common::{TINY, model};
+use crate::common::{TINY, model, transcriber_in};
 use crate::fixture_http::{self, Behaviour};
 use crate::service::{AFTER_SPEECH, Then, dictate, heard, rt, script, speech};
 use crate::svc_common::{TestEnv, call, connect_hello, recv, send, wait_for};
@@ -42,11 +42,11 @@ fn entry(id: &str, file: &str, base: &str, body: &[u8], sha256: String) -> Entry
 }
 
 /// An in-process service with its own folders, whose catalogue is `tiny` (served as `tiny`) and the VAD model,
-/// each from a local fixture server, and whose microphone plays `speech.wav`.
+/// each from a local fixture server, whose microphone plays `speech.wav`, and whose engine is the release worker.
 struct Svc {
     info: ConnectionInfo,
     root: PathBuf,
-    whisper: Arc<WhisperTranscriber>,
+    whisper: Arc<WorkerTranscriber>,
 }
 
 impl Svc {
@@ -99,9 +99,9 @@ async fn start_with(name: &str, tiny: Entry, vad: Entry, prepare: impl FnOnce(&P
         panic_at: Default::default(),
         resolver_hangs: false,
     };
-    // Whisper and the service's own models; the microphone plays the fixture.
+    // The worker and the service's own models; the microphone plays the fixture.
     let mut deps = testmode::scripted(&script(speech("silence"), json!([])), None).unwrap();
-    let whisper = Arc::new(WhisperTranscriber::new().unwrap());
+    let whisper = Arc::new(transcriber_in(&root.join("models"), None));
     deps.transcriber = whisper.clone();
     deps.model = None;
     options.engine = deps;
@@ -256,6 +256,7 @@ fn a_damaged_model_fails_until_installing_it_again_replaces_it() {
         let status = ok(&svc.info, "dictation.status", json!({})).await;
         assert_eq!(status["needs"], json!(["model"]), "{status}");
         assert_eq!(svc.whisper.loads(), 0, "the damaged file was loaded");
+        assert_eq!(svc.whisper.starts(), 0, "nor was the worker started");
 
         // Installing it again checks it, finds the damage and downloads it anew; then it works.
         assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
@@ -302,7 +303,7 @@ fn a_reinstall_replaces_a_damaged_model_that_is_loaded() {
         assert_eq!(install(&svc.info, "tiny").await["state"], "installed");
         let ended = dictate(&svc.info, Then::Finish(AFTER_SPEECH)).await;
         assert_eq!(ended.outcome["code"], "returned", "{ended:?}");
-        assert_eq!(svc.whisper.loads(), 1);
+        assert_eq!(svc.whisper.whisper_loads(), 1);
 
         // Damaged in the weights while loaded: whisper.cpp has no checksum, so only `models.install` finds it.
         // It downloads the model again, and the next dictation loads the new file, not the copy in memory.
@@ -321,7 +322,7 @@ fn a_reinstall_replaces_a_damaged_model_that_is_loaded() {
             heard(&ended).contains(crate::engine::FIXTURE_WORD),
             "{ended:?}"
         );
-        assert_eq!(svc.whisper.loads(), 2, "the new file was loaded");
+        assert_eq!(svc.whisper.whisper_loads(), 2, "the new file was loaded");
     });
 }
 
@@ -369,7 +370,7 @@ fn a_download_with_the_wrong_checksum_is_not_installed() {
 const CHILD_ROOT: &str = "MODEL_TESTS_SERVICE_ROOT";
 
 /// The service `killing_the_service_during_transcription_loses_nothing` starts in a process of its own and
-/// kills: Whisper, the models in the test's folder, and `speech.wav` as the microphone.
+/// kills: the release worker, the models in the test's folder, and `speech.wav` as the microphone.
 #[test]
 #[ignore = "started and killed by killing_the_service_during_transcription_loses_nothing"]
 fn killed_service() {
@@ -388,7 +389,7 @@ fn killed_service() {
         Some(paths.runtime_dir.clone()),
     )
     .unwrap();
-    deps.transcriber = Arc::new(WhisperTranscriber::new().unwrap());
+    deps.transcriber = Arc::new(transcriber_in(&paths.models_dir, None));
     deps.model = None;
     let mut config = earful::config::defaults();
     config.model = "tiny".into();

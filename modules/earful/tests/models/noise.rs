@@ -2,15 +2,20 @@
 //! CC0 recordings (`fixtures/SOURCES.md`), alone and around speech.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use earful::models::catalogue;
-use earful::transcribe::{
-    Language, TestOptions, Transcriber, Transcript, WhisperTranscriber, silence, vad,
-};
+use earful::transcribe::{Language, Transcriber, Transcript, silence};
+use earful::worker::WorkerTranscriber;
+use earful_engine_ipc::message::{Begin, FileKey, Load, Mode, Role};
+use earful_transcribe::transcribe::Stats;
+use earful_transcribe::{Cancel, Engine, Outcome, Transcribe};
 
 use crate::common::{
-    BASE, TINY, fixture, fixtures, hiss, model, models, request, word_error_rate, words,
+    BASE, TINY, cache, fixture, fixtures, hiss, model, models, request, transcriber,
+    transcriber_in, word_error_rate, words,
 };
 use crate::engine::{knocks, noise_bursts, typing};
 
@@ -23,7 +28,8 @@ const NOISES: &[&str] = &[
 
 /// The highest speech probability Silero gives any 32 ms frame of `audio`.
 fn peak_speech_probability(vad_model: &std::path::Path, audio: &[f32]) -> f32 {
-    let mut detector = vad::Detector::load(vad_model).unwrap();
+    let mut detector =
+        earful_transcribe::vad::Detector::load(vad_model.to_str().unwrap(), 1).unwrap();
     let probs = detector.probabilities(audio, || false).unwrap();
     probs.iter().copied().fold(0.0, f32::max)
 }
@@ -33,7 +39,7 @@ fn recorded_noise_is_no_speech() {
     let Some((tiny, vad_model)) = models() else {
         return;
     };
-    let w = WhisperTranscriber::with_vad_model(vad_model.clone()).unwrap();
+    let w = transcriber();
     let mut heard = Vec::new();
     for name in NOISES {
         let audio = fixture(name);
@@ -46,7 +52,8 @@ fn recorded_noise_is_no_speech() {
         }
     }
     assert!(heard.is_empty(), "{heard:?}");
-    assert_eq!(w.loads(), 0, "Whisper was never needed");
+    // That Whisper never ran on them is earful-transcribe's `tests/model.rs`.
+    assert!(w.last_segments().is_empty(), "{:?}", w.last_segments());
 }
 
 fn rms(audio: &[f32]) -> f32 {
@@ -60,10 +67,10 @@ fn looped(noise: &[f32], n: usize) -> Vec<f32> {
 
 #[test]
 fn speech_is_heard_over_recorded_noise() {
-    let Some((tiny, vad_model)) = models() else {
+    let Some((tiny, _)) = models() else {
         return;
     };
-    let w = WhisperTranscriber::with_vad_model(vad_model).unwrap();
+    let w = transcriber();
     let speech = fixture("en-raven.wav");
     // Typing and the fan under the speech, at the level they were recorded at.
     for name in ["noise-keyboard.wav", "noise-room-fan.wav"] {
@@ -85,10 +92,10 @@ fn speech_is_heard_over_recorded_noise() {
 
 #[test]
 fn noise_before_and_after_speech_is_left_out() {
-    let Some((tiny, vad_model)) = models() else {
+    let Some((tiny, _)) = models() else {
         return;
     };
-    let w = WhisperTranscriber::with_vad_model(vad_model).unwrap();
+    let w = transcriber();
     // A cough and typing before, a lip smack and the fan after: only the speech is transcribed.
     let mut audio = fixture("noise-cough.wav");
     audio.extend(fixture("noise-keyboard.wav"));
@@ -105,7 +112,7 @@ fn noise_before_and_after_speech_is_left_out() {
 const BASELINE: &str = "no-speech-baseline.json";
 
 /// Threads for this test: whisper's sums, and so its words, change with the thread count.
-const THREADS: i32 = 4;
+const THREADS: u32 = 4;
 
 /// The text of `speech.wav`: LibriVox's preamble, cut at 5 s.
 const PREAMBLE: &str = "This is a LibriVox recording. All LibriVox";
@@ -175,18 +182,18 @@ fn no_speech_cases() -> Vec<Case> {
     cases
 }
 
-/// What one transcriber made of a case: the text delivered (`None`: nothing), whether Whisper ran, and each
-/// segment with Earful's decision.
-fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
+/// What the full pipeline made of a case: the text delivered (`None`: nothing), whether Whisper gave segments,
+/// and each segment with Earful's decision. (Before the worker, `reached_model` was whether Whisper ran; the
+/// service now sees only what came back, and Whisper runs only on what the voice activity model calls speech.)
+fn run(w: &WorkerTranscriber, model: &Path, case: &Case) -> serde_json::Value {
     let mut r = request(model, case.audio.clone());
     r.language = Language::Code(case.language.into());
-    let before = w.inferences();
     let delivered = match w.transcribe(r).unwrap() {
         Transcript::Text(t) => Some(t),
         Transcript::NoSpeech => None,
     };
-    let segments: Vec<serde_json::Value> = w
-        .last_segments()
+    let decisions = w.last_segments();
+    let segments: Vec<serde_json::Value> = decisions
         .iter()
         .map(|d| {
             serde_json::json!({
@@ -199,7 +206,75 @@ fn run(w: &WhisperTranscriber, model: &Path, case: &Case) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "delivered": delivered,
-        "reached_model": w.inferences() > before,
+        "reached_model": !decisions.is_empty(),
+        "segments": segments,
+    })
+}
+
+fn key(file: &File) -> FileKey {
+    let m = file.metadata().unwrap();
+    FileKey {
+        dev: m.dev(),
+        ino: m.ino(),
+        size: m.size(),
+        ctime: m.ctime(),
+        ctime_nsec: m.ctime_nsec(),
+        mtime: m.mtime(),
+        mtime_nsec: m.mtime_nsec(),
+    }
+}
+
+/// The engine on its own with Whisper `model` on [`THREADS`] threads and no voice activity model: straight to the
+/// model, past the gate and the voice activity model, for information.
+fn straight(model: &Path) -> (Transcribe, std::sync::Arc<Stats>) {
+    let mut engine = Transcribe::new(vec![]);
+    let stats = engine.stats();
+    let file = File::open(model).unwrap();
+    let load = Load {
+        role: Role::Whisper,
+        file: key(&file),
+        device: None,
+        threads: THREADS,
+    };
+    engine.load(&load, file.into()).unwrap();
+    (engine, stats)
+}
+
+/// What Whisper alone made of a case: the text it gave (`None`: nothing), whether it ran, and each segment, with
+/// no decision.
+fn run_straight(engine: &mut Transcribe, stats: &Stats, case: &Case) -> serde_json::Value {
+    let before = Stats::get(&stats.inferences);
+    let begin = Begin {
+        job: 1,
+        mode: Mode::Whole,
+        language: Some(case.language.into()),
+        prompt: None,
+        vad: false,
+    };
+    let audio: Vec<i16> = case
+        .audio
+        .iter()
+        .map(|&s| (s * f32::from(i16::MAX)).round() as i16)
+        .collect();
+    let pieces = match engine.run(&begin, &audio, &Cancel::new()).unwrap() {
+        Outcome::Speech { pieces, .. } => pieces,
+        Outcome::NoSpeech => vec![],
+    };
+    let text: Vec<&str> = pieces.iter().map(|p| p.text.trim()).collect();
+    let text = text.join(" ");
+    let segments: Vec<serde_json::Value> = pieces
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "text": p.text,
+                "start_ms": p.start / 16,
+                "end_ms": p.end / 16,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "delivered": (!text.is_empty()).then_some(text),
+        "reached_model": Stats::get(&stats.inferences) > before,
         "segments": segments,
     })
 }
@@ -273,22 +348,13 @@ fn no_speech_matches_the_baseline() {
     let cases = no_speech_cases();
     let mut results: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
     let mut problems = Vec::new();
+    assert_eq!(vad.parent(), Some(cache().as_path()));
     for (i, (file, path)) in [(TINY, &tiny), (BASE, &base)].into_iter().enumerate() {
-        let pipeline = WhisperTranscriber::for_tests(TestOptions {
-            vad_model: Some(vad.clone()),
-            threads: Some(THREADS),
-            ..TestOptions::default()
-        })
-        .unwrap();
-        let straight = WhisperTranscriber::for_tests(TestOptions {
-            straight_to_model: true,
-            threads: Some(THREADS),
-            ..TestOptions::default()
-        })
-        .unwrap();
+        let pipeline = transcriber_in(&cache(), Some(THREADS));
+        let (mut straight, stats) = straight(path);
         for case in &cases {
             let now = run(&pipeline, path, case);
-            let info = run(&straight, path, case);
+            let info = run_straight(&mut straight, &stats, case);
             eprintln!(
                 "{file}: {}: {} (straight to the model: {})",
                 case.name, now["delivered"], info["delivered"]
@@ -308,12 +374,12 @@ fn no_speech_matches_the_baseline() {
             );
         }
         assert_eq!(
-            straight.vad_loads(),
+            Stats::get(&stats.vad_loads),
             0,
             "{file}: straight to the model skips the VAD"
         );
         assert_eq!(
-            straight.inferences(),
+            Stats::get(&stats.inferences),
             cases.len() as u64,
             "{file}: every case reached the model"
         );
